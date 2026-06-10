@@ -52,20 +52,19 @@ std::vector<COR_PRF_CODE_INFO> MakeCodeInfos(UINT_PTR firstStart, ULONG32 count)
 // Test fixture
 class ManagedCodeCacheTest : public Test {
 protected:
-    MockProfilerInfo* mockProfiler;
+    std::unique_ptr<testing::NiceMock<MockProfilerInfo>> mockProfiler;
     MetricsRegistry metricsRegistry;
     std::unique_ptr<ManagedCodeCache> cache;
 
     void SetUp() override {
-        mockProfiler = new MockProfilerInfo();
-        cache = std::make_unique<ManagedCodeCache>(mockProfiler, metricsRegistry);
+        mockProfiler = std::make_unique<testing::NiceMock<MockProfilerInfo>>();
+        cache = std::make_unique<ManagedCodeCache>(mockProfiler.get(), metricsRegistry);
         cache->Initialize();
     }
 
     void TearDown() override {
         cache.reset();
-        mockProfiler->Release();
-        mockProfiler = nullptr;
+        mockProfiler.reset();
     }
 
     // Helper: Setup GetCodeInfo2 mock
@@ -479,7 +478,7 @@ TEST_F(ManagedCodeCacheTest, GetFunctionInfo_NullIP_ReturnsInvalidFunctionId) {
 
 // Test: Fallback to GetCodeInfo2 when constructed with ICorProfilerInfo4* only (e.g. .NET Framework)
 TEST_F(ManagedCodeCacheTest, AddFunction_NoProfilerInfo9_FallsBackToGetCodeInfo2) {
-    auto info4Cache = std::make_unique<ManagedCodeCache>(static_cast<ICorProfilerInfo4*>(mockProfiler), metricsRegistry);
+    auto info4Cache = std::make_unique<ManagedCodeCache>(static_cast<ICorProfilerInfo4*>(mockProfiler.get()), metricsRegistry);
     info4Cache->Initialize();
 
     FunctionID testFuncId = 5151;

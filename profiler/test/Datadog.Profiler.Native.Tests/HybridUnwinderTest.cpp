@@ -310,7 +310,7 @@ std::pair<std::uintptr_t, std::uintptr_t> GetCurrentThreadStackBounds()
 std::vector<std::uintptr_t> UnwindSpinningThread(void (*threadBody)(SpinControl*, std::uintptr_t))
 {
     MetricsRegistry metricsRegistry;
-    MockProfilerInfo mockProfiler;
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
     ManagedCodeCache codeCache(&mockProfiler, metricsRegistry);
     EXPECT_TRUE(codeCache.Initialize());
     HybridUnwinder unwinder(&codeCache);

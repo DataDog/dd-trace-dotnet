@@ -16,15 +16,17 @@
 #include <sstream>
 
 // ============================================================================
-// Mock IFrameStore for unit tests
+// Fake IFrameStore for unit tests
 // ============================================================================
 
+namespace
+{
 // The two GetTypeName overloads deliberately return different names, exactly like
 // FrameStore does: the std::string one is namespace qualified while the
 // std::string_view one is reserved for the allocations recorder and drops the
 // namespace. Serializers must use the qualified one so that the type names they
 // emit match the ones in the class histogram.
-class MockFrameStore : public IFrameStore
+class FakeFrameStore : public IFrameStore
 {
 public:
     void RegisterType(ClassID classId, const std::string& typeName)
@@ -100,6 +102,7 @@ private:
     std::unordered_map<ClassID, std::string> _typeNames;
     std::unordered_map<ClassID, std::string> _shortTypeNames;
 };
+} // namespace
 
 // ============================================================================
 // VisitedAddressBitmap Tests
@@ -565,7 +568,7 @@ TEST(RootInfoTest, Construction)
 TEST(TypeReferenceTreeJsonSerializerTest, EmptyTreeReturnsEmptyJson)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
 
@@ -584,7 +587,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, NullFrameStoreReturnsEmptyObject)
 TEST(TypeReferenceTreeJsonSerializerTest, SingleRootSerializes)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     frameStore.RegisterType(typeA, "System.String");
@@ -612,7 +615,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, SingleRootSerializes)
 TEST(TypeReferenceTreeJsonSerializerTest, RootWithChildrenSerializes)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     ClassID typeB = 200;
@@ -642,7 +645,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, RootWithChildrenSerializes)
 TEST(TypeReferenceTreeJsonSerializerTest, MultipleRootsSerialize)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     ClassID typeB = 200;
@@ -671,7 +674,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, MultipleRootsSerialize)
 TEST(TypeReferenceTreeJsonSerializerTest, JsonEscapingWorks)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     frameStore.RegisterType(typeA, "Namespace.Type<System.String>");
@@ -686,7 +689,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, JsonEscapingWorks)
 TEST(TypeReferenceTreeJsonSerializerTest, AllRootCategoriesProduceValidCodes)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeBase = 100;
     RootCategory categories[] = {
@@ -729,7 +732,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, AllRootCategoriesProduceValidCodes)
 TEST(TypeReferenceTreeJsonSerializerTest, DeepHierarchySerializes)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeRoot = 100;
     ClassID typeL0 = 200;
@@ -775,7 +778,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, DeepHierarchySerializes)
 TEST(TypeReferenceTreeJsonSerializerTest, ValidJsonStructure)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     ClassID typeB = 200;
@@ -814,7 +817,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, ValidJsonStructure)
 TEST(TypeReferenceTreeJsonSerializerTest, SameTypeAtDifferentPositions)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     ClassID typeB = 200;
@@ -872,7 +875,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, SameTypeAtDifferentPositions)
 TEST(TypeReferenceTreeJsonSerializerTest, TreeHasNoInfiniteRecursion)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     ClassID typeB = 200;
@@ -1140,7 +1143,7 @@ TEST(TypeReferenceTreeTest, WideTreeWithManyChildren)
 TEST(TypeReferenceTreeJsonSerializerTest, LeafRootOmitsChildrenArray)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     frameStore.RegisterType(typeA, "LeafType");
@@ -1164,7 +1167,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, LeafRootOmitsChildrenArray)
 TEST(TypeReferenceTreeJsonSerializerTest, UnresolvableTypeIsNamedQuestionMark)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     ClassID typeUnknown = 999;
@@ -1197,7 +1200,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, UnresolvableTypeIsNamedQuestionMark)
 TEST(TypeReferenceTreeJsonSerializerTest, NodeTypeIndexMatchesTypeTablePosition)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID rootType = 100, middleType = 200, leafType = 300;
     frameStore.RegisterType(rootType, "MyApp.Root");
@@ -1231,7 +1234,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, NodeTypeIndexMatchesTypeTablePosition)
 TEST(TypeReferenceTreeJsonSerializerTest, WideTreeWithManyChildrenSerializes)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID rootType = 1;
     frameStore.RegisterType(rootType, "Root");
@@ -1282,7 +1285,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, WideTreeWithManyChildrenSerializes)
 TEST(TypeReferenceTreeJsonSerializerTest, DiamondPatternSerializes)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeRoot = 1;
     ClassID typeB = 2;
@@ -1351,7 +1354,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, DiamondPatternSerializes)
 TEST(TypeReferenceTreeJsonSerializerTest, LargeInstanceCountsSerialize)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     frameStore.RegisterType(typeA, "HeavyType");
@@ -1380,7 +1383,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, LargeInstanceCountsSerialize)
 TEST(TypeReferenceTreeJsonSerializerTest, RootWithMultipleCategoriesShowsFirst)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     frameStore.RegisterType(typeA, "MultiCatType");
@@ -1404,7 +1407,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, RootWithMultipleCategoriesShowsFirst)
 TEST(TypeReferenceTreeJsonSerializerTest, ZeroInstanceCountOmittedFromJson)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     ClassID typeB = 200;
@@ -1444,7 +1447,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, ZeroInstanceCountOmittedFromJson)
 TEST(TypeReferenceTreeJsonSerializerTest, SelfReferencingChainSerializes)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeNode = 100;
     frameStore.RegisterType(typeNode, "LinkedNode");
@@ -1493,7 +1496,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, SelfReferencingChainSerializes)
 TEST(TypeReferenceTreeJsonSerializerTest, MergedChildrenCountsSerialize)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeRoot = 100;
     ClassID typeChild = 200;
@@ -1537,7 +1540,7 @@ TEST(TypeReferenceTreeJsonSerializerTest, MergedChildrenCountsSerialize)
 TEST(TypeReferenceTreeJsonSerializerTest, AllUnresolvableTypesStillProduceRoots)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
     // No types registered in frameStore
 
     tree.AddRoot(100, RootCategory::Stack);
@@ -1616,7 +1619,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, NullFrameStoreReturnsEmpty)
 TEST(TypeReferenceTreeBinarySerializerTest, EmptyTreeHasMagicAndZeroCounts)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
 
@@ -1639,7 +1642,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, EmptyTreeHasMagicAndZeroCounts)
 TEST(TypeReferenceTreeBinarySerializerTest, SingleRootRoundTrip)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     frameStore.RegisterType(typeA, "System.String");
@@ -1672,7 +1675,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, SingleRootRoundTrip)
 TEST(TypeReferenceTreeBinarySerializerTest, RootWithChildrenRoundTrip)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100, typeB = 200;
     frameStore.RegisterType(typeA, "MyApp.Order");
@@ -1714,7 +1717,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, RootWithChildrenRoundTrip)
 TEST(TypeReferenceTreeBinarySerializerTest, UnresolvableTypeIsNamedQuestionMark)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     ClassID typeUnknown = 999;
@@ -1757,7 +1760,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, UnresolvableTypeIsNamedQuestionMark)
 TEST(TypeReferenceTreeBinarySerializerTest, NodeTypeIndexMatchesStringTablePosition)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID rootType = 100, middleType = 200, leafType = 300;
     frameStore.RegisterType(rootType, "MyApp.Root");
@@ -1810,7 +1813,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, NodeTypeIndexMatchesStringTablePosit
 TEST(TypeReferenceTreeBinarySerializerTest, AllRootCategoriesRoundTrip)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     RootCategory categories[] = {
         RootCategory::Stack, RootCategory::StaticVariable, RootCategory::Finalizer,
@@ -1861,7 +1864,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, AllRootCategoriesRoundTrip)
 TEST(TypeReferenceTreeBinarySerializerTest, DeepHierarchyRoundTrip)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     const int depth = 5;
     for (int i = 0; i <= depth; i++)
@@ -1913,7 +1916,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, DeepHierarchyRoundTrip)
 TEST(TypeReferenceTreeBinarySerializerTest, LargeInstanceCountEncodesCorrectly)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     frameStore.RegisterType(typeA, "HeavyType");
@@ -1940,7 +1943,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, LargeInstanceCountEncodesCorrectly)
 TEST(TypeReferenceTreeBinarySerializerTest, BinarySmallerThanJson)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     for (int i = 0; i < 50; i++)
     {
@@ -1967,7 +1970,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, BinarySmallerThanJson)
 TEST(TypeReferenceTreeBinarySerializerTest, StaticFieldNameRoundTrip)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     frameStore.RegisterType(typeA, "System.Collections.Generic.List`1");
@@ -1997,7 +2000,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, StaticFieldNameRoundTrip)
 TEST(TypeReferenceTreeBinarySerializerTest, TypeNamesAreNamespaceQualified)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     ClassID typeB = 200;
@@ -2023,7 +2026,7 @@ TEST(TypeReferenceTreeBinarySerializerTest, TypeNamesAreNamespaceQualified)
 TEST(TypeReferenceTreeJsonSerializerTest, TypeNamesAreNamespaceQualified)
 {
     TypeReferenceTree tree;
-    MockFrameStore frameStore;
+    FakeFrameStore frameStore;
 
     ClassID typeA = 100;
     ClassID typeB = 200;
