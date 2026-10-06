@@ -21,6 +21,7 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
         private readonly string _framework;
         private readonly string _testOutputPath;
         private readonly bool _enableProfiler;
+        private bool _enableTracer;
 
         internal EnvironmentHelper(string framework, bool enableTracer, bool enableProfiler)
         {
@@ -152,6 +153,7 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
         internal void EnableTracer()
         {
+            _enableTracer = true;
             AddTracerEnvironmentVariables();
         }
 
@@ -232,12 +234,13 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
         internal string GenerateLoaderConfigFile()
         {
             var profilerPath = GetProfilerNativeLibraryPath();
-            var tracerPath = GetTracerNativeLibraryPath();
             var architecture = GetArchitectureSubfolder(IsAlpine);
+            var profilerLine = $"PROFILER;{{BD1A650D-AC5D-4896-B64F-D6FA25D6B26A}};{architecture};{profilerPath}";
+            var tracerLine = _enableTracer
+                ? $"TRACER;{{50DA5EED-F1ED-B00B-1055-5AFE55A1ADE5}};{architecture};{GetTracerNativeLibraryPath()}"
+                : null;
 
-            return WriteLoaderConfigFile(
-                $"PROFILER;{{BD1A650D-AC5D-4896-B64F-D6FA25D6B26A}};{architecture};{profilerPath}",
-                $"TRACER;{{50DA5EED-F1ED-B00B-1055-5AFE55A1ADE5}};{architecture};{tracerPath}");
+            return WriteLoaderConfigFile(profilerLine, tracerLine);
         }
 
         internal void PopulateEnvironmentVariables(StringDictionary environmentVariables, MockDatadogAgent agent, int profilingExportIntervalInSeconds, string serviceName)
@@ -586,7 +589,10 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
                 {
                     using var writer = new StreamWriter(stream, leaveOpen: true);
                     writer.WriteLine(profilerLine);
-                    writer.WriteLine(tracerLine);
+                    if (tracerLine is not null)
+                    {
+                        writer.WriteLine(tracerLine);
+                    }
                 }
 
                 return path;
