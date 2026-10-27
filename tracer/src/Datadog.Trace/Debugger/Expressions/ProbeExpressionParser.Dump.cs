@@ -236,7 +236,7 @@ internal partial class ProbeExpressionParser<T>
     {
         if (Redaction.IsSupportedDictionary(value))
         {
-            return DumpCollection(value, typeof(IDictionary), name: null);
+            return DumpCollection(value, isDictionary: true, name: null);
         }
 
         return IsMicrosoftKeyValueCollection(value.GetType()) ? declaredType.FullName : null;
@@ -432,7 +432,7 @@ internal partial class ProbeExpressionParser<T>
             (value is null || Redaction.IsSupportedDictionary(value) || Redaction.IsSupportedCollection(value)) &&
             (IsTypeSupportIndex(type, out var assignableFrom) || IsGenericDictionaryInterface(type)))
         {
-            return DumpCollection(value, assignableFrom ?? typeof(IDictionary), name);
+            return DumpCollection(value, isDictionary: assignableFrom is null || assignableFrom == typeof(IDictionary), name);
         }
 
         if (hasName)
@@ -456,7 +456,7 @@ internal partial class ProbeExpressionParser<T>
                    $"{name}{type?.FullName}";
     }
 
-    private string DumpCollection(object value, Type assignableFrom, string name)
+    private string DumpCollection(object value, bool isDictionary, string name)
     {
         var sb = StringBuilderCache.Acquire();
         try
@@ -472,7 +472,6 @@ internal partial class ProbeExpressionParser<T>
                 return sb.ToString();
             }
 
-            var isDictionary = assignableFrom == typeof(IDictionary);
             var enumerator = isDictionary ? ((IDictionary)value).GetEnumerator() : ((IEnumerable)value).GetEnumerator();
             try
             {
