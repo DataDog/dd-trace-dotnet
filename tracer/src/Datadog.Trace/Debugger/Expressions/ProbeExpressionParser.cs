@@ -48,6 +48,7 @@ internal partial class ProbeExpressionParser<T>
     private ParserContext _parserContext;
     private CaptureLimitInfo? _captureLimitInfo;
     private bool _hasRedaction;
+    private ConstantExpression _redactedValue;
 
     static ProbeExpressionParser()
     {
@@ -354,17 +355,17 @@ internal partial class ProbeExpressionParser<T>
 
                             if (readerValue == This)
                             {
-                                return GetParameterExpression(parameters, ScopeMemberKind.This);
+                                return RedactIfRedactedType(GetParameterExpression(parameters, ScopeMemberKind.This), null, readerValue);
                             }
 
                             if (readerValue == Return)
                             {
-                                return GetParameterExpression(parameters, ScopeMemberKind.Return);
+                                return RedactIfRedactedType(GetParameterExpression(parameters, ScopeMemberKind.Return), null, readerValue);
                             }
 
                             if (readerValue == Exceptions)
                             {
-                                return GetParameterExpression(parameters, ScopeMemberKind.Exception);
+                                return RedactIfRedactedType(GetParameterExpression(parameters, ScopeMemberKind.Exception), null, readerValue);
                             }
 
                             if (readerValue == Duration)
@@ -381,7 +382,7 @@ internal partial class ProbeExpressionParser<T>
                                     return Expression.Parameter(UndefinedValueType, UndefinedValueDump);
                                 }
 
-                                return itParameter;
+                                return RedactIfRedactedType(itParameter, null, readerValue);
                             }
 
                             if (readerValue == Key)
@@ -394,7 +395,7 @@ internal partial class ProbeExpressionParser<T>
 
                                 if (TryGetCollectionIteratorProperty(itParameter, nameof(KeyValuePair<int, int>.Key), out var keyExpression))
                                 {
-                                    return keyExpression;
+                                    return RedactIfRedactedType(keyExpression, null, readerValue);
                                 }
 
                                 AddError(readerValue, $"{readerValue} is only supported when iterating over dictionary entries");
@@ -411,7 +412,7 @@ internal partial class ProbeExpressionParser<T>
 
                                 if (TryGetCollectionIteratorProperty(itParameter, nameof(KeyValuePair<int, int>.Value), out var valueExpression))
                                 {
-                                    return valueExpression;
+                                    return RedactIfRedactedType(valueExpression, null, readerValue);
                                 }
 
                                 AddError(readerValue, $"{readerValue} is only supported when iterating over dictionary entries");
