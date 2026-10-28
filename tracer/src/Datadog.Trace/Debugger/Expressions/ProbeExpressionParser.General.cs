@@ -567,7 +567,7 @@ internal partial class ProbeExpressionParser<T>
 
     private ConstantExpression RedactedValue()
     {
-        return _redactedValue ??= Expression.Constant(RedactedValueDump);
+        return _redactedValue ??= Expression.Constant(ProbeExpressionParserHelper.RedactedPlaceholder);
     }
 
     // By reference, so a literal "{redacted}" in an expression is never taken for the placeholder.
