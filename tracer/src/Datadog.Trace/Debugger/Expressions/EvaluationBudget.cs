@@ -13,6 +13,9 @@ using Datadog.Trace.SourceGenerators;
 
 namespace Datadog.Trace.Debugger.Expressions;
 
+// Besides the time budget, the budget carries whether a runtime redaction guard redacted a value: every compiled
+// expression already receives it by reference, so the flag costs a store only when a guard fires. The evaluator clears
+// it before each compiled expression and reads it after, so each redaction is reported for its own expression.
 internal struct EvaluationBudget
 {
     private const int OperationsBeforeTimeCheck = 32;
@@ -24,6 +27,8 @@ internal struct EvaluationBudget
     private int _operationsUntilTimeCheck;
     private int _budgetMilliseconds;
     private EvaluationBudgetState _state;
+
+    private bool _hasRuntimeRedaction;
 
     private EvaluationBudget(long deadlineTimestamp, int budgetMilliseconds)
     {
@@ -63,6 +68,11 @@ internal struct EvaluationBudget
     internal static void ThrowIfExceededImmediately(ref EvaluationBudget budget)
     {
         budget.ThrowIfExceededImmediately();
+    }
+
+    internal static void MarkRuntimeRedaction(ref EvaluationBudget budget)
+    {
+        budget._hasRuntimeRedaction = true;
     }
 
     // .NET 6+ keys its process-wide Regex cache, shared with customer code, on the match timeout: each distinct
@@ -167,6 +177,22 @@ internal struct EvaluationBudget
     internal void MarkTimedOut()
     {
         _state = EvaluationBudgetState.TimedOut;
+    }
+
+    internal void ClearRuntimeRedaction()
+    {
+        _hasRuntimeRedaction = false;
+    }
+
+    internal bool TakeRuntimeRedaction()
+    {
+        if (!_hasRuntimeRedaction)
+        {
+            return false;
+        }
+
+        _hasRuntimeRedaction = false;
+        return true;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
