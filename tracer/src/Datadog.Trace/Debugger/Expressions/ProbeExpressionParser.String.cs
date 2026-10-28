@@ -40,7 +40,7 @@ internal partial class ProbeExpressionParser<T>
 
         var pattern = ParseTree(reader, parameters, itParameter);
         var matchesMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(RegexIsMatch), [typeof(string), typeof(string), typeof(EvaluationBudget).MakeByRefType()]);
-        return RedactOperation(source, Expression.Call(null, matchesMethod, source, pattern, _evaluationBudgetParameterExpression));
+        return RedactOperation(source, pattern, Expression.Call(null, matchesMethod, source, pattern, _evaluationBudgetParameterExpression));
     }
 
     private Expression Contains(JsonTextReader reader, List<ParameterExpression> parameters, ParameterExpression itParameter)
@@ -78,8 +78,8 @@ internal partial class ProbeExpressionParser<T>
         }
 
         var lengthExpr = Expression.Subtract(endIndex, startIndex);
-        return RedactOperation(
-            source,
+        return RedactOperationWithCheck(
+            CombineRedactionChecks(CombineRedactionChecks(CombineRedactionChecks(null, source), startIndex), endIndex),
             Expression.Block(
                 BudgetCheck(),
                 Expression.Call(source, substringMethod, startIndex, lengthExpr)));
@@ -130,6 +130,7 @@ internal partial class ProbeExpressionParser<T>
         var parameter = ParseTree(reader, parameters, itParameter);
         return RedactOperation(
             source,
+            parameter,
             Expression.Block(
                 BudgetCheck(),
                 Expression.Call(source, method, parameter)));
