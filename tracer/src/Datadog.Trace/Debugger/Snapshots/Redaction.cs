@@ -154,6 +154,8 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         private RedactionCache<string> _dataKeyCache = new(MaxCachedDataKeys);
 
+        private bool _hasRedactedTypePrefixes;
+
         [TestingAndPrivateOnly]
         internal Redaction()
         {
@@ -262,6 +264,8 @@ namespace Datadog.Trace.Debugger.Snapshots
         [TestingOnly]
         internal int CachedDataKeysCount => Volatile.Read(ref _dataKeyCache).Count;
 #pragma warning restore DD0002
+
+        internal bool HasConfiguredRedactedTypes => _redactedTypes.Count > 0 || _hasRedactedTypePrefixes;
 
         internal static bool IsSafeToCallToString(Type? type)
         {
@@ -500,6 +504,20 @@ namespace Datadog.Trace.Debugger.Snapshots
             return max;
         }
 
+        // A runtime type is closed, and no denied type is a generic definition, so a reference compare is enough.
+        private static bool IsDeniedRuntimeType(Type runtimeType)
+        {
+            foreach (var deniedType in DeniedTypes)
+            {
+                if (ReferenceEquals(deniedType, runtimeType))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         internal bool IsRedactedType(Type? type)
         {
             return type is not null && IsRedactedTypeCached(ref _typeCache, type, inherited: false);
@@ -525,6 +543,55 @@ namespace Datadog.Trace.Debugger.Snapshots
             redacted = inherited ? CheckForInheritedRedactedType(type) : CheckForRedactedType(type);
             AddUnlessCollectible(cache, ref cacheField, type, redacted);
             return redacted;
+        }
+
+        // A runtime type, from GetType(), is never Nullable. Without configured redacted types only a denied type is
+        // redacted, so the cache lookup is skipped.
+        internal bool IsRedactedRuntimeType(Type runtimeType)
+        {
+            return HasConfiguredRedactedTypes ? IsRedactedType(runtimeType) : IsDeniedRuntimeType(runtimeType);
+        }
+
+        // Whether a value of this declared type can have a redacted runtime type that the declared type doesn't show.
+        // Without configured redacted types only a denied type is redacted, so only its base types can hide one.
+        internal bool CanHaveRedactedRuntimeType(Type declaredType)
+        {
+            if (declaredType.IsValueType)
+            {
+                return false;
+            }
+
+            if (declaredType.IsArray)
+            {
+                // Arrays are sealed but covariant: a Base[] or object[] can hold a Secret[].
+                var elementType = declaredType.GetElementType()!;
+                while (elementType.IsArray)
+                {
+                    elementType = elementType.GetElementType()!;
+                }
+
+                return HasConfiguredRedactedTypes && !elementType.IsValueType && !elementType.IsSealed;
+            }
+
+            if (declaredType.IsSealed)
+            {
+                return false;
+            }
+
+            if (HasConfiguredRedactedTypes)
+            {
+                return true;
+            }
+
+            foreach (var deniedType in DeniedTypes)
+            {
+                if (declaredType.IsAssignableFrom(deniedType))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private bool CheckForInheritedRedactedType(Type type)
@@ -804,6 +871,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             {
                 if (type.EndsWith('*'))
                 {
+                    _hasRedactedTypePrefixes = true;
 #if NETCOREAPP3_1_OR_GREATER
                     _typeTrie.Insert(type[..^1]);
 #else
