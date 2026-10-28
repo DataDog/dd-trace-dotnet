@@ -13,6 +13,9 @@ namespace Datadog.Trace.Debugger.Expressions;
 
 internal static class ProbeExpressionParserHelper
 {
+    // The variable that stores whether a runtime redaction check ran and what it found.
+    internal const string RedactionCheckStateVariableName = "$dd_el_redacted";
+
     private static readonly ConcurrentDictionary<ReflectionMethodIdentifier, MethodInfo> Methods = new();
 
     internal static readonly Type UndefinedValueType = typeof(UndefinedValue);
