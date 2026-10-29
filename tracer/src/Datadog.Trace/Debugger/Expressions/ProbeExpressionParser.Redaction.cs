@@ -31,6 +31,7 @@ internal partial class ProbeExpressionParser<T>
 
     private static readonly MethodInfo IsRedactedRuntimeValueMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]);
     private static readonly MethodInfo MarkRuntimeRedactionMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(EvaluationBudget), nameof(EvaluationBudget.MarkRuntimeRedaction), [typeof(EvaluationBudget).MakeByRefType()]);
+    private static readonly MethodInfo MarkSkippedItemMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(EvaluationBudget), nameof(EvaluationBudget.MarkSkippedItem), [typeof(EvaluationBudget).MakeByRefType()]);
     private static readonly MethodInfo IsRedactedStringKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedStringKey), [typeof(string)]);
     private static readonly MethodInfo IsRedactedObjectKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedObjectKey), [typeof(object)]);
     private static readonly MethodInfo IsRedactedEntryKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedEntryKey), [typeof(object)]);
@@ -696,7 +697,7 @@ internal partial class ProbeExpressionParser<T>
     private RedactionGuardScope? EnterPredicateRedactionGuardScope(ParameterExpression item)
     {
         var outerScope = _predicateRedactionGuardScope;
-        _predicateRedactionGuardScope = new RedactionGuardScope(CurrentRedactionGuardScope, item, evaluationBudget: null);
+        _predicateRedactionGuardScope = new RedactionGuardScope(CurrentRedactionGuardScope, item, _evaluationBudgetParameterExpression);
         return outerScope;
     }
 
@@ -779,17 +780,16 @@ internal partial class ProbeExpressionParser<T>
         }
 
         // Wraps a check so it runs once per entry of the block: consumers are nested, and and/or short-circuits, so which
-        // guard runs first isn't known at compile time. Only a redaction in the root block is reported, through the
-        // evaluation budget.
+        // guard runs first isn't known at compile time. A redaction in the root block is reported through the evaluation
+        // budget. One in a predicate only makes that item not match, so any skips it, filter drops it and all is false. It
+        // marks the budget only so the evaluator can log the skip, and the store runs only when the item is redacted.
         internal BinaryExpression MemoizeCheck(Expression check)
         {
             var state = DeclareVariable(typeof(int), ProbeExpressionParserHelper.RedactionCheckStateVariableName);
             _checkStates.Add(state);
-            Expression redacted = Expression.Constant(CheckedRedacted);
-            if (_evaluationBudget is not null)
-            {
-                redacted = Expression.Block(Expression.Call(MarkRuntimeRedactionMethod, _evaluationBudget), redacted);
-            }
+            var redacted = Expression.Block(
+                Expression.Call(Parent is null ? MarkRuntimeRedactionMethod : MarkSkippedItemMethod, _evaluationBudget),
+                Expression.Constant(CheckedRedacted));
 
             return Expression.Equal(
                 Expression.Condition(
