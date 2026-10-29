@@ -27,6 +27,10 @@ internal struct EvaluationBudget
     // expression already receives the budget by reference.
     private bool _hasRuntimeRedaction;
 
+    // Set when a guard of a predicate's item redacts it, which only makes that item not match. A guard stores it only
+    // then, and the evaluator logs the skip once per probe.
+    private bool _hasSkippedItem;
+
     private EvaluationBudget(long deadlineTimestamp)
     {
         _deadlineOrRemainingStopwatchTicks = deadlineTimestamp;
@@ -69,6 +73,11 @@ internal struct EvaluationBudget
     internal static void MarkRuntimeRedaction(ref EvaluationBudget budget)
     {
         budget._hasRuntimeRedaction = true;
+    }
+
+    internal static void MarkSkippedItem(ref EvaluationBudget budget)
+    {
+        budget._hasSkippedItem = true;
     }
 
     private static long ToStopwatchTicks(int milliseconds)
@@ -169,6 +178,17 @@ internal struct EvaluationBudget
         }
 
         _hasRuntimeRedaction = false;
+        return true;
+    }
+
+    internal bool TakeSkippedItem()
+    {
+        if (!_hasSkippedItem)
+        {
+            return false;
+        }
+
+        _hasSkippedItem = false;
         return true;
     }
 
