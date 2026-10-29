@@ -1015,7 +1015,7 @@ namespace Datadog.Trace.Debugger.Expressions
                     return evaluator;
                 }
 
-                var newEvaluator = new ProbeExpressionEvaluator(Templates, Condition, Metric, SpanDecorations, CaptureExpressions, MaxEvaluationTimeInMilliseconds, ProbeInfo.ProbeId);
+                var newEvaluator = new ProbeExpressionEvaluator(ProbeInfo.ProbeId, Templates, Condition, Metric, SpanDecorations, CaptureExpressions, MaxEvaluationTimeInMilliseconds);
                 var previousEvaluator = Interlocked.CompareExchange(ref _evaluator, newEvaluator, null);
                 return previousEvaluator ?? newEvaluator;
             }
