@@ -64,7 +64,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
 
         public async Task StopAsync()
         {
-            if (_exportLoopTask != null)
+            if (_exportLoopTask is not null)
             {
                 // Stop the periodic exports, and wait for any in-flight export to complete
                 _processExit.TrySetResult(true);
@@ -91,7 +91,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
 
         public void CollectObservableInstruments()
         {
-            if (_listener != null)
+            if (_listener is not null)
             {
                 try
                 {

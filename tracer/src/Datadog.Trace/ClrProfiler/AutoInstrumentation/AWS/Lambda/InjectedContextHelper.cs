@@ -116,7 +116,7 @@ internal static class InjectedContextHelper
             else if (nextKey < end && depth < MaxDepth && !IsKey(json, end))
             {
                 var replacement = StripEncodedJson(json, start, end, depth);
-                if (replacement != null)
+                if (replacement is not null)
                 {
                     builder ??= StringBuilderCache.Acquire(json.Length);
                     builder.Append(json, copyFrom, start - copyFrom);
@@ -139,7 +139,7 @@ internal static class InjectedContextHelper
 
     private static string KeepOriginal(StringBuilder? builder, string json)
     {
-        if (builder != null)
+        if (builder is not null)
         {
             StringBuilderCache.Release(builder);
         }
@@ -325,7 +325,7 @@ internal static class InjectedContextHelper
         }
         finally
         {
-            if (buffer != null)
+            if (buffer is not null)
             {
                 ArrayPool<byte>.Shared.Return(buffer);
             }

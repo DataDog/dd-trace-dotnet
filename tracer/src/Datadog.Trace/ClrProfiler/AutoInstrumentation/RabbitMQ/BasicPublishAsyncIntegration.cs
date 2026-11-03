@@ -48,7 +48,7 @@ public sealed class BasicPublishAsyncIntegration
         var scope = RabbitMQIntegration.CreateScope(tracer, out var tags, BasicPublishIntegration.Command, spanKind: SpanKinds.Producer, exchange: exchange, routingKey: routingKey, host: instance?.Session?.Connection?.Endpoint?.HostName);
 
         // Tags is not null if span is not null, but keep analysis happy, as there's no attribute for that
-        if (scope != null && tags is not null)
+        if (scope is not null && tags is not null)
         {
             tracer.CurrentTraceSettings.Schema.RemapPeerService(tags);
 
