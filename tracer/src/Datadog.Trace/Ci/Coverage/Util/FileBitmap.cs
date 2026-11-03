@@ -675,7 +675,7 @@ internal readonly unsafe ref struct FileBitmap
         var idx = (uint)line - 1;
 
         // Lines outside the bitmap (including 0 and negative values, which wrap around) have no bit to set.
-        if (_bitmap == null || idx >= (uint)BitCount)
+        if (_bitmap is null || idx >= (uint)BitCount)
         {
             return;
         }
@@ -708,7 +708,7 @@ internal readonly unsafe ref struct FileBitmap
         var idx = (uint)line - 1;
 
         // Lines outside the bitmap (including 0 and negative values, which wrap around) are never set.
-        if (_bitmap == null || idx >= (uint)BitCount)
+        if (_bitmap is null || idx >= (uint)BitCount)
         {
             return false;
         }

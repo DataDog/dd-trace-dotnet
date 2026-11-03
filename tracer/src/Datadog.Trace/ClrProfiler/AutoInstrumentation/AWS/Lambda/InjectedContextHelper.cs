@@ -128,7 +128,7 @@ internal static class InjectedContextHelper
             start = json.IndexOf('"', end);
         }
 
-        if (builder == null)
+        if (builder is null)
         {
             return json;
         }
@@ -205,7 +205,7 @@ internal static class InjectedContextHelper
     private static string? StripEncodedJson(string json, int start, int end, int depth)
     {
         var decoded = DecodeString(json, start, end);
-        if (decoded == null || !StartsWithObject(decoded))
+        if (decoded is null || !StartsWithObject(decoded))
         {
             return null;
         }

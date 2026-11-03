@@ -38,7 +38,7 @@ namespace Datadog.Trace.OpenTracing
         public string Get(string key)
         {
             _headers.TryGetValues(key, out IEnumerable<string> values);
-            if (values == null)
+            if (values is null)
             {
                 return null;
             }
@@ -58,7 +58,7 @@ namespace Datadog.Trace.OpenTracing
         {
             foreach (KeyValuePair<string, IEnumerable<string>> header in _headers)
             {
-                yield return new KeyValuePair<string, string>(header.Key, header.Value == null ? null : string.Join(",", header.Value));
+                yield return new KeyValuePair<string, string>(header.Key, header.Value is null ? null : string.Join(",", header.Value));
             }
         }
 

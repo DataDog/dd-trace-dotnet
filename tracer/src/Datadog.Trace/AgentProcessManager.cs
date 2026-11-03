@@ -164,7 +164,7 @@ namespace Datadog.Trace
         {
             if (azureAppServiceSettings.DebugModeEnabled)
             {
-                if (EnvironmentHelpers.GetEnvironmentVariable(ConfigurationKeys.Agent.LogLevel) == null)
+                if (EnvironmentHelpers.GetEnvironmentVariable(ConfigurationKeys.Agent.LogLevel) is null)
                 {
                     // This ensures that a single setting from applicationConfig can enable debug logs for every aspect of the extension
                     EnvironmentHelpers.SetEnvironmentVariable(ConfigurationKeys.Agent.LogLevel, "debug");
@@ -387,7 +387,7 @@ namespace Datadog.Trace
                 return;
             }
 
-            if (metadata.Process == null)
+            if (metadata.Process is null)
             {
                 Log.Information("{AgentPath} is now healthy.", metadata.ProcessPath);
             }
@@ -560,7 +560,7 @@ namespace Datadog.Trace
                 if (await host.CheckHealthAsync(metadata).ConfigureAwait(false))
                 {
                     metadata.HealthySinceMs = host.GetTimestampMs();
-                    if (metadata.Process == null || metadata.Process.HasExited)
+                    if (metadata.Process is null || metadata.Process.HasExited)
                     {
                         // The health check passed because of another instance, not the one we started
                         Log.Information(
@@ -579,7 +579,7 @@ namespace Datadog.Trace
                     return;
                 }
 
-                if (metadata.Process == null || metadata.Process.HasExited)
+                if (metadata.Process is null || metadata.Process.HasExited)
                 {
                     // Retried with backoff, so not an Error
                     var failures = metadata.SequentialFailures + 1;
@@ -654,7 +654,7 @@ namespace Datadog.Trace
         private static bool TryStopOwnProcess(ProcessMetadata metadata, bool firstAttempt)
         {
             var process = metadata.Process;
-            if (process == null)
+            if (process is null)
             {
                 return true;
             }
@@ -753,7 +753,7 @@ namespace Datadog.Trace
         internal static bool RecordOwnProcessExit(ProcessMetadata metadata)
         {
             var process = metadata.Process;
-            if (process == null)
+            if (process is null)
             {
                 return false;
             }
@@ -985,7 +985,7 @@ namespace Datadog.Trace
                     LastHealthCheckFailure = FailureReasons.NoResponse;
                 }
 
-                return LastHealthCheckFailure == null;
+                return LastHealthCheckFailure is null;
             }
 
             private bool NamedPipeIsBound()

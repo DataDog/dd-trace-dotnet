@@ -60,7 +60,7 @@ namespace Datadog.Trace.Debugger.Instrumentation.Collections
             }
 
             // A removed probe has no processor. This keeps a method still running its reverted instrumentation off the lock.
-            if (ProbeExpressionsProcessor.Instance.Get(probeId) == null)
+            if (ProbeExpressionsProcessor.Instance.Get(probeId) is null)
             {
                 return ProbeData.Empty;
             }
@@ -79,7 +79,7 @@ namespace Datadog.Trace.Debugger.Instrumentation.Collections
                 // an entry built from a processor that is being removed is stored before RemoveProbes clears it.
                 var processor = ProbeExpressionsProcessor.Instance.Get(probeId);
 
-                if (processor == null)
+                if (processor is null)
                 {
                     return ProbeData.Empty;
                 }
