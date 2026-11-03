@@ -67,7 +67,7 @@ internal static class TestingPlatformModuleLocator
         }
 
         folders = assemblyPaths.Select(Path.GetDirectoryName)
-                               .Where(folder => !StringUtil.IsNullOrEmpty(folder))
+                               .Where(static folder => !StringUtil.IsNullOrEmpty(folder))
                                .Distinct(FilePathComparison.Comparer)
                                .ToList()!;
         return folders.Count > 0;
@@ -160,8 +160,8 @@ internal static class TestingPlatformModuleLocator
 
             return Directory.EnumerateFiles(modulesDirectory, "*.txt")
                             .SelectMany(File.ReadAllLines)
-                            .Where(line => !StringUtil.IsNullOrWhiteSpace(line))
-                            .Select(line => line.Trim())
+                            .Where(static line => !StringUtil.IsNullOrWhiteSpace(line))
+                            .Select(static line => line.Trim())
                             .ToList();
         }
         catch (Exception ex)

@@ -729,7 +729,7 @@ namespace Datadog.Trace.Coverage.Collector
 
                 var fileOffset = 0;
                 var fileBitmapBuffer = stackalloc byte[512];
-                foreach (var fileMetadata in fileDictionaryIndex.Values.OrderBy(v => v.Index))
+                foreach (var fileMetadata in fileDictionaryIndex.Values.OrderBy(static v => v.Index))
                 {
                     var maxLine = fileMetadata.MaxLine;
                     lstMetadataInstructions.Add(Instruction.Create(OpCodes.Ldarg_0));

@@ -26,7 +26,7 @@ namespace Datadog.Trace.Coverage.Collector;
 /// </remarks>
 internal static class PackageAssemblyLocator
 {
-    private static readonly Lazy<string[]> HostRuntimeIdentifiers = new(() => GetHostRuntimeIdentifiers().Distinct(StringComparer.Ordinal).ToArray());
+    private static readonly Lazy<string[]> HostRuntimeIdentifiers = new(static () => GetHostRuntimeIdentifiers().Distinct(StringComparer.Ordinal).ToArray());
     private static readonly ConcurrentDictionary<string, Lazy<Dictionary<string, string[]>>> CachedAssetPaths = new(FilePathComparison.Comparer);
 
     /// <summary>
@@ -104,7 +104,7 @@ internal static class PackageAssemblyLocator
             }
         }
 
-        return candidates.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
+        return candidates.ToDictionary(static pair => pair.Key, static pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -226,8 +226,8 @@ internal static class PackageAssemblyLocator
         if (library["runtimeTargets"] is JObject runtimeTargets)
         {
             var groups = runtimeTargets.Properties()
-                                       .Where(asset => asset.Value is JObject metadata && GetString(metadata["assetType"]) == "runtime")
-                                       .ToLookup(asset => GetString(asset.Value["rid"]));
+                                       .Where(static asset => asset.Value is JObject metadata && GetString(metadata["assetType"]) == "runtime")
+                                       .ToLookup(static asset => GetString(asset.Value["rid"]));
             // The host selects one managed asset group for the entire package, including an empty group marked by _._.
             var match = groups.Count > 0 ? HostRuntimeIdentifiers.Value.FirstOrDefault(groups.Contains) : null;
             if (match is not null)
@@ -345,7 +345,7 @@ internal static class PackageAssemblyLocator
         try
         {
             return Directory.EnumerateFiles(directory, searchPattern, SearchOption.TopDirectoryOnly)
-                            .OrderBy(path => path, FilePathComparison.Comparer)
+                            .OrderBy(static path => path, FilePathComparison.Comparer)
                             .ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
