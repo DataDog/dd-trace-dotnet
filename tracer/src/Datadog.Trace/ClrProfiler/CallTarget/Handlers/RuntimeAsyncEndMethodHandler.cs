@@ -135,7 +135,7 @@ internal static class RuntimeAsyncEndMethodHandler<TIntegration, TTarget, TDecla
             // allowed to skip OnMethodEnd, unless it is a CallTargetBubbleUpException (e.g. an AppSec block)
             try
             {
-                OnAsyncMethodEnd(instance, null, exception, in state);
+                OnAsyncMethodEnd(instance, returnValue: null, exception, in state);
             }
             catch (Exception ex) when (!CallTargetBubbleUpException.IsCallTargetBubbleUpException(ex))
             {
@@ -148,7 +148,7 @@ internal static class RuntimeAsyncEndMethodHandler<TIntegration, TTarget, TDecla
             // A state-machine async method returns a task even if its body throws before its first
             // suspension. OnMethodEnd sees the failure in that task, with a null exception argument.
             var handed = exception is null ? CompletedValue : RuntimeAsyncHelper.CreateFailed<TDeclaredReturn>(exception);
-            var returned = OnMethodEnd(instance, handed, null, in state).GetReturnValue();
+            var returned = OnMethodEnd(instance, handed, exception: null, in state).GetReturnValue();
 
             // When an exception is propagating the rewritten method rethrows it, so the return
             // value never reaches the caller and there is nothing to honour.

@@ -969,7 +969,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                    .FinalizeSnapshot(
                         methodName,
                         typeFullName,
-                        null);
+                        probeFilePath: null);
 
                 var snapshot = GetSnapshotJson();
                 return snapshot;
@@ -1070,7 +1070,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                 return this;
             }
 
-            var stackFrames = (new StackTrace(true).GetFrames() ?? Array.Empty<StackFrame>())
+            var stackFrames = (new StackTrace(fNeedFileInfo: true).GetFrames() ?? Array.Empty<StackFrame>())
                              .SkipWhile(static frame => frame?.GetMethod()?.DeclaringType?.Namespace?.StartsWithOrdinal("Datadog") == true).ToArray();
 
             JsonWriter.WritePropertyName("stack");

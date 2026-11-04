@@ -148,7 +148,7 @@ internal static class RuntimeAsyncEndMethodHandler<TIntegration, TTarget, TRetur
             var declared = exception is null
                                ? RuntimeAsyncHelper.CreateCompletedFromResult<TReturn, TDeclaredReturn>(returnValue)
                                : RuntimeAsyncHelper.CreateFailed<TReturn, TDeclaredReturn>(exception);
-            var returned = OnMethodEnd(instance, declared, null, in state).GetReturnValue();
+            var returned = OnMethodEnd(instance, declared, exception: null, in state).GetReturnValue();
 
             // When an exception is propagating the rewritten method rethrows it, so the return value
             // never reaches the caller and there is nothing to honour.

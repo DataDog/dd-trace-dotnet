@@ -178,7 +178,7 @@ internal static class FeatureFlagsSdk
         // Only ExposureHook reads it, and only for exposures.
         if (_exposureHookCreated && context is not null && resolution.FlagMetadata is { } metadata && metadata.GetBool(FeatureFlagMetadataKeys.DoLog) == true)
         {
-            Results.GetValue(metadata, static _ => new ResultState(null, null, null)).EvaluatedContext = context;
+            Results.GetValue(metadata, static _ => new ResultState(hookFeatures: null, evaluationFeatures: null, pendingExposure: null)).EvaluatedContext = context;
         }
 
         return resolution;
@@ -265,7 +265,7 @@ internal static class FeatureFlagsSdk
                         default,
                         default,
                         "FeatureFlagsSdk is disabled",
-                        ToMetadata(null, evalTimeMs, false));
+                        ToMetadata(metadata: null, evalTimeMs, deferredExposure: false));
         }
 
         var errorType = ToErrorType(evaluation.Reason, evaluation.Error);

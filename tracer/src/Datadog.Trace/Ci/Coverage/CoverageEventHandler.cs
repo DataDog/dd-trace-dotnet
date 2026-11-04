@@ -110,7 +110,7 @@ internal abstract class CoverageEventHandler
             // Some of this test's code ran without coverage probes, and the global coverage is already marked
             // incomplete. Report no coverage for the test, as for an aborted session, instead of a partial set that
             // test impact analysis would rely on.
-            context.DisposeWhenExecutionContextsAreInactive(null, _recordContextDisposed, handle.Admission);
+            context.DisposeWhenExecutionContextsAreInactive(onBeforeDisposed: null, _recordContextDisposed, handle.Admission);
             return null;
         }
 
@@ -139,7 +139,7 @@ internal abstract class CoverageEventHandler
                 }
                 else
                 {
-                    context.DisposeWhenExecutionContextsAreInactive(null, _recordContextDisposed);
+                    context.DisposeWhenExecutionContextsAreInactive(onBeforeDisposed: null, _recordContextDisposed);
                 }
             }
             finally
@@ -173,7 +173,7 @@ internal abstract class CoverageEventHandler
 
             _contextDiagnostics.RecordClosed();
             MarkGlobalCoverageIncomplete(reason);
-            context.DisposeWhenExecutionContextsAreInactive(null, _recordContextDisposed, handle.Admission);
+            context.DisposeWhenExecutionContextsAreInactive(onBeforeDisposed: null, _recordContextDisposed, handle.Admission);
         }
         catch
         {
