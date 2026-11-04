@@ -42,7 +42,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
             var listener = new MeterListener
             {
                 MeasurementsCompleted = _handler.OnMeasurementsCompleted,
-                InstrumentPublished = _handler.OnInstrumentPublished
+                InstrumentPublished = _handler.OnInstrumentPublished,
             };
 
             // Register measurement callbacks

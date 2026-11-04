@@ -928,14 +928,14 @@ namespace Datadog.Trace.Debugger.Expressions
                     LogProbe { CaptureSnapshot: false } => ProbeType.Log,
                     MetricProbe => ProbeType.Metric,
                     SpanDecorationProbe => ProbeType.SpanDecoration,
-                    _ => throw new ArgumentOutOfRangeException(nameof(probe), probe, "Unsupported probe type")
+                    _ => throw new ArgumentOutOfRangeException(nameof(probe), probe, "Unsupported probe type"),
                 };
 
                 var evaluateAt = location switch
                 {
                     ProbeLocation.Method => probe.EvaluateAt,
                     ProbeLocation.Line => EvaluateAt.Entry,
-                    _ => throw new InvalidOperationException($"Unsupported probe location: {location}")
+                    _ => throw new InvalidOperationException($"Unsupported probe location: {location}"),
                 };
 
                 var templates = default(DebuggerExpression?[]?);

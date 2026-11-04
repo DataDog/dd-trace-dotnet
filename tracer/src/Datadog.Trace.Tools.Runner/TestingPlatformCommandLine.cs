@@ -28,7 +28,7 @@ internal sealed class TestingPlatformCommandLine
     private static readonly string[] OptionsWithValue =
     [
         "--results-directory", "--results-directory-layout", "--config-file", "--diagnostic-output-directory", "--max-parallel-test-modules",
-        "--minimum-expected-tests", "--maximum-failed-tests", "--timeout", "-e", "--environment", "-v", "-verbosity", "--verbosity", "--output"
+        "--minimum-expected-tests", "--maximum-failed-tests", "--timeout", "-e", "--environment", "-v", "-verbosity", "--verbosity", "--output",
     ];
 
     // Options that change the output folders in ways this class doesn't reproduce.
@@ -38,7 +38,7 @@ internal sealed class TestingPlatformCommandLine
     private static readonly string[] FlagOptions =
     [
         "--no-restore", "--no-dependencies", "--no-ansi", "--no-progress", "--no-artifact-post-processing", "--no-launch-profile",
-        "--no-launch-profile-arguments", "--list-tests", "--list-devices", "--no-logo", "-nologo", "--nologo", "--no-banner", "-?", "-h", "--help"
+        "--no-launch-profile-arguments", "--list-tests", "--list-devices", "--no-logo", "-nologo", "--nologo", "--no-banner", "-?", "-h", "--help",
     ];
 
     // The forms of the MSBuild property option, followed by ':' and the property, or by the property in the next argument.
