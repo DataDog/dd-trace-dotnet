@@ -3013,6 +3013,7 @@ namespace Datadog.Trace.Tests.Debugger
         [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},""password""]}")]
         [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpasswordx"",1,9]}]}")]
         [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[{""substring"":[""xxpasswordxx"",1,11]},1,9]}]}")]
+        [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpasswordx"",1,{""len"":""abcdefghi""}]}]}")]
         [InlineData(@"{""len"":{""ref"":""password""}}")]
         [InlineData(@"{""eq"":[{""ref"":""pin""},1234]}")]
         [InlineData(@"{""getmember"":[{""ref"":""session""},""Id""]}")]
@@ -3051,6 +3052,7 @@ namespace Datadog.Trace.Tests.Debugger
         [Theory]
         [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpublicx"",1,7]}]}")]
         [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[{""substring"":[""xxpublicxx"",1,9]},1,7]}]}")]
+        [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpublicx"",1,{""len"":""abcdefg""}]}]}")]
         public void ProbeExpressionParser_ConstantComputedKey_IsFoldedAndReturnsValue(string json)
         {
             var scopeMembers = CreateScopeMembers();
