@@ -119,7 +119,7 @@ internal partial class ProbeExpressionParser<T>
         scopeMembers.Add(value);
         var declaredType = Nullable.GetUnderlyingType(expression.Type) ?? expression.Type;
         var isRedacted = Expression.Call(
-            GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]),
+            IsRedactedRuntimeValueMethod,
             value,
             Expression.Constant(declaredType, typeof(Type)));
 
