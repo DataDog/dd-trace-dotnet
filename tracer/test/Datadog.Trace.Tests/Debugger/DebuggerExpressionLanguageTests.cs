@@ -4962,9 +4962,9 @@ namespace Datadog.Trace.Tests.Debugger
 
             private static int CountRuntimeGuards(LambdaExpression lambda)
             {
-                var states = new GuardStateCounter();
-                states.Visit(lambda.Body);
-                return states.Count;
+                var counter = new RuntimeGuardCounter();
+                counter.Visit(lambda.Body);
+                return counter.Count;
             }
 
             private LambdaExpression Compile(string json)
@@ -5135,15 +5135,46 @@ namespace Datadog.Trace.Tests.Debugger
                 }
             }
 
-            // Counts the check states the blocks declare. Every memoized guard declares one.
-            private sealed class GuardStateCounter : ExpressionVisitor
+            // Counts the runtime type checks that memoized guards run, which are the ones assigned to a check state variable:
+            // a guard shared by nested operations is one check. Dumping a value runs the same check outside a guard, and key
+            // guards run other checks.
+            private sealed class RuntimeGuardCounter : ExpressionVisitor
             {
-                internal int Count { get; private set; }
+                private readonly HashSet<MethodCallExpression> _guards = [];
+                private bool _inCheck;
 
-                protected override Expression VisitBlock(BlockExpression node)
+                internal int Count => _guards.Count;
+
+                protected override Expression VisitBinary(BinaryExpression node)
                 {
-                    Count += node.Variables.Count(variable => variable.Name == ProbeExpressionParserHelper.RedactionCheckStateVariableName);
-                    return base.VisitBlock(node);
+                    if (node.NodeType != ExpressionType.Assign ||
+                        node.Left is not ParameterExpression { Name: ProbeExpressionParserHelper.RedactionCheckStateVariableName })
+                    {
+                        return base.VisitBinary(node);
+                    }
+
+                    var wasInCheck = _inCheck;
+                    _inCheck = true;
+                    try
+                    {
+                        return base.VisitBinary(node);
+                    }
+                    finally
+                    {
+                        _inCheck = wasInCheck;
+                    }
+                }
+
+                protected override Expression VisitMethodCall(MethodCallExpression node)
+                {
+                    if (_inCheck &&
+                        node.Method.DeclaringType == typeof(Redaction) &&
+                        node.Method.Name == nameof(Redaction.IsRedactedRuntimeValue))
+                    {
+                        _guards.Add(node);
+                    }
+
+                    return base.VisitMethodCall(node);
                 }
             }
         }
@@ -5442,6 +5473,31 @@ namespace Datadog.Trace.Tests.Debugger
                 capture.Errors.Should().BeNullOrEmpty();
             }
 
+            [Fact]
+            public void ProbeExpressionEvaluator_UniqueRuntimeKeys_GrowTheDataKeyCacheAndNotTheIdentifierCache()
+            {
+                try
+                {
+                    Redaction.Instance.ResetInstance();
+                    var evaluator = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""ref"":""KeyLocal""}]}", condition: null);
+                    evaluator.Evaluate(CreateScopeMembers("warm-up"));
+                    var keywords = Redaction.Instance.CachedKeywordsCount;
+                    var dataKeys = Redaction.Instance.CachedDataKeysCount;
+
+                    for (var i = 0; i < 10; i++)
+                    {
+                        evaluator.Evaluate(CreateScopeMembers($"unique-key-{i}"));
+                    }
+
+                    Redaction.Instance.CachedKeywordsCount.Should().Be(keywords);
+                    Redaction.Instance.CachedDataKeysCount.Should().Be(dataKeys + 10);
+                }
+                finally
+                {
+                    Redaction.Instance.ResetInstance();
+                }
+            }
+
             [Theory]
             [MemberData(nameof(RuntimeKeyRedactedOperations))]
             public void ProbeExpressionParser_RuntimeKey_RedactsDerivedOperations(string json)
@@ -5662,7 +5718,9 @@ namespace Datadog.Trace.Tests.Debugger
                     var counter = KeyCheckCounter.Count(compiled.ParsedExpression);
                     counter.CallsTo(IsRedactedEntryKey).Should().Be(0);
                     counter.CallsTo(IsRedactedObjectKey).Should().Be(0);
-                    counter.HasCheckState.Should().BeTrue("the key's runtime type is checked");
+
+                    // The key's runtime type is checked.
+                    counter.HasCheckState.Should().BeTrue();
                 }
                 finally
                 {
@@ -5830,7 +5888,7 @@ namespace Datadog.Trace.Tests.Debugger
                 var counter = KeyCheckCounter.Count(expression);
                 counter.CallsTo(IsRedactedStringKey).Should().Be(0);
                 counter.CallsTo(IsRedactedObjectKey).Should().Be(0);
-                counter.HasCheckState.Should().BeFalse("no check is memoized");
+                counter.HasCheckState.Should().BeFalse();
             }
 
             private MethodScopeMembers CreateScopeMembers(string key = "public", string publicValue = "hello", IList<string> countedKeys = null)
