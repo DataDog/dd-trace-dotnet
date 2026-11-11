@@ -4523,7 +4523,7 @@ namespace Datadog.Trace.Tests.Debugger
                     var result = _tests.EvaluateTemplateOnTarget(holder, GetMemberHeaders);
 
                     result.Template.Should().Be("value={redacted}");
-                    result.Errors.Should().BeNullOrEmpty();
+                    result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
                 }
                 finally
                 {
@@ -4829,8 +4829,10 @@ namespace Datadog.Trace.Tests.Debugger
 
                 var states = new GuardStateCounter(lambda.Body);
                 states.Visit(lambda.Body);
-                states.Root.Should().Be(1, "the @return check is stored once per evaluation");
-                states.Nested.Should().Be(1, "the @it check is reset on every item");
+
+                // The @return check is stored once per evaluation, and the @it check is reset on every item.
+                states.Root.Should().Be(1);
+                states.Nested.Should().Be(1);
             }
 
             [Theory]
@@ -4977,7 +4979,7 @@ namespace Datadog.Trace.Tests.Debugger
                 result.Decorations[0].Value.Should().Be("public=PUBLIC_VALUE");
                 result.Decorations[0].Errors.Should().BeNullOrEmpty();
                 result.Decorations[1].TagName.Should().Be("second");
-                result.Decorations[1].Value.Should().Be("object={[hello, ], }, secret={redacted}");
+                result.Decorations[1].Value.Should().Be("object=dictionary={[hello, ]}, secret={redacted}");
                 result.Decorations[1].Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
                 result.Errors.Should().BeNullOrEmpty();
             }
@@ -5321,21 +5323,25 @@ namespace Datadog.Trace.Tests.Debugger
             }
 
             // Counts distinct check nodes: a guard shared by nested operations is one node.
+            // Every memoized guard declares one check state variable. Counting the calls to IsRedactedRuntimeValue instead
+            // would also count the runtime type check that dumping a value does.
             private sealed class RuntimeGuardCounter : System.Linq.Expressions.ExpressionVisitor
             {
-                private readonly HashSet<System.Linq.Expressions.MethodCallExpression> _guards = [];
+                private readonly HashSet<System.Linq.Expressions.ParameterExpression> _guards = [];
 
                 internal int Count => _guards.Count;
 
-                protected override System.Linq.Expressions.Expression VisitMethodCall(System.Linq.Expressions.MethodCallExpression node)
+                protected override System.Linq.Expressions.Expression VisitBlock(System.Linq.Expressions.BlockExpression node)
                 {
-                    if (node.Method.DeclaringType == typeof(Redaction) &&
-                        node.Method.Name == nameof(Redaction.IsRedactedRuntimeValue))
+                    foreach (var variable in node.Variables)
                     {
-                        _guards.Add(node);
+                        if (variable.Name == ProbeExpressionParserHelper.RedactionCheckStateVariableName)
+                        {
+                            _guards.Add(variable);
+                        }
                     }
 
-                    return base.VisitMethodCall(node);
+                    return base.VisitBlock(node);
                 }
             }
 
@@ -5375,6 +5381,107 @@ namespace Datadog.Trace.Tests.Debugger
 
                     return base.VisitBlock(node);
                 }
+            }
+        }
+
+        // These tests change the process-wide redaction config, so they run in the RedactionTests
+        // collection, which doesn't run in parallel with other tests.
+        [Collection(nameof(RedactionTests))]
+        public class RuntimeTypeRedactionTests : IDisposable
+        {
+            // The guard redacts the first operand before the index in the second one throws.
+            private const string RedactionThenIndexFailureJson = @"{""or"":[{""eq"":[{""getmember"":[{""ref"":""DumpHolderLocal""},""headers""]},null]},{""eq"":[{""index"":[{""ref"":""ListLocal""},100]},""x""]}]}";
+
+            private readonly DebuggerExpressionLanguageTests _tests = new();
+
+            public RuntimeTypeRedactionTests()
+            {
+                Redaction.Instance.ResetInstance();
+            }
+
+            public static IEnumerable<object[]> NullNonSealedFields()
+            {
+                yield return [new DumpFieldHolder<object>(null)];
+                yield return [new DumpFieldHolder<IList<string>>(null)];
+            }
+
+            public void Dispose()
+            {
+                Redaction.Instance.ResetInstance();
+            }
+
+            [Theory]
+            [MemberData(nameof(NullNonSealedFields))]
+            public void ProbeExpressionEvaluator_TemplateDump_GetMemberNullNonSealedField_RendersNull(object holder)
+            {
+                var scopeMembers = _tests.CreateScopeMembers();
+                scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", holder.GetType(), holder, ScopeMemberKind.Local));
+                ConfigureRedactedTypes(typeof(RedactedRuntimeTypeValue).FullName, typeof(List<string>).FullName, typeof(InvalidOperationException).FullName);
+
+                var result = EvaluateTemplate(scopeMembers, @"{""getmember"":[{""ref"":""DumpHolderLocal""},""headers""]}");
+
+                result.Template.Should().Be("null");
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_ExceptionAfterRedaction_ReportsAFixedMessage()
+            {
+                var result = EvaluateTemplate(CreateScopeMembersWithRedactedValue(), RedactionThenIndexFailureJson);
+
+                // The exception text can include a value, so it must not reach the errors.
+                result.Errors.Should().HaveCount(2);
+                result.Errors.Should().ContainSingle(error => error.IsRedaction);
+                result.Errors.Should().ContainSingle(error => !error.IsRedaction).Which.Message.Should().Be("The expression failed after a value it uses was redacted.");
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_SpanDecorationExceptionAfterRedaction_ReportsAFixedMessage()
+            {
+                var scopeMembers = CreateScopeMembersWithRedactedValue();
+                var evaluator = _tests.CreateEvaluator(
+                    templates: null,
+                    condition: null,
+                    metric: null,
+                    spanDecorations:
+                    [
+                        new KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]>(
+                            new DebuggerExpression(string.Empty, @"{""eq"":[1,1]}", null),
+                            [new KeyValuePair<string, DebuggerExpression?[]>("tag", [new DebuggerExpression(string.Empty, RedactionThenIndexFailureJson, null)])])
+                    ],
+                    captureExpressions: null);
+
+                var result = evaluator.Evaluate(scopeMembers);
+
+                var errors = result.Decorations.Should().ContainSingle().Which.Errors;
+                errors.Should().HaveCount(2);
+                errors.Should().ContainSingle(error => error.IsRedaction);
+                errors.Should().ContainSingle(error => !error.IsRedaction).Which.Message.Should().Be("The expression failed after a value it uses was redacted.");
+            }
+
+            private static void ConfigureRedactedTypes(params string[] redactedTypes)
+            {
+                Redaction.Instance.SetConfig(new HashSet<string>(), new HashSet<string>(), [.. redactedTypes]);
+            }
+
+            private ExpressionEvaluationResult EvaluateTemplate(MethodScopeMembers scopeMembers, string json)
+            {
+                var evaluator = _tests.CreateEvaluator(
+                    templates: [new DebuggerExpression(string.Empty, json, null)],
+                    condition: null,
+                    metric: null,
+                    spanDecorations: null,
+                    captureExpressions: null);
+                return evaluator.Evaluate(scopeMembers);
+            }
+
+            private MethodScopeMembers CreateScopeMembersWithRedactedValue()
+            {
+                var scopeMembers = _tests.CreateScopeMembers();
+                scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpFieldHolder<object>), new DumpFieldHolder<object>(new RedactedRuntimeTypeValue("TOP_SECRET_VALUE")), ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("ListLocal", typeof(List<string>), new List<string> { "a" }, ScopeMemberKind.Local));
+                ConfigureRedactedTypes(typeof(RedactedRuntimeTypeValue).FullName);
+                return scopeMembers;
             }
         }
 
