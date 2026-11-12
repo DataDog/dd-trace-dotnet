@@ -18,6 +18,7 @@ using Datadog.Trace.Ci.Coverage.Models.Global;
 using Datadog.Trace.Ci.Coverage.Util;
 using Datadog.Trace.Ci.Telemetry;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Util;
@@ -33,7 +34,6 @@ internal static class GitCommandHelper
     // Regex patterns for parsing the diff output
     private static readonly Regex DiffHeaderRegex = new(@"^diff --git a/(?<fileA>.+) b/(?<fileB>.+)$", RegexOptions.Compiled);
     private static readonly Regex LineChangeRegex = new(@"^@@ -\d+(,\d+)? \+(?<start>\d+)(,(?<count>\d+))? @@", RegexOptions.Compiled);
-    private static readonly Regex BranchFilterRegex = new(@"^(main|master|preprod|prod|release/.*|hotfix/.*)$", RegexOptions.Compiled);
     private static readonly string[] PossibleBaseBranches = ["main", "master", "preprod", "prod", "dev", "development", "trunk"];
     private static readonly char[] LineSeparators = ['\n', '\r'];
     private static readonly char[] WhitespaceSeparators = ['\t', ' '];
@@ -435,7 +435,7 @@ internal static class GitCommandHelper
                                     nameToCheck = b.Substring(remoteName.Length + 1);
                                 }
 
-                                return BranchFilterRegex.IsMatch(nameToCheck);
+                                return IsBaseBranchCandidate(nameToCheck);
                             }
 
                             return false;
@@ -748,6 +748,12 @@ internal static class GitCommandHelper
 
         return gitLogOutput.Output.Split(["\n"], StringSplitOptions.RemoveEmptyEntries);
     }
+
+    [TestingAndPrivateOnly]
+    internal static bool IsBaseBranchCandidate(string branch)
+        => branch is "main" or "master" or "preprod" or "prod"
+        || branch.StartsWith("release/", StringComparison.Ordinal)
+        || branch.StartsWith("hotfix/", StringComparison.Ordinal);
 
     private static void CheckAndFetchBranch(string workingDirectory, string branch, string remoteName)
     {
