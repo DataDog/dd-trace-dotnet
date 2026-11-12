@@ -1,0 +1,130 @@
+[
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "array": {
+                "elements": [
+                  {
+                    "fields": {
+                      "Name": {
+                        "type": "String",
+                        "value": "Nested"
+                      }
+                    },
+                    "type": "Input"
+                  }
+                ],
+                "size": 1,
+                "type": "Input[]"
+              },
+              "input": {
+                "fields": {
+                  "Name": {
+                    "type": "String",
+                    "value": "Nested"
+                  }
+                },
+                "type": "Input"
+              },
+              "inputs": {
+                "elements": [
+                  {
+                    "fields": {
+                      "Name": {
+                        "type": "String",
+                        "value": "Nested"
+                      }
+                    },
+                    "type": "Input"
+                  }
+                ],
+                "size": 1,
+                "type": "List`1"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "array": {
+                "elements": [
+                  {
+                    "fields": {
+                      "Name": {
+                        "type": "String",
+                        "value": "Nested"
+                      }
+                    },
+                    "type": "Input"
+                  }
+                ],
+                "size": 1,
+                "type": "Input[]"
+              },
+              "input": {
+                "fields": {
+                  "Name": {
+                    "type": "String",
+                    "value": "Nested"
+                  }
+                },
+                "type": "Input"
+              },
+              "inputs": {
+                "elements": [
+                  {
+                    "fields": {
+                      "Name": {
+                        "type": "String",
+                        "value": "Nested"
+                      }
+                    },
+                    "type": "Input"
+                  }
+                ],
+                "size": 1,
+                "type": "List`1"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "String",
+                "value": "Nested11"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "Method",
+            "type": "Samples.Probes.TestRuns.SmokeTests.NestedTypeParameters"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Method",
+      "name": "Samples.Probes.TestRuns.SmokeTests.NestedTypeParameters",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  }
+]
