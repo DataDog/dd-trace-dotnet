@@ -64,6 +64,17 @@ public class TestOptimizationClientTests : SettingsTestsBase
         customConfigurations.Should().Contain("queue", "nightly");
     }
 
+    [Theory]
+    [InlineData("", new string[0])]
+    [InlineData("0123456789abcdef", new[] { "0123456789abcdef" })]
+    [InlineData("abc123\ndef456\n", new[] { "abc123", "def456" })]
+    [InlineData("\u001b[1mabc\u001b[0m", new[] { "1", "abc", "0" })] // non-hex chars split the runs, so digits inside escape sequences remain
+    [InlineData("ABC xyz-g", new string[0])] // uppercase and non-hex letters don't count
+    public void GetLowercaseHexRuns(string value, string[] expected)
+    {
+        TestOptimizationClient.GetLowercaseHexRuns(value).Should().Equal(expected);
+    }
+
     [Fact]
     public void ParseSkippableTestsResponseKeepsBackendCoverage()
     {
