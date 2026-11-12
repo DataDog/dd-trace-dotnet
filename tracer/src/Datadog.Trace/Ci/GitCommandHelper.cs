@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -32,7 +33,6 @@ internal static class GitCommandHelper
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(GitCommandHelper));
 
     // Regex patterns for parsing the diff output
-    private static readonly Regex DiffHeaderRegex = new(@"^diff --git a/(?<fileA>.+) b/(?<fileB>.+)$", RegexOptions.Compiled);
     private static readonly Regex LineChangeRegex = new(@"^@@ -\d+(,\d+)? \+(?<start>\d+)(,(?<count>\d+))? @@", RegexOptions.Compiled);
     private static readonly string[] PossibleBaseBranches = ["main", "master", "preprod", "prod", "dev", "development", "trunk"];
     private static readonly char[] LineSeparators = ['\n', '\r'];
@@ -244,8 +244,7 @@ internal static class GitCommandHelper
             foreach (var line in lines)
             {
                 // Check for the start of a new file diff
-                var headerMatch = DiffHeaderRegex.Match(line);
-                if (headerMatch.Success)
+                if (TryParseDiffHeader(line, out var filePath))
                 {
                     // Add the current file to the result and start a new one
                     if (currentFile != null)
@@ -255,7 +254,7 @@ internal static class GitCommandHelper
                         modifiedLines.Clear();
                     }
 
-                    currentFile = new FileCoverageInfo(headerMatch.Groups["fileB"].Value);
+                    currentFile = new FileCoverageInfo(filePath);
                     Log.Debug("GitCommandHelper:  Processing {File} ...", currentFile.Path);
                     continue;
                 }
@@ -747,6 +746,35 @@ internal static class GitCommandHelper
         }
 
         return gitLogOutput.Output.Split(["\n"], StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>
+    /// Parses a "diff --git a/{fileA} b/{fileB}" header line, returning fileB. As the file names can contain
+    /// " b/", fileB is everything after the last " b/", as long as neither name is empty.
+    /// </summary>
+    [TestingAndPrivateOnly]
+    internal static bool TryParseDiffHeader(string line, [NotNullWhen(true)] out string? fileB)
+    {
+        const string prefix = "diff --git a/";
+        const string separator = " b/";
+
+        fileB = null;
+        if (line.Length < prefix.Length + 1 + separator.Length + 1
+         || !line.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Search backwards from the second-to-last char, so that fileB can't be empty
+        var separatorIndex = line.LastIndexOf(separator, line.Length - 2, StringComparison.Ordinal);
+        if (separatorIndex <= prefix.Length)
+        {
+            // Either there's no separator, or fileA would be empty
+            return false;
+        }
+
+        fileB = line.Substring(separatorIndex + separator.Length);
+        return true;
     }
 
     [TestingAndPrivateOnly]
