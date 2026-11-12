@@ -294,7 +294,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.CI
         }
 
         [SkippableFact]
-        public void GithubDiagnosticsFileRegexFallbackTest()
+        public void GithubDiagnosticsFileTextFallbackTest()
         {
             var githubEnvVars = new GithubActionsEnvironmentValues<DictionaryValuesProvider>(
                 new DictionaryValuesProvider(new Dictionary<string, string>()));
@@ -316,13 +316,40 @@ Some random log line here
                 var parameters = new object[] { tempFile, null };
                 var result = (bool)tryExtractJobIdFromFile?.Invoke(githubEnvVars, parameters);
 
-                result.Should().BeTrue("the regex fallback should extract check_run_id from embedded JSON");
+                result.Should().BeTrue("the text fallback should extract check_run_id from embedded JSON");
                 parameters[1].Should().Be("98765432101", "the extracted job ID should match");
             }
             finally
             {
                 File.Delete(tempFile);
             }
+        }
+
+        [Theory]
+        [InlineData("""{"k":"check_run_id","v":123}""", "123")]
+        [InlineData("{ \"k\" :\n \"check_run_id\"\t,\r\n \"v\" : 456 }", "456")]
+        [InlineData("""{"k": "check_run_id", "v": 789.0}""", "789")]
+        [InlineData("""{"k": "other", "v": 1} {"k": "check_run_id", "v": 2}""", "2")]
+        [InlineData("""{"k": "check_run_id", "v": "x"} {"k": "check_run_id", "v": 3}""", "3")] // the first one has no digits
+        [InlineData("""{"x": "check_run_id", "v": 4} {"k": "check_run_id", "v": 5}""", "5")] // the first one has no "k"
+        public void GithubCheckRunIdTextSearch_ReturnsTheFirstMatch(string content, string expected)
+        {
+            GithubActionsEnvironmentValues<DictionaryValuesProvider>.TryExtractFromText(content, out var jobId).Should().BeTrue();
+            jobId.Should().Be(expected);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("\"check_run_id\"")]
+        [InlineData("""{"k": "check_run_id"}""")]
+        [InlineData("""{"k": "check_run_id", "v": }""")]
+        [InlineData("""{"k": "check_run_id" "v": 1}""")]
+        [InlineData("""{"k" "check_run_id", "v": 1}""")]
+        [InlineData("""{"K": "check_run_id", "v": 1}""")]
+        public void GithubCheckRunIdTextSearch_ReturnsFalseWhenNotFound(string content)
+        {
+            GithubActionsEnvironmentValues<DictionaryValuesProvider>.TryExtractFromText(content, out var jobId).Should().BeFalse();
+            jobId.Should().BeNull();
         }
 
         /*
