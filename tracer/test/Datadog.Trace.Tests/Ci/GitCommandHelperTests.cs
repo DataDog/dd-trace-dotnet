@@ -47,6 +47,37 @@ public class GitCommandHelperTests
     }
 
     [Theory]
+    [InlineData("@@ -1,2 +3,4 @@", 3, 4)]
+    [InlineData("@@ -1 +3 @@", 3, 0)]
+    [InlineData("@@ -1,2 +3 @@", 3, 0)]
+    [InlineData("@@ -1 +3,0 @@", 3, 0)]
+    [InlineData("@@ -10,20 +30,40 @@ public void Method()", 30, 40)] // trailing context is ignored
+    [InlineData("@@ -1 +3,99999999999 @@", 3, 0)] // a count that's too large is treated as missing
+    public void TryParseHunkHeader_ReturnsStartAndCount(string line, int expectedStart, int expectedCount)
+    {
+        GitCommandHelper.TryParseHunkHeader(line, out var start, out var count).Should().BeTrue();
+        start.Should().Be(expectedStart);
+        count.Should().Be(expectedCount);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("@@ -1,2 +3,4")]
+    [InlineData("@@ -1,2 +3,4 @")]
+    [InlineData("@@ -1, +3,4 @@")]
+    [InlineData("@@ -1,2 +3, @@")]
+    [InlineData("@@ - +3 @@")]
+    [InlineData("@@ -1 + @@")]
+    [InlineData("@@ -1  +3 @@")]
+    [InlineData("@@ -1 +99999999999 @@")] // a start that's too large
+    [InlineData(" @@ -1 +3 @@")]
+    [InlineData("diff --git a/x b/y")]
+    public void TryParseHunkHeader_ReturnsFalseForOtherLines(string line)
+    {
+        GitCommandHelper.TryParseHunkHeader(line, out _, out _).Should().BeFalse();
+    }
+
+    [Theory]
     [InlineData("main", true)]
     [InlineData("master", true)]
     [InlineData("preprod", true)]

@@ -13,7 +13,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using Datadog.Trace.Ci.CiEnvironment;
 using Datadog.Trace.Ci.Coverage.Models.Global;
 using Datadog.Trace.Ci.Coverage.Util;
@@ -32,8 +31,6 @@ internal static class GitCommandHelper
 {
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(GitCommandHelper));
 
-    // Regex patterns for parsing the diff output
-    private static readonly Regex LineChangeRegex = new(@"^@@ -\d+(,\d+)? \+(?<start>\d+)(,(?<count>\d+))? @@", RegexOptions.Compiled);
     private static readonly string[] PossibleBaseBranches = ["main", "master", "preprod", "prod", "dev", "development", "trunk"];
     private static readonly char[] LineSeparators = ['\n', '\r'];
     private static readonly char[] WhitespaceSeparators = ['\t', ' '];
@@ -261,19 +258,11 @@ internal static class GitCommandHelper
 
                 // Check for the line change marker (e.g., @@ -1,2 +3,4 @@)
                 // Start tracking new lines
-                var lineChangeMatch = LineChangeRegex.Match(line);
-                if (lineChangeMatch.Success &&
-                    int.TryParseInvariant(lineChangeMatch.Groups["start"].Value, out var startLine))
+                if (TryParseHunkHeader(line, out var startLine, out var lineCount))
                 {
-                    var lineCount = 0;
-                    if (lineChangeMatch.Groups["count"].Value is { Length: > 0 } countTxt &&
-                        int.TryParseInvariant(countTxt.Trim(), out var lCount))
+                    if (lineCount > 0)
                     {
-                        lineCount = lCount; // Start tracking new lines
-                        if (lineCount > 0)
-                        {
-                            lineCount -= 1; // Adjust for the start line count
-                        }
+                        lineCount -= 1; // Adjust for the start line count
                     }
 
                     var range = new LineRange(startLine, startLine + lineCount);
@@ -775,6 +764,69 @@ internal static class GitCommandHelper
 
         fileB = line.Substring(separatorIndex + separator.Length);
         return true;
+    }
+
+    /// <summary>
+    /// Parses a "@@ -{oldStart}[,{oldCount}] +{newStart}[,{newCount}] @@" hunk header line, returning the new
+    /// start line and line count. The count is 0 when it's missing or too large to parse.
+    /// </summary>
+    [TestingAndPrivateOnly]
+    internal static bool TryParseHunkHeader(string line, out int start, out int count)
+    {
+        start = 0;
+        count = 0;
+        var index = 0;
+
+        // The old file's range
+        if (!TrySkip(line, ref index, "@@ -")
+         || !TrySkipDigits(line, ref index, out _)
+         || (TrySkip(line, ref index, ",") && !TrySkipDigits(line, ref index, out _)))
+        {
+            return false;
+        }
+
+        // The new file's range
+        string? countDigits = null;
+        if (!TrySkip(line, ref index, " +")
+         || !TrySkipDigits(line, ref index, out var startDigits)
+         || (TrySkip(line, ref index, ",") && !TrySkipDigits(line, ref index, out countDigits))
+         || !TrySkip(line, ref index, " @@")
+         || !int.TryParseInvariant(startDigits, out start))
+        {
+            return false;
+        }
+
+        if (countDigits is null || !int.TryParseInvariant(countDigits, out count))
+        {
+            count = 0;
+        }
+
+        return true;
+
+        static bool TrySkip(string value, ref int index, string expected)
+        {
+            if (index + expected.Length > value.Length
+             || string.CompareOrdinal(value, index, expected, 0, expected.Length) != 0)
+            {
+                return false;
+            }
+
+            index += expected.Length;
+            return true;
+        }
+
+        static bool TrySkipDigits(string value, ref int index, out string digits)
+        {
+            var end = index;
+            while (end < value.Length && char.IsDigit(value[end]))
+            {
+                end++;
+            }
+
+            digits = value.Substring(index, end - index);
+            index = end;
+            return digits.Length > 0;
+        }
     }
 
     [TestingAndPrivateOnly]
