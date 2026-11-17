@@ -12,7 +12,6 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Mono.Cecil;
@@ -40,8 +39,6 @@ public sealed class NativeModuleFilterValidator
     // Searching each type separately keeps every query under MaxSearchResults.
     private static readonly string[] PackageTypes = { "Dependency", "DotnetPlatform" };
 
-    private static readonly Regex CallTargetDefinition = new(@"\{\(WCHAR\*\)WStr\(""(?<assembly>[^""]+)""\),\(WCHAR\*\)WStr\(""(?<type>[^""]+)""\),\(WCHAR\*\)WStr\(""[^""]+""\),sig\d+,[^}]*CallTargetKind::(?<kind>\w+)");
-
     /// <summary>
     /// Scans the latest stable version of each major version of the packages that can contain skipped assemblies.
     /// </summary>
@@ -49,16 +46,9 @@ public sealed class NativeModuleFilterValidator
     /// <exception cref="Exception">Thrown if a skipped assembly matches a target, or if a package can't be scanned.</exception>
     public async Task Validate(string nativeSourceDirectory)
     {
-        var constants = File.ReadAllText(Path.Combine(nativeSourceDirectory, "dd_profiler_constants.h"));
-        var skipAssemblies = GetStringArray(constants, "skip_assemblies");
-        var skipPrefixes = GetStringArray(constants, "skip_assembly_prefixes");
-        var includeAssemblies = GetStringArray(constants, "include_assemblies");
-
-        var targetTypes = CallTargetDefinition.Matches(File.ReadAllText(Path.Combine(nativeSourceDirectory, "Generated", "generated_calltargets.g.cpp")))
-                                              .Where(m => m.Groups["kind"].Value != "Default")
-                                              .Select(m => $"{m.Groups["assembly"].Value}|{m.Groups["type"].Value}")
-                                              .ToHashSet();
-        var targetAssemblies = targetTypes.Select(key => key.Substring(0, key.IndexOf('|'))).ToHashSet();
+        var rules = new NativeModuleFilterRules(nativeSourceDirectory);
+        var targetTypes = rules.DerivedOrInterfaceTargetTypes;
+        var targetAssemblies = rules.DerivedOrInterfaceTargetAssemblies;
 
         // Leaves time for 40 MB runtime packs on slow connections, while 6 stalled attempts stay within the workflow's 60-minute timeout.
         using var client = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip }) { Timeout = TimeSpan.FromMinutes(5) };
@@ -72,7 +62,7 @@ public sealed class NativeModuleFilterValidator
             throw new Exception($"{nameof(NativeModuleFilterValidator)} didn't find that System.Data.SqlClient.SqlCommand derives from DbCommand, so it can't find other matches either.");
         }
 
-        var packageIds = await GetPackageIdsAsync(client, GetService("SearchQueryService"), GetService("SearchAutocompleteService"), skipPrefixes.Concat(skipAssemblies).ToList());
+        var packageIds = await GetPackageIdsAsync(client, GetService("SearchQueryService"), GetService("SearchAutocompleteService"), rules.SkipAssemblyPrefixes.Concat(rules.SkipAssemblies).ToList());
         Console.Out.WriteLine($"Scanning {packageIds.Count} packages from nuget.org");
 
         var scanned = 0;
@@ -132,12 +122,7 @@ public sealed class NativeModuleFilterValidator
 
         Console.Out.WriteLine($"Native module filter validation passed: none of the {scanned} skipped assemblies in {packageIds.Count} packages derive from or implement a derived or interface integration target");
 
-        bool IsSkippedAssembly(string path)
-        {
-            var name = Path.GetFileNameWithoutExtension(path);
-            return IsApplicationAssembly(path) &&
-                   (skipAssemblies.Contains(name) || (skipPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal)) && !includeAssemblies.Contains(name)));
-        }
+        bool IsSkippedAssembly(string path) => IsApplicationAssembly(path) && rules.IsSkipped(Path.GetFileNameWithoutExtension(path));
     }
 
     // Analyzers, tools and reference assemblies aren't loaded into applications.
@@ -297,18 +282,5 @@ public sealed class NativeModuleFilterValidator
                 await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)));
             }
         }
-    }
-
-    private static string[] GetStringArray(string source, string name)
-    {
-        var array = Regex.Match(source, $@"\b{name}(\[\])?\s*=?\s*\{{(?<body>[^}}]*)\}}");
-        if (!array.Success)
-        {
-            throw new Exception($"{name} isn't defined in dd_profiler_constants.h. Update {nameof(NativeModuleFilterValidator)} if it was renamed.");
-        }
-
-        return Regex.Matches(array.Groups["body"].Value, @"WStr\(""(?<value>[^""]*)""\)")
-                    .Select(m => m.Groups["value"].Value)
-                    .ToArray();
     }
 }
