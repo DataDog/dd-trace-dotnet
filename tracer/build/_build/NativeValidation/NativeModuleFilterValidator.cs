@@ -32,6 +32,9 @@ public sealed class NativeModuleFilterValidator
     private const int SearchPageSize = 1000;
     private const int MaxSearchResults = 4000;
 
+    // Fails a page before the limit, while every query still returns all its packages, so there's time to split the largest one.
+    private const int MaxSearchResultsWithHeadroom = MaxSearchResults - SearchPageSize;
+
     // nuget.org reserves the System and Microsoft prefixes for these owners, and search matches whole words of package IDs.
     private static readonly string[] Owners = { "aspnet", "dotnetframework", "Microsoft" };
 
@@ -39,11 +42,15 @@ public sealed class NativeModuleFilterValidator
     // Searching each type separately keeps every query under MaxSearchResults.
     private static readonly string[] PackageTypes = { "Dependency", "DotnetPlatform" };
 
+    // The owner search must find these: no skipped name prefixes Microsoft.AspNet.WebApi.Client, which ships
+    // System.Net.Http.Formatting, and only the DotnetPlatform searches return the runtime pack.
+    private static readonly string[] DiscoveryControls = { "Microsoft.AspNet.WebApi.Client", "Microsoft.AspNetCore.App.Runtime.win-x64" };
+
     /// <summary>
-    /// Scans the latest stable version of each major version of the packages that can contain skipped assemblies.
+    /// Scans the latest listed stable version of each major version of the packages that can contain skipped assemblies.
     /// </summary>
     /// <param name="nativeSourceDirectory">The path to Datadog.Tracer.Native.</param>
-    /// <exception cref="Exception">Thrown if a skipped assembly matches a target, or if a package can't be scanned.</exception>
+    /// <exception cref="Exception">Thrown if a skipped assembly matches a target, or if the scan is incomplete or can't be trusted.</exception>
     public async Task Validate(string nativeSourceDirectory)
     {
         var rules = new NativeModuleFilterRules(nativeSourceDirectory);
@@ -62,7 +69,8 @@ public sealed class NativeModuleFilterValidator
             throw new Exception($"{nameof(NativeModuleFilterValidator)} didn't find that System.Data.SqlClient.SqlCommand derives from DbCommand, so it can't find other matches either.");
         }
 
-        var packageIds = await GetPackageIdsAsync(client, GetService("SearchQueryService"), GetService("SearchAutocompleteService"), rules.SkipAssemblyPrefixes.Concat(rules.SkipAssemblies).ToList());
+        var (packageIds, largestSearch) = await GetPackageIdsAsync(client, GetService("SearchQueryService"), GetService("SearchAutocompleteService"), rules.SkipAssemblyPrefixes.Concat(rules.SkipAssemblies).ToList());
+        Console.Out.WriteLine($"Largest nuget.org search: {largestSearch.Hits} of the {MaxSearchResults} results it can return, for {largestSearch.Query}. Fails above {MaxSearchResultsWithHeadroom}.");
         Console.Out.WriteLine($"Scanning {packageIds.Count} packages from nuget.org");
 
         var scanned = 0;
@@ -87,7 +95,7 @@ public sealed class NativeModuleFilterValidator
             }
             catch (Exception ex)
             {
-                failures.Add($"{id}: {ex.Message}");
+                failures.Add($"{id}: {ex}");
             }
             finally
             {
@@ -115,7 +123,18 @@ public sealed class NativeModuleFilterValidator
             Console.Error.WriteLine("Remove these assemblies from skip_assemblies or skip_assembly_prefixes in dd_profiler_constants.h, or add them to include_assemblies.");
         }
 
-        if (!failures.IsEmpty || !matches.IsEmpty || scanned == 0)
+        if (scanned == 0 && failures.IsEmpty)
+        {
+            Console.Error.WriteLine("None of the packages contain a skipped assembly.");
+        }
+
+        var lowSearchHeadroom = largestSearch.Hits > MaxSearchResultsWithHeadroom;
+        if (lowSearchHeadroom)
+        {
+            Console.Error.WriteLine($"nuget.org search found {largestSearch.Hits} {largestSearch.Query}, close to the {MaxSearchResults} results it can return. Split that query in {nameof(NativeModuleFilterValidator)}.");
+        }
+
+        if (!failures.IsEmpty || !matches.IsEmpty || scanned == 0 || lowSearchHeadroom)
         {
             throw new Exception($"Native module filter validation failed after scanning {scanned} skipped assemblies. See the errors above.");
         }
@@ -130,7 +149,7 @@ public sealed class NativeModuleFilterValidator
         => (path.StartsWith("lib/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("runtimes/", StringComparison.OrdinalIgnoreCase)) &&
            path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<HashSet<string>> GetPackageIdsAsync(HttpClient client, string searchService, string autocompleteService, List<string> skippedNames)
+    private static async Task<(HashSet<string> Ids, (int Hits, string Query) LargestSearch)> GetPackageIdsAsync(HttpClient client, string searchService, string autocompleteService, List<string> skippedNames)
     {
         // Microsoft.AspNet.* packages ship System.Web.* assemblies.
         var words = skippedNames
@@ -141,6 +160,7 @@ public sealed class NativeModuleFilterValidator
                    .ToList();
 
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var largestSearch = (Hits: 0, Query: string.Empty);
         foreach (var query in Owners.SelectMany(owner => words.Select(word => $"owner:{owner} id:{word}")))
         {
             foreach (var packageType in PackageTypes)
@@ -148,9 +168,15 @@ public sealed class NativeModuleFilterValidator
                 for (var skip = 0; skip < MaxSearchResults; skip += SearchPageSize)
                 {
                     var results = await GetJsonAsync(client, $"{searchService}?q={Uri.EscapeDataString(query)}&packageType={packageType}&take={SearchPageSize}&skip={skip}&prerelease=false&semVerLevel=2.0.0");
-                    if ((int)results["totalHits"] > MaxSearchResults)
+                    var hits = (int)results["totalHits"];
+                    if (hits > MaxSearchResults)
                     {
-                        throw new Exception($"nuget.org search can't return all the {packageType} packages for '{query}'. Split the query in {nameof(NativeModuleFilterValidator)}.");
+                        throw new Exception($"nuget.org search can't return all the {hits} {packageType} packages for '{query}'. Split the query in {nameof(NativeModuleFilterValidator)}.");
+                    }
+
+                    if (hits > largestSearch.Hits)
+                    {
+                        largestSearch = (hits, $"{packageType} packages matching '{query}'");
                     }
 
                     var packages = results["data"].AsArray();
@@ -161,6 +187,13 @@ public sealed class NativeModuleFilterValidator
                     }
                 }
             }
+        }
+
+        // Autocomplete also finds the runtime pack, so check what search found before adding its results.
+        var missing = DiscoveryControls.Where(id => !ids.Contains(id)).ToList();
+        if (missing.Count > 0)
+        {
+            throw new Exception($"nuget.org search didn't find {string.Join(" or ", missing)}, so {nameof(NativeModuleFilterValidator)} can't find the other packages it should scan either.");
         }
 
         // Packages from other owners that predate the prefix reservation.
@@ -177,7 +210,7 @@ public sealed class NativeModuleFilterValidator
             }
         }
 
-        return ids;
+        return (ids, largestSearch);
     }
 
     private static async Task<(int Scanned, List<string> Matches)> ScanPackageAsync(HttpClient client, string registration, Func<string, bool> selectAssembly, HashSet<string> targetTypes, HashSet<string> targetAssemblies)
@@ -189,9 +222,10 @@ public sealed class NativeModuleFilterValidator
         }
 
         // Registration leaves are sorted by version. Applications still run older major versions, so scan the latest stable version of each.
+        // Prefer listed versions, which NuGet resolves by default; if every version of a major is unlisted, scan the latest anyway.
         var packages = leaves.Where(leaf => !((string)leaf["catalogEntry"]["version"]).Contains('-'))
                              .GroupBy(leaf => ((string)leaf["catalogEntry"]["version"]).Split('.')[0])
-                             .Select(major => major.Last());
+                             .Select(major => major.LastOrDefault(leaf => (bool?)leaf["catalogEntry"]["listed"] ?? true) ?? major.Last());
 
         var scanned = 0;
         var matches = new List<string>();
@@ -280,6 +314,10 @@ public sealed class NativeModuleFilterValidator
             catch (Exception) when (attempt < 6)
             {
                 await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)));
+            }
+            catch (Exception ex)
+            {
+                throw new HttpRequestException($"Couldn't read {url} after {attempt} attempts.", ex);
             }
         }
     }

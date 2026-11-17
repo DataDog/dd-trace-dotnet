@@ -1,8 +1,11 @@
 name: Validate native module filter against NuGet packages
 
-# A failure here means a NuGet package ships an assembly that dd_profiler_constants.h skips,
-# but that assembly defines a subclass or an implementation of a derived or interface
-# integration target, so the native tracer never instruments it. Stop skipping that assembly.
+# Fails if a NuGet package ships an assembly that dd_profiler_constants.h skips, but that
+# defines a subclass or an implementation of a derived or interface integration target, so the
+# native tracer never instruments it. The log then lists those types: stop skipping their assemblies.
+# It also fails when the scan itself needs attention: nuget.org can't be read, a positive control
+# fails, or a search nears nuget.org's result limit. The log says which; rerun the job or fix the
+# validator, not the skip lists.
 # Runs weekly because new package versions can introduce such types without any change here.
 
 on:
