@@ -39,7 +39,7 @@ jobs:
     # .github/chainguard/self.github.create-draft-release.sts.yaml
     permissions:
       contents: read # actions/checkout uses the workflow token to clone
-      id-token: write # required for dd-octo-sts OIDC and NuGet trusted publishing
+      id-token: write # required for dd-octo-sts OIDC, Datadog Workload Identity Federation (publish-debug-symbols), and NuGet trusted publishing
     env:
       NUGET_AUTH_HELP: |
         This workflow uses Trusted Publishing: https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing
