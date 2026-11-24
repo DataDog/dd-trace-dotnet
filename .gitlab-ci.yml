@@ -376,6 +376,43 @@ sign-nuget-packages:
     CI_IDENTITIES_GITLAB_ID_TOKEN:
       aud: ci-identities
 
+scan-virustotal:
+  stage: publish-artifacts
+  image: registry.ddbuild.io/images/ci/images:1.2.6
+  tags: [ "arch:amd64" ]
+  # Each package upload is ~5 requests; polls are deliberately slow to conserve the small daily quota.
+  timeout: 1h
+  rules:
+    - if: $DEPLOY_TO_REL_ENV == "true"
+      when: never
+    - if: $CI_COMMIT_TAG
+      when: never
+    - if: $DOTNET_PACKAGE_VERSION
+      when: never
+    - if: '$CI_COMMIT_BRANCH =~ /^(master|main|hotfix.*|release.*)$/'
+      when: on_success
+    - when: manual
+      allow_failure: true
+  needs:
+    - job: build
+      artifacts: true # artifacts-out/<arch>/en-us/*.msi
+    - job: sign-nuget-packages
+      artifacts: true # signed-out/nuget/*.nupkg (dd-trace, Datadog.Trace.Bundle, Datadog.AzureFunctions)
+  variables:
+    AWS_REGION: "us-east-1"
+  script:
+    - export VT_API_KEY=$(aws ssm get-parameter --name "ci.dd-trace-dotnet.virustotal_api_key" --with-decryption --query "Parameter.Value" --output text --region "${AWS_REGION}")
+    - mapfile -t files < <(find signed-out/nuget -name '*.nupkg'; find artifacts-out -name '*.msi')
+    - printf '%s\n' "${files[@]}"
+    - python3 .gitlab/virustotal-scan.py --output vt-junit.xml "${files[@]}"
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    reports:
+      junit: vt-junit.xml
+    paths:
+      - vt-junit.xml
+
 download-single-step-artifacts:
   stage: package
   image: registry.ddbuild.io/images/ci/images:1.2.6
