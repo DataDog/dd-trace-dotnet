@@ -116,8 +116,15 @@ build-dd-trace-dotnet-macrobenchmarks-ami:
 # Builds the benchmark image in-repo from container/. The template's default
 # ci-image stage does not exist in this child pipeline; benchmarks keeps the
 # manual build next to the jobs that consume the image.
+# The script overrides the template to pass CI_JOB_TOKEN as a build secret
+# instead of a build arg, so the published image keeps no credential.
 build-benchmark-ci-images:
   stage: benchmarks
+  script:
+    - cd "$BASE_CI_IMAGE_CONTAINER_DIR"
+    - METADATA_FILE=$(mktemp)
+    - docker buildx build -f "$BASE_CI_IMAGE_DOCKERFILE" --platform=$BASE_CI_IMAGE_PLATFORM --label target=build --secret id=ci_job_token,env=CI_JOB_TOKEN --tag "$BASE_CI_IMAGE" --push --metadata-file ${METADATA_FILE} . || (cp -r /var/log $CI_PROJECT_DIR/log && exit 1)
+    - ddsign sign ${BASE_CI_IMAGE} --docker-metadata-file ${METADATA_FILE}
 
 .benchmarks-linux:
   stage: benchmarks

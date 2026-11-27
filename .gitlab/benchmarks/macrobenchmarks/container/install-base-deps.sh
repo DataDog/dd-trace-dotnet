@@ -41,7 +41,10 @@ echo "Copying bp-install from benchmarking-platform-tools repo..."
 
 if [ ! -d "/tmp/benchmarking-platform-tools" ]; then
   if [ -n "$CI_JOB_TOKEN" ]; then
+    # Keep the token out of the build log.
+    set +x
     git clone https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.ddbuild.io/DataDog/benchmarking-platform-tools /tmp/benchmarking-platform-tools
+    set -x
   else
     mkdir -p ~/.ssh && ssh-keyscan -t rsa github.com >> ~/.ssh/known_hosts
     git clone git@github.com:DataDog/benchmarking-platform-tools /tmp/benchmarking-platform-tools
@@ -54,5 +57,9 @@ cp -r /tmp/benchmarking-platform-tools/images/templates/linux/bp-install /app/bp
 cp -r /tmp/benchmarking-platform-tools/bp-runner /app/bp-runner
 cd /app/bp-runner
 ./install.sh
+
+# The clone keeps the token in its git config; drop it before the layer is committed.
+cd /
+rm -rf /tmp/benchmarking-platform-tools
 
 echo "Success!"
