@@ -12,7 +12,12 @@ namespace Datadog.Trace.Debugger.RateLimiting
         Undecided,
         Keep,
         DropGlobal,
-        DropProbe
+        DropProbe,
+
+        /// <summary>
+        /// A later firing in a trace that an earlier firing dropped.
+        /// </summary>
+        DropTrace
     }
 
     internal interface IDebuggerSamplingDecisionProvider

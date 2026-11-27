@@ -21,7 +21,7 @@ namespace Datadog.Trace.Debugger.RateLimiting
             var decision = (DebuggerSamplingDecision)Volatile.Read(ref _decision);
             if (decision is DebuggerSamplingDecision.DropGlobal or DebuggerSamplingDecision.DropProbe)
             {
-                return decision;
+                return DebuggerSamplingDecision.DropTrace;
             }
 
             // The lock is reentrant. Holding it here means Sample() ran customer code on this thread
@@ -47,7 +47,7 @@ namespace Datadog.Trace.Debugger.RateLimiting
 
                 if (_decision != (int)DebuggerSamplingDecision.Keep)
                 {
-                    return (DebuggerSamplingDecision)_decision;
+                    return DebuggerSamplingDecision.DropTrace;
                 }
 
                 if (!_emittedProbeIds!.Add(probeId))
@@ -58,6 +58,29 @@ namespace Datadog.Trace.Debugger.RateLimiting
 
             samplingDecisionProvider.CountLaterSnapshot();
             return DebuggerSamplingDecision.Keep;
+        }
+
+        /// <summary>
+        /// Gets DropTrace if the trace was dropped, DropProbe if <paramref name="probeId"/> already captured in the kept
+        /// trace, and Undecided otherwise. It never samples or decides the trace.
+        /// </summary>
+        internal DebuggerSamplingDecision PeekDrop(string probeId)
+        {
+            var decision = (DebuggerSamplingDecision)Volatile.Read(ref _decision);
+            if (decision == DebuggerSamplingDecision.Undecided)
+            {
+                return DebuggerSamplingDecision.Undecided;
+            }
+
+            if (decision != DebuggerSamplingDecision.Keep)
+            {
+                return DebuggerSamplingDecision.DropTrace;
+            }
+
+            lock (this)
+            {
+                return _emittedProbeIds!.Contains(probeId) ? DebuggerSamplingDecision.DropProbe : DebuggerSamplingDecision.Undecided;
+            }
         }
     }
 }

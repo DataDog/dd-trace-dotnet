@@ -27,6 +27,7 @@ public class TelemetryMetricExtensionsTests
         "reason:rateLimitGlobal",
         "reason:rateLimitProbe",
         "reason:evaluationTimeout",
+        "reason:traceNotSampled",
         "reason:queueFull",
         "reason:payloadTooLarge",
         "reason:runtimeError",

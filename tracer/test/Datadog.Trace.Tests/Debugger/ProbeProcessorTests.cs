@@ -287,7 +287,7 @@ public class ProbeProcessorTests
     }
 
     [Fact]
-    public void TryBeginProcess_UnconditionalSnapshotProbe_SamplesGlobalBeforePerProbe()
+    public void TryBeginProcess_UnconditionalSnapshotProbe_SamplesPerProbeBeforeGlobal()
     {
         using var metricsScope = DebuggerGuardrailMetricTestHelpers.OverrideMetrics(out var collector);
         var globalRateLimiter = new GlobalRateLimiterMock(false);
@@ -300,14 +300,14 @@ public class ProbeProcessorTests
 
         Assert.False(shouldProcess);
         Assert.Null(snapshotCreator);
+        Assert.Equal(1, perProbeSampler.SampleCalls);
         Assert.Equal(1, globalRateLimiter.ShouldSampleCallCount);
         Assert.Equal("snapshot-probe", globalRateLimiter.LastProbeId);
-        Assert.Equal(0, perProbeSampler.SampleCalls);
         collector.AssertHasCount("events.skipped", "reason:rateLimitGlobal", "event_type:snapshot");
     }
 
     [Fact]
-    public void TryBeginProcess_UnconditionalSnapshotProbe_CalibratesGlobalSamplerWhenPerProbeRejects()
+    public void TryBeginProcess_UnconditionalSnapshotProbe_DoesNotSpendGlobalBudgetWhenPerProbeRejects()
     {
         using var metricsScope = DebuggerGuardrailMetricTestHelpers.OverrideMetrics(out var collector);
         var globalRateLimiter = new GlobalRateLimiterMock(true);
@@ -320,9 +320,8 @@ public class ProbeProcessorTests
 
         Assert.False(shouldProcess);
         Assert.Null(snapshotCreator);
-        Assert.Equal(1, globalRateLimiter.ShouldSampleCallCount);
-        Assert.Equal("snapshot-probe", globalRateLimiter.LastProbeId);
         Assert.Equal(1, perProbeSampler.SampleCalls);
+        Assert.Equal(0, globalRateLimiter.ShouldSampleCallCount);
         collector.AssertHasCount("events.skipped", "reason:rateLimitProbe", "event_type:snapshot");
     }
 

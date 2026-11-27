@@ -135,6 +135,9 @@ namespace Datadog.Trace.Debugger.Expressions
                 case DebuggerSamplingDecision.DropProbe:
                     DebuggerGuardrailMetrics.RecordEventsSkipped(probeType, MetricTags.DebuggerEventsSkippedReason.RateLimitProbe);
                     return false;
+                case DebuggerSamplingDecision.DropTrace:
+                    DebuggerGuardrailMetrics.RecordEventsSkipped(probeType, MetricTags.DebuggerEventsSkippedReason.TraceNotSampled);
+                    return false;
                 default:
                     ThrowHelper.ThrowArgumentOutOfRangeException(nameof(samplingDecision), samplingDecision, null);
                     return false;
@@ -146,13 +149,15 @@ namespace Datadog.Trace.Debugger.Expressions
             var state = _state;
             SpanContext? activeSpanContext = null;
             var activeSpanContextResolved = false;
-            if (!state.HasCondition && state.ShouldCoordinateSampling)
+            if (state.ShouldCoordinateSampling)
             {
                 activeSpanContext = GetActiveScope()?.Span.Context;
                 activeSpanContextResolved = true;
             }
 
-            if (!state.HasCondition && !SamplePayload(state, probeData.Sampler, activeSpanContext?.TraceContext))
+            if (state.HasCondition
+                    ? IsDroppedBeforeCondition(state, activeSpanContext?.TraceContext)
+                    : !SamplePayload(state, probeData.Sampler, activeSpanContext?.TraceContext))
             {
                 snapshotCreator = null;
                 return false;
@@ -165,6 +170,25 @@ namespace Datadog.Trace.Debugger.Expressions
             }
 
             snapshotCreator = new DebuggerSnapshotCreator(state, activeSpanContext);
+            return true;
+        }
+
+        // No condition can undo a dropped trace or this probe's capture in a kept one, so when either is already known, skip
+        // before collecting values. Such a hit sends no condition-error snapshot either.
+        private static bool IsDroppedBeforeCondition(ProbeProcessorState state, TraceContext? traceContext)
+        {
+            if (!state.ShouldCoordinateSampling || traceContext?.DebuggerSamplingCoordinator is not { } coordinator)
+            {
+                return false;
+            }
+
+            var drop = coordinator.PeekDrop(state.ProbeInfo.ProbeId);
+            if (drop == DebuggerSamplingDecision.Undecided)
+            {
+                return false;
+            }
+
+            ApplySamplingDecision(state.ProbeInfo.ProbeType, drop);
             return true;
         }
 
@@ -190,15 +214,16 @@ namespace Datadog.Trace.Debugger.Expressions
 
         private DebuggerSamplingDecision GetSamplingDecision(ProbeProcessorState state, IAdaptiveSampler sampler)
         {
-            // Global-first matches Java; it can affect per-probe fairness and may be improved later.
-            if (state.ShouldCoordinateSampling && !_globalRateLimiter.ShouldSampleSnapshot(state.ProbeInfo.ProbeId))
-            {
-                return DebuggerSamplingDecision.DropGlobal;
-            }
-
+            // The probe's own rate first, so hits it refuses don't take global tokens from other probes. A global refusal
+            // still spends the probe's sample, because the per-probe sampler can't give one back.
             if (!sampler.Sample())
             {
                 return DebuggerSamplingDecision.DropProbe;
+            }
+
+            if (state.ShouldCoordinateSampling && !_globalRateLimiter.ShouldSampleSnapshot(state.ProbeInfo.ProbeId))
+            {
+                return DebuggerSamplingDecision.DropGlobal;
             }
 
             return DebuggerSamplingDecision.Keep;
@@ -485,7 +510,7 @@ namespace Datadog.Trace.Debugger.Expressions
             if (evaluationResult.HasError)
             {
                 // Condition evaluation errors bypass the per-probe sampler and global limiter.
-                // A hard one-per-5-min cap guarantees at least one diagnostic snapshot per window without flooding.
+                // A hard one-per-5-min cap allows one diagnostic snapshot per window without flooding.
                 if (probeInfo.HasCondition && !state.ShouldSampleEvaluationErrorSnapshot())
                 {
                     shouldStopCapture = true;

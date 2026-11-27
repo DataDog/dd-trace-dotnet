@@ -311,6 +311,11 @@ internal static class MetricTags
         /// The event was skipped because probe evaluation exceeded its time limit before capture began.
         /// </summary>
         [Description("reason:evaluationTimeout")] EvaluationTimeout = 2,
+
+        /// <summary>
+        /// The event was skipped because an earlier event in the same trace was refused.
+        /// </summary>
+        [Description("reason:traceNotSampled")] TraceNotSampled = 3,
     }
 
     internal enum DebuggerEventsDroppedReason
