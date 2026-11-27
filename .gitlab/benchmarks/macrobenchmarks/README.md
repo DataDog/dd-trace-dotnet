@@ -18,8 +18,8 @@ measuring tracer throughput on x86, arm64, and Windows. The suite is driven by
   instance) and `ami.yaml` (manual base AMI build).
 - `container/`: provenance of the CI image, built in-repo by the
   `build-benchmark-ci-images` job.
-- `tests/` and `test.sh`: offline regression tests for the setup and retry
-  scripts (also run by the `test-scripts` CI job).
+- `tests/` and `test.sh`: offline regression tests for the setup, retry, and
+  result-fetching scripts (run them locally, see below).
 
 ## Adding a benchmark variant
 

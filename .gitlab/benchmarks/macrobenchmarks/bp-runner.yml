@@ -54,6 +54,8 @@ docker_config_for_local_runs:
     - k6/:/app/k6/:ro
     - logs/agent/:/var/log/datadog/:rw
     - src:/app/src:rw
+    # SUT checkout and tracer artifacts created by steps/setup-sut.sh.
+    - dd-trace-dotnet/:/app/dd-trace-dotnet/:rw
     - steps/:/app/steps/:ro
     - bp-runner.yml:/app/bp-runner.yml:ro
   env:
