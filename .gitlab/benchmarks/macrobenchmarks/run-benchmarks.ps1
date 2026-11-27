@@ -94,7 +94,12 @@ function Run-Benchmarks {
     Set-Location "$ddTraceDotNetDir\tracer\test\test-applications\throughput\Samples.AspNetCoreSimpleController"
     Write-Output "Building the SUT..."
     [Environment]::SetEnvironmentVariable("PATH", "C:\dotnet;" + [Environment]::GetEnvironmentVariable("PATH", [EnvironmentVariableTarget]::Process), [EnvironmentVariableTarget]::Process)
-    C:\dotnet\dotnet.exe build $DOTNET_BUILD_ARGS
+    # Split the space-separated MSBuild flags so each one reaches dotnet as its own argument.
+    $dotnetBuildArgs = if ($env:DOTNET_BUILD_ARGS) { $env:DOTNET_BUILD_ARGS -split '\s+' } else { @() }
+    C:\dotnet\dotnet.exe build @dotnetBuildArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "Building the SUT failed with exit code $LASTEXITCODE"
+    }
 
     # Set benchmarking environment variables and run benchmarks
     Set-Location "$env:BENCHMARKING_PLATFORM_DIR"
