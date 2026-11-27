@@ -297,6 +297,21 @@ time.sleep(10)
         self.assertEqual(self.calls[timeline_path], 6)
         self.assertEqual((self.work / "pipeline/build-id.txt").read_text(), "export buildId=212448\n")
 
+    def test_pipeline_waits_for_the_build_of_the_current_commit(self):
+        self.setup_stubs()
+        builds_path, _ = self.pipeline_routes()
+        self.env.update(USE_MASTER_BUILD="", CI_COMMIT_REF_NAME="feature", CI_COMMIT_SHA="new-sha")
+        previous = {"id": 100, "definition": {"name": "consolidated-pipeline"},
+                    "sourceBranch": "refs/heads/feature", "sourceVersion": "old-sha"}
+        current = dict(previous, id=212448, sourceVersion="new-sha")
+        self.routes[builds_path] = [(200, json.dumps({"value": [previous]}).encode(), False),
+                                    (200, json.dumps({"value": [current, previous]}).encode(), False)]
+        result = self.run_bash(f'cd pipeline; bash "{REPO}/../shared/wait-for-pipeline.sh"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"No consolidated-pipeline run for commit new-sha yet", result.stdout)
+        self.assertEqual(self.calls[builds_path], 2)
+        self.assertEqual((self.work / "pipeline/build-id.txt").read_text(), "export buildId=212448\n")
+
     def test_missing_timeline_exits_without_polling_again(self):
         self.setup_stubs()
         _, timeline_path = self.pipeline_routes()
