@@ -331,7 +331,7 @@ time.sleep(10)
         self.assertIn(b"This branch does not have a build related to it", result.stdout)
         self.assertEqual(sum(self.calls.values()), 1)
 
-    def test_s3_uses_bounded_native_retries_and_keeps_optional_results(self):
+    def test_s3_uses_bounded_native_retries_and_fails_without_results(self):
         self.stub("bp-infra", "pass\n")
         self.stub("aws", """
 import json, os, sys
@@ -344,12 +344,35 @@ sys.exit(1)
 """)
         self.env["AWS_REGION"] = "us-east-1"
         result = self.run_bash(f'bash "{REPO}/steps/fetch-windows-results.sh"')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(b"WARNING: Could not download benchmark artifacts", result.stdout)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"ERROR: Could not download benchmark artifacts", result.stderr)
         call = json.loads((self.work / "aws-call").read_text())
         self.assertEqual(call["mode"], "standard")
         self.assertEqual(call["attempts"], "4")
         self.assertEqual(call["args"][-4:], ["--cli-connect-timeout", "15", "--cli-read-timeout", "60"])
+
+
+    def test_missing_scenario_results_fail_the_fetch(self):
+        self.stub("bp-infra", "pass\n")
+        self.stub("git", "print(0)\n")
+        # The instance uploads raw k6 output; normal_operation is missing here.
+        self.stub("aws", """
+import gzip, sys, zipfile
+with zipfile.ZipFile(sys.argv[4], 'w') as archive:
+    for scenario in ('warmup', 'high_load'):
+        archive.writestr(f'{scenario}--baseline-win.json.gz', gzip.compress(b'{}'))
+""")
+        self.stub("benchmark_analyzer", """
+import sys
+from pathlib import Path
+outpath = next(arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--outpath='))
+Path(outpath).write_text('{}')
+""")
+        self.env.update(AWS_REGION="us-east-1", DD_SERVICE="baseline-win")
+        result = self.run_bash(f'bash "{REPO}/steps/fetch-windows-results.sh"')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Missing results for scenario normal_operation", result.stderr)
+        self.assertNotIn(b"Missing results for scenario warmup", result.stderr)
 
 
 if __name__ == "__main__":

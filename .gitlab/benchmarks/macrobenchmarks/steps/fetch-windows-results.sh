@@ -18,8 +18,8 @@ echo "Downloading benchmark artifacts from S3..."
 AWS_RETRY_MODE=standard AWS_MAX_ATTEMPTS=4 \
     timeout --kill-after=5s 300s aws s3 cp "$s3_path" "$local_zip" \
         --region "$AWS_REGION" --cli-connect-timeout 15 --cli-read-timeout 60 || {
-    echo "WARNING: Could not download benchmark artifacts"
-    exit 0
+    echo "ERROR: Could not download benchmark artifacts from $s3_path" >&2
+    exit 1
 }
 
 if [ -f "$local_zip" ]; then
@@ -64,5 +64,18 @@ for raw_file in "$ARTIFACTS_DIR"/*.json; do
     echo "    $raw_file -> $converted_file"
     rm -f "$raw_file"
 done
+
+# Each job runs three k6 scenarios; fail when any of their results is missing.
+missing=0
+for scenario in warmup normal_operation high_load; do
+    expected="$ARTIFACTS_DIR/candidate-${scenario}--${DD_SERVICE:?DD_SERVICE must be set}.converted.json"
+    if [ ! -f "$expected" ]; then
+        echo "ERROR: Missing results for scenario $scenario: $expected" >&2
+        missing=1
+    fi
+done
+if [ "$missing" -ne 0 ]; then
+    exit 1
+fi
 
 echo "Results fetched and converted successfully!"

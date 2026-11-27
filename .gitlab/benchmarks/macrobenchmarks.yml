@@ -533,6 +533,10 @@ profiler_cpu_timer_create-arm64:
     - echo "Running Windows benchmarks for build https://dev.azure.com/datadoghq/dd-trace-dotnet/_build/results?buildId=$buildId&view=results"
     - export GITHUB_TOKEN=$(cat /tmp/github-token)
     - .gitlab/benchmarks/macrobenchmarks/steps/run-windows-benchmarks.sh
+    # Results are collected here, not in after_script, so missing results fail
+    # the job instead of surfacing later as an SLO breach.
+    - .gitlab/benchmarks/macrobenchmarks/steps/fetch-windows-results.sh
+    - .gitlab/benchmarks/macrobenchmarks/steps/upload-windows-results-to-bp-ui.sh
   after_script:
     - |
       if [ "$CLEANUP" == "true" ]; then
@@ -542,8 +546,6 @@ profiler_cpu_timer_create-arm64:
       else
         echo "'CLEANUP' is set to 'false'. Will not cleanup."
       fi
-    - .gitlab/benchmarks/macrobenchmarks/steps/fetch-windows-results.sh
-    - .gitlab/benchmarks/macrobenchmarks/steps/upload-windows-results-to-bp-ui.sh
 
 baseline-win:
   extends: .benchmarks-win
