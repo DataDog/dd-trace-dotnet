@@ -10,7 +10,7 @@ init_environment:
 
   ARTIFACTS_BUCKET_NAME: "windows-benchmarking-results-us-east-1"
   DD_API_KEY_SSM_PARAMETER: "/windows-benchmarking/dd-api-key"
-  
+
   ARTIFACTS_DIR: "C:\\BenchmarkArtifacts"
 
 source_ami:

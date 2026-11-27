@@ -113,7 +113,7 @@ function Run-Benchmarks {
             $env:DD_API_KEY = (Get-SSMParameter -Name $env:DD_API_KEY_SSM_PARAMETER -WithDecryption $true).Value
         }
         if (-not $(env | Select-String -Pattern "K6_OPTIONS_")) {
-            Write-Output "K6 options are not set. Please copy .env.example to .env and set the variables." 
+            Write-Output "K6 options are not set. Please copy .env.example to .env and set the variables."
             exit 1
         }
     } else {
@@ -126,7 +126,7 @@ function Run-Benchmarks {
             Set-Content env:\$name $value
         }
     }
-    
+
     bp-runner --debug ./bp-runner.win.yml
 }
 

@@ -15,4 +15,3 @@ dotnet build $DOTNET_BUILD_ARGS
 export DOTNET_GCHeapHardLimit=0x10000000  # 256MB
 export DOTNET_GCHeapCount=0x2  # 2 heaps
 dotnet ./bin/Debug/net9.0/Samples.AspNetCoreSimpleController.dll
-

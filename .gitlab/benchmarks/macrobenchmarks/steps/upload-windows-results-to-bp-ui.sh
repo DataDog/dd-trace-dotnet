@@ -21,7 +21,7 @@ fi
 
 for CONVERTED_JSON in "$ARTIFACTS_DIR"/candidate*.converted.json; do
   [ -f "$CONVERTED_JSON" ] || continue
-  
+
   echo "Uploading $CONVERTED_JSON to Benchmarking Platform service..."
   STATUS_CODE=$(curl --retry 3 --retry-max-time 60 \
     -s -o /dev/null -w "%{http_code}" \
@@ -37,4 +37,3 @@ for CONVERTED_JSON in "$ARTIFACTS_DIR"/candidate*.converted.json; do
 done
 
 echo "All uploads complete!"
-
