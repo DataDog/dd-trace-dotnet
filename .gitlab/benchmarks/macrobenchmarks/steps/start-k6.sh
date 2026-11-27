@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-set -e
+set -eo pipefail
 
 export K6_STATSD_ENABLE_TAGS="true"
 
