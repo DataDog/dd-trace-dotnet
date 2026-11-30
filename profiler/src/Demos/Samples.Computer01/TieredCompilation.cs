@@ -179,10 +179,10 @@ namespace Samples.Computer01
 
             protected override void OnEventWritten(EventWrittenEventArgs eventData)
             {
-                if (eventData.EventName is null ||
+                if (eventData.EventName == null ||
                     !eventData.EventName.StartsWith("MethodLoadVerbose", StringComparison.Ordinal) ||
-                    eventData.PayloadNames is null ||
-                    eventData.Payload is null)
+                    eventData.PayloadNames == null ||
+                    eventData.Payload == null)
                 {
                     return;
                 }
@@ -196,7 +196,7 @@ namespace Samples.Computer01
                     {
                         methodName = eventData.Payload[i] as string;
                     }
-                    else if (name == "MethodFlags" && eventData.Payload[i] is not null)
+                    else if (name == "MethodFlags" && eventData.Payload[i] != null)
                     {
                         methodFlags = Convert.ToUInt32(eventData.Payload[i]);
                     }
