@@ -125,23 +125,18 @@ build:
 
       . .gitlab/linux-ci-images.sh
       resolve_linux_ci_images
-      managed_image=$(pull_linux_ci_image "$MANAGED_BASE_IMAGE" builder)
-      if [ "$NATIVE_BASE_IMAGE" = "$MANAGED_BASE_IMAGE" ]; then
-        native_image="$managed_image"
-      else
-        native_image=$(pull_linux_ci_image "$NATIVE_BASE_IMAGE" builder)
-      fi
+      build_image=$(pull_linux_ci_image "$BASE_IMAGE" builder)
 
       . .gitlab/run-nuke-linux.sh
 
-      run_nuke "$managed_image" Clean CompileManagedLoader
+      run_nuke "$build_image" Clean CompileManagedLoader
       if [ "$RUN_NATIVE_TESTS" = "true" ]; then
-        run_nuke "$native_image" BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests
+        run_nuke "$build_image" BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests
       else
-        run_nuke "$native_image" BuildNativeTracerHome
+        run_nuke "$build_image" BuildNativeTracerHome
       fi
-      run_nuke "$managed_image" BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility
-      run_nuke "$managed_image" BuildManagedUnitTests
+      run_nuke "$build_image" BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility
+      run_nuke "$build_image" BuildManagedUnitTests
   artifacts:
     when: always
     expire_in: 2 weeks
@@ -160,32 +155,28 @@ build-linux-tracer-x64:
   extends: [.build-linux-tracer, .linux-ci-images-x64-ready]
   tags: ["docker-in-docker:amd64"]
   variables:
-    MANAGED_BASE_IMAGE: ubuntu
-    NATIVE_BASE_IMAGE: ubuntu
+    BASE_IMAGE: ubuntu
     RUN_NATIVE_TESTS: "true"
 
 build-linux-tracer-x64-musl:
   extends: [.build-linux-tracer, .linux-ci-images-x64-ready]
   tags: ["docker-in-docker:amd64"]
   variables:
-    MANAGED_BASE_IMAGE: alpine
-    NATIVE_BASE_IMAGE: alpine
+    BASE_IMAGE: alpine
     RUN_NATIVE_TESTS: "true"
 
 build-linux-tracer-arm64:
   extends: [.build-linux-tracer, .linux-ci-images-arm64-ready]
   tags: ["docker-in-docker:arm64"]
   variables:
-    MANAGED_BASE_IMAGE: ubuntu
-    NATIVE_BASE_IMAGE: ubuntu
+    BASE_IMAGE: ubuntu
     RUN_NATIVE_TESTS: "false"
 
 build-linux-tracer-arm64-musl:
   extends: [.build-linux-tracer, .linux-ci-images-arm64-ready]
   tags: ["docker-in-docker:arm64"]
   variables:
-    MANAGED_BASE_IMAGE: alpine
-    NATIVE_BASE_IMAGE: alpine
+    BASE_IMAGE: alpine
     RUN_NATIVE_TESTS: "false"
 
 .build-linux-profiler:
@@ -198,25 +189,20 @@ build-linux-tracer-arm64-musl:
 
       . .gitlab/linux-ci-images.sh
       resolve_linux_ci_images
-      native_image=$(pull_linux_ci_image "$NATIVE_BASE_IMAGE" builder)
-      if [ "$NATIVE_BASE_IMAGE" = "$VALIDATION_BASE_IMAGE" ]; then
-        validation_image="$native_image"
-      else
-        validation_image=$(pull_linux_ci_image "$VALIDATION_BASE_IMAGE" builder)
-      fi
+      build_image=$(pull_linux_ci_image "$BASE_IMAGE" builder)
 
       . .gitlab/run-nuke-linux.sh
 
       if [ "$RUN_NATIVE_TESTS" = "true" ]; then
-        run_nuke "$native_image" \
+        run_nuke "$build_image" \
           Clean BuildProfilerHome CompileNativeWrapper \
           CompileProfilerNativeTests RunProfilerNativeTests \
           CompileNativeWrapperNativeTests RunNativeWrapperNativeTests \
           CompileNativeLoaderNativeTests RunNativeLoaderNativeTests
       else
-        run_nuke "$native_image" Clean BuildProfilerHome
+        run_nuke "$build_image" Clean BuildProfilerHome
       fi
-      run_nuke "$validation_image" ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility
+      run_nuke "$build_image" ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility
   artifacts:
     when: always
     expire_in: 2 weeks
@@ -236,32 +222,28 @@ build-linux-profiler-x64:
   extends: [.build-linux-profiler, .linux-ci-images-x64-ready]
   tags: ["docker-in-docker:amd64"]
   variables:
-    NATIVE_BASE_IMAGE: ubuntu
-    VALIDATION_BASE_IMAGE: ubuntu
+    BASE_IMAGE: ubuntu
     RUN_NATIVE_TESTS: "true"
 
 build-linux-profiler-x64-musl:
   extends: [.build-linux-profiler, .linux-ci-images-x64-ready]
   tags: ["docker-in-docker:amd64"]
   variables:
-    NATIVE_BASE_IMAGE: alpine
-    VALIDATION_BASE_IMAGE: alpine
+    BASE_IMAGE: alpine
     RUN_NATIVE_TESTS: "true"
 
 build-linux-profiler-arm64:
   extends: [.build-linux-profiler, .linux-ci-images-arm64-ready]
   tags: ["docker-in-docker:arm64"]
   variables:
-    NATIVE_BASE_IMAGE: ubuntu
-    VALIDATION_BASE_IMAGE: ubuntu
+    BASE_IMAGE: ubuntu
     RUN_NATIVE_TESTS: "false"
 
 build-linux-profiler-arm64-musl:
   extends: [.build-linux-profiler, .linux-ci-images-arm64-ready]
   tags: ["docker-in-docker:arm64"]
   variables:
-    NATIVE_BASE_IMAGE: alpine
-    VALIDATION_BASE_IMAGE: alpine
+    BASE_IMAGE: alpine
     RUN_NATIVE_TESTS: "false"
 
 .build-linux-universal:
