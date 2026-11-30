@@ -51,7 +51,7 @@ internal static class LegacyServiceBusCommon
                 }
 
                 var payloadSize = dataStreamsManager.IsInDefaultState ? 0 : GetMessageSize(message);
-                var pathway = dataStreamsManager.SetCheckpoint(parent, CheckpointKind.Produce, edgeTags, payloadSize, 0);
+                var pathway = dataStreamsManager.SetCheckpoint(in parent, CheckpointKind.Produce, edgeTags, payloadSize, 0);
                 dataStreamsManager.InjectPathwayContextAsBase64String(pathway, new AzureHeadersCollectionAdapter(properties));
             }
         }
@@ -98,7 +98,7 @@ internal static class LegacyServiceBusCommon
                 }
                 else
                 {
-                    dataStreamsManager.SetCheckpoint(parent, CheckpointKind.Consume, edgeTags, payloadSize, timeInQueueMs);
+                    dataStreamsManager.SetCheckpoint(in parent, CheckpointKind.Consume, edgeTags, payloadSize, timeInQueueMs);
                 }
             }
         }
