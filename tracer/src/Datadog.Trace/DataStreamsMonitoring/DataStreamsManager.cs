@@ -435,7 +435,8 @@ internal sealed class DataStreamsManager
                 pathwayLatencyNs: pathwayLatencyNs,
                 edgeLatencyNs: edgeLatencyNs,
                 payloadSizeBytes,
-                serviceOverride));
+                serviceOverride,
+                originTimestampNs: pathwayStartNs));
 
         var pathway = new PathwayContext(
             hash: pathwayHash,

@@ -219,6 +219,24 @@ public class DataStreamsWriterTests
         HashesIn(payloads.Single(p => p.Service == "primary-db")).Should().OnlyContain(h => h == databasePoint.Hash.Value);
     }
 
+    [Fact]
+    public async Task WhenSupported_DrainedServiceAggregators_AreReleasedAfterFlush()
+    {
+        var bucketDurationMs = 100;
+        var api = new StubApi();
+        var writer = CreateWriter(api, out var discovery, bucketDurationMs);
+        TriggerSupportUpdate(discovery, isSupported: true);
+
+        // Old enough that its buckets are all flushed by the next flush.
+        writer.Add(CreateStatsPoint(DateTimeOffset.UtcNow.AddSeconds(-10).ToUnixTimeNanoseconds(), serviceOverride: "primary-db"));
+        await writer.FlushAsync();
+
+        (await DeserializePayloadsAsync(api)).Should().Contain(p => p.Service == "primary-db");
+        writer.ServiceAggregatorCount.Should().Be(0);
+
+        await writer.DisposeAsync();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(null)]

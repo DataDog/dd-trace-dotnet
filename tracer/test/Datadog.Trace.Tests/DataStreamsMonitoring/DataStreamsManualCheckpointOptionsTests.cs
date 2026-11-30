@@ -151,6 +151,21 @@ public class DataStreamsManualCheckpointOptionsTests
     }
 
     [Fact]
+    public void BackdatedOrigin_AndTheProduceAfterIt_ShareTheOriginBucket()
+    {
+        var dsm = GetDataStreamManager(out var writer);
+        var originalChangeNs = DateTimeOffset.UtcNow.ToUnixTimeNanoseconds() - (3600 * Second);
+
+        dsm.SetManualCheckpoint(null, CheckpointKind.Produce, new EdgeTags(["direction:out", "topic:replication", "type:sqlserver"]), originalChangeNs, sourceTimeNs: null, chainFromPrevious: false);
+        dsm.SetCheckpoint(parentPathway: null, CheckpointKind.Produce, new EdgeTags(["direction:out", "topic:orders", "type:kafka"]), payloadSizeBytes: 0, timeInQueueMs: 0);
+
+        var points = writer.Points.ToArray();
+        points.Should().HaveCount(2);
+        points[1].ParentHash.Should().Be(points[0].Hash);
+        points.Should().OnlyContain(p => p.OriginTimestampNs == originalChangeNs);
+    }
+
+    [Fact]
     public void WhenDisabled_ReturnsNull()
     {
         var dsm = new DataStreamsManager(CreateSettings(enabled: false), writer: null, Mock.Of<IDiscoveryService>());

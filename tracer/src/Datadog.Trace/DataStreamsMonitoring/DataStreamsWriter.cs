@@ -5,6 +5,7 @@
 
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Threading;
@@ -42,7 +43,7 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
 
     // Checkpoints reported under another service, one aggregator (and payload) per service.
     // Only touched under _flushSemaphore, like _aggregator.
-    private readonly System.Collections.Generic.Dictionary<string, DataStreamsAggregator> _serviceAggregators = new();
+    private readonly Dictionary<string, DataStreamsAggregator> _serviceAggregators = new();
     private readonly IDiscoveryService _discoveryService;
     private readonly IDataStreamsApi _api;
     private readonly bool _isInDefaultState;
@@ -85,6 +86,11 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
     /// dedicated processing thread, independently of the thread pool that performs the send.
     /// </summary>
     internal event Action? FlushRequested;
+
+    /// <summary>
+    /// Gets the number of per-service aggregators currently held. Internal for testing.
+    /// </summary>
+    internal int ServiceAggregatorCount => _serviceAggregators.Count;
 
     /// <summary>
     /// Gets the number of points dropped due to a full buffer or disabled DSM.
@@ -360,9 +366,29 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
         await SerializeAndSendAsync(_aggregator, flushTimeNs).ConfigureAwait(false);
 
         // A payload carries a single service, so each override service is sent as its own payload.
-        foreach (var serviceAggregator in _serviceAggregators.Values)
+        if (_serviceAggregators.Count == 0)
         {
-            await SerializeAndSendAsync(serviceAggregator, flushTimeNs).ConfigureAwait(false);
+            return;
+        }
+
+        List<string>? drained = null;
+        foreach (var serviceAggregator in _serviceAggregators)
+        {
+            await SerializeAndSendAsync(serviceAggregator.Value, flushTimeNs).ConfigureAwait(false);
+            if (!serviceAggregator.Value.HasPendingStats)
+            {
+                (drained ??= []).Add(serviceAggregator.Key);
+            }
+        }
+
+        // Release aggregators with nothing left to send, so services that stop reporting don't keep memory.
+        // A service that reports again gets a new aggregator.
+        if (drained is not null)
+        {
+            foreach (var service in drained)
+            {
+                _serviceAggregators.Remove(service);
+            }
         }
     }
 

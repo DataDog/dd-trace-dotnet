@@ -50,6 +50,11 @@ internal sealed class DataStreamsAggregator(DataStreamsMessagePackFormatter form
     /// </summary>
     internal string? ServiceOverride => _serviceOverride;
 
+    /// <summary>
+    /// Gets a value indicating whether any stats buckets are still waiting to be flushed.
+    /// </summary>
+    internal bool HasPendingStats => _currentBuckets.Count > 0 || _originBuckets.Count > 0;
+
     /// <summary>A sibling aggregator whose payloads are reported under <paramref name="service"/>.</summary>
     internal DataStreamsAggregator ForService(string service) => new(_formatter, (int)(_bucketDurationInNs / 1_000_000), service);
 
@@ -61,7 +66,7 @@ internal sealed class DataStreamsAggregator(DataStreamsMessagePackFormatter form
         var currentBucketStartTime = BucketStartTimeForTimestamp(point.TimestampNs);
         AddToBuckets(point, currentBucketStartTime, _currentBuckets);
 
-        var originTimestamp = point.TimestampNs - point.PathwayLatencyNs;
+        var originTimestamp = point.OriginTimestampNs;
         var originBucketStartTime = BucketStartTimeForTimestamp(originTimestamp);
         AddToBuckets(point, originBucketStartTime, _originBuckets);
     }

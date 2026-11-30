@@ -26,7 +26,7 @@ namespace Datadog.Trace
         /// <summary>
         /// Gets or sets when the data entered the source this checkpoint reads from, for example when a row
         /// was originally written. Only used when the checkpoint starts a pathway: the first edge is then
-        /// measured from this time.
+        /// measured from this time. Applies to <c>SpanContextExtractor.ExtractIncludingDsm</c> (consume checkpoints) only.
         /// </summary>
         public DateTimeOffset? SourceTimestamp { get; set; }
 

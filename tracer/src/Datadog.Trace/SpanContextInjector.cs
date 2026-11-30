@@ -23,7 +23,7 @@ namespace Datadog.Trace
         /// Without <paramref name="chainFromPrevious"/>, the checkpoint starts a new pathway.
         /// Timestamps are unix milliseconds, and 0 means "not set".
         /// </summary>
-        internal static void InjectWithCheckpointOptions<TCarrier>(Tracer tracer, TCarrier carrier, Action<TCarrier, string, string> setter, ISpanContext? context, string messageType, string target, long timestampMs, long sourceTimestampMs, bool chainFromPrevious, string? service = null)
+        internal static void InjectWithCheckpointOptions<TCarrier>(Tracer tracer, TCarrier carrier, Action<TCarrier, string, string> setter, ISpanContext? context, string messageType, string target, long timestampMs, bool chainFromPrevious, string? service = null)
         {
             if (messageType == null) { ThrowHelper.ThrowArgumentNullException(nameof(messageType)); }
             if (target == null) { ThrowHelper.ThrowArgumentNullException(nameof(target)); }
@@ -47,7 +47,7 @@ namespace Datadog.Trace
                         CheckpointKind.Produce,
                         edgeTags,
                         checkpointTimeNs: SpanContextExtractor.UnixMsToNs(timestampMs),
-                        sourceTimeNs: SpanContextExtractor.UnixMsToNs(sourceTimestampMs),
+                        sourceTimeNs: null,
                         chainFromPrevious,
                         serviceOverride: string.IsNullOrEmpty(service) ? null : service));
 

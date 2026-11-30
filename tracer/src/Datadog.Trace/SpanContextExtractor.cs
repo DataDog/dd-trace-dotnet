@@ -68,7 +68,17 @@ namespace Datadog.Trace
 
             if (tracer.TracerManager.DataStreamsManager is { IsEnabled: true } dsm)
             {
-                var parentPathwayContext = dsm.ExtractPathwayContextAsBase64String(new CarrierWithDelegate<TCarrier>(carrier, getter));
+                PathwayContext? parentPathwayContext = null;
+                try
+                {
+                    parentPathwayContext = dsm.ExtractPathwayContextAsBase64String(new CarrierWithDelegate<TCarrier>(carrier, getter));
+                }
+                catch (FormatException ex)
+                {
+                    // A malformed pathway header is treated as a missing parent, so the checkpoint is still set.
+                    Log.Debug(ex, "Error decoding the Base64 pathway context");
+                }
+
                 var edgeTags = new EdgeTags(["direction:in", $"topic:{source}", $"type:{messageType}"], cacheNodeHash: false);
                 var pathway = dsm.SetManualCheckpoint(
                     in parentPathwayContext,
