@@ -46,14 +46,6 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AWS
         {
             const string metadataSchemaVersion = "v0";
             var clientSpanServiceName = $"{EnvironmentHelper.FullSampleName}-aws-kinesis";
-            // The sample's default version is 3.3.3. Requests have StreamARN from 3.7.0 on, but the
-            // records put by stream ARN are only tagged with the stream name and ARN on AWSSDK v4:
-            // every AWSSDK v3 package, 3.7.x included, has the assembly version 3.3.0.0, so the
-            // PutRecord(s)V3_7 integrations (3.7.0 to 4.*.*) only bind for v4, and the integrations
-            // that bind for v3 read StreamName only. Supporting StreamARN on v3.7.x is possible, by
-            // reading it in those integrations when the request type has it, but it would change the
-            // spans (stream name, peer.service) and Data Streams Monitoring checkpoints of existing
-            // v3.7.x applications that put records by ARN, so it is left out of this change.
             var hasStreamArn = !string.IsNullOrEmpty(packageVersion) && new Version(packageVersion) >= new Version("4.0.0");
             if (hasStreamArn)
             {
