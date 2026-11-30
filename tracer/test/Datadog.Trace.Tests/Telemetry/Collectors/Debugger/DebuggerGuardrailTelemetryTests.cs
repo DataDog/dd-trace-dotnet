@@ -26,7 +26,7 @@ public class DebuggerGuardrailTelemetryTests
 {
     private static readonly string[] SkippedEventTypeTags = ["event_type:snapshot", "event_type:log", "event_type:metric", "event_type:span"];
     private static readonly string[] CaptureEventTypeTags = ["event_type:snapshot", "event_type:log"];
-    private static readonly string[] EventsSkippedReasonTags = ["reason:rateLimitGlobal", "reason:rateLimitProbe", "reason:evaluationTimeout", "reason:traceNotSampled"];
+    private static readonly string[] EventsSkippedReasonTags = ["reason:rateLimitGlobal", "reason:rateLimitProbe", "reason:evaluationTimeout"];
     private static readonly string[] EventsDroppedReasonTags = ["reason:queueFull", "reason:payloadTooLarge"];
     private static readonly string[] CaptureIncompleteReasonTags = ["reason:runtimeError", "reason:timeout", "reason:depth", "reason:fieldCount", "reason:collectionSize", "reason:stringLength", "reason:payloadTooLarge", "reason:other"];
 
@@ -64,7 +64,7 @@ public class DebuggerGuardrailTelemetryTests
 
         using (new AssertionScope())
         {
-            metrics.Should().HaveCount(36);
+            metrics.Should().HaveCount(32);
             metrics.Should().OnlyContain(
                 metric => metric.Namespace == MetricNamespaceConstants.Debugger
                        && metric.Common

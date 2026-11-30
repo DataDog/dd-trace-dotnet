@@ -18,10 +18,12 @@ namespace Datadog.Trace.Debugger.RateLimiting
         internal DebuggerSamplingDecision TrySample<TSamplingDecisionProvider>(string probeId, TSamplingDecisionProvider samplingDecisionProvider)
             where TSamplingDecisionProvider : struct, IDebuggerSamplingDecisionProvider
         {
+            // Only the deciding firing was checked against the global limit, so later firings in a dropped trace count as
+            // probe-limit skips.
             var decision = (DebuggerSamplingDecision)Volatile.Read(ref _decision);
             if (decision is DebuggerSamplingDecision.DropGlobal or DebuggerSamplingDecision.DropProbe)
             {
-                return DebuggerSamplingDecision.DropTrace;
+                return DebuggerSamplingDecision.DropProbe;
             }
 
             // The lock is reentrant. Holding it here means Sample() ran customer code on this thread
@@ -47,7 +49,7 @@ namespace Datadog.Trace.Debugger.RateLimiting
 
                 if (_decision != (int)DebuggerSamplingDecision.Keep)
                 {
-                    return DebuggerSamplingDecision.DropTrace;
+                    return DebuggerSamplingDecision.DropProbe;
                 }
 
                 if (!_emittedProbeIds!.Add(probeId))
@@ -61,25 +63,25 @@ namespace Datadog.Trace.Debugger.RateLimiting
         }
 
         /// <summary>
-        /// Gets DropTrace if the trace was dropped, DropProbe if <paramref name="probeId"/> already captured in the kept
-        /// trace, and Undecided otherwise. It never samples or decides the trace.
+        /// Gets whether the trace was dropped or <paramref name="probeId"/> already captured in the kept trace, so
+        /// <see cref="TrySample"/> is sure to drop it. It never samples or decides the trace.
         /// </summary>
-        internal DebuggerSamplingDecision PeekDrop(string probeId)
+        internal bool IsDropKnown(string probeId)
         {
             var decision = (DebuggerSamplingDecision)Volatile.Read(ref _decision);
             if (decision == DebuggerSamplingDecision.Undecided)
             {
-                return DebuggerSamplingDecision.Undecided;
+                return false;
             }
 
             if (decision != DebuggerSamplingDecision.Keep)
             {
-                return DebuggerSamplingDecision.DropTrace;
+                return true;
             }
 
             lock (this)
             {
-                return _emittedProbeIds!.Contains(probeId) ? DebuggerSamplingDecision.DropProbe : DebuggerSamplingDecision.Undecided;
+                return _emittedProbeIds!.Contains(probeId);
             }
         }
     }

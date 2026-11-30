@@ -43,18 +43,16 @@ internal static class DebuggerGuardrailMetricTestHelpers
     }
 
     /// <summary>
-    /// Asserts the count of every reason <paramref name="metricName"/> recorded for <paramref name="eventTypeTag"/>.
-    /// AggregateMetrics drains the collector, so assert every reason in one call.
+    /// Asserts the count of every reason <paramref name="metricName"/> recorded for <paramref name="eventTypeTag"/>; an
+    /// expected count of 0 asserts the reason wasn't recorded. AggregateMetrics drains the collector, so assert every reason in one call.
     /// </summary>
     internal static void AssertCountsByReason(this MetricsTelemetryCollector collector, string metricName, string eventTypeTag, Dictionary<string, int> expected)
     {
         collector.AggregateMetrics();
-        var metrics = collector.GetMetrics().Metrics;
-        metrics.Should().NotBeNull();
-        var actual = metrics!
+        var actual = (collector.GetMetrics().Metrics ?? [])
                     .Where(metric => metric.Metric == metricName && metric.Tags?.Contains(eventTypeTag) == true)
                     .ToDictionary(metric => metric.Tags!.Single(tag => tag.StartsWith("reason:", StringComparison.Ordinal)), metric => metric.Points[0].Value);
-        actual.Should().BeEquivalentTo(expected);
+        actual.Should().BeEquivalentTo(expected.Where(pair => pair.Value != 0).ToDictionary(pair => pair.Key, pair => pair.Value));
     }
 
     internal static void AssertHasCounts(this MetricsTelemetryCollector collector, string metricName, string eventTypeTag, params string[] reasonTags)

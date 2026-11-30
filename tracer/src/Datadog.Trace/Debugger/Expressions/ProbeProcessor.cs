@@ -135,9 +135,6 @@ namespace Datadog.Trace.Debugger.Expressions
                 case DebuggerSamplingDecision.DropProbe:
                     DebuggerGuardrailMetrics.RecordEventsSkipped(probeType, MetricTags.DebuggerEventsSkippedReason.RateLimitProbe);
                     return false;
-                case DebuggerSamplingDecision.DropTrace:
-                    DebuggerGuardrailMetrics.RecordEventsSkipped(probeType, MetricTags.DebuggerEventsSkippedReason.TraceNotSampled);
-                    return false;
                 default:
                     ThrowHelper.ThrowArgumentOutOfRangeException(nameof(samplingDecision), samplingDecision, null);
                     return false;
@@ -177,18 +174,14 @@ namespace Datadog.Trace.Debugger.Expressions
         // before collecting values. Such a hit sends no condition-error snapshot either.
         private static bool SkipIfDroppedBeforeCondition(ProbeProcessorState state, TraceContext? traceContext)
         {
-            if (!state.ShouldCoordinateSampling || traceContext?.DebuggerSamplingCoordinator is not { } coordinator)
+            if (!state.ShouldCoordinateSampling
+             || traceContext?.DebuggerSamplingCoordinator is not { } coordinator
+             || !coordinator.IsDropKnown(state.ProbeInfo.ProbeId))
             {
                 return false;
             }
 
-            var drop = coordinator.PeekDrop(state.ProbeInfo.ProbeId);
-            if (drop == DebuggerSamplingDecision.Undecided)
-            {
-                return false;
-            }
-
-            ApplySamplingDecision(state.ProbeInfo.ProbeType, drop);
+            DebuggerGuardrailMetrics.RecordEventsSkipped(state.ProbeInfo.ProbeType, MetricTags.DebuggerEventsSkippedReason.RateLimitProbe);
             return true;
         }
 

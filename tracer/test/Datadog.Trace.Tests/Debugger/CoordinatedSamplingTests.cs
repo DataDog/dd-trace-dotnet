@@ -109,9 +109,9 @@ public class CoordinatedSamplingTests
     }
 
     [Theory]
-    [InlineData(true, "reason:rateLimitGlobal")]
-    [InlineData(false, "reason:rateLimitProbe")]
-    public async Task CoordinatedDropRecordsTheRefusingLimitThenTraceNotSampled(bool probeAdmits, string firstReason)
+    [InlineData(true, 1, 3)]
+    [InlineData(false, 0, 4)]
+    public async Task CoordinatedDropRecordsTheRefusingLimitThenTheProbeLimit(bool probeAdmits, int expectedGlobalSkips, int expectedProbeSkips)
     {
         await using var tracer = TracerHelper.CreateWithFakeAgent();
         Tracer.UnsafeSetTracerInstance(tracer);
@@ -126,16 +126,16 @@ public class CoordinatedSamplingTests
         var second = CreateProcessor(CreateLogProbe("snapshot-probe-2", captureSnapshot: true), secondGlobalLimiter);
         var conditional = CreateProcessor(CreateConditionalLogProbe("conditional-probe", TrueConditionJson), secondGlobalLimiter);
 
-        Assert.False(TryBeginAndDispose(first, firstSampler));
-        Assert.False(TryBeginAndDispose(second, secondSampler));
-        Assert.False(TryBeginAndDispose(first, firstSampler));
-        Assert.False(TryBeginAndDispose(conditional, secondSampler));
+        TryBeginAndDispose(first, firstSampler).Should().BeFalse();
+        TryBeginAndDispose(second, secondSampler).Should().BeFalse();
+        TryBeginAndDispose(first, firstSampler).Should().BeFalse();
+        TryBeginAndDispose(conditional, secondSampler).Should().BeFalse();
 
-        Assert.Equal(1, firstSampler.SampleCalls);
-        Assert.Equal(0, secondSampler.SampleCalls);
-        Assert.Equal(probeAdmits ? 1 : 0, firstGlobalLimiter.ShouldSampleCallCount);
-        Assert.Equal(0, secondGlobalLimiter.ShouldSampleCallCount);
-        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { [firstReason] = 1, ["reason:traceNotSampled"] = 3 });
+        firstSampler.SampleCalls.Should().Be(1);
+        secondSampler.SampleCalls.Should().Be(0);
+        firstGlobalLimiter.ShouldSampleCallCount.Should().Be(probeAdmits ? 1 : 0);
+        secondGlobalLimiter.ShouldSampleCallCount.Should().Be(0);
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitGlobal"] = expectedGlobalSkips, ["reason:rateLimitProbe"] = expectedProbeSkips });
     }
 
     [Theory]
@@ -252,7 +252,7 @@ public class CoordinatedSamplingTests
         TryBeginAndDispose(CreateProcessor(templateLog, globalLimiter), conditionalSampler).Should().BeTrue();
 
         conditionalSampler.SampleCalls.Should().Be(0);
-        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitProbe"] = 1, ["reason:traceNotSampled"] = 1 });
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitProbe"] = 2 });
     }
 
     [Fact]
@@ -321,30 +321,30 @@ public class CoordinatedSamplingTests
         processor.Process(ref exitEnd, snapshotCreator, in probeData).Should().BeFalse();
 
         exitSampler.SampleCalls.Should().Be(0);
-        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitProbe"] = 1, ["reason:traceNotSampled"] = 1 });
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitProbe"] = 2 });
     }
 
     [Fact]
-    public void PeekDropReportsOnlyOutcomesAConditionCannotChange()
+    public void IsDropKnownReportsOnlyOutcomesAConditionCannotChange()
     {
         var kept = new DebuggerSamplingCoordinator();
-        kept.PeekDrop("first").Should().Be(DebuggerSamplingDecision.Undecided);
+        kept.IsDropKnown("first").Should().BeFalse();
         kept.TrySample("first", new DelegateProvider(() => true)).Should().Be(DebuggerSamplingDecision.Keep);
 
-        kept.PeekDrop("first").Should().Be(DebuggerSamplingDecision.DropProbe);
-        kept.PeekDrop("second").Should().Be(DebuggerSamplingDecision.Undecided);
+        kept.IsDropKnown("first").Should().BeTrue();
+        kept.IsDropKnown("second").Should().BeFalse();
 
-        // Peeking doesn't claim the probe's slot.
+        // Checking doesn't claim the probe's slot.
         kept.TrySample("second", new DelegateProvider(() => throw new InvalidOperationException())).Should().Be(DebuggerSamplingDecision.Keep);
 
         var dropped = new DebuggerSamplingCoordinator();
         dropped.TrySample("first", new DelegateProvider(() => false)).Should().Be(DebuggerSamplingDecision.DropProbe);
-        dropped.PeekDrop("first").Should().Be(DebuggerSamplingDecision.DropTrace);
-        dropped.PeekDrop("second").Should().Be(DebuggerSamplingDecision.DropTrace);
+        dropped.IsDropKnown("first").Should().BeTrue();
+        dropped.IsDropKnown("second").Should().BeTrue();
     }
 
     [Fact]
-    public async Task PeekDropDoesNotWaitForTheDecidingSample()
+    public async Task IsDropKnownDoesNotWaitForTheDecidingSample()
     {
         var coordinator = new DebuggerSamplingCoordinator();
         var entered = new ManualResetEventSlim();
@@ -363,9 +363,9 @@ public class CoordinatedSamplingTests
         try
         {
             entered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-            var peek = Task.Run(() => coordinator.PeekDrop("second"));
-            (await Task.WhenAny(peek, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(peek, "PeekDrop waited on the deciding Sample()");
-            (await peek).Should().Be(DebuggerSamplingDecision.Undecided);
+            var check = Task.Run(() => coordinator.IsDropKnown("second"));
+            (await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(check, "IsDropKnown waited on the deciding Sample()");
+            (await check).Should().BeFalse();
         }
         finally
         {
@@ -502,8 +502,8 @@ public class CoordinatedSamplingTests
         // The parent's own rate is checked first, so it samples in the refused trace too.
         sampler.SampleCalls.Should().Be(3);
 
-        // Only the refused trace records skips: a global skip for its parent, then the children that followed it.
-        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitGlobal"] = 1, ["reason:traceNotSampled"] = 2 });
+        // Only the refused trace records skips: a global skip for its parent, then probe skips for the children.
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitGlobal"] = 1, ["reason:rateLimitProbe"] = 2 });
     }
 
     [Fact]
@@ -568,10 +568,11 @@ public class CoordinatedSamplingTests
     }
 
     [Theory]
-    [InlineData(false, true, 8)]
-    [InlineData(true, true, 1)]
-    [InlineData(false, false, 0)]
-    public async Task ConcurrentFirstHitsShareTraceDecisionAndCapEachProbe(bool sameProbeId, bool samplerResult, int expectedEmissions)
+    [InlineData(false, true, true, 8, 0, 0)]
+    [InlineData(true, true, true, 1, 0, 7)]
+    [InlineData(false, false, true, 0, 0, 8)]
+    [InlineData(false, true, false, 0, 1, 7)]
+    public async Task ConcurrentFirstHitsShareTraceDecisionAndCapEachProbe(bool sameProbeId, bool samplerResult, bool globalResult, int expectedEmissions, int expectedGlobalSkips, int expectedProbeSkips)
     {
         await using var tracer = TracerHelper.CreateWithFakeAgent();
         Tracer.UnsafeSetTracerInstance(tracer);
@@ -582,7 +583,7 @@ public class CoordinatedSamplingTests
         var enteredSample = new ManualResetEventSlim();
         var releaseSample = new ManualResetEventSlim();
         var sampler = new BlockingSampler(samplerResult, enteredSample, releaseSample);
-        var globalLimiter = new GlobalRateLimiterMock(true);
+        var globalLimiter = new GlobalRateLimiterMock(globalResult);
         var start = new Barrier(probeCount + 1);
         var results = new bool[probeCount];
         var threads = new Thread[probeCount];
@@ -604,29 +605,27 @@ public class CoordinatedSamplingTests
             threads[i].Start();
         }
 
-        Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(10)));
-        Assert.True(enteredSample.Wait(TimeSpan.FromSeconds(10)));
-        Assert.True(
-            SpinWait.SpinUntil(
-                () => threads.All(static thread => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0),
-                TimeSpan.FromSeconds(10)),
-            "Expected every first hit to wait for the in-flight Sample()");
+        start.SignalAndWait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        enteredSample.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        SpinWait.SpinUntil(
+                    () => threads.All(static thread => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0),
+                    TimeSpan.FromSeconds(10))
+                .Should()
+                .BeTrue("every first hit should wait for the in-flight Sample()");
 
         releaseSample.Set();
         foreach (var thread in threads)
         {
-            Assert.True(thread.Join(TimeSpan.FromSeconds(10)));
+            thread.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
         }
 
-        Assert.Equal(expectedEmissions, results.Count(static result => result));
-        Assert.Equal(1, sampler.SampleCalls);
-        Assert.Equal(samplerResult ? 1 : 0, globalLimiter.ShouldSampleCallCount);
+        results.Count(static result => result).Should().Be(expectedEmissions);
+        sampler.SampleCalls.Should().Be(1);
+        globalLimiter.ShouldSampleCallCount.Should().Be(samplerResult ? 1 : 0);
         globalLimiter.CountSnapshotCallCount.Should().Be(Math.Max(expectedEmissions - 1, 0));
-        if (!samplerResult)
-        {
-            // The other first hits waited for the decision and take the trace's drop under the lock.
-            collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitProbe"] = 1, ["reason:traceNotSampled"] = probeCount - 1 });
-        }
+
+        // Only the deciding hit can report the global limit; every other skipped hit reports the probe limit.
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitGlobal"] = expectedGlobalSkips, ["reason:rateLimitProbe"] = expectedProbeSkips });
     }
 
     [Fact]
