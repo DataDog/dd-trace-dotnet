@@ -59,7 +59,7 @@ namespace Datadog.Trace
         /// The checkpoint is set even when the carrier has no trace headers (e.g. a row read from a database).
         /// Timestamps are unix milliseconds, and 0 means "not set".
         /// </summary>
-        internal static SpanContext? ExtractWithCheckpointOptions<TCarrier>(Tracer tracer, TCarrier carrier, Func<TCarrier, string, IEnumerable<string?>> getter, string messageType, string source, long timestampMs, long sourceTimestampMs, bool chainFromPrevious)
+        internal static SpanContext? ExtractWithCheckpointOptions<TCarrier>(Tracer tracer, TCarrier carrier, Func<TCarrier, string, IEnumerable<string?>> getter, string messageType, string source, long timestampMs, long sourceTimestampMs, bool chainFromPrevious, string? service = null)
         {
             if (messageType == null) { ThrowHelper.ThrowArgumentNullException(nameof(messageType)); }
             if (source == null) { ThrowHelper.ThrowArgumentNullException(nameof(source)); }
@@ -76,7 +76,8 @@ namespace Datadog.Trace
                     edgeTags,
                     checkpointTimeNs: UnixMsToNs(timestampMs),
                     sourceTimeNs: UnixMsToNs(sourceTimestampMs),
-                    chainFromPrevious);
+                    chainFromPrevious,
+                    serviceOverride: string.IsNullOrEmpty(service) ? null : service);
 
                 if (context.SpanContext is { } spanContext)
                 {

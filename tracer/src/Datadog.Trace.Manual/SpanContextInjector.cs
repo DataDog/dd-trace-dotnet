@@ -69,17 +69,17 @@ namespace Datadog.Trace
         /// <param name="context">The context you want to inject</param>
         /// <param name="messageType">For Data Streams Monitoring: The type of system the data is written to (for example "sqlserver").</param>
         /// <param name="target">For Data Streams Monitoring: The queue, topic or table the data is written to.</param>
-        /// <param name="options">When the checkpoint happened, and whether to chain to the previous checkpoint.</param>
+        /// <param name="options">When the checkpoint happened, whether to chain to the previous checkpoint, and which service it belongs to.</param>
         /// <typeparam name="TCarrier">Type of the carrier</typeparam>
         public void InjectIncludingDsm<TCarrier>(TCarrier carrier, Action<TCarrier, string, string> setter, ISpanContext context, string messageType, string target, DataStreamsCheckpointOptions options)
-            => InjectIncludingDsmWithOptions(carrier, setter, context, messageType, target, ToUnixMilliseconds(options.Timestamp), ToUnixMilliseconds(options.SourceTimestamp), options.ChainFromPrevious);
+            => InjectIncludingDsmWithOptions(carrier, setter, context, messageType, target, ToUnixMilliseconds(options.Timestamp), ToUnixMilliseconds(options.SourceTimestamp), options.ChainFromPrevious, options.Service);
 
         // 0 means "not set": the instrumented method takes primitives so it can be intercepted across versions.
         private static long ToUnixMilliseconds(DateTimeOffset? time) => time?.ToUnixTimeMilliseconds() ?? 0;
 
         [Instrumented]
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void InjectIncludingDsmWithOptions<TCarrier>(TCarrier carrier, Action<TCarrier, string, string> setter, ISpanContext context, string messageType, string target, long timestampMs, long sourceTimestampMs, bool chainFromPrevious)
+        private void InjectIncludingDsmWithOptions<TCarrier>(TCarrier carrier, Action<TCarrier, string, string> setter, ISpanContext context, string messageType, string target, long timestampMs, long sourceTimestampMs, bool chainFromPrevious, string? service)
         {
         }
     }

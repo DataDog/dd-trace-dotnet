@@ -18,6 +18,9 @@ internal readonly struct StatsPoint
     public readonly long EdgeLatencyNs;
     public readonly long PayloadSizeBytes;
 
+    /// <summary>Service the checkpoint is reported under when it isn't the tracer's service, else <c>null</c>.</summary>
+    public readonly string? ServiceOverride;
+
     public StatsPoint(
         string[] edgeTags,
         PathwayHash hash,
@@ -25,7 +28,8 @@ internal readonly struct StatsPoint
         long timestampNs,
         long pathwayLatencyNs,
         long edgeLatencyNs,
-        long payloadSizeBytes)
+        long payloadSizeBytes,
+        string? serviceOverride = null)
     {
         EdgeTags = edgeTags;
         Hash = hash;
@@ -34,5 +38,6 @@ internal readonly struct StatsPoint
         PathwayLatencyNs = pathwayLatencyNs;
         EdgeLatencyNs = edgeLatencyNs;
         PayloadSizeBytes = payloadSizeBytes;
+        ServiceOverride = serviceOverride;
     }
 }

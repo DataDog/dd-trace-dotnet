@@ -36,5 +36,11 @@ namespace Datadog.Trace
         /// If not set, a checkpoint with no pathway in its carrier starts a new pathway.
         /// </summary>
         public bool ChainFromPrevious { get; set; }
+
+        /// <summary>
+        /// Gets or sets the service this checkpoint is reported under, for example the database a change
+        /// came from, so each stage shows as its own service. If not set, uses the application's service.
+        /// </summary>
+        public string? Service { get; set; }
     }
 }

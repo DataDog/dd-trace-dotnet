@@ -18,8 +18,12 @@ namespace Datadog.Trace.DataStreamsMonitoring.Aggregation;
 /// Aggregates multiple <see cref="StatsPoint"/>s into their correct buckets
 /// Note that this class is *not* thread safe
 /// </summary>
-internal sealed class DataStreamsAggregator(DataStreamsMessagePackFormatter formatter, int bucketDurationMs)
+internal sealed class DataStreamsAggregator(DataStreamsMessagePackFormatter formatter, int bucketDurationMs, string? serviceOverride = null)
 {
+    // Set when this aggregator holds checkpoints reported under another service (one payload per service).
+    private readonly string? _serviceOverride = serviceOverride;
+    private readonly byte[]? _serviceOverrideBytes = serviceOverride is null ? null : System.Text.Encoding.UTF8.GetBytes(serviceOverride);
+
     // The inner dictionary is constrained in size by the number of unique hashes seen by the app
     // Unique hashes are unique paths from origin to here, which could be unbounded if there are loops
     // The outer dictionary is constrained by FlushInterval/BucketDuration + 1
@@ -40,6 +44,14 @@ internal sealed class DataStreamsAggregator(DataStreamsMessagePackFormatter form
     private List<SerializableBacklogBucket>? _backlogsToWrite;
 
     internal bool ShouldFlushTransactions => _dataStreamsTransactionContainer.ShouldFlush;
+
+    /// <summary>
+    /// Gets the service this aggregator's payloads are reported under, or <c>null</c> for the tracer's service.
+    /// </summary>
+    internal string? ServiceOverride => _serviceOverride;
+
+    /// <summary>A sibling aggregator whose payloads are reported under <paramref name="service"/>.</summary>
+    internal DataStreamsAggregator ForService(string service) => new(_formatter, (int)(_bucketDurationInNs / 1_000_000), service);
 
     /// <summary>
     /// Add the stats point to the aggregated stats
@@ -88,7 +100,7 @@ internal sealed class DataStreamsAggregator(DataStreamsMessagePackFormatter form
         var transactionData = _dataStreamsTransactionContainer.GetDataAndReset();
         if (statsToAdd.Count > 0 || backlogsToAdd.Count > 0 || transactionData.Length > 0)
         {
-            _formatter.Serialize(stream, _bucketDurationInNs, statsToAdd, backlogsToAdd, transactionData);
+            _formatter.Serialize(stream, _bucketDurationInNs, statsToAdd, backlogsToAdd, transactionData, _serviceOverrideBytes);
             Clear(statsToAdd, backlogsToAdd);
 
             return true;

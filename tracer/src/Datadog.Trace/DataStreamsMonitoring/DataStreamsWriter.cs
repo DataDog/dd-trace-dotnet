@@ -39,6 +39,10 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
     private readonly ManualResetEventSlim _drainSignal = new(false);
     private readonly TimeSpan _flushSemaphoreWaitTime = TimeSpan.FromSeconds(1);
     private readonly DataStreamsAggregator _aggregator;
+
+    // Checkpoints reported under another service, one aggregator (and payload) per service.
+    // Only touched under _flushSemaphore, like _aggregator.
+    private readonly System.Collections.Generic.Dictionary<string, DataStreamsAggregator> _serviceAggregators = new();
     private readonly IDiscoveryService _discoveryService;
     private readonly IDataStreamsApi _api;
     private readonly bool _isInDefaultState;
@@ -289,7 +293,7 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
             {
                 while (_buffer.TryDequeue(out var statsPoint))
                 {
-                    _aggregator.Add(in statsPoint);
+                    AggregatorFor(statsPoint.ServiceOverride).Add(in statsPoint);
                 }
 
                 while (_backlogBuffer.TryDequeue(out var backlogPoint))
@@ -353,11 +357,39 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
                               ? long.MaxValue // flush all buckets
                               : DateTimeOffset.UtcNow.ToUnixTimeNanoseconds(); // don't flush current bucket
 
+        await SerializeAndSendAsync(_aggregator, flushTimeNs).ConfigureAwait(false);
+
+        // A payload carries a single service, so each override service is sent as its own payload.
+        foreach (var serviceAggregator in _serviceAggregators.Values)
+        {
+            await SerializeAndSendAsync(serviceAggregator, flushTimeNs).ConfigureAwait(false);
+        }
+    }
+
+    private DataStreamsAggregator AggregatorFor(string? serviceOverride)
+    {
+        if (serviceOverride is null)
+        {
+            return _aggregator;
+        }
+
+        if (!_serviceAggregators.TryGetValue(serviceOverride, out var aggregator))
+        {
+            aggregator = _aggregator.ForService(serviceOverride);
+            _serviceAggregators[serviceOverride] = aggregator;
+        }
+
+        return aggregator;
+    }
+
+    private async Task SerializeAndSendAsync(DataStreamsAggregator aggregator, long flushTimeNs)
+    {
+        _serializationBuffer ??= new MemoryStream(capacity: 512 * 1024);
         bool wasDataWritten;
         _serializationBuffer.SetLength(0); // reset the stream
         using (var gzip = new GZipStream(_serializationBuffer, CompressionLevel.Fastest, leaveOpen: true))
         {
-            wasDataWritten = _aggregator.Serialize(gzip, flushTimeNs);
+            wasDataWritten = aggregator.Serialize(gzip, flushTimeNs);
         }
 
         if (wasDataWritten && (Volatile.Read(ref _isSupported) == SupportState.Supported))
@@ -400,7 +432,7 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
             {
                 while (_buffer.TryDequeue(out var statsPoint))
                 {
-                    _aggregator.Add(in statsPoint);
+                    AggregatorFor(statsPoint.ServiceOverride).Add(in statsPoint);
                 }
 
                 while (_backlogBuffer.TryDequeue(out var backlogPoint))

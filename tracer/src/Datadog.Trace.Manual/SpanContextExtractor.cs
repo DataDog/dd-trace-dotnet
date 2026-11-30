@@ -66,18 +66,18 @@ namespace Datadog.Trace
         /// <param name="getter">Given a key name, returns values from the carrier. Should return an empty collection if the requested key is not present.</param>
         /// <param name="messageType">For Data Streams Monitoring: The type of system the data comes from (for example "sqlserver").</param>
         /// <param name="source">For Data Streams Monitoring: The queue, topic or table the data comes from.</param>
-        /// <param name="options">When the checkpoint happened, when the data entered the source, and whether to chain to the previous checkpoint.</param>
+        /// <param name="options">When the checkpoint happened, when the data entered the source, whether to chain to the previous checkpoint, and which service it belongs to.</param>
         /// <typeparam name="TCarrier">Type of the carrier</typeparam>
         /// <returns>A potentially null Datadog SpanContext</returns>
         public ISpanContext? ExtractIncludingDsm<TCarrier>(TCarrier carrier, Func<TCarrier, string, IEnumerable<string?>> getter, string messageType, string source, DataStreamsCheckpointOptions options)
-            => ExtractIncludingDsmWithOptions(carrier, getter, messageType, source, ToUnixMilliseconds(options.Timestamp), ToUnixMilliseconds(options.SourceTimestamp), options.ChainFromPrevious);
+            => ExtractIncludingDsmWithOptions(carrier, getter, messageType, source, ToUnixMilliseconds(options.Timestamp), ToUnixMilliseconds(options.SourceTimestamp), options.ChainFromPrevious, options.Service);
 
         // 0 means "not set": the instrumented method takes primitives so it can be intercepted across versions.
         private static long ToUnixMilliseconds(DateTimeOffset? time) => time?.ToUnixTimeMilliseconds() ?? 0;
 
         [Instrumented]
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private ISpanContext? ExtractIncludingDsmWithOptions<TCarrier>(TCarrier carrier, Func<TCarrier, string, IEnumerable<string?>> getter, string messageType, string source, long timestampMs, long sourceTimestampMs, bool chainFromPrevious)
+        private ISpanContext? ExtractIncludingDsmWithOptions<TCarrier>(TCarrier carrier, Func<TCarrier, string, IEnumerable<string?>> getter, string messageType, string source, long timestampMs, long sourceTimestampMs, bool chainFromPrevious, string? service)
             => null;
     }
 }

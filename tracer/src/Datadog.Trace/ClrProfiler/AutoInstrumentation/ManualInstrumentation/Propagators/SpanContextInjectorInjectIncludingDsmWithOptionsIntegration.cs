@@ -22,7 +22,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.Pr
     TypeName = "Datadog.Trace.SpanContextInjector",
     MethodName = "InjectIncludingDsmWithOptions",
     ReturnTypeName = ClrNames.Void,
-    ParameterTypeNames = ["!!0", "System.Action`3[!!0,System.String,System.String]", "Datadog.Trace.ISpanContext", ClrNames.String, ClrNames.String, ClrNames.Int64, ClrNames.Int64, ClrNames.Bool],
+    ParameterTypeNames = ["!!0", "System.Action`3[!!0,System.String,System.String]", "Datadog.Trace.ISpanContext", ClrNames.String, ClrNames.String, ClrNames.Int64, ClrNames.Int64, ClrNames.Bool, ClrNames.String],
     MinimumVersion = ManualInstrumentationConstants.MinVersion,
     MaximumVersion = ManualInstrumentationConstants.MaxVersion,
     IntegrationName = ManualInstrumentationConstants.IntegrationName)]
@@ -30,7 +30,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.Pr
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SpanContextInjectorInjectIncludingDsmWithOptionsIntegration
 {
-    internal static CallTargetState OnMethodBegin<TTarget, TCarrier, TAction, TSpanContext>(TTarget instance, in TCarrier carrier, in TAction setter, TSpanContext context, string messageType, string target, long timestampMs, long sourceTimestampMs, bool chainFromPrevious)
+    internal static CallTargetState OnMethodBegin<TTarget, TCarrier, TAction, TSpanContext>(TTarget instance, in TCarrier carrier, in TAction setter, TSpanContext context, string messageType, string target, long timestampMs, long sourceTimestampMs, bool chainFromPrevious, string? service)
     {
         TelemetryFactory.Metrics.Record(PublicApiUsage.SpanContextInjector_InjectIncludingDsm);
 
@@ -42,7 +42,7 @@ public sealed class SpanContextInjectorInjectIncludingDsmWithOptionsIntegration
             var inject = (Action<TCarrier, string, string>)(object)setter!;
             var injector = new SafeInjector<TCarrier>(inject);
             var tracer = Datadog.Trace.Tracer.Instance;
-            SpanContextInjector.InjectWithCheckpointOptions(tracer, carrier, injector.SafeInject, spanContext, messageType, target, timestampMs, sourceTimestampMs, chainFromPrevious);
+            SpanContextInjector.InjectWithCheckpointOptions(tracer, carrier, injector.SafeInject, spanContext, messageType, target, timestampMs, sourceTimestampMs, chainFromPrevious, service);
         }
 
         return CallTargetState.GetDefault();

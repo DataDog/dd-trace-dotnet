@@ -7224,7 +7224,8 @@
       "System.String",
       "System.Int64",
       "System.Int64",
-      "System.Boolean"
+      "System.Boolean",
+      "System.String"
     ],
     "MinimumVersion": {
       "Item1": 3,
@@ -7331,7 +7332,8 @@
       "System.String",
       "System.Int64",
       "System.Int64",
-      "System.Boolean"
+      "System.Boolean",
+      "System.String"
     ],
     "MinimumVersion": {
       "Item1": 3,

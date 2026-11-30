@@ -198,6 +198,27 @@ public class DataStreamsWriterTests
         api.Sent.Should().ContainSingle();
     }
 
+    [Fact]
+    public async Task WhenSupported_PointsWithServiceOverride_AreSentInTheirOwnPayload()
+    {
+        var bucketDuration = 100_000_000;
+        var api = new StubApi();
+        var writer = CreateWriter(api, out var discovery, bucketDuration);
+        TriggerSupportUpdate(discovery, isSupported: true);
+
+        var appPoint = CreateStatsPoint();
+        var databasePoint = CreateStatsPoint(DateTimeOffset.UtcNow.ToUnixTimeNanoseconds(), serviceOverride: "primary-db");
+        writer.Add(appPoint);
+        writer.Add(databasePoint);
+
+        await writer.DisposeAsync();
+
+        var payloads = await DeserializePayloadsAsync(api);
+        payloads.Select(p => p.Service).Should().BeEquivalentTo([Service, "primary-db"]);
+        HashesIn(payloads.Single(p => p.Service == Service)).Should().OnlyContain(h => h == appPoint.Hash.Value);
+        HashesIn(payloads.Single(p => p.Service == "primary-db")).Should().OnlyContain(h => h == databasePoint.Hash.Value);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(null)]
@@ -459,7 +480,10 @@ public class DataStreamsWriterTests
     private static BacklogPoint CreateBacklogPoint()
         => CreateBacklogPoint(DateTimeOffset.UtcNow.ToUnixTimeNanoseconds());
 
-    private static StatsPoint CreateStatsPoint(long timestampNs)
+    private static IEnumerable<ulong> HashesIn(MockDataStreamsPayload payload)
+        => payload.Stats.Where(x => x.Stats is not null).SelectMany(x => x.Stats).Select(x => x.Hash);
+
+    private static StatsPoint CreateStatsPoint(long timestampNs, string serviceOverride = null)
         => new StatsPoint(
             edgeTags: new[] { "direction:out", "type:kafka" },
             hash: new PathwayHash((ulong)Math.Abs(ThreadSafeRandom.Shared.Next(int.MaxValue))),
@@ -467,7 +491,8 @@ public class DataStreamsWriterTests
             timestampNs,
             pathwayLatencyNs: 5_000_000_000,
             edgeLatencyNs: 2_000_000_000,
-            payloadSizeBytes: 1024);
+            payloadSizeBytes: 1024,
+            serviceOverride);
 
     private static BacklogPoint CreateBacklogPoint(long timestampNs)
         => new BacklogPoint("type:produce", 100, timestampNs);

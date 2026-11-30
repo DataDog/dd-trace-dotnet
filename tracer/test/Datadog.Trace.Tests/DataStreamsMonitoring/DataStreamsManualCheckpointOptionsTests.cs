@@ -129,6 +129,28 @@ public class DataStreamsManualCheckpointOptionsTests
     }
 
     [Fact]
+    public void ServiceOverride_IsSetOnThePoint_AndHashesLikeThatServicesOwnTracer()
+    {
+        var dsm = GetDataStreamManager(out var writer);
+        var tags = new EdgeTags(["direction:out", "topic:primary-db", "type:sqlserver"]);
+
+        dsm.SetManualCheckpoint(null, CheckpointKind.Produce, tags, checkpointTimeNs: null, sourceTimeNs: null, chainFromPrevious: false, serviceOverride: "primary-db");
+        dsm.SetManualCheckpoint(null, CheckpointKind.Produce, tags, checkpointTimeNs: null, sourceTimeNs: null, chainFromPrevious: false);
+
+        var points = writer.Points.ToArray();
+        points[0].ServiceOverride.Should().Be("primary-db");
+        points[1].ServiceOverride.Should().BeNull();
+        points[0].Hash.Should().NotBe(points[1].Hash);
+
+        // Same env and edge tags, reported by a tracer whose own service is "primary-db".
+        // (A manual produce without chaining, so neither side has a parent.)
+        var databaseWriter = new DataStreamsManagerTests.DataStreamsWriterMock();
+        var databaseDsm = new DataStreamsManager(CreateSettings(enabled: true, service: "primary-db"), databaseWriter, Mock.Of<IDiscoveryService>());
+        databaseDsm.SetManualCheckpoint(null, CheckpointKind.Produce, tags, checkpointTimeNs: null, sourceTimeNs: null, chainFromPrevious: false);
+        points[0].Hash.Should().Be(databaseWriter.Points.Single().Hash);
+    }
+
+    [Fact]
     public void WhenDisabled_ReturnsNull()
     {
         var dsm = new DataStreamsManager(CreateSettings(enabled: false), writer: null, Mock.Of<IDiscoveryService>());
@@ -143,12 +165,12 @@ public class DataStreamsManualCheckpointOptionsTests
         return new DataStreamsManager(CreateSettings(enabled: true), writer, Mock.Of<IDiscoveryService>());
     }
 
-    private static TracerSettings CreateSettings(bool enabled)
+    private static TracerSettings CreateSettings(bool enabled, string service = "bar")
         => TracerSettings.Create(
             new()
             {
                 { ConfigurationKeys.Environment, "foo" },
-                { ConfigurationKeys.ServiceName, "bar" },
+                { ConfigurationKeys.ServiceName, service },
                 { ConfigurationKeys.DataStreamsMonitoring.Enabled, enabled.ToString() },
                 { ConfigurationKeys.PropagateProcessTags, "false" },
             });

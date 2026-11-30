@@ -24,7 +24,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.Pr
     TypeName = "Datadog.Trace.SpanContextExtractor",
     MethodName = "ExtractIncludingDsmWithOptions",
     ReturnTypeName = "Datadog.Trace.ISpanContext",
-    ParameterTypeNames = ["!!0", "System.Func`3[!!0,System.String,System.Collections.Generic.IEnumerable`1[System.String]]", ClrNames.String, ClrNames.String, ClrNames.Int64, ClrNames.Int64, ClrNames.Bool],
+    ParameterTypeNames = ["!!0", "System.Func`3[!!0,System.String,System.Collections.Generic.IEnumerable`1[System.String]]", ClrNames.String, ClrNames.String, ClrNames.Int64, ClrNames.Int64, ClrNames.Bool, ClrNames.String],
     MinimumVersion = ManualInstrumentationConstants.MinVersion,
     MaximumVersion = ManualInstrumentationConstants.MaxVersion,
     IntegrationName = ManualInstrumentationConstants.IntegrationName)]
@@ -32,7 +32,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.Pr
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SpanContextExtractorExtractIncludingDsmWithOptionsIntegration
 {
-    internal static CallTargetState OnMethodBegin<TTarget, TCarrier, TAction>(TTarget instance, in TCarrier carrier, in TAction getter, string messageType, string source, long timestampMs, long sourceTimestampMs, bool chainFromPrevious)
+    internal static CallTargetState OnMethodBegin<TTarget, TCarrier, TAction>(TTarget instance, in TCarrier carrier, in TAction getter, string messageType, string source, long timestampMs, long sourceTimestampMs, bool chainFromPrevious, string? service)
     {
         TelemetryFactory.Metrics.Record(PublicApiUsage.SpanContextExtractor_ExtractIncludingDsm);
 
@@ -42,7 +42,7 @@ public sealed class SpanContextExtractorExtractIncludingDsmWithOptionsIntegratio
         var extractor = new SafeExtractor<TCarrier>(extract);
 
         var tracer = Datadog.Trace.Tracer.Instance;
-        var extracted = SpanContextExtractor.ExtractWithCheckpointOptions(tracer, carrier, extractor.SafeExtract, messageType, source, timestampMs, sourceTimestampMs, chainFromPrevious);
+        var extracted = SpanContextExtractor.ExtractWithCheckpointOptions(tracer, carrier, extractor.SafeExtract, messageType, source, timestampMs, sourceTimestampMs, chainFromPrevious, service);
         return new CallTargetState(scope: null, extracted);
     }
 

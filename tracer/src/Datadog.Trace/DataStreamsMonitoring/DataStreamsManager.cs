@@ -339,6 +339,7 @@ internal sealed class DataStreamsManager
     /// <param name="checkpointTimeNs">When the checkpoint happened, in unix nanoseconds, or <c>null</c> for now.</param>
     /// <param name="sourceTimeNs">When the data entered the source, in unix nanoseconds. Only used when the checkpoint starts a pathway.</param>
     /// <param name="chainFromPrevious">Whether to link to the previous checkpoint in this async flow when there is no <paramref name="parentPathway"/>.</param>
+    /// <param name="serviceOverride">The service to report the checkpoint under, or <c>null</c> for the application's service.</param>
     /// <returns>If disabled, returns <c>null</c>. Otherwise returns a new <see cref="PathwayContext"/></returns>
     public PathwayContext? SetManualCheckpoint(
         in PathwayContext? parentPathway,
@@ -346,7 +347,8 @@ internal sealed class DataStreamsManager
         EdgeTags edgeTags,
         long? checkpointTimeNs,
         long? sourceTimeNs,
-        bool chainFromPrevious)
+        bool chainFromPrevious,
+        string? serviceOverride = null)
     {
         if (!IsEnabled)
         {
@@ -375,7 +377,8 @@ internal sealed class DataStreamsManager
                 // The next hop is measured from this checkpoint, so the source time isn't counted twice.
                 nextEdgeStartNs: nowNs,
                 // Produce or consume, the next manual or auto-instrumented checkpoint in this flow can link to it.
-                rememberForNextCheckpoint: true);
+                rememberForNextCheckpoint: true,
+                serviceOverride);
         }
         catch (Exception ex)
         {
@@ -383,6 +386,12 @@ internal sealed class DataStreamsManager
             Volatile.Write(ref _isEnabled, false);
             return null;
         }
+    }
+
+    private NodeHashBase NodeHashBaseForService(string service)
+    {
+        var settings = _previousMutableSettings;
+        return HashHelper.CalculateNodeHashBase(service, settings.Environment, primaryTag: null, settings.ProcessTags?.SerializedTags, _previousContainerTagsHash);
     }
 
     private PathwayContext RecordCheckpoint(
@@ -394,12 +403,16 @@ internal sealed class DataStreamsManager
         long edgeStartNs,
         long statsTimestampNs,
         long nextEdgeStartNs,
-        bool rememberForNextCheckpoint)
+        bool rememberForNextCheckpoint,
+        string? serviceOverride = null)
     {
         var pathwayStartNs = previousContext?.PathwayStart ?? edgeStartNs;
 
         // Don't blame me, blame the fact we can't do Volatile.Read with a ulong in .NET FX...
-        var nodeHashBase = new NodeHashBase(unchecked((ulong)Volatile.Read(ref _nodeHashBase)));
+        // A checkpoint reported under another service hashes as if that service's own tracer had set it.
+        var nodeHashBase = serviceOverride is null
+                               ? new NodeHashBase(unchecked((ulong)Volatile.Read(ref _nodeHashBase)))
+                               : NodeHashBaseForService(serviceOverride);
 
         // Cached on the EdgeTags instance, recomputed when the base changes (settings updates).
         var nodeHash = edgeTags.GetNodeHash(in nodeHashBase);
@@ -421,7 +434,8 @@ internal sealed class DataStreamsManager
                 timestampNs: statsTimestampNs,
                 pathwayLatencyNs: pathwayLatencyNs,
                 edgeLatencyNs: edgeLatencyNs,
-                payloadSizeBytes));
+                payloadSizeBytes,
+                serviceOverride));
 
         var pathway = new PathwayContext(
             hash: pathwayHash,

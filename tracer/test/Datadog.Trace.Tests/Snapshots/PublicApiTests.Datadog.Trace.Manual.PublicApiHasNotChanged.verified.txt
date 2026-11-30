@@ -40,6 +40,7 @@ namespace Datadog.Trace
     public struct DataStreamsCheckpointOptions
     {
         public bool ChainFromPrevious { get; set; }
+        public string? Service { get; set; }
         public System.DateTimeOffset? SourceTimestamp { get; set; }
         public System.DateTimeOffset? Timestamp { get; set; }
     }
