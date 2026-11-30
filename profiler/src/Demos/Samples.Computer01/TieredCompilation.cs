@@ -55,7 +55,7 @@ namespace Samples.Computer01
 
                 // Wait for background Tier 1 compilation to finish for the call chain.
                 // Poking the chain periodically triggers call-count tiering after the runtime delay timer elapses.
-                var deadline = TimeSpan.FromSeconds(3);
+                var deadline = TimeSpan.FromSeconds(5);
                 while (!listener.AllPromoted && sw.Elapsed < deadline && !IsEventSet())
                 {
                     Thread.Sleep(25);
@@ -67,7 +67,10 @@ namespace Samples.Computer01
 
                 Console.WriteLine(
                     $"TieredCompilation warmup finished in {sw.ElapsedMilliseconds}ms " +
-                    $"(OuterLoads={listener.OuterLoads}, MiddleLoads={listener.MiddleLoads}, WorkerLoads={listener.WorkerLoads}, AllPromoted={listener.AllPromoted})");
+                    $"(OuterLoads={listener.OuterLoads} [{listener.OuterTier}], " +
+                    $"MiddleLoads={listener.MiddleLoads} [{listener.MiddleTier}], " +
+                    $"WorkerLoads={listener.WorkerLoads} [{listener.WorkerTier}], " +
+                    $"AllPromoted={listener.AllPromoted})");
             }
         }
 
@@ -123,10 +126,31 @@ namespace Samples.Computer01
         private sealed class TieredCompilationEventListener : EventListener
         {
             private const EventKeywords JitKeyword = (EventKeywords)0x10;
+            private const int MethodFlagsJitOptimizationTierShift = 7;
+            private const uint MethodFlagsJitOptimizationTierMask = 0x7u;
 
             private int _outerLoads;
             private int _middleLoads;
             private int _workerLoads;
+            private int _outerTier;
+            private int _middleTier;
+            private int _workerTier;
+            private int _outerPromoted;
+            private int _middlePromoted;
+            private int _workerPromoted;
+
+            // Matches CoreCLR PrepareCodeConfig::JitOptimizationTier packed in MethodLoadVerbose MethodFlags bits 7..9.
+            internal enum JitOptimizationTier : int
+            {
+                Unknown = 0,
+                MinOptJitted = 1,
+                Optimized = 2,
+                QuickJitted = 3,
+                OptimizedTier1 = 4,
+                OptimizedTier1OSR = 5,
+                InstrumentedTier = 6,
+                InstrumentedTierOptimized = 7,
+            }
 
             public int OuterLoads => Volatile.Read(ref _outerLoads);
 
@@ -134,7 +158,16 @@ namespace Samples.Computer01
 
             public int WorkerLoads => Volatile.Read(ref _workerLoads);
 
-            public bool AllPromoted => OuterLoads >= 2 && MiddleLoads >= 2 && WorkerLoads >= 2;
+            public JitOptimizationTier OuterTier => (JitOptimizationTier)Volatile.Read(ref _outerTier);
+
+            public JitOptimizationTier MiddleTier => (JitOptimizationTier)Volatile.Read(ref _middleTier);
+
+            public JitOptimizationTier WorkerTier => (JitOptimizationTier)Volatile.Read(ref _workerTier);
+
+            public bool AllPromoted =>
+                Volatile.Read(ref _outerPromoted) != 0 &&
+                Volatile.Read(ref _middlePromoted) != 0 &&
+                Volatile.Read(ref _workerPromoted) != 0;
 
             protected override void OnEventSourceCreated(EventSource eventSource)
             {
@@ -155,27 +188,57 @@ namespace Samples.Computer01
                 }
 
                 string methodName = null;
-                for (var i = 0; i < eventData.PayloadNames.Count; i++)
+                uint methodFlags = 0;
+                for (var i = 0; i < eventData.PayloadNames.Count && i < eventData.Payload.Count; i++)
                 {
-                    if (eventData.PayloadNames[i] == "MethodName" && i < eventData.Payload.Count)
+                    var name = eventData.PayloadNames[i];
+                    if (name == "MethodName")
                     {
                         methodName = eventData.Payload[i] as string;
-                        break;
+                    }
+                    else if (name == "MethodFlags" && eventData.Payload[i] is not null)
+                    {
+                        methodFlags = Convert.ToUInt32(eventData.Payload[i]);
                     }
                 }
+
+                var tier = (JitOptimizationTier)((methodFlags >> MethodFlagsJitOptimizationTierShift) & MethodFlagsJitOptimizationTierMask);
+                var isTier1 = IsTier1(tier);
 
                 if (methodName == nameof(OuterTieredCaller))
                 {
                     Interlocked.Increment(ref _outerLoads);
+                    Volatile.Write(ref _outerTier, (int)tier);
+                    if (isTier1)
+                    {
+                        Volatile.Write(ref _outerPromoted, 1);
+                    }
                 }
                 else if (methodName == nameof(MiddleTieredCaller))
                 {
                     Interlocked.Increment(ref _middleLoads);
+                    Volatile.Write(ref _middleTier, (int)tier);
+                    if (isTier1)
+                    {
+                        Volatile.Write(ref _middlePromoted, 1);
+                    }
                 }
                 else if (methodName == nameof(HotTier1Worker))
                 {
                     Interlocked.Increment(ref _workerLoads);
+                    Volatile.Write(ref _workerTier, (int)tier);
+                    if (isTier1)
+                    {
+                        Volatile.Write(ref _workerPromoted, 1);
+                    }
                 }
+            }
+
+            private static bool IsTier1(JitOptimizationTier tier)
+            {
+                return tier == JitOptimizationTier.OptimizedTier1 ||
+                       tier == JitOptimizationTier.OptimizedTier1OSR ||
+                       tier == JitOptimizationTier.InstrumentedTierOptimized;
             }
         }
     }

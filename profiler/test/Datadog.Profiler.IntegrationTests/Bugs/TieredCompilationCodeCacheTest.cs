@@ -36,11 +36,13 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
             runner.Environment.SetVariable("DOTNET_TC_CallCountThreshold", "30");
             runner.Environment.SetVariable("COMPlus_TC_QuickJitForLoops", "1");
             runner.Environment.SetVariable("DOTNET_TC_QuickJitForLoops", "1");
-            runner.Environment.SetVariable("DOTNET_TieredPGO", "0");
 
             using var run = runner.Run();
 
             run.Logs.NativeProfiler.Should().ContainLine("ManagedCodeCache initialized successfully");
+            run.ProcessOutput.Should().Contain(
+                "AllPromoted=True",
+                "the worker call chain must be promoted to Tier 1 before CPU profiling assertions");
             run.Profiles.Should().HaveSampleTypes(ProfileValue.CpuTime, ProfileValue.CpuSampleCount);
             run.Profiles.Samples.Should().NotBeEmpty();
 
@@ -80,7 +82,6 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
             runner.Environment.SetVariable(EnvironmentVariables.UseManagedCodeCache, "1");
             runner.Environment.SetVariable("COMPlus_TieredCompilation", "1");
             runner.Environment.SetVariable("DOTNET_TieredCompilation", "1");
-            runner.Environment.SetVariable("DOTNET_TieredPGO", "0");
 
             using var run = runner.Run();
 
