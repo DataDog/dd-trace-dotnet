@@ -463,8 +463,10 @@ namespace Datadog.Trace
                 // use the specified fallback value
                 null or { TraceId: 0 } => fallback,
 
-                // use the 128-bit trace id from SpanContext if possible
+                // use the 128-bit trace id from known context types if possible
                 SpanContext sc => sc.TraceId128,
+
+                ReadOnlySpanContext sc => sc.TraceId128,
 
                 // otherwise use the 64-bit trace id from ISpanContext
                 _ => (TraceId)context.TraceId

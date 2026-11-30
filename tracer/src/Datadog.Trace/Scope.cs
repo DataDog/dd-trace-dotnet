@@ -21,6 +21,7 @@ namespace Datadog.Trace
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<Scope>();
         private readonly IScopeManager _scopeManager;
         private bool _finishOnClose;
+        private object? _previousActivity;
 
         internal Scope(Scope? parent, TraceSpan span, IScopeManager scopeManager, bool finishOnClose)
         {
@@ -62,17 +63,32 @@ namespace Datadog.Trace
         /// </summary>
         internal void Close()
         {
+            var wasActive = ReferenceEquals(_scopeManager.Active, this);
             _scopeManager.Close(this);
 
             if (_finishOnClose)
             {
                 Span.Finish();
             }
+            else if (wasActive && Span.ActivityBackingStore is { } activityBackingStore && ReferenceEquals(activityBackingStore.Activity.Current, activityBackingStore.Activity.Instance))
+            {
+                activityBackingStore.Activity.Current = _previousActivity;
+            }
         }
 
         internal void SetFinishOnClose(bool finishOnClose)
         {
             _finishOnClose = finishOnClose;
+        }
+
+        internal void OnActivated()
+        {
+            if (Span.ActivityBackingStore is { } activityBackingStore)
+            {
+                _previousActivity = activityBackingStore.Activity.Current;
+                activityBackingStore.PreviousActivity = _previousActivity;
+                activityBackingStore.Activity.Current = activityBackingStore.Activity.Instance;
+            }
         }
     }
 }

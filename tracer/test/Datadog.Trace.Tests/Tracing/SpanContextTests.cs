@@ -28,16 +28,19 @@ namespace Datadog.Trace.Tests
             spanContext.TraceId.Should().Be(expectedTraceId.Lower);
         }
 
-        [Fact]
-        public void OverrideTraceIdWithParent()
+        [Theory]
+        [CombinatorialData]
+        public void OverrideTraceIdWithParent(bool readOnlyParent, bool use128BitTraceId)
         {
-            var parentTraceId = (TraceId)41;
+            var parentTraceId = use128BitTraceId ? new TraceId(40, 41) : (TraceId)41;
             const ulong parentSpanId = 42;
 
             var childTraceId = (TraceId)43;
             const ulong childSpanId = 44;
 
-            var parent = new SpanContext(parentTraceId, parentSpanId, samplingPriority: null, serviceName: null, origin: null);
+            ISpanContext parent = readOnlyParent
+                                      ? new ReadOnlySpanContext(parentTraceId, parentSpanId, serviceName: null)
+                                      : new SpanContext(parentTraceId, parentSpanId, samplingPriority: null, serviceName: null, origin: null);
 
             var spanContext = new SpanContext(parent: parent, traceContext: null, serviceName: "service", traceId: childTraceId, spanId: childSpanId);
 

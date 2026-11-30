@@ -9,6 +9,7 @@ using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using Datadog.Trace.Activity;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
@@ -27,16 +28,29 @@ namespace Datadog.Trace.Tests
         private readonly ITestOutputHelper _output;
         private readonly Mock<IAgentWriter> _writerMock;
         private readonly ScopedTracer _tracer;
+        private readonly bool _useActivityStorage;
+        private readonly List<Action> _cleanup = [];
 
         public SpanTests(ITestOutputHelper output)
+            : this(output, useActivityStorage: false)
+        {
+        }
+
+        protected SpanTests(ITestOutputHelper output, bool useActivityStorage)
         {
             _output = output;
+            _useActivityStorage = useActivityStorage;
 
             var settings = TracerSettings.Create(new()
             {
                 { ConfigurationKeys.PeerServiceDefaultsEnabled, "true" },
                 { ConfigurationKeys.PeerServiceNameMappings, "a-peer-service:a-remmaped-peer-service" }
             });
+
+            if (useActivityStorage)
+            {
+                settings.ExperimentalFeaturesEnabled.Add(ActivityBackingStore.FeatureName);
+            }
 
             _writerMock = new Mock<IAgentWriter>();
             var samplerMock = new Mock<ITraceSampler>();
@@ -46,14 +60,22 @@ namespace Datadog.Trace.Tests
 
         public Task InitializeAsync() => Task.CompletedTask;
 
-        public async Task DisposeAsync() => await _tracer.DisposeAsync();
+        public async Task DisposeAsync()
+        {
+            for (var i = _cleanup.Count - 1; i >= 0; i--)
+            {
+                _cleanup[i]();
+            }
+
+            await _tracer.DisposeAsync();
+        }
 
         [Fact]
         public void SetTag_KeyValue_KeyValueSet()
         {
             const string key = "Key";
             const string value = "Value";
-            var span = _tracer.StartSpan("Operation");
+            var span = StartSpan("Operation");
             Assert.Null(span.GetTag(key));
 
             span.SetTag(key, value);
@@ -65,7 +87,7 @@ namespace Datadog.Trace.Tests
         [Fact]
         public void SetPeerServiceTag_CallsRemapper()
         {
-            var span = _tracer.StartSpan("Operation");
+            var span = StartSpan("Operation");
             Assert.Null(span.GetTag(Tags.PeerService));
 
             span.SetTag(Tags.PeerService, "a-peer-service");
@@ -78,8 +100,8 @@ namespace Datadog.Trace.Tests
         [Fact]
         public void AddLink_BeforeSpanFinished_IsSuccessful()
         {
-            var parentScope = (Scope)_tracer.StartActive("Parent");
-            var childScope = (Scope)_tracer.StartActive("Child");
+            var parentScope = (Scope)StartActiveSpan("Parent");
+            var childScope = (Scope)StartActiveSpan("Child");
 
             var parentSpan = parentScope.Span;
             var childSpan = childScope.Span;
@@ -94,8 +116,8 @@ namespace Datadog.Trace.Tests
         [Fact]
         public void AddLink_AfterSpanFinished_IsNoOp()
         {
-            var parentScope = (Scope)_tracer.StartActive("Parent");
-            var childScope = (Scope)_tracer.StartActive("Child");
+            var parentScope = (Scope)StartActiveSpan("Parent");
+            var childScope = (Scope)StartActiveSpan("Child");
 
             var parentSpan = parentScope.Span;
             var childSpan = childScope.Span;
@@ -112,7 +134,7 @@ namespace Datadog.Trace.Tests
         {
             // The 100 additional milliseconds account for the clock precision
             var startTime = DateTimeOffset.UtcNow.AddMinutes(-1).AddMilliseconds(-100);
-            var span = _tracer.StartSpan("Operation", startTime: startTime);
+            var span = StartSpan("Operation", startTime: startTime);
 
             span.Finish();
 
@@ -122,7 +144,7 @@ namespace Datadog.Trace.Tests
         [Fact]
         public async Task Finish_NoEndTimeProvided_SpanWriten()
         {
-            var span = _tracer.StartSpan("Operation");
+            var span = StartSpan("Operation");
             await Task.Delay(TimeSpan.FromMilliseconds(1));
             span.Finish();
 
@@ -135,7 +157,7 @@ namespace Datadog.Trace.Tests
         {
             var startTime = DateTimeOffset.UtcNow;
             var endTime = DateTime.UtcNow.AddMilliseconds(10);
-            var span = _tracer.StartSpan("Operation", startTime: startTime);
+            var span = StartSpan("Operation", startTime: startTime);
 
             span.Finish(endTime);
 
@@ -147,7 +169,7 @@ namespace Datadog.Trace.Tests
         {
             var startTime = DateTimeOffset.UtcNow;
             var endTime = DateTime.UtcNow.AddMilliseconds(-10);
-            var span = _tracer.StartSpan("Operation", startTime: startTime);
+            var span = StartSpan("Operation", startTime: startTime);
 
             span.Finish(endTime);
 
@@ -181,7 +203,7 @@ namespace Datadog.Trace.Tests
             {
                 TraceSpan span;
 
-                using (span = _tracer.StartSpan("Operation"))
+                using (span = StartSpan("Operation"))
                 {
                     stopwatch.Restart();
                     Sleep();
@@ -191,7 +213,7 @@ namespace Datadog.Trace.Tests
                 span.Duration.Should().BeGreaterOrEqualTo(stopwatch.Elapsed);
 
                 stopwatch.Restart();
-                using (span = _tracer.StartSpan("Operation"))
+                using (span = StartSpan("Operation"))
                 {
                     Sleep();
                 }
@@ -208,7 +230,7 @@ namespace Datadog.Trace.Tests
             // local function to start active scope and set span's service name
             Scope StartActive(string operationName, string serviceName)
             {
-                var scope = (Scope)_tracer.StartActive(operationName);
+                var scope = (Scope)StartActiveSpan(operationName);
                 scope.Span.SetService(serviceName, null);
                 return scope;
             }
@@ -230,7 +252,7 @@ namespace Datadog.Trace.Tests
         [Fact]
         public void SpanIds_SingleSpanIsRoot()
         {
-            TraceSpan span = _tracer.StartSpan("Operation Galactic Storm");
+            TraceSpan span = StartSpan("Operation Galactic Storm");
             using (span)
             {
                 span.SpanId.Should().NotBe(0);
@@ -241,7 +263,7 @@ namespace Datadog.Trace.Tests
         [Fact]
         public void SpanIds_SingleScopeIsRoot()
         {
-            Scope scope = (Scope)_tracer.StartActive("Operation Galactic Storm");
+            Scope scope = (Scope)StartActiveSpan("Operation Galactic Storm");
             var span = scope.Span;
             using (scope)
             {
@@ -255,7 +277,7 @@ namespace Datadog.Trace.Tests
         {
             const ulong remoteParentSpanId = 1234567890123456789;
             SpanContext remoteParentSpanCtx = new SpanContext(traceId: null, spanId: remoteParentSpanId);
-            var span = _tracer.StartSpan(operationName: "Operation Galactic Storm", parent: remoteParentSpanCtx);
+            var span = StartSpan(operationName: "Operation Galactic Storm", parent: remoteParentSpanCtx);
             using (span)
             {
                 span.SpanId.Should().NotBe(0);
@@ -270,7 +292,7 @@ namespace Datadog.Trace.Tests
             const ulong remoteParentSpanId = 1234567890123456789;
             SpanContext remoteParentSpanCtx = new SpanContext(traceId: null, spanId: remoteParentSpanId);
             var spanCreationSettings = new SpanCreationSettings() { Parent = remoteParentSpanCtx };
-            Scope scope = (Scope)_tracer.StartActive(operationName: "Operation Galactic Storm", spanCreationSettings);
+            Scope scope = (Scope)StartActiveSpan(operationName: "Operation Galactic Storm", spanCreationSettings);
             var span = scope.Span;
             using (scope)
             {
@@ -286,9 +308,9 @@ namespace Datadog.Trace.Tests
             const ulong remoteParentSpanId = 1234567890123456789;
             SpanContext remoteParentSpanCtx = new SpanContext(traceId: null, spanId: remoteParentSpanId);
 
-            using (TraceSpan span1 = _tracer.StartSpan(operationName: "Operation Root", parent: remoteParentSpanCtx))
-            using (TraceSpan span2 = _tracer.StartSpan(operationName: "Operation Middle", parent: span1.Context))
-            using (TraceSpan span3 = _tracer.StartSpan(operationName: "Operation Leaf", parent: span2.Context))
+            using (TraceSpan span1 = StartSpan(operationName: "Operation Root", parent: remoteParentSpanCtx))
+            using (TraceSpan span2 = StartSpan(operationName: "Operation Middle", parent: span1.Context))
+            using (TraceSpan span3 = StartSpan(operationName: "Operation Leaf", parent: span2.Context))
             {
                 span1.SpanId.Should().NotBe(0);
                 span2.SpanId.Should().NotBe(0);
@@ -307,9 +329,9 @@ namespace Datadog.Trace.Tests
         [Fact]
         public void SpanIds_RootOfScopeHierarchy()
         {
-            using (Scope scope1 = (Scope)_tracer.StartActive(operationName: "Operation Root"))
-            using (Scope scope2 = (Scope)_tracer.StartActive(operationName: "Operation Middle"))
-            using (Scope scope3 = (Scope)_tracer.StartActive(operationName: "Operation Leaf"))
+            using (Scope scope1 = (Scope)StartActiveSpan(operationName: "Operation Root"))
+            using (Scope scope2 = (Scope)StartActiveSpan(operationName: "Operation Middle"))
+            using (Scope scope3 = (Scope)StartActiveSpan(operationName: "Operation Leaf"))
             {
                 scope1.Span.SpanId.Should().NotBe(0);
                 scope2.Span.SpanId.Should().NotBe(0);
@@ -332,10 +354,10 @@ namespace Datadog.Trace.Tests
             SpanContext remoteParentSpanCtx = new SpanContext(traceId: null, spanId: remoteParentSpanId);
             var spanCreationSettings = new SpanCreationSettings() { Parent = remoteParentSpanCtx };
 
-            using (Scope scope1 = (Scope)_tracer.StartActive(operationName: "Operation Root", spanCreationSettings))
-            using (TraceSpan span2 = _tracer.StartSpan(operationName: "Operation Middle 1"))
-            using (Scope scope3 = (Scope)_tracer.StartActive(operationName: "Operation Middle 2"))
-            using (TraceSpan span4 = _tracer.StartSpan(operationName: "Operation Leaf"))
+            using (Scope scope1 = (Scope)StartActiveSpan(operationName: "Operation Root", spanCreationSettings))
+            using (TraceSpan span2 = StartSpan(operationName: "Operation Middle 1"))
+            using (Scope scope3 = (Scope)StartActiveSpan(operationName: "Operation Middle 2"))
+            using (TraceSpan span4 = StartSpan(operationName: "Operation Leaf"))
             {
                 var span1 = scope1.Span;
                 var span3 = scope3.Span;
@@ -371,7 +393,7 @@ namespace Datadog.Trace.Tests
             var trace = new TraceContext(new StubDatadogTracer());
             var propagatedContext = new SpanContext(traceId, spanId: 1, samplingPriority: null, serviceName: null, origin: null);
             var childContext = new SpanContext(propagatedContext, trace, serviceName: null);
-            var span = new TraceSpan(childContext, start: null);
+            var span = CreateSpan(childContext);
 
             span.GetTag(Tags.TraceId).Should().Be(expected);
         }
@@ -379,7 +401,7 @@ namespace Datadog.Trace.Tests
         [Fact]
         public void SetTag_Double()
         {
-            var span = _tracer.StartSpan(nameof(SetTag_Double));
+            var span = StartSpan(nameof(SetTag_Double));
             var stringKey = "StringTag";
             var stringValue = "My Tag";
             var numericKey = "NumericValue";
@@ -399,7 +421,7 @@ namespace Datadog.Trace.Tests
         [Fact]
         public void AddEvent_BeforeSpanFinished_IsSuccessful()
         {
-            var span = _tracer.StartSpan("Operation");
+            var span = StartSpan("Operation");
             var eventName = "test_event";
             var eventTimestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
             var eventAttributes = new List<KeyValuePair<string, object>> { new("key", "value") };
@@ -417,7 +439,7 @@ namespace Datadog.Trace.Tests
         [Fact]
         public void AddEvent_AfterSpanFinished_IsNoOp()
         {
-            var span = _tracer.StartSpan("Operation");
+            var span = StartSpan("Operation");
             span.Finish();
 
             var eventName = "test_event";
@@ -477,12 +499,59 @@ namespace Datadog.Trace.Tests
             ev.Attributes.Should().Contain(a => a.Key == "exception.stacktrace" && (string)a.Value == exception.ToString());
         }
 
-        private static TraceSpan CreateSpan(bool openTelemetrySemanticsEnabled = false)
+        private TraceSpan StartSpan(string operationName, ISpanContext parent = null, DateTimeOffset? startTime = null)
+        {
+            // Detach the manual scope without finishing its Activity-backed span.
+            using var scope = _useActivityStorage
+                                  ? (Scope)_tracer.StartActive(operationName, new SpanCreationSettings { Parent = parent, StartTime = startTime, FinishOnClose = false })
+                                  : null;
+            var span = scope?.Span ?? _tracer.StartSpan(operationName, parent: parent, startTime: startTime);
+
+            _cleanup.Add(span.Dispose);
+            AssertStorage(span);
+            return span;
+        }
+
+        private IScope StartActiveSpan(string operationName, SpanCreationSettings settings = default)
+        {
+            var scope = (Scope)_tracer.StartActive(operationName, settings);
+            _cleanup.Add(scope.Dispose);
+            AssertStorage(scope.Span);
+            return scope;
+        }
+
+        private TraceSpan CreateSpan(SpanContext context, bool openTelemetrySemanticsEnabled = false)
+        {
+            var activity = _useActivityStorage
+                               ? ActivityBackingStore.TryStart(_tracer, "span.contract", context.Parent ?? SpanContext.None, context.TraceContext.Clock.UtcNow)
+                               : null;
+            if (activity is not null)
+            {
+                context = activity.Context;
+
+                // Constructor-only tests do not register the span with its TraceContext.
+                // Stop the backing Activity without closing an unregistered Datadog span.
+                _cleanup.Add(() => activity.Finish(TimeSpan.Zero));
+            }
+
+            TraceSpan span = activity is null
+                                 ? new TraceSpan(context, start: null, tags: null, links: null, openTelemetrySemanticsEnabled)
+                                 : new ActivityBackedSpan(activity, openTelemetrySemanticsEnabled);
+            AssertStorage(span);
+            return span;
+        }
+
+        private TraceSpan CreateSpan(bool openTelemetrySemanticsEnabled = false)
         {
             var trace = new TraceContext(new StubDatadogTracer());
             var propagatedContext = new SpanContext(new TraceId(0, 1), spanId: 1, samplingPriority: null, serviceName: null, origin: null);
             var context = new SpanContext(propagatedContext, trace, serviceName: null);
-            return new TraceSpan(context, start: null, tags: null, links: null, openTelemetrySemanticsEnabled);
+            return CreateSpan(context, openTelemetrySemanticsEnabled);
+        }
+
+        private void AssertStorage(TraceSpan span)
+        {
+            (span.ActivityBackingStore is not null).Should().Be(_useActivityStorage, "the span must use the selected storage");
         }
     }
 }

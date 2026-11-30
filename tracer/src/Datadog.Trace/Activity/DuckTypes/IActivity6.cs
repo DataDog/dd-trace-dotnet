@@ -5,6 +5,8 @@
 
 #nullable enable
 
+using System;
+
 namespace Datadog.Trace.Activity.DuckTypes
 {
     internal interface IActivity6 : IActivity5
@@ -12,5 +14,20 @@ namespace Datadog.Trace.Activity.DuckTypes
         ActivityStatusCode Status { get; }
 
         string StatusDescription { get; }
+
+        IActivityContext Context { get; }
+
+        object? Current { get; set; }
+
+        // Activity's duration setter is non-public; duck typing provides access to it.
+        new TimeSpan Duration { get; set; }
+
+        object Start();
+
+        void Stop();
+
+        object SetTag(string key, object? value);
+
+        object? GetTagItem(string key);
     }
 }

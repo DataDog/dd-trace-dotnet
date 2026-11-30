@@ -15,6 +15,7 @@ namespace Datadog.Trace;
 /// </summary>
 [DuckType("Datadog.Trace.Span", "Datadog.Trace")]
 [DuckType("Datadog.Trace.TraceSpan", "Datadog.Trace")]
+[DuckType("Datadog.Trace.Activity.ActivityBackedSpan", "Datadog.Trace")]
 [DuckAsClass]
 public partial interface ISpan
 {

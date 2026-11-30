@@ -45,6 +45,13 @@ namespace Datadog.Trace.Activity
             where T : ISource
         {
             var sName = source.Name ?? "(null)";
+            if (sName == ActivityBackingStore.SourceName)
+            {
+                // These Activities already have a Datadog span. Our dedicated storage
+                // listener guarantees creation without sending them through this bridge.
+                return false;
+            }
+
             foreach (var handler in ActivityHandlersRegister.Handlers)
             {
                 if (source is IActivitySource activitySource)

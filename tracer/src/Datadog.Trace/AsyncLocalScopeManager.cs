@@ -54,6 +54,7 @@ namespace Datadog.Trace
 
             Active = scope;
             DistributedTracer.Instance.SetSpanContext(scope.Span.Context);
+            scope.OnActivated();
 
             return scope;
         }

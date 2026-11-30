@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Datadog.Trace.Activity;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Util;
@@ -62,6 +63,8 @@ internal partial class TraceSpan : ISpan
     internal ITags Tags { get => _span.Tags; set => _span.Tags = value; }
 
     internal SpanContext Context => _span.Context;
+
+    internal virtual ActivityBackingStore ActivityBackingStore => null;
 
     internal List<SpanLink> SpanLinks => _span.SpanLinks;
 
