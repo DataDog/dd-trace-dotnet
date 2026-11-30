@@ -117,6 +117,26 @@ public class AzureStorageQueuesCommonTests
     }
 
     [Fact]
+    public async Task InjectPathwayContextIntoMessageText_ClientSideEncryptionEnvelope_ReturnsOriginalText()
+    {
+        var dataStreamsManager = GetDataStreamsManager();
+        try
+        {
+            var context = new PathwayContext(new PathwayHash(123), 1234, 5678);
+            const string message = "{\"EncryptedMessageContents\":\"c2VjcmV0\",\"EncryptionData\":{\"WrappedContentKey\":{\"KeyId\":\"key\",\"EncryptedKey\":\"a2V5\",\"Algorithm\":\"A256KW\"},\"EncryptionAgent\":{\"Protocol\":\"2.0\",\"EncryptionAlgorithm\":\"AES_GCM_256\"},\"KeyWrappingMetadata\":{\"EncryptionLibrary\":\".NET 12.28.1\"}}}";
+
+            var injected = AzureStorageQueuesCommon.InjectPathwayContextIntoMessageText(dataStreamsManager, message, context);
+
+            injected.Should().BeSameAs(message);
+            AzureStorageQueuesCommon.EncodeMessageTextWithPathwayContext(dataStreamsManager, message, isBase64: false, context).Should().BeNull();
+        }
+        finally
+        {
+            await dataStreamsManager.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task EncodeMessageTextWithPathwayContext_Base64EncodesInjectedText()
     {
         var dataStreamsManager = GetDataStreamsManager();
