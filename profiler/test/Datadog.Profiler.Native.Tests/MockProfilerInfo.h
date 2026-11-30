@@ -13,14 +13,8 @@
 // Mock ICorProfilerInfo9 with the methods that ManagedCodeCache actually uses
 class MockProfilerInfo : public ICorProfilerInfo9 {
 public:
-    explicit MockProfilerInfo(bool supportsProfilerInfo9 = true)
-        : _supportsProfilerInfo9(supportsProfilerInfo9)
-    {
-    }
-
+    MockProfilerInfo() = default;
     virtual ~MockProfilerInfo() = default;
-
-    void SetSupportsProfilerInfo9(bool supports) { _supportsProfilerInfo9 = supports; }
 
     // IUnknown
     STDMETHOD(QueryInterface)(REFIID riid, void** ppvObject) override {
@@ -30,25 +24,6 @@ public:
         }
 
         *ppvObject = nullptr;
-
-        if (riid == __uuidof(IUnknown) ||
-            riid == __uuidof(ICorProfilerInfo) ||
-            riid == __uuidof(ICorProfilerInfo2) ||
-            riid == __uuidof(ICorProfilerInfo3) ||
-            riid == __uuidof(ICorProfilerInfo4))
-        {
-            *ppvObject = static_cast<ICorProfilerInfo4*>(this);
-            AddRef();
-            return S_OK;
-        }
-
-        if (_supportsProfilerInfo9 && riid == __uuidof(ICorProfilerInfo9))
-        {
-            *ppvObject = static_cast<ICorProfilerInfo9*>(this);
-            AddRef();
-            return S_OK;
-        }
-
         return E_NOINTERFACE;
     }
     STDMETHOD_(ULONG, AddRef)() override { return ++_refCount; }
@@ -189,5 +164,4 @@ public:
 
 private:
     std::atomic<ULONG> _refCount{1};
-    bool _supportsProfilerInfo9 = true;
 };

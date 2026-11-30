@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -117,8 +118,15 @@ public:
         bool IsDynamic;
     };
 
+    ManagedCodeCache(ICorProfilerInfo9* pProfilerInfo, MetricsRegistry& metricsRegistry);
     ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, MetricsRegistry& metricsRegistry);
-    ~ManagedCodeCache();
+    ManagedCodeCache(std::nullptr_t, MetricsRegistry& metricsRegistry);
+    ~ManagedCodeCache() = default;
+
+    ManagedCodeCache(const ManagedCodeCache&) = delete;
+    ManagedCodeCache& operator=(const ManagedCodeCache&) = delete;
+    ManagedCodeCache(ManagedCodeCache&&) = delete;
+    ManagedCodeCache& operator=(ManagedCodeCache&&) = delete;
 
     // Signal-safe lookup methods (no allocation)
     [[nodiscard]] std::optional<bool> IsManaged(std::uintptr_t ip) const noexcept;
@@ -222,14 +230,17 @@ private:
     // (adding/removing pages, not modifying page contents)
     mutable CodeCacheMutex _pagesMutex;
     
-    // Profiler interface (ICorProfilerInfo4 is available in .NET Framework 4.5+)
+    // Non-owning profiler interfaces (lifetime managed by CorProfilerCallback):
+    // ICorProfilerInfo4 is available in .NET Framework 4.5+;
+    // ICorProfilerInfo9 (.NET Core 2.1+) is optional and used to enumerate all native code versions.
     ICorProfilerInfo4* _profilerInfo;
-    // Optional ICorProfilerInfo9 (.NET Core 2.1+) used to enumerate all native code versions
     ICorProfilerInfo9* _profilerInfo9 = nullptr;
 
     // Counts how many times IsManaged failed to acquire a lock within the timeout
     // (signal-handler read path backing off instead of blocking).
     std::shared_ptr<CounterMetric> _lockFailureMetric;
+
+    ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, ICorProfilerInfo9* pProfilerInfo9, MetricsRegistry& metricsRegistry);
 
     std::optional<FunctionInfo> GetFunctionInfoImpl(std::uintptr_t ip) const noexcept;
     std::optional<bool> IsCodeInR2RModule(std::uintptr_t ip, bool signalSafe) const noexcept;

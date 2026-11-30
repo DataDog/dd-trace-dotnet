@@ -1180,6 +1180,13 @@ void CorProfilerCallback::DisposeInternal()
             DisposeServices();
         }
 
+        ICorProfilerInfo9* pCorProfilerInfoCodeCache = _pCorProfilerInfoCodeCache;
+        if (pCorProfilerInfoCodeCache != nullptr)
+        {
+            pCorProfilerInfoCodeCache->Release();
+            _pCorProfilerInfoCodeCache = nullptr;
+        }
+
         ICorProfilerInfo5* pCorProfilerInfo = _pCorProfilerInfo;
         if (pCorProfilerInfo != nullptr)
         {
@@ -1696,7 +1703,25 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::Initialize(IUnknown* corProfilerI
     // Use managed code cache
     if (_pConfiguration->UseManagedCodeCache())
     {
-        _managedCodeCache = std::make_unique<ManagedCodeCache>(_pCorProfilerInfo, _metricsRegistry);
+        if (!_pRuntimeInfo->IsDotnetFramework())
+        {
+            HRESULT hr = corProfilerInfoUnk->QueryInterface(__uuidof(ICorProfilerInfo9), (void**)&_pCorProfilerInfoCodeCache);
+            if (FAILED(hr))
+            {
+                Log::Warn("Failed to get ICorProfilerInfo9: 0x", std::hex, hr, std::dec, ".");
+                _pCorProfilerInfoCodeCache = nullptr;
+            }
+        }
+
+        if (_pCorProfilerInfoCodeCache != nullptr)
+        {
+            _managedCodeCache = std::make_unique<ManagedCodeCache>(_pCorProfilerInfoCodeCache, _metricsRegistry);
+        }
+        else
+        {
+            _managedCodeCache = std::make_unique<ManagedCodeCache>(_pCorProfilerInfo, _metricsRegistry);
+        }
+
         if (!_managedCodeCache->Initialize())
         {
             Log::Error("Failed to initialize managed code cache. The profiler will not run.");

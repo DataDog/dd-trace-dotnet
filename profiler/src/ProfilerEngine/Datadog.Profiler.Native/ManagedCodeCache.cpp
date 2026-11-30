@@ -97,26 +97,26 @@ static_assert(InsufficientBufferHr == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFF
               "InsufficientBufferHr must match HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)");
 #endif
 
-ManagedCodeCache::ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, MetricsRegistry& metricsRegistry)
-    : _profilerInfo(pProfilerInfo),
-      _lockFailureMetric(metricsRegistry.GetOrRegister<CounterMetric>("dotnet_managed_code_cache_lock_failures"))
+ManagedCodeCache::ManagedCodeCache(ICorProfilerInfo9* pProfilerInfo, MetricsRegistry& metricsRegistry)
+    : ManagedCodeCache(pProfilerInfo, pProfilerInfo, metricsRegistry)
 {
-    if (_profilerInfo != nullptr)
-    {
-        if (FAILED(_profilerInfo->QueryInterface(__uuidof(ICorProfilerInfo9), reinterpret_cast<void**>(&_profilerInfo9))))
-        {
-            _profilerInfo9 = nullptr;
-        }
-    }
 }
 
-ManagedCodeCache::~ManagedCodeCache()
+ManagedCodeCache::ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, MetricsRegistry& metricsRegistry)
+    : ManagedCodeCache(pProfilerInfo, nullptr, metricsRegistry)
 {
-    if (_profilerInfo9 != nullptr)
-    {
-        _profilerInfo9->Release();
-        _profilerInfo9 = nullptr;
-    }
+}
+
+ManagedCodeCache::ManagedCodeCache(std::nullptr_t, MetricsRegistry& metricsRegistry)
+    : ManagedCodeCache(nullptr, nullptr, metricsRegistry)
+{
+}
+
+ManagedCodeCache::ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, ICorProfilerInfo9* pProfilerInfo9, MetricsRegistry& metricsRegistry)
+    : _profilerInfo(pProfilerInfo),
+      _profilerInfo9(pProfilerInfo9),
+      _lockFailureMetric(metricsRegistry.GetOrRegister<CounterMetric>("dotnet_managed_code_cache_lock_failures"))
+{
 }
 
 bool ManagedCodeCache::Initialize()
@@ -432,7 +432,7 @@ std::vector<CodeRange> ManagedCodeCache::GetCodeRanges(FunctionID functionId, Re
 {
     if (_profilerInfo9 == nullptr || isDynamic || !useAllVersions)
     {
-        return GetCodeRangesV2(functionId, isDynamic);
+        return rejitId == 0 ? GetCodeRangesV2(functionId, isDynamic) : std::vector<CodeRange>{};
     }
 
     constexpr ULONG32 STACK_CODE_STARTS = 16;

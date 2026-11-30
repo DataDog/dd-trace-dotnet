@@ -27,7 +27,7 @@ protected:
     std::unique_ptr<ManagedCodeCache> cache;
 
     void SetUp() override {
-        mockProfiler = new MockProfilerInfo(/*supportsProfilerInfo9*/ true);
+        mockProfiler = new MockProfilerInfo();
         cache = std::make_unique<ManagedCodeCache>(mockProfiler, metricsRegistry);
         cache->Initialize();
     }
@@ -403,19 +403,18 @@ TEST_F(ManagedCodeCacheTest, GetFunctionInfo_NullIP_ReturnsInvalidFunctionId) {
     EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, nullIp->FunctionId);
 }
 
-// Test: Fallback to GetCodeInfo2 when QueryInterface(ICorProfilerInfo9) returns E_NOINTERFACE
+// Test: Fallback to GetCodeInfo2 when constructed with ICorProfilerInfo4* only (e.g. .NET Framework)
 TEST_F(ManagedCodeCacheTest, AddFunction_NoProfilerInfo9_FallsBackToGetCodeInfo2) {
-    auto* info4OnlyProfiler = new MockProfilerInfo(/*supportsProfilerInfo9*/ false);
-    auto info4Cache = std::make_unique<ManagedCodeCache>(info4OnlyProfiler, metricsRegistry);
+    auto info4Cache = std::make_unique<ManagedCodeCache>(static_cast<ICorProfilerInfo4*>(mockProfiler), metricsRegistry);
     info4Cache->Initialize();
 
     FunctionID testFuncId = 5151;
     uintptr_t codeStart = 0x50000;
     ULONG32 codeSize = 0x180;
 
-    EXPECT_CALL(*info4OnlyProfiler, GetNativeCodeStartAddresses(_, _, _, _, _)).Times(0);
-    EXPECT_CALL(*info4OnlyProfiler, GetCodeInfo4(_, _, _, _)).Times(0);
-    EXPECT_CALL(*info4OnlyProfiler, GetCodeInfo2(testFuncId, _, _, _))
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(_, _, _, _, _)).Times(0);
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(_, _, _, _)).Times(0);
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(testFuncId, _, _, _))
         .WillOnce([codeStart, codeSize](FunctionID, ULONG32, ULONG32* pcCodeInfos,
                                         COR_PRF_CODE_INFO codeInfos[]) {
             *pcCodeInfos = 1;
@@ -431,8 +430,9 @@ TEST_F(ManagedCodeCacheTest, AddFunction_NoProfilerInfo9_FallsBackToGetCodeInfo2
     EXPECT_EQ(testFuncId, info->FunctionId);
     EXPECT_FALSE(info->IsDynamic);
 
-    info4Cache.reset();
-    info4OnlyProfiler->Release();
+    // ReJIT (rejitId != 0) without ICorProfilerInfo9 must not call GetCodeInfo2 (which only returns the initial version)
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(_, _, _, _)).Times(0);
+    info4Cache->AddFunction(testFuncId, /*rejitId*/ 1, /*isDynamic*/ false);
 }
 
 // Test: Fallback to GetCodeInfo2 when GetNativeCodeStartAddresses fails (rejitId == 0)
