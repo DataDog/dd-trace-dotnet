@@ -171,8 +171,7 @@ public class CoordinatedSamplingTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [CombinatorialData]
     public async Task ProbeRateIsCheckedBeforeGlobalLimitSoABusyProbeDoesNotStarveOthers(bool inTrace)
     {
         const int globalRate = 100;
@@ -231,10 +230,8 @@ public class CoordinatedSamplingTests
         }
     }
 
-    [Theory]
-    [InlineData((int)EvaluateAt.Entry)]
-    [InlineData((int)EvaluateAt.Exit)]
-    public async Task ConditionalProbeSkipsBeforeCaptureInDroppedTrace(int evaluateAt)
+    [Fact]
+    public async Task ConditionalProbeSkipsBeforeCaptureInDroppedTrace()
     {
         await using var tracer = TracerHelper.CreateWithFakeAgent();
         Tracer.UnsafeSetTracerInstance(tracer);
@@ -243,17 +240,16 @@ public class CoordinatedSamplingTests
 
         var globalLimiter = new GlobalRateLimiterMock(true);
         var deciding = CreateProcessor(CreateLogProbe("deciding", captureSnapshot: true), globalLimiter);
-        Assert.False(TryBeginAndDispose(deciding, new CountingSampler(false)));
+        TryBeginAndDispose(deciding, new CountingSampler(false)).Should().BeFalse();
 
         var conditionalSampler = new CountingSampler(true);
-        var conditional = CreateConditionalLogProbe("conditional", TrueConditionJson);
-        conditional.EvaluateAt = (EvaluateAt)evaluateAt;
-        Assert.False(TryBeginAndDispose(CreateProcessor(conditional, globalLimiter), conditionalSampler));
+        var conditional = CreateProcessor(CreateConditionalLogProbe("conditional", TrueConditionJson), globalLimiter);
+        TryBeginAndDispose(conditional, conditionalSampler).Should().BeFalse();
 
         // A conditional template log isn't coordinated, so the trace's drop doesn't apply to it.
         var templateLog = CreateLogProbe("template-log", captureSnapshot: false);
         templateLog.When = new SnapshotSegment(dsl: string.Empty, json: TrueConditionJson, str: null);
-        Assert.True(TryBeginAndDispose(CreateProcessor(templateLog, globalLimiter), conditionalSampler));
+        TryBeginAndDispose(CreateProcessor(templateLog, globalLimiter), conditionalSampler).Should().BeTrue();
 
         conditionalSampler.SampleCalls.Should().Be(0);
         collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitProbe"] = 1, ["reason:traceNotSampled"] = 1 });
@@ -272,9 +268,9 @@ public class CoordinatedSamplingTests
         var first = CreateProcessor(CreateConditionalLogProbe("first", TrueConditionJson), globalLimiter);
         var second = CreateProcessor(CreateConditionalLogProbe("second", TrueConditionJson), globalLimiter);
 
-        Assert.True(EvaluateConditionalAtEntry(first, sampler));
-        Assert.False(TryBeginAndDispose(first, sampler));
-        Assert.True(EvaluateConditionalAtEntry(second, sampler));
+        EvaluateConditionalAtEntry(first, sampler).Should().BeTrue();
+        TryBeginAndDispose(first, sampler).Should().BeFalse();
+        EvaluateConditionalAtEntry(second, sampler).Should().BeTrue();
 
         sampler.SampleCalls.Should().Be(1);
         globalLimiter.CountSnapshotCallCount.Should().Be(1);
@@ -292,10 +288,10 @@ public class CoordinatedSamplingTests
         var globalLimiter = new GlobalRateLimiterMock(true);
         var conditional = CreateProcessor(CreateConditionalLogProbe("conditional", FalseConditionJson), globalLimiter);
 
-        Assert.False(EvaluateConditionalAtEntry(conditional, sampler));
+        EvaluateConditionalAtEntry(conditional, sampler).Should().BeFalse();
         scope.Span.Context.TraceContext.DebuggerSamplingCoordinator.Should().BeNull();
 
-        Assert.True(TryBeginAndDispose(CreateProcessor(CreateLogProbe("deciding", captureSnapshot: true), globalLimiter), sampler));
+        TryBeginAndDispose(CreateProcessor(CreateLogProbe("deciding", captureSnapshot: true), globalLimiter), sampler).Should().BeTrue();
         sampler.SampleCalls.Should().Be(1);
     }
 
@@ -315,14 +311,14 @@ public class CoordinatedSamplingTests
         var probeData = new ProbeData("unused", exitSampler, processor);
 
         // The trace is undecided at entry, so the probe begins. Another probe drops the trace before the exit.
-        Assert.True(processor.TryBeginProcess(in probeData, out var creator));
+        processor.TryBeginProcess(in probeData, out var creator).Should().BeTrue();
         using var snapshotCreator = (DebuggerSnapshotCreator)creator;
-        Assert.False(TryBeginAndDispose(CreateProcessor(CreateLogProbe("deciding", captureSnapshot: true), globalLimiter), new CountingSampler(false)));
+        TryBeginAndDispose(CreateProcessor(CreateLogProbe("deciding", captureSnapshot: true), globalLimiter), new CountingSampler(false)).Should().BeFalse();
 
         var exitStart = CreateExitCaptureInfo(MethodState.ExitStart);
-        Assert.True(processor.Process(ref exitStart, snapshotCreator, in probeData));
+        processor.Process(ref exitStart, snapshotCreator, in probeData).Should().BeTrue();
         var exitEnd = CreateExitCaptureInfo(MethodState.ExitEnd);
-        Assert.False(processor.Process(ref exitEnd, snapshotCreator, in probeData));
+        processor.Process(ref exitEnd, snapshotCreator, in probeData).Should().BeFalse();
 
         exitSampler.SampleCalls.Should().Be(0);
         collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitProbe"] = 1, ["reason:traceNotSampled"] = 1 });

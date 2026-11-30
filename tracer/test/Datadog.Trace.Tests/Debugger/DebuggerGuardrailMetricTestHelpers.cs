@@ -50,8 +50,8 @@ internal static class DebuggerGuardrailMetricTestHelpers
     {
         collector.AggregateMetrics();
         var metrics = collector.GetMetrics().Metrics;
-        Assert.NotNull(metrics);
-        var actual = metrics
+        metrics.Should().NotBeNull();
+        var actual = metrics!
                     .Where(metric => metric.Metric == metricName && metric.Tags?.Contains(eventTypeTag) == true)
                     .ToDictionary(metric => metric.Tags!.Single(tag => tag.StartsWith("reason:", StringComparison.Ordinal)), metric => metric.Points[0].Value);
         actual.Should().BeEquivalentTo(expected);

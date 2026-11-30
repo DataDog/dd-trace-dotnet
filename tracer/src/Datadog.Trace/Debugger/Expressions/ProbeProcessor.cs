@@ -156,7 +156,7 @@ namespace Datadog.Trace.Debugger.Expressions
             }
 
             if (state.HasCondition
-                    ? IsDroppedBeforeCondition(state, activeSpanContext?.TraceContext)
+                    ? SkipIfDroppedBeforeCondition(state, activeSpanContext?.TraceContext)
                     : !SamplePayload(state, probeData.Sampler, activeSpanContext?.TraceContext))
             {
                 snapshotCreator = null;
@@ -175,7 +175,7 @@ namespace Datadog.Trace.Debugger.Expressions
 
         // No condition can undo a dropped trace or this probe's capture in a kept one, so when either is already known, skip
         // before collecting values. Such a hit sends no condition-error snapshot either.
-        private static bool IsDroppedBeforeCondition(ProbeProcessorState state, TraceContext? traceContext)
+        private static bool SkipIfDroppedBeforeCondition(ProbeProcessorState state, TraceContext? traceContext)
         {
             if (!state.ShouldCoordinateSampling || traceContext?.DebuggerSamplingCoordinator is not { } coordinator)
             {
