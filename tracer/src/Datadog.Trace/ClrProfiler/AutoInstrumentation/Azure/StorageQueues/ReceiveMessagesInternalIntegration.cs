@@ -7,7 +7,6 @@
 
 using System;
 using System.ComponentModel;
-using System.Text;
 using System.Threading;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
@@ -86,9 +85,7 @@ public sealed class ReceiveMessagesInternalIntegration
                             timeInQueueMs = Math.Max(0, (long)(consumeTime - insertedOn.UtcDateTime).TotalMilliseconds);
                         }
 
-                        var payloadSizeBytes = dataStreamsManager.IsInDefaultState
-                            ? 0
-                            : message.MessageText is { } messageText ? Encoding.UTF8.GetByteCount(messageText) : 0;
+                        var payloadSizeBytes = dataStreamsManager.IsInDefaultState ? 0 : AzureStorageQueuesCommon.GetPayloadSize(message.Body);
 
                         span.SetDataStreamsCheckpoint(dataStreamsManager, CheckpointKind.Consume, edgeTags, payloadSizeBytes, timeInQueueMs, pathwayContext);
                     }
