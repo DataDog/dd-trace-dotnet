@@ -21,14 +21,13 @@ namespace Datadog.Profiler.IntegrationTests.LinuxOnly
             _output = output;
         }
 
-        [TestAppFact(TestApplication.Computer01, TestFramework.Net6, TestFramework.Net7)]
+        // Frameworks run sequentially in one container and open a new TCP connection per Bind
+        // (see OpenLdapCrash.ConnectToLdapServer); docker-compose.yml sets net.ipv4.tcp_tw_reuse=1
+        // to avoid client-side TIME_WAIT port exhaustion ("The LDAP server is unavailable").
+        // Outside Compose against a non-loopback LDAP IP, set tcp_tw_reuse=1 (default 2 is loopback-only).
+        [TestAppFact(TestApplication.Computer01, TestFramework.Net6, TestFramework.Net7, TestFramework.Net8, TestFramework.Net9, TestFramework.Net10)]
         public void CheckOpenLdapCrash(TestAppContext app)
         {
-            if (EnvironmentHelper.IsAlpine)
-            {
-                throw new SkipTestException("Alpine is not supported: connecting to openldap-server:389 crashes in the LDAP type initializer.");
-            }
-
             var runner = new SmokeTestRunner(app, commandLine: "--scenario 21", output: _output);
             runner.RunAndCheck();
         }

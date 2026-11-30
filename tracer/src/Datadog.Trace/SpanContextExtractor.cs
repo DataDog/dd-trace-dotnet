@@ -71,7 +71,7 @@ namespace Datadog.Trace
                 var parentPathwayContext = dsm.ExtractPathwayContextAsBase64String(new CarrierWithDelegate<TCarrier>(carrier, getter));
                 var edgeTags = new EdgeTags(["direction:in", $"topic:{source}", $"type:{messageType}"], cacheNodeHash: false);
                 var pathway = dsm.SetManualCheckpoint(
-                    parentPathwayContext,
+                    in parentPathwayContext,
                     CheckpointKind.Consume,
                     edgeTags,
                     checkpointTimeNs: UnixMsToNs(timestampMs),
