@@ -13,7 +13,7 @@ namespace Datadog.Trace.Agent
     {
         public bool? CanComputeStats => false;
 
-        public void Add(params Span[] spans)
+        public void Add(params TraceSpan[] spans)
         {
         }
 
@@ -28,7 +28,7 @@ namespace Datadog.Trace.Agent
             return Task.CompletedTask;
         }
 
-        public StatsAggregationKey BuildKey(Span span)
+        public StatsAggregationKey BuildKey(TraceSpan span)
         {
             return new StatsAggregationKey(
                 span.ResourceName,

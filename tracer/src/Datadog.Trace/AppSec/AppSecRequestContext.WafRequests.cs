@@ -117,13 +117,13 @@ internal sealed partial class AppSecRequestContext
     /// as the HTTP root of an Azure Function, which is typed serverless and so never reaches CloseWebSpan.
     /// waf.requests isn't reported if the WAF didn't run.
     /// </summary>
-    internal void CloseNonWebRootSpan(Span span)
+    internal void CloseNonWebRootSpan(TraceSpan span)
     {
         SetTruncationMetrics(span);
         ReportWafRequests(span, TelemetryFactory.Metrics);
     }
 
-    private void ReportWafRequests(Span span, IMetricsTelemetryCollector metrics)
+    private void ReportWafRequests(TraceSpan span, IMetricsTelemetryCollector metrics)
     {
         // CloseWebSpan already holds _sync, the lock is reentrant
         lock (_sync)

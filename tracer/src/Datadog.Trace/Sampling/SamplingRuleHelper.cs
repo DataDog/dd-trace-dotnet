@@ -19,7 +19,7 @@ internal static class SamplingRuleHelper
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(SamplingRuleHelper));
 
     public static bool IsMatch(
-        Span span,
+        TraceSpan span,
         Regex? serviceNameRegex,
         Regex? operationNameRegex,
         Regex? resourceNameRegex,
@@ -74,7 +74,7 @@ internal static class SamplingRuleHelper
         return regex.Match(input).Success;
     }
 
-    private static bool MatchSpanByTags(Span span, List<KeyValuePair<string, Regex?>>? tagRegexes)
+    private static bool MatchSpanByTags(TraceSpan span, List<KeyValuePair<string, Regex?>>? tagRegexes)
     {
         if (tagRegexes is null || tagRegexes.Count == 0)
         {
@@ -106,7 +106,7 @@ internal static class SamplingRuleHelper
         return true;
     }
 
-    private static string? GetSpanTag(Span span, string tagName)
+    private static string? GetSpanTag(TraceSpan span, string tagName)
     {
         if (span.GetTag(tagName) is { } tagValue)
         {

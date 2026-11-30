@@ -26,7 +26,7 @@ internal sealed class ActionResponseFilter : IActionFilter
         if (security.AppsecEnabled
             && context.Result.TryDuckCast<ObjectResult>(out var result)
             && result.Value is not null
-            && Tracer.Instance.ActiveScope?.Span is Span currentSpan)
+            && Tracer.Instance.ActiveScope?.Span is TraceSpan currentSpan)
         {
             security.CheckBody(context.HttpContext, currentSpan, result.Value, response: true);
         }

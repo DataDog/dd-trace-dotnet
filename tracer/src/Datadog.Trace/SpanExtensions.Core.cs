@@ -17,7 +17,7 @@ namespace Datadog.Trace
     /// </summary>
     public static partial class SpanExtensions
     {
-        private static void RunBlockingCheck(Span span, string userId, string userSession)
+        private static void RunBlockingCheck(TraceSpan span, string userId, string userSession)
         {
             var security = Security.Instance;
 
@@ -28,7 +28,7 @@ namespace Datadog.Trace
 
             // Don't inline this, so we don't load the aspnetcore types if they're not available
             [MethodImpl(MethodImplOptions.NoInlining)]
-            static void RunBlockingCheckUnsafe(Security security, Span span, string userId, string userSession)
+            static void RunBlockingCheckUnsafe(Security security, TraceSpan span, string userId, string userSession)
             {
                 if (CoreHttpContextStore.Instance.Get() is { } httpContext)
                 {

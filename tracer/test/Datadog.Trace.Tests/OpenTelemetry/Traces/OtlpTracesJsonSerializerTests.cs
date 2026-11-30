@@ -271,10 +271,10 @@ public class OtlpTracesJsonSerializerTests
         json["flags"].Should().BeNull();
     }
 
-    private static Span CreateSpan(bool openTelemetrySemanticsEnabled = false)
+    private static TraceSpan CreateSpan(bool openTelemetrySemanticsEnabled = false)
     {
         var context = new SpanContext(parent: null, new TraceContext(new StubDatadogTracer()), serviceName: "service_name");
-        var span = new Span(context, DateTimeOffset.UtcNow, tags: null, links: null, openTelemetrySemanticsEnabled)
+        var span = new TraceSpan(context, DateTimeOffset.UtcNow, tags: null, links: null, openTelemetrySemanticsEnabled)
         {
             OperationName = "operation_name",
             ResourceName = "resource_name",
@@ -283,7 +283,7 @@ public class OtlpTracesJsonSerializerTests
         return span;
     }
 
-    private static JObject WriteSpan(Span span)
+    private static JObject WriteSpan(TraceSpan span)
     {
         var serializer = new OtlpTracesJsonSerializer();
         var traceChunk = new TraceChunkModel(new SpanCollection(new[] { span }));

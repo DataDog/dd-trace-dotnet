@@ -33,7 +33,7 @@ namespace Datadog.Trace.Agent
         /// </summary>
         /// <param name="spans">The array of spans to process.</param>
         [TestingOnly]
-        void Add(params Span[] spans);
+        void Add(params TraceSpan[] spans);
 
         /// <summary>
         /// Receives an array of spans and computes stats points for them.
@@ -51,6 +51,6 @@ namespace Datadog.Trace.Agent
 
         Task DisposeAsync();
 
-        StatsAggregationKey BuildKey(Span span);
+        StatsAggregationKey BuildKey(TraceSpan span);
     }
 }

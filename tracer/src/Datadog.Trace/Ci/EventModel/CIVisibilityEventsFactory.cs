@@ -11,7 +11,7 @@ namespace Datadog.Trace.Ci.EventModel;
 
 internal static class CIVisibilityEventsFactory
 {
-    public static IEvent FromSpan(Span span)
+    public static IEvent FromSpan(TraceSpan span)
     {
         return span.Type switch
         {
@@ -23,9 +23,9 @@ internal static class CIVisibilityEventsFactory
         };
     }
 
-    public static Span? GetSpan(IEvent @event)
+    public static TraceSpan? GetSpan(IEvent @event)
     {
-        if (@event is CIVisibilityEvent<Span> ciVisibilityEvent)
+        if (@event is CIVisibilityEvent<TraceSpan> ciVisibilityEvent)
         {
             return ciVisibilityEvent.Content;
         }

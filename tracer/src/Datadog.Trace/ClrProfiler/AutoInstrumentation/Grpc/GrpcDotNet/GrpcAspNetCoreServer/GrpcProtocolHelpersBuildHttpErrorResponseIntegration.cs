@@ -50,7 +50,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc.GrpcDotNet.GrpcAspN
             var settings = tracer.CurrentTraceSettings.Settings;
             if (GrpcCoreApiVersionHelper.IsSupported
              && settings.IsIntegrationEnabled(IntegrationId.Grpc)
-             && tracer.ActiveScope?.Span is Span { Tags: GrpcServerTags } span)
+             && tracer.ActiveScope?.Span is TraceSpan { Tags: GrpcServerTags } span)
             {
                 // This code path is only called when there's a fundamental failure that isn't even processed
                 // (e.g. wrong Http protocol, invalid content-type etc)

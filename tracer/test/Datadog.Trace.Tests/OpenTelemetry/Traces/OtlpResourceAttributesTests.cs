@@ -38,8 +38,8 @@ public class OtlpResourceAttributesTests
         await using var tracer = TracerHelper.CreateWithFakeAgent(settings);
         using var rootScope = tracer.StartActive("resource-root");
         using var childScope = tracer.StartActive("resource-child");
-        var root = (Span)rootScope.Span;
-        var child = (Span)childScope.Span;
+        var root = (TraceSpan)rootScope.Span;
+        var child = (TraceSpan)childScope.Span;
         child.SetTag("region", "eu1");
         child.SetTag("workers", null);
         child.SetMetric("workers", 7);
@@ -383,10 +383,10 @@ public class OtlpResourceAttributesTests
         return new TracerSettings(new DictionaryConfigurationSource(config));
     }
 
-    private static Span CreateFinishedSpan(ScopedTracer tracer, string operationName, Action<Span>? configure = null)
+    private static TraceSpan CreateFinishedSpan(ScopedTracer tracer, string operationName, Action<TraceSpan>? configure = null)
     {
         using var scope = tracer.StartActive(operationName);
-        var span = (Span)scope.Span;
+        var span = (TraceSpan)scope.Span;
         span.ResourceName = operationName;
         configure?.Invoke(span);
         return span;

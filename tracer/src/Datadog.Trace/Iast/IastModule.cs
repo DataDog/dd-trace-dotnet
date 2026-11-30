@@ -610,7 +610,7 @@ internal static partial class IastModule
         return isRequest && traceContext?.IastRequestContext?.AddVulnerabilitiesAllowed() == true;
     }
 
-    private static VulnerabilityStats GetRouteVulnerabilityStats(Span? span)
+    private static VulnerabilityStats GetRouteVulnerabilityStats(TraceSpan? span)
     {
         if (_vulnerabilityStats.Count >= VulnerabilityStatsRouteLimit)
         {
@@ -740,7 +740,7 @@ internal static partial class IastModule
         return IastModuleResponse.Empty;
     }
 
-    private static Location? GetLocation(StackTrace? stack = null, Span? currentSpan = null)
+    private static Location? GetLocation(StackTrace? stack = null, TraceSpan? currentSpan = null)
     {
         stack ??= StackWalker.GetStackTrace();
         if (stack is null)

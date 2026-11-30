@@ -47,7 +47,7 @@ namespace Datadog.Trace.Activity.Handlers
                  || operationName.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal));
         }
 
-        public static void IgnoreActivity<T>(T activity, Span? span)
+        public static void IgnoreActivity<T>(T activity, TraceSpan? span)
             where T : IActivity
         {
             if (span is not null && activity is IW3CActivity w3cActivity)
@@ -94,7 +94,7 @@ namespace Datadog.Trace.Activity.Handlers
             where T : IActivity
         {
             // Propagate Trace and Parent Span ids
-            IgnoreActivity(activity, (Span?)Tracer.Instance.ActiveScope?.Span);
+            IgnoreActivity(activity, (TraceSpan?)Tracer.Instance.ActiveScope?.Span);
         }
 
         public void ActivityStopped<T>(string sourceName, T activity)

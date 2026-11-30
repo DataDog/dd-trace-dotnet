@@ -611,7 +611,7 @@ namespace Datadog.Trace.Agent
                 }
                 else
                 {
-                    List<Span>? singleSpanSamplingSpans = null; // TODO maybe we can store this from above?
+                    List<TraceSpan>? singleSpanSamplingSpans = null; // TODO maybe we can store this from above?
 
                     foreach (var span in chunk)
                     {

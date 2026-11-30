@@ -467,17 +467,17 @@ public class TraceChunkModelTests
         traceChunk.SamplingPriority.Should().Be(samplingPriority);
     }
 
-    private static TraceChunkModel CreateTraceChunk(IEnumerable<Span> spans, Span root)
+    private static TraceChunkModel CreateTraceChunk(IEnumerable<TraceSpan> spans, TraceSpan root)
     {
         var spansArray = new SpanCollection(spans.ToArray());
         return new TraceChunkModel(spansArray, root);
     }
 
-    private Span CreateSpan(ulong traceId, ulong spanId, ulong parentId)
+    private TraceSpan CreateSpan(ulong traceId, ulong spanId, ulong parentId)
     {
         var parentContent = new SpanContext(traceId, parentId);
         var traceContext = new TraceContext(new StubDatadogTracer());
         var spanContext = new SpanContext(parentContent, traceContext, serviceName: null, spanId: spanId);
-        return new Span(spanContext, DateTimeOffset.UtcNow);
+        return new TraceSpan(spanContext, DateTimeOffset.UtcNow);
     }
 }

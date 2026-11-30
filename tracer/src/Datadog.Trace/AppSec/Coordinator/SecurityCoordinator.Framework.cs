@@ -28,7 +28,7 @@ internal readonly partial struct SecurityCoordinator
     private static readonly Lazy<Action<IResult, HttpStatusCode, string>?> _throwHttpResponseRedirectException = new(CreateThrowHttpResponseExceptionDynMethForRedirect);
     private static readonly Lazy<Action<IResult, HttpStatusCode, string, string>?> _throwHttpResponseException = new(CreateThrowHttpResponseExceptionDynMeth);
 
-    private SecurityCoordinator(Security security, Span span, HttpTransport transport)
+    private SecurityCoordinator(Security security, TraceSpan span, HttpTransport transport)
     {
         _security = security;
         _localRootSpan = TryGetRoot(span);
@@ -37,7 +37,7 @@ internal readonly partial struct SecurityCoordinator
         Reporter = new SecurityReporter(_localRootSpan, transport, true);
     }
 
-    internal static SecurityCoordinator? TryGet(Security security, Span span)
+    internal static SecurityCoordinator? TryGet(Security security, TraceSpan span)
     {
         if (HttpContext.Current is not { } current)
         {
@@ -59,11 +59,11 @@ internal readonly partial struct SecurityCoordinator
         return new SecurityCoordinator(security, span, transport);
     }
 
-    internal static SecurityCoordinator? TryGetSafe(Security security, Span span) => TryGet(security, span);
+    internal static SecurityCoordinator? TryGetSafe(Security security, TraceSpan span) => TryGet(security, span);
 
-    internal static SecurityCoordinator Get(Security security, Span span, HttpContext context) => new(security, span, new HttpTransport(context));
+    internal static SecurityCoordinator Get(Security security, TraceSpan span, HttpContext context) => new(security, span, new HttpTransport(context));
 
-    internal static SecurityCoordinator Get(Security security, Span span, HttpTransport transport) => new(security, span, transport);
+    internal static SecurityCoordinator Get(Security security, TraceSpan span, HttpTransport transport) => new(security, span, transport);
 
     private static Action<IResult, HttpStatusCode, string, string>? CreateThrowHttpResponseExceptionDynMeth()
     {

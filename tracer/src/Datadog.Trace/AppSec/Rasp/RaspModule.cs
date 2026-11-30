@@ -220,7 +220,7 @@ internal static class RaspModule
         };
     }
 
-    private static void CheckVulnerability(Dictionary<string, object> arguments, string address, Span? rootSpan = null, ulong? subcontextId = null)
+    private static void CheckVulnerability(Dictionary<string, object> arguments, string address, TraceSpan? rootSpan = null, ulong? subcontextId = null)
     {
         var security = Security.Instance;
 
@@ -353,7 +353,7 @@ internal static class RaspModule
         }
     }
 
-    private static void RunWafRasp(Dictionary<string, object> arguments, Span rootSpan, string address, ulong? subcontextId)
+    private static void RunWafRasp(Dictionary<string, object> arguments, TraceSpan rootSpan, string address, ulong? subcontextId)
     {
         var securityCoordinator = SecurityCoordinator.TryGet(Security.Instance, rootSpan);
 
@@ -452,7 +452,7 @@ internal static class RaspModule
         }
     }
 
-    private static void SendStack(Span rootSpan, string id)
+    private static void SendStack(TraceSpan rootSpan, string id)
     {
         var stack = StackReporter.GetStack(Security.Instance.Settings.MaxStackTraceDepth, Security.Instance.Settings.MaxStackTraceDepthTopPercent, id);
 
@@ -518,7 +518,7 @@ internal static class RaspModule
         return headersDic;
     }
 
-    internal static bool OnDownstreamRequest(System.Net.Http.HttpRequestMessage requestMessage, ulong requestSpanId, Span rootSpan)
+    internal static bool OnDownstreamRequest(System.Net.Http.HttpRequestMessage requestMessage, ulong requestSpanId, TraceSpan rootSpan)
     {
         try
         {

@@ -24,7 +24,7 @@ internal static class SecurityCoordinatorHelpers
 
     internal static readonly Type? SessionFeature = Assembly.GetAssembly(typeof(IHeaderDictionary))?.GetType("Microsoft.AspNetCore.Http.Features.ISessionFeature", throwOnError: false);
 
-    internal static void CheckAndBlock(this Security security, HttpContext context, Span span)
+    internal static void CheckAndBlock(this Security security, HttpContext context, TraceSpan span)
     {
         if (security.AppsecEnabled)
         {
@@ -38,7 +38,7 @@ internal static class SecurityCoordinatorHelpers
         }
     }
 
-    internal static void CheckReturnedHeaders(this Security security, Span span, IHeaderDictionary headers)
+    internal static void CheckReturnedHeaders(this Security security, TraceSpan span, IHeaderDictionary headers)
     {
         try
         {
@@ -126,7 +126,7 @@ internal static class SecurityCoordinatorHelpers
         return args;
     }
 
-    internal static void CheckPathParamsAndSessionId(this Security security, HttpContext context, Span span, IDictionary<string, object> pathParams)
+    internal static void CheckPathParamsAndSessionId(this Security security, HttpContext context, TraceSpan span, IDictionary<string, object> pathParams)
     {
         if (security.AppsecEnabled)
         {
@@ -158,7 +158,7 @@ internal static class SecurityCoordinatorHelpers
         }
     }
 
-    internal static void CheckPathParamsFromAction(this Security security, HttpContext context, Span span, IList<ParameterDescriptor>? actionPathParams, RouteValueDictionary routeValues)
+    internal static void CheckPathParamsFromAction(this Security security, HttpContext context, TraceSpan span, IList<ParameterDescriptor>? actionPathParams, RouteValueDictionary routeValues)
     {
         if (security.AppsecEnabled && actionPathParams != null)
         {
@@ -188,7 +188,7 @@ internal static class SecurityCoordinatorHelpers
         }
     }
 
-    internal static object? CheckBody(this Security security, HttpContext context, Span span, object body, bool response)
+    internal static object? CheckBody(this Security security, HttpContext context, TraceSpan span, object body, bool response)
     {
         if (response && !security.Settings.ApiSecurityParseResponseBody)
         {

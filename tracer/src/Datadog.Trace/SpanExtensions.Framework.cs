@@ -20,7 +20,7 @@ namespace Datadog.Trace
     /// </summary>
     public static partial class SpanExtensions
     {
-        private static void RunBlockingCheck(Span span, string userId, string userSessionId)
+        private static void RunBlockingCheck(TraceSpan span, string userId, string userSessionId)
         {
             var security = Security.Instance;
 

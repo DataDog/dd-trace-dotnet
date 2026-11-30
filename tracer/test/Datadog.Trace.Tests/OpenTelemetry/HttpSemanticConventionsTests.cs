@@ -385,6 +385,6 @@ public class HttpSemanticConventionsTests
         span.GetTag(Tags.HttpRoute).Should().BeNull();
     }
 
-    private static Span CreateSpan()
-        => new Span(new SpanContext(null, new TraceContext(Tracer.Instance), serviceName: null), DateTimeOffset.UtcNow, new WebTags());
+    private static TraceSpan CreateSpan()
+        => new TraceSpan(new SpanContext(null, new TraceContext(Tracer.Instance), serviceName: null), DateTimeOffset.UtcNow, new WebTags());
 }

@@ -14,7 +14,7 @@ namespace Datadog.Trace.AppSec
         {
         }
 
-        protected override void OnDisallowed(Span span, int count, int intervalMs, int maxTracesPerInterval)
+        protected override void OnDisallowed(TraceSpan span, int count, int intervalMs, int maxTracesPerInterval)
         {
             span.SetMetric(Metrics.AppSecRateLimitDroppedTraces, count - maxTracesPerInterval);
         }

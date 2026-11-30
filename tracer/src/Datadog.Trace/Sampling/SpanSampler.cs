@@ -40,7 +40,7 @@ internal sealed class SpanSampler : ISpanSampler
     public bool HasResourceBasedSamplingRule { get; }
 
     /// <inheritdoc/>
-    public bool MakeSamplingDecision(Span span)
+    public bool MakeSamplingDecision(TraceSpan span)
     {
         if (_rules.Count > 0)
         {
@@ -65,9 +65,9 @@ internal sealed class SpanSampler : ISpanSampler
     /// <summary>
     ///     Tags the <paramref name="span"/> with the necessary tags for single span ingestion.
     /// </summary>
-    /// <param name="span">The <see cref="Span"/> to tag.</param>
+    /// <param name="span">The <see cref="TraceSpan"/> to tag.</param>
     /// <param name="rule">The <see cref="ISpanSamplingRule"/> that contains the tag information.</param>
-    private static void AddTags(Span span, ISpanSamplingRule rule)
+    private static void AddTags(TraceSpan span, ISpanSamplingRule rule)
     {
         span.Tags.SetMetric(Metrics.SingleSpanSampling.RuleRate, rule.SamplingRate);
 

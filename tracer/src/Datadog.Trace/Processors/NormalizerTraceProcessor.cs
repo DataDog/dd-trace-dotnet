@@ -68,7 +68,7 @@ namespace Datadog.Trace.Processors
             return trace;
         }
 
-        public Span Process(Span span)
+        public TraceSpan Process(TraceSpan span)
         {
             // https://github.com/DataDog/datadog-agent/blob/eac2327c5574da7f225f9ef0f89eaeb05ed10382/pkg/trace/agent/normalizer.go#L51-L63
             span.SetService(NormalizeService(span.ServiceName), span.Context.ServiceNameSource);

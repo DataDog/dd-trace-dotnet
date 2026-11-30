@@ -13,7 +13,7 @@ namespace Datadog.Trace.Processors
     {
         SpanCollection Process(in SpanCollection trace);
 
-        Span? Process(Span span);
+        TraceSpan? Process(TraceSpan span);
 
         ITagProcessor? GetTagProcessor();
     }

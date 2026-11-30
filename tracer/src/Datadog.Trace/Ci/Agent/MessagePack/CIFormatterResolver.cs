@@ -18,16 +18,16 @@ internal sealed class CIFormatterResolver : IFormatterResolver
 {
     public static readonly CIFormatterResolver Instance = new();
 
-    private readonly IMessagePackFormatter<Span> _spanFormatter;
+    private readonly IMessagePackFormatter<TraceSpan> _spanFormatter;
     private readonly IMessagePackFormatter<CIVisibilityProtocolPayload> _eventsPayloadFormatter;
     private readonly IMessagePackFormatter<IEvent> _eventFormatter;
-    private readonly IMessagePackFormatter<CIVisibilityEvent<Span>> _ciVisibilityEventFormatter;
+    private readonly IMessagePackFormatter<CIVisibilityEvent<TraceSpan>> _ciVisibilityEventFormatter;
     private readonly IMessagePackFormatter<CICodeCoveragePayload.CoveragePayload> _coveragePayloadFormatter;
     private readonly IMessagePackFormatter<TestCoverage> _testCoverageFormatter;
 
-    private readonly Type _spanType = typeof(Span);
+    private readonly Type _spanType = typeof(TraceSpan);
     private readonly Type _ciVisibilityProtocolPayloadType = typeof(CIVisibilityProtocolPayload);
-    private readonly Type _ciVisibilityEventSpanType = typeof(CIVisibilityEvent<Span>);
+    private readonly Type _ciVisibilityEventSpanType = typeof(CIVisibilityEvent<TraceSpan>);
     private readonly Type _spanEventType = typeof(SpanEvent);
     private readonly Type _testEventType = typeof(TestEvent);
     private readonly Type _testSuiteEventType = typeof(TestSuiteEvent);
@@ -42,7 +42,7 @@ internal sealed class CIFormatterResolver : IFormatterResolver
         _spanFormatter = SpanMessagePackFormatter.Instance;
         _eventsPayloadFormatter = new CIEventMessagePackFormatter(TestOptimization.Instance.Settings.TracerSettings);
         _eventFormatter = new IEventMessagePackFormatter();
-        _ciVisibilityEventFormatter = new CIVisibilityEventMessagePackFormatter<Span>();
+        _ciVisibilityEventFormatter = new CIVisibilityEventMessagePackFormatter<TraceSpan>();
         _coveragePayloadFormatter = new CoveragePayloadMessagePackFormatter();
         _testCoverageFormatter = new TestCoverageMessagePackFormatter();
     }
@@ -89,7 +89,7 @@ internal sealed class CIFormatterResolver : IFormatterResolver
         return StandardResolver.Instance.GetFormatter<T>();
     }
 
-    public IMessagePackFormatter<CIVisibilityEvent<Span>> GetCiVisibilityEventFormatter()
+    public IMessagePackFormatter<CIVisibilityEvent<TraceSpan>> GetCiVisibilityEventFormatter()
     {
         return _ciVisibilityEventFormatter;
     }

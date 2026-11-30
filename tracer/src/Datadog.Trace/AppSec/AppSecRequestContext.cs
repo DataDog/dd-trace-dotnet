@@ -37,10 +37,10 @@ internal sealed partial class AppSecRequestContext
     private TruncationInfo _truncation;
     private Dictionary<string, List<Dictionary<string, object>>>? _raspStackTraces;
 
-    internal void CloseWebSpan(Span span) => CloseWebSpan(span, TelemetryFactory.Metrics);
+    internal void CloseWebSpan(TraceSpan span) => CloseWebSpan(span, TelemetryFactory.Metrics);
 
     [TestingAndPrivateOnly]
-    internal void CloseWebSpan(Span span, IMetricsTelemetryCollector metrics)
+    internal void CloseWebSpan(TraceSpan span, IMetricsTelemetryCollector metrics)
     {
         lock (_sync)
         {
@@ -85,7 +85,7 @@ internal sealed partial class AppSecRequestContext
         }
     }
 
-    private void SetTruncationMetrics(Span span)
+    private void SetTruncationMetrics(TraceSpan span)
     {
         // CloseWebSpan already holds _sync, the lock is reentrant
         lock (_sync)

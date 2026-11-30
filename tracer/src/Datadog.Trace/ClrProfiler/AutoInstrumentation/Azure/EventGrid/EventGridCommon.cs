@@ -136,7 +136,7 @@ internal static class EventGridCommon
         }
     }
 
-    private static void ProcessEvent(object evt, Span span, Scope scope)
+    private static void ProcessEvent(object evt, TraceSpan span, Scope scope)
     {
         SetMessageId(evt, span);
         InjectContext(evt, scope);
@@ -151,7 +151,7 @@ internal static class EventGridCommon
         }
     }
 
-    private static void SetMessageId(object evt, Span span)
+    private static void SetMessageId(object evt, TraceSpan span)
     {
         if (evt.TryDuckCast<IEventGridEventId>(out var eventGridEvent) && eventGridEvent.Id is { Length: > 0 } id)
         {

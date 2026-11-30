@@ -44,7 +44,7 @@ namespace Datadog.Trace.Debugger.SpanCodeOrigin
 
         internal DebuggerSettings Settings { get; }
 
-        internal void SetCodeOriginForExitSpan(Span? span)
+        internal void SetCodeOriginForExitSpan(TraceSpan? span)
         {
             if (span?.Tags is WebTags { SpanKind: SpanKinds.Server })
             {
@@ -81,7 +81,7 @@ namespace Datadog.Trace.Debugger.SpanCodeOrigin
             return true;
         }
 
-        internal void SetCodeOriginForEntrySpan(Span? span, Type? type, MethodInfo? method)
+        internal void SetCodeOriginForEntrySpan(TraceSpan? span, Type? type, MethodInfo? method)
         {
             if (span == null ||
                 type == null ||
@@ -100,7 +100,7 @@ namespace Datadog.Trace.Debugger.SpanCodeOrigin
             AddEntrySpanTags(span, type, method);
         }
 
-        internal bool HasCodeOrigin(Span? span)
+        internal bool HasCodeOrigin(TraceSpan? span)
         {
             return span?.Tags switch
             {
@@ -112,7 +112,7 @@ namespace Datadog.Trace.Debugger.SpanCodeOrigin
             };
         }
 
-        private void AddEntrySpanTags(Span span, Type type, MethodInfo method)
+        private void AddEntrySpanTags(TraceSpan span, Type type, MethodInfo method)
         {
             try
             {
@@ -312,7 +312,7 @@ namespace Datadog.Trace.Debugger.SpanCodeOrigin
             return null;
         }
 
-        private void AddExitSpanTags(Span span)
+        private void AddExitSpanTags(TraceSpan span)
         {
             var frames = ArrayPool<FrameInfo>.Shared.Rent(Settings.CodeOriginMaxUserFrames);
             try

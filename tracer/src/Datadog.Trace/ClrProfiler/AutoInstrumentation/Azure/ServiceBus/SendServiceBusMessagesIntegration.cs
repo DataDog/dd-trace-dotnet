@@ -42,7 +42,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
 
             if (tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.AzureServiceBus)
                 && dataStreamsManager.IsEnabled
-                && tracer.InternalActiveScope?.Span is Span span
+                && tracer.InternalActiveScope?.Span is TraceSpan span
                 && messages is not null)
             {
                 var entityPath = instance.EntityPath;

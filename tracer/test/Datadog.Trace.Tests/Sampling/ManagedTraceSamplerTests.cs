@@ -67,6 +67,6 @@ namespace Datadog.Trace.Tests.Sampling
             return new ManagedTraceSampler(TracerSettings.Create(config));
         }
 
-        private static Span CreateSpan() => new(new SpanContext(traceId: 1, spanId: 1), DateTimeOffset.UtcNow);
+        private static TraceSpan CreateSpan() => new(new SpanContext(traceId: 1, spanId: 1), DateTimeOffset.UtcNow);
     }
 }

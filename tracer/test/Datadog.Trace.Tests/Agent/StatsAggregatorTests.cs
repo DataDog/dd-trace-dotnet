@@ -213,7 +213,7 @@ namespace Datadog.Trace.Tests.Agent
                 // Unique HTTP Status Code
                 var httpSpan = CreateSpan(start, durationMs, httpStatusCode: "400");
 
-                var spans = new Span[] { baselineSpan, operationSpan, resourceSpan, serviceSpan, typeSpan, syntheticsSpan, httpSpan };
+                var spans = new TraceSpan[] { baselineSpan, operationSpan, resourceSpan, serviceSpan, typeSpan, syntheticsSpan, httpSpan };
                 aggregator.Add(spans);
 
                 var buffer = aggregator.CurrentBuffer;
@@ -241,7 +241,7 @@ namespace Datadog.Trace.Tests.Agent
                 await aggregator.DisposeAsync();
             }
 
-            Span CreateSpan(DateTimeOffset start, long durationMs, string operationName = "name", string resourceName = "resource", string serviceName = "service", string type = "http", string httpStatusCode = "200", string origin = "rum")
+            TraceSpan CreateSpan(DateTimeOffset start, long durationMs, string operationName = "name", string resourceName = "resource", string serviceName = "service", string type = "http", string httpStatusCode = "200", string origin = "rum")
             {
                 var span = CreateTopLevelSpan(start, serviceName);
                 span.SetDuration(TimeSpan.FromMilliseconds(durationMs));
@@ -276,15 +276,15 @@ namespace Datadog.Trace.Tests.Agent
                 parentSpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
                 // childSpan shouldn't be recorded, because it's not top-level and doesn't have the Measured tag
-                var childSpan = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
+                var childSpan = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
                 childSpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
-                var measuredChildSpan1 = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
+                var measuredChildSpan1 = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
                 measuredChildSpan1.OperationName = "child.op1";
                 measuredChildSpan1.SetTag(Tags.Measured, "1");
                 measuredChildSpan1.SetDuration(TimeSpan.FromMilliseconds(100));
 
-                var measuredChildSpan2 = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
+                var measuredChildSpan2 = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
                 measuredChildSpan2.OperationName = "child.op2";
                 measuredChildSpan2.SetTag(Tags.Measured, "1");
                 measuredChildSpan2.SetDuration(TimeSpan.FromMilliseconds(100));
@@ -346,7 +346,7 @@ namespace Datadog.Trace.Tests.Agent
                 snapshotSpan.SetDuration(TimeSpan.FromMilliseconds(300));
 
                 // Create a new child span that is a service entry span, which means it will have stats computed for it
-                var httpClientServiceSpan = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service-http-client"), start);
+                var httpClientServiceSpan = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service-http-client"), start);
                 httpClientServiceSpan.SetDuration(TimeSpan.FromMilliseconds(400));
 
                 aggregator.Add(simpleSpan, parentSpan, snapshotSpan, httpClientServiceSpan);
@@ -540,7 +540,7 @@ namespace Datadog.Trace.Tests.Agent
 
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             traceContext.AddSpan(span);
             traceContext.SetSamplingPriority(priority: SamplingPriorityValues.AutoKeep, mechanism: SamplingMechanism.LocalTraceSamplingRule, rate: null, limiterRate: null);
 
@@ -557,7 +557,7 @@ namespace Datadog.Trace.Tests.Agent
 
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             traceContext.AddSpan(span);
             traceContext.SetSamplingPriority(priority: SamplingPriorityValues.AutoReject, mechanism: SamplingMechanism.LocalTraceSamplingRule, rate: null, limiterRate: null);
 
@@ -579,7 +579,7 @@ namespace Datadog.Trace.Tests.Agent
             parentSpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
             // Non-top-level, non-measured child — must not produce a stats bucket
-            var childSpan = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
+            var childSpan = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
             childSpan.OperationName = "child.op";
             childSpan.SetDuration(TimeSpan.FromMilliseconds(50));
 
@@ -602,7 +602,7 @@ namespace Datadog.Trace.Tests.Agent
             parentSpan.OperationName = "web.request";
             parentSpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
-            var measuredChild = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
+            var measuredChild = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
             measuredChild.OperationName = "measured.child";
             measuredChild.SetTag(Tags.Measured, "1");
             measuredChild.SetDuration(TimeSpan.FromMilliseconds(50));
@@ -627,7 +627,7 @@ namespace Datadog.Trace.Tests.Agent
             parentSpan.OperationName = "web.request";
             parentSpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
-            var clientChild = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
+            var clientChild = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
             clientChild.OperationName = "http.client";
             clientChild.SetTag(Tags.SpanKind, SpanKinds.Client);
             clientChild.SetDuration(TimeSpan.FromMilliseconds(50));
@@ -689,7 +689,7 @@ namespace Datadog.Trace.Tests.Agent
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             span.Type = "sql";
             span.ResourceName = "SELECT * FROM users WHERE id = 123";
             traceContext.AddSpan(span);
@@ -721,7 +721,7 @@ namespace Datadog.Trace.Tests.Agent
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             span.SetTag("env", "production");
             traceContext.AddSpan(span);
 
@@ -747,7 +747,7 @@ namespace Datadog.Trace.Tests.Agent
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             span.SetTag("env", "production");
             traceContext.AddSpan(span);
             traceContext.SetSamplingPriority(SamplingPriorityValues.AutoKeep, SamplingMechanism.LocalTraceSamplingRule, rate: null, limiterRate: null);
@@ -774,7 +774,7 @@ namespace Datadog.Trace.Tests.Agent
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             span.SetTag("env", "production");
             traceContext.AddSpan(span);
             traceContext.SetSamplingPriority(SamplingPriorityValues.AutoReject, SamplingMechanism.LocalTraceSamplingRule, rate: null, limiterRate: null);
@@ -815,7 +815,7 @@ namespace Datadog.Trace.Tests.Agent
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             span.SetTag("env", "production");
             traceContext.AddSpan(span);
 
@@ -840,7 +840,7 @@ namespace Datadog.Trace.Tests.Agent
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             span.SetTag("env", "production");
             traceContext.AddSpan(span);
 
@@ -864,7 +864,7 @@ namespace Datadog.Trace.Tests.Agent
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "http.request" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "http.request" };
             span.ResourceName = "GET /healthcheck";
             traceContext.AddSpan(span);
 
@@ -880,7 +880,7 @@ namespace Datadog.Trace.Tests.Agent
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             traceContext.AddSpan(span);
             traceContext.SetSamplingPriority(SamplingPriorityValues.AutoKeep, SamplingMechanism.LocalTraceSamplingRule, rate: null, limiterRate: null);
 
@@ -896,7 +896,7 @@ namespace Datadog.Trace.Tests.Agent
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             traceContext.AddSpan(span);
             traceContext.SetSamplingPriority(SamplingPriorityValues.AutoReject, SamplingMechanism.LocalTraceSamplingRule, rate: null, limiterRate: null);
 
@@ -912,7 +912,7 @@ namespace Datadog.Trace.Tests.Agent
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             traceContext.AddSpan(span);
             traceContext.SetSamplingPriority(SamplingPriorityValues.AutoKeep, SamplingMechanism.LocalTraceSamplingRule, rate: null, limiterRate: null);
 
@@ -974,25 +974,25 @@ namespace Datadog.Trace.Tests.Agent
                 parentSpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
                 // Child span with span.kind = "server" — should be included even though not top-level
-                var serverChildSpan = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
+                var serverChildSpan = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
                 serverChildSpan.SetTag(Tags.SpanKind, SpanKinds.Server);
                 serverChildSpan.OperationName = "server.child";
                 serverChildSpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
                 // Child span with span.kind = "client" — should be included
-                var clientChildSpan = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
+                var clientChildSpan = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
                 clientChildSpan.SetTag(Tags.SpanKind, SpanKinds.Client);
                 clientChildSpan.OperationName = "client.child";
                 clientChildSpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
                 // Child span with span.kind = "internal" — should NOT be included
-                var internalChildSpan = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
+                var internalChildSpan = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
                 internalChildSpan.SetTag(Tags.SpanKind, SpanKinds.Internal);
                 internalChildSpan.OperationName = "internal.child";
                 internalChildSpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
                 // Child span with no span.kind — should NOT be included
-                var noKindChildSpan = new Span(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
+                var noKindChildSpan = new TraceSpan(new SpanContext(parentSpan.Context, new TraceContext(new StubDatadogTracer()), "service"), start);
                 noKindChildSpan.OperationName = "nokind.child";
                 noKindChildSpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
@@ -1059,7 +1059,7 @@ namespace Datadog.Trace.Tests.Agent
 
                 // Span B: has a parent from a different trace (IsTraceRoot = false, but IsTopLevel = true via service boundary)
                 var upstreamContext = new SpanContext(traceId: 2, spanId: 999, serviceName: "upstream-svc");
-                var entrySpan = new Span(new SpanContext(upstreamContext, new TraceContext(new StubDatadogTracer()), "svc"), start);
+                var entrySpan = new TraceSpan(new SpanContext(upstreamContext, new TraceContext(new StubDatadogTracer()), "svc"), start);
                 entrySpan.OperationName = "op";
                 entrySpan.SetDuration(TimeSpan.FromMilliseconds(100));
 
@@ -1508,7 +1508,7 @@ namespace Datadog.Trace.Tests.Agent
             var start = DateTimeOffset.UtcNow;
             await using var aggregator = new StatsAggregator(Mock.Of<IApi>(), GetSettingsWithAdditionalTags("region,tenant"), Mock.Of<IDiscoveryService>(), Mock.Of<IStatsdManager>(), isOtlp: false);
 
-            Span Make(string region, string tenant)
+            TraceSpan Make(string region, string tenant)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.SetTag("region", region);
@@ -1600,7 +1600,7 @@ namespace Datadog.Trace.Tests.Agent
             var start = DateTimeOffset.UtcNow;
             await using var aggregator = new StatsAggregator(Mock.Of<IApi>(), GetSettingsWithAdditionalTags("tenant", cardinalityLimit: 3), Mock.Of<IDiscoveryService>(), Mock.Of<IStatsdManager>(), isOtlp: false);
 
-            Span MakeTenant(string tenant)
+            TraceSpan MakeTenant(string tenant)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.SetTag("tenant", tenant);
@@ -1666,7 +1666,7 @@ namespace Datadog.Trace.Tests.Agent
             DecodeTags(blocked.AdditionalMetricTags).Should().Equal("tracer_blocked_value");
             blocked.Hits.Should().Be(1); // just the overflowing span
 
-            Span MakeSpan(string region, string tenant)
+            TraceSpan MakeSpan(string region, string tenant)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.SetTag("region", region);
@@ -1684,7 +1684,7 @@ namespace Datadog.Trace.Tests.Agent
             // Dispose so the background flush completes and explicit Flush() runs synchronously without delay.
             await aggregator.DisposeAsync();
 
-            Span MakeRegion(string region)
+            TraceSpan MakeRegion(string region)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.SetTag("region", region);
@@ -1740,7 +1740,7 @@ namespace Datadog.Trace.Tests.Agent
             buckets.Single(b => DecodeTags(b.AdditionalMetricTags).SequenceEqual(new[] { "region:a" })).Hits.Should().Be(0);
             buckets.Single(b => DecodeTags(b.AdditionalMetricTags).SequenceEqual(new[] { "tracer_blocked_value" })).Hits.Should().Be(1);
 
-            Span MakeRegion(string region)
+            TraceSpan MakeRegion(string region)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.SetTag("region", region);
@@ -1754,7 +1754,7 @@ namespace Datadog.Trace.Tests.Agent
             var start = DateTimeOffset.UtcNow;
             await using var aggregator = new StatsAggregator(Mock.Of<IApi>(), GetSettingsWithCardinalityLimits(resourceLimit: 2), Mock.Of<IDiscoveryService>(), Mock.Of<IStatsdManager>(), isOtlp: false);
 
-            Span MakeResource(string resource)
+            TraceSpan MakeResource(string resource)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.ResourceName = resource;
@@ -1776,7 +1776,7 @@ namespace Datadog.Trace.Tests.Agent
             var start = DateTimeOffset.UtcNow;
             await using var aggregator = new StatsAggregator(Mock.Of<IApi>(), GetSettingsWithCardinalityLimits(httpEndpointLimit: 2), Mock.Of<IDiscoveryService>(), Mock.Of<IStatsdManager>(), isOtlp: false);
 
-            Span MakeEndpoint(string route)
+            TraceSpan MakeEndpoint(string route)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.OperationName = "http.request";
@@ -1799,7 +1799,7 @@ namespace Datadog.Trace.Tests.Agent
             // StubDiscoveryService advertises peer.service as a peer tag, so peer-tag hashing is active.
             await using var aggregator = new StatsAggregator(Mock.Of<IApi>(), GetSettingsWithCardinalityLimits(peerTagsLimit: 2), new StubDiscoveryService(), Mock.Of<IStatsdManager>(), isOtlp: false);
 
-            Span MakePeer(string peer)
+            TraceSpan MakePeer(string peer)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.SetTag(Tags.SpanKind, SpanKinds.Client);
@@ -1903,7 +1903,7 @@ namespace Datadog.Trace.Tests.Agent
             // Dispose so the background flush completes and explicit Flush() runs synchronously without delay.
             await aggregator.DisposeAsync();
 
-            Span MakeResource(string resource)
+            TraceSpan MakeResource(string resource)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.ResourceName = resource;
@@ -1982,7 +1982,7 @@ namespace Datadog.Trace.Tests.Agent
             // Dispose so the explicit Flush() below runs synchronously without waiting on the interval.
             await aggregator.DisposeAsync();
 
-            Span MakeResource(string resource)
+            TraceSpan MakeResource(string resource)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.ResourceName = resource;
@@ -2040,7 +2040,7 @@ namespace Datadog.Trace.Tests.Agent
                     It.Is<string[]>(tags => tags.Contains("collapsed:resource"))),
                 Times.Exactly(3));
 
-            Span MakeResource(string resource)
+            TraceSpan MakeResource(string resource)
             {
                 var span = CreateTopLevelSpan(start, "svc");
                 span.ResourceName = resource;
@@ -2054,12 +2054,12 @@ namespace Datadog.Trace.Tests.Agent
         /// <summary>
         /// Creates a top-level span with a TraceContext.
         /// </summary>
-        private static Span CreateTopLevelSpan(DateTimeOffset start, string serviceName = null)
+        private static TraceSpan CreateTopLevelSpan(DateTimeOffset start, string serviceName = null)
         {
             var tracer = new StubDatadogTracer();
             var traceContext = new TraceContext(tracer);
             var context = new SpanContext(null, traceContext, serviceName);
-            return new Span(context, start);
+            return new TraceSpan(context, start);
         }
 
         private static TracerSettings GetSettings(int? statsComputationIntervalSeconds = null)

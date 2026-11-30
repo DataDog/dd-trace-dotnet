@@ -65,7 +65,7 @@ public class WafRequestsRootSpanTests
         truncation.AddString(5000);
         truncation.AddContainer(300);
         truncation.AddTooDeep(20);
-        Span rootSpan;
+        TraceSpan rootSpan;
 
         using (var scope = (Scope)tracer.StartActive("request"))
         {

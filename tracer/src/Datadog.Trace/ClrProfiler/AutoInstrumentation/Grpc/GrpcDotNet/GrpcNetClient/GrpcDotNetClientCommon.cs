@@ -91,7 +91,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc.GrpcDotNet.GrpcNetC
             var settings = tracer.CurrentTraceSettings.Settings;
             if (!settings.IsIntegrationEnabled(IntegrationId.Grpc)
              || instance is null
-             || tracer.ActiveScope?.Span is not Span { Tags: GrpcClientTags } span)
+             || tracer.ActiveScope?.Span is not TraceSpan { Tags: GrpcClientTags } span)
             {
                 return;
             }

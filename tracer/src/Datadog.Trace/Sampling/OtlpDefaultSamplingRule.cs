@@ -15,9 +15,9 @@ namespace Datadog.Trace.Sampling
 
         public bool IsResourceBasedSamplingRule => false;
 
-        public bool IsMatch(Span span) => true;
+        public bool IsMatch(TraceSpan span) => true;
 
-        public double GetSamplingRate(Span span) => 1;
+        public double GetSamplingRate(TraceSpan span) => 1;
 
         public override string ToString() => "Default";
     }

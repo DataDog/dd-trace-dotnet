@@ -34,10 +34,10 @@ namespace Datadog.Trace.Sampling
         /// <summary>
         /// Initializes a new instance of the <see cref="SpanSamplingRule"/> class.
         /// </summary>
-        /// <param name="serviceNameGlob">The glob pattern for the <see cref="Span.ServiceName"/>.</param>
-        /// <param name="operationNameGlob">The glob pattern for the <see cref="Span.OperationName"/>.</param>
-        /// <param name="resourceNameGlob">The glob pattern for the <see cref="Span.ResourceName"/>.</param>
-        /// <param name="tagGlobs">The glob pattern for the <see cref="Span.Tags"/>.</param>
+        /// <param name="serviceNameGlob">The glob pattern for the <see cref="TraceSpan.ServiceName"/>.</param>
+        /// <param name="operationNameGlob">The glob pattern for the <see cref="TraceSpan.OperationName"/>.</param>
+        /// <param name="resourceNameGlob">The glob pattern for the <see cref="TraceSpan.ResourceName"/>.</param>
+        /// <param name="tagGlobs">The glob pattern for the <see cref="TraceSpan.Tags"/>.</param>
         /// <param name="timeout">The timeout to use for the regexes</param>
         /// <param name="samplingRate">The proportion of spans that are kept. <c>1.0</c> indicates keep all where <c>0.0</c> would be drop all.</param>
         /// <param name="maxPerSecond">The maximum number of spans allowed to be kept per second - <see langword="null"/> indicates that there is no limit</param>
@@ -130,7 +130,7 @@ namespace Datadog.Trace.Sampling
         }
 
         /// <inheritdoc/>
-        public bool IsMatch(Span span)
+        public bool IsMatch(TraceSpan span)
         {
             if (span == null!)
             {
@@ -159,7 +159,7 @@ namespace Datadog.Trace.Sampling
         }
 
         /// <inheritdoc/>
-        public bool ShouldSample(Span span)
+        public bool ShouldSample(TraceSpan span)
         {
             if (span is null)
             {

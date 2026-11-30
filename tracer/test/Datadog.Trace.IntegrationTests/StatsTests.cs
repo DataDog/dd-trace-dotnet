@@ -61,7 +61,7 @@ namespace Datadog.Trace.IntegrationTests
             // Note: we are explicitly _not_ using a using here, as we dispose it ourselves manually at a specific point
             // and this was easiest to retrofit without changing the test structure too much.
             var tracer = TracerHelper.Create(settings, agentWriter: null, sampler: null, scopeManager: null, statsd: null, discoveryService: discovery);
-            Span span;
+            TraceSpan span;
 
             // Wait until the discovery service has been reached and we've confirmed that we can send stats
             var spinSucceeded = SpinWait.SpinUntil(() => tracer.TracerManager.AgentWriter is AgentWriter { CanComputeStats: true }, 5_000);
@@ -174,7 +174,7 @@ namespace Datadog.Trace.IntegrationTests
             spans.Where(s => s.GetHttpStatusCodeString() is null).Should().HaveCount(3, "http.status_code key is deleted if it's an invalid numeric value smaller than 100 or bigger than 600");
             spans.Where(s => s.GetHttpStatusCodeString() is not null).Should().OnlyContain(s => s.GetHttpStatusCodeString() == "200");
 
-            Span CreateDefaultSpan(string serviceName = null, string operationName = null, string resourceName = null, string type = null, string httpStatusCode = null, bool finishOnClose = true)
+            TraceSpan CreateDefaultSpan(string serviceName = null, string operationName = null, string resourceName = null, string type = null, string httpStatusCode = null, bool finishOnClose = true)
             {
                 using (var scope = tracer.StartActiveInternal(operationName ?? "default-operation", finishOnClose: finishOnClose))
                 {
@@ -259,7 +259,7 @@ namespace Datadog.Trace.IntegrationTests
                 .HaveCount(2)
                 .And.OnlyContain(s => s.Resource == "SET");
 
-            Span CreateDefaultSpan(string type, string resource)
+            TraceSpan CreateDefaultSpan(string type, string resource)
             {
                 using (var scope = tracer.StartActiveInternal("default-operation"))
                 {
@@ -381,7 +381,7 @@ namespace Datadog.Trace.IntegrationTests
             tracesCount++;
             spansCount++;
 
-            Span span1;
+            TraceSpan span1;
             using (var scope = CreateCommonSpan(tracer, finishSpansOnClose, settings))
             {
                 span1 = scope.Span;
@@ -396,7 +396,7 @@ namespace Datadog.Trace.IntegrationTests
             spansCount++;
             p0DroppedSpansCount++;
 
-            Span span2;
+            TraceSpan span2;
             using (var scope = CreateCommonSpan(tracer, finishSpansOnClose, settings))
             {
                 span2 = scope.Span;
@@ -409,7 +409,7 @@ namespace Datadog.Trace.IntegrationTests
             tracesCount++;
             spansCount++;
 
-            Span span3;
+            TraceSpan span3;
             using (var scope = CreateCommonSpan(tracer, finishSpansOnClose, settings))
             {
                 span3 = scope.Span;
@@ -423,7 +423,7 @@ namespace Datadog.Trace.IntegrationTests
             tracesCount++;
             spansCount += 2;
 
-            Span span4;
+            TraceSpan span4;
             using (var scope = CreateCommonSpan(tracer, finishSpansOnClose, settings))
             {
                 span4 = scope.Span;
@@ -440,7 +440,7 @@ namespace Datadog.Trace.IntegrationTests
             spansCount += 2;
             p0DroppedSpansCount += 2;
 
-            Span span5;
+            TraceSpan span5;
             using (var scope = CreateCommonSpan(tracer, finishSpansOnClose, settings))
             {
                 span5 = scope.Span;
@@ -456,7 +456,7 @@ namespace Datadog.Trace.IntegrationTests
             tracesCount++;
             spansCount += 2;
 
-            Span span6;
+            TraceSpan span6;
             using (var scope = CreateCommonSpan(tracer, finishSpansOnClose, settings))
             {
                 span6 = scope.Span;
@@ -578,7 +578,7 @@ namespace Datadog.Trace.IntegrationTests
                 payload.Skip(1).Should().OnlyContain(span => span.GetMetric("_dd.rare") == null);
             }
 
-            void AssertStats(MockClientStatsPayload stats, Span span, long totalDuration)
+            void AssertStats(MockClientStatsPayload stats, TraceSpan span, long totalDuration)
             {
                 stats.Env.Should().Be(settings.Manager.InitialMutableSettings.Environment);
                 stats.Hostname.Should().Be(HostMetadata.Instance.Hostname);

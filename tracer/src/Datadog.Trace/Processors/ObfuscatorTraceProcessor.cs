@@ -63,7 +63,7 @@ namespace Datadog.Trace.Processors
             return trace;
         }
 
-        public Span Process(Span span)
+        public TraceSpan Process(TraceSpan span)
         {
             if (span.Type == "sql" || span.Type == "cassandra")
             {

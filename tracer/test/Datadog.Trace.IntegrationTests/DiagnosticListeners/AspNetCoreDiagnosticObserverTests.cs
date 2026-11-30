@@ -533,7 +533,7 @@ namespace Datadog.Trace.IntegrationTests.DiagnosticListeners
             }
         }
 
-        private static void AssertTagHasValue(Span span, string tagName, string expected)
+        private static void AssertTagHasValue(TraceSpan span, string tagName, string expected)
         {
             span.GetTag(tagName).Should().Be(expected, $"'{tagName}' should have correct value");
         }

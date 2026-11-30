@@ -21,6 +21,6 @@ namespace Datadog.Trace.Sampling
 
         void SetDefaultSampleRates(IReadOnlyDictionary<string, double> sampleRates);
 
-        SamplingDecision MakeSamplingDecision(Span span);
+        SamplingDecision MakeSamplingDecision(TraceSpan span);
     }
 }

@@ -13,8 +13,8 @@ namespace Datadog.Trace.Sampling
 
         bool IsResourceBasedSamplingRule { get; }
 
-        bool IsMatch(Span span);
+        bool IsMatch(TraceSpan span);
 
-        double GetSamplingRate(Span span);
+        double GetSamplingRate(TraceSpan span);
     }
 }

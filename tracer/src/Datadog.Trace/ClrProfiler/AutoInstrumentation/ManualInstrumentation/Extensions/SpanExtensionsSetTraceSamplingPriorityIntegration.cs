@@ -35,15 +35,11 @@ public sealed class SpanExtensionsSetTraceSamplingPriorityIntegration
     {
         TelemetryFactory.Metrics.Record(PublicApiUsage.SpanExtensions_SetTraceSamplingPriority);
 
-        // Annoyingly, this takes an ISpan, so we have to do some duckTyping to make it work
-        // it's most likely to be a duck-typed Span, so try that first
-        if (span is IDuckType { Instance: Span s })
+        // Manual proxies and direct spans can refer to either internal storage implementation.
+        var internalSpan = TraceSpan.TryGet((span is IDuckType duck ? duck.Instance : span) as ISpan);
+        if (internalSpan is not null)
         {
-            s.SetTraceSamplingPriority(samplingPriority);
-        }
-        else if (span is Span autoSpan)
-        {
-            autoSpan.SetTraceSamplingPriority(samplingPriority);
+            internalSpan.SetTraceSamplingPriority(samplingPriority);
         }
 
         // If this isn't an automatic span, or the span is null, then this almost certainly won't work,

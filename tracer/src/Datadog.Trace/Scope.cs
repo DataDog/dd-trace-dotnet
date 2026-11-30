@@ -22,7 +22,7 @@ namespace Datadog.Trace
         private readonly IScopeManager _scopeManager;
         private bool _finishOnClose;
 
-        internal Scope(Scope? parent, Span span, IScopeManager scopeManager, bool finishOnClose)
+        internal Scope(Scope? parent, TraceSpan span, IScopeManager scopeManager, bool finishOnClose)
         {
             Parent = parent;
             Span = span;
@@ -33,7 +33,7 @@ namespace Datadog.Trace
         /// <summary>
         /// Gets the active span wrapped in this scope
         /// </summary>
-        internal Span Span { get; }
+        internal TraceSpan Span { get; }
 
         internal Scope? Parent { get; }
 

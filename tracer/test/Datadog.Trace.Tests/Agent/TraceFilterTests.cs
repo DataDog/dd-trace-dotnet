@@ -124,11 +124,11 @@ public class TraceFilterTests
         filter.ShouldKeepTrace(span).Should().BeFalse();
     }
 
-    private static Span CreateRootSpan()
+    private static TraceSpan CreateRootSpan()
     {
         var tracer = new StubDatadogTracer();
         var traceContext = new TraceContext(tracer);
         var context = new SpanContext(null, traceContext, "test-service");
-        return new Span(context, DateTimeOffset.UtcNow);
+        return new TraceSpan(context, DateTimeOffset.UtcNow);
     }
 }

@@ -43,9 +43,9 @@ public class SpanMessagePackFormatterTests
 
         var spans = new[]
         {
-            new Span(parentContext, DateTimeOffset.UtcNow),
-            new Span(new SpanContext(parentContext, traceContext, "ServiceName1"), DateTimeOffset.UtcNow),
-            new Span(new SpanContext(new TraceId(0, 5), 6, (int)SamplingPriority.UserKeep, "ServiceName3", "origin3"), DateTimeOffset.UtcNow),
+            new TraceSpan(parentContext, DateTimeOffset.UtcNow),
+            new TraceSpan(new SpanContext(parentContext, traceContext, "ServiceName1"), DateTimeOffset.UtcNow),
+            new TraceSpan(new SpanContext(new TraceId(0, 5), 6, (int)SamplingPriority.UserKeep, "ServiceName3", "origin3"), DateTimeOffset.UtcNow),
         };
 
         spans[1].Tags.SetTag("Tag1", "Value1");
@@ -138,9 +138,9 @@ public class SpanMessagePackFormatterTests
 
         var spans = new[]
         {
-            new Span(parentContext, DateTimeOffset.UtcNow),
-            new Span(new SpanContext(parentContext, new TraceContext(_stubTracer), "ServiceName1"), DateTimeOffset.UtcNow),
-            new Span(new SpanContext(new TraceId(0, 5), 6, (int)SamplingPriority.UserKeep, "ServiceName3", "origin3"), DateTimeOffset.UtcNow),
+            new TraceSpan(parentContext, DateTimeOffset.UtcNow),
+            new TraceSpan(new SpanContext(parentContext, new TraceContext(_stubTracer), "ServiceName1"), DateTimeOffset.UtcNow),
+            new TraceSpan(new SpanContext(new TraceId(0, 5), 6, (int)SamplingPriority.UserKeep, "ServiceName3", "origin3"), DateTimeOffset.UtcNow),
         };
         var attributesToAdd = new List<KeyValuePair<string, string>>
         {
@@ -239,7 +239,7 @@ public class SpanMessagePackFormatterTests
         var parentContext = new SpanContext(new TraceId(0, 1), 2, (int)SamplingPriority.UserKeep, "ServiceName1", "origin1");
         var traceContext = new TraceContext(tracer);
         var spanContext = new SpanContext(parentContext, traceContext, "ServiceName1");
-        var span = new Span(spanContext, DateTimeOffset.UtcNow);
+        var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow);
 
         var eventName = "test_event";
         var eventTimestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -543,7 +543,7 @@ public class SpanMessagePackFormatterTests
         };
 
         var spanContext = new SpanContext(null, traceContext, "api.example.com");
-        var proxySpan = new Span(spanContext, DateTimeOffset.UtcNow, proxyTags);
+        var proxySpan = new TraceSpan(spanContext, DateTimeOffset.UtcNow, proxyTags);
         proxySpan.OperationName = "azure.apim";
         proxySpan.Type = SpanTypes.Web;
         proxySpan.SetDuration(TimeSpan.FromMilliseconds(100));
@@ -601,7 +601,7 @@ public class SpanMessagePackFormatterTests
         // Create a regular (non-proxy) span with a trace context that references the tracer
         var traceContext = new TraceContext(tracer);
         var spanContext = new SpanContext(null, traceContext, "my-service");
-        var normalSpan = new Span(spanContext, DateTimeOffset.UtcNow);
+        var normalSpan = new TraceSpan(spanContext, DateTimeOffset.UtcNow);
         normalSpan.OperationName = "http.request";
         normalSpan.Type = SpanTypes.Http;
         normalSpan.SetDuration(TimeSpan.FromMilliseconds(100));
@@ -772,17 +772,17 @@ public class SpanMessagePackFormatterTests
 
         // local root, service A -> service-entry span
         var rootContext = new SpanContext(null, traceContext, "service-A");
-        var root = new Span(rootContext, DateTimeOffset.UtcNow);
+        var root = new TraceSpan(rootContext, DateTimeOffset.UtcNow);
         root.OperationName = "root";
 
         // child in the SAME service A -> not a service-entry span
         var sameServiceContext = new SpanContext(rootContext, traceContext, "service-A");
-        var sameService = new Span(sameServiceContext, DateTimeOffset.UtcNow);
+        var sameService = new TraceSpan(sameServiceContext, DateTimeOffset.UtcNow);
         sameService.OperationName = "same-service-child";
 
         // child in a DIFFERENT service B -> service-entry span
         var otherServiceContext = new SpanContext(rootContext, traceContext, "service-B");
-        var otherService = new Span(otherServiceContext, DateTimeOffset.UtcNow);
+        var otherService = new TraceSpan(otherServiceContext, DateTimeOffset.UtcNow);
         otherService.OperationName = "other-service-child";
 
         foreach (var span in new[] { root, sameService, otherService })

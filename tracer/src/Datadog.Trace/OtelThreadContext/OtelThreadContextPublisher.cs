@@ -89,7 +89,7 @@ internal sealed class OtelThreadContextPublisher : IOtelThreadContextPublisher
                 framework.ProcessArchitecture == ProcessArchitecture.Arm64);
     }
 
-    public void Set(Span span)
+    public void Set(TraceSpan span)
     {
         var record = GetThreadRecord();
 

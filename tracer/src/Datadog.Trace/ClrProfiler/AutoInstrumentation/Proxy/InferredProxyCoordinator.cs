@@ -38,7 +38,7 @@ internal sealed class InferredProxyCoordinator
     /// <returns>
     /// When successful, returns an object containing:
     /// <list type="bullet">
-    /// <item>The created <see cref="Scope"/> containing the proxy <see cref="Span"/></item>
+    /// <item>The created <see cref="Scope"/> containing the proxy <see cref="TraceSpan"/></item>
     /// <item>An updated <see cref="PropagationContext"/> that includes the new <see cref="SpanContext"/> and previous <see cref="Baggage"/>.</item>
     /// </list>
     /// Returns <see langword="null"/> if extraction fails or span creation fails.

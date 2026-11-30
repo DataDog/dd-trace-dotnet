@@ -27,7 +27,7 @@ public sealed class TestSuite
     private static readonly HashSet<TestSuite> OpenedTestSuites = new();
 
     private readonly ITestOptimization _testOptimization;
-    private readonly Span _span;
+    private readonly TraceSpan _span;
     private int _finished;
 
     internal TestSuite(TestModule module, string name, DateTimeOffset? startDate)

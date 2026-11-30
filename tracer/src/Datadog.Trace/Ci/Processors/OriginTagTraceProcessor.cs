@@ -85,7 +85,7 @@ namespace Datadog.Trace.Ci.Processors
             return trace;
         }
 
-        public Span? Process(Span? span)
+        public TraceSpan? Process(TraceSpan? span)
         {
             if (span is null)
             {

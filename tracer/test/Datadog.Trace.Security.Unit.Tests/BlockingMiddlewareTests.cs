@@ -55,7 +55,7 @@ public class BlockingMiddlewareTests
     }
 
     // runs the middleware in a web request whose response body can't be written, then ends the request
-    private static async Task<(Span RootSpan, string[] WafRequestsTags)> InvokeAsync(IResult wafResult, RequestDelegate? next)
+    private static async Task<(TraceSpan RootSpan, string[] WafRequestsTags)> InvokeAsync(IResult wafResult, RequestDelegate? next)
     {
         var previousSecurity = AppSecSecurity.Instance;
         var previousTracer = Tracer.Instance;
@@ -64,7 +64,7 @@ public class BlockingMiddlewareTests
         await using var tracer = TracerHelper.CreateWithFakeAgent();
         var collector = new MetricsTelemetryCollector(Timeout.InfiniteTimeSpan);
         var previousMetrics = TelemetryFactory.SetMetricsForTesting(collector);
-        Span rootSpan;
+        TraceSpan rootSpan;
 
         try
         {

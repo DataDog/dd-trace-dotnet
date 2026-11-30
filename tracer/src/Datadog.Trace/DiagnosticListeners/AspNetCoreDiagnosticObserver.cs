@@ -297,7 +297,7 @@ namespace Datadog.Trace.DiagnosticListeners
             return $"{httpMethod} {routeTemplate}";
         }
 
-        private static Span StartMvcCoreSpan(
+        private static TraceSpan StartMvcCoreSpan(
             Tracer tracer,
             AspNetCoreHttpRequestHandler.RequestTrackingFeature trackingFeature,
             BeforeActionStruct typedArg,
@@ -647,7 +647,7 @@ namespace Datadog.Trace.DiagnosticListeners
 
                 // NOTE: This event is the start of the action pipeline. The action has been selected, the route
                 //       has been selected but no filters have run and model binding hasn't occurred.
-                Span span = null;
+                TraceSpan span = null;
                 if (integrationEnabled)
                 {
                     if (!_tracer.Settings.RouteTemplateResourceNamesEnabled)

@@ -97,11 +97,11 @@ public class SecurityCoordinatorAddressesTests
     }
 #endif
 
-    private static Span CreateWebSpan()
+    private static TraceSpan CreateWebSpan()
     {
         var traceContext = new TraceContext(new EmptyDatadogTracer());
         var spanContext = new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200);
-        return new Span(spanContext, DateTimeOffset.Now);
+        return new TraceSpan(spanContext, DateTimeOffset.Now);
     }
 
 #if !NETFRAMEWORK

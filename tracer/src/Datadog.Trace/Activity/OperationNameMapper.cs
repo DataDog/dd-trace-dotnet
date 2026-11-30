@@ -11,12 +11,12 @@ using Datadog.Trace.Tagging;
 namespace Datadog.Trace.Activity
 {
     /// <summary>
-    /// Helper class to map <see cref="SpanKinds"/> and various tags on an <c>Activity</c> or OpenTelemetry Span to a <see cref="Span.OperationName"/>.
+    /// Helper class to map <see cref="SpanKinds"/> and various tags on an <c>Activity</c> or OpenTelemetry Span to a <see cref="TraceSpan.OperationName"/>.
     /// </summary>
     internal static class OperationNameMapper
     {
         [TestingOnly]
-        internal static void MapToOperationName(Span span)
+        internal static void MapToOperationName(TraceSpan span)
         {
             if (!string.IsNullOrEmpty(span.OperationName))
             {

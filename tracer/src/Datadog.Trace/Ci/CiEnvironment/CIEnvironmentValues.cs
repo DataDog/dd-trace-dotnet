@@ -172,7 +172,7 @@ internal abstract class CIEnvironmentValues
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void SetTagIfNotNullOrEmpty(Span span, string key, string? value)
+    private static void SetTagIfNotNullOrEmpty(TraceSpan span, string key, string? value)
     {
         if (!string.IsNullOrEmpty(value))
         {
@@ -250,7 +250,7 @@ internal abstract class CIEnvironmentValues
         return Tuple.Create(branch, tag);
     }
 
-    public void DecorateSpan(Span span)
+    public void DecorateSpan(TraceSpan span)
     {
         if (span == null)
         {

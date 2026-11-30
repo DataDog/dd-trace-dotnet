@@ -113,10 +113,10 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Kafka
         /// Helper method used by <see cref="CachedWrapperDelegate{TActionDelegate}"/> to create a delegate
         /// </summary>
         /// <param name="originalHandler">The original delivery report handler </param>
-        /// <param name="span">A <see cref="Span"/> that can be manipulated when the action is invoked</param>
+        /// <param name="span">A <see cref="TraceSpan"/> that can be manipulated when the action is invoked</param>
         /// <typeparam name="TDeliveryReport">Type of the delivery report</typeparam>
         /// <returns>The wrapped action</returns>
-        internal static Action<TDeliveryReport> WrapAction<TDeliveryReport>(Action<TDeliveryReport> originalHandler, Span span)
+        internal static Action<TDeliveryReport> WrapAction<TDeliveryReport>(Action<TDeliveryReport> originalHandler, TraceSpan span)
         {
             return new Action<TDeliveryReport>(
                 value =>
@@ -191,9 +191,9 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Kafka
                 _createWrapper = (CreateWrapperDelegate)wrapActionMethod.CreateDelegate(typeof(CreateWrapperDelegate));
             }
 
-            private delegate TActionDelegate CreateWrapperDelegate(TActionDelegate value, Span span);
+            private delegate TActionDelegate CreateWrapperDelegate(TActionDelegate value, TraceSpan span);
 
-            public static TActionDelegate CreateWrapper(TActionDelegate value, Span span)
+            public static TActionDelegate CreateWrapper(TActionDelegate value, TraceSpan span)
             {
                 // we call the delegate passing the instance of the previous delegate
                 return _createWrapper(value, span);

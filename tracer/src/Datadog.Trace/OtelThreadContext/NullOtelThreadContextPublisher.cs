@@ -20,7 +20,7 @@ internal sealed class NullOtelThreadContextPublisher : IOtelThreadContextPublish
 
     public bool IsEnabled => false;
 
-    public void Set(Span span)
+    public void Set(TraceSpan span)
     {
     }
 

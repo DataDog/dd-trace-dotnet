@@ -17,9 +17,9 @@ using Datadog.Trace.Vendors.MessagePack.Formatters;
 
 namespace Datadog.Trace.Ci.Agent.MessagePack;
 
-internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
+internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<TraceSpan>
 {
-    public static readonly IMessagePackFormatter<Span> Instance = new SpanMessagePackFormatter();
+    public static readonly IMessagePackFormatter<TraceSpan> Instance = new SpanMessagePackFormatter();
 
     private readonly byte[][] _samplingPriorityValueBytes;
     private readonly byte[]? _processIdValueBytes;
@@ -67,7 +67,7 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
     private static ReadOnlySpan<byte> ProcessIdNameBytes => "process_id"u8; // Metrics.ProcessId
 #pragma warning restore SA1516
 
-    public int Serialize(ref byte[] bytes, int offset, Span value, IFormatterResolver formatterResolver)
+    public int Serialize(ref byte[] bytes, int offset, TraceSpan value, IFormatterResolver formatterResolver)
     {
         var context = value.Context;
         var testSessionTags = value.Tags as TestSessionSpanTags;
@@ -192,7 +192,7 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
         return offset - originalOffset;
     }
 
-    private int SerializeTags(ref byte[] bytes, int offset, Span span, ITags tags, ITagProcessor[]? tagProcessors)
+    private int SerializeTags(ref byte[] bytes, int offset, TraceSpan span, ITags tags, ITagProcessor[]? tagProcessors)
     {
         int originalOffset = offset;
 
@@ -204,7 +204,7 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
 
     // TAGS
 
-    private int WriteTags(ref byte[] bytes, int offset, Span span, ITags tags, ITagProcessor[]? tagProcessors)
+    private int WriteTags(ref byte[] bytes, int offset, TraceSpan span, ITags tags, ITagProcessor[]? tagProcessors)
     {
         int originalOffset = offset;
         var traceContext = span.Context.TraceContext;
@@ -317,7 +317,7 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
 
     // METRICS
 
-    private int WriteMetrics(ref byte[] bytes, int offset, Span span, ITags tags, ITagProcessor[]? tagProcessors)
+    private int WriteMetrics(ref byte[] bytes, int offset, TraceSpan span, ITags tags, ITagProcessor[]? tagProcessors)
     {
         int originalOffset = offset;
 
@@ -407,7 +407,7 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
         offset += MessagePackBinary.WriteDouble(ref bytes, offset, value);
     }
 
-    public Span Deserialize(byte[] bytes, int offset, IFormatterResolver formatterResolver, out int readSize)
+    public TraceSpan Deserialize(byte[] bytes, int offset, IFormatterResolver formatterResolver, out int readSize)
     {
         throw new NotSupportedException();
     }

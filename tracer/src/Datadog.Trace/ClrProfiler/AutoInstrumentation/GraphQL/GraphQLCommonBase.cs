@@ -42,7 +42,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.GraphQL
             return scope;
         }
 
-        protected static void RecordExecutionErrors(Span span, string errorType, int errorCount, string errors, List<SpanEvent> spanEvents)
+        protected static void RecordExecutionErrors(TraceSpan span, string errorType, int errorCount, string errors, List<SpanEvent> spanEvents)
         {
             if (errorCount > 0)
             {

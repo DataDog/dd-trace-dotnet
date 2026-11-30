@@ -14,6 +14,7 @@ namespace Datadog.Trace;
 /// the form of a resource name, a service name, and user defined tags.
 /// </summary>
 [DuckType("Datadog.Trace.Span", "Datadog.Trace")]
+[DuckType("Datadog.Trace.TraceSpan", "Datadog.Trace")]
 [DuckAsClass]
 public partial interface ISpan
 {

@@ -58,7 +58,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc
         public static void RecordFinalClientSpanStatus(Tracer tracer, int grpcStatusCode, string errorMessage, Exception? ex)
         {
             if (!tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Grpc)
-             || tracer.ActiveScope?.Span is not Span { Tags: GrpcClientTags } span)
+             || tracer.ActiveScope?.Span is not TraceSpan { Tags: GrpcClientTags } span)
             {
                 return;
             }
@@ -66,7 +66,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc
             RecordFinalStatus(span, grpcStatusCode, errorMessage, ex);
         }
 
-        public static void RecordFinalStatus(Span span, int grpcStatusCode, string errorMessage, Exception? ex)
+        public static void RecordFinalStatus(TraceSpan span, int grpcStatusCode, string errorMessage, Exception? ex)
         {
             var tags = (GrpcTags)span.Tags;
             tags.StatusCode = grpcStatusCode.ToStringInvariant();

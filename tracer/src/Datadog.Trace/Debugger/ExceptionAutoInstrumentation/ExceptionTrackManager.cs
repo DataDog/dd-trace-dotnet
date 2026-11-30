@@ -101,7 +101,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             }
         }
 
-        public void Report(Span span, Exception? exception)
+        public void Report(TraceSpan span, Exception? exception)
         {
             if (!_isInitialized)
             {
@@ -129,7 +129,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             }
         }
 
-        private void ReportInternal(Exception exception, ErrorOriginKind errorOrigin, Span rootSpan)
+        private void ReportInternal(Exception exception, ErrorOriginKind errorOrigin, TraceSpan rootSpan)
         {
             var exToString = exception.ToString();
             var normalizedExHash = ExceptionNormalizer.Instance.NormalizeAndHashException(exToString, exception.GetType().Name, exception.InnerException?.GetType().Name);
@@ -186,7 +186,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             }
         }
 
-        private void ProcessException(Exception exception, int normalizedExHash, ErrorOriginKind errorOrigin, Span? rootSpan)
+        private void ProcessException(Exception exception, int normalizedExHash, ErrorOriginKind errorOrigin, TraceSpan? rootSpan)
         {
             var allParticipatingFrames = GetAllExceptionRelatedStackFrames(exception);
             var allParticipatingFramesFlattened = allParticipatingFrames.GetAllFlattenedFrames().Reverse().ToArray();
@@ -571,7 +571,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             return noCaptureReason;
         }
 
-        private void TagAndUpload(Span span, string tagPrefix, ExceptionStackNodeRecord record, string exceptionId, string exceptionHash, int frameIndex)
+        private void TagAndUpload(TraceSpan span, string tagPrefix, ExceptionStackNodeRecord record, string exceptionId, string exceptionHash, int frameIndex)
         {
             var method = record.MethodInfo.Method;
             var snapshotId = record.SnapshotId;
@@ -589,7 +589,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             DebuggerManager.Instance.ExceptionReplay?.AddSnapshot(probeId, snapshot);
         }
 
-        private void TagMissingFrame(Span span, string tagPrefix, string method, string reason)
+        private void TagMissingFrame(TraceSpan span, string tagPrefix, string method, string reason)
         {
             span.Tags.SetTag(tagPrefix + "frame_data.name", method);
             span.Tags.SetTag(tagPrefix + "no_capture_reason", reason);
@@ -799,7 +799,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             }
         }
 
-        private void SetDiagnosticTag(Span span, string exceptionPhase, int exceptionHash)
+        private void SetDiagnosticTag(TraceSpan span, string exceptionPhase, int exceptionHash)
         {
             if (exceptionPhase is ExceptionReplayDiagnosticTagNames.CachedInvalidatedExceptionCase or ExceptionReplayDiagnosticTagNames.CachedDoneExceptionCase or ExceptionReplayDiagnosticTagNames.NonCachedDoneExceptionCase)
             {

@@ -143,7 +143,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AdoNet
 
             return scope;
 
-            static bool HasDbType(Span span, string dbType)
+            static bool HasDbType(TraceSpan span, string dbType)
             {
                 if (span.Tags is SqlTags sqlTags)
                 {

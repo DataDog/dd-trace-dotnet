@@ -165,11 +165,11 @@ namespace Datadog.Trace.Tests.OtelThreadContext
             Encoding.ASCII.GetString(buffer, AttrsDataOffset + 2, 16).Should().Be("0000000000000000");
         }
 
-        private static Span CreateSpan(TraceId traceId, ulong spanId, ulong localRootSpanId, byte traceFlags)
+        private static TraceSpan CreateSpan(TraceId traceId, ulong spanId, ulong localRootSpanId, byte traceFlags)
         {
             if (traceId == TraceId.Zero && spanId == 0 && localRootSpanId == 0)
             {
-                return new Span(SpanContext.Zero, DateTimeOffset.UtcNow);
+                return new TraceSpan(SpanContext.Zero, DateTimeOffset.UtcNow);
             }
 
             var samplingPriority = traceFlags == 1 ? SamplingPriorityValues.AutoKeep : SamplingPriorityValues.AutoReject;
@@ -177,18 +177,18 @@ namespace Datadog.Trace.Tests.OtelThreadContext
             if (spanId == localRootSpanId)
             {
                 var spanContext = new SpanContext(traceId, spanId, samplingPriority, serviceName: "test", origin: null);
-                return new Span(spanContext, DateTimeOffset.UtcNow);
+                return new TraceSpan(spanContext, DateTimeOffset.UtcNow);
             }
 
             var traceContext = new TraceContext(new StubDatadogTracer());
             traceContext.SetSamplingPriority(samplingPriority, notifyDistributedTracer: false);
 
             var rootContext = new SpanContext(parent: null, traceContext, serviceName: "test", traceId: traceId, spanId: localRootSpanId);
-            var rootSpan = new Span(rootContext, DateTimeOffset.UtcNow);
+            var rootSpan = new TraceSpan(rootContext, DateTimeOffset.UtcNow);
             traceContext.AddSpan(rootSpan);
 
             var childContext = new SpanContext(rootContext, traceContext, serviceName: "test", spanId: spanId);
-            return new Span(childContext, DateTimeOffset.UtcNow);
+            return new TraceSpan(childContext, DateTimeOffset.UtcNow);
         }
 
         private static byte[] NewBuffer() => new byte[OtelThreadContextRecord.Size];

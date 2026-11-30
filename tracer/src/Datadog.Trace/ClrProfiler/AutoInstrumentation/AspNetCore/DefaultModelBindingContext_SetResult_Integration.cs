@@ -95,7 +95,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AspNetCore
             return CallTargetReturn.GetDefault();
         }
 
-        private static void CheckBody(DefaultModelBindingContext context, Security security, Iast.Iast iast, Datadog.Trace.Span span)
+        private static void CheckBody(DefaultModelBindingContext context, Security security, Iast.Iast iast, Datadog.Trace.TraceSpan span)
         {
             object? bodyExtracted = null;
 

@@ -63,7 +63,7 @@ public class WafTruncationTelemetryTests : WafLibraryRequiredTest
 
         requestContext.CheckWAFError(context.Run(CreateTruncatedPayload(), TimeoutMicroSeconds)!, isRasp: false);
         requestContext.CheckWAFError(context.Run(new Dictionary<string, object> { { AddressesConstants.RequestQuery, new string('b', 6000) } }, TimeoutMicroSeconds)!, isRasp: false);
-        var span = new Span(new SpanContext(SpanContext.None, null, "Test"), DateTimeOffset.Now);
+        var span = new TraceSpan(new SpanContext(SpanContext.None, null, "Test"), DateTimeOffset.Now);
         requestContext.CloseWebSpan(span);
 
         span.GetMetric(Metrics.AppSecTruncatedStringLength).Should().Be(6000);
@@ -74,7 +74,7 @@ public class WafTruncationTelemetryTests : WafLibraryRequiredTest
     [Fact]
     public void GivenAWebSpanWithoutTruncation_WhenItCloses_ThenNoTruncationMetricIsSet()
     {
-        var span = new Span(new SpanContext(SpanContext.None, null, "Test"), DateTimeOffset.Now);
+        var span = new TraceSpan(new SpanContext(SpanContext.None, null, "Test"), DateTimeOffset.Now);
 
         new AppSecRequestContext().CloseWebSpan(span);
 

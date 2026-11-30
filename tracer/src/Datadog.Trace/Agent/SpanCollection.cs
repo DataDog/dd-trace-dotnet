@@ -16,7 +16,7 @@ namespace Datadog.Trace.Agent;
 /// <summary>
 /// Represents zero/null, one, or many Spans in an efficient way.
 /// </summary>
-internal readonly struct SpanCollection : IEnumerable<Span>
+internal readonly struct SpanCollection : IEnumerable<TraceSpan>
 {
     private readonly object? _values;
     public readonly int Count;
@@ -25,7 +25,7 @@ internal readonly struct SpanCollection : IEnumerable<Span>
     /// Initializes a new instance of the <see cref="SpanCollection"/> structure using the specified Span.
     /// </summary>
     /// <param name="value">The span to include in the collection.</param>
-    public SpanCollection(Span value)
+    public SpanCollection(TraceSpan value)
     {
         _values = value;
         Count = 1;
@@ -37,14 +37,14 @@ internal readonly struct SpanCollection : IEnumerable<Span>
     /// <param name="arrayBuilderCapacity">The value to initializer</param>
     public SpanCollection(int arrayBuilderCapacity)
     {
-        _values = new Span[arrayBuilderCapacity];
+        _values = new TraceSpan[arrayBuilderCapacity];
         Count = 0;
     }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SpanCollection"/> structure using the specified array of Spans.
     /// </summary>
-    public SpanCollection(Span[] values, int count)
+    public SpanCollection(TraceSpan[] values, int count)
     {
         // We assume that the caller is "sensible" here, and doesn't set count > values.Length,
         // but that will get hit "safely" elsewhere if it happens
@@ -53,7 +53,7 @@ internal readonly struct SpanCollection : IEnumerable<Span>
     }
 
     [TestingOnly]
-    internal SpanCollection(Span[] values)
+    internal SpanCollection(TraceSpan[] values)
         : this(values, values.Length)
     {
     }
@@ -61,14 +61,14 @@ internal readonly struct SpanCollection : IEnumerable<Span>
     /// <summary>
     /// Gets the first span in the <see cref="SpanCollection" />, or returns null if the collection is empty
     /// </summary>
-    public Span? FirstSpan
+    public TraceSpan? FirstSpan
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
             // Take local copy of _values so type checks remain valid even if the SpanCollection is overwritten in memory
             var value = _values;
-            if (value is Span span)
+            if (value is TraceSpan span)
             {
                 return span;
             }
@@ -79,16 +79,16 @@ internal readonly struct SpanCollection : IEnumerable<Span>
             }
 
             // Not Span, not null, can only be SpanArray
-            return Unsafe.As<Span[]>(value)[0];
+            return Unsafe.As<TraceSpan[]>(value)[0];
         }
     }
 
     /// <summary>
-    /// Gets the <see cref="Span"/> at the specified index.
+    /// Gets the <see cref="TraceSpan"/> at the specified index.
     /// </summary>
     /// <value>The Span at the specified index.</value>
     /// <param name="index">The zero-based index of the element to get.</param>
-    public Span this[int index]
+    public TraceSpan this[int index]
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
@@ -97,14 +97,14 @@ internal readonly struct SpanCollection : IEnumerable<Span>
             object? value = _values;
             if (index < Count)
             {
-                if (value is Span str)
+                if (value is TraceSpan str)
                 {
                     return str;
                 }
                 else if (value != null)
                 {
                     // Not Span, not null, can only be Span[]
-                    return Unsafe.As<Span[]>(value)[index];
+                    return Unsafe.As<TraceSpan[]>(value)[index];
                 }
             }
 
@@ -113,12 +113,12 @@ internal readonly struct SpanCollection : IEnumerable<Span>
     }
 
     /// <summary>
-    /// Concatenates specified instance of <see cref="SpanCollection"/> with specified <see cref="Span"/>.
+    /// Concatenates specified instance of <see cref="SpanCollection"/> with specified <see cref="TraceSpan"/>.
     /// </summary>
     /// <param name="values">The <see cref="SpanCollection"/> to add ti.</param>
-    /// <param name="value">The <see cref="Span" /> to add.</param>
+    /// <param name="value">The <see cref="TraceSpan" /> to add.</param>
     /// <returns>The concatenation of <paramref name="values"/> and <paramref name="value"/>.</returns>
-    public static SpanCollection Append(in SpanCollection values, Span value)
+    public static SpanCollection Append(in SpanCollection values, TraceSpan value)
     {
         // Take local copy of _values so type checks remain valid even if the SpanCollection is overwritten in memory
         var current = values._values;
@@ -127,7 +127,7 @@ internal readonly struct SpanCollection : IEnumerable<Span>
             return new SpanCollection(value);
         }
 
-        if (current is Span span)
+        if (current is TraceSpan span)
         {
             // We use a default capacity of 4 spans
             // 2 Spans would cover 25% not covered by single span case, 4 covers ~ 70%, 8 covers ~92%
@@ -135,16 +135,16 @@ internal readonly struct SpanCollection : IEnumerable<Span>
         }
 
         // Not Span, not null, can only be Span[], so add the span
-        var array = Unsafe.As<Span[]>(current);
+        var array = Unsafe.As<TraceSpan[]>(current);
         array = GrowIfNeeded(array, values.Count);
         array[values.Count] = value;
         return new SpanCollection(array, values.Count + 1);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Span OutOfBounds()
+    private static TraceSpan OutOfBounds()
     {
-        return Array.Empty<Span>()[0]; // throws
+        return Array.Empty<TraceSpan>()[0]; // throws
     }
 
     /// <summary>
@@ -154,13 +154,13 @@ internal readonly struct SpanCollection : IEnumerable<Span>
     /// </summary>
     /// <returns>A wrapper around the Span array represented by this instance if this instance represents more than
     /// one span, otherwise null.</returns>
-    public ArraySegment<Span>? TryGetArray()
+    public ArraySegment<TraceSpan>? TryGetArray()
     {
         // Take local copy of _values so type checks remain valid even if the SpanCollection is overwritten in memory
         object? value = _values;
-        if (value is Span[] values)
+        if (value is TraceSpan[] values)
         {
-            return new ArraySegment<Span>(values, 0, Count);
+            return new ArraySegment<TraceSpan>(values, 0, Count);
         }
 
         // zero or one spans, so return null
@@ -175,7 +175,7 @@ internal readonly struct SpanCollection : IEnumerable<Span>
     {
         // Take local copy of _values so type checks remain valid even if the SpanCollection is overwritten in memory
         var value = _values;
-        if (value is Span span)
+        if (value is TraceSpan span)
         {
             return span.SpanId == spanId;
         }
@@ -186,7 +186,7 @@ internal readonly struct SpanCollection : IEnumerable<Span>
         }
 
         // Not Span, not null, can only be SpanArray
-        var spans = Unsafe.As<Span[]>(value);
+        var spans = Unsafe.As<TraceSpan[]>(value);
 
         if (startIndex >= Count || startIndex < 0)
         {
@@ -214,7 +214,7 @@ internal readonly struct SpanCollection : IEnumerable<Span>
         return false;
     }
 
-    private static Span[] GrowIfNeeded(Span[] array, int currentCount)
+    private static TraceSpan[] GrowIfNeeded(TraceSpan[] array, int currentCount)
     {
         if (currentCount < array.Length)
         {
@@ -222,7 +222,7 @@ internal readonly struct SpanCollection : IEnumerable<Span>
             return array;
         }
 
-        var newArray = new Span[array.Length * 2];
+        var newArray = new TraceSpan[array.Length * 2];
 
         Array.Copy(array, 0, newArray, 0, array.Length);
 
@@ -237,7 +237,7 @@ internal readonly struct SpanCollection : IEnumerable<Span>
     }
 
     /// <inheritdoc cref="GetEnumerator()" />
-    IEnumerator<Span> IEnumerable<Span>.GetEnumerator()
+    IEnumerator<TraceSpan> IEnumerable<TraceSpan>.GetEnumerator()
     {
         return GetEnumerator();
     }
@@ -251,16 +251,16 @@ internal readonly struct SpanCollection : IEnumerable<Span>
     /// <summary>
     /// Enumerates the Span values of a <see cref="SpanCollection" />.
     /// </summary>
-    public struct Enumerator : IEnumerator<Span>
+    public struct Enumerator : IEnumerator<TraceSpan>
     {
-        private readonly Span[]? _values;
+        private readonly TraceSpan[]? _values;
         private readonly int _count;
         private int _index;
-        private Span? _current;
+        private TraceSpan? _current;
 
         internal Enumerator(object? value, int count)
         {
-            if (value is Span span)
+            if (value is TraceSpan span)
             {
                 _values = null;
                 _current = span;
@@ -269,7 +269,7 @@ internal readonly struct SpanCollection : IEnumerable<Span>
             else
             {
                 _current = null;
-                _values = Unsafe.As<Span[]>(value);
+                _values = Unsafe.As<TraceSpan[]>(value);
                 _count = count;
             }
 
@@ -288,7 +288,7 @@ internal readonly struct SpanCollection : IEnumerable<Span>
         /// <summary>
         /// Gets the element at the current position of the enumerator.
         /// </summary>
-        public Span Current => _current!;
+        public TraceSpan Current => _current!;
 
         object? IEnumerator.Current => _current;
 

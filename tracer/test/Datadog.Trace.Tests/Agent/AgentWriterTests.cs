@@ -57,7 +57,7 @@ namespace Datadog.Trace.Tests.Agent
 
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             traceContext.AddSpan(span);
             traceContext.SetSamplingPriority(priority: SamplingPriorityValues.UserReject, mechanism: SamplingMechanism.Manual, rate: null, limiterRate: null);
             span.Finish(); // triggers the span sampler to run
@@ -94,7 +94,7 @@ namespace Datadog.Trace.Tests.Agent
 
             var traceContext = new TraceContext(tracer);
             var spanContext = new SpanContext(null, traceContext, "service");
-            var span = new Span(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
             traceContext.AddSpan(span);
             traceContext.SetSamplingPriority(priority: SamplingPriorityValues.UserReject, mechanism: SamplingMechanism.Manual, rate: null, limiterRate: null);
             span.Finish();
@@ -140,8 +140,8 @@ namespace Datadog.Trace.Tests.Agent
             var traceContext = new TraceContext(tracer);
             traceContext.SetSamplingPriority(priority: SamplingPriorityValues.UserReject, mechanism: SamplingMechanism.Manual, rate: null, limiterRate: null);
             var rootSpanContext = new SpanContext(null, traceContext, "service");
-            var rootSpan = new Span(rootSpanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
-            var keptChildSpan = new Span(new SpanContext(rootSpanContext, traceContext, "service"), DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var rootSpan = new TraceSpan(rootSpanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var keptChildSpan = new TraceSpan(new SpanContext(rootSpanContext, traceContext, "service"), DateTimeOffset.UtcNow) { OperationName = "operation" };
             traceContext.AddSpan(rootSpan); // IS single span sampled
             traceContext.AddSpan(keptChildSpan); // IS single span sampled
 
@@ -179,10 +179,10 @@ namespace Datadog.Trace.Tests.Agent
             var traceContext = new TraceContext(tracer);
             traceContext.SetSamplingPriority(priority: SamplingPriorityValues.UserReject, mechanism: SamplingMechanism.Manual, rate: null, limiterRate: null);
             var rootSpanContext = new SpanContext(null, traceContext, "testhost");
-            var rootSpan = new Span(rootSpanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
-            var droppedChildSpan = new Span(new SpanContext(rootSpanContext, traceContext, "testhost"), DateTimeOffset.UtcNow) { OperationName = "drop_me" };
-            var droppedChildSpan2 = new Span(new SpanContext(rootSpanContext, traceContext, "testhost"), DateTimeOffset.UtcNow) { OperationName = "drop_me_also" };
-            var keptChildSpan = new Span(new SpanContext(rootSpanContext, traceContext, "testhost"), DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var rootSpan = new TraceSpan(rootSpanContext, DateTimeOffset.UtcNow) { OperationName = "operation" };
+            var droppedChildSpan = new TraceSpan(new SpanContext(rootSpanContext, traceContext, "testhost"), DateTimeOffset.UtcNow) { OperationName = "drop_me" };
+            var droppedChildSpan2 = new TraceSpan(new SpanContext(rootSpanContext, traceContext, "testhost"), DateTimeOffset.UtcNow) { OperationName = "drop_me_also" };
+            var keptChildSpan = new TraceSpan(new SpanContext(rootSpanContext, traceContext, "testhost"), DateTimeOffset.UtcNow) { OperationName = "operation" };
             traceContext.AddSpan(rootSpan); // IS single span sampled
             traceContext.AddSpan(droppedChildSpan); // is NOT single span sampled
             traceContext.AddSpan(droppedChildSpan2); // is NOT single span sampled
@@ -560,8 +560,8 @@ namespace Datadog.Trace.Tests.Agent
             tracer.Setup(x => x.PerTraceSettings).Returns(new PerTraceSettings(null, null, null!, MutableSettings.CreateWithoutDefaultSources(new(NullConfigurationSource.Instance), new ConfigurationTelemetry())));
             var traceContext = new TraceContext(tracer.Object);
             var rootSpanContext = new SpanContext(null, traceContext, null);
-            var rootSpan = new Span(rootSpanContext, DateTimeOffset.UtcNow);
-            var childSpan = new Span(new SpanContext(rootSpanContext, traceContext, null), DateTimeOffset.UtcNow);
+            var rootSpan = new TraceSpan(rootSpanContext, DateTimeOffset.UtcNow);
+            var childSpan = new TraceSpan(new SpanContext(rootSpanContext, traceContext, null), DateTimeOffset.UtcNow);
             traceContext.AddSpan(rootSpan);
             traceContext.AddSpan(childSpan);
             var spans = new SpanCollection([rootSpan, childSpan]);
@@ -807,12 +807,12 @@ namespace Datadog.Trace.Tests.Agent
 
         private static SpanCollection CreateTraceChunk(int spanCount, ulong startingId = 1)
         {
-            var spans = new Span[spanCount];
+            var spans = new TraceSpan[spanCount];
 
             for (ulong i = 0; i < (ulong)spanCount; i++)
             {
                 var spanContext = new SpanContext(startingId + i, startingId + i);
-                spans[i] = new Span(spanContext, DateTimeOffset.UtcNow);
+                spans[i] = new TraceSpan(spanContext, DateTimeOffset.UtcNow);
             }
 
             return new SpanCollection(spans);
@@ -895,7 +895,7 @@ namespace Datadog.Trace.Tests.Agent
 
             public bool? CanComputeStats => true;
 
-            public void Add(params Span[] spans) => AddRange(new SpanCollection(spans));
+            public void Add(params TraceSpan[] spans) => AddRange(new SpanCollection(spans));
 
             public void AddRange(in SpanCollection spans)
             {
@@ -910,7 +910,7 @@ namespace Datadog.Trace.Tests.Agent
 
             public Task DisposeAsync() => Task.CompletedTask;
 
-            public StatsAggregationKey BuildKey(Span span) => new();
+            public StatsAggregationKey BuildKey(TraceSpan span) => new();
         }
     }
 }

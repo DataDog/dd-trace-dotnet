@@ -44,7 +44,7 @@ namespace Datadog.Trace.Sampling
             _agentSamplingRule?.SetDefaultSampleRates(sampleRates);
         }
 
-        public SamplingDecision MakeSamplingDecision(Span span)
+        public SamplingDecision MakeSamplingDecision(TraceSpan span)
         {
             foreach (var rule in _rules)
             {
@@ -67,7 +67,7 @@ namespace Datadog.Trace.Sampling
             return _rules;
         }
 
-        private SamplingDecision MakeSamplingDecision(Span span, double rate, string mechanism)
+        private SamplingDecision MakeSamplingDecision(TraceSpan span, double rate, string mechanism)
         {
             // make a sampling decision as a function of traceId and sampling rate.
             var sample = SamplingHelpers.SampleByRate(span.TraceId128, rate);

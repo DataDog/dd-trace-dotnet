@@ -36,7 +36,7 @@ public class SamplingPriorityTests_MultipleChunksWithUpstreamService
 
         using (var scope1 = tracer.StartActive("1", settings))
         {
-            ((Span)scope1.Span).Context.TraceContext.SetSamplingPriority(SamplingPriorityValue);
+            ((TraceSpan)scope1.Span).Context.TraceContext.SetSamplingPriority(SamplingPriorityValue);
 
             using (_ = tracer.StartActive("1.1"))
             {

@@ -236,11 +236,11 @@ public class ReconciliationSweepTests
     // matching the production scenario where the Activity has been GC'd before the sweep runs.
     // Uses a deliberately-dead WeakReference rather than relying on real GC timing, which is
     // flaky in Debug builds where JIT keeps locals alive across method boundaries.
-    private static (ActivityKey Key, Span Span) AddAbandonedMapping(
+    private static (ActivityKey Key, TraceSpan Span) AddAbandonedMapping(
         ConcurrentDictionary<ActivityKey, ActivityMapping> mappings,
         Tracer tracer,
         string keyId,
-        Action<Span> presetTags = null)
+        Action<TraceSpan> presetTags = null)
     {
         var span = tracer.StartSpan(keyId);
 
@@ -269,11 +269,11 @@ public class ReconciliationSweepTests
         return (key, span);
     }
 
-    private static (ActivityKey Key, Span Span) AddMapping(
+    private static (ActivityKey Key, TraceSpan Span) AddMapping(
         ConcurrentDictionary<ActivityKey, ActivityMapping> mappings,
         Tracer tracer,
         SD.Activity activity,
-        Action<Span> presetTags = null)
+        Action<TraceSpan> presetTags = null)
     {
         var span = tracer.StartSpan(activity.OperationName);
 

@@ -30,7 +30,7 @@ namespace Datadog.Trace.Agent.TraceSamplers
         /// <summary>
         /// Samples the trace chunk with the following rules:
         /// 1) If the sampling priority is > 0, only update the seen spans and return false.
-        /// 2) Iterate through the trace chunk and sample each span (see <see cref="SampleSpan(Span)"/> for the current logic). As soon as span is kept, stop iterating through the trace chunk.
+        /// 2) Iterate through the trace chunk and sample each span (see <see cref="SampleSpan(TraceSpan)"/> for the current logic). As soon as span is kept, stop iterating through the trace chunk.
         /// 3) If a span was kept, update the seen spans.
         /// 4) Return whether a span was sampled.
         /// </summary>
@@ -89,7 +89,7 @@ namespace Datadog.Trace.Agent.TraceSamplers
             return rareSpanFound;
         }
 
-        private bool SampleSpan(Span span)
+        private bool SampleSpan(TraceSpan span)
         {
             var key = _aggregator.BuildKey(span);
             var isNewKey = _keys.Add(key);
@@ -103,7 +103,7 @@ namespace Datadog.Trace.Agent.TraceSamplers
             return isNewKey;
         }
 
-        private void UpdateSpan(Span span)
+        private void UpdateSpan(TraceSpan span)
         {
             var key = _aggregator.BuildKey(span);
             var isNewKey = _keys.Add(key);

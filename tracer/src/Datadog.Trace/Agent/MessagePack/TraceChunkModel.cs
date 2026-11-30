@@ -140,7 +140,7 @@ internal readonly struct TraceChunkModel
     }
 
     [TestingAndPrivateOnly]
-    internal TraceChunkModel(in SpanCollection spans, Span? localRootSpan)
+    internal TraceChunkModel(in SpanCollection spans, TraceSpan? localRootSpan)
     {
         _spans = spans;
 

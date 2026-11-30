@@ -12,12 +12,12 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Proxy;
 internal interface IInferredSpanFactory
 {
     /// <summary>
-    /// Creates and <em>starts</em> a new <see cref="Span"/> representing a proxy request.
+    /// Creates and <em>starts</em> a new <see cref="TraceSpan"/> representing a proxy request.
     /// </summary>
-    /// <param name="tracer">The <see cref="Tracer"/> instance to use to create the <see cref="Span"/>.</param>
+    /// <param name="tracer">The <see cref="Tracer"/> instance to use to create the <see cref="TraceSpan"/>.</param>
     /// <param name="data">The <see cref="InferredProxyData"/> containing the metadata about the proxy request.</param>
     /// <param name="parent">Optional parent context.</param>
-    /// <returns>A new <see cref="Scope"/> containing the proxy <see cref="Span"/>; <see langword="null"/> when creation fails.</returns>
+    /// <returns>A new <see cref="Scope"/> containing the proxy <see cref="TraceSpan"/>; <see langword="null"/> when creation fails.</returns>
     Scope? CreateSpan(
         Tracer tracer,
         InferredProxyData data,

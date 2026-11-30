@@ -72,7 +72,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
                         static k => new EdgeTags(["direction:out", $"topic:{k.EntityPath}", "type:servicebus"]));
                 var msgSize = dataStreamsManager.IsInDefaultState ? 0 : AzureServiceBusCommon.GetMessageSize(message);
 
-                if (messageScope?.Span is Span span)
+                if (messageScope?.Span is TraceSpan span)
                 {
                     span.SetDataStreamsCheckpoint(dataStreamsManager, CheckpointKind.Produce, edgeTags, msgSize, 0);
                     dataStreamsManager.InjectPathwayContextAsBase64String(

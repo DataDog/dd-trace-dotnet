@@ -270,12 +270,12 @@ namespace Datadog.Trace.Tests.Agent
 
         private static SpanCollection CreateTraceChunk(int spanCount, ulong startingId = 1)
         {
-            var spans = new Span[spanCount];
+            var spans = new TraceSpan[spanCount];
 
             for (ulong i = 0; i < (ulong)spanCount; i++)
             {
                 var spanContext = new SpanContext(startingId + i, startingId + i);
-                spans[i] = new Span(spanContext, DateTimeOffset.UtcNow);
+                spans[i] = new TraceSpan(spanContext, DateTimeOffset.UtcNow);
             }
 
             return new SpanCollection(spans);

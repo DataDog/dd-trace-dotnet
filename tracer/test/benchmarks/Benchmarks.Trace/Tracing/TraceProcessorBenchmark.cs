@@ -26,7 +26,7 @@ namespace Benchmarks.Trace
 _tracer = TracerHelper.CreateTracer();
             var traceContext = new TraceContext(_tracer, null);
             var spanContext = new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200);
-            var span = new Span(spanContext, DateTimeOffset.Now);
+            var span = new TraceSpan(spanContext, DateTimeOffset.Now);
             span.ResourceName = "My Resource Name";
             span.Type = "sql";
             _spans = new SpanCollection(Enumerable.Repeat(span, 100).ToArray(), 100);

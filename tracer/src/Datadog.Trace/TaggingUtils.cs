@@ -15,10 +15,10 @@ internal static class TaggingUtils
         return GetSpanSetter(span, out _);
     }
 
-    internal static Action<string, string> GetSpanSetter(ISpan span, out Span? spanClass, bool replaceIfExists = true)
+    internal static Action<string, string> GetSpanSetter(ISpan span, out TraceSpan? spanClass, bool replaceIfExists = true)
     {
         TraceContext? traceContext = null;
-        if (span is Span spanClassTemp)
+        if (TraceSpan.TryGet(span) is { } spanClassTemp)
         {
             spanClass = spanClassTemp;
             traceContext = spanClass.Context.TraceContext;

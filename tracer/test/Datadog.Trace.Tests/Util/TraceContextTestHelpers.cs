@@ -14,7 +14,7 @@ internal static class TraceContextTestHelpers
     {
         var traceContext = new TraceContext(new StubDatadogTracer());
         var spanContext = new SpanContext(parent: SpanContext.None, traceContext, serviceName: null, traceId: (TraceId)traceIdLower, spanId: RandomIdGenerator.Shared.NextSpanId());
-        var rootSpan = new Span(spanContext, DateTimeOffset.UtcNow);
+        var rootSpan = new TraceSpan(spanContext, DateTimeOffset.UtcNow);
         traceContext.AddSpan(rootSpan);
         return traceContext;
     }

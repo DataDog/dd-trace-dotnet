@@ -109,7 +109,7 @@ namespace Datadog.Trace.Tests
         public void StartActive_FinishOnClose_SpanIsFinishedWhenScopeIsDisposed()
         {
             Scope scope;
-            Span span;
+            TraceSpan span;
             using (scope = (Scope)_tracer.StartActive("Operation"))
             {
                 span = scope.Span;
@@ -142,7 +142,7 @@ namespace Datadog.Trace.Tests
         public void StartActive_FinishOnClose_SpanIsFinishedCorrectlyWhenSetFinishOnCloseAndScopeIsDisposed(bool newFinishOnClose)
         {
             Scope scope;
-            Span span;
+            TraceSpan span;
             using (scope = (Scope)_tracer.StartActive("Operation"))
             {
                 span = scope.Span;
@@ -262,7 +262,7 @@ namespace Datadog.Trace.Tests
         public void StartActive_SetServiceName_ServiceNameIsSet()
         {
             var scope = _tracer.StartActive("Operation");
-            var span = (Span)scope.Span;
+            var span = (TraceSpan)scope.Span;
             span.SetService("MyAwesomeService", null);
 
             Assert.Equal("MyAwesomeService", span.ServiceName);
@@ -273,7 +273,7 @@ namespace Datadog.Trace.Tests
         public void StartActive_SetServiceName_WithManualSource()
         {
             var scope = _tracer.StartActive("Operation");
-            var span = (Span)scope.Span;
+            var span = (TraceSpan)scope.Span;
             span.SetService("MyAwesomeService", Datadog.Trace.Configuration.Schema.ServiceNameMetadata.Manual);
 
             Assert.Equal("MyAwesomeService", span.ServiceName);
@@ -284,7 +284,7 @@ namespace Datadog.Trace.Tests
         public void StartActive_SetServiceName_ViaISpanSetter_SetsManualSource()
         {
             var scope = _tracer.StartActive("Operation");
-            var span = (Span)scope.Span;
+            var span = (TraceSpan)scope.Span;
             ((ISpan)span).ServiceName = "MyAwesomeService";
 
             Assert.Equal("MyAwesomeService", span.ServiceName);
@@ -295,7 +295,7 @@ namespace Datadog.Trace.Tests
         public void StartActive_SetServiceName_ViaISpanSetter_NullClearsSource()
         {
             var scope = _tracer.StartActive("Operation");
-            var span = (Span)scope.Span;
+            var span = (TraceSpan)scope.Span;
             ((ISpan)span).ServiceName = "MyAwesomeService";
             ((ISpan)span).ServiceName = null;
 
@@ -306,12 +306,12 @@ namespace Datadog.Trace.Tests
         public void StartActive_SetParentServiceName_ChildServiceNameIsDefaultServiceName()
         {
             var parent = _tracer.StartActive("Parent");
-            ((Span)parent.Span).SetService("MyAwesomeService", null);
+            ((TraceSpan)parent.Span).SetService("MyAwesomeService", null);
             var child = _tracer.StartActive("Child");
 
             Assert.NotEqual("MyAwesomeService", child.Span.ServiceName);
             Assert.Equal(_tracer.DefaultServiceName, child.Span.ServiceName);
-            Assert.Null(((Span)child.Span).Context.ServiceNameSource);
+            Assert.Null(((TraceSpan)child.Span).Context.ServiceNameSource);
         }
 
         [Fact]
@@ -320,7 +320,7 @@ namespace Datadog.Trace.Tests
             var startTime = new DateTimeOffset(2017, 01, 01, 0, 0, 0, TimeSpan.Zero);
             var spanCreationSettings = new SpanCreationSettings() { StartTime = startTime };
             var scope = _tracer.StartActive("Operation", spanCreationSettings);
-            var span = (Span)scope.Span;
+            var span = (TraceSpan)scope.Span;
 
             Assert.Equal(startTime, span.StartTime);
         }
@@ -345,7 +345,7 @@ namespace Datadog.Trace.Tests
         public void StartManual_NoActiveScope_RootSpan()
         {
             var scope = _tracer.StartActive("Operation");
-            var span = (Span)scope.Span;
+            var span = (TraceSpan)scope.Span;
 
             Assert.True(span.IsRootSpan);
         }
@@ -504,7 +504,7 @@ namespace Datadog.Trace.Tests
 
             var spanCreationSettings = new SpanCreationSettings() { Parent = propagatedContext };
             using var firstScope = (Scope)_tracer.StartActive("First Span", spanCreationSettings);
-            var firstSpan = (Span)firstScope.Span;
+            var firstSpan = (TraceSpan)firstScope.Span;
 
             Assert.True(firstSpan.IsRootSpan);
             Assert.Equal(origin, firstSpan.Context.Origin);
@@ -512,7 +512,7 @@ namespace Datadog.Trace.Tests
 
             var spanCreationSettings2 = new SpanCreationSettings() { Parent = firstSpan.Context };
             using var secondScope = (Scope)_tracer.StartActive("Child", spanCreationSettings2);
-            var secondSpan = (Span)secondScope.Span;
+            var secondSpan = (TraceSpan)secondScope.Span;
 
             Assert.False(secondSpan.IsRootSpan);
             Assert.Equal(origin, secondSpan.Context.Origin);

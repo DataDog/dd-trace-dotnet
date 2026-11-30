@@ -17,7 +17,7 @@ internal static class AttackerFingerprintHelper
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(AttackerFingerprintHelper));
     private static bool _warningLogged;
 
-    public static void AddSpanTags(Span span, IResult result)
+    public static void AddSpanTags(TraceSpan span, IResult result)
     {
         if (result?.FingerprintDerivatives is null || span.IsFinished || span.Type != SpanTypes.Web)
         {

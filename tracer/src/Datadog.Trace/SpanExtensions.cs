@@ -97,7 +97,7 @@ namespace Datadog.Trace
                 ThrowHelper.ThrowArgumentNullException(nameof(span));
             }
 
-            if (span is Span internalSpan)
+            if (TraceSpan.TryGet(span) is { } internalSpan)
             {
                 return internalSpan.SetMetric(key, value);
             }

@@ -37,15 +37,15 @@ namespace Datadog.Trace.Sampling
         /// <summary>
         ///     Checks whether or not the <paramref name="span"/> matches the glob patterns defined by this rule.
         /// </summary>
-        /// <param name="span">The <see cref="Span"/> to check.</param>
+        /// <param name="span">The <see cref="TraceSpan"/> to check.</param>
         /// <returns><see langword="true"/> when the span matches the rule's glob patterns; otherwise, <see langword="false"/>.</returns>
-        bool IsMatch(Span span);
+        bool IsMatch(TraceSpan span);
 
         /// <summary>
         ///     Checks whether or not the <paramref name="span"/> should be sampled after matching on a rule.
         /// </summary>
-        /// <param name="span">The <see cref="Span"/> to check.</param>
+        /// <param name="span">The <see cref="TraceSpan"/> to check.</param>
         /// <returns><see langword="true"/> when the span should be kept; otherwise, <see langword="false"/>.</returns>
-        bool ShouldSample(Span span);
+        bool ShouldSample(TraceSpan span);
     }
 }

@@ -7,7 +7,7 @@ namespace Datadog.Trace.Sampling
 {
     internal interface IRateLimiter
     {
-        bool Allowed(Span span);
+        bool Allowed(TraceSpan span);
 
         float GetEffectiveRate();
     }

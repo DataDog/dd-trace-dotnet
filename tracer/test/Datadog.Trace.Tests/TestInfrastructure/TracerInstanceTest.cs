@@ -82,7 +82,7 @@ namespace Datadog.Trace.Tests
                 Tracer.Configure(oldSettings);
 
                 var scope = Tracer.Instance.StartActive("Test span");
-                (scope.Span as Span).IsRootSpan.Should().BeTrue();
+                (scope.Span as TraceSpan).IsRootSpan.Should().BeTrue();
 
                 var newSettings = TracerSettings.Create(
                     new()

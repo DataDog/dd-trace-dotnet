@@ -18,7 +18,7 @@ namespace Datadog.Trace.Sampling
         {
         }
 
-        protected override void OnDisallowed(Span span, int count, int intervalMs, int maxTracesPerInterval)
+        protected override void OnDisallowed(TraceSpan span, int count, int intervalMs, int maxTracesPerInterval)
         {
             if (!Volatile.Read(ref _warningWritten))
             {

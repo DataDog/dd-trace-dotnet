@@ -190,7 +190,7 @@ public class WafRequestsTelemetryTests
     private static string[] GetWafRequestsTags(List<(string Name, string[] Tags, int Points)> metrics)
         => metrics.Should().ContainSingle(m => m.Name == "waf.requests").Which.Tags;
 
-    private static async Task<(List<(string Name, string[] Tags, int Points)> Metrics, Span Span)> CloseWithSpanAsync(AppSecRequestContext requestContext)
+    private static async Task<(List<(string Name, string[] Tags, int Points)> Metrics, TraceSpan Span)> CloseWithSpanAsync(AppSecRequestContext requestContext)
     {
         var span = CreateSpan();
         var collector = new MetricsTelemetryCollector(Timeout.InfiniteTimeSpan);
@@ -198,7 +198,7 @@ public class WafRequestsTelemetryTests
         return (await GetMetricsAsync(collector), span);
     }
 
-    private static Span CreateSpan() => new(new SpanContext(SpanContext.None, null, "Test"), DateTimeOffset.Now);
+    private static TraceSpan CreateSpan() => new(new SpanContext(SpanContext.None, null, "Test"), DateTimeOffset.Now);
 
     private static async Task<List<(string Name, string[] Tags, int Points)>> GetMetricsAsync(MetricsTelemetryCollector collector)
     {

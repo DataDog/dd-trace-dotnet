@@ -391,7 +391,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Kafka
         }
 
         internal static void ApplyDataStreamsExtractors<TMessage>(
-            Span span,
+            TraceSpan span,
             DataStreamsManager dataStreamsManager,
             DataStreamsTransactionExtractor.ExtractorType extractorType,
             TMessage? message)
@@ -426,7 +426,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Kafka
         /// <typeparam name="TTopicPartitionMarker">The TopicPartition type (used  optimisation purposes)</typeparam>
         /// <typeparam name="TMessage">The type of the duck-type proxy</typeparam>
         internal static void TryInjectHeaders<TTopicPartitionMarker, TMessage>(
-            Span span,
+            TraceSpan span,
             DataStreamsManager dataStreamsManager,
             string topic,
             TMessage message,

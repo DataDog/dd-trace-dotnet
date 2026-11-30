@@ -93,7 +93,7 @@ namespace Datadog.Trace.Ci
             ];
         }
 
-        private Span? ProcessSpan(Span span)
+        private TraceSpan? ProcessSpan(TraceSpan span)
         {
             if (span is null)
             {

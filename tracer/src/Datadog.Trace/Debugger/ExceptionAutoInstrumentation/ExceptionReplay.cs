@@ -99,7 +99,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                          TaskContinuationOptions.OnlyOnFaulted);
         }
 
-        internal void Report(Span span, Exception exception)
+        internal void Report(TraceSpan span, Exception exception)
         {
             if (_isDisabled)
             {

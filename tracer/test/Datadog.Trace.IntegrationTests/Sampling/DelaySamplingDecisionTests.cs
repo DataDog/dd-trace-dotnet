@@ -37,23 +37,23 @@ public class DelaySamplingDecisionTests
             traceContext = scope1.Span.Context.TraceContext;
 
             // sampling decision not taken when first span starts
-            sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<Span>()), Times.Never);
+            sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<TraceSpan>()), Times.Never);
             traceContext.SamplingPriority.Should().BeNull();
 
             using ((Scope)tracer.StartActive("operation"))
             {
                 // sampling decision still not taken when second span starts
-                sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<Span>()), Times.Never);
+                sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<TraceSpan>()), Times.Never);
                 traceContext.SamplingPriority.Should().BeNull();
             }
 
             // sampling decision still not taken when second span ends
-            sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<Span>()), Times.Never);
+            sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<TraceSpan>()), Times.Never);
             traceContext.SamplingPriority.Should().BeNull();
         }
 
         // sampling decision IS taken after LAST span ends
-        sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<Span>()), Times.Once);
+        sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<TraceSpan>()), Times.Once);
         traceContext.SamplingPriority.Should().NotBeNull();
     }
 
@@ -75,7 +75,7 @@ public class DelaySamplingDecisionTests
             traceContext = scope1.Span.Context.TraceContext;
 
             // sampling decision not taken when first span starts
-            sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<Span>()), Times.Never);
+            sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<TraceSpan>()), Times.Never);
             traceContext.SamplingPriority.Should().BeNull();
 
             var headers = new NameValueCollection();
@@ -84,7 +84,7 @@ public class DelaySamplingDecisionTests
                 headers.Wrap());
 
             // sampling decision IS taken before propagating
-            sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<Span>()), Times.Once);
+            sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<TraceSpan>()), Times.Once);
             traceContext.SamplingPriority.Should().NotBeNull();
             headers["x-datadog-sampling-priority"].Should().Be(SamplingPriorityValues.ToString(traceContext.SamplingPriority));
 
@@ -92,7 +92,7 @@ public class DelaySamplingDecisionTests
         }
 
         // sampling decision hasn't changed and is NOT taken again when first span ends
-        sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<Span>()), Times.Once);
+        sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<TraceSpan>()), Times.Once);
         traceContext.SamplingPriority.Should().Be(samplingPriority);
     }
 }

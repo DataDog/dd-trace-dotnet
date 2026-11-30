@@ -79,7 +79,7 @@ internal sealed class TraceFilter
     /// - When applying a filter tag, the search checks both DD and OTel tag keys (and the singular tag value)
     /// - When applying a filter tag regex, the search only checks one tag key (DD or Otel) based on the span's configured semantics setting.
     /// </summary>
-    public bool ShouldKeepTrace(Span rootSpan)
+    public bool ShouldKeepTrace(TraceSpan rootSpan)
     {
         if (!_hasFilters)
         {
@@ -161,7 +161,7 @@ internal sealed class TraceFilter
     /// Per the spec, patterns are either "key_pattern" (matches any tag whose key matches)
     /// or "key_pattern:value_pattern" (both key and value must match their respective patterns).
     /// </summary>
-    private static bool MatchesRegexTagFilter(Span span, RegexTagFilter filter)
+    private static bool MatchesRegexTagFilter(TraceSpan span, RegexTagFilter filter)
     {
         var processor = new RegexTagFilterProcessor(filter);
         span.Tags.EnumerateTags(ref processor, span.OpenTelemetrySemanticsEnabled);

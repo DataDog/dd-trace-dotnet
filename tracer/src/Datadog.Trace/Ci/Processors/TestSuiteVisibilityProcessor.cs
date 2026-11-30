@@ -52,7 +52,7 @@ internal sealed class TestSuiteVisibilityProcessor : ITraceProcessor
             return trace;
         }
 
-        Span[]? spans = null;
+        TraceSpan[]? spans = null;
         var copiedCount = 0;
         var haveDrops = false;
         var haveKeeps = false;
@@ -70,7 +70,7 @@ internal sealed class TestSuiteVisibilityProcessor : ITraceProcessor
                     {
                         // This is the first kept span after all previous were dropped
                         // At most we will keep all the remaining spans
-                        spans = new Span[segment.Count - (i - segment.Offset)];
+                        spans = new TraceSpan[segment.Count - (i - segment.Offset)];
                     }
 
                     spans[copiedCount++] = processedSpan;
@@ -82,7 +82,7 @@ internal sealed class TestSuiteVisibilityProcessor : ITraceProcessor
                 if (haveKeeps && spans is null)
                 {
                     // all previous were keep, so we need to copy all those previous kept spans across
-                    spans = new Span[segment.Count];
+                    spans = new TraceSpan[segment.Count];
                     Array.Copy(segment.Array!, segment.Offset, spans, destinationIndex: 0, length: i - segment.Offset);
                     copiedCount = i - segment.Offset;
                 }
@@ -96,7 +96,7 @@ internal sealed class TestSuiteVisibilityProcessor : ITraceProcessor
                    : trace;
     }
 
-    public Span? Process(Span? span)
+    public TraceSpan? Process(TraceSpan? span)
     {
         // If agentless is enabled we don't filter anything.
         if (span is null)

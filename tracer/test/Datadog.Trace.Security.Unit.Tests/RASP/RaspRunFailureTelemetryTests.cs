@@ -171,7 +171,7 @@ public class RaspRunFailureTelemetryTests : WafLibraryRequiredTest
 
         var traceContext = new TraceContext(new EmptyDatadogTracer());
         var spanContext = new SpanContext(parent: null, traceContext, serviceName: "test", traceId: (TraceId)100, spanId: 200);
-        var span = new Span(spanContext, DateTimeOffset.Now);
+        var span = new TraceSpan(spanContext, DateTimeOffset.Now);
 
         return SecurityCoordinator.Get(security, span, new SecurityCoordinator.HttpTransport(httpContextMock.Object));
     }

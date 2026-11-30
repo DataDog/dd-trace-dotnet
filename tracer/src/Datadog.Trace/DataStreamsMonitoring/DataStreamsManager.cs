@@ -397,7 +397,7 @@ internal sealed class DataStreamsManager
     /// <summary>
     /// Make sure we only extract the schema (a costly operation) on select occasions
     /// </summary>
-    public bool ShouldExtractSchema(Span span, string operation, out int weight)
+    public bool ShouldExtractSchema(TraceSpan span, string operation, out int weight)
     {
         var limiter = _schemaRateLimiters.GetOrAdd(operation, _ => new RateLimiter());
         if (limiter.PeekDecision())

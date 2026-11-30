@@ -110,7 +110,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.GraphQL.HotChocolate
             }
         }
 
-        internal static void RecordExecutionErrorsIfPresent(Span span, string errorType, System.Collections.IEnumerable errors)
+        internal static void RecordExecutionErrorsIfPresent(TraceSpan span, string errorType, System.Collections.IEnumerable errors)
         {
             var executionErrors = GetList(errors);
             var errorCount = executionErrors?.Count ?? 0;

@@ -135,7 +135,7 @@ internal readonly struct Location
         return separatorIndex >= 0 ? filePath.Substring(separatorIndex + 1) : filePath;
     }
 
-    internal void ReportStack(Span? span)
+    internal void ReportStack(TraceSpan? span)
     {
         if (span is not null && StackId is not null && _stack is not null && _stack.FrameCount > 0)
         {

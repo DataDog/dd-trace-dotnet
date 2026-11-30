@@ -245,7 +245,7 @@ namespace Datadog.Trace.Tests.Sampling
 
         private class NoLimits : IRateLimiter
         {
-            public bool Allowed(Span span)
+            public bool Allowed(TraceSpan span)
             {
                 return true;
             }
@@ -258,7 +258,7 @@ namespace Datadog.Trace.Tests.Sampling
 
         private class DenyAll : IRateLimiter
         {
-            public bool Allowed(Span span)
+            public bool Allowed(TraceSpan span)
             {
                 return false;
             }

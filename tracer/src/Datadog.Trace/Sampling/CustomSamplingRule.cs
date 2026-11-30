@@ -56,7 +56,7 @@ namespace Datadog.Trace.Sampling
 
         public abstract string SamplingMechanism { get; }
 
-        public bool IsMatch(Span span)
+        public bool IsMatch(TraceSpan span)
         {
             if (span == null!)
             {
@@ -84,7 +84,7 @@ namespace Datadog.Trace.Sampling
                 out _regexTimedOut);
         }
 
-        public double GetSamplingRate(Span span)
+        public double GetSamplingRate(TraceSpan span)
         {
             return _samplingRate;
         }

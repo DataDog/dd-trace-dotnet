@@ -513,7 +513,7 @@ namespace Datadog.Trace.Tests.Tagging
             deserializedSpan.Tags.Should().Contain(Tags.Language, TracerConstants.Language);
         }
 
-        private static void SetupForSerializationTest(Span span, int customTagCount)
+        private static void SetupForSerializationTest(TraceSpan span, int customTagCount)
         {
             // The span has 1 "common" tag and 15 additional tags (and same number of metrics)
             // Those numbers are picked to test the variable-size header of MessagePack

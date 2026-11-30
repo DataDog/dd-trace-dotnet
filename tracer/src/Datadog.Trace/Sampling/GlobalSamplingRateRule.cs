@@ -21,9 +21,9 @@ namespace Datadog.Trace.Sampling
         // Doesn't depend on span at all
         public bool IsResourceBasedSamplingRule => false;
 
-        public bool IsMatch(Span span) => true;
+        public bool IsMatch(TraceSpan span) => true;
 
-        public double GetSamplingRate(Span span)
+        public double GetSamplingRate(TraceSpan span)
         {
             return _globalRate;
         }

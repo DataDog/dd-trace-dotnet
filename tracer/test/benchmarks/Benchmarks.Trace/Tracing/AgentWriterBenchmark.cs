@@ -31,7 +31,7 @@ namespace Benchmarks.Trace
         {
             // Create spans in GlobalSetup, not static constructor
             // This ensures BenchmarkDotNet excludes allocation overhead from measurements
-            var enrichedSpans = new Span[SpanCount];
+            var enrichedSpans = new TraceSpan[SpanCount];
             var now = DateTimeOffset.UtcNow;
 
             for (int i = 0; i < SpanCount; i++)
@@ -41,7 +41,7 @@ namespace Benchmarks.Trace
                     DbType = "sql-server",
                     InstrumentationName = nameof(IntegrationId.SqlClient),
                 };
-                enrichedSpans[i] = new Span(new SpanContext((TraceId)i, (ulong)i, SamplingPriorityValues.UserReject, serviceName: "Benchmark", origin: null), now, tags);
+                enrichedSpans[i] = new TraceSpan(new SpanContext((TraceId)i, (ulong)i, SamplingPriorityValues.UserReject, serviceName: "Benchmark", origin: null), now, tags);
                 enrichedSpans[i].SetTag("somekey", "Benchmark");
                 enrichedSpans[i].SetMetric(Metrics.SamplingRuleDecision, 1.0);
             }

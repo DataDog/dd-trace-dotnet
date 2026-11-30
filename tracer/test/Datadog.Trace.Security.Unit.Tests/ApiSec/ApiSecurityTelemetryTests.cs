@@ -123,11 +123,11 @@ public class ApiSecurityTelemetryTests
         return await GetMetricsAsync(collector);
     }
 
-    private static Span CreateSpan(ScopedTracer tracer, int samplingPriority, string? component)
+    private static TraceSpan CreateSpan(ScopedTracer tracer, int samplingPriority, string? component)
     {
         var traceContext = new TraceContext(tracer, new TraceTagCollection());
         traceContext.SetSamplingPriority(samplingPriority);
-        var span = new Span(new SpanContext(SpanContext.None, traceContext, "Test"), DateTimeOffset.Now);
+        var span = new TraceSpan(new SpanContext(SpanContext.None, traceContext, "Test"), DateTimeOffset.Now);
         span.SetTag(Tags.InstrumentationName, component);
         return span;
     }

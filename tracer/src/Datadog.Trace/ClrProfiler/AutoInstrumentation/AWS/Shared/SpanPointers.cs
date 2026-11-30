@@ -29,7 +29,7 @@ internal static class SpanPointers
     private const string DynamoDbPtrKind = "aws.dynamodb.item";
 
     // S3 hashing rules: https://github.com/DataDog/dd-span-pointer-rules/blob/main/AWS/S3/Object/README.md
-    public static void AddS3SpanPointer(Span span, string? bucketName, string? key, string? eTag)
+    public static void AddS3SpanPointer(TraceSpan span, string? bucketName, string? key, string? eTag)
     {
         if (bucketName is null || key is null || eTag == null)
         {
@@ -52,7 +52,7 @@ internal static class SpanPointers
     }
 
     // DynamoDB hashing rules: https://github.com/DataDog/dd-span-pointer-rules/blob/main/AWS/DynamoDB/Item/README.md
-    public static void AddDynamoDbSpanPointer(Span span, string? tableName, IDynamoDbKeysObject? keys)
+    public static void AddDynamoDbSpanPointer(TraceSpan span, string? tableName, IDynamoDbKeysObject? keys)
     {
         if (keys?.Instance is null || keys.KeyNames is null || !keys.KeyNames.Any() || tableName is null)
         {

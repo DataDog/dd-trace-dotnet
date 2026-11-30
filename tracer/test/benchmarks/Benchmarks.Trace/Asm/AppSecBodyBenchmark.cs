@@ -85,7 +85,7 @@ namespace Benchmarks.Trace.Asm
         {
             var traceContext = new Datadog.Trace.TraceContext(EmptyDatadogTracer.Instance, null);
             var spanContext = new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200);
-            var span = new Span(spanContext, DateTimeOffset.Now);
+            var span = new TraceSpan(spanContext, DateTimeOffset.Now);
 
 #if !NETFRAMEWORK
             _security.CheckBody(_httpContext, span, body, false);

@@ -305,10 +305,10 @@ namespace Datadog.Trace.PlatformHelpers
             }
         }
 
-        public void HandleAspNetCoreException(Tracer tracer, Security security, Span rootSpan, HttpContext httpContext, Exception exception)
+        public void HandleAspNetCoreException(Tracer tracer, Security security, TraceSpan rootSpan, HttpContext httpContext, Exception exception)
             => HandleAspNetCoreException(tracer, security, rootSpan, httpContext, exception, proxyScope: (httpContext.Items[HttpContextTrackingKey] as RequestTrackingFeature)?.ProxyScope);
 
-        public void HandleAspNetCoreException(Tracer tracer, Security security, Span rootSpan, HttpContext httpContext, Exception exception, Scope proxyScope)
+        public void HandleAspNetCoreException(Tracer tracer, Security security, TraceSpan rootSpan, HttpContext httpContext, Exception exception, Scope proxyScope)
         {
             // WARNING: This code assumes that the rootSpan passed in is the aspnetcore.request
             // root span. In "normal" operation, this will be the same span returned by
@@ -344,7 +344,7 @@ namespace Datadog.Trace.PlatformHelpers
             }
         }
 
-        public void CopyAspNetCoreActivityTagsIfRequired(Span span, bool openTelemetrySemanticsEnabled)
+        public void CopyAspNetCoreActivityTagsIfRequired(TraceSpan span, bool openTelemetrySemanticsEnabled)
         {
             // Extract data from the Activity if there is one, and it's the one we expect
             // We're using GetCurrentActivityObject rather than GetCurrentActivity because
@@ -360,7 +360,7 @@ namespace Datadog.Trace.PlatformHelpers
             AddActivityTags(span, rawActivity, _log, openTelemetrySemanticsEnabled);
 
             // Extracted to method as not invoked in default config (only when otel enabled)
-            static void AddActivityTags(Span span, object rawActivity, IDatadogLogger log, bool openTelemetrySemanticsEnabled)
+            static void AddActivityTags(TraceSpan span, object rawActivity, IDatadogLogger log, bool openTelemetrySemanticsEnabled)
             {
                 // AFAICT this has been static since at least .NET Core 2.1
                 // https://github.com/dotnet/aspnetcore/blob/v2.1.33/src/Hosting/Hosting/src/Internal/HostingApplicationDiagnostics.cs#L18C46-L18C88
@@ -430,7 +430,7 @@ namespace Datadog.Trace.PlatformHelpers
             // the cost of some "duplicate" OTel-named tags alongside our Datadog-named ones.
             // Only the tags we might set on aspnetcore root spans are worth checking, so we don't
             // bother with e.g. the aspnetcore.* tags, which the activity never carries.
-            static bool ShouldCopyTag(Span span, string tagName)
+            static bool ShouldCopyTag(TraceSpan span, string tagName)
             {
                 switch (tagName)
                 {

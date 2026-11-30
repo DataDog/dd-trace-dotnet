@@ -210,7 +210,7 @@ namespace Datadog.Trace.Tests.ExtensionMethods
             return new TracerSettings(source).Manager.InitialMutableSettings;
         }
 
-        private static Span CreateSpan(bool openTelemetrySemanticsEnabled = false)
+        private static TraceSpan CreateSpan(bool openTelemetrySemanticsEnabled = false)
             => new(
                 new SpanContext(traceId: 1, spanId: 1),
                 DateTimeOffset.UtcNow,

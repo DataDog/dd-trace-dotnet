@@ -38,7 +38,7 @@ public class SpanCollectionTests
         collection.Count.Should().Be(1);
         collection.FirstSpan.Should().BeSameAs(span);
         collection.TryGetArray().HasValue.Should().BeFalse();
-        var spans = new List<Span>();
+        var spans = new List<TraceSpan>();
         foreach (var x in collection)
         {
             spans.Add(x);
@@ -88,7 +88,7 @@ public class SpanCollectionTests
         array.Value.Offset.Should().Be(0);
         array.Value.Array.Should().BeSameAs(spans);
 
-        var enumerated = new List<Span>();
+        var enumerated = new List<TraceSpan>();
         foreach (var span in collection)
         {
             enumerated.Add(span);
@@ -169,7 +169,7 @@ public class SpanCollectionTests
         array!.Value.Count.Should().Be(1);
         array.Value.Array.Should().BeSameAs(spans);
 
-        var enumerated = new List<Span>();
+        var enumerated = new List<TraceSpan>();
         foreach (var span in collection)
         {
             enumerated.Add(span);
@@ -189,7 +189,7 @@ public class SpanCollectionTests
         array!.Value.Count.Should().Be(2);
         array.Value.Array.Should().BeSameAs(spans);
 
-        var enumerated = new List<Span>();
+        var enumerated = new List<TraceSpan>();
         foreach (var span in collection)
         {
             enumerated.Add(span);
@@ -207,7 +207,7 @@ public class SpanCollectionTests
         result[1].Should().BeSameAs(spans[1]);
         result[2].Should().BeSameAs(span3);
 
-        enumerated = new List<Span>();
+        enumerated = new List<TraceSpan>();
         foreach (var span in result)
         {
             enumerated.Add(span);
@@ -353,10 +353,10 @@ public class SpanCollectionTests
         collection.ContainsSpanId(40, 0).Should().BeFalse();
     }
 
-    private static Span CreateSpan(string operationName = "test-span", ulong spanId = 2)
+    private static TraceSpan CreateSpan(string operationName = "test-span", ulong spanId = 2)
     {
         var spanContext = new SpanContext(traceId: 1UL, spanId: spanId, samplingPriority: SamplingPriority.AutoKeep);
-        return new Span(spanContext, DateTimeOffset.UtcNow)
+        return new TraceSpan(spanContext, DateTimeOffset.UtcNow)
         {
             OperationName = operationName
         };

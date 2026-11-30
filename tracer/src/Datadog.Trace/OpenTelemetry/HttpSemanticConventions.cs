@@ -53,7 +53,7 @@ namespace Datadog.Trace.OpenTelemetry
         /// <param name="httpMethod">The HTTP method of the request, as provided by the instrumented library</param>
         /// <param name="requestUri">The absolute URI of the request, if known</param>
         /// <param name="queryStringManager">Used to truncate and obfuscate the query string</param>
-        internal static void SetHttpClientRequestValues(Span span, HttpTags tags, string? httpMethod, Uri? requestUri, QueryStringManager? queryStringManager)
+        internal static void SetHttpClientRequestValues(TraceSpan span, HttpTags tags, string? httpMethod, Uri? requestUri, QueryStringManager? queryStringManager)
         {
             GetRequestMethodAttributeValues(httpMethod, out string httpRequestMethod, out string? httpRequestMethodOriginal);
             tags.HttpMethod = httpRequestMethod;
@@ -92,7 +92,7 @@ namespace Datadog.Trace.OpenTelemetry
         /// <param name="queryString">The raw query string, including the leading '?' if present.</param>
         /// <param name="queryStringManager">Used to truncate and obfuscate the query string.</param>
         internal static void SetHttpServerRequestValues(
-            Span span,
+            TraceSpan span,
             WebTags tags,
             string? resourceName,
             string? originalMethod,
@@ -134,7 +134,7 @@ namespace Datadog.Trace.OpenTelemetry
         /// <param name="requestUri">The absolute URI of the request, if known</param>
         /// <param name="queryStringManager">Used to truncate and obfuscate the query string</param>
         internal static void SetHttpServerRequestValues(
-            Span span,
+            TraceSpan span,
             WebTags tags,
             string? resourceName,
             string? originalMethod,
@@ -180,7 +180,7 @@ namespace Datadog.Trace.OpenTelemetry
         /// what happens when a framework is self-hosted rather than hosted by another instrumented one.
         /// </summary>
         /// <param name="tracer">The tracer whose active scope is inspected</param>
-        internal static Span? GetActiveHttpServerSpan(Tracer tracer) => GetActiveHttpServerScope(tracer)?.Span;
+        internal static TraceSpan? GetActiveHttpServerSpan(Tracer tracer) => GetActiveHttpServerScope(tracer)?.Span;
 
         /// <summary>
         /// Gets the scope of the innermost active HTTP server span, if there is one.
@@ -207,7 +207,7 @@ namespace Datadog.Trace.OpenTelemetry
         /// </summary>
         /// <param name="span">The HTTP server span</param>
         /// <param name="route">The matched route template</param>
-        internal static void SetHttpRoute(Span span, string? route)
+        internal static void SetHttpRoute(TraceSpan span, string? route)
         {
             if (!StringUtil.IsNullOrEmpty(route) && StringUtil.IsNullOrEmpty(span.Tags.GetTag(Trace.Tags.HttpRoute)))
             {
@@ -334,7 +334,7 @@ namespace Datadog.Trace.OpenTelemetry
         /// </summary>
         /// <param name="span">The HTTP client span</param>
         /// <param name="protocolVersion">The protocol version of the response, if one was received</param>
-        internal static void SetHttpClientResponseValues(Span span, Version? protocolVersion)
+        internal static void SetHttpClientResponseValues(TraceSpan span, Version? protocolVersion)
         {
             if (span.OpenTelemetrySemanticsEnabled && span.Tags is HttpTags tags)
             {

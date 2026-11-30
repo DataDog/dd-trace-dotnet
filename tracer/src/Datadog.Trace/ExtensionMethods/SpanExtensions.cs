@@ -85,7 +85,7 @@ namespace Datadog.Trace.ExtensionMethods
             }
         }
 
-        internal static bool HasHttpStatusCode(this Span span)
+        internal static bool HasHttpStatusCode(this TraceSpan span)
         {
             if (span.Tags is IHasStatusCode statusCodeTags)
             {
@@ -97,12 +97,12 @@ namespace Datadog.Trace.ExtensionMethods
             }
         }
 
-        internal static string GetHttpStatusCodeString(this Span span)
+        internal static string GetHttpStatusCodeString(this TraceSpan span)
             => span.OpenTelemetrySemanticsEnabled
                    ? span.GetTag(Tags.HttpResponseStatusCode)
                    : span.GetTag(Tags.HttpStatusCode);
 
-        internal static int? GetHttpStatusCode(this Span span)
+        internal static int? GetHttpStatusCode(this TraceSpan span)
         {
             if (span.Tags is IHasStatusCode statusCodeTags)
             {
@@ -124,7 +124,7 @@ namespace Datadog.Trace.ExtensionMethods
         /// Gets the HTTP request method, reading the strongly-typed <see cref="IHasHttpMethod"/> property when
         /// available so that the caller doesn't have to know which of the Datadog/OpenTelemetry tag names is in use.
         /// </summary>
-        internal static string GetHttpMethod(this Span span)
+        internal static string GetHttpMethod(this TraceSpan span)
             => span.Tags is IHasHttpMethod httpMethodTags
                    ? httpMethodTags.HttpMethod
                    : span.GetTag(span.OpenTelemetrySemanticsEnabled ? Tags.HttpRequestMethod : Tags.HttpMethod);
@@ -133,7 +133,7 @@ namespace Datadog.Trace.ExtensionMethods
         /// Gets the client IP extracted from the request headers, reading the strongly-typed <see cref="WebTags"/>
         /// property when available.
         /// </summary>
-        internal static string GetHttpClientIp(this Span span)
+        internal static string GetHttpClientIp(this TraceSpan span)
             => span.Tags is WebTags webTags
                    ? webTags.HttpClientIp
                    : span.GetTag(span.OpenTelemetrySemanticsEnabled ? Tags.ClientAddress : Tags.HttpClientIp);
@@ -142,12 +142,12 @@ namespace Datadog.Trace.ExtensionMethods
         /// Gets the peer IP of the socket connection, reading the strongly-typed <see cref="WebTags"/>
         /// property when available.
         /// </summary>
-        internal static string GetNetworkClientIp(this Span span)
+        internal static string GetNetworkClientIp(this TraceSpan span)
             => span.Tags is WebTags webTags
                    ? webTags.NetworkClientIp
                    : span.GetTag(span.OpenTelemetrySemanticsEnabled ? Tags.NetworkPeerAddress : Tags.NetworkClientIp);
 
-        internal static void SetHttpStatusCode(this Span span, int statusCode, bool isServer, MutableSettings tracerSettings)
+        internal static void SetHttpStatusCode(this TraceSpan span, int statusCode, bool isServer, MutableSettings tracerSettings)
         {
             if (statusCode < 100 || statusCode >= 600)
             {

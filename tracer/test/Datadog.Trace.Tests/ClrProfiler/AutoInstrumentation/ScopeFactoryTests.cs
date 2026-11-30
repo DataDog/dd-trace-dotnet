@@ -178,7 +178,7 @@ public class ScopeFactoryTests
         return TracerHelper.CreateWithFakeAgent(settings);
     }
 
-    private static Dictionary<string, string> GetSerializedTags(Span span)
+    private static Dictionary<string, string> GetSerializedTags(TraceSpan span)
     {
         var result = new Dictionary<string, string>();
         var processor = new TagCollectorProcessor(result);

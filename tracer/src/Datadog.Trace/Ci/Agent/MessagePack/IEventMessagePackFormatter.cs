@@ -23,11 +23,11 @@ internal sealed class IEventMessagePackFormatter : IMessagePackFormatter<IEvent>
     {
         var formatter = CIFormatterResolver.Instance;
 
-        if (value is CIVisibilityEvent<Span> ciVisibilityEvent)
+        if (value is CIVisibilityEvent<TraceSpan> ciVisibilityEvent)
         {
             return formatter == formatterResolver ?
                        formatter.GetCiVisibilityEventFormatter().Serialize(ref bytes, offset, ciVisibilityEvent, formatterResolver) :
-                       formatterResolver.GetFormatter<CIVisibilityEvent<Span>>().Serialize(ref bytes, offset, ciVisibilityEvent, formatterResolver);
+                       formatterResolver.GetFormatter<CIVisibilityEvent<TraceSpan>>().Serialize(ref bytes, offset, ciVisibilityEvent, formatterResolver);
         }
 
         if (value is TestCoverage testCoverageEvent)

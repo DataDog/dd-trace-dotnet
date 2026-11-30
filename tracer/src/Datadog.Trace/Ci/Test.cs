@@ -788,7 +788,7 @@ public sealed class Test
         _scope.Span.ResetStartTime();
     }
 
-    internal Span GetInternalSpan()
+    internal TraceSpan GetInternalSpan()
     {
         return _scope.Span;
     }

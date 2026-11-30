@@ -123,7 +123,7 @@ public class DuckTypingTests
                            .BeOfType<Test>()
                            .Subject.GetInternalSpan()
                            .Should()
-                           .BeOfType<Span>()
+                           .BeOfType<TraceSpan>()
                            .Subject;
             span.GetMetric("benchmark.run_time.run").Should().Be(100);
 

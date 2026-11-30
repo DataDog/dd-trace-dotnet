@@ -35,16 +35,11 @@ public sealed class SpanExtensionsSetTagIntegration
     {
         TelemetryFactory.Metrics.Record(PublicApiUsage.SpanExtensions_SetTag);
 
-        // Annoyingly, this takes an ISpan, so we have to do some duckTyping to make it work
-        // it's most likely to be a duck-typed Span, so try that first
-        if (span is IDuckType { Instance: Span s })
+        // Manual proxies and direct spans can refer to either internal storage implementation.
+        var internalSpan = TraceSpan.TryGet((span is IDuckType duck ? duck.Instance : span) as ISpan);
+        if (internalSpan is not null)
         {
-            // this is the "typical" scenario
-            s.SetTag(key, value);
-        }
-        else if (span is Span autoSpan)
-        {
-            autoSpan.SetTag(key, value);
+            internalSpan.SetTag(key, value);
         }
         else if (span is null)
         {

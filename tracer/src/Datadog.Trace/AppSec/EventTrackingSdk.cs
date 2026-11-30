@@ -65,7 +65,7 @@ public static class EventTrackingSdk
     /// <param name="span">span</param>
     /// <param name="userId">userid</param>
     /// <param name="loginSuccess">whether it's a login success</param>
-    private static void RunSecurityChecksAndReport(Span span, string userId = null, bool loginSuccess = false)
+    private static void RunSecurityChecksAndReport(TraceSpan span, string userId = null, bool loginSuccess = false)
     {
         if (span is null)
         {

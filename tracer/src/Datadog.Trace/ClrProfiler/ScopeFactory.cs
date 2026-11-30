@@ -31,7 +31,7 @@ namespace Datadog.Trace.ClrProfiler
 
             return null;
 
-            static bool HasInstrumentationNameTag(Span span)
+            static bool HasInstrumentationNameTag(TraceSpan span)
             {
                 if (span.Tags is HttpTags httpTags)
                 {
@@ -77,7 +77,7 @@ namespace Datadog.Trace.ClrProfiler
         /// <param name="startTime">The start time that should be applied to the span</param>
         /// <param name="addToTraceContext">Set to false if the span is meant to be discarded. In that case, the span won't be added to the TraceContext.</param>
         /// <returns>A new pre-populated scope.</returns>
-        internal static Span CreateInactiveOutboundHttpSpan(
+        internal static TraceSpan CreateInactiveOutboundHttpSpan(
             Tracer tracer,
             string httpMethod,
             Uri requestUri,
@@ -98,7 +98,7 @@ namespace Datadog.Trace.ClrProfiler
                 return null;
             }
 
-            Span span = null;
+            TraceSpan span = null;
 
             try
             {

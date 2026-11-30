@@ -525,7 +525,7 @@ public class SpanEnrichmentTests
 
         // Starts a root, accumulates, then deactivates the scope (FinishOnClose=false keeps the span
         // alive). The next call therefore starts a brand-new trace, not a child of the first.
-        Span StartDetachedRoot(long[] ids)
+        TraceSpan StartDetachedRoot(long[] ids)
         {
             using var scope = (Scope)tracer.StartActive("root-op", new SpanCreationSettings { FinishOnClose = false });
             scope.Span.IsRootSpan.Should().BeTrue();
@@ -564,7 +564,7 @@ public class SpanEnrichmentTests
 
         var rootScope = (Scope)tracer.StartActive("root-op");
         var root = rootScope.Span;
-        Span child;
+        TraceSpan child;
 
         using (var childScope = (Scope)tracer.StartActive("child-op"))
         {
@@ -659,7 +659,7 @@ public class SpanEnrichmentTests
 
     // Serializes the given spans through SpanMessagePackFormatter (the real write path) and returns
     // the deserialized spans, so tests can assert on the ffe_* tags exactly as they land on the wire.
-    private static MockSpan[] Serialize(params Span[] spans)
+    private static MockSpan[] Serialize(params TraceSpan[] spans)
     {
         var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
         var traceChunk = new TraceChunkModel(new SpanCollection(spans));

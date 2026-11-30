@@ -641,7 +641,7 @@ namespace Datadog.Trace.AppSec
             }
         }
 
-        internal bool SetTraceSamplingPriority(Span span, bool setSource = true)
+        internal bool SetTraceSamplingPriority(TraceSpan span, bool setSource = true)
         {
             if (!_settings.KeepTraces)
             {

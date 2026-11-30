@@ -420,7 +420,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Functions
                     var span = scope.Span;
                     var rootSpan = scope.Root.Span;
 
-                    if (span == rootSpan)
+                    if (ReferenceEquals(span, rootSpan))
                     {
                         // this is the local root span
                         tags.SetAnalyticsSampleRate(IntegrationId, tracer.CurrentTraceSettings.Settings, enabledWithGlobalSetting: false);
@@ -480,7 +480,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Functions
         /// too or its root span will be overwritten.
         /// </para>
         /// </remarks>
-        private static Span? GetFunctionMetadataTarget(Scope scope)
+        private static TraceSpan? GetFunctionMetadataTarget(Scope scope)
         {
             var rootSpan = scope.Root.Span;
             var rootOperationName = rootSpan.OperationName;

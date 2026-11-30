@@ -42,7 +42,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc.GrpcDotNet.GrpcAspN
             var settings = tracer.CurrentTraceSettings.Settings;
             if (GrpcCoreApiVersionHelper.IsSupported
              && settings.IsIntegrationEnabled(IntegrationId.Grpc)
-             && tracer.ActiveScope?.Span is Span { Tags: GrpcServerTags } span)
+             && tracer.ActiveScope?.Span is TraceSpan { Tags: GrpcServerTags } span)
             {
                 var callContext = instance.DuckCast<HttpContextServerCallContextStruct>();
                 var status = callContext.StatusCore;

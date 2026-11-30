@@ -293,34 +293,34 @@ namespace Datadog.Trace.Tests.Debugger
             }
 #endif
 
-            private Span CreateSpan()
+            private TraceSpan CreateSpan()
             {
                 var spanContext = new SpanContext(1234, 5678);
-                return new Span(spanContext, DateTimeOffset.UtcNow, new AspNetCoreTags());
+                return new TraceSpan(spanContext, DateTimeOffset.UtcNow, new AspNetCoreTags());
             }
 
-            private Span CreateWebSpan()
+            private TraceSpan CreateWebSpan()
             {
                 var spanContext = new SpanContext(1234, 5678);
-                return new Span(spanContext, DateTimeOffset.UtcNow, new WebTags());
+                return new TraceSpan(spanContext, DateTimeOffset.UtcNow, new WebTags());
             }
 
-            private Span CreateAspNetRequestSpan()
+            private TraceSpan CreateAspNetRequestSpan()
             {
                 var spanContext = new SpanContext(1234, 5678);
-                return new Span(spanContext, DateTimeOffset.UtcNow, new AspNetRequestTags());
+                return new TraceSpan(spanContext, DateTimeOffset.UtcNow, new AspNetRequestTags());
             }
 
-            private Span CreateAspNetCoreSpan()
+            private TraceSpan CreateAspNetCoreSpan()
             {
                 var spanContext = new SpanContext(1234, 5678);
-                return new Span(spanContext, DateTimeOffset.UtcNow, new AspNetCoreTags());
+                return new TraceSpan(spanContext, DateTimeOffset.UtcNow, new AspNetCoreTags());
             }
 
-            private Span CreateAspNetCoreSingleSpanSpan()
+            private TraceSpan CreateAspNetCoreSingleSpanSpan()
             {
                 var spanContext = new SpanContext(1234, 5678);
-                return new Span(spanContext, DateTimeOffset.UtcNow, new AspNetCoreSingleSpanTags());
+                return new TraceSpan(spanContext, DateTimeOffset.UtcNow, new AspNetCoreSingleSpanTags());
             }
 
             private int TestMethod() => 42;
@@ -353,7 +353,7 @@ namespace Datadog.Trace.Tests.Debugger
                 // Arrange
                 SpanCodeOrigin spanCodeOrigin = CreateSpanCodeOrigin();
 
-                var span = new Span(new SpanContext(1, 2, SamplingPriority.UserKeep), DateTimeOffset.UtcNow);
+                var span = new TraceSpan(new SpanContext(1, 2, SamplingPriority.UserKeep), DateTimeOffset.UtcNow);
 
                 // Act
                 TestMethod(spanCodeOrigin, span);
@@ -384,7 +384,7 @@ namespace Datadog.Trace.Tests.Debugger
                 // Arrange
                 SpanCodeOrigin spanCodeOrigin = CreateSpanCodeOrigin(numberOfFrames: 2);
 
-                var span = new Span(new SpanContext(1, 2, SamplingPriority.UserKeep), DateTimeOffset.UtcNow);
+                var span = new TraceSpan(new SpanContext(1, 2, SamplingPriority.UserKeep), DateTimeOffset.UtcNow);
 
                 // Act
                 DeepTestMethod1(span, spanCodeOrigin);
@@ -402,25 +402,25 @@ namespace Datadog.Trace.Tests.Debugger
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
-            private void TestMethod(SpanCodeOrigin instance, Span span)
+            private void TestMethod(SpanCodeOrigin instance, TraceSpan span)
             {
                 instance.SetCodeOriginForExitSpan(span);
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
-            private void DeepTestMethod1(Span span, SpanCodeOrigin instance)
+            private void DeepTestMethod1(TraceSpan span, SpanCodeOrigin instance)
             {
                 DeepTestMethod2(span, instance);
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
-            private void DeepTestMethod2(Span span, SpanCodeOrigin instance)
+            private void DeepTestMethod2(TraceSpan span, SpanCodeOrigin instance)
             {
                 DeepTestMethod3(span, instance);
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
-            private void DeepTestMethod3(Span span, SpanCodeOrigin instance)
+            private void DeepTestMethod3(TraceSpan span, SpanCodeOrigin instance)
             {
                 instance.SetCodeOriginForExitSpan(span);
             }

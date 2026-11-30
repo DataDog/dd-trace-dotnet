@@ -109,7 +109,7 @@ internal static class OtelThreadContextRecord
     /// mid-update sees an invalid record and skips it instead of reading a torn one.
     /// </para>
     /// </summary>
-    public static void Write(IntPtr address, Span activeSpan)
+    public static void Write(IntPtr address, TraceSpan activeSpan)
     {
         var record = AsSpan(address);
 
@@ -150,7 +150,7 @@ internal static class OtelThreadContextRecord
     /// reader will get that decision. This is a limitation of the model unlike what is done in-process with the
     /// profiler to notify the endpoint.
     /// </remarks>
-    private static byte GetTraceFlags(Span span)
+    private static byte GetTraceFlags(TraceSpan span)
     {
         var samplingPriority = span.Context.TraceContext?.SamplingPriority ?? span.Context.SamplingPriority;
 

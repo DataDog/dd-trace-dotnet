@@ -132,7 +132,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.RabbitMQ
             return size;
         }
 
-        internal static void SetDataStreamsCheckpointOnProduce(Tracer tracer, Span span, RabbitMQTags tags, IDictionary<string, object>? headers, int messageSize)
+        internal static void SetDataStreamsCheckpointOnProduce(Tracer tracer, TraceSpan span, RabbitMQTags tags, IDictionary<string, object>? headers, int messageSize)
         {
             var dataStreamsManager = tracer.TracerManager.DataStreamsManager;
             if (dataStreamsManager == null || headers == null || !dataStreamsManager.IsEnabled)
@@ -182,7 +182,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.RabbitMQ
             return Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - publishedAtMs);
         }
 
-        internal static void SetDataStreamsCheckpointOnConsume(Tracer tracer, Span span, RabbitMQTags tags, IDictionary<string, object>? headers, int messageSize, long messageTimestamp)
+        internal static void SetDataStreamsCheckpointOnConsume(Tracer tracer, TraceSpan span, RabbitMQTags tags, IDictionary<string, object>? headers, int messageSize, long messageTimestamp)
         {
             var dataStreamsManager = tracer.TracerManager.DataStreamsManager;
             if (dataStreamsManager == null || headers == null || !dataStreamsManager.IsEnabled)

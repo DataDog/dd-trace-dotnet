@@ -16,7 +16,7 @@ internal static class SpanExtensions
     /// <param name="manager">The <see cref="DataStreamsManager"/> to use</param>
     /// <param name="transactionId">The transaction identifier</param>
     /// <param name="checkpointName">The checkpoint name at which the transaction is being tracked</param>
-    internal static void TrackTransaction(this Span span, DataStreamsManager? manager, string transactionId, string checkpointName)
+    internal static void TrackTransaction(this TraceSpan span, DataStreamsManager? manager, string transactionId, string checkpointName)
     {
         if (manager is null || !manager.IsTransactionTrackingEnabled)
         {
@@ -27,7 +27,7 @@ internal static class SpanExtensions
         manager.TrackTransaction(transactionId, checkpointName);
     }
 
-    internal static void TrackTransaction(this Span span, DataStreamsManager? manager, byte[] transactionIdBytes, string checkpointName)
+    internal static void TrackTransaction(this TraceSpan span, DataStreamsManager? manager, byte[] transactionIdBytes, string checkpointName)
     {
         if (manager is null || !manager.IsTransactionTrackingEnabled)
         {
@@ -47,7 +47,7 @@ internal static class SpanExtensions
     /// <param name="payloadSizeBytes">Payload size in bytes</param>
     /// <param name="timeInQueueMs">Edge start time extracted from the message metadata. Used only if this is start of the pathway</param>
     /// <param name="parent">The parent context, if it was read from a message header for instance</param>
-    internal static void SetDataStreamsCheckpoint(this Span span, DataStreamsManager? manager, CheckpointKind checkpointKind, EdgeTags edgeTags, long payloadSizeBytes, long timeInQueueMs, PathwayContext? parent = null)
+    internal static void SetDataStreamsCheckpoint(this TraceSpan span, DataStreamsManager? manager, CheckpointKind checkpointKind, EdgeTags edgeTags, long payloadSizeBytes, long timeInQueueMs, PathwayContext? parent = null)
     {
         if (manager == null)
         {

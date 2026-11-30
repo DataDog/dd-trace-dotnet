@@ -43,7 +43,7 @@ public sealed class PopulateBasicPropertiesHeadersIntegration
     {
         var tracer = Tracer.Instance;
         var activeSpan = tracer.ActiveScope?.Span;
-        if (activeSpan is not Span { Tags: RabbitMQTags tags } span
+        if (activeSpan is not TraceSpan { Tags: RabbitMQTags tags } span
             || !RabbitMQIntegration.IsRabbitMqSpan(tracer, span, SpanKinds.Producer))
         {
             // We're not in a RabbitMQ span "produce", so bail out - either

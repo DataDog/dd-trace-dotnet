@@ -67,7 +67,7 @@ namespace Datadog.Trace.Activity.Handlers
                 _ => new(activity.Id)
             };
 
-            if (key.IsValid() && ActivityHandlerCommon.ActivityMappingById.TryRemove(key, out var activityMapping) && activityMapping.Scope.Span is Span span)
+            if (key.IsValid() && ActivityHandlerCommon.ActivityMappingById.TryRemove(key, out var activityMapping) && activityMapping.Scope.Span is TraceSpan span)
             {
                 Log.Debug("ActivityStopped: Processing span for activity '{ActivityId}'", activity.Id);
 

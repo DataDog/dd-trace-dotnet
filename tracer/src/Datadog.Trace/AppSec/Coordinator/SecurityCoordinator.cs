@@ -31,7 +31,7 @@ internal readonly partial struct SecurityCoordinator
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<SecurityCoordinator>();
     private static bool _nullContextReported;
     private readonly Security _security;
-    private readonly Span _localRootSpan;
+    private readonly TraceSpan _localRootSpan;
     private readonly HttpTransportBase _httpTransport;
     private readonly AppSecRequestContext _appsecRequestContext;
 
@@ -171,7 +171,7 @@ internal readonly partial struct SecurityCoordinator
         }
     }
 
-    internal static Span TryGetRoot(Span span) => span.Context.TraceContext?.RootSpan ?? span;
+    internal static TraceSpan TryGetRoot(TraceSpan span) => span.Context.TraceContext?.RootSpan ?? span;
 
     public IResult? RunWafForUser(string? userId = null, string? userLogin = null, string? userSessionId = null, bool fromSdk = false, Dictionary<string, string>? otherTags = null)
     {

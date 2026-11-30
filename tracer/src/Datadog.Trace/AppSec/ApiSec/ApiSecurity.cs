@@ -53,10 +53,10 @@ internal sealed class ApiSecurity
     }
 
     [TestingOnly]
-    public bool ShouldAnalyzeSchema(bool lastWafCall, Span localRootSpan, IDictionary<string, object> args, int? statusCode, IDictionary<string, object>? routeValues)
+    public bool ShouldAnalyzeSchema(bool lastWafCall, TraceSpan localRootSpan, IDictionary<string, object> args, int? statusCode, IDictionary<string, object>? routeValues)
         => GetSamplingDecision(lastWafCall, localRootSpan, args, statusCode, routeValues, blockRequested: false) == SamplingDecision.Sample;
 
-    internal SamplingDecision GetSamplingDecision(bool lastWafCall, Span localRootSpan, IDictionary<string, object> args, int? statusCode, IDictionary<string, object>? routeValues, bool blockRequested)
+    internal SamplingDecision GetSamplingDecision(bool lastWafCall, TraceSpan localRootSpan, IDictionary<string, object> args, int? statusCode, IDictionary<string, object>? routeValues, bool blockRequested)
     {
         try
         {
@@ -157,7 +157,7 @@ internal sealed class ApiSecurity
     /// Records the schema outcome of a sampled request, and the missing route of a request without route that the
     /// last WAF run didn't block, once that run is done
     /// </summary>
-    internal static void RecordSamplingTelemetry(SamplingDecision decision, IResult? result, Span localRootSpan, IMetricsTelemetryCollector metrics)
+    internal static void RecordSamplingTelemetry(SamplingDecision decision, IResult? result, TraceSpan localRootSpan, IMetricsTelemetryCollector metrics)
     {
         switch (decision)
         {
@@ -175,7 +175,7 @@ internal sealed class ApiSecurity
 
     public int GetEndpointsCollectionMessageLimit() => _endpointsCollectionMessageLimit;
 
-    private static MetricTags.ApiSecFramework GetFramework(Span localRootSpan)
+    private static MetricTags.ApiSecFramework GetFramework(TraceSpan localRootSpan)
         => localRootSpan.GetTag(Tags.InstrumentationName) switch
         {
             "aspnet_core" => MetricTags.ApiSecFramework.AspNetCore,

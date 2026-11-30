@@ -242,7 +242,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc.GrpcLegacy.Client
             }
         }
 
-        private static Span CreateInactiveSpan(Tracer tracer, string? methodFullName)
+        private static TraceSpan CreateInactiveSpan(Tracer tracer, string? methodFullName)
         {
             var perTraceSettings = tracer.CurrentTraceSettings;
             var operationName = perTraceSettings.Schema.Client.GetOperationNameForProtocol(ClientSchema.Protocol.Grpc);

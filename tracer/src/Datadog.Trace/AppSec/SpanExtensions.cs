@@ -7,5 +7,5 @@ namespace Datadog.Trace.AppSec;
 
 internal static class SpanExtensions
 {
-    internal static bool IsAppsecEvent(this Span span) => span.GetTag(Tags.AppSecEvent) == "true";
+    internal static bool IsAppsecEvent(this TraceSpan span) => span.GetTag(Tags.AppSecEvent) == "true";
 }

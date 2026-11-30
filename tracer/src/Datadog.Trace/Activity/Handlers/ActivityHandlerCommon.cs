@@ -45,13 +45,13 @@ namespace Datadog.Trace.Activity.Handlers
         private static Timer? _reconciliationTimer;
 
         /// <summary>
-        /// Handles when a new Activity is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
+        /// Handles when a new Activity is started to map it to a new <see cref="TraceSpan"/>/<see cref="Scope"/>.
         /// </summary>
         /// <param name="integrationId">The integration that generated the Activity.</param>
         /// <param name="sourceName">The name of the Activity source</param>
         /// <param name="activity">The Activity object</param>
         /// <param name="tags">
-        /// The tags that will be associated with the <see cref="Span"/>.
+        /// The tags that will be associated with the <see cref="TraceSpan"/>.
         /// <see cref="OpenTelemetryTags"/> is used for mapping the operation name.
         /// </param>
         /// <param name="activityMapping">The mapping of Activity to its <see cref="Scope"/>.</param>
@@ -134,7 +134,7 @@ namespace Datadog.Trace.Activity.Handlers
                 if (parent is null
                  && activitySpanId is not null
                  && activityTraceId is not null
-                 && Tracer.Instance.ActiveScope?.Span is Span activeSpan
+                 && Tracer.Instance.ActiveScope?.Span is TraceSpan activeSpan
                  && (activity.Parent is null || activity.Parent.StartTimeUtc <= activeSpan.StartTime.UtcDateTime + ParentReorderingClockSkewTolerance))
                 {
                     // We ensure the activity follows the same TraceId as the span
@@ -200,7 +200,7 @@ namespace Datadog.Trace.Activity.Handlers
                 // We check if we have to ignore the activity by the operation name value
                 if (IgnoreActivityHandler.ShouldIgnoreByOperationName(activity.OperationName))
                 {
-                    IgnoreActivityHandler.IgnoreActivity(activity, Tracer.Instance.ActiveScope?.Span as Span);
+                    IgnoreActivityHandler.IgnoreActivity(activity, Tracer.Instance.ActiveScope?.Span as TraceSpan);
                     activityMapping = default;
                     return;
                 }

@@ -31,9 +31,9 @@ namespace Datadog.Trace.Sampling
         // Agent sampling rules do not depend on span resource names, only service and environment names.
         public bool IsResourceBasedSamplingRule => false;
 
-        public bool IsMatch(Span span) => true;
+        public bool IsMatch(TraceSpan span) => true;
 
-        public double GetSamplingRate(Span span)
+        public double GetSamplingRate(TraceSpan span)
         {
             if (_sampleRates.Count > 0)
             {

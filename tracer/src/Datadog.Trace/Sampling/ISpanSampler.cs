@@ -23,8 +23,8 @@ namespace Datadog.Trace.Sampling
         /// <summary>
         ///     Makes a sampling decision on the given <paramref name="span"/> and adds necessary tags to the span.
         /// </summary>
-        /// <param name="span">The <see cref="Span"/> to make the sampling decision on and tag if necessary.</param>
+        /// <param name="span">The <see cref="TraceSpan"/> to make the sampling decision on and tag if necessary.</param>
         /// <returns><see langword="true"/> when the <paramref name="span"/> is sampled; otherwise, <see langword="false"/>.</returns>
-        bool MakeSamplingDecision(Span span);
+        bool MakeSamplingDecision(TraceSpan span);
     }
 }

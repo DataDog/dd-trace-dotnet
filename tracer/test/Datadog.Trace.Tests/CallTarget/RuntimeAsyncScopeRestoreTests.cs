@@ -105,7 +105,7 @@ public class RuntimeAsyncScopeRestoreTests
     private static Scope Activate(AsyncLocalScopeManager scopeManager, ulong spanId)
     {
         NoOpIntegration.Reset();
-        var span = new Span(new SpanContext(traceId: 1, spanId: spanId), DateTimeOffset.UtcNow);
+        var span = new TraceSpan(new SpanContext(traceId: 1, spanId: spanId), DateTimeOffset.UtcNow);
         return scopeManager.Activate(span, finishOnClose: false);
     }
 

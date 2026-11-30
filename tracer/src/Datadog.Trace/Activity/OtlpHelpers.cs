@@ -32,14 +32,14 @@ namespace Datadog.Trace.Activity
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(OtlpHelpers));
 
-        internal static void UpdateSpanFromActivity<TInner>(TInner activity, Span span, bool openTelemetrySemanticsEnabled = false)
+        internal static void UpdateSpanFromActivity<TInner>(TInner activity, TraceSpan span, bool openTelemetrySemanticsEnabled = false)
             where TInner : IActivity
         {
             AgentConvertSpan(activity, span, openTelemetrySemanticsEnabled);
         }
 
         // See trace agent func convertSpan: https://github.com/DataDog/datadog-agent/blob/67c353cff1a6a275d7ce40059aad30fc6a3a0bc1/pkg/trace/api/otlp.go#L459
-        private static void AgentConvertSpan<TInner>(TInner activity, Span span, bool openTelemetrySemanticsEnabled)
+        private static void AgentConvertSpan<TInner>(TInner activity, TraceSpan span, bool openTelemetrySemanticsEnabled)
             where TInner : IActivity
         {
             // This code path _should_ only be called from places where the span being closed was created with OTel tags
@@ -255,7 +255,7 @@ namespace Datadog.Trace.Activity
             }
         }
 
-        private static void ExtractActivityLinks<TInner>(Span span, TInner activity5)
+        private static void ExtractActivityLinks<TInner>(TraceSpan span, TInner activity5)
             where TInner : IActivity5
         {
             // The underlying storage when there are no link is an empty array, so bail out in this scenario,
@@ -348,7 +348,7 @@ namespace Datadog.Trace.Activity
             }
         }
 
-        private static void ExtractActivityEvents<TInner>(Span span, TInner activity5)
+        private static void ExtractActivityEvents<TInner>(TraceSpan span, TInner activity5)
             where TInner : IActivity5
         {
             // The underlying storage when there are no link is an empty array, so bail out in this scenario,
@@ -392,16 +392,16 @@ namespace Datadog.Trace.Activity
         /// <summary>
         /// Add the provided Otel <paramref name="key"/> and <paramref name="value"/> on the <paramref name="span"/>.
         /// Depending on the <paramref name="key"/>, this may set a metric, a tag, a tag with a different value
-        /// (such as <see cref="Tags.HttpStatusCode"/>, or it may set a standard property such as <see cref="Span.OperationName"/>
+        /// (such as <see cref="Tags.HttpStatusCode"/>, or it may set a standard property such as <see cref="TraceSpan.OperationName"/>
         /// </summary>
         /// <param name="span">The span to set the tag on</param>
         /// <param name="key">The OTel tag key</param>
         /// <param name="value">The OTel tag value</param>
         /// <param name="allowUnrolling">When enabled, enumerable values will be set as multiple indexed tags, e.g. (key[0], value0), (key[1], value1) </param>
-        /// <param name="setKnownValues">When enabled, the key value can be used to set "standard" properties, such as <see cref="Span.OperationName"/>.
+        /// <param name="setKnownValues">When enabled, the key value can be used to set "standard" properties, such as <see cref="TraceSpan.OperationName"/>.
         /// When disabled, tags that would otherwise set these values are ignored. </param>
         /// <param name="remapOtelKeys">When enabled, remaps OpenTelemetry keys that we must special-case. This must be false when observing the OpenTelemetry semantic conventions. </param>
-        internal static void SetTagObject(Span span, string key, object? value, bool allowUnrolling = true, bool setKnownValues = true, bool remapOtelKeys = true)
+        internal static void SetTagObject(TraceSpan span, string key, object? value, bool allowUnrolling = true, bool setKnownValues = true, bool remapOtelKeys = true)
         {
             if (value is null)
             {
@@ -494,7 +494,7 @@ namespace Datadog.Trace.Activity
         }
 
         // See trace agent func setMetaOTLP: https://github.com/DataDog/datadog-agent/blob/67c353cff1a6a275d7ce40059aad30fc6a3a0bc1/pkg/trace/api/otlp.go#L424
-        internal static void AgentSetOtlpTag(Span span, string key, string? value, bool setKnownValues = true, bool remapOtelKeys = true)
+        internal static void AgentSetOtlpTag(TraceSpan span, string key, string? value, bool setKnownValues = true, bool remapOtelKeys = true)
         {
             if (!remapOtelKeys)
             {
@@ -553,7 +553,7 @@ namespace Datadog.Trace.Activity
         }
 
         // See trace agent func status2Error: https://github.com/DataDog/datadog-agent/blob/67c353cff1a6a275d7ce40059aad30fc6a3a0bc1/pkg/trace/api/otlp.go#L583
-        private static void AgentStatus2ErrorActivity6<TInner>(TInner activity, Span span, OpenTelemetryTags tags)
+        private static void AgentStatus2ErrorActivity6<TInner>(TInner activity, TraceSpan span, OpenTelemetryTags tags)
             where TInner : IActivity6
         {
             span.Error = true;
@@ -567,14 +567,14 @@ namespace Datadog.Trace.Activity
             }
         }
 
-        private static void AgentStatus2ErrorActivity5<TInner>(TInner activity, Span span)
+        private static void AgentStatus2ErrorActivity5<TInner>(TInner activity, TraceSpan span)
             where TInner : IActivity5
         {
             ExtractExceptionAttributes(activity, span);
             AgentStatus2ErrorBasic(activity, span);
         }
 
-        private static void AgentStatus2ErrorBasic<TInner>(TInner activity, Span span)
+        private static void AgentStatus2ErrorBasic<TInner>(TInner activity, TraceSpan span)
             where TInner : IActivity
         {
             span.Error = true;
@@ -601,16 +601,16 @@ namespace Datadog.Trace.Activity
 
         /// <summary>
         /// Iterates through <c>Activity.Events</c> looking for a <see cref="OpenTelemetryException"/> to copy over
-        /// to the <see cref="Span.Tags"/> of <paramref name="span"/>. The span tags will reflect the last exception
+        /// to the <see cref="TraceSpan.Tags"/> of <paramref name="span"/>. The span tags will reflect the last exception
         /// event.
         /// </summary>
         /// <param name="activity">The <see cref="IActivity"/> to check for the exception event data.</param>
-        /// <param name="span">The <see cref="Span"/> to copy the exception event data to.</param>
+        /// <param name="span">The <see cref="TraceSpan"/> to copy the exception event data to.</param>
         /// <typeparam name="TInner">
         /// The type of <c>Activity</c> - note that only <see cref="IActivity5"/> and up have support for events.
         /// </typeparam>
         /// <remarks>OpenTelemetry creates these attributes via it's <c>Activity.RecordException</c> function.</remarks>
-        private static void ExtractExceptionAttributes<TInner>(TInner activity, Span span)
+        private static void ExtractExceptionAttributes<TInner>(TInner activity, TraceSpan span)
             where TInner : IActivity5
         {
             // OpenTelemetry stores the exception attributes in Activity.Events
@@ -662,7 +662,7 @@ namespace Datadog.Trace.Activity
         }
 
         // See trace agent func spanKind2Type: https://github.com/DataDog/datadog-agent/blob/67c353cff1a6a275d7ce40059aad30fc6a3a0bc1/pkg/trace/api/otlp.go#L621
-        internal static string AgentSpanKind2Type(ActivityKind kind, Span span) => kind switch
+        internal static string AgentSpanKind2Type(ActivityKind kind, TraceSpan span) => kind switch
         {
             ActivityKind.Server => SpanTypes.Web,
             ActivityKind.Client => span.GetTag("db.system") switch

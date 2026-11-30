@@ -125,7 +125,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.GraphQL.Net
             return scope;
         }
 
-        internal static void RecordExecutionErrorsIfPresent(Span span, string errorType, IExecutionErrors executionErrors)
+        internal static void RecordExecutionErrorsIfPresent(TraceSpan span, string errorType, IExecutionErrors executionErrors)
         {
             var errorCount = executionErrors?.Count ?? 0;
 

@@ -131,12 +131,12 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
     public bool LogsInjectionEnabled { get; }
 
     /// <summary>
-    /// Gets the global tags, which are applied to all <see cref="Span"/>s.
+    /// Gets the global tags, which are applied to all <see cref="TraceSpan"/>s.
     /// </summary>
     public ReadOnlyDictionary<string, string> GlobalTags { get; }
 
     /// <summary>
-    /// Gets the map of header keys to tag names, which are applied to the root <see cref="Span"/>
+    /// Gets the map of header keys to tag names, which are applied to the root <see cref="TraceSpan"/>
     /// of incoming and outgoing HTTP requests.
     /// </summary>
     public ReadOnlyDictionary<string, string> HeaderTags { get; }
@@ -187,7 +187,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
     public HashSet<string> DisabledIntegrationNames { get; }
 
     /// <summary>
-    /// Gets the map of metadata keys to tag names, which are applied to the root <see cref="Span"/>
+    /// Gets the map of metadata keys to tag names, which are applied to the root <see cref="TraceSpan"/>
     /// of incoming and outgoing GRPC requests.
     /// </summary>
     public ReadOnlyDictionary<string, string> GrpcTags { get; }

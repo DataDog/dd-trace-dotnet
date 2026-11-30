@@ -37,12 +37,12 @@ internal sealed class IastRequestContext
     private VulnerabilityStats _routeVulnerabilityStats;
     private VulnerabilityStats _requestVulnerabilityStats;
 
-    internal static void AddIastDisabledFlagToSpan(Span span)
+    internal static void AddIastDisabledFlagToSpan(TraceSpan span)
     {
         span.Tags.SetTag(Tags.IastEnabled, "0");
     }
 
-    internal void AddIastVulnerabilitiesToSpan(Span span)
+    internal void AddIastVulnerabilitiesToSpan(TraceSpan span)
     {
         try
         {
@@ -103,7 +103,7 @@ internal sealed class IastRequestContext
         return ((_vulnerabilityBatch?.Vulnerabilities.Count ?? 0) < Iast.Instance.Settings.VulnerabilitiesPerRequest);
     }
 
-    internal bool AddVulnerabilityTypeAllowed(Span? span, string vulnerabilityType, Func<Span?, VulnerabilityStats> getForCurrentRoute)
+    internal bool AddVulnerabilityTypeAllowed(TraceSpan? span, string vulnerabilityType, Func<TraceSpan?, VulnerabilityStats> getForCurrentRoute)
     {
         // Check global budget
         if (AddVulnerabilitiesAllowed())

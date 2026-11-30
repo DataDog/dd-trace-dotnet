@@ -36,7 +36,7 @@ namespace Datadog.Trace.Sampling
             _windowBegin = Clock.UtcNow;
         }
 
-        public bool Allowed(Span span)
+        public bool Allowed(TraceSpan span)
         {
             try
             {
@@ -77,13 +77,13 @@ namespace Datadog.Trace.Sampling
             }
         }
 
-        protected abstract void OnDisallowed(Span span, int count, int intervalMs, int maxTracesPerInterval);
+        protected abstract void OnDisallowed(TraceSpan span, int count, int intervalMs, int maxTracesPerInterval);
 
         protected virtual void OnRefresh(int intervalMs, int checksInLastInterval, int allowedInLastInterval)
         {
         }
 
-        protected virtual void OnFinally(Span span)
+        protected virtual void OnFinally(TraceSpan span)
         {
         }
 

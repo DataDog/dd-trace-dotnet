@@ -6,9 +6,9 @@
 
 namespace Datadog.Trace.Ci.EventModel;
 
-internal sealed class TestModuleEvent : CIVisibilityEvent<Span>
+internal sealed class TestModuleEvent : CIVisibilityEvent<TraceSpan>
 {
-    public TestModuleEvent(Span span)
+    public TestModuleEvent(TraceSpan span)
         : base(SpanTypes.TestModule, 1, span)
     {
     }

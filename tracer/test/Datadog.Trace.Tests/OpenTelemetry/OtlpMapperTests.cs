@@ -105,7 +105,7 @@ public class OtlpMapperTests
     {
         await using var tracer = CreateTracerWithGitMetadata(commitSha: "abc123", repositoryUrl: "https://github.com/example/repo");
         using var scope = tracer.StartActive("test-operation");
-        var span = (Span)scope.Span;
+        var span = (TraceSpan)scope.Span;
         var traceChunk = new TraceChunkModel(new SpanCollection(new[] { span }));
         var attributes = new List<KeyValue>();
         OtlpMapper.EmitResourceAttributesFromTraceChunk(in traceChunk, kv => attributes.Add(kv));
@@ -128,7 +128,7 @@ public class OtlpMapperTests
     {
         await using var tracer = CreateTracerWithGitMetadata(commitSha: "abc123", repositoryUrl: "https://github.com/example/repo");
         using var scope = tracer.StartActive("test-operation");
-        var span = (Span)scope.Span;
+        var span = (TraceSpan)scope.Span;
         var traceChunk = new TraceChunkModel(new SpanCollection(new[] { span }));
         var attributes = new List<KeyValue>();
         OtlpMapper.EmitResourceAttributesFromTraceChunk(in traceChunk, kv => attributes.Add(kv));
@@ -179,7 +179,7 @@ public class OtlpMapperTests
 
         await using var tracer = TracerHelper.Create(new TracerSettings(configSource));
         using var scope = tracer.StartActive("test-operation");
-        var span = (Span)scope.Span;
+        var span = (TraceSpan)scope.Span;
         var traceChunk = new TraceChunkModel(new SpanCollection(new[] { span }));
         var attributes = new List<KeyValue>();
         OtlpMapper.EmitResourceAttributesFromTraceChunk(in traceChunk, kv => attributes.Add(kv));
@@ -529,11 +529,11 @@ public class OtlpMapperTests
     {
         var root = CreateSpan();
         var traceContext = root.Context.TraceContext;
-        var child = new Span(new SpanContext(root.Context, traceContext, serviceName: null), DateTimeOffset.UtcNow);
+        var child = new TraceSpan(new SpanContext(root.Context, traceContext, serviceName: null), DateTimeOffset.UtcNow);
         traceContext.SetSamplingPriority(SamplingPriorityValues.UserKeep, SamplingMechanism.RemoteAdaptiveSamplingRule, rate: 0.1);
         traceContext.Tags.SetTag("_dd.non_propagated", "value");
 
-        Span[] spans = childIsFirstInChunk ? [child, root] : [root, child];
+        TraceSpan[] spans = childIsFirstInChunk ? [child, root] : [root, child];
         var chunk = new TraceChunkModel(new SpanCollection(spans));
         var rootModel = chunk.GetSpanModel(childIsFirstInChunk ? 1 : 0);
         var childModel = chunk.GetSpanModel(childIsFirstInChunk ? 0 : 1);
@@ -582,7 +582,7 @@ public class OtlpMapperTests
         // TagPropagation.ParseHeader accepts "_dd.p." case-insensitively and keeps the original casing
         var root = CreateSpan();
         var traceContext = root.Context.TraceContext;
-        var child = new Span(new SpanContext(root.Context, traceContext, serviceName: null), DateTimeOffset.UtcNow);
+        var child = new TraceSpan(new SpanContext(root.Context, traceContext, serviceName: null), DateTimeOffset.UtcNow);
         traceContext.Tags.SetTag("_DD.P.DM", "-4");
         traceContext.Tags.SetTag("_DD.P.TID", "6ad8ee3b00000000");
 
@@ -645,15 +645,15 @@ public class OtlpMapperTests
         dropped.Should().BeGreaterOrEqualTo(8);
     }
 
-    private static Span CreateSpan(string? origin = null, bool openTelemetrySemanticsEnabled = false)
+    private static TraceSpan CreateSpan(string? origin = null, bool openTelemetrySemanticsEnabled = false)
     {
         var traceContext = new TraceContext(new StubDatadogTracer());
         traceContext.Origin = origin;
         var spanContext = new SpanContext(parent: null, traceContext, serviceName: null);
-        return new Span(spanContext, DateTimeOffset.UtcNow, tags: null, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+        return new TraceSpan(spanContext, DateTimeOffset.UtcNow, tags: null, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
     }
 
-    private static SpanModel CreateSpanModel(Span span)
+    private static SpanModel CreateSpanModel(TraceSpan span)
     {
         var spans = new SpanCollection(new[] { span });
         var traceChunk = new TraceChunkModel(spans, span);

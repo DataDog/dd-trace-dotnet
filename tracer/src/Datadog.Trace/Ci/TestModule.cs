@@ -41,7 +41,7 @@ public sealed class TestModule
     private static readonly HashSet<TestModule> OpenedTestModules = new();
 
     private readonly ITestOptimization _testOptimization;
-    private readonly Span _span;
+    private readonly TraceSpan _span;
     private readonly Dictionary<string, TestSuite> _suites;
     private readonly TestSession? _fakeSession;
     private IpcClient? _ipcClient;

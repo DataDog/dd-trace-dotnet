@@ -96,13 +96,13 @@ namespace Datadog.Trace.Tests
 
             void AddAndCloseSpan()
             {
-                var span = new Span(new SpanContext(42, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
+                var span = new TraceSpan(new SpanContext(42, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
 
                 traceContext.AddSpan(span);
                 traceContext.CloseSpan(span);
             }
 
-            var rootSpan = new Span(new SpanContext(42, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
+            var rootSpan = new TraceSpan(new SpanContext(42, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
 
             traceContext.AddSpan(rootSpan);
 
@@ -161,7 +161,7 @@ namespace Datadog.Trace.Tests
         {
             const int partialFlushThreshold = 3;
 
-            Span CreateSpan() => new Span(new SpanContext(42, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
+            TraceSpan CreateSpan() => new TraceSpan(new SpanContext(42, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
 
             var tracer = new StubDatadogTracer(TracerSettings.Create(new()
             {
@@ -202,7 +202,7 @@ namespace Datadog.Trace.Tests
         {
             const int partialFlushThreshold = 2;
 
-            Span CreateSpan() => new Span(new SpanContext(42, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
+            TraceSpan CreateSpan() => new TraceSpan(new SpanContext(42, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
 
             var tracer = new StubDatadogTracer(TracerSettings.Create(new()
             {
@@ -278,7 +278,7 @@ namespace Datadog.Trace.Tests
             var settings = TracerSettings.Create(new() { { ConfigurationKeys.PropagationStyleInject, ContextPropagationHeaderStyle.Datadog } });
             var traceContext = new TraceContext(new StubDatadogTracer(settings));
             var spanContext = new SpanContext(parent: SpanContext.None, traceContext, serviceName: null, traceId: (TraceId)OtelTraceStateMinimumTraceIdLower, spanId: RandomIdGenerator.Shared.NextSpanId());
-            traceContext.AddSpan(new Span(spanContext, DateTimeOffset.UtcNow));
+            traceContext.AddSpan(new TraceSpan(spanContext, DateTimeOffset.UtcNow));
 
             traceContext.SetSamplingPriority(SamplingPriorityValues.UserKeep, SamplingMechanism.LocalTraceSamplingRule, rate: OtelTraceStateExampleSamplingRate, sample: true);
 
@@ -295,7 +295,7 @@ namespace Datadog.Trace.Tests
             });
             var traceContext = new TraceContext(new StubDatadogTracer(settings));
             var spanContext = new SpanContext(parent: SpanContext.None, traceContext, serviceName: null, traceId: (TraceId)1, spanId: RandomIdGenerator.Shared.NextSpanId());
-            traceContext.AddSpan(new Span(spanContext, DateTimeOffset.UtcNow));
+            traceContext.AddSpan(new TraceSpan(spanContext, DateTimeOffset.UtcNow));
 
             traceContext.SetSamplingPriority(SamplingPriorityValues.UserKeep, SamplingMechanism.LocalTraceSamplingRule, rate: 0.1f, sample: true);
 
@@ -361,7 +361,7 @@ namespace Datadog.Trace.Tests
             var sampler = builder.Build();
 
             var tracer = new StubDatadogTracer(sampler);
-            var rootSpan = new Span(new SpanContext(OtelTraceStateExampleTraceIdLower, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
+            var rootSpan = new TraceSpan(new SpanContext(OtelTraceStateExampleTraceIdLower, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
             var traceContext = new TraceContext(tracer);
             traceContext.AddSpan(rootSpan);
 
@@ -378,7 +378,7 @@ namespace Datadog.Trace.Tests
             var sampler = builder.Build();
 
             var tracer = new StubDatadogTracer(sampler);
-            var rootSpan = new Span(new SpanContext(OtelTraceStateExampleTraceIdLower, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
+            var rootSpan = new TraceSpan(new SpanContext(OtelTraceStateExampleTraceIdLower, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
             var traceContext = new TraceContext(tracer);
             traceContext.AddSpan(rootSpan);
 

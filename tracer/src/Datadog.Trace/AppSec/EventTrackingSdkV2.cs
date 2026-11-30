@@ -160,7 +160,7 @@ public static class EventTrackingSdkV2
     /// <param name="userLogin">now mandatory user login</param>
     /// <param name="userId">user id</param>
     /// <param name="loginSuccess">whether it's a login success</param>
-    private static void RunSecurityChecksAndReport(Span span, string userLogin, string? userId = null, bool loginSuccess = false)
+    private static void RunSecurityChecksAndReport(TraceSpan span, string userLogin, string? userId = null, bool loginSuccess = false)
     {
         var securityInstance = Security.Instance;
         if (!securityInstance.IsTrackUserEventsEnabled)

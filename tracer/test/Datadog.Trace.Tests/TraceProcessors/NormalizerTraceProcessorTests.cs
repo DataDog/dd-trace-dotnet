@@ -133,7 +133,7 @@ namespace Datadog.Trace.Tests.TraceProcessors
             var tags = new TagsList();
             var tagName = openTelemetrySemanticsEnabled ? Tags.HttpResponseStatusCode : Tags.HttpStatusCode;
             tags.SetTag(tagName, "99");
-            var span = new Span(new SpanContext(1, 1, serviceName: "service"), DateTimeOffset.UtcNow, tags, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled)
+            var span = new TraceSpan(new SpanContext(1, 1, serviceName: "service"), DateTimeOffset.UtcNow, tags, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled)
             {
                 OperationName = "operation",
                 ResourceName = "resource",

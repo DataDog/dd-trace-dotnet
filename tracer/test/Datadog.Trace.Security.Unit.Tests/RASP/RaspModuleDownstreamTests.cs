@@ -414,11 +414,11 @@ public class RaspModuleDownstreamTests : WafLibraryRequiredTest
         metric.Values.Should().Equal(1);
     }
 
-    private static Span CreateRootSpan(string spanType, bool finished)
+    private static TraceSpan CreateRootSpan(string spanType, bool finished)
     {
         var traceContext = new TraceContext(new EmptyDatadogTracer());
         var spanContext = new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200);
-        var span = new Span(spanContext, DateTimeOffset.UtcNow) { Type = spanType };
+        var span = new TraceSpan(spanContext, DateTimeOffset.UtcNow) { Type = spanType };
         traceContext.AddSpan(span);
 
         if (finished)

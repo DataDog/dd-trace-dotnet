@@ -8,11 +8,11 @@
 namespace Datadog.Trace.Agent.MessagePack;
 
 /// <summary>
-/// Contains a reference to a <see cref="Span"/> and additional context needed for serialization.
+/// Contains a reference to a <see cref="TraceSpan"/> and additional context needed for serialization.
 /// </summary>
 internal readonly struct SpanModel
 {
-    public readonly Span Span;
+    public readonly TraceSpan Span;
 
     public readonly TraceChunkModel TraceChunk;
 
@@ -32,7 +32,7 @@ internal readonly struct SpanModel
     public readonly bool IsFirstSpanInChunk;
 
     public SpanModel(
-        Span span,
+        TraceSpan span,
         in TraceChunkModel traceChunk,
         bool isLocalRoot,
         bool isChunkOrphan,

@@ -22,7 +22,7 @@ internal interface IOtelThreadContextPublisher
     /// <summary>
     /// Publishes <paramref name="span"/> as the context active on the current thread.
     /// </summary>
-    void Set(Span span);
+    void Set(TraceSpan span);
 
     /// <summary>
     /// Publishes "no context active" for the current thread.

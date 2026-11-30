@@ -32,7 +32,7 @@ internal sealed class CITestCyclePayload : CIVisibilityProtocolPayload
     public override bool CanProcessEvent(IEvent @event)
     {
         // This intake accepts both Span and Test events
-        if (@event is CIVisibilityEvent<Span>)
+        if (@event is CIVisibilityEvent<TraceSpan>)
         {
             return true;
         }

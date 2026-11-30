@@ -38,7 +38,7 @@ public sealed class TestSession
     private static readonly HashSet<TestSession> OpenedTestSessions = new();
 
     private readonly ITestOptimization _testOptimization;
-    private readonly Span _span;
+    private readonly TraceSpan _span;
     private readonly Dictionary<string, string?>? _environmentVariablesToRestore;
     private readonly string? _propagatedWorkingDirectory;
     private readonly CodeCoverageResultAggregator _codeCoverageResults = new();

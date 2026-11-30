@@ -35,26 +35,8 @@ public sealed class SpanExtensionsSetUserIntegration
         TelemetryFactory.Metrics.Record(PublicApiUsage.SpanExtensions_SetUser);
         if (!string.IsNullOrEmpty(id))
         {
-            // Annoyingly, this takes an ISpan, so we have to do some duckTyping to make it work
-            ISpan? realSpan = null;
-
-            // it's most likely to be a duck-typed Span, so try that first
-            if (span is IDuckType { Instance: Span s })
-            {
-                realSpan = s;
-            }
-            else if (span is Span autoSpan)
-            {
-                // Not likely, but technically possible for this to happen
-                realSpan = autoSpan;
-            }
-            else
-            {
-                // This is a worst case, should basically never be necessary
-                // Only required if customers create a custom ISpan
-                // Should we handle it? I chose to just ignore it here because it's a pain
-                // but we could throw, or log?
-            }
+            // Unwrap the public manual API before resolving the internal storage implementation.
+            var realSpan = TraceSpan.TryGet((span is IDuckType duck ? duck.Instance : span) as ISpan);
 
             realSpan?.SetUser(
                 new UserDetails(id)

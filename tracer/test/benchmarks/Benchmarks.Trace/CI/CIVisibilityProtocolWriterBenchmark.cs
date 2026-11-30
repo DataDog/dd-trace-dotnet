@@ -27,11 +27,11 @@ namespace Benchmarks.Trace
         {
             // Create spans in GlobalSetup, not static constructor
             // This ensures BenchmarkDotNet excludes allocation overhead from measurements
-            var enrichedSpans = new Span[SpanCount];
+            var enrichedSpans = new TraceSpan[SpanCount];
             var now = DateTimeOffset.UtcNow;
             for (var i = 0; i < SpanCount; i++)
             {
-                enrichedSpans[i] = new Span(new SpanContext((TraceId)i, (ulong)i, SamplingPriorityValues.UserReject, serviceName: "Benchmark", origin: null), now);
+                enrichedSpans[i] = new TraceSpan(new SpanContext((TraceId)i, (ulong)i, SamplingPriorityValues.UserReject, serviceName: "Benchmark", origin: null), now);
                 enrichedSpans[i].SetTag(Tags.Env, "Benchmark");
                 enrichedSpans[i].SetMetric(Metrics.SamplingRuleDecision, 1.0);
             }

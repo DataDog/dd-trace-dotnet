@@ -173,7 +173,7 @@ namespace Datadog.Trace.Tests
                 _ => throw new Exception("Unknown header collection type " + type),
             };
 
-        private static Span CreateSpan()
+        private static TraceSpan CreateSpan()
             => new(new SpanContext(traceId: 42, RandomIdGenerator.Shared.NextSpanId()), DateTimeOffset.UtcNow);
     }
 }

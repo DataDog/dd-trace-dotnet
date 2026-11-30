@@ -58,7 +58,7 @@ namespace Datadog.Trace
         // even though we need to override the nullable warnings in some places.
         // The reason _rootSpan was chosen is to avoid
         // allocating a separate object for the lock.
-        private Span? _rootSpan;
+        private TraceSpan? _rootSpan;
 
         public TraceContext(IDatadogTracer tracer, TraceTagCollection? tags = null)
         {
@@ -77,7 +77,7 @@ namespace Datadog.Trace
             Clock = TraceClock.Instance;
         }
 
-        public Span? RootSpan
+        public TraceSpan? RootSpan
         {
             get => _rootSpan;
         }
@@ -206,7 +206,7 @@ namespace Datadog.Trace
             LazyInitializer.EnsureInitialized(ref _iastRequestContext, static () => new IastRequestContext());
         }
 
-        public void AddSpan(Span span)
+        public void AddSpan(TraceSpan span)
         {
             // first span added is the local root span
             if (Interlocked.CompareExchange(ref _rootSpan, span, null) == null)
@@ -220,7 +220,7 @@ namespace Datadog.Trace
             }
         }
 
-        public void CloseSpan(Span span)
+        public void CloseSpan(TraceSpan span)
         {
             bool ShouldTriggerPartialFlush() => Tracer.Settings.PartialFlushEnabled && _spans.Count >= Tracer.Settings.PartialFlushMinSpans;
 

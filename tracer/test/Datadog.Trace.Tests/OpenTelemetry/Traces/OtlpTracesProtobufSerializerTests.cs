@@ -710,10 +710,10 @@ public class OtlpTracesProtobufSerializerTests
     private static ExportTraceServiceRequest ParseRequest(byte[] buffer, int length)
         => ExportTraceServiceRequest.Parser.ParseFrom(buffer, 0, length);
 
-    private static TraceChunkModel CreateChunk(Span span)
+    private static TraceChunkModel CreateChunk(TraceSpan span)
         => new TraceChunkModel(new SpanCollection(new[] { span }));
 
-    private static Span CreateSpan(
+    private static TraceSpan CreateSpan(
         TraceId traceId = default,
         ulong spanId = 0,
         ulong parentSpanId = 0,
@@ -726,7 +726,7 @@ public class OtlpTracesProtobufSerializerTests
             ? null
             : new SpanContext(parent: null, traceContext, serviceName, traceId: traceId, spanId: parentSpanId);
         var context = new SpanContext(parent: parent, traceContext, serviceName, traceId: traceId, spanId: spanId);
-        var span = new Span(context, DateTimeOffset.UtcNow, tags: null, links: null, openTelemetrySemanticsEnabled)
+        var span = new TraceSpan(context, DateTimeOffset.UtcNow, tags: null, links: null, openTelemetrySemanticsEnabled)
         {
             OperationName = "operation_name",
             ResourceName = resourceName,
@@ -735,7 +735,7 @@ public class OtlpTracesProtobufSerializerTests
         return span;
     }
 
-    private static Span CreatePropagatedSpan(int samplingPriority)
+    private static TraceSpan CreatePropagatedSpan(int samplingPriority)
     {
         // Sampling priority lives on Context.SamplingPriority only for propagated contexts,
         // which is the path the serializer keys off for span.flags.
@@ -745,7 +745,7 @@ public class OtlpTracesProtobufSerializerTests
             samplingPriority: samplingPriority,
             serviceName: "service_name",
             origin: null);
-        var span = new Span(context, DateTimeOffset.UtcNow)
+        var span = new TraceSpan(context, DateTimeOffset.UtcNow)
         {
             OperationName = "operation_name",
             ResourceName = "resource_name",
@@ -754,7 +754,7 @@ public class OtlpTracesProtobufSerializerTests
         return span;
     }
 
-    private static Span SpanWithLink(int? linkSamplingPriority)
+    private static TraceSpan SpanWithLink(int? linkSamplingPriority)
     {
         var span = CreateSpan();
         var linkContext = new SpanContext(

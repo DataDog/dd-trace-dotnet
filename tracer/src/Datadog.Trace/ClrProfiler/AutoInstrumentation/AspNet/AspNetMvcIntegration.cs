@@ -75,7 +75,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AspNet
                     return null;
                 }
 
-                Span span = null;
+                TraceSpan span = null;
                 // integration enabled, go create a scope!
                 var tracer = Tracer.Instance;
                 if (tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId))

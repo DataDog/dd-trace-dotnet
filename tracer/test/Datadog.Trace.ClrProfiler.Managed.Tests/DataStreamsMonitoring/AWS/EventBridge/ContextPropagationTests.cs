@@ -443,7 +443,7 @@ public class ContextPropagationTests
 
     private static Scope CreateDsmScope()
     {
-        var span = new Span(CreateFixedSpanContext(), DateTimeOffset.UtcNow);
+        var span = new TraceSpan(CreateFixedSpanContext(), DateTimeOffset.UtcNow);
         return new Scope(parent: null, span, new AsyncLocalScopeManager(), finishOnClose: false);
     }
 

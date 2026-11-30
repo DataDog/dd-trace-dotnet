@@ -261,7 +261,7 @@ namespace Datadog.Trace.Tests.OtelThreadContext
             await using var tracer = TracerHelper.Create(new TracerSettings(), Mock.Of<IAgentWriter>(), Mock.Of<ITraceSampler>());
 
             using var scope = tracer.StartActive("operation");
-            var span = (Span)scope.Span;
+            var span = (TraceSpan)scope.Span;
 
             span.Context.TraceContext.SamplingPriority.Should().BeNull("no decision has been made yet");
 
@@ -282,7 +282,7 @@ namespace Datadog.Trace.Tests.OtelThreadContext
             using var root = tracer.StartActive("root");
             using var child = tracer.StartActive("child");
 
-            var childSpan = (Span)child.Span;
+            var childSpan = (TraceSpan)child.Span;
             publisher.Set(childSpan);
 
             var record = provider.ReadPublishedRecord();
@@ -293,7 +293,7 @@ namespace Datadog.Trace.Tests.OtelThreadContext
                     .Should().Be(HexString.ToHexString(root.Span.SpanId), "attribute 0 carries the local root span id");
         }
 
-        private static Span CreateSpan(TraceId traceId = default, ulong spanId = 1, int? samplingPriority = null)
+        private static TraceSpan CreateSpan(TraceId traceId = default, ulong spanId = 1, int? samplingPriority = null)
         {
             if (traceId == default)
             {
@@ -301,7 +301,7 @@ namespace Datadog.Trace.Tests.OtelThreadContext
             }
 
             var context = new SpanContext(traceId, spanId, samplingPriority, serviceName: "test", origin: null);
-            return new Span(context, DateTimeOffset.UtcNow);
+            return new TraceSpan(context, DateTimeOffset.UtcNow);
         }
     }
 }

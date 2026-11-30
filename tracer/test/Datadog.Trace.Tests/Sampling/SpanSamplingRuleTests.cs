@@ -259,13 +259,13 @@ namespace Datadog.Trace.Tests.Sampling
             rule.SamplingRate.Should().Be(1.0f);
         }
 
-        private void VerifySingleRule(string config, Span span, bool isMatch)
+        private void VerifySingleRule(string config, TraceSpan span, bool isMatch)
         {
             var rule = SpanSamplingRule.BuildFromConfigurationString(config, Timeout).Single();
             VerifySingleRule(rule, span, isMatch);
         }
 
-        private void VerifySingleRule(SpanSamplingRule rule, Span span, bool isMatch)
+        private void VerifySingleRule(SpanSamplingRule rule, TraceSpan span, bool isMatch)
         {
             rule.IsMatch(span).Should().Be(isMatch);
         }

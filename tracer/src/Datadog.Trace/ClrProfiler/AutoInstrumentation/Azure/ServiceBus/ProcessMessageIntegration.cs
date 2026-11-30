@@ -58,7 +58,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
             var dataStreamsManager = tracer.TracerManager.DataStreamsManager;
 
             if (tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.AzureServiceBus)
-                && tracer.InternalActiveScope?.Span is Span span
+                && tracer.InternalActiveScope?.Span is TraceSpan span
                 && dataStreamsManager.IsEnabled)
             {
                 PathwayContext? pathwayContext = null;

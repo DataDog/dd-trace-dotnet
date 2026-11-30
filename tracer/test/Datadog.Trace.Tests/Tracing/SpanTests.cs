@@ -179,7 +179,7 @@ namespace Datadog.Trace.Tests
 
             for (int i = 0; i < iterations; i++)
             {
-                Span span;
+                TraceSpan span;
 
                 using (span = _tracer.StartSpan("Operation"))
                 {
@@ -223,14 +223,14 @@ namespace Datadog.Trace.Tests
 
             foreach (var (scope, expectedResult) in spans)
             {
-                scope.Span.Should().Match<Span>(s => s.IsTopLevel == expectedResult);
+                scope.Span.Should().Match<TraceSpan>(s => s.IsTopLevel == expectedResult);
             }
         }
 
         [Fact]
         public void SpanIds_SingleSpanIsRoot()
         {
-            Span span = _tracer.StartSpan("Operation Galactic Storm");
+            TraceSpan span = _tracer.StartSpan("Operation Galactic Storm");
             using (span)
             {
                 span.SpanId.Should().NotBe(0);
@@ -286,9 +286,9 @@ namespace Datadog.Trace.Tests
             const ulong remoteParentSpanId = 1234567890123456789;
             SpanContext remoteParentSpanCtx = new SpanContext(traceId: null, spanId: remoteParentSpanId);
 
-            using (Span span1 = _tracer.StartSpan(operationName: "Operation Root", parent: remoteParentSpanCtx))
-            using (Span span2 = _tracer.StartSpan(operationName: "Operation Middle", parent: span1.Context))
-            using (Span span3 = _tracer.StartSpan(operationName: "Operation Leaf", parent: span2.Context))
+            using (TraceSpan span1 = _tracer.StartSpan(operationName: "Operation Root", parent: remoteParentSpanCtx))
+            using (TraceSpan span2 = _tracer.StartSpan(operationName: "Operation Middle", parent: span1.Context))
+            using (TraceSpan span3 = _tracer.StartSpan(operationName: "Operation Leaf", parent: span2.Context))
             {
                 span1.SpanId.Should().NotBe(0);
                 span2.SpanId.Should().NotBe(0);
@@ -333,9 +333,9 @@ namespace Datadog.Trace.Tests
             var spanCreationSettings = new SpanCreationSettings() { Parent = remoteParentSpanCtx };
 
             using (Scope scope1 = (Scope)_tracer.StartActive(operationName: "Operation Root", spanCreationSettings))
-            using (Span span2 = _tracer.StartSpan(operationName: "Operation Middle 1"))
+            using (TraceSpan span2 = _tracer.StartSpan(operationName: "Operation Middle 1"))
             using (Scope scope3 = (Scope)_tracer.StartActive(operationName: "Operation Middle 2"))
-            using (Span span4 = _tracer.StartSpan(operationName: "Operation Leaf"))
+            using (TraceSpan span4 = _tracer.StartSpan(operationName: "Operation Leaf"))
             {
                 var span1 = scope1.Span;
                 var span3 = scope3.Span;
@@ -371,7 +371,7 @@ namespace Datadog.Trace.Tests
             var trace = new TraceContext(new StubDatadogTracer());
             var propagatedContext = new SpanContext(traceId, spanId: 1, samplingPriority: null, serviceName: null, origin: null);
             var childContext = new SpanContext(propagatedContext, trace, serviceName: null);
-            var span = new Span(childContext, start: null);
+            var span = new TraceSpan(childContext, start: null);
 
             span.GetTag(Tags.TraceId).Should().Be(expected);
         }
@@ -477,12 +477,12 @@ namespace Datadog.Trace.Tests
             ev.Attributes.Should().Contain(a => a.Key == "exception.stacktrace" && (string)a.Value == exception.ToString());
         }
 
-        private static Span CreateSpan(bool openTelemetrySemanticsEnabled = false)
+        private static TraceSpan CreateSpan(bool openTelemetrySemanticsEnabled = false)
         {
             var trace = new TraceContext(new StubDatadogTracer());
             var propagatedContext = new SpanContext(new TraceId(0, 1), spanId: 1, samplingPriority: null, serviceName: null, origin: null);
             var context = new SpanContext(propagatedContext, trace, serviceName: null);
-            return new Span(context, start: null, tags: null, links: null, openTelemetrySemanticsEnabled);
+            return new TraceSpan(context, start: null, tags: null, links: null, openTelemetrySemanticsEnabled);
         }
     }
 }

@@ -16,9 +16,9 @@ namespace Datadog.Trace.Ci.Logging.DirectSubmission
         private readonly string _source;
         private readonly string? _logLevel;
         private readonly string _message;
-        private readonly Span? _span;
+        private readonly TraceSpan? _span;
 
-        public CIVisibilityLogEvent(string source, string? logLevel, string message, Span? span)
+        public CIVisibilityLogEvent(string source, string? logLevel, string message, TraceSpan? span)
         {
             _source = source;
             _logLevel = logLevel;

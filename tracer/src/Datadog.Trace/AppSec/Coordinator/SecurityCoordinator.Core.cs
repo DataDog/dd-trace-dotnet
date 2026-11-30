@@ -23,7 +23,7 @@ namespace Datadog.Trace.AppSec.Coordinator;
 
 internal readonly partial struct SecurityCoordinator
 {
-    private SecurityCoordinator(Security security, Span span, HttpTransport transport)
+    private SecurityCoordinator(Security security, TraceSpan span, HttpTransport transport)
     {
         _security = security;
         _localRootSpan = TryGetRoot(span);
@@ -32,7 +32,7 @@ internal readonly partial struct SecurityCoordinator
         Reporter = new SecurityReporter(_localRootSpan, transport, true);
     }
 
-    internal static SecurityCoordinator? TryGet(Security security, Span span)
+    internal static SecurityCoordinator? TryGet(Security security, TraceSpan span)
     {
         var context = CoreHttpContextStore.Instance.Get();
         if (context is null)
@@ -53,7 +53,7 @@ internal readonly partial struct SecurityCoordinator
         return new SecurityCoordinator(security, span, new(context));
     }
 
-    internal static SecurityCoordinator? TryGetSafe(Security security, Span span)
+    internal static SecurityCoordinator? TryGetSafe(Security security, TraceSpan span)
     {
         if (AspNetCoreAvailabilityChecker.IsAspNetCoreAvailable())
         {
@@ -64,12 +64,12 @@ internal readonly partial struct SecurityCoordinator
         return null;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        SecurityCoordinator? GetSecurityCoordinatorImpl(Security securityImpl, Span spanImpl) => TryGet(securityImpl, spanImpl);
+        SecurityCoordinator? GetSecurityCoordinatorImpl(Security securityImpl, TraceSpan spanImpl) => TryGet(securityImpl, spanImpl);
     }
 
-    internal static SecurityCoordinator Get(Security security, Span span, HttpContext context) => new(security, span, new HttpTransport(context));
+    internal static SecurityCoordinator Get(Security security, TraceSpan span, HttpContext context) => new(security, span, new HttpTransport(context));
 
-    internal static SecurityCoordinator Get(Security security, Span span, HttpTransport transport) => new(security, span, transport);
+    internal static SecurityCoordinator Get(Security security, TraceSpan span, HttpTransport transport) => new(security, span, transport);
 
     internal static Dictionary<string, object>? ExtractHeadersFromRequest(IHeaderDictionary headers) => ExtractHeaders(headers.Keys, headers, static (collection, key) => GetHeaderValueForWaf((IHeaderDictionary)collection, key));
 

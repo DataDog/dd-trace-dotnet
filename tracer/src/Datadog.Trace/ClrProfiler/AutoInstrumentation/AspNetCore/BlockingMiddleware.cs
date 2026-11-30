@@ -81,7 +81,7 @@ internal sealed class BlockingMiddleware
 
         if (security.AppsecEnabled)
         {
-            if (Tracer.Instance?.ActiveScope?.Span is Span span)
+            if (Tracer.Instance?.ActiveScope?.Span is TraceSpan span)
             {
                 var securityCoordinator = SecurityCoordinator.Get(security, span, new SecurityCoordinator.HttpTransport(context));
                 if (_endPipeline && !context.Response.HasStarted)
@@ -155,7 +155,7 @@ internal sealed class BlockingMiddleware
             return;
         }
 
-        if (Tracer.Instance?.ActiveScope?.Span is not Span span)
+        if (Tracer.Instance?.ActiveScope?.Span is not TraceSpan span)
         {
             Log.Debug("No span available, can't report the request");
             return;

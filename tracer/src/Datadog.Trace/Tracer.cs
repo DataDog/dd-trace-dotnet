@@ -282,9 +282,9 @@ namespace Datadog.Trace
         }
 
         /// <summary>
-        /// Writes the specified <see cref="Span"/> collection to the agent writer.
+        /// Writes the specified <see cref="TraceSpan"/> collection to the agent writer.
         /// </summary>
-        /// <param name="trace">The <see cref="Span"/> collection to write.</param>
+        /// <param name="trace">The <see cref="TraceSpan"/> collection to write.</param>
         void IDatadogTracer.Write(in SpanCollection trace)
         {
             if (CurrentTraceSettings.Settings.TraceEnabled || Settings.AzureAppServiceMetadata?.CustomTracingEnabled is true)
@@ -299,7 +299,7 @@ namespace Datadog.Trace
         /// <param name="span">The span to activate.</param>
         /// <param name="finishOnClose">Determines whether closing the returned scope will also finish the span.</param>
         /// <returns>A Scope object wrapping this span.</returns>
-        internal Scope ActivateSpan(Span span, bool finishOnClose = true)
+        internal Scope ActivateSpan(TraceSpan span, bool finishOnClose = true)
         {
             return TracerManager.ScopeManager.Activate(span, finishOnClose);
         }
@@ -420,11 +420,11 @@ namespace Datadog.Trace
         /// and the span count metric is incremented. Alternatively, if this is not being called from an
         /// automatic integration, call <c>TelemetryFactory.Metrics.RecordCountSpanCreated()</c> directly instead.
         /// </remarks>
-        internal Span StartSpan(string operationName, ITags tags = null, ISpanContext parent = null, string serviceName = null, string serviceNameSource = null, DateTimeOffset? startTime = null, TraceId traceId = default, ulong spanId = 0, string rawTraceId = null, string rawSpanId = null, bool addToTraceContext = true, IEnumerable<SpanLink> links = null)
+        internal TraceSpan StartSpan(string operationName, ITags tags = null, ISpanContext parent = null, string serviceName = null, string serviceNameSource = null, DateTimeOffset? startTime = null, TraceId traceId = default, ulong spanId = 0, string rawTraceId = null, string rawSpanId = null, bool addToTraceContext = true, IEnumerable<SpanLink> links = null)
         {
             var spanContext = CreateSpanContext(parent, serviceName, traceId, spanId, rawTraceId, rawSpanId, serviceNameSource);
 
-            var span = new Span(spanContext, startTime, tags, links, Settings.OtelSemanticsEnabled)
+            var span = new TraceSpan(spanContext, startTime, tags, links, Settings.OtelSemanticsEnabled)
             {
                 OperationName = operationName,
             };

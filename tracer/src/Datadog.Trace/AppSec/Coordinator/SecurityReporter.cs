@@ -71,9 +71,9 @@ internal sealed partial class SecurityReporter
 
     private static readonly Dictionary<string, string?> ResponseHeaders = new() { { "content-length", string.Empty }, { "content-type", string.Empty }, { "Content-Encoding", string.Empty }, { "Content-Language", string.Empty } };
     private readonly HttpTransportBase _httpTransport;
-    private readonly Span _span;
+    private readonly TraceSpan _span;
 
-    internal SecurityReporter(Span span, HttpTransportBase httpTransport, bool isRoot = false)
+    internal SecurityReporter(TraceSpan span, HttpTransportBase httpTransport, bool isRoot = false)
     {
         _span = isRoot ? span : SecurityCoordinator.TryGetRoot(span);
         _httpTransport = httpTransport;
@@ -110,7 +110,7 @@ internal sealed partial class SecurityReporter
         }
     }
 
-    private static void AddHeaderTags(Span span, IHeadersCollection headers, Dictionary<string, string?> headersToCollect, string prefix) => Tracer.Instance.TracerManager.SpanContextPropagator.AddHeadersToSpanAsTags(span, headers, headersToCollect, defaultTagPrefix: prefix);
+    private static void AddHeaderTags(TraceSpan span, IHeadersCollection headers, Dictionary<string, string?> headersToCollect, string prefix) => Tracer.Instance.TracerManager.SpanContextPropagator.AddHeadersToSpanAsTags(span, headers, headersToCollect, defaultTagPrefix: prefix);
 
     private static void LogMatchesIfDebugEnabled(IReadOnlyCollection<object>? results, bool blocked)
     {
@@ -339,7 +339,7 @@ internal sealed partial class SecurityReporter
         }
     }
 
-    private void AddRaspSpanMetrics(IResult result, Span localRootSpan)
+    private void AddRaspSpanMetrics(IResult result, TraceSpan localRootSpan)
     {
         // We don't want to fill the spans with not useful data, so we only send it when RASP has been used
         // We report always, even if there is no match

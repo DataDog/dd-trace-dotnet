@@ -90,7 +90,7 @@ public class IntegrationActivityHandlerTests
         startHandler.Should().BeOfType<QuartzActivityHandler>();
         startHandler.ActivityStarted(sourceName, duckActivity);
 
-        var span = (Span)tracer.ActiveScope!.Span;
+        var span = (TraceSpan)tracer.ActiveScope!.Span;
 
         var stopHandler = ActivityListenerHandler.ResolveHandler(sourceName, duckActivity.OperationName, registeredHandler);
         stopHandler.Should().BeOfType<QuartzActivityHandler>();
@@ -122,7 +122,7 @@ public class IntegrationActivityHandlerTests
         var duckActivity = activity.DuckCast<IActivity>();
 
         handler.ActivityStarted("Azure.Messaging.ServiceBus", duckActivity);
-        var span = (Span)tracer.ActiveScope!.Span;
+        var span = (TraceSpan)tracer.ActiveScope!.Span;
         if (enabled)
         {
             span.Tags.Should().BeAssignableTo<AzureServiceBusTags>();

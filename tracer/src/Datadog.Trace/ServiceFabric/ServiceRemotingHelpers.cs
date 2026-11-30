@@ -89,7 +89,7 @@ namespace Datadog.Trace.ServiceFabric
             }
         }
 
-        public static Span CreateSpan(
+        public static TraceSpan CreateSpan(
             Tracer tracer,
             ISpanContext? context,
             ServiceRemotingTags tags,
@@ -132,7 +132,7 @@ namespace Datadog.Trace.ServiceFabric
                 tags.RemotingInvocationId = messageHeader.InvocationId;
             }
 
-            Span span = tracer.StartSpan(GetOperationName(tracer, tags.SpanKind), tags, context);
+            TraceSpan span = tracer.StartSpan(GetOperationName(tracer, tags.SpanKind), tags, context);
             span.ResourceName = resourceName;
             tags.SetAnalyticsSampleRate(ServiceRemotingConstants.IntegrationId, tracer.CurrentTraceSettings.Settings, enabledWithGlobalSetting: false);
             tracer.TracerManager.Telemetry.IntegrationGeneratedSpan(ServiceRemotingConstants.IntegrationId);

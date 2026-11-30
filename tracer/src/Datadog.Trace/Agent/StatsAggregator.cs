@@ -211,7 +211,7 @@ namespace Datadog.Trace.Agent
         }
 
         [TestingOnly]
-        public void Add(params Span[] spans)
+        public void Add(params TraceSpan[] spans)
         {
             AddRange(new(spans, spans.Length));
         }
@@ -338,7 +338,7 @@ namespace Datadog.Trace.Agent
             return trace;
         }
 
-        public StatsAggregationKey BuildKey(Span span)
+        public StatsAggregationKey BuildKey(TraceSpan span)
             => BuildKey(span, Volatile.Read(ref _peerTagKeys), out _, out _);
 
         /// <summary>
@@ -349,7 +349,7 @@ namespace Datadog.Trace.Agent
         /// The <paramref name="additionalTagResults"/> carries context to <see cref="GetEncodedAdditionalTags"/>.
         /// </summary>
         [TestingAndPrivateOnly]
-        internal StatsAggregationKey BuildKey(Span span, List<PeerTagKey> peerTagKeys, out PeerTagResults peerTagResults, out AdditionalTagResults additionalTagResults)
+        internal StatsAggregationKey BuildKey(TraceSpan span, List<PeerTagKey> peerTagKeys, out PeerTagResults peerTagResults, out AdditionalTagResults additionalTagResults)
         {
             // Check gRPC status code tags in priority order per CSS v1.2.0 spec.
             // Stored as string to match the Go agent's wire format (GRPCStatusCode is a string field).
@@ -511,10 +511,10 @@ namespace Datadog.Trace.Agent
         /// <summary>
         /// Encodes the peer tags for a span into a <see cref="List{T}"/> of UTF-8 byte arrays.
         /// Called only on the cold path (new bucket creation).
-        /// Uses <paramref name="results"/> from <see cref="BuildKey(Span, List{PeerTagKey}, out PeerTagResults, out AdditionalTagResults)"/>
+        /// Uses <paramref name="results"/> from <see cref="BuildKey(TraceSpan, List{PeerTagKey}, out PeerTagResults, out AdditionalTagResults)"/>
         /// to skip re-deriving spanKind/baseService and to pre-allocate the result list.
         /// </summary>
-        internal static List<byte[]> GetEncodedPeerTags(Span span, List<PeerTagKey> peerTagKeys, in PeerTagResults results)
+        internal static List<byte[]> GetEncodedPeerTags(TraceSpan span, List<PeerTagKey> peerTagKeys, in PeerTagResults results)
         {
             if (results.BaseService is not null)
             {
@@ -565,7 +565,7 @@ namespace Datadog.Trace.Agent
         /// are substituted with <see cref="BlockedByTracerSentinel"/> so the hash matches the encoded value.
         /// Tags that are missing or empty on the span are skipped (not part of the dimension set).
         /// </summary>
-        private ulong ComputeSpanDerivedAdditionalTagsHash(Span span, out AdditionalTagResults results)
+        private ulong ComputeSpanDerivedAdditionalTagsHash(TraceSpan span, out AdditionalTagResults results)
         {
             // Hash should be generated as TAGNAME:TAGVALUE, in sorted order (_additionalTagKeys is pre-sorted).
             ulong? previousHash = null;
@@ -609,7 +609,7 @@ namespace Datadog.Trace.Agent
         /// (new bucket creation). Values exceeding <see cref="AdditionalTagMaxValueLength"/> are
         /// substituted with <see cref="BlockedByTracerSentinel"/>, matching the hash computation.
         /// </summary>
-        private List<byte[]> GetEncodedAdditionalTags(Span span, in AdditionalTagResults results)
+        private List<byte[]> GetEncodedAdditionalTags(TraceSpan span, in AdditionalTagResults results)
         {
             if (results.TagCount == 0)
             {
@@ -711,7 +711,7 @@ namespace Datadog.Trace.Agent
             return ns << shift;
         }
 
-        private void AddToBuffer(Span span)
+        private void AddToBuffer(TraceSpan span)
         {
             // Based on https://github.com/DataDog/datadog-agent/blob/ce22e11ee71e55be717b9d9a3f8f3d7721a9c6d7/pkg/trace/stats/span_concentrator.go#L210-L217
             var spanKind = (span.Tags is InstrumentationTags t ? t.SpanKind : span.GetTag(Tags.SpanKind));

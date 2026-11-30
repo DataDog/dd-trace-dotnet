@@ -19,7 +19,7 @@ internal sealed partial class SecurityReporter
     /// </summary>
     /// <param name="span">the span to report on</param>
     /// <param name="searchRootSpan">should we fetch the root span for you</param>
-    internal static void SafeCollectHeaders(Span span, bool searchRootSpan = true)
+    internal static void SafeCollectHeaders(TraceSpan span, bool searchRootSpan = true)
     {
         if (AspNetCoreAvailabilityChecker.IsAspNetCoreAvailable())
         {
