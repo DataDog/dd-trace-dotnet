@@ -217,7 +217,9 @@ public:
 private:
 #endif
     std::vector<ModuleCodeRange> GetModuleCodeRanges(ModuleID moduleId);
-    void InsertCodeRangeIntoPage(PagesMap::iterator pageIt, const CodeRange& range);
+    void InsertCodeRangeAcrossPages(const CodeRange& range);
+    static void UpsertCodeRangeInPage(std::vector<CodeRange>& ranges, const CodeRange& range);
+    static void PurgeOverlappingRangesFromPage(std::vector<CodeRange>& ranges, const CodeRange& range);
 
     std::optional<bool> IsManagedImpl(std::uintptr_t ip) const noexcept;
 

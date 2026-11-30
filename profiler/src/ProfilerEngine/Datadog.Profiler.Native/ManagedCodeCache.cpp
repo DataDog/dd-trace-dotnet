@@ -563,12 +563,8 @@ std::vector<CodeRange> ManagedCodeCache::GetCodeRanges(FunctionID functionId, Re
     return result;
 }
 
-void ManagedCodeCache::InsertCodeRangeIntoPage(PagesMap::iterator pageIt,
-    const CodeRange& range)
+void ManagedCodeCache::UpsertCodeRangeInPage(std::vector<CodeRange>& ranges, const CodeRange& range)
 {
-    std::unique_lock<CodeCacheMutex> pageLock(pageIt->second.lock);
-    auto& ranges = pageIt->second.ranges;
-
     // Ranges in each page are kept sorted by startAddress and pairwise non-overlapping.
     auto it = std::lower_bound(ranges.begin(), ranges.end(), range);
     if (it != ranges.end() &&
@@ -597,6 +593,139 @@ void ManagedCodeCache::InsertCodeRangeIntoPage(PagesMap::iterator pageIt,
     ranges.insert(insertPos, range);
 }
 
+void ManagedCodeCache::PurgeOverlappingRangesFromPage(std::vector<CodeRange>& ranges, const CodeRange& range)
+{
+    auto it = std::lower_bound(ranges.begin(), ranges.end(), range);
+    auto firstOverlap = it;
+    if (it != ranges.begin() && std::prev(it)->endAddress >= range.startAddress)
+    {
+        firstOverlap = std::prev(it);
+    }
+
+    auto lastOverlap = firstOverlap;
+    while (lastOverlap != ranges.end() && lastOverlap->startAddress <= range.endAddress)
+    {
+        ++lastOverlap;
+    }
+
+    if (firstOverlap != lastOverlap)
+    {
+        ranges.erase(firstOverlap, lastOverlap);
+    }
+}
+
+void ManagedCodeCache::InsertCodeRangeAcrossPages(const CodeRange& range)
+{
+    const uint64_t startPage = GetPageNumber(range.startAddress);
+    const uint64_t endPage = GetPageNumber(range.endAddress);
+
+    // Ensure all pages in [startPage, endPage] exist in _pagesMap before taking page locks.
+    // Lock hierarchy: _pagesMutex -> PageEntry::lock in strictly ascending page order.
+    bool missingPages = false;
+    {
+        std::shared_lock<CodeCacheMutex> mapLock(_pagesMutex);
+        for (uint64_t page = startPage; page <= endPage; ++page)
+        {
+            if (_pagesMap.find(page) == _pagesMap.end())
+            {
+                missingPages = true;
+                break;
+            }
+        }
+    }
+
+    if (missingPages)
+    {
+        std::unique_lock<CodeCacheMutex> mapWriteLock(_pagesMutex);
+        for (uint64_t page = startPage; page <= endPage; ++page)
+        {
+            _pagesMap.try_emplace(page);
+        }
+    }
+
+    std::shared_lock<CodeCacheMutex> mapLock(_pagesMutex);
+
+    uint64_t minPage = startPage;
+    uint64_t maxPage = endPage;
+
+    std::vector<std::pair<uint64_t, PagesMap::iterator>> targetPages;
+    std::vector<std::unique_lock<CodeCacheMutex>> pageLocks;
+
+    while (true)
+    {
+        targetPages.clear();
+        pageLocks.clear();
+
+        const size_t spanCount = static_cast<size_t>(maxPage - minPage + 1);
+        targetPages.reserve(spanCount);
+        pageLocks.reserve(spanCount);
+
+        for (uint64_t page = minPage; page <= maxPage; ++page)
+        {
+            auto pageIt = _pagesMap.find(page);
+            if (pageIt != _pagesMap.end())
+            {
+                targetPages.emplace_back(page, pageIt);
+                pageLocks.emplace_back(pageIt->second.lock);
+            }
+        }
+
+        uint64_t neededMinPage = minPage;
+        uint64_t neededMaxPage = maxPage;
+
+        for (const auto& [page, pageIt] : targetPages)
+        {
+            if (page < startPage || page > endPage)
+            {
+                continue;
+            }
+
+            const auto& ranges = pageIt->second.ranges;
+            auto it = std::lower_bound(ranges.begin(), ranges.end(), range);
+            auto firstOverlap = it;
+            if (it != ranges.begin() && std::prev(it)->endAddress >= range.startAddress)
+            {
+                firstOverlap = std::prev(it);
+            }
+
+            for (auto ov = firstOverlap; ov != ranges.end() && ov->startAddress <= range.endAddress; ++ov)
+            {
+                if (ov->startAddress == range.startAddress &&
+                    ov->endAddress == range.endAddress &&
+                    ov->functionId == range.functionId &&
+                    ov->isDynamic == range.isDynamic)
+                {
+                    continue;
+                }
+
+                neededMinPage = (std::min)(neededMinPage, GetPageNumber(ov->startAddress));
+                neededMaxPage = (std::max)(neededMaxPage, GetPageNumber(ov->endAddress));
+            }
+        }
+
+        if (neededMinPage == minPage && neededMaxPage == maxPage)
+        {
+            break;
+        }
+
+        pageLocks.clear();
+        minPage = neededMinPage;
+        maxPage = neededMaxPage;
+    }
+
+    for (const auto& [page, pageIt] : targetPages)
+    {
+        if (page < startPage || page > endPage)
+        {
+            PurgeOverlappingRangesFromPage(pageIt->second.ranges, range);
+        }
+        else
+        {
+            UpsertCodeRangeInPage(pageIt->second.ranges, range);
+        }
+    }
+}
+
 void ManagedCodeCache::AddFunctionRangesToCache(std::vector<CodeRange> newRanges)
 {
     // Block profiler signals for the whole write so this thread cannot be
@@ -605,29 +734,7 @@ void ManagedCodeCache::AddFunctionRangesToCache(std::vector<CodeRange> newRanges
 
     for (const auto& range : newRanges)
     {
-        // Method code range can span over 2 pages (in some weird cases, it could span over more than 2 pages).
-        // We need to add the method code range in all the pages.
-        uint64_t startPage = GetPageNumber(range.startAddress);
-        uint64_t endPage = GetPageNumber(range.endAddress);
-        for (uint64_t page = startPage; page <= endPage; ++page)
-        {  
-            // Check if page exists (with shared lock first - fast path)
-            {
-                std::shared_lock<CodeCacheMutex> mapLock(_pagesMutex);
-                auto pageIt = _pagesMap.find(page);
-                if (pageIt != _pagesMap.end())
-                {
-                    InsertCodeRangeIntoPage(pageIt, range);
-                    continue;
-                }
-            }
-            
-            // Page doesn't exist, create it (with exclusive lock)
-            std::unique_lock<CodeCacheMutex> mapLock(_pagesMutex);
-            
-            auto [pageIt, _] = _pagesMap.try_emplace(page);
-            InsertCodeRangeIntoPage(pageIt, range);
-        }
+        InsertCodeRangeAcrossPages(range);
     }
 }
 

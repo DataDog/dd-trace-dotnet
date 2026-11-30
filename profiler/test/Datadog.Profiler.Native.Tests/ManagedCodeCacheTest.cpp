@@ -746,6 +746,137 @@ TEST_F(ManagedCodeCacheTest, InsertRange_ExactDuplicateSuppressed_NoDuplicateInP
     EXPECT_EQ(2u, cache->GetPageRangeCountForTest(tier0Start));
 }
 
+// Multi-page overlap case 1: Cross-page range [0xFF00, 0x10100] (Pages 0 & 1) overwritten by smaller
+// range on Page 0 only ([0xFF00, 0xFF80]) must also purge stale funcA from sibling Page 1.
+TEST_F(ManagedCodeCacheTest, InsertRange_CrossPageRangeOverwrittenOnFirstPage_PurgesSiblingPage) {
+    FunctionID funcA = 6101;
+    FunctionID funcB = 6102;
+    FunctionID neighborPage1 = 6103;
+
+    // funcA spans Page 0 (0x0000..0xFFFF) and Page 1 (0x10000..0x1FFFF): [0xFF00, 0x10100]
+    SetupMockCodeInfo(funcA, 0xFF00, 0x201);
+    SetupMockCodeInfo(neighborPage1, 0x10300, 0x100);
+    cache->AddFunction(funcA, /*isDynamic*/ false);
+    cache->AddFunction(neighborPage1, /*isDynamic*/ false);
+    EXPECT_EQ(funcA, GetFuncIdOr0(0xFF40));
+    EXPECT_EQ(funcA, GetFuncIdOr0(0x10050));
+    EXPECT_EQ(2u, cache->GetPageRangeCountForTest(0x10050));
+
+    // Smaller funcB reuses [0xFF00, 0xFF80] on Page 0 only
+    SetupMockCodeInfo(funcB, 0xFF00, 0x81);
+    cache->AddFunction(funcB, /*isDynamic*/ false);
+
+    // Page 0 resolves funcB in [0xFF00, 0xFF80] and InvalidFunctionId outside
+    EXPECT_EQ(funcB, GetFuncIdOr0(0xFF40));
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0xFFA0));
+
+    // Sibling Page 1 must have funcA purged while preserving unrelated neighborPage1
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x10050));
+    EXPECT_FALSE(cache->IsManaged(0x10050).value_or(true));
+    EXPECT_EQ(neighborPage1, GetFuncIdOr0(0x10350));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x10050));
+
+    // Repeat without any neighbor on Page 1 to verify Page 1 becomes completely empty
+    FunctionID funcC = 6104;
+    FunctionID funcD = 6105;
+    SetupMockCodeInfo(funcC, 0x2FF00, 0x201); // Pages 2 & 3
+    cache->AddFunction(funcC, /*isDynamic*/ false);
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x30050));
+
+    SetupMockCodeInfo(funcD, 0x2FF00, 0x81); // Page 2 only
+    cache->AddFunction(funcD, /*isDynamic*/ false);
+    EXPECT_EQ(funcD, GetFuncIdOr0(0x2FF40));
+    EXPECT_EQ(0u, cache->GetPageRangeCountForTest(0x30050));
+    EXPECT_FALSE(cache->IsManaged(0x30050).value_or(true));
+    auto page3Info = cache->GetFunctionInfo(0x30050);
+    ASSERT_TRUE(page3Info.has_value());
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, page3Info->FunctionId);
+}
+
+// Multi-page overlap case 2: Cross-page range [0xFE00, 0x10200] (Pages 0 & 1) overwritten by smaller
+// range on Page 1 only ([0x10050, 0x10080]), exercising neededMinPage < startPage ascending re-lock.
+TEST_F(ManagedCodeCacheTest, InsertRange_CrossPageRangeOverwrittenOnSecondPage_PurgesLowerSiblingPage) {
+    FunctionID funcA = 6201;
+    FunctionID funcB = 6202;
+
+    SetupMockCodeInfo(funcA, 0xFE00, 0x401); // [0xFE00, 0x10200] across Pages 0 & 1
+    cache->AddFunction(funcA, /*isDynamic*/ false);
+    EXPECT_EQ(funcA, GetFuncIdOr0(0xFE50));
+    EXPECT_EQ(funcA, GetFuncIdOr0(0x10060));
+
+    SetupMockCodeInfo(funcB, 0x10050, 0x31); // [0x10050, 0x10080] on Page 1 only
+    cache->AddFunction(funcB, /*isDynamic*/ false);
+
+    // Lower sibling Page 0 must be completely purged
+    EXPECT_EQ(0u, cache->GetPageRangeCountForTest(0xFE50));
+    EXPECT_FALSE(cache->IsManaged(0xFE50).value_or(true));
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0xFE50));
+
+    // Page 1 resolves funcB inside [0x10050, 0x10080] and InvalidFunctionId in stale tail
+    EXPECT_EQ(funcB, GetFuncIdOr0(0x10060));
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x10150));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x10060));
+}
+
+// Multi-page overlap case 3: Concurrent overlapping multi-page insertions across [0xFF00, 0x10100]
+// must never deadlock and must leave Page 0 and Page 1 with identical winning FunctionID (no torn state).
+TEST_F(ManagedCodeCacheTest, InsertRange_ConcurrentMultiPageOverlaps_AtomicNoTornCrossPageState) {
+    constexpr int numThreads = 4;
+    constexpr int opsPerThread = 50;
+    constexpr uintptr_t start = 0xFF00;
+    constexpr ULONG32 size = 0x201; // [0xFF00, 0x10100] across Pages 0 & 1
+
+    for (int t = 0; t < numThreads; ++t) {
+        for (int i = 0; i < opsPerThread; ++i) {
+            FunctionID funcId = 70000 + (t * 1000) + i;
+            EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(funcId, 0, _, _, _))
+                .WillOnce([start](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+                    *pcCodeStarts = 1;
+                    codeStarts[0] = start;
+                    return S_OK;
+                });
+        }
+    }
+
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(start, _, _, _))
+        .Times(numThreads * opsPerThread)
+        .WillRepeatedly([start, size](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 1;
+            codeInfos[0].startAddress = start;
+            codeInfos[0].size = size;
+            return S_OK;
+        });
+
+    std::atomic<bool> go{false};
+    std::vector<std::thread> threads;
+    threads.reserve(numThreads);
+    for (int t = 0; t < numThreads; ++t) {
+        threads.emplace_back([this, t, &go]() {
+            while (!go.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            for (int i = 0; i < opsPerThread; ++i) {
+                FunctionID funcId = 70000 + (t * 1000) + i;
+                cache->AddFunction(funcId, /*isDynamic*/ false);
+            }
+        });
+    }
+
+    go.store(true, std::memory_order_release);
+    for (auto& th : threads) {
+        th.join();
+    }
+
+    FunctionID page0Winner = GetFuncIdOr0(0xFF50);
+    FunctionID page1Winner = GetFuncIdOr0(0x10050);
+    EXPECT_NE(0u, page0Winner);
+    EXPECT_NE(ManagedCodeCache::InvalidFunctionId, page0Winner);
+    EXPECT_EQ(page0Winner, page1Winner)
+        << "Page 0 and Page 1 must agree on the winning FunctionID (no torn multi-page state)";
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0xFF50));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x10050));
+}
+
 #ifdef _WINDOWS
 // Test: On Windows, GetFunctionFromIP can crash (e.g. module unloaded concurrently).
 // The SEH __try/__except in GetFunctionFromIP_Original must catch the access violation
