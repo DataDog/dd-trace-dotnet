@@ -208,7 +208,8 @@ namespace Datadog.Trace.Debugger.Expressions
         private DebuggerSamplingDecision GetSamplingDecision(ProbeProcessorState state, IAdaptiveSampler sampler)
         {
             // The probe's own rate first, so hits it refuses don't take global tokens from other probes. A global refusal
-            // still spends the probe's sample, because the per-probe sampler can't give one back.
+            // still counts as the probe's sample: the adaptive sampler makes up missed samples, so not charging it would
+            // let every probe burst far above its rate once the global limit recovers.
             if (!sampler.Sample())
             {
                 return DebuggerSamplingDecision.DropProbe;

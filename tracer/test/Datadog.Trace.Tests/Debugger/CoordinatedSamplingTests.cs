@@ -231,6 +231,46 @@ public class CoordinatedSamplingTests
     }
 
     [Fact]
+    public async Task ProbeDoesNotBurstWhenTheGlobalLimitRecovers()
+    {
+        const int hitsPerWindow = 100;
+        const int outageStart = 10;
+        const int outageEnd = 20;
+        const int runs = 20;
+
+        await using var tracer = TracerHelper.CreateWithFakeAgent();
+        Tracer.UnsafeSetTracerInstance(tracer);
+
+        var firstWindowAfterOutage = 0;
+        for (var run = 0; run < runs; run++)
+        {
+            long now = 0;
+            using var globalLimiter = new DebuggerGlobalRateLimiter(
+                rate => new ClockedBucket(BorrowingTokenBucket.Create(rate), () => now),
+                new NullLogRateLimiter());
+            using var sampler = new AdaptiveSampler(Timeout.InfiniteTimeSpan, samplesPerWindow: 1, averageLookback: 180, budgetLookback: 16, rollWindowCallback: null);
+            var processor = CreateProcessor(CreateLogProbe("probe", captureSnapshot: true), globalLimiter);
+            for (var window = 0; window <= outageEnd; window++)
+            {
+                // Outside the outage the global limit admits every hit, whichever limit is checked first.
+                globalLimiter.SetRate(window is >= outageStart and < outageEnd ? 0 : hitsPerWindow);
+                var snapshots = 0;
+                for (var hit = 0; hit < hitsPerWindow; hit++)
+                {
+                    now = (window * Stopwatch.Frequency) + (hit * Stopwatch.Frequency / hitsPerWindow);
+                    snapshots += TryBeginAndDispose(processor, sampler) ? 1 : 0;
+                }
+
+                firstWindowAfterOutage += window == outageEnd ? snapshots : 0;
+                sampler.RollWindow();
+            }
+        }
+
+        // Had the outage not charged the probe, its sampler would make up the missed samples: about 13 at once.
+        firstWindowAfterOutage.Should().BeLessThan(4 * runs);
+    }
+
+    [Fact]
     public async Task ConditionalProbeSkipsBeforeCaptureInDroppedTrace()
     {
         await using var tracer = TracerHelper.CreateWithFakeAgent();
