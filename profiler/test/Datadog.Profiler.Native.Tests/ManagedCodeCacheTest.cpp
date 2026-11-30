@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -110,6 +111,19 @@ protected:
         return info.has_value() ? info->FunctionId : 0;
     }
 };
+
+// Test: Initialize returns false when profiler info pointer is null, and nullptr literal is rejected at compile time
+TEST_F(ManagedCodeCacheTest, Initialize_NullProfilerInfo_ReturnsFalse) {
+    static_assert(!std::is_constructible_v<ManagedCodeCache, std::nullptr_t, MetricsRegistry&>);
+
+    ICorProfilerInfo4* nullInfo4 = nullptr;
+    ManagedCodeCache nullInfo4Cache(nullInfo4, metricsRegistry);
+    EXPECT_FALSE(nullInfo4Cache.Initialize());
+
+    ICorProfilerInfo9* nullInfo9 = nullptr;
+    ManagedCodeCache nullInfo9Cache(nullInfo9, metricsRegistry);
+    EXPECT_FALSE(nullInfo9Cache.Initialize());
+}
 
 // Test: Single code range
 TEST_F(ManagedCodeCacheTest, AddFunction_SingleRange_GetFunctionInfoReturnsCorrect) {

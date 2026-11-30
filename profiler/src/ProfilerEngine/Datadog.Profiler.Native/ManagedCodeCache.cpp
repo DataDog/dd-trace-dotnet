@@ -107,11 +107,6 @@ ManagedCodeCache::ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, MetricsRegi
 {
 }
 
-ManagedCodeCache::ManagedCodeCache(std::nullptr_t, MetricsRegistry& metricsRegistry)
-    : ManagedCodeCache(nullptr, nullptr, metricsRegistry)
-{
-}
-
 ManagedCodeCache::ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, ICorProfilerInfo9* pProfilerInfo9, MetricsRegistry& metricsRegistry)
     : _profilerInfo(pProfilerInfo),
       _profilerInfo9(pProfilerInfo9),
@@ -121,6 +116,12 @@ ManagedCodeCache::ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, ICorProfile
 
 bool ManagedCodeCache::Initialize()
 {
+    if (_profilerInfo == nullptr)
+    {
+        Log::Error("Failed to initialize ManagedCodeCache: profiler info interface is null");
+        return false;
+    }
+
     Log::Info("ManagedCodeCache initialized successfully");
     return true;
 }
@@ -207,6 +208,11 @@ std::optional<ManagedCodeCache::FunctionInfo> ManagedCodeCache::GetFunctionInfo(
 
 std::optional<FunctionID> ManagedCodeCache::GetFunctionFromIP_Original(std::uintptr_t ip) noexcept
 {
+    if (_profilerInfo == nullptr)
+    {
+        return std::optional<FunctionID>(InvalidFunctionId);
+    }
+
     FunctionID functionId;
 
     // On Windows, the call to GetFunctionFromIP can crash:
@@ -396,6 +402,11 @@ void ManagedCodeCache::RemoveModule(ModuleID moduleId)
 std::vector<CodeRange> ManagedCodeCache::GetCodeRangesV2(FunctionID functionId, bool isDynamic)
 {
     std::vector<CodeRange> result;
+    if (_profilerInfo == nullptr)
+    {
+        return result;
+    }
+
     constexpr ULONG32 MAX_CODE_INFOS = 8;
     COR_PRF_CODE_INFO codeInfos[MAX_CODE_INFOS];
     ULONG32 nbCodeInfos = 0;
@@ -643,6 +654,11 @@ void ManagedCodeCache::AddModuleRangesToCache(std::vector<ModuleCodeRange> modul
 std::vector<ModuleCodeRange> ManagedCodeCache::GetModuleCodeRanges(ModuleID moduleId)
 {
     std::vector<ModuleCodeRange> result;
+    if (_profilerInfo == nullptr)
+    {
+        return result;
+    }
+
     UINT_PTR baseLoadAddress = 0;
     DWORD moduleFlags;
     HRESULT hr = _profilerInfo->GetModuleInfo2(

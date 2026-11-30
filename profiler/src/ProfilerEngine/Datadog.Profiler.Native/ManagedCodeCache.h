@@ -120,7 +120,7 @@ public:
 
     ManagedCodeCache(ICorProfilerInfo9* pProfilerInfo, MetricsRegistry& metricsRegistry);
     ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, MetricsRegistry& metricsRegistry);
-    ManagedCodeCache(std::nullptr_t, MetricsRegistry& metricsRegistry);
+    ManagedCodeCache(std::nullptr_t, MetricsRegistry& metricsRegistry) = delete;
     ~ManagedCodeCache() = default;
 
     ManagedCodeCache(const ManagedCodeCache&) = delete;
