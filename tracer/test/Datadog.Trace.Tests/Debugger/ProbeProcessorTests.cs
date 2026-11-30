@@ -13,6 +13,7 @@ using Datadog.Trace.Debugger.Instrumentation.Collections;
 using Datadog.Trace.Debugger.RateLimiting;
 using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.Tests.Telemetry;
+using FluentAssertions;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -298,11 +299,11 @@ public class ProbeProcessorTests
 
         var shouldProcess = processor.TryBeginProcess(in probeData, out var snapshotCreator);
 
-        Assert.False(shouldProcess);
-        Assert.Null(snapshotCreator);
-        Assert.Equal(1, perProbeSampler.SampleCalls);
-        Assert.Equal(1, globalRateLimiter.ShouldSampleCallCount);
-        Assert.Equal("snapshot-probe", globalRateLimiter.LastProbeId);
+        shouldProcess.Should().BeFalse();
+        snapshotCreator.Should().BeNull();
+        perProbeSampler.SampleCalls.Should().Be(1);
+        globalRateLimiter.ShouldSampleCallCount.Should().Be(1);
+        globalRateLimiter.LastProbeId.Should().Be("snapshot-probe");
         collector.AssertHasCount("events.skipped", "reason:rateLimitGlobal", "event_type:snapshot");
     }
 
@@ -318,10 +319,10 @@ public class ProbeProcessorTests
 
         var shouldProcess = processor.TryBeginProcess(in probeData, out var snapshotCreator);
 
-        Assert.False(shouldProcess);
-        Assert.Null(snapshotCreator);
-        Assert.Equal(1, perProbeSampler.SampleCalls);
-        Assert.Equal(0, globalRateLimiter.ShouldSampleCallCount);
+        shouldProcess.Should().BeFalse();
+        snapshotCreator.Should().BeNull();
+        perProbeSampler.SampleCalls.Should().Be(1);
+        globalRateLimiter.ShouldSampleCallCount.Should().Be(0);
         collector.AssertHasCount("events.skipped", "reason:rateLimitProbe", "event_type:snapshot");
     }
 

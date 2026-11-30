@@ -69,7 +69,7 @@ public class CoordinatedSamplingTests
         Assert.Equal(1, firstSampler.SampleCalls);
         Assert.Equal(0, secondSampler.SampleCalls);
         Assert.Equal(0, thirdSampler.SampleCalls);
-        Assert.Equal(firstDecision ? 1 : 0, firstGlobalLimiter.ShouldSampleCallCount);
+        firstGlobalLimiter.ShouldSampleCallCount.Should().Be(firstDecision ? 1 : 0);
         Assert.Equal(0, secondGlobalLimiter.ShouldSampleCallCount);
         Assert.Equal(0, thirdGlobalLimiter.ShouldSampleCallCount);
 
@@ -166,7 +166,7 @@ public class CoordinatedSamplingTests
 
         Assert.Equal(expectedSnapshots, snapshots);
         Assert.Equal(expectedSampleCalls, sampler.SampleCalls);
-        Assert.Equal(firstDecision ? expectedSampleCalls : 0, globalLimiter.ShouldSampleCallCount);
+        globalLimiter.ShouldSampleCallCount.Should().Be(firstDecision ? expectedSampleCalls : 0);
         globalLimiter.CountSnapshotCallCount.Should().Be(Math.Max(expectedSnapshots - 1, 0));
     }
 
@@ -266,7 +266,8 @@ public class CoordinatedSamplingTests
             }
         }
 
-        // Had the outage not charged the probe, its sampler would make up the missed samples: about 13 at once.
+        // The sampler is random, so this sums several runs. Had the outage not charged the probe, the sampler would make
+        // up the missed samples in one burst.
         firstWindowAfterOutage.Should().BeLessThan(4 * runs);
     }
 
@@ -404,7 +405,7 @@ public class CoordinatedSamplingTests
         {
             entered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
             var check = Task.Run(() => coordinator.IsDropKnown("second"));
-            (await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(check, "IsDropKnown waited on the deciding Sample()");
+            (await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(check);
             (await check).Should().BeFalse();
         }
         finally
