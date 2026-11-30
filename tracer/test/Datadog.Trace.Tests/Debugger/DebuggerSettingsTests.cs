@@ -323,18 +323,20 @@ namespace Datadog.Trace.Tests.Debugger
             settings.UploadFlushIntervalMilliseconds.Should().Be(expected);
         }
 
-        [Fact]
-        public void UploadIntervalSeconds_TakesPrecedenceOverUploadFlushInterval()
+        [Theory]
+        [InlineData("0.5", 500)]
+        [InlineData("0", 0)]
+        public void UploadIntervalSeconds_TakesPrecedenceOverUploadFlushInterval(string seconds, int expected)
         {
             var settings = new DebuggerSettings(
                 new NameValueConfigurationSource(new()
                 {
-                    { ConfigurationKeys.Debugger.UploadIntervalSeconds, "0.5" },
+                    { ConfigurationKeys.Debugger.UploadIntervalSeconds, seconds },
                     { ConfigurationKeys.Debugger.UploadFlushInterval, "1500" },
                 }),
                 NullConfigurationTelemetry.Instance);
 
-            settings.UploadFlushIntervalMilliseconds.Should().Be(500);
+            settings.UploadFlushIntervalMilliseconds.Should().Be(expected);
         }
 
         [Theory]

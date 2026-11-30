@@ -99,7 +99,7 @@ internal static partial class ConfigurationKeys
 
         /// <summary>
         /// Configuration key for the interval (in seconds) between flushing snapshots and statuses.
-        /// Accepts fractions of a second, for example 0.1. 0 means dynamic.
+        /// Accepts fractions of a second, for example 0.1. 0 means dynamic. Other values are clamped to 0.1-2 seconds.
         /// Takes precedence over <see cref="ConfigurationKeys.Debugger.UploadFlushInterval"/>, which is used when this key is not set or invalid.
         /// </summary>
         public const string UploadIntervalSeconds = "DD_DYNAMIC_INSTRUMENTATION_UPLOAD_INTERVAL_SECONDS";
