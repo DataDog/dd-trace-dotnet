@@ -25,14 +25,6 @@ static constexpr auto SignalLockTimeout = std::chrono::microseconds(500);
 
 namespace {
 
-void AddUniqueModule(std::vector<ModuleID>& modules, ModuleID moduleId)
-{
-    if (moduleId != 0 && std::find(modules.begin(), modules.end(), moduleId) == modules.end())
-    {
-        modules.push_back(moduleId);
-    }
-}
-
 // RAII guard that blocks the profiler signals (SIGPROF for the timer_create CPU
 // profiler, SIGUSR1 for wall-time stack collection) for the duration of a cache
 // write. This guarantees the writing thread cannot be interrupted by a profiler
@@ -347,226 +339,11 @@ void ManagedCodeCache::AddFunctionImpl(FunctionID functionId, ReJITID rejitId, b
         return;
     }
 
-    std::vector<ModuleID> ownerModules;
-    if (!isDynamic)
-    {
-        ownerModules = GetFunctionModules(functionId);
-    }
-
-    std::lock_guard<std::mutex> unloadIndexLock(_unloadIndexMutex);
-
-    auto& pages = _functionPages[functionId];
-    for (const auto& range : ranges)
-    {
-        const uint64_t startPage = GetPageNumber(range.startAddress);
-        const uint64_t endPage = GetPageNumber(range.endAddress);
-        for (uint64_t page = startPage; page <= endPage; ++page)
-        {
-            auto it = std::lower_bound(pages.begin(), pages.end(), page);
-            if (it == pages.end() || *it != page)
-            {
-                pages.insert(it, page);
-            }
-        }
-    }
-
-    if (!ownerModules.empty())
-    {
-        auto& funcModules = _functionModules[functionId];
-        for (ModuleID modId : ownerModules)
-        {
-            AddUniqueModule(funcModules, modId);
-            _moduleFunctions[modId].insert(functionId);
-        }
-    }
-
     // The write is performed synchronously. AddFunctionRangesToCache blocks the
     // profiler signals while it holds the writer locks, so the calling (managed)
     // thread cannot be interrupted into a signal handler that would try to take a
     // reader lock on the same mutex (which would otherwise deadlock).
     AddFunctionRangesToCache(std::move(ranges));
-}
-
-void ManagedCodeCache::RemoveFunction(FunctionID functionId)
-{
-    std::lock_guard<std::mutex> unloadIndexLock(_unloadIndexMutex);
-
-    auto pagesIt = _functionPages.find(functionId);
-    if (pagesIt == _functionPages.end())
-    {
-        return;
-    }
-
-    std::vector<uint64_t> affectedPages = std::move(pagesIt->second);
-    _functionPages.erase(pagesIt);
-
-    auto fmIt = _functionModules.find(functionId);
-    if (fmIt != _functionModules.end())
-    {
-        for (ModuleID modId : fmIt->second)
-        {
-            auto modIt = _moduleFunctions.find(modId);
-            if (modIt != _moduleFunctions.end())
-            {
-                modIt->second.erase(functionId);
-                if (modIt->second.empty())
-                {
-                    _moduleFunctions.erase(modIt);
-                }
-            }
-        }
-        _functionModules.erase(fmIt);
-    }
-
-    if (!affectedPages.empty())
-    {
-        std::unordered_set<FunctionID> singleFunc{functionId};
-        EraseFunctionsFromPages(affectedPages, singleFunc);
-    }
-}
-
-std::vector<ModuleID> ManagedCodeCache::GetFunctionModules(FunctionID functionId)
-{
-    std::vector<ModuleID> modules;
-    if (_profilerInfo == nullptr)
-    {
-        return modules;
-    }
-
-    constexpr int MaxTypeArgDepth = 8;
-    constexpr ULONG32 StackTypeArgsCapacity = 8;
-
-    ClassID classId = 0;
-    ModuleID moduleId = 0;
-    ULONG32 numMethodTypeArgs = 0;
-
-    HRESULT hr = _profilerInfo->GetFunctionInfo2(
-        functionId,
-        /*clrFrameInfo*/ 0,
-        &classId,
-        &moduleId,
-        /*pToken*/ nullptr,
-        /*cTypeArgs*/ 0,
-        &numMethodTypeArgs,
-        /*typeArgs*/ nullptr);
-
-    if (FAILED(hr))
-    {
-        if (SUCCEEDED(_profilerInfo->GetFunctionInfo(functionId, &classId, &moduleId, nullptr)))
-        {
-            AddUniqueModule(modules, moduleId);
-            if (classId != 0)
-            {
-                CollectClassModules(classId, /*depth*/ 0, modules);
-            }
-        }
-        return modules;
-    }
-
-    AddUniqueModule(modules, moduleId);
-
-    if (classId != 0)
-    {
-        CollectClassModules(classId, /*depth*/ 0, modules);
-    }
-
-    if (numMethodTypeArgs > 0)
-    {
-        ClassID stackArgs[StackTypeArgsCapacity];
-        std::vector<ClassID> heapArgs;
-        ClassID* argsPtr = stackArgs;
-        ULONG32 capacity = StackTypeArgsCapacity;
-        if (numMethodTypeArgs > StackTypeArgsCapacity)
-        {
-            heapArgs.resize(numMethodTypeArgs);
-            argsPtr = heapArgs.data();
-            capacity = numMethodTypeArgs;
-        }
-
-        ULONG32 fetchedArgs = 0;
-        if (SUCCEEDED(_profilerInfo->GetFunctionInfo2(
-                functionId, 0, nullptr, nullptr, nullptr, capacity, &fetchedArgs, argsPtr)))
-        {
-            const ULONG32 count = (std::min)(fetchedArgs, capacity);
-            for (ULONG32 i = 0; i < count && count <= 1024; ++i)
-            {
-                if (argsPtr[i] != 0)
-                {
-                    CollectClassModules(argsPtr[i], /*depth*/ 0, modules);
-                }
-            }
-        }
-    }
-
-    (void)MaxTypeArgDepth;
-    return modules;
-}
-
-void ManagedCodeCache::CollectClassModules(ClassID classId, int depth, std::vector<ModuleID>& modules)
-{
-    constexpr int MaxTypeArgDepth = 8;
-    constexpr ULONG32 StackTypeArgsCapacity = 8;
-
-    if (classId == 0 || depth > MaxTypeArgDepth || _profilerInfo == nullptr)
-    {
-        return;
-    }
-
-    CorElementType baseElemType = ELEMENT_TYPE_END;
-    ClassID baseClassId = 0;
-    ULONG rank = 0;
-    if (_profilerInfo->IsArrayClass(classId, &baseElemType, &baseClassId, &rank) == S_OK)
-    {
-        if (baseClassId != 0 && baseClassId != classId)
-        {
-            CollectClassModules(baseClassId, depth + 1, modules);
-        }
-        return;
-    }
-
-    ModuleID classModuleId = 0;
-    ClassID parentClassId = 0;
-    ULONG32 numClassTypeArgs = 0;
-    HRESULT hr = _profilerInfo->GetClassIDInfo2(
-        classId, &classModuleId, nullptr, &parentClassId, 0, &numClassTypeArgs, nullptr);
-    if (FAILED(hr))
-    {
-        if (SUCCEEDED(_profilerInfo->GetClassIDInfo(classId, &classModuleId, nullptr)))
-        {
-            AddUniqueModule(modules, classModuleId);
-        }
-        return;
-    }
-
-    AddUniqueModule(modules, classModuleId);
-
-    if (numClassTypeArgs > 0)
-    {
-        ClassID stackArgs[StackTypeArgsCapacity];
-        std::vector<ClassID> heapArgs;
-        ClassID* argsPtr = stackArgs;
-        ULONG32 capacity = StackTypeArgsCapacity;
-        if (numClassTypeArgs > StackTypeArgsCapacity)
-        {
-            heapArgs.resize(numClassTypeArgs);
-            argsPtr = heapArgs.data();
-            capacity = numClassTypeArgs;
-        }
-
-        ULONG32 fetchedArgs = 0;
-        if (SUCCEEDED(_profilerInfo->GetClassIDInfo2(
-                classId, nullptr, nullptr, nullptr, capacity, &fetchedArgs, argsPtr)))
-        {
-            const ULONG32 count = (std::min)(fetchedArgs, capacity);
-            for (ULONG32 i = 0; i < count && count <= 1024; ++i)
-            {
-                if (argsPtr[i] != 0 && argsPtr[i] != classId)
-                {
-                    CollectClassModules(argsPtr[i], depth + 1, modules);
-                }
-            }
-        }
-    }
 }
 
 // Maybe rename this into OnModuleLoaded
@@ -597,123 +374,28 @@ void ManagedCodeCache::AddModule(ModuleID moduleId)
     AddModuleRangesToCache(std::move(moduleCodeRanges));
 }
 
-std::vector<FunctionID> ManagedCodeCache::RemoveModule(ModuleID moduleId)
+void ManagedCodeCache::RemoveModule(ModuleID moduleId)
 {
     auto moduleCodeRanges = GetModuleCodeRanges(moduleId);
-    if (!moduleCodeRanges.empty())
+    if (moduleCodeRanges.empty())
     {
-        // Block profiler signals while holding the writer lock so this thread cannot
-        // be interrupted into a signal handler that would deadlock on the same mutex.
-        ScopedProfilerSignalBlocker signalBlocker;
-        std::unique_lock<CodeCacheMutex> moduleLock(_modulesMutex);
-        for (auto const& range : moduleCodeRanges)
-        {
-            auto it = std::find_if(_modulesCodeRanges.begin(), _modulesCodeRanges.end(),
-             [&range](const ModuleCodeRange& r) {
-                return r.startAddress == range.startAddress && r.endAddress == range.endAddress;
-            });
-            if (it != _modulesCodeRanges.end())
-            {
-                it->isRemoved = true;
-            }
-        }
+        return;
     }
 
-    std::vector<FunctionID> unloadedFunctions;
-    std::lock_guard<std::mutex> unloadIndexLock(_unloadIndexMutex);
-
-    auto modIt = _moduleFunctions.find(moduleId);
-    if (modIt == _moduleFunctions.end())
-    {
-        return unloadedFunctions;
-    }
-
-    std::unordered_set<FunctionID> funcsToRemove = std::move(modIt->second);
-    _moduleFunctions.erase(modIt);
-
-    unloadedFunctions.reserve(funcsToRemove.size());
-    std::vector<uint64_t> affectedPages;
-
-    for (FunctionID funcId : funcsToRemove)
-    {
-        unloadedFunctions.push_back(funcId);
-
-        auto pagesIt = _functionPages.find(funcId);
-        if (pagesIt != _functionPages.end())
-        {
-            for (uint64_t page : pagesIt->second)
-            {
-                auto insertIt = std::lower_bound(affectedPages.begin(), affectedPages.end(), page);
-                if (insertIt == affectedPages.end() || *insertIt != page)
-                {
-                    affectedPages.insert(insertIt, page);
-                }
-            }
-            _functionPages.erase(pagesIt);
-        }
-
-        auto fmIt = _functionModules.find(funcId);
-        if (fmIt != _functionModules.end())
-        {
-            for (ModuleID otherModId : fmIt->second)
-            {
-                if (otherModId == moduleId)
-                {
-                    continue;
-                }
-                auto otherIt = _moduleFunctions.find(otherModId);
-                if (otherIt != _moduleFunctions.end())
-                {
-                    otherIt->second.erase(funcId);
-                    if (otherIt->second.empty())
-                    {
-                        _moduleFunctions.erase(otherIt);
-                    }
-                }
-            }
-            _functionModules.erase(fmIt);
-        }
-    }
-
-    if (!affectedPages.empty())
-    {
-        EraseFunctionsFromPages(affectedPages, funcsToRemove);
-    }
-
-    return unloadedFunctions;
-}
-
-void ManagedCodeCache::EraseFunctionsFromPages(
-    const std::vector<uint64_t>& sortedPages,
-    const std::unordered_set<FunctionID>& funcsToRemove)
-{
+    // Block profiler signals while holding the writer lock so this thread cannot
+    // be interrupted into a signal handler that would deadlock on the same mutex.
     ScopedProfilerSignalBlocker signalBlocker;
-    std::shared_lock<CodeCacheMutex> mapLock(_pagesMutex);
-
-    std::vector<PagesMap::iterator> pageIters;
-    std::vector<std::unique_lock<CodeCacheMutex>> pageLocks;
-    pageIters.reserve(sortedPages.size());
-    pageLocks.reserve(sortedPages.size());
-
-    for (uint64_t page : sortedPages)
+    std::unique_lock<CodeCacheMutex> moduleLock(_modulesMutex);
+    for (auto const& range : moduleCodeRanges)
     {
-        auto pageIt = _pagesMap.find(page);
-        if (pageIt != _pagesMap.end())
+        auto it = std::find_if(_modulesCodeRanges.begin(), _modulesCodeRanges.end(),
+         [&range](const ModuleCodeRange& r) {
+            return r.startAddress == range.startAddress && r.endAddress == range.endAddress;
+        });
+        if (it != _modulesCodeRanges.end())
         {
-            pageIters.push_back(pageIt);
-            pageLocks.emplace_back(pageIt->second.lock);
+            it->isRemoved = true;
         }
-    }
-
-    for (auto pageIt : pageIters)
-    {
-        auto& ranges = pageIt->second.ranges;
-        ranges.erase(
-            std::remove_if(ranges.begin(), ranges.end(),
-                [&funcsToRemove](const CodeRange& r) {
-                    return funcsToRemove.find(r.functionId) != funcsToRemove.end();
-                }),
-            ranges.end());
     }
 }
 

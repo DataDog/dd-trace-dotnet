@@ -107,10 +107,10 @@ class IConfiguration;
 // GC_TRIGGERS / kP2EETriggers on .NET Framework and .NET Core 2.1-9.0).
 //
 // Exact duplicate ranges (e.g. Tier 0 re-reported alongside Tier 1) are
-// skipped. Ranges for unloaded collectible modules and dynamic methods are
-// evicted immediately during ModuleUnloadStarted and DynamicMethodUnloaded via
-// a non-signal side index, while overlapping ranges are also replaced on insert
-// as defense-in-depth on address reuse.
+// skipped, while overlapping ranges are replaced on insert when an address is
+// reused by a later JIT compilation. Immediate eviction during the async
+// window between ModuleUnloadStarted and SamplesCollector resolution is tracked
+// separately in PROF-16962.
 class ManagedCodeCache {
 public:
     static constexpr FunctionID InvalidFunctionId = -1;
@@ -139,9 +139,8 @@ public:
     // isDynamic is true only when called from DynamicMethodJITCompilationFinished
     void AddFunction(FunctionID functionId, ReJITID rejitId, bool isDynamic);
     void AddFunction(FunctionID functionId, bool isDynamic);
-    void RemoveFunction(FunctionID functionId);
     void AddModule(ModuleID moduleId);
-    std::vector<FunctionID> RemoveModule(ModuleID moduleId);
+    void RemoveModule(ModuleID moduleId);
 
     bool Initialize();
 
@@ -220,10 +219,7 @@ public:
 private:
 #endif
     std::vector<ModuleCodeRange> GetModuleCodeRanges(ModuleID moduleId);
-    std::vector<ModuleID> GetFunctionModules(FunctionID functionId);
-    void CollectClassModules(ClassID classId, int depth, std::vector<ModuleID>& modules);
     void InsertCodeRangeAcrossPages(const CodeRange& range);
-    void EraseFunctionsFromPages(const std::vector<uint64_t>& sortedPages, const std::unordered_set<FunctionID>& funcsToRemove);
     static void UpsertCodeRangeInPage(std::vector<CodeRange>& ranges, const CodeRange& range);
     static void PurgeOverlappingRangesFromPage(std::vector<CodeRange>& ranges, const CodeRange& range);
 
@@ -237,15 +233,6 @@ private:
     // Coarse lock ONLY for modifying the map structure itself
     // (adding/removing pages, not modifying page contents)
     mutable CodeCacheMutex _pagesMutex;
-
-    // Non-signal side index for ModuleUnloadStarted / DynamicMethodUnloaded eviction.
-    // Never acquired on signal-handler read paths (IsManaged).
-    // Lock hierarchy when combined with cache locks:
-    //   _unloadIndexMutex -> ScopedProfilerSignalBlocker -> _pagesMutex -> PageEntry::lock (ascending)
-    std::mutex _unloadIndexMutex;
-    std::unordered_map<FunctionID, std::vector<uint64_t>> _functionPages;
-    std::unordered_map<FunctionID, std::vector<ModuleID>> _functionModules;
-    std::unordered_map<ModuleID, std::unordered_set<FunctionID>> _moduleFunctions;
     
     // Non-owning profiler interfaces (lifetime managed by CorProfilerCallback):
     // ICorProfilerInfo4 is available in .NET Framework 4.5+;

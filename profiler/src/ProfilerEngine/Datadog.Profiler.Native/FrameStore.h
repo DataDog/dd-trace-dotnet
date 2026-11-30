@@ -7,7 +7,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <shared_mutex>
 #include <unordered_map>
 #include <string>
 #include <vector>
@@ -58,7 +57,6 @@ public:
     std::pair<bool, FrameInfoView> GetFrame(uintptr_t instructionPointer) override;
     bool GetTypeName(ClassID classId, std::string& name) override;
     bool GetTypeName(ClassID classId, std::string_view& name) override;
-    void OnModuleUnloaded(ModuleID moduleId, const std::vector<FunctionID>& unloadedFunctions) override;
 
     // Memory measurement (IMemoryFootprintProvider)
     size_t GetMemorySize() const override;
@@ -177,7 +175,6 @@ private:
         std::string Frame;
         std::string_view Filename;
         std::uint32_t StartLine;
-        ModuleID ModuleId = 0;
 
         operator FrameInfoView() const
         {
@@ -188,19 +185,12 @@ private:
     ICorProfilerInfo4* _pCorProfilerInfo;
     IDebugInfoStore* _pDebugInfoStore;
 
-    // Synchronizes in-flight GetFrame() resolution with ModuleUnloadStarted teardown.
-    mutable std::shared_mutex _unloadMutex;
-
     // mutable to allow locking in const methods (e.g., GetMemorySize, LogMemoryBreakdown)
     mutable std::mutex _methodsLock;
     mutable std::mutex _nativeLock;
 
     // frame relate caches functions
     std::unordered_map<FunctionID, FrameInfo> _methods;
-    // Extracted nodes from unloaded collectible modules kept alive so existing FrameInfoView
-    // string_views (including SSO inline std::string buffers) remain valid until shutdown,
-    // while unlinking FunctionID keys so reused MethodDesc* addresses re-resolve cleanly.
-    std::vector<std::unordered_map<FunctionID, FrameInfo>::node_type> _retiredMethodNodes;
     mutable std::mutex _typesLock;
     std::unordered_map<ClassID, TypeDesc> _types;
     std::unordered_map<std::string, std::string> _framePerNativeModule;

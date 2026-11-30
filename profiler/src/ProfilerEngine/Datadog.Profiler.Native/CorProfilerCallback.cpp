@@ -1739,7 +1739,7 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::Initialize(IUnknown* corProfilerI
 
     if (_pConfiguration->UseManagedCodeCache())
     {
-        eventMask |= COR_PRF_MONITOR_JIT_COMPILATION | COR_PRF_ENABLE_REJIT | COR_PRF_MONITOR_MODULE_LOADS;
+        eventMask |= COR_PRF_MONITOR_JIT_COMPILATION | COR_PRF_ENABLE_REJIT;
     }
 
     if (_pConfiguration->IsExceptionProfilingEnabled())
@@ -1771,10 +1771,6 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::Initialize(IUnknown* corProfilerI
     {
         // listen to CLR events via ICorProfilerCallback
         DWORD highMask = COR_PRF_HIGH_MONITOR_EVENT_PIPE;
-        if (_pConfiguration->UseManagedCodeCache() && _pCorProfilerInfoCodeCache != nullptr)
-        {
-            highMask |= COR_PRF_HIGH_MONITOR_DYNAMIC_FUNCTION_UNLOADS;
-        }
         hr = _pCorProfilerInfo->SetEventMask2(eventMask, highMask);
         if (FAILED(hr))
         {
@@ -1909,16 +1905,6 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::Initialize(IUnknown* corProfilerI
         if (_pHeapSnapshotManager != nullptr)
         {
             _pHeapSnapshotManager->SetRuntimeSessionParameters(activatedKeywords, verbosity);
-        }
-    }
-    else if (_pConfiguration->UseManagedCodeCache() && _pCorProfilerInfoCodeCache != nullptr)
-    {
-        DWORD highMask = COR_PRF_HIGH_MONITOR_DYNAMIC_FUNCTION_UNLOADS;
-        hr = _pCorProfilerInfo->SetEventMask2(eventMask, highMask);
-        if (FAILED(hr))
-        {
-            Log::Error("SetEventMask2(0x", std::hex, eventMask, ", 0x", std::hex, highMask, ") returned an unexpected result: 0x", std::hex, hr, std::dec, ".");
-            return E_FAIL;
         }
     }
     else
@@ -2290,12 +2276,6 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleLoadFinished(ModuleID modul
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadStarted(ModuleID moduleId)
 {
-    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
-    if (!engineGuard.IsActive())
-    {
-        return S_OK;
-    }
-
     if (_pHeapSnapshotManager != nullptr)
     {
         // Notified here rather than from ModuleUnloadFinished so that the ClassIDs of the
@@ -2303,22 +2283,15 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadStarted(ModuleID modu
         _pHeapSnapshotManager->OnModuleUnloaded();
     }
 
-    std::vector<FunctionID> unloadedFunctions;
-    if (_managedCodeCache != nullptr)
-    {
-        unloadedFunctions = _managedCodeCache->RemoveModule(moduleId);
-    }
-
-    if (_pFrameStore != nullptr)
-    {
-        _pFrameStore->OnModuleUnloaded(moduleId, unloadedFunctions);
-    }
-
     return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadFinished(ModuleID moduleId, HRESULT hrStatus)
 {
+    if (_managedCodeCache != nullptr)
+    {
+        _managedCodeCache->RemoveModule(moduleId);
+    }
     return S_OK;
 }
 
@@ -2968,10 +2941,6 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::DynamicMethodJITCompilationFinish
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::DynamicMethodUnloaded(FunctionID functionId)
 {
-    if (_isInitialized.load(std::memory_order_relaxed) && _managedCodeCache != nullptr && !_pSsiManager->IsProfilingPermanentlyDisabled())
-    {
-        _managedCodeCache->RemoveFunction(functionId);
-    }
     return S_OK;
 }
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::EventPipeEventDelivered(EVENTPIPE_PROVIDER provider,
