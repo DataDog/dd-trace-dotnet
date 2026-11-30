@@ -117,6 +117,21 @@ public class AzureStorageQueuesCommonTests
     }
 
     [Fact]
+    public void GetPayloadSize_CountsRawBytesOfNonUtf8Body()
+    {
+        var body = new FakeBinaryData([0xFF, 0xFE, 0x00]);
+
+        AzureStorageQueuesCommon.GetPayloadSize(body).Should().Be(3);
+    }
+
+    [Fact]
+    public void GetPayloadSize_NullOrUnrecognizedBody_ReturnsZero()
+    {
+        AzureStorageQueuesCommon.GetPayloadSize(null).Should().Be(0);
+        AzureStorageQueuesCommon.GetPayloadSize("not binary data").Should().Be(0);
+    }
+
+    [Fact]
     public async Task InjectPathwayContextIntoMessageText_ClientSideEncryptionEnvelope_ReturnsOriginalText()
     {
         var dataStreamsManager = GetDataStreamsManager();
@@ -233,5 +248,10 @@ public class AzureStorageQueuesCommonTests
         }
 
         return count;
+    }
+
+    public sealed class FakeBinaryData(byte[] bytes)
+    {
+        public ReadOnlyMemory<byte> ToMemory() => bytes;
     }
 }

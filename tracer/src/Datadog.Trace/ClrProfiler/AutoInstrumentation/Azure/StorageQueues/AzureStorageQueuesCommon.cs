@@ -15,6 +15,7 @@ using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Schema;
 using Datadog.Trace.DataStreamsMonitoring;
+using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Util;
@@ -72,6 +73,9 @@ internal static class AzureStorageQueuesCommon
                 $"type:{QueueTypeTag}",
             ]));
     }
+
+    internal static int GetPayloadSize(object? body)
+        => body?.TryDuckCast<IBinaryData>(out var binaryData) == true ? binaryData.ToMemory().Length : 0;
 
     internal static CallTargetState CreateScope(Tracer tracer, string spanKind, string? queueName)
     {

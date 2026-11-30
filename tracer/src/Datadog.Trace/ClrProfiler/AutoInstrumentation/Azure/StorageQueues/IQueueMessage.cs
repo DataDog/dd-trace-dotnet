@@ -17,6 +17,8 @@ internal interface IQueueMessage
 
     string? MessageText { get; }
 
+    object? Body { get; }
+
     DateTimeOffset? InsertedOn { get; }
 
     long DequeueCount { get; }
