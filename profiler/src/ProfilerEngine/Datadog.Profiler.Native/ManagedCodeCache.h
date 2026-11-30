@@ -98,6 +98,13 @@ class IConfiguration;
 // callbacks), and runtimes without ICorProfilerInfo9 (.NET Framework 4.x)
 // continue to use GetCodeInfo2.
 //
+// .NET Framework limitation: ICorProfilerInfo9 is unavailable on .NET Framework
+// (max is ICorProfilerInfo8 in 4.7.2+), so regular JIT/NGen methods work via
+// GetCodeInfo2, but ReJIT ranges are not cached. To support ReJIT on .NET
+// Framework, fall back to ICorProfilerInfo4::GetCodeInfo3(functionId, rejitId)
+// inside ReJITCompilationFinished only (it is synchronous and declared
+// GC_TRIGGERS / kP2EETriggers on .NET Framework and .NET Core 2.1-9.0).
+//
 // Exact duplicate ranges (e.g. Tier 0 re-reported alongside Tier 1) are
 // skipped, while overlapping ranges are replaced on insert so collectible
 // assembly unloads and subsequent address reuse never return stale functions.
