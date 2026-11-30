@@ -13,7 +13,7 @@ using Datadog.Trace.Logging;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
 {
-    internal readonly struct KinesisContextAdapter : IHeadersCollection, IBinaryHeadersCollection
+    internal readonly struct KinesisContextAdapter : IHeadersCollection
     {
         private readonly Dictionary<string, List<string>> headers = new Dictionary<string, List<string>>();
 
