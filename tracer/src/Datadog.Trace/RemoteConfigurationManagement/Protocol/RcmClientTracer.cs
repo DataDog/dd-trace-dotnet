@@ -24,15 +24,17 @@ namespace Datadog.Trace.RemoteConfigurationManagement.Protocol
             string? appVersion,
             List<string> tags,
             IReadOnlyCollection<string>? processTags)
+            : this(runtimeId, tracerVersion, new(service, env, appVersion, processTags), tags)
+        {
+        }
+
+        private RcmClientTracer(string runtimeId, string tracerVersion, RcmClientTarget target, List<string> tags)
         {
             RuntimeId = runtimeId;
             TracerVersion = tracerVersion;
             Language = TracerConstants.Language;
-            Service = service;
-            Env = env;
-            AppVersion = appVersion;
+            Target = target;
             Tags = tags ?? [];
-            ProcessTags = processTags;
         }
 
         [JsonIgnore]
@@ -48,32 +50,35 @@ namespace Datadog.Trace.RemoteConfigurationManagement.Protocol
         public string? TracerVersion { get; }
 
         [JsonProperty("service")]
-        public string? Service { get; }
+        public string? Service => Target.Service;
 
         [JsonProperty("process_tags")]
-        public IReadOnlyCollection<string>? ProcessTags { get; }
+        public IReadOnlyCollection<string>? ProcessTags => Target.ProcessTags;
 
         [JsonProperty("extra_services")]
         public string[]? ExtraServices { get; set; }
 
         [JsonProperty("env")]
-        public string? Env { get; }
+        public string? Env => Target.Env;
 
         [JsonProperty("app_version")]
-        public string? AppVersion { get; }
+        public string? AppVersion => Target.AppVersion;
 
         [JsonProperty("tags")]
         public List<string> Tags { get; }
 
+        [JsonIgnore]
+        internal RcmClientTarget Target { get; }
+
+        [JsonIgnore]
+        internal long TargetGeneration { get; set; }
+
         public static RcmClientTracer Create(
             string runtimeId,
             string tracerVersion,
-            string service,
-            string env,
-            string? appVersion,
-            ReadOnlyDictionary<string, string> globalTags,
-            IReadOnlyCollection<string>? processTags)
-            => new(runtimeId, tracerVersion, service, env, appVersion, GetTags(env, appVersion, globalTags), processTags);
+            RcmClientTarget target,
+            ReadOnlyDictionary<string, string> globalTags)
+            => new(runtimeId, tracerVersion, target, GetTags(target.Env, target.AppVersion, globalTags));
 
         private static List<string> GetTags(string? environment, string? serviceVersion, ReadOnlyDictionary<string, string>? globalTags)
         {

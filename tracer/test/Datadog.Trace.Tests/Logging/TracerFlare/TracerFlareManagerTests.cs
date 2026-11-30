@@ -124,7 +124,7 @@ public class TracerFlareManagerTests
     }
 
     [Fact]
-    public async Task WhenSentinelIsAlreadySet_DoesNotSend_ReturnsSuccess()
+    public async Task WhenClaimCannotBeCreatedOrRead_DoesNotSend_ReportsUnknownOutcome()
     {
         var requestMock = new Mock<IApiRequestFactory>();
         var manager = new TracerFlareManager(
@@ -133,21 +133,83 @@ public class TracerFlareManagerTests
             NullTelemetryController.Instance,
             new TracerFlareApi(requestMock.Object));
 
-        // pre-create the sentinel, to simulate another tracer catching it
-        var configId = Guid.NewGuid().ToString();
-        DebugLogReader.TryToCreateSentinelFile(_logsDir, configId);
-
-        var result = await manager.TrySendDebugLogs(ConfigPath, _validConfigBytes, configId, _logsDir);
+        var result = await manager.TrySendDebugLogs(ConfigPath, _validConfigBytes, _requestId, Path.Combine(_logsDir, "missing"));
 
         result.Filename.Should().Be(ConfigPath);
-        result.ApplyState.Should().Be(ApplyStates.ACKNOWLEDGED);
-        result.Error.Should().BeNull();
+        result.ApplyState.Should().Be(ApplyStates.ERROR);
+        result.Error.Should().Be("The debug log upload outcome is unavailable");
         requestMock.Verify(x => x.Create(It.IsAny<Uri>()), Times.Never);
     }
 
     [Fact]
-    public async Task WhenShouldShip_SendsRequest_ReturnsSuccess()
+    public async Task WhenLegacySentinelAndAbandonedReservationExist_AcknowledgesImmediately()
     {
+        var claimPath = Path.Combine(_logsDir, $"dotnet-tracer-sentinel-{_requestId}.log");
+        File.WriteAllBytes(claimPath + ".pending", [3]);
+        File.WriteAllBytes(claimPath, []);
+        var requests = new TestRequestFactory();
+        var manager = new TracerFlareManager(
+            new DiscoveryServiceMock(),
+            Mock.Of<IRcmSubscriptionManager>(),
+            NullTelemetryController.Instance,
+            new TracerFlareApi(requests));
+
+        var upload = manager.TrySendDebugLogs(ConfigPath, _validConfigBytes, _requestId, _logsDir);
+
+        upload.IsCompleted.Should().BeTrue();
+        var result = await upload;
+        result.Filename.Should().Be(ConfigPath);
+        result.ApplyState.Should().Be(ApplyStates.ACKNOWLEDGED);
+        requests.RequestsSent.Should().BeEmpty();
+    }
+
+    [SkippableTheory]
+    [CombinatorialData]
+    public async Task WhenFirstUploadFailsDuringReplay_BothCallersReportTheError(bool directoryClaim)
+    {
+        Skip.If(directoryClaim && !LinuxFlareClaimDirectory.IsSupported, "Directory claims require Linux x64 or ARM64.");
+        if (directoryClaim)
+        {
+            Directory.CreateDirectory(Path.Combine(_logsDir, $"dotnet-tracer-sentinel-{_requestId}.log"));
+        }
+
+        var uploadStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishUpload = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failedRequests = new TestRequestFactory(
+            endpoint => new HeldUploadRequest(endpoint, uploadStarted, finishUpload.Task));
+        var original = new TracerFlareManager(
+            new DiscoveryServiceMock(),
+            Mock.Of<IRcmSubscriptionManager>(),
+            NullTelemetryController.Instance,
+            new TracerFlareApi(failedRequests));
+        var firstUpload = original.TrySendDebugLogs(ConfigPath, _validConfigBytes, _requestId, _logsDir);
+        (await Task.WhenAny(uploadStarted.Task, firstUpload)).Should().BeSameAs(uploadStarted.Task);
+
+        var replayRequests = new TestRequestFactory();
+        var successor = new TracerFlareManager(
+            new DiscoveryServiceMock(),
+            Mock.Of<IRcmSubscriptionManager>(),
+            NullTelemetryController.Instance,
+            new TracerFlareApi(replayRequests));
+        var waiting = successor.TrySendDebugLogs(ConfigPath, _validConfigBytes, _requestId, _logsDir);
+        var completedBeforeUpload = waiting.IsCompleted;
+        finishUpload.SetResult(true);
+        var outcomes = await Task.WhenAll(firstUpload, waiting);
+
+        completedBeforeUpload.Should().BeFalse();
+        outcomes[0].ApplyState.Should().Be(ApplyStates.ERROR);
+        outcomes[0].Error.Should().Contain("mock upload failed");
+        outcomes[1].ApplyState.Should().Be(ApplyStates.ERROR);
+        outcomes[1].Error.Should().Be("There was an error uploading the debug log archive");
+        failedRequests.RequestsSent.Should().ContainSingle();
+        replayRequests.RequestsSent.Should().BeEmpty();
+    }
+
+    [SkippableTheory]
+    [CombinatorialData]
+    public async Task WhenShouldShip_SendsRequest_ReturnsSuccess(bool directoryClaim)
+    {
+        Skip.If(directoryClaim && !LinuxFlareClaimDirectory.IsSupported, "Directory claims require Linux x64 or ARM64.");
         var requestFactory = new TestRequestFactory();
         var manager = new TracerFlareManager(
             new DiscoveryServiceMock(),
@@ -157,6 +219,10 @@ public class TracerFlareManagerTests
 
         // Create a new sentinel to make sure there's no flake
         var configId = Guid.NewGuid().ToString();
+        if (directoryClaim)
+        {
+            Directory.CreateDirectory(Path.Combine(_logsDir, $"dotnet-tracer-sentinel-{configId}.log"));
+        }
 
         var result = await manager.TrySendDebugLogs(ConfigPath, _validConfigBytes, configId, _logsDir);
 
@@ -164,6 +230,19 @@ public class TracerFlareManagerTests
         result.ApplyState.Should().Be(ApplyStates.ACKNOWLEDGED);
         result.Error.Should().BeNull();
 
+        var replay = await manager.TrySendDebugLogs(ConfigPath, _validConfigBytes, configId, _logsDir);
+        replay.ApplyState.Should().Be(ApplyStates.ACKNOWLEDGED);
         requestFactory.RequestsSent.Should().ContainSingle();
+    }
+
+    private sealed class HeldUploadRequest(Uri endpoint, TaskCompletionSource<bool> started, Task finishUpload)
+        : TestApiRequest(endpoint, statusCode: 500, responseContent: """{"error":"mock upload failed"}""")
+    {
+        public override async Task<IApiResponse> PostAsync(ArraySegment<byte> bytes, string contentType, string contentEncoding)
+        {
+            started.SetResult(true);
+            await finishUpload.ConfigureAwait(false);
+            return await base.PostAsync(bytes, contentType, contentEncoding).ConfigureAwait(false);
+        }
     }
 }

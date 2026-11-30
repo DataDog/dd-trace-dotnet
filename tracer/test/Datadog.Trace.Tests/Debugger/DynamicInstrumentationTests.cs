@@ -15,6 +15,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Configuration.ConfigurationSources;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Debugger;
 using Datadog.Trace.Debugger.Configurations;
@@ -26,10 +27,11 @@ using Datadog.Trace.Debugger.PInvoke;
 using Datadog.Trace.Debugger.ProbeStatuses;
 using Datadog.Trace.Debugger.RateLimiting;
 using Datadog.Trace.Debugger.Sink;
+using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.DogStatsd;
 using Datadog.Trace.RemoteConfigurationManagement;
-using Datadog.Trace.RemoteConfigurationManagement.Protocol;
 using FluentAssertions;
+using Newtonsoft.Json.Linq;
 using Xunit;
 using DebuggerSampling = Datadog.Trace.Debugger.Configurations.Models.Sampling;
 using ExpressionProbeInfo = Datadog.Trace.Debugger.Expressions.ProbeInfo;
@@ -42,15 +44,15 @@ namespace Datadog.Trace.Tests.Debugger;
 public class DynamicInstrumentationTests
 {
     [Fact]
-    public void DynamicInstrumentation_ResetsGlobalRateLimiterOnConstruction()
+    public async Task DynamicInstrumentation_ResetsGlobalRateLimiterWhenRuntimeStarts()
     {
         var settings = DebuggerSettings.FromSource(
-            new NameValueConfigurationSource(new() { { ConfigurationKeys.Debugger.DynamicInstrumentationEnabled, "0" }, }),
+            new NameValueConfigurationSource(new() { { ConfigurationKeys.Debugger.DynamicInstrumentationEnabled, "1" } }),
             NullConfigurationTelemetry.Instance);
 
         var globalRateLimiter = new GlobalRateLimiterMock();
 
-        _ = new DynamicInstrumentation(
+        using var debugger = new DynamicInstrumentation(
             settings,
             new DiscoveryServiceMock(),
             new RcmSubscriptionManagerMock(),
@@ -59,10 +61,13 @@ public class DynamicInstrumentationTests
             new LogUploaderMock(),
             new UploaderMock(),
             new ProbeStatusPollerMock(),
-            ConfigurationUpdater.Create(string.Empty, string.Empty, 0, globalRateLimiter),
+            ConfigurationUpdater.Create(static () => new(string.Empty, string.Empty), 0, globalRateLimiter),
             NoOpStatsd.Instance,
             globalRateLimiter);
 
+        globalRateLimiter.InitializeCallCount.Should().Be(0);
+        debugger.Initialize();
+        await WaitForInitializationAsync(debugger);
         globalRateLimiter.InitializeCallCount.Should().Be(1);
     }
 
@@ -86,7 +91,7 @@ public class DynamicInstrumentationTests
             logUploader,
             new UploaderMock(),
             new ProbeStatusPollerMock(),
-            ConfigurationUpdater.Create(string.Empty, string.Empty, 0, globalRateLimiter),
+            ConfigurationUpdater.Create(static () => new(string.Empty, string.Empty), 0, globalRateLimiter),
             NoOpStatsd.Instance,
             globalRateLimiter,
             memoryPressureMonitor);
@@ -122,7 +127,7 @@ public class DynamicInstrumentationTests
             logUploader,
             new UploaderMock(),
             new ProbeStatusPollerMock(),
-            ConfigurationUpdater.Create(string.Empty, string.Empty, 0, globalRateLimiter),
+            ConfigurationUpdater.Create(static () => new(string.Empty, string.Empty), 0, globalRateLimiter),
             NoOpStatsd.Instance,
             globalRateLimiter,
             memoryPressureMonitor);
@@ -153,7 +158,7 @@ public class DynamicInstrumentationTests
 
         var globalRateLimiter = new GlobalRateLimiterMock();
         var subscriptionManager = new RcmSubscriptionManagerMock();
-        var updater = ConfigurationUpdater.Create(string.Empty, string.Empty, 0, globalRateLimiter);
+        var updater = ConfigurationUpdater.Create(static () => new(string.Empty, string.Empty), 0, globalRateLimiter);
         var debugger = new DynamicInstrumentation(
             settings,
             new DiscoveryServiceMock(),
@@ -195,7 +200,7 @@ public class DynamicInstrumentationTests
 
         var globalRateLimiter = new GlobalRateLimiterMock();
         var subscriptionManager = new RcmSubscriptionManagerMock();
-        var updater = ConfigurationUpdater.Create(string.Empty, string.Empty, 0, globalRateLimiter);
+        var updater = ConfigurationUpdater.Create(static () => new(string.Empty, string.Empty), 0, globalRateLimiter);
         var debugger = new DynamicInstrumentation(
             settings,
             new DiscoveryServiceMock(),
@@ -262,7 +267,7 @@ public class DynamicInstrumentationTests
         var diagnosticsUploader = new UploaderMock();
         var probeStatusPoller = new ProbeStatusPollerMock();
         var globalRateLimiter = new GlobalRateLimiterMock();
-        var updater = ConfigurationUpdater.Create("env", "version", 0, globalRateLimiter);
+        var updater = ConfigurationUpdater.Create(static () => new("env", "version"), 0, globalRateLimiter);
 
         var debugger = new DynamicInstrumentation(settings, discoveryService, rcmSubscriptionManagerMock, new LineProbeResolverMock(), snapshotUploader, new LogUploaderMock(), diagnosticsUploader, probeStatusPoller, updater, NoOpStatsd.Instance, globalRateLimiter);
         try
@@ -297,7 +302,7 @@ public class DynamicInstrumentationTests
         var logUploader = new LogUploaderMock();
         var diagnosticsUploader = new UploaderMock();
         var probeStatusPoller = new ProbeStatusPollerMock();
-        var updater = ConfigurationUpdater.Create("env", "version", 0);
+        var updater = ConfigurationUpdater.Create(static () => new("env", "version"), 0);
 
         var debugger = new DynamicInstrumentation(settings, discoveryService, rcmSubscriptionManagerMock, lineProbeResolver, snapshotUploader, logUploader, diagnosticsUploader, probeStatusPoller, updater, NoOpStatsd.Instance);
         try
@@ -322,6 +327,40 @@ public class DynamicInstrumentationTests
         {
             debugger.Dispose();
         }
+    }
+
+    [Theory]
+    [CombinatorialData]
+    public async Task DeferredDiscoveryStartsOnlyForTheCurrentActivation(bool stillCurrent)
+    {
+        var settings = DebuggerSettings.FromSource(
+            new NameValueConfigurationSource(new() { { ConfigurationKeys.Debugger.DynamicInstrumentationEnabled, "1" } }),
+            new ConfigurationTelemetry());
+        var discovery = new DiscoveryServiceMock { DeferNotification = true };
+        var subscriptions = new RcmSubscriptionManagerMock();
+        var snapshots = new SnapshotUploaderMock();
+        var poller = new ProbeStatusPollerMock();
+        var rateLimiter = new GlobalRateLimiterMock();
+        var updater = ConfigurationUpdater.Create(static () => new("env", "version"), 0, rateLimiter);
+        using var debugger = new DynamicInstrumentation(settings, discovery, subscriptions, new LineProbeResolverMock(), snapshots, new LogUploaderMock(), new UploaderMock(), poller, updater, NoOpStatsd.Instance, rateLimiter);
+
+        var current = true;
+        debugger.Initialize(effect =>
+        {
+            if (Volatile.Read(ref current))
+            {
+                effect();
+            }
+        });
+        debugger.IsInitialized.Should().BeFalse();
+        Volatile.Write(ref current, stillCurrent);
+        discovery.Publish();
+        await WaitForInitializationAsync(debugger);
+
+        subscriptions.ProductKeys.Contains(RcmProducts.LiveDebugging).Should().Be(stillCurrent);
+        poller.Called.Should().Be(stillCurrent);
+        snapshots.Called.Should().Be(stillCurrent);
+        debugger.IsInitialized.Should().Be(stillCurrent);
     }
 
     private static async Task WaitForInitializationAsync(DynamicInstrumentation debugger, int timeoutSeconds = 30)
@@ -434,13 +473,14 @@ public class DynamicInstrumentationTests
         }
 
         [Fact]
-        public async Task ProbeFile_ValidProbe_AppliesInstrumentation()
+        public async Task ProbeFile_UsesOneTargetForStartupAndInstallation()
         {
             var probeJson = @"[
                 {
                     ""id"": ""applied-file-probe"",
                     ""language"": ""dotnet"",
                     ""type"": ""LOG_PROBE"",
+                    ""tags"": [""env:env""],
                     ""where"": { ""sourceFile"": ""MyClass.cs"", ""lines"": [""25""] },
                     ""captureSnapshot"": true
                 }
@@ -458,7 +498,12 @@ public class DynamicInstrumentationTests
 
             var lineProbeResolver = new LineProbeResolverMock();
             var probeStatusPoller = new ProbeStatusPollerMock();
-            var debugger = CreateDebugger(settings, lineProbeResolver: lineProbeResolver, probeStatusPoller: probeStatusPoller);
+            var targetReads = 0;
+            var debugger = CreateDebugger(
+                settings,
+                lineProbeResolver: lineProbeResolver,
+                probeStatusPoller: probeStatusPoller,
+                getProbeTarget: () => new(++targetReads == 1 ? "env" : "updated", "version"));
             debugger.Initialize();
 
             await debugger.GetInitializationTask();
@@ -466,6 +511,79 @@ public class DynamicInstrumentationTests
             lineProbeResolver.Called.Should().BeTrue("file probes should be applied to the owning DynamicInstrumentation instance");
             probeStatusPoller.Called.Should().BeTrue("applying a file probe should update probe statuses");
             GetCurrentConfiguration(debugger).LogProbes.Should().ContainSingle(probe => probe.Id == "applied-file-probe");
+        }
+
+        [Theory]
+        [InlineData("DD_ENV", "env", true)]
+        [InlineData("DD_VERSION", "version", true)]
+        [InlineData("DD_ENV", "env", false)]
+        [InlineData("DD_VERSION", "version", false)]
+        public async Task ProbeFile_OwnerSettingsChangeRefreshesActiveRuntimeOnly(string setting, string tag, bool initiallyActive)
+        {
+            var tempFile = CreateTempProbeFile(
+                $$"""
+                [
+                    {
+                        "id": "initial-target",
+                        "language": "dotnet",
+                        "type": "LOG_PROBE",
+                        "where": { "sourceFile": "OwnerSettingsProbeFixture.cs", "lines": ["25"] },
+                        "tags": ["{{tag}}:initial"]
+                    },
+                    {
+                        "id": "updated-target",
+                        "language": "dotnet",
+                        "type": "LOG_PROBE",
+                        "where": { "sourceFile": "OwnerSettingsProbeFixture.cs", "lines": ["26"] },
+                        "tags": ["{{tag}}:updated"]
+                    }
+                ]
+                """);
+            var tracerSettings = new TracerSettings(new DictionaryConfigurationSource(
+                new Dictionary<string, string> { [setting] = initiallyActive ? "initial" : "excluded" }));
+            var debuggerSettings = DebuggerSettings.FromSource(
+                new NameValueConfigurationSource(new()
+                {
+                    { ConfigurationKeys.Debugger.DynamicInstrumentationEnabled, "1" },
+                    { ConfigurationKeys.Debugger.DynamicInstrumentationProbeFile, tempFile }
+                }),
+                NullConfigurationTelemetry.Instance);
+            var discovery = new DiscoveryServiceMock { DeferNotification = true };
+            var debugger = DebuggerFactory.CreateDynamicInstrumentation(
+                discovery,
+                new RcmSubscriptionManagerMock(),
+                tracerSettings,
+                () => "probe-file-owner-test",
+                debuggerSettings,
+                new NullGitMetadataProvider());
+            _debuggers.Add(debugger);
+
+            var fileApplied = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            debugger.Initialize(apply =>
+            {
+                apply();
+                fileApplied.TrySetResult(true);
+            });
+
+            var completed = await Task.WhenAny(fileApplied.Task, debugger.GetInitializationTask());
+            completed.Should().BeSameAs(fileApplied.Task);
+            debugger.IsInitialized.Should().Be(initiallyActive);
+            GetCurrentConfiguration(debugger).LogProbes.Select(probe => probe.Id)
+                                             .Should().Equal(initiallyActive ? ["initial-target"] : []);
+
+            var manual = new ManualInstrumentationConfigurationSource(
+                new Dictionary<string, object?> { [setting] = "updated" },
+                useDefaultSources: true);
+            tracerSettings.Manager.UpdateManualConfigurationSettings(manual, new ConfigurationTelemetry()).Should().BeTrue();
+
+            debugger.IsInitialized.Should().Be(initiallyActive);
+            GetCurrentConfiguration(debugger).LogProbes.Select(probe => probe.Id)
+                                             .Should().Equal(initiallyActive ? ["updated-target"] : []);
+
+            discovery.Publish();
+            await debugger.GetInitializationTask();
+            debugger.IsRegisteredForRemoteConfiguration.Should().BeTrue();
+            GetCurrentConfiguration(debugger).LogProbes.Select(probe => probe.Id).Should().Equal("updated-target");
         }
 
         [Fact]
@@ -1054,7 +1172,8 @@ public class DynamicInstrumentationTests
             DebuggerSettings settings,
             IDiscoveryService? discoveryService = null,
             LineProbeResolverMock? lineProbeResolver = null,
-            ProbeStatusPollerMock? probeStatusPoller = null)
+            ProbeStatusPollerMock? probeStatusPoller = null,
+            Func<ConfigurationUpdater.ProbeTarget>? getProbeTarget = null)
         {
             var rcmSubscriptionManagerMock = new RcmSubscriptionManagerMock();
             lineProbeResolver ??= new LineProbeResolverMock();
@@ -1072,7 +1191,7 @@ public class DynamicInstrumentationTests
                 logUploader,
                 diagnosticsUploader,
                 probeStatusPoller,
-                ConfigurationUpdater.Create("env", "version", 0),
+                ConfigurationUpdater.Create(getProbeTarget ?? (static () => new("env", "version")), 0),
                 global::Datadog.Trace.DogStatsd.NoOpStatsd.Instance,
                 instrumentProbes: (_, _, _, _) => { });
             _debuggers.Add(debugger);
@@ -1145,7 +1264,7 @@ public class DynamicInstrumentationTests
         [Fact]
         public void RcmRemovalSuppressesFileProbeWithSameId()
         {
-            var updater = ConfigurationUpdater.Create("env", "version", 0);
+            var updater = ConfigurationUpdater.Create(static () => new("env", "version"), 0);
 
             updater.AcceptFile(
                 new ProbeConfiguration
@@ -1266,6 +1385,56 @@ public class DynamicInstrumentationTests
         }
 
         [Fact]
+        public void InstalledProcessorUsesOwningTracerMetadata()
+        {
+            const int probeMetadataIndex = 4097;
+            var tracerSettings = TracerSettings.Create(new()
+            {
+                { ConfigurationKeys.ServiceName, "debugger-owner" },
+                { ConfigurationKeys.PropagateProcessTags, "true" },
+            });
+            var probe = new LogProbe
+            {
+                Id = NewProbeId(),
+                Language = "dotnet",
+                Where = new Where { TypeName = "Samples.Target", MethodName = "Method" },
+                When = new SnapshotSegment(dsl: "1 == 1", json: """{"eq":[1,1]}""", str: null),
+                CaptureSnapshot = true,
+            };
+            using var debugger = CreateDebugger(CreateDebuggerSettings("true"), new NativeInstrumentationRecorder(), out var updater, tracerSettings.Manager);
+            try
+            {
+                updater.AcceptAdded(new ProbeConfiguration { LogProbes = [probe] });
+                var data = ProbeDataCollection.Instance.TryCreateProbeDataIfNotExists(probeMetadataIndex, probe.Id);
+                data.Processor.TryBeginProcess(in data, out var snapshotCreator).Should().BeTrue();
+
+                var targetType = typeof(ProbeRemovalOnDisableTests);
+                var capture = new CaptureInfo<ProbeRemovalOnDisableTests>(
+                    methodMetadataIndex: 0,
+                    methodState: MethodState.EntryEnd,
+                    value: this,
+                    method: targetType.GetMethod(nameof(InstalledProcessorUsesOwningTracerMetadata))!,
+                    type: targetType,
+                    invocationTargetType: targetType,
+                    memberKind: ScopeMemberKind.This);
+                var body = ((DebuggerSnapshotCreator)snapshotCreator!).FinalizeMethodSnapshot(probe.Id, 0, ref capture);
+                var json = JObject.Parse(body);
+                var processTags = tracerSettings.Manager.CurrentMutableSettings.ProcessTags?.SerializedTags;
+                processTags.Should().NotBeNullOrEmpty();
+                json.Value<string>("service").Should().Be("debugger-owner");
+                json.Value<string>("process_tags").Should().Be(processTags);
+
+                debugger.RemoveProbesAndDispose();
+                data.Processor.TryBeginProcess(in data, out _).Should().BeFalse();
+            }
+            finally
+            {
+                debugger.RemoveProbesAndDispose();
+                ProbeDataCollection.Instance.Remove(probeMetadataIndex);
+            }
+        }
+
+        [Fact]
         public void RemoteRemoval_ProbeAddedAgainWithTheSameIdGetsTheRegisteredProcessorAndSampler()
         {
             // Reusing the same index simulates the native side giving the freed index back to the probe added again
@@ -1371,10 +1540,10 @@ public class DynamicInstrumentationTests
             return DebuggerSettings.FromSource(new NameValueConfigurationSource(source), NullConfigurationTelemetry.Instance);
         }
 
-        private static DynamicInstrumentation CreateDebugger(DebuggerSettings settings, NativeInstrumentationRecorder nativeRequests, out ConfigurationUpdater updater)
+        private static DynamicInstrumentation CreateDebugger(DebuggerSettings settings, NativeInstrumentationRecorder nativeRequests, out ConfigurationUpdater updater, TracerSettings.SettingsManager? ownerSettings = null)
         {
             var globalRateLimiter = new GlobalRateLimiterMock();
-            updater = ConfigurationUpdater.Create("env", "version", 0, globalRateLimiter);
+            updater = ConfigurationUpdater.Create(static () => new("env", "version"), 0, globalRateLimiter);
             return new DynamicInstrumentation(
                 settings,
                 new DiscoveryServiceMock(),
@@ -1387,7 +1556,8 @@ public class DynamicInstrumentationTests
                 updater,
                 NoOpStatsd.Instance,
                 globalRateLimiter,
-                instrumentProbes: nativeRequests.Record);
+                instrumentProbes: nativeRequests.Record,
+                ownerSettings: ownerSettings);
         }
 
         private static DebuggerManager CreateDebuggerManagerWithRunningDynamicInstrumentation(DynamicInstrumentation debugger)
@@ -1459,13 +1629,54 @@ public class DynamicInstrumentationTests
 
     private class DiscoveryServiceMock : IDiscoveryService
     {
+        private Action<AgentConfiguration>? _pending;
+
+        public AgentConfiguration? CurrentConfiguration { get; private set; }
+
         internal bool Called { get; private set; }
+
+        internal bool DeferNotification { get; init; }
+
+        public bool TryRunWithCurrentConfiguration(Func<AgentConfiguration, bool> apply)
+            => CurrentConfiguration is { } configuration && apply(configuration);
 
         public void SubscribeToChanges(Action<AgentConfiguration> callback)
         {
             Called = true;
+            if (DeferNotification)
+            {
+                _pending = callback;
+                return;
+            }
+
+            Notify(callback);
+        }
+
+        public void RemoveSubscription(Action<AgentConfiguration> callback)
+        {
+            if (_pending == callback)
+            {
+                _pending = null;
+            }
+        }
+
+        public void SetCurrentConfigStateHash(string configStateHash)
+        {
+        }
+
+        public Task DisposeAsync() => Task.CompletedTask;
+
+        internal void Publish()
+        {
+            var callback = _pending ?? throw new InvalidOperationException("Discovery was not deferred");
+            _pending = null;
+            Notify(callback);
+        }
+
+        private void Notify(Action<AgentConfiguration> callback)
+        {
             callback(
-                new AgentConfiguration(
+                CurrentConfiguration ??= new AgentConfiguration(
                     configurationEndpoint: "configurationEndpoint",
                     debuggerEndpoint: "debuggerEndpoint",
                     debuggerV2Endpoint: "debuggerV2Endpoint",
@@ -1482,21 +1693,16 @@ public class DynamicInstrumentationTests
                     spanMetaStructs: true,
                     spanEvents: true));
         }
-
-        public void RemoveSubscription(Action<AgentConfiguration> callback)
-        {
-        }
-
-        public void SetCurrentConfigStateHash(string configStateHash)
-        {
-        }
-
-        public Task DisposeAsync() => Task.CompletedTask;
     }
 
     private class DiscoveryServiceFailsOnceMock : IDiscoveryService
     {
+        public AgentConfiguration? CurrentConfiguration { get; private set; }
+
         internal int SubscribeCount { get; private set; }
+
+        public bool TryRunWithCurrentConfiguration(Func<AgentConfiguration, bool> apply)
+            => CurrentConfiguration is { } configuration && apply(configuration);
 
         public void SubscribeToChanges(Action<AgentConfiguration> callback)
         {
@@ -1507,7 +1713,7 @@ public class DynamicInstrumentationTests
             }
 
             callback(
-                new AgentConfiguration(
+                CurrentConfiguration ??= new AgentConfiguration(
                     configurationEndpoint: "configurationEndpoint",
                     debuggerEndpoint: "debuggerEndpoint",
                     debuggerV2Endpoint: "debuggerV2Endpoint",
@@ -1538,13 +1744,18 @@ public class DynamicInstrumentationTests
 
     private class DiscoveryServiceWithoutRcmMock : IDiscoveryService
     {
+        public AgentConfiguration? CurrentConfiguration { get; private set; }
+
         internal bool Called { get; private set; }
+
+        public bool TryRunWithCurrentConfiguration(Func<AgentConfiguration, bool> apply)
+            => CurrentConfiguration is { } configuration && apply(configuration);
 
         public void SubscribeToChanges(Action<AgentConfiguration> callback)
         {
             Called = true;
             callback(
-                new AgentConfiguration(
+                CurrentConfiguration ??= new AgentConfiguration(
                     configurationEndpoint: null,
                     debuggerEndpoint: "debuggerEndpoint",
                     debuggerV2Endpoint: "debuggerV2Endpoint",
@@ -1617,15 +1828,7 @@ public class DynamicInstrumentationTests
             throw new NotImplementedException();
         }
 
-        public byte[] GetCapabilities()
-        {
-            throw new NotImplementedException();
-        }
-
-        public Task SendRequest(RcmClientTracer rcmTracer, Func<GetRcmRequest, Task<GetRcmResponse?>> callback)
-        {
-            throw new NotImplementedException();
-        }
+        public ManagedRcmPoll CreateManagedPoller() => static (_, _, _, _) => throw new NotImplementedException();
     }
 
     private class LineProbeResolverMock : ILineProbeResolver

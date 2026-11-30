@@ -37,7 +37,7 @@ namespace Datadog.Trace.Debugger.Expressions
             }
         }
 
-        internal void AddProbeProcessor(ProbeDefinition probe, int maxEvaluationTimeInMilliseconds)
+        internal void AddProbeProcessor(ProbeDefinition probe, int maxEvaluationTimeInMilliseconds, WeakReference<DynamicInstrumentation> owner)
         {
             if (DebuggerManager.Instance.DynamicInstrumentation?.IsInitialized == false)
             {
@@ -48,9 +48,11 @@ namespace Datadog.Trace.Debugger.Expressions
             {
                 _processors.AddOrUpdate(
                     probe.Id,
-                    static (_, args) => new ProbeProcessor(args.Probe, args.MaxEvaluationTimeInMilliseconds),
-                    static (_, processor, args) => processor.UpdateProbeProcessor(args.Probe, args.MaxEvaluationTimeInMilliseconds),
-                    new ProbeProcessorArgs(probe, maxEvaluationTimeInMilliseconds));
+                    static (_, args) => new ProbeProcessor(args.Probe, args.MaxEvaluationTimeInMilliseconds, args.Owner),
+                    static (_, processor, args) => processor is ProbeProcessor current && !current.IsOwnedBy(args.Owner)
+                        ? new ProbeProcessor(args.Probe, args.MaxEvaluationTimeInMilliseconds, args.Owner)
+                        : processor.UpdateProbeProcessor(args.Probe, args.MaxEvaluationTimeInMilliseconds),
+                    new ProbeProcessorArgs(probe, maxEvaluationTimeInMilliseconds, owner));
             }
             catch (Exception e)
             {
@@ -89,6 +91,6 @@ namespace Datadog.Trace.Debugger.Expressions
             return probeProcessor;
         }
 
-        private readonly record struct ProbeProcessorArgs(ProbeDefinition Probe, int MaxEvaluationTimeInMilliseconds);
+        private readonly record struct ProbeProcessorArgs(ProbeDefinition Probe, int MaxEvaluationTimeInMilliseconds, WeakReference<DynamicInstrumentation> Owner);
     }
 }

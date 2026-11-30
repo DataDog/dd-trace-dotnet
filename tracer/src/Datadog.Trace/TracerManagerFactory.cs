@@ -191,7 +191,11 @@ namespace Datadog.Trace
                 }
             }
 
-            featureFlags = FeatureFlagsModule.Create(settings, RcmSubscriptionManager.Instance, discoveryService: discoveryService);
+            featureFlags = FeatureFlagsModule.Create(
+                settings,
+                RcmSubscriptionManager.Instance,
+                discoveryService: discoveryService,
+                deferRemoteConfigSubscription: remoteConfigurationManager.IsEnabled);
 
             return CreateTracerManagerFrom(
                 settings,

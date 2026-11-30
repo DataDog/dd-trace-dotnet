@@ -31,19 +31,34 @@ namespace Datadog.Trace.Configuration
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<DynamicConfigurationManager>();
 
         private readonly IRcmSubscriptionManager _subscriptionManager;
-        private readonly Dictionary<string, RemoteConfiguration> _activeConfigurations = new();
+        private Dictionary<string, RemoteConfiguration> _activeConfigurations = new();
         private ISubscription? _subscription;
+        private Dictionary<string, ApmTracingConfig>? _watchedConfigurations;
+        private long _watchTargetGeneration;
 
         public DynamicConfigurationManager(IRcmSubscriptionManager subscriptionManager)
         {
             _subscriptionManager = subscriptionManager;
         }
 
-        public void Start()
+        public void Start(TracerManager owner)
         {
-            if (Interlocked.Exchange(ref _subscription, new Subscription(ConfigurationUpdated, ProductName)) == null)
+            ApplyDetails[] ApplyChanges(
+                Dictionary<string, List<RemoteConfiguration>> upserts,
+                Dictionary<string, List<RemoteConfigurationPath>>? removals) => ConfigurationUpdated(owner, upserts, removals, tryCommit: null) ?? [];
+
+            var subscription = new Subscription(ApplyChanges, ProductName)
             {
-                _subscriptionManager.SubscribeToChanges(_subscription!);
+                InstallChanges = (upserts, removals, tryCommit) => ConfigurationUpdated(owner, upserts, removals, tryCommit),
+#if SHARED_REMOTE_CONFIG
+                InstallSnapshot = _subscriptionManager is RcmSubscriptionManager
+                                      ? (files, rejections, generation, tryCommit) => ApplyMergedConfiguration(owner, files, tryCommit, rejections, generation)
+                                      : null,
+#endif
+            };
+            if (Interlocked.CompareExchange(ref _subscription, subscription, null) == null)
+            {
+                _subscriptionManager.SubscribeToChanges(subscription);
 
                 _subscriptionManager.SetCapability(RcmCapabilitiesIndices.ApmTracingCustomTags, true);                          // 15
                 _subscriptionManager.SetCapability(RcmCapabilitiesIndices.ApmTracingHttpHeaderTags, true);                      // 14
@@ -72,9 +87,17 @@ namespace Datadog.Trace.Configuration
             OnConfigurationChanged(dynamicConfig, tracerSettings);
         }
 
-        private static void OnConfigurationChanged(IConfigurationSource dynamicConfig, TracerSettings tracerSettings)
+        private static bool OnConfigurationChanged(
+            IConfigurationSource dynamicConfig,
+            TracerSettings tracerSettings,
+            TracerManager? owner = null,
+            Func<Action, bool>? tryCommit = null)
         {
-            var wasUpdated = tracerSettings.Manager.UpdateDynamicConfigurationSettings(dynamicConfig, TelemetryFactory.Config);
+            if (!tracerSettings.Manager.TryUpdateDynamicConfigurationSettings(dynamicConfig, TelemetryFactory.Config, tryCommit, out var wasUpdated))
+            {
+                return false;
+            }
+
             if (wasUpdated)
             {
                 Log.Information("Setting updates made via dynamic configuration were applied");
@@ -90,33 +113,46 @@ namespace Datadog.Trace.Configuration
                 CodeOriginEnabled = settings.WithKeys(ConfigurationKeys.Debugger.CodeOriginForSpansEnabled).AsBool(),
             };
 
-            // DebuggerManager construction is cheap; so we don't try to defer creation here.
-            var manager = DebuggerManager.Instance;
-            var oldDebuggerSettings = manager.DebuggerSettings;
-
-            if (!ShouldApplyDynamicDebuggerConfig(oldDebuggerSettings, dynamicDebuggerSettings, manager.ExceptionReplaySettings.Enabled, manager.HasActiveDynamicDebuggerProduct))
+            if (owner is null)
             {
-                return;
+                UpdateDebugger();
+            }
+            else
+            {
+                owner.TryRunWhileCurrent(UpdateDebugger);
             }
 
-            Log.Information("Applying new dynamic debugger configuration");
-            if (Log.IsEnabled(LogEventLevel.Debug))
+            return true;
+
+            void UpdateDebugger()
             {
-                Log.Debug(
-                    "DynamicInstrumentationEnabled={DynamicInstrumentationEnabled}, ExceptionReplayEnabled={ExceptionReplayEnabled}, CodeOriginEnabled={CodeOriginEnabled}",
-                    dynamicDebuggerSettings.DynamicInstrumentationEnabled,
-                    dynamicDebuggerSettings.ExceptionReplayEnabled,
-                    dynamicDebuggerSettings.CodeOriginEnabled);
+                var manager = DebuggerManager.Instance;
+                var oldDebuggerSettings = manager.DebuggerSettings;
+
+                var needsActivation = owner is not null && manager.NeedsDynamicInstrumentationActivation(owner, oldDebuggerSettings, dynamicDebuggerSettings.DynamicInstrumentationEnabled);
+                if (!needsActivation && !ShouldApplyDynamicDebuggerConfig(oldDebuggerSettings, dynamicDebuggerSettings, manager.ExceptionReplaySettings.Enabled, manager.HasActiveDynamicDebuggerProduct))
+                {
+                    return;
+                }
+
+                Log.Information("Applying new dynamic debugger configuration");
+                if (Log.IsEnabled(LogEventLevel.Debug))
+                {
+                    Log.Debug(
+                        "DynamicInstrumentationEnabled={DynamicInstrumentationEnabled}, ExceptionReplayEnabled={ExceptionReplayEnabled}, CodeOriginEnabled={CodeOriginEnabled}",
+                        dynamicDebuggerSettings.DynamicInstrumentationEnabled,
+                        dynamicDebuggerSettings.ExceptionReplayEnabled,
+                        dynamicDebuggerSettings.CodeOriginEnabled);
+                }
+
+                var newDebuggerSettings = oldDebuggerSettings with { DynamicSettings = dynamicDebuggerSettings };
+                _ = manager.UpdateConfiguration(tracerSettings, newDebuggerSettings, owner)
+                           .ContinueWith(
+                                static t => Log.Error(t?.Exception, "Error updating dynamic configuration for debugger"),
+                                CancellationToken.None,
+                                TaskContinuationOptions.OnlyOnFaulted,
+                                TaskScheduler.Default);
             }
-
-            var newDebuggerSettings = oldDebuggerSettings with { DynamicSettings = dynamicDebuggerSettings };
-
-            _ = manager.UpdateConfiguration(tracerSettings, newDebuggerSettings)
-                   .ContinueWith(
-                        static t => Log.Error(t?.Exception, "Error updating dynamic configuration for debugger"),
-                        CancellationToken.None,
-                        TaskContinuationOptions.OnlyOnFaulted,
-                        TaskScheduler.Default);
         }
 
         // Decides whether a new dynamic debugger configuration should actually be applied.
@@ -214,46 +250,85 @@ namespace Datadog.Trace.Configuration
             return [..activeConfigurations.Values];
         }
 
-        private ApplyDetails[] ConfigurationUpdated(
+        private ApplyDetails[]? ConfigurationUpdated(
+            TracerManager owner,
             Dictionary<string, List<RemoteConfiguration>> configByProduct,
-            Dictionary<string, List<RemoteConfigurationPath>>? removedConfigByProduct)
+            Dictionary<string, List<RemoteConfigurationPath>>? removedConfigByProduct,
+            Func<Action, bool>? tryCommit)
         {
+            var applyDetailsResult = new List<ApplyDetails>();
+
+            try
             {
-                var applyDetailsResult = new List<ApplyDetails>();
+                // Delivery is serialized. Keep the last applied files until the new settings commit.
+                var candidate = new Dictionary<string, RemoteConfiguration>(_activeConfigurations);
+                var valuesToApply = CombineApmTracingConfiguration(candidate, configByProduct, removedConfigByProduct, applyDetailsResult);
 
-                try
+                return ApplyMergedConfiguration(owner, valuesToApply, Commit) ? [..applyDetailsResult] : null;
+
+                bool Commit(Action publishSettings)
                 {
-                    // This is all non-thread safe, but we're called in a single threaded way by
-                    // the RcmSubscriptionManager so that's fine
-                    var valuesToApply = CombineApmTracingConfiguration(_activeConfigurations, configByProduct, removedConfigByProduct, applyDetailsResult);
+                    if (tryCommit is not null)
+                    {
+                        return tryCommit(Publish);
+                    }
 
-                    // Phase 3: Apply merged configuration
-                    ApplyMergedConfiguration(valuesToApply);
+                    Publish();
+                    return true;
 
-                    return [..applyDetailsResult];
+                    void Publish()
+                    {
+                        publishSettings();
+                        _activeConfigurations = candidate;
+                    }
                 }
-                catch (Exception ex)
-                {
-                    Log.Error(ex, "Error while applying dynamic configuration");
-                    return [..applyDetailsResult.Select(r => ApplyDetails.FromError(r.Filename, ex.ToString()))];
-                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Error while applying dynamic configuration");
+                return [..applyDetailsResult.Select(r => ApplyDetails.FromError(r.Filename, ex.ToString()))];
             }
         }
 
-        private void ApplyMergedConfiguration(List<RemoteConfiguration> remoteConfigurations)
+        private bool ApplyMergedConfiguration(
+            TracerManager owner,
+            List<RemoteConfiguration> remoteConfigurations,
+            Func<Action, bool> tryCommit,
+            Dictionary<string, string>? rejections = null,
+            long targetGeneration = 0)
         {
-            // Get current service/environment for filtering
-            var tracer = Tracer.Instance;
-            var currentSettings = tracer.CurrentTraceSettings.Settings;
+            var currentSettings = owner.PerTraceSettings.Settings;
+            var accepted = rejections is not null ? new Dictionary<string, ApmTracingConfig>(remoteConfigurations.Count, StringComparer.Ordinal) : null;
+            var lastGood = accepted is not null && _watchTargetGeneration == targetGeneration ? _watchedConfigurations : null;
 
             var mergedConfigJToken = ApmTracingConfigMerger.MergeConfigurations(
                 remoteConfigurations,
                 serviceName: currentSettings.ServiceName,
-                environment: currentSettings.Environment);
+                environment: currentSettings.Environment,
+                rejections: rejections,
+                lastGood: lastGood,
+                accepted: accepted);
 
             var configurationSource = new DynamicConfigConfigurationSource(mergedConfigJToken, ConfigurationOrigins.RemoteConfig);
 
-            OnConfigurationChanged(configurationSource, tracer.Settings);
+            // Match tracer replacement's lock order: owner first, settings second.
+            return owner.TryRunWhileCurrent(Commit);
+
+            bool Commit()
+            {
+                if (!OnConfigurationChanged(configurationSource, owner.Settings, owner, tryCommit))
+                {
+                    return false;
+                }
+
+                if (accepted is not null)
+                {
+                    _watchTargetGeneration = targetGeneration;
+                    _watchedConfigurations = accepted;
+                }
+
+                return true;
+            }
         }
     }
 }

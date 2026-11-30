@@ -19,6 +19,7 @@ using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Schema;
 using Datadog.Trace.ContinuousProfiler;
 using Datadog.Trace.DataStreamsMonitoring;
+using Datadog.Trace.Debugger;
 using Datadog.Trace.DogStatsd;
 using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.LibDatadog.ServiceDiscovery;
@@ -62,6 +63,9 @@ namespace Datadog.Trace
         private readonly IDisposable _settingSubscription;
         private PerTraceSettings _perTraceSettings;
         private volatile bool _isClosing;
+        private Task _remoteConfigurationPredecessor;
+        private Task _remoteConfigurationExitPredecessor;
+        private bool _remoteConfigurationStartScheduled;
 
         public TracerManager(
             TracerSettings settings,
@@ -196,6 +200,8 @@ namespace Datadog.Trace
 
         public ServiceRemappingHash ServiceRemappingHash { get; }
 
+        internal bool IsCurrent => !_isClosing && ReferenceEquals(Volatile.Read(ref _instance), this);
+
         /// <summary>
         /// Replaces the global <see cref="TracerManager"/> settings. This affects all <see cref="Tracer"/> instances
         /// which use the global <see cref="TracerManager"/>
@@ -206,20 +212,37 @@ namespace Datadog.Trace
         {
             TracerManager oldManager;
             TracerManager newManager;
+            Task remoteConfigurationRetirement = null;
             lock (_globalInstanceLock)
             {
                 oldManager = _instance;
                 newManager = CreateInitializedTracer(settings, factory);
+                if (oldManager is not null)
+                {
+                    oldManager._isClosing = true;
+                    newManager._remoteConfigurationPredecessor = oldManager._remoteConfigurationPredecessor;
+                    newManager._remoteConfigurationExitPredecessor = oldManager._remoteConfigurationExitPredecessor;
+                    if (oldManager.RemoteConfigurationManager is { } oldConfiguration
+                     && !ReferenceEquals(oldConfiguration, newManager.RemoteConfigurationManager)
+                     && oldConfiguration.PrepareRetirement(out var drainAtProcessExit) is { } finishRetirement)
+                    {
+                        remoteConfigurationRetirement = oldManager.RetireRemoteConfiguration(newManager, finishRetirement);
+                        newManager._remoteConfigurationPredecessor = remoteConfigurationRetirement;
+                        if (drainAtProcessExit)
+                        {
+                            newManager._remoteConfigurationExitPredecessor = remoteConfigurationRetirement;
+                        }
+                    }
+                }
+
                 _instance = newManager;
                 _globalInstanceInitialized = true;
             }
 
             if (oldManager is not null)
             {
-                // Clean up the old TracerManager instance
-                oldManager._isClosing = true;
                 // Fire and forget
-                _ = CleanUpOldTracerManager(oldManager, newManager);
+                _ = CleanUpOldTracerManager(oldManager, newManager, remoteConfigurationRetirement);
             }
         }
 
@@ -236,6 +259,28 @@ namespace Datadog.Trace
             }
         }
 
+        internal bool TryRunWhileCurrent(Action update)
+        {
+            lock (_globalInstanceLock)
+            {
+                if (!IsCurrent)
+                {
+                    return false;
+                }
+
+                update();
+                return true;
+            }
+        }
+
+        internal bool TryRunWhileCurrent(Func<bool> update)
+        {
+            lock (_globalInstanceLock)
+            {
+                return IsCurrent && update();
+            }
+        }
+
         /// <summary>
         /// Start internal processes that require Tracer.Instance is already set
         /// </summary>
@@ -244,10 +289,115 @@ namespace Datadog.Trace
             // Must be idempotent and thread safe
             DirectLogSubmission?.Sink.Start();
             Telemetry?.Start();
-            DynamicConfigurationManager.Start();
-            TracerFlareManager.Start();
-            RemoteConfigurationManager.Start();
+            ScheduleRemoteConfigurationStart();
+
             SpanEventsManager.Start();
+        }
+
+        private void StartRemoteConfiguration()
+        {
+            DebuggerManager.StartRemoteConfigurationHandoff(this);
+
+            if (RemoteConfigurationManager.IsEnabled && Settings.FeatureFlags.Source == FeatureFlagsSource.RemoteConfig)
+            {
+                FeatureFlags?.SubscribeToRemoteConfiguration();
+            }
+
+            DynamicConfigurationManager.Start(this);
+            TracerFlareManager.Start();
+            RemoteConfigurationManager.Start(this);
+        }
+
+        private void ScheduleRemoteConfigurationStart()
+        {
+            lock (_globalInstanceLock)
+            {
+                if (_isClosing || _remoteConfigurationStartScheduled)
+                {
+                    return;
+                }
+
+                _remoteConfigurationStartScheduled = true;
+                var predecessor = _remoteConfigurationPredecessor;
+                if (predecessor is null || predecessor.Status == TaskStatus.RanToCompletion)
+                {
+                    StartRemoteConfiguration();
+                    return;
+                }
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await predecessor.ConfigureAwait(false);
+                        lock (_globalInstanceLock)
+                        {
+                            if (!_isClosing)
+                            {
+                                StartRemoteConfiguration();
+                            }
+                        }
+                    }
+                    catch (Exception error)
+                    {
+                        Log.Error(error, "Error starting remote configuration after replacing the tracer manager");
+                    }
+                });
+            }
+        }
+
+        private Task RetireRemoteConfiguration(TracerManager successor, Func<Task> finishRetirement)
+        {
+            return Task.Run(async () =>
+            {
+                try
+                {
+                    // Another replacement can arrive while this instance is waiting for its predecessor.
+                    await AwaitRemoteConfigurationAsync(_remoteConfigurationPredecessor, finishRetirement()).ConfigureAwait(false);
+                }
+                finally
+                {
+                    DisposeRemoteConfigurationSubscriptions(this, successor);
+                    if (Settings.FeatureFlags.Source == FeatureFlagsSource.RemoteConfig && FeatureFlags != successor.FeatureFlags)
+                    {
+                        FeatureFlags?.Dispose();
+                    }
+                }
+            });
+        }
+
+        private async Task ShutdownRemoteConfigurationAsync(Func<Task> finishDrain)
+        {
+            try
+            {
+                await AwaitRemoteConfigurationAsync(_remoteConfigurationExitPredecessor, finishDrain?.Invoke() ?? Task.CompletedTask).ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                Log.Error(error, "Error stopping remote configuration during tracer shutdown");
+            }
+            finally
+            {
+                DisposeRemoteConfigurationSubscriptions(this, null);
+            }
+        }
+
+        private async Task DisposeFeatureFlagsAfterRemoteConfigurationAsync(Task stopped)
+        {
+            try
+            {
+                await stopped.ConfigureAwait(false);
+            }
+            finally
+            {
+                await DisposeFeatureFlagsAsync().ConfigureAwait(false);
+            }
+        }
+
+        private Task DisposeFeatureFlagsAsync()
+        {
+            Log.Debug("Disposing FeatureFlagsManager");
+            return FeatureFlags?.DisposeAsync() ?? Task.CompletedTask;
         }
 
         /// <summary>
@@ -258,7 +408,7 @@ namespace Datadog.Trace
         [TestingOnly]
         internal Task ShutdownAsync() => RunShutdownTasksAsync(this, null);
 
-        private static async Task CleanUpOldTracerManager(TracerManager oldManager, TracerManager newManager)
+        private static async Task CleanUpOldTracerManager(TracerManager oldManager, TracerManager newManager, Task remoteConfigurationRetirement)
         {
             try
             {
@@ -301,31 +451,27 @@ namespace Datadog.Trace
                     await oldManager.DataStreamsManager.DisposeAsync().ConfigureAwait(false);
                 }
 
-                var configurationManagerReplaced = false;
-                if (oldManager.RemoteConfigurationManager != newManager.RemoteConfigurationManager && oldManager.RemoteConfigurationManager is not null)
+                var configurationManagerReplaced = oldManager.RemoteConfigurationManager != newManager.RemoteConfigurationManager && oldManager.RemoteConfigurationManager is not null;
+                var dynamicConfigurationManagerReplaced = oldManager.DynamicConfigurationManager != newManager.DynamicConfigurationManager && oldManager.DynamicConfigurationManager is not null;
+                var tracerFlareManagerReplaced = oldManager.TracerFlareManager != newManager.TracerFlareManager && oldManager.TracerFlareManager is not null;
+                if (remoteConfigurationRetirement is not null)
                 {
-                    configurationManagerReplaced = true;
-                    oldManager.RemoteConfigurationManager.Dispose();
+                    await remoteConfigurationRetirement.ConfigureAwait(false);
+                }
+                else
+                {
+                    if (configurationManagerReplaced)
+                    {
+                        oldManager.RemoteConfigurationManager.Dispose();
+                    }
+
+                    DisposeRemoteConfigurationSubscriptions(oldManager, newManager);
                 }
 
-                var dynamicConfigurationManagerReplaced = false;
-                if (oldManager.DynamicConfigurationManager != newManager.DynamicConfigurationManager && oldManager.DynamicConfigurationManager is not null)
+                var featureFlagsReplaced = oldManager.FeatureFlags != newManager.FeatureFlags && oldManager.FeatureFlags is not null;
+                if (featureFlagsReplaced
+                 && (remoteConfigurationRetirement is null || oldManager.Settings.FeatureFlags.Source != FeatureFlagsSource.RemoteConfig))
                 {
-                    dynamicConfigurationManagerReplaced = true;
-                    oldManager.DynamicConfigurationManager.Dispose();
-                }
-
-                var tracerFlareManagerReplaced = false;
-                if (oldManager.TracerFlareManager != newManager.TracerFlareManager && oldManager.TracerFlareManager is not null)
-                {
-                    tracerFlareManagerReplaced = true;
-                    oldManager.TracerFlareManager.Dispose();
-                }
-
-                var featureFlagsReplaced = false;
-                if (oldManager.FeatureFlags != newManager.FeatureFlags && oldManager.FeatureFlags is not null)
-                {
-                    featureFlagsReplaced = true;
                     oldManager.FeatureFlags.Dispose();
                 }
 
@@ -337,6 +483,24 @@ namespace Datadog.Trace
             catch (Exception ex)
             {
                 Log.Error(ex, "Error cleaning up old tracer manager");
+            }
+        }
+
+        private static Task AwaitRemoteConfigurationAsync(Task predecessor, Task stopped)
+            => predecessor is { Status: not TaskStatus.RanToCompletion } ? Task.WhenAll(predecessor, stopped) : stopped;
+
+        private static void DisposeRemoteConfigurationSubscriptions(TracerManager oldManager, TracerManager newManager)
+        {
+            if (oldManager.DynamicConfigurationManager != newManager?.DynamicConfigurationManager)
+            {
+                Log.Debug("Disposing DynamicConfigurationManager");
+                oldManager.DynamicConfigurationManager?.Dispose();
+            }
+
+            if (oldManager.TracerFlareManager != newManager?.TracerFlareManager)
+            {
+                Log.Debug("Disposing TracerFlareManager");
+                oldManager.TracerFlareManager?.Dispose();
             }
         }
 
@@ -891,11 +1055,21 @@ namespace Datadog.Trace
 
                 if (instance is not null)
                 {
+                    Func<Task> finishDrain;
+                    lock (_globalInstanceLock)
+                    {
+                        instance._isClosing = true;
+                        finishDrain = instance.RemoteConfigurationManager?.PrepareShutdownDrain();
+                    }
+
+                    var waitForRemoteConfiguration = finishDrain is not null ||
+                                                     instance._remoteConfigurationExitPredecessor is { Status: not TaskStatus.RanToCompletion };
                     instance._settingSubscription.Dispose();
-                    Log.Debug("Disposing DynamicConfigurationManager");
-                    instance.DynamicConfigurationManager.Dispose();
-                    Log.Debug("Disposing TracerFlareManager");
-                    instance.TracerFlareManager.Dispose();
+                    if (!waitForRemoteConfiguration)
+                    {
+                        DisposeRemoteConfigurationSubscriptions(instance, null);
+                    }
+
                     Log.Debug("Disposing SpanEventsManager");
                     instance.SpanEventsManager.Dispose();
 
@@ -908,12 +1082,29 @@ namespace Datadog.Trace
                     Log.Debug("Disposing Data streams.");
                     var dataStreamsTask = instance.DataStreamsManager?.DisposeAsync() ?? Task.CompletedTask;
                     Log.Debug("Disposing RemoteConfigurationManager");
-                    instance.RemoteConfigurationManager?.Dispose();
-                    Log.Debug("Disposing FeatureFlagsManager");
-                    var featureFlagsTask = instance.FeatureFlags?.DisposeAsync() ?? Task.CompletedTask;
+                    var remoteConfigurationTask = Task.CompletedTask;
+                    if (waitForRemoteConfiguration)
+                    {
+                        remoteConfigurationTask = instance.ShutdownRemoteConfigurationAsync(finishDrain);
+                    }
+
+                    if (finishDrain is null)
+                    {
+                        instance.RemoteConfigurationManager?.Dispose();
+                    }
+
+                    Task featureFlagsTask;
+                    if (waitForRemoteConfiguration && instance.Settings.FeatureFlags.Source == FeatureFlagsSource.RemoteConfig)
+                    {
+                        featureFlagsTask = instance.DisposeFeatureFlagsAfterRemoteConfigurationAsync(remoteConfigurationTask);
+                    }
+                    else
+                    {
+                        featureFlagsTask = instance.DisposeFeatureFlagsAsync();
+                    }
 
                     Log.Debug("Waiting for disposals.");
-                    await Task.WhenAll(flushTracesTask, logSubmissionTask, discoveryService, dataStreamsTask, featureFlagsTask).ConfigureAwait(false);
+                    await Task.WhenAll(flushTracesTask, logSubmissionTask, discoveryService, dataStreamsTask, remoteConfigurationTask, featureFlagsTask).ConfigureAwait(false);
 
                     Log.Debug("Disposing Telemetry");
                     if (instance.Telemetry is { })

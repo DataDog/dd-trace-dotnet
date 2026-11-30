@@ -111,7 +111,7 @@ namespace Datadog.Trace.FeatureFlags
         private int _initializationTimedOut;
         private bool _activated;
         private bool _disposed;
-        private bool _deliveryStarted;
+        private bool _deliveryAvailable;
         private FlagSelection _claimedFlagSelection = FlagSelection.AllFlags;
         private int _flagSelectionClaims;
 
@@ -186,7 +186,8 @@ namespace Datadog.Trace.FeatureFlags
             Func<FeatureFlagsModule, IFeatureFlagsDeliverySource?>? agentlessSourceFactory = null,
             IDiscoveryService? discoveryService = null,
             IDatadogLogger? logger = null,
-            FlagSelectionDiagnostics? flagSelectionDiagnostics = null)
+            FlagSelectionDiagnostics? flagSelectionDiagnostics = null,
+            bool deferRemoteConfigSubscription = false)
         {
             if (!settings.FeatureFlags.Enabled)
             {
@@ -211,7 +212,15 @@ namespace Datadog.Trace.FeatureFlags
             // a fully constructed module.
             if (settings.FeatureFlags.Source == FeatureFlagsSource.RemoteConfig)
             {
-                module.SubscribeToRemoteConfiguration();
+                if (deferRemoteConfigSubscription)
+                {
+                    // A successor can wait for configuration while its predecessor drains.
+                    module._deliveryAvailable = module._isRemoteConfigurationAvailable;
+                }
+                else
+                {
+                    module.SubscribeToRemoteConfiguration();
+                }
             }
 
             return module;
@@ -224,7 +233,6 @@ namespace Datadog.Trace.FeatureFlags
 
         internal Task DisposeAsync()
         {
-            ISubscription? subscription;
             IFeatureFlagsDeliverySource? agentlessSource;
             ExposureApi? exposureApi;
             FlagEvaluationWriter? writer;
@@ -240,9 +248,16 @@ namespace Datadog.Trace.FeatureFlags
                     return _disposeCompletion.Task;
                 }
 
+                // A concurrent tracer retirement can return as soon as disposal has started.
+                // Detach from Remote Config before it can start the successor's poller.
+                if (_rcmSubscription is { } subscription)
+                {
+                    _rcmSubscriptionManager.Unsubscribe(subscription);
+                    _rcmSubscription = null;
+                }
+
                 _disposed = true;
 
-                subscription = _rcmSubscription;
                 agentlessSource = _agentlessSource;
                 exposureApi = _exposureApi;
                 lock (_evaluationLock)
@@ -258,7 +273,6 @@ namespace Datadog.Trace.FeatureFlags
                 discoveryCallback = _evaluationDiscoveryCallback;
                 evpTransport = _evpTransport;
 
-                _rcmSubscription = null;
                 _agentlessSource = null;
                 Volatile.Write(ref _exposureApi, null);
                 _evaluationSettingsSubscription = null;
@@ -272,7 +286,7 @@ namespace Datadog.Trace.FeatureFlags
 
             // Close admission synchronously, then perform cleanup and bounded waiting outside the lock.
             var close = writer?.CloseAsync(TimeSpan.FromSeconds(5)) ?? Task.CompletedTask;
-            _ = FinishDisposalAsync(close, evaluationTransport, settingsSubscription, discoveryCallback, subscription, agentlessSource, exposureApi, evpTransport);
+            _ = FinishDisposalAsync(close, evaluationTransport, settingsSubscription, discoveryCallback, agentlessSource, exposureApi, evpTransport);
             return _disposeCompletion.Task;
         }
 
@@ -329,7 +343,7 @@ namespace Datadog.Trace.FeatureFlags
 
                         _agentlessSource = source;
                         sourceToStart = source;
-                        _deliveryStarted = true;
+                        _deliveryAvailable = true;
                         break;
                 }
             }
@@ -387,11 +401,11 @@ namespace Datadog.Trace.FeatureFlags
 
             // Read under the lock so a concurrent activation is seen through, rather than reporting no
             // delivery because its source had not finished starting.
-            bool deliveryStarted;
+            bool deliveryAvailable;
             string? deliveryUnavailableReason;
             lock (_stateLock)
             {
-                deliveryStarted = _deliveryStarted;
+                deliveryAvailable = _deliveryAvailable;
                 deliveryUnavailableReason = _deliveryUnavailableReason;
             }
 
@@ -401,7 +415,7 @@ namespace Datadog.Trace.FeatureFlags
             // Returning instead would report the provider as usable while every evaluation keeps
             // returning its default, so the failure is raised: the SDK turns it into an error status
             // and an error event without taking the application down.
-            if (!deliveryStarted)
+            if (!deliveryAvailable)
             {
                 var exception = new FeatureFlagsDeliveryUnavailableException(deliveryUnavailableReason);
 
@@ -852,7 +866,6 @@ namespace Datadog.Trace.FeatureFlags
             FeatureFlagsEvpTransport? evaluationTransport,
             IDisposable? settingsSubscription,
             Action<AgentConfiguration>? discoveryCallback,
-            ISubscription? subscription,
             IFeatureFlagsDeliverySource? agentlessSource,
             ExposureApi? exposureApi,
             FeatureFlagsEvpTransport? evpTransport)
@@ -863,11 +876,6 @@ namespace Datadog.Trace.FeatureFlags
                 if (discoveryCallback is not null)
                 {
                     _discoveryService.RemoveSubscription(discoveryCallback);
-                }
-
-                if (subscription is not null)
-                {
-                    _rcmSubscriptionManager.Unsubscribe(subscription);
                 }
 
                 agentlessSource?.Dispose();
@@ -1007,11 +1015,11 @@ namespace Datadog.Trace.FeatureFlags
         /// Deferring it made .NET the one tracer that never advertised the capability until the
         /// application resolved a flag.
         /// </summary>
-        private void SubscribeToRemoteConfiguration()
+        internal void SubscribeToRemoteConfiguration()
         {
             lock (_stateLock)
             {
-                if (_disposed)
+                if (_disposed || _rcmSubscription is not null)
                 {
                     return;
                 }
@@ -1027,12 +1035,12 @@ namespace Datadog.Trace.FeatureFlags
                 _rcmSubscription = new Subscription(ffeProduct.UpdateFromRcm, RcmProducts.FfeFlags);
                 _rcmSubscriptionManager.SubscribeToChanges(_rcmSubscription);
                 _rcmSubscriptionManager.SetCapability(RcmCapabilitiesIndices.FfeFlagConfigurationRules, true);
-                _deliveryStarted = true;
+                _deliveryAvailable = true;
                 _log.Debug("FeatureFlagsModule::SubscribeToRemoteConfiguration -> Starting remote_config configuration source (Agent Remote Configuration)");
             }
         }
 
-        private void ApplyRemoteConfigurations(List<KeyValuePair<string, ServerConfiguration>> list)
+        private bool ApplyRemoteConfigurations(List<KeyValuePair<string, ServerConfiguration>> list)
         {
             _log.Debug<int>("FeatureFlagsModule::ApplyRemoteConfigurations -> remote_config configuration received ({FileCount} file(s))", list.Count);
             try
@@ -1041,9 +1049,12 @@ namespace Datadog.Trace.FeatureFlags
                 {
                     var selectedConfig = MergeConfigs(list);
 
-                    // Logged only once applied: "applied" must not be reported for a configuration
-                    // the evaluator rejected, which ApplyConfiguration already warns about.
-                    if (ApplyConfiguration(selectedConfig) && _log.IsEnabled(LogEventLevel.Debug))
+                    if (!ApplyConfiguration(selectedConfig))
+                    {
+                        return false;
+                    }
+
+                    if (_log.IsEnabled(LogEventLevel.Debug))
                     {
                         _log.Debug<int, int, string, string, string>(
                             "FeatureFlagsModule::ApplyRemoteConfigurations -> remote_config configuration applied successfully ({UsableFlagCount} usable flag(s), {RejectedFlagCount} rejected, configuration env={Environment}, createdAt={CreatedAt}, files={Files})",
@@ -1064,10 +1075,13 @@ namespace Datadog.Trace.FeatureFlags
                     _log.Debug("FeatureFlagsModule::ApplyRemoteConfigurations -> remote_config configuration removed; evaluations return default values until a new configuration is applied");
                     NotifyNewConfiguration("ApplyRemoteConfigurations");
                 }
+
+                return true;
             }
             catch (Exception ex)
             {
                 _log.Warning(ex, "FeatureFlagsModule::ApplyRemoteConfigurations -> Error processing new config");
+                return false;
             }
 
             static ServerConfiguration MergeConfigs(List<KeyValuePair<string, ServerConfiguration>> list)

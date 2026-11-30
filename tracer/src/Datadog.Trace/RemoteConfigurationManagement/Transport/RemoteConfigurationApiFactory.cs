@@ -6,7 +6,9 @@
 
 using System;
 using Datadog.Trace.Agent;
-using Datadog.Trace.Agent.DiscoveryService;
+#if SHARED_REMOTE_CONFIG
+using Datadog.Trace.Agent.Transports;
+#endif
 using Datadog.Trace.Configuration;
 using Datadog.Trace.HttpOverStreams;
 
@@ -14,15 +16,31 @@ namespace Datadog.Trace.RemoteConfigurationManagement.Transport
 {
     internal static class RemoteConfigurationApiFactory
     {
-        public static IRemoteConfigurationApi Create(ExporterSettings exporterSettings, IDiscoveryService discoveryService)
+        internal const int AgentTimeoutMs = 15_000;
+        private const string ProductName = "rcm";
+        private static readonly TimeSpan AgentTimeout = TimeSpan.FromMilliseconds(AgentTimeoutMs);
+
+        public static IRemoteConfigurationApi Create(ExporterSettings exporterSettings)
         {
             var apiRequestFactory = AgentTransportStrategy.Get(
                 exporterSettings,
-                productName: "rcm",
-                tcpTimeout: TimeSpan.FromSeconds(15),
+                productName: ProductName,
+                tcpTimeout: AgentTimeout,
                 httpHeaderHelper: MinimalAgentHeaderHelper.Instance);
 
-            return RemoteConfigurationApi.Create(apiRequestFactory, discoveryService);
+            return new RemoteConfigurationApi(apiRequestFactory);
         }
+
+#if SHARED_REMOTE_CONFIG
+        internal static IRemoteConfigurationApi CreateStreaming(ExporterSettings exporterSettings)
+        {
+            IStreamingApiRequestFactory factory = AgentTransportStrategy.GetHttpClient(
+                exporterSettings,
+                productName: ProductName,
+                tcpTimeout: AgentTimeout,
+                httpHeaderHelper: MinimalAgentHeaderHelper.Instance);
+            return new RemoteConfigurationApi(factory);
+        }
+#endif
     }
 }

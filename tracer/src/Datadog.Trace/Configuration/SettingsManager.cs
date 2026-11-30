@@ -9,9 +9,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
+using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Configuration.ConfigurationSources;
 using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Telemetry;
+using Datadog.Trace.RemoteConfigurationManagement.Protocol;
 using Datadog.Trace.Serverless;
 
 namespace Datadog.Trace.Configuration;
@@ -24,6 +26,7 @@ public sealed partial record TracerSettings
         private readonly ConfigurationTelemetry _initialTelemetry;
         private readonly ServerlessCompatPipeNames _pipeNames;
         private readonly List<SettingChangeSubscription> _subscribers = [];
+        private readonly object _exporterPublicationGate = new();
 
         private IConfigurationSource _dynamicConfigurationSource = NullConfigurationSource.Instance;
         private ManualInstrumentationConfigurationSourceBase _manualConfigurationSource =
@@ -67,6 +70,27 @@ public sealed partial record TracerSettings
         /// static sources. To subscribe to updates to these settings, from code or remote config, call <see cref="SubscribeToChanges"/>.
         /// </summary>
         public ExporterSettings InitialExporterSettings { get; }
+
+        internal MutableSettings CurrentMutableSettings => Volatile.Read(ref _latest)?.EffectiveMutable ?? InitialMutableSettings;
+
+        internal long CurrentRemoteConfigurationTargetGeneration => Volatile.Read(ref _latest)?.RemoteConfigurationTargetGeneration ?? 0;
+
+        internal ExporterSettings CurrentExporterSettings
+        {
+            get
+            {
+                var latest = Volatile.Read(ref _latest);
+                return latest?.EffectiveExporter ?? InitialExporterSettings;
+            }
+        }
+
+        internal bool TryRunWithCurrentAgentConfiguration(ExporterSettings exporter, IDiscoveryService discoveryService, Func<AgentConfiguration, bool> apply)
+        {
+            lock (_exporterPublicationGate)
+            {
+                return ReferenceEquals(CurrentExporterSettings, exporter) && discoveryService.TryRunWithCurrentConfiguration(apply);
+            }
+        }
 
         /// <summary>
         /// Subscribe to changes in <see cref="MutableSettings"/> and/or <see cref="ExporterSettings"/>.
@@ -116,7 +140,14 @@ public sealed partial record TracerSettings
             lock (_subscribers)
             {
                 _manualConfigurationSource = manualSource;
-                return UpdateSettings(_dynamicConfigurationSource, manualSource, centralTelemetry);
+                if (BuildNewSettings(_dynamicConfigurationSource, manualSource) is not { } prepared)
+                {
+                    return false;
+                }
+
+                PublishSettings(prepared.Changes);
+                CompletePublication(prepared, centralTelemetry);
+                return true;
             }
         }
 
@@ -126,15 +157,44 @@ public sealed partial record TracerSettings
         /// </summary>
         /// <param name="dynamicConfigSource">An <see cref="IConfigurationSource"/> for dynamic config via remote config</param>
         /// <param name="centralTelemetry">The central <see cref="IConfigurationTelemetry"/> to report config telemetry updates to</param>
-        /// <returns>True if changes were detected and consumers were updated, false otherwise</returns>
-        public bool UpdateDynamicConfigurationSettings(
+        /// <param name="tryCommit">An optional guard that publishes the settings while the caller still owns the route.</param>
+        /// <param name="updated">Whether the effective settings changed.</param>
+        /// <returns>Whether the caller could install the configuration.</returns>
+        internal bool TryUpdateDynamicConfigurationSettings(
             IConfigurationSource dynamicConfigSource,
-            IConfigurationTelemetry centralTelemetry)
+            IConfigurationTelemetry centralTelemetry,
+            Func<Action, bool>? tryCommit,
+            out bool updated)
         {
             lock (_subscribers)
             {
-                _dynamicConfigurationSource = dynamicConfigSource;
-                return UpdateSettings(dynamicConfigSource, _manualConfigurationSource, centralTelemetry);
+                var prepared = BuildNewSettings(dynamicConfigSource, _manualConfigurationSource);
+                if (tryCommit is null)
+                {
+                    Publish();
+                }
+                else if (!tryCommit(Publish))
+                {
+                    updated = false;
+                    return false;
+                }
+
+                updated = prepared.HasValue;
+                if (prepared is { } committed)
+                {
+                    CompletePublication(committed, centralTelemetry);
+                }
+
+                return true;
+
+                void Publish()
+                {
+                    _dynamicConfigurationSource = dynamicConfigSource;
+                    if (prepared is { } settings)
+                    {
+                        PublishSettings(settings.Changes);
+                    }
+                }
             }
         }
 
@@ -162,25 +222,9 @@ public sealed partial record TracerSettings
             return names;
         }
 
-        private bool UpdateSettings(
+        private PreparedSettings? BuildNewSettings(
             IConfigurationSource dynamicConfigSource,
-            ManualInstrumentationConfigurationSourceBase manualSource,
-            IConfigurationTelemetry centralTelemetry)
-        {
-            if (BuildNewSettings(dynamicConfigSource, manualSource, centralTelemetry) is { } newSettings)
-            {
-                NotifySubscribers(newSettings);
-                return true;
-            }
-
-            return false;
-        }
-
-        // Internal for testing
-        internal SettingChanges? BuildNewSettings(
-            IConfigurationSource dynamicConfigSource,
-            ManualInstrumentationConfigurationSourceBase manualSource,
-            IConfigurationTelemetry telemetry)
+            ManualInstrumentationConfigurationSourceBase manualSource)
         {
             // Set the correct default telemetry and initial settings depending
             // on whether the manual config source explicitly disables using the default sources
@@ -206,8 +250,8 @@ public sealed partial record TracerSettings
             }
 
             var current = _latest;
-            var currentMutable = current?.UpdatedMutable ?? current?.PreviousMutable ?? InitialMutableSettings;
-            var currentExporter = current?.UpdatedExporter ?? current?.PreviousExporter ?? InitialExporterSettings;
+            var currentMutable = current?.EffectiveMutable ?? InitialMutableSettings;
+            var currentExporter = current?.EffectiveExporter ?? InitialExporterSettings;
 
             // we create a temporary ConfigurationTelemetry object to hold the changes to settings
             // if nothing is actually written, and nothing changes compared to the default, then we
@@ -244,16 +288,20 @@ public sealed partial record TracerSettings
                 return null;
             }
 
-            // we have changes, so we need to report them
-            // First record the "default"/fallback values, then record the "new" values
-            defaultTelemetry.CopyTo(telemetry);
-            tempTelemetry.CopyTo(telemetry);
-
-            Log.Information("Notifying consumers of new settings");
             var updatedMutableSettings = isSameMutableSettings ? null : newMutableSettings;
-            var updatedExporterSettings = isSameExporterSettings ? null : new ExporterSettings(newRawExporterSettings, telemetry, _pipeNames);
+            var updatedExporterSettings = isSameExporterSettings ? null : new ExporterSettings(newRawExporterSettings, tempTelemetry, _pipeNames);
 
-            return new SettingChanges(updatedMutableSettings, updatedExporterSettings, currentMutable, currentExporter);
+            var targetGeneration = current?.RemoteConfigurationTargetGeneration ?? 0;
+            if (updatedMutableSettings is not null && !RcmClientTarget.HaveSameAssignment(currentMutable, updatedMutableSettings))
+            {
+                targetGeneration++;
+            }
+
+            var changes = new SettingChanges(updatedMutableSettings, updatedExporterSettings, currentMutable, currentExporter)
+            {
+                RemoteConfigurationTargetGeneration = targetGeneration,
+            };
+            return new PreparedSettings(changes, defaultTelemetry, tempTelemetry);
         }
 
         [MemberNotNull(nameof(_noDefaultSettingsTelemetry))]
@@ -271,15 +319,27 @@ public sealed partial record TracerSettings
             _noDefaultSourcesSettings = MutableSettings.CreateWithoutDefaultSources(_tracerSettings, telemetry);
         }
 
-        private void NotifySubscribers(SettingChanges settings)
+        private void PublishSettings(SettingChanges settings)
         {
-            _latest = settings;
+            lock (_exporterPublicationGate)
+            {
+                Volatile.Write(ref _latest, settings);
+            }
+        }
 
+        private void CompletePublication(PreparedSettings prepared, IConfigurationTelemetry telemetry)
+        {
+            // CopyTo updates the sequence IDs of reusable fallback entries.
+            prepared.DefaultTelemetry.CopyTo(telemetry);
+            prepared.UpdateTelemetry.CopyTo(telemetry);
+
+            // Subscribers can acquire the Debugger route lock. Notify them outside the publication guards.
+            Log.Information("Notifying consumers of new settings");
             foreach (var subscriber in _subscribers)
             {
                 try
                 {
-                    subscriber.Notify(settings);
+                    subscriber.Notify(prepared.Changes);
                 }
                 catch (Exception ex)
                 {
@@ -287,6 +347,11 @@ public sealed partial record TracerSettings
                 }
             }
         }
+
+        private readonly record struct PreparedSettings(
+            SettingChanges Changes,
+            ConfigurationTelemetry DefaultTelemetry,
+            ConfigurationTelemetry UpdateTelemetry);
 
         private sealed class SettingChangeSubscription(SettingsManager owner, Action<SettingChanges> notify) : IDisposable
         {
@@ -326,6 +391,12 @@ public sealed partial record TracerSettings
             /// Gets the previous <see cref="ExporterSettings"/>, prior to this update.
             /// </summary>
             public ExporterSettings PreviousExporter { get; } = previousExporter;
+
+            internal long RemoteConfigurationTargetGeneration { get; init; }
+
+            internal MutableSettings EffectiveMutable => UpdatedMutable ?? PreviousMutable;
+
+            internal ExporterSettings EffectiveExporter => UpdatedExporter ?? PreviousExporter;
         }
     }
 }

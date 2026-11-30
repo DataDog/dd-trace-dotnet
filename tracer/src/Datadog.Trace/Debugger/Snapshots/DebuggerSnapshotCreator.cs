@@ -88,10 +88,11 @@ namespace Datadog.Trace.Debugger.Snapshots
             Initialize();
         }
 
-        internal DebuggerSnapshotCreator(ProbeProcessor.ProbeProcessorState probeProcessorState, SpanContext? activeSpanContext)
+        internal DebuggerSnapshotCreator(ProbeProcessor.ProbeProcessorState probeProcessorState, SpanContext? activeSpanContext, DynamicInstrumentation? runtime)
             : this(probeProcessorState.ProbeInfo.IsFullSnapshot, probeProcessorState.ProbeInfo.ProbeLocation, probeProcessorState.ProbeInfo.HasCondition, probeProcessorState.ProbeInfo.Tags, probeProcessorState.ProbeInfo.CaptureLimitInfo, DebuggerManager.ProcessTagsProvider, DebuggerManager.ServiceNameProvider, activeSpanContext)
         {
             ProbeProcessorState = probeProcessorState;
+            Runtime = runtime;
         }
 
         public DebuggerSnapshotCreator(bool isFullSnapshot, ProbeLocation location, bool hasCondition, string[] tags, MethodScopeMembers methodScopeMembers, CaptureLimitInfo limitInfo, Func<string?> processTagsProvider, Func<string> serviceNameProvider)
@@ -121,6 +122,8 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal MethodScopeMembers? MethodScopeMembers { get; private set; }
 
         internal ProbeProcessor.ProbeProcessorState? ProbeProcessorState { get; }
+
+        internal DynamicInstrumentation? Runtime { get; }
 
         internal TraceContext? TraceContext => _activeSpanContext?.TraceContext;
 
@@ -981,12 +984,13 @@ namespace Datadog.Trace.Debugger.Snapshots
             // TODO: support 128-bit trace ids?
             var traceId = _activeSpanContext?.TraceId128.Lower.ToString(CultureInfo.InvariantCulture);
             var spanId = _activeSpanContext?.SpanId.ToString(CultureInfo.InvariantCulture);
+            var metadata = Runtime?.Metadata;
 
             AddStackInfo()
             .EndSnapshot()
             .EndDebugger()
             .AddLoggerInfo(methodName, typeFullName, probeFilePath)
-            .AddGeneralInfo(_serviceNameProvider(), _processTagsProvider(), traceId, spanId)
+            .AddGeneralInfo(metadata?.ServiceName ?? _serviceNameProvider(), metadata is null ? _processTagsProvider() : metadata.ProcessTags, traceId, spanId)
             .AddMessage()
             .Complete();
         }

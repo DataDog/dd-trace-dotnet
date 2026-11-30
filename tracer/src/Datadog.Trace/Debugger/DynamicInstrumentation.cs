@@ -12,6 +12,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent.DiscoveryService;
+using Datadog.Trace.Configuration;
 using Datadog.Trace.Debugger.Configurations;
 using Datadog.Trace.Debugger.Configurations.Models;
 using Datadog.Trace.Debugger.Expressions;
@@ -22,6 +23,7 @@ using Datadog.Trace.Debugger.PInvoke;
 using Datadog.Trace.Debugger.ProbeStatuses;
 using Datadog.Trace.Debugger.RateLimiting;
 using Datadog.Trace.Debugger.Sink;
+using Datadog.Trace.Debugger.Upload;
 using Datadog.Trace.DogStatsd;
 using Datadog.Trace.Logging;
 using Datadog.Trace.RemoteConfigurationManagement;
@@ -45,6 +47,7 @@ namespace Datadog.Trace.Debugger
         private const string LegacyProbeIdTag = "probe-id";
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(DynamicInstrumentation));
+        private static readonly TimeSpan RcmAvailabilityTimeout = TimeSpan.FromMinutes(5);
 
         // Completed when this DI instance is being disposed (runtime disable via remote config, or process shutdown).
         // Used to abort in-flight initialization waits promptly.
@@ -55,16 +58,22 @@ namespace Datadog.Trace.Debugger
         private readonly ISnapshotUploader _snapshotUploader;
         private readonly ISnapshotUploader _logUploader;
         private readonly IDebuggerUploader _diagnosticsUploader;
+        private readonly DebuggerAgentTransport? _uploadTransport;
+        private readonly IDisposable? _ownerSettingsSubscription;
+        private readonly WeakReference<DynamicInstrumentation> _probeOwner;
         private readonly ILineProbeResolver _lineProbeResolver;
         private readonly List<ProbeDefinition> _unboundProbes;
         private readonly Dictionary<string, LineProbeResolveErrorKey> _lastReportedUnboundProbeErrors;
         private readonly IProbeStatusPoller _probeStatusPoller;
         private readonly ConfigurationUpdater _configurationUpdater;
         private readonly IDogStatsd _dogStats;
+        private readonly IDebuggerGlobalRateLimiter _globalRateLimiter;
         private readonly MemoryPressureMonitor _memoryPressureMonitor;
         private readonly DebuggerSettings _settings;
         private readonly NativeProbeInstrumentationRequester _instrumentProbes;
         private readonly object _instanceLock = new();
+        private volatile RemoteConfigurationRegistration _remoteConfigurationRegistration;
+        private volatile SnapshotMetadata? _snapshotMetadata;
         private int _disposeState;
         private int _initializationState;
         private Task? _initializationTask;
@@ -82,26 +91,30 @@ namespace Datadog.Trace.Debugger
             IDogStatsd dogStats,
             IDebuggerGlobalRateLimiter? globalRateLimiter = null,
             MemoryPressureMonitor? memoryPressureMonitor = null,
-            NativeProbeInstrumentationRequester? instrumentProbes = null)
+            NativeProbeInstrumentationRequester? instrumentProbes = null,
+            DebuggerAgentTransport? uploadTransport = null,
+            TracerSettings.SettingsManager? ownerSettings = null)
         {
             Log.Information("Initializing Dynamic Instrumentation");
             _settings = settings;
+            _probeOwner = new WeakReference<DynamicInstrumentation>(this);
             _disposalSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _discoveryService = discoveryService;
             _lineProbeResolver = lineProbeResolver;
             _snapshotUploader = snapshotUploader;
             _logUploader = logUploader;
             _diagnosticsUploader = diagnosticsUploader;
+            _uploadTransport = uploadTransport;
             _probeStatusPoller = probeStatusPoller;
             _subscriptionManager = remoteConfigurationManager;
             _configurationUpdater = configurationUpdater;
             _configurationUpdater.SetProbeInstrumentationHandlers(UpdateAddedProbeInstrumentations, UpdateRemovedProbeInstrumentations);
             _dogStats = dogStats;
+            _globalRateLimiter = globalRateLimiter ?? DebuggerGlobalRateLimiter.Instance;
             _memoryPressureMonitor = memoryPressureMonitor ?? new MemoryPressureMonitor(MemoryPressureConfig.Default);
             _instrumentProbes = instrumentProbes ?? DebuggerNativeMethods.InstrumentProbes;
             _unboundProbes = new List<ProbeDefinition>();
             _lastReportedUnboundProbeErrors = new Dictionary<string, LineProbeResolveErrorKey>();
-            (globalRateLimiter ?? DebuggerGlobalRateLimiter.Instance).Initialize();
             _subscription = new Subscription(
                 (updates, removals) =>
                 {
@@ -110,13 +123,71 @@ namespace Datadog.Trace.Debugger
                     return addedResult;
                 },
                 RcmProducts.LiveDebugging);
+            if (ownerSettings is not null)
+            {
+                UpdateSnapshotMetadata(ownerSettings.CurrentMutableSettings);
+                _ownerSettingsSubscription = ownerSettings.SubscribeToChanges(OnOwnerSettingsChanged);
+            }
+        }
+
+        private enum RemoteConfigurationRegistration
+        {
+            None,
+            Registered,
+            Detached,
         }
 
         public bool IsDisposed => Volatile.Read(ref _disposeState) != 0;
 
         public bool IsInitialized => Volatile.Read(ref _initializationState) == 2;
 
-        internal void Initialize()
+        internal SnapshotMetadata? Metadata => _snapshotMetadata;
+
+        internal bool IsRegisteredForRemoteConfiguration => _remoteConfigurationRegistration == RemoteConfigurationRegistration.Registered;
+
+        internal bool IsRegisteredFor(TracerManager owner)
+            => IsRegisteredForRemoteConfiguration && _uploadTransport?.IsOwnedBy(owner) is true;
+
+        internal bool PrepareRemoteConfigurationHandoff(TracerManager owner)
+        {
+            if (_uploadTransport is not { } transport || transport.IsOwnedBy(owner))
+            {
+                return false;
+            }
+
+            lock (_instanceLock)
+            {
+                if (IsDisposed || _remoteConfigurationRegistration == RemoteConfigurationRegistration.None)
+                {
+                    return false;
+                }
+
+                if (_remoteConfigurationRegistration == RemoteConfigurationRegistration.Registered)
+                {
+                    _subscriptionManager.Unsubscribe(_subscription);
+                    _remoteConfigurationRegistration = RemoteConfigurationRegistration.Detached;
+                }
+
+                return true;
+            }
+        }
+
+        internal bool TryRunWithRemoteConfigRoute(Action apply)
+            => _uploadTransport?.TryRunWithRemoteConfigRoute(apply) is true;
+
+        internal void Initialize(Action<Action>? apply = null)
+            => StartInitialization(() => InitializeAsync(apply ?? (static effect => effect())));
+
+        internal void InitializeTakeover(Func<Action, bool> applyAndCheckForRouteChange)
+            => StartInitialization(() => InitializeTakeoverAsync(applyAndCheckForRouteChange));
+
+        /// <summary>
+        /// Returns the task for the current initialization attempt. Call after starting ordinary
+        /// initialization or takeover. The owner serializes the startup calls.
+        /// </summary>
+        internal Task GetInitializationTask() => _initializationTask ?? Task.CompletedTask;
+
+        private void StartInitialization(Func<Task<bool>> initialize)
         {
             var enabled = _settings.DynamicInstrumentationCanBeEnabled
                        && (_settings.DynamicSettings.DynamicInstrumentationEnabled ?? _settings.DynamicInstrumentationEnabled);
@@ -130,49 +201,18 @@ namespace Datadog.Trace.Debugger
                 return;
             }
 
-            _initializationTask = InitializeAsync();
+            _initializationTask = RunInitializationAsync(initialize);
         }
 
-        /// <summary>
-        /// Returns the task representing in-flight initialization (or a completed
-        /// task if <see cref="Initialize"/> has not been called yet). DI enablement
-        /// is serialized by the owning initialization flow, so callers are expected
-        /// to request this task after invoking <see cref="Initialize"/>.
-        /// </summary>
-        internal Task GetInitializationTask() => _initializationTask ?? Task.CompletedTask;
-
-        private async Task InitializeAsync()
+        private async Task RunInitializationAsync(Func<Task<bool>> initialize)
         {
             try
             {
-                // Start loading probes from file and checking RCM availability in parallel
-                var fileProbesTask = ProbeConfigurationFileLoader.LoadAsync(_settings.ProbeFile);
-                var rcmAvailabilityTask = WaitForRcmAvailabilityAsync();
-
-                var hasFileProbes = false;
-
-                // Always attempt to load probes from file, even if RCM is unavailable
-                var probeConfiguration = await fileProbesTask.ConfigureAwait(false);
-                if (probeConfiguration != null)
+                if (!await initialize().ConfigureAwait(false))
                 {
-                    hasFileProbes = _configurationUpdater.HasAnyEffectiveProbeForFile(probeConfiguration);
-                    if (hasFileProbes)
-                    {
-                        StartRuntimeIfNeeded(subscribeToRcm: false);
-                    }
-
-                    _configurationUpdater.AcceptFile(probeConfiguration);
+                    return;
                 }
 
-                var isRcmAvailable = await rcmAvailabilityTask.ConfigureAwait(false);
-                if (isRcmAvailable)
-                {
-                    StartRuntimeIfNeeded(subscribeToRcm: true);
-                }
-
-                // Start background processing and register the assembly load callback if either:
-                // - RCM is available
-                // - There are probes from file
                 if (IsInitialized)
                 {
                     Log.Information("Dynamic Instrumentation initialization completed successfully");
@@ -193,6 +233,101 @@ namespace Datadog.Trace.Debugger
             finally
             {
                 Interlocked.CompareExchange(ref _initializationState, 0, 1);
+            }
+        }
+
+        private async Task<bool> InitializeAsync(Action<Action> apply)
+        {
+            var fileProbesTask = ProbeConfigurationFileLoader.LoadAsync(_settings.ProbeFile);
+            var rcmAvailabilityTask = WaitForRcmAvailabilityAsync();
+            var probeConfiguration = await fileProbesTask.ConfigureAwait(false);
+
+            if (probeConfiguration is not null)
+            {
+                apply(() => ApplyConfiguration(probeConfiguration, registerWithRcm: false));
+            }
+
+            if (await rcmAvailabilityTask.ConfigureAwait(false))
+            {
+                apply(() => ApplyConfiguration(probeConfiguration, registerWithRcm: true));
+            }
+
+            return true;
+        }
+
+        private async Task<bool> InitializeTakeoverAsync(Func<Action, bool> applyAndCheckForRouteChange)
+        {
+            var probeConfiguration = await ProbeConfigurationFileLoader.LoadAsync(_settings.ProbeFile).ConfigureAwait(false);
+            if (_uploadTransport is not { } transport)
+            {
+                return false;
+            }
+
+            var timeout = Task.Delay(RcmAvailabilityTimeout);
+            Action takeOver = () => ApplyConfiguration(probeConfiguration, registerWithRcm: true);
+            while (!timeout.IsCompleted)
+            {
+                var ready = transport.WaitForRemoteConfigRouteAsync();
+                var completed = await Task.WhenAny(ready, timeout, _disposalSignal.Task).ConfigureAwait(false);
+                if (completed == timeout)
+                {
+                    break;
+                }
+
+                if (completed != ready || !await ready.ConfigureAwait(false))
+                {
+                    return false;
+                }
+
+                if (!applyAndCheckForRouteChange(takeOver))
+                {
+                    return true;
+                }
+            }
+
+            Log.Warning("Dynamic Instrumentation could not replace the previous runtime because the Agent did not provide both the Debugger and Remote Configuration endpoints.");
+            return false;
+        }
+
+        private void ApplyConfiguration(ProbeConfiguration? probeConfiguration, bool registerWithRcm)
+        {
+            lock (_instanceLock)
+            {
+                if (IsDisposed)
+                {
+                    return;
+                }
+
+                if (!IsInitialized && probeConfiguration is not null)
+                {
+                    _configurationUpdater.AcceptFile(probeConfiguration, () => StartRuntimeIfNeeded(subscribeToRcm: false));
+                }
+
+                if (registerWithRcm)
+                {
+                    StartRuntimeIfNeeded(subscribeToRcm: true);
+                }
+            }
+        }
+
+        private void UpdateSnapshotMetadata(MutableSettings settings)
+            => _snapshotMetadata = new SnapshotMetadata(DebuggerManager.GetServiceName(settings), settings.ProcessTags?.SerializedTags);
+
+        private void OnOwnerSettingsChanged(TracerSettings.SettingsManager.SettingChanges changes)
+        {
+            UpdateSnapshotMetadata(changes.EffectiveMutable);
+            if (changes.UpdatedMutable is not { } updated
+             || (updated.Environment == changes.PreviousMutable.Environment && updated.ServiceVersion == changes.PreviousMutable.ServiceVersion))
+            {
+                return;
+            }
+
+            lock (_instanceLock)
+            {
+                if (!IsDisposed && IsInitialized)
+                {
+                    _configurationUpdater.ReconcileProbeTarget();
+                }
             }
         }
 
@@ -221,6 +356,7 @@ namespace Datadog.Trace.Debugger
                     var assemblyLoadSubscribed = false;
                     try
                     {
+                        _globalRateLimiter.Initialize();
                         AppDomain.CurrentDomain.AssemblyLoad += CheckUnboundProbes;
                         assemblyLoadSubscribed = true;
                         StartBackgroundProcess();
@@ -240,9 +376,10 @@ namespace Datadog.Trace.Debugger
                 // Subscribe only on the RCM path, and only if a disable hasn't landed in the meantime.
                 // Best-effort: correctness against a leaked subscription is guaranteed by Dispose's Unsubscribe
                 // running under this same lock.
-                if (subscribeToRcm && !IsDisposed)
+                if (subscribeToRcm && _remoteConfigurationRegistration == RemoteConfigurationRegistration.None && !IsDisposed)
                 {
                     _subscriptionManager.SubscribeToChanges(_subscription);
+                    _remoteConfigurationRegistration = RemoteConfigurationRegistration.Registered;
                 }
             }
         }
@@ -321,7 +458,7 @@ namespace Datadog.Trace.Debugger
                                             fetchProbeStatus.Add(new FetchProbeStatus(addedProbe.Id, addedProbe.Version ?? 0));
                                             _lastReportedUnboundProbeErrors.Remove(addedProbe.Id);
                                             SetRateLimit(addedProbe);
-                                            ProbeExpressionsProcessor.Instance.AddProbeProcessor(addedProbe, _settings.MaxEvaluationTimeInMilliseconds);
+                                            ProbeExpressionsProcessor.Instance.AddProbeProcessor(addedProbe, _settings.MaxEvaluationTimeInMilliseconds, _probeOwner);
                                             break;
                                         case LiveProbeResolveStatus.Unbound:
                                             // Unbound line probes remain retryable on future assembly loads. Some retryable
@@ -360,7 +497,7 @@ namespace Datadog.Trace.Debugger
                                         var nativeDefinition = new NativeMethodProbeDefinition(addedProbe.Id, addedProbe.Where.TypeName, addedProbe.Where.MethodName, signature);
                                         methodProbes.Add(nativeDefinition);
                                         SetRateLimit(addedProbe);
-                                        ProbeExpressionsProcessor.Instance.AddProbeProcessor(addedProbe, _settings.MaxEvaluationTimeInMilliseconds);
+                                        ProbeExpressionsProcessor.Instance.AddProbeProcessor(addedProbe, _settings.MaxEvaluationTimeInMilliseconds, _probeOwner);
                                     }
 
                                     break;
@@ -753,7 +890,7 @@ namespace Datadog.Trace.Debugger
                     foreach (var boundProbe in boundProbes)
                     {
                         SetRateLimit(boundProbe);
-                        ProbeExpressionsProcessor.Instance.AddProbeProcessor(boundProbe, _settings.MaxEvaluationTimeInMilliseconds);
+                        ProbeExpressionsProcessor.Instance.AddProbeProcessor(boundProbe, _settings.MaxEvaluationTimeInMilliseconds, _probeOwner);
                     }
 
                     _instrumentProbes([], lineProbes.ToArray(), [], []);
@@ -1010,13 +1147,12 @@ namespace Datadog.Trace.Debugger
 
             try
             {
-                var rcmTimeout = TimeSpan.FromMinutes(5);
-                var timeoutTask = Task.Delay(rcmTimeout);
+                var timeoutTask = Task.Delay(RcmAvailabilityTimeout);
 
                 var completedTask = await Task.WhenAny(rcmAvailabilityTcs.Task, timeoutTask, _disposalSignal.Task).ConfigureAwait(false);
                 if (completedTask == timeoutTask)
                 {
-                    Log.Warning("Dynamic Instrumentation could not be enabled because Remote Configuration Management is not available after waiting {Timeout} seconds. Please note that Dynamic Instrumentation is not supported in all environments (e.g. AAS). Ensure that you are using datadog-agent version 7.41.1 or higher, and that Remote Configuration Management is enabled in datadog-agent's yaml configuration file.", rcmTimeout.TotalSeconds);
+                    Log.Warning("Dynamic Instrumentation could not be enabled because Remote Configuration Management is not available after waiting {Timeout} seconds. Please note that Dynamic Instrumentation is not supported in all environments (e.g. AAS). Ensure that you are using datadog-agent version 7.41.1 or higher, and that Remote Configuration Management is enabled in datadog-agent's yaml configuration file.", RcmAvailabilityTimeout.TotalSeconds);
                     return false;
                 }
 
@@ -1049,33 +1185,51 @@ namespace Datadog.Trace.Debugger
         /// Process shutdown only calls <see cref="Dispose"/>, as reverting there would only add ReJIT work.
         /// </summary>
         internal void RemoveProbesAndDispose()
+            => SafeDisposal.TryExecute(PrepareProbeRetirement(), "disposing Dynamic Instrumentation");
+
+        internal Action? PrepareProbeRetirement()
         {
-            // Holding the lock until the instance is disposed keeps a concurrent probe update from instrumenting a method after the removal.
+            // Prevent probe updates between removal and retirement. Cleanup may wait for settings callbacks.
             lock (_instanceLock)
             {
-                try
+                if (IsDisposed)
                 {
-                    UpdateRemovedProbeInstrumentations(_probeStatusPoller.GetBoundedProbes());
+                    return null;
                 }
-                catch (Exception e)
-                {
-                    Log.Error(e, "Error removing probes while disabling Dynamic Instrumentation");
-                }
-                finally
-                {
-                    SafeDisposal.TryDispose(this);
-                }
+
+                RemoveBoundProbes();
+                return BeginDisposal() ? CompleteDisposal : null;
             }
         }
 
         public void Dispose()
         {
-            if (Interlocked.CompareExchange(ref _disposeState, 1, 0) != 0)
+            if (BeginDisposal())
             {
-                return;
+                CompleteDisposal();
             }
+        }
 
+        private void RemoveBoundProbes()
+        {
+            try
+            {
+                UpdateRemovedProbeInstrumentations(_probeStatusPoller.GetBoundedProbes());
+            }
+            catch (Exception error)
+            {
+                Log.Error(error, "Error removing probes while disabling Dynamic Instrumentation");
+            }
+        }
+
+        private bool BeginDisposal() => Interlocked.CompareExchange(ref _disposeState, 1, 0) == 0;
+
+        private void CompleteDisposal()
+        {
             _disposalSignal.TrySetResult(true);
+            // A settings callback can acquire the instance lock.
+            SafeDisposal.TryDispose(_ownerSettingsSubscription);
+            SafeDisposal.TryDispose(_uploadTransport);
 
             lock (_instanceLock)
             {
@@ -1099,5 +1253,7 @@ namespace Datadog.Trace.Debugger
                 TaskContinuationOptions.OnlyOnFaulted,
                 TaskScheduler.Default);
         }
+
+        internal sealed record SnapshotMetadata(string ServiceName, string? ProcessTags);
     }
 }

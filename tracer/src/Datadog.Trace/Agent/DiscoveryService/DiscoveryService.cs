@@ -54,6 +54,7 @@ namespace Datadog.Trace.Agent.DiscoveryService
         private readonly ServiceRemappingHash _serviceRemappingHash;
         private ApiFactoryHolder _apiRequestFactory;
         private AgentConfiguration? _configuration;
+        private long _remoteConfigurationEndpointGeneration;
         private string? _configurationHash;
         private string _agentConfigStateHash = string.Empty;
         private long _agentConfigStateHashUnixTime;
@@ -125,6 +126,8 @@ namespace Datadog.Trace.Agent.DiscoveryService
                 SupportedTracerFlareEndpoint,
             };
 
+        public AgentConfiguration? CurrentConfiguration => Volatile.Read(ref _configuration);
+
         [TestingOnly]
         internal string? ConfigStateHash => Volatile.Read(ref _configurationHash);
 
@@ -173,6 +176,14 @@ namespace Datadog.Trace.Agent.DiscoveryService
                 recheckIntervalMs,
                 exporterSettings: exporterSettings);
 
+        public bool TryRunWithCurrentConfiguration(Func<AgentConfiguration, bool> apply)
+        {
+            lock (_lock)
+            {
+                return _configuration is { } configuration && apply(configuration);
+            }
+        }
+
         [TestingAndPrivateOnly]
         internal void UpdateRequestFactory(IApiRequestFactory factory, ExporterSettings exporterSettings)
         {
@@ -181,7 +192,7 @@ namespace Datadog.Trace.Agent.DiscoveryService
                 _apiRequestFactory = new(factory, exporterSettings);
                 // A different Agent must be polled even if it returns the same body/hash. Never
                 // replay the previous Agent's cached capabilities to a new subscriber.
-                _configuration = null;
+                Volatile.Write(ref _configuration, null);
                 _configurationHash = null;
             }
         }
@@ -197,7 +208,7 @@ namespace Datadog.Trace.Agent.DiscoveryService
                 }
             }
 
-            if (Volatile.Read(ref _configuration) is { } currentConfig)
+            if (CurrentConfiguration is { } currentConfig)
             {
                 try
                 {
@@ -247,7 +258,15 @@ namespace Datadog.Trace.Agent.DiscoveryService
                 }
 
                 _configurationHash = configurationHash;
-                if (newConfig.Equals(_configuration))
+                var previous = _configuration;
+                if (!ReferenceEquals(previous?.DiscoverySettings, newConfig.DiscoverySettings)
+                 || !string.Equals(previous?.ConfigurationEndpoint, newConfig.ConfigurationEndpoint, StringComparison.Ordinal))
+                {
+                    _remoteConfigurationEndpointGeneration++;
+                }
+
+                newConfig = newConfig with { RemoteConfigurationEndpointGeneration = _remoteConfigurationEndpointGeneration };
+                if (newConfig.Equals(previous))
                 {
                     return;
                 }
@@ -257,7 +276,7 @@ namespace Datadog.Trace.Agent.DiscoveryService
                 // Setting the configuration immediately after grabbing
                 // the subscribers ensures subscribers receive the
                 // notification exactly once
-                _configuration = newConfig;
+                Volatile.Write(ref _configuration, newConfig);
             }
 
             foreach (var subscriber in subscribers)

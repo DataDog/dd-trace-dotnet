@@ -35,6 +35,7 @@ namespace Datadog.Trace.Debugger.Expressions
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ProbeProcessor));
 
         private readonly IDebuggerGlobalRateLimiter _globalRateLimiter;
+        private readonly WeakReference<DynamicInstrumentation>? _owner;
         private volatile ProbeProcessorState _state;
 
         /// <summary>
@@ -42,21 +43,25 @@ namespace Datadog.Trace.Debugger.Expressions
         /// </summary>
         /// <param name="probe">A probe that can pe log probe, metric probe or span decoration probe</param>
         /// <param name="maxEvaluationTimeInMilliseconds">Maximum elapsed time allowed for expression evaluation.</param>
+        /// <param name="owner">The runtime that registered the probe.</param>
         /// <exception cref="ArgumentOutOfRangeException">If probe type or probe location is from unsupported type</exception>
         /// <remarks>Exceptions should be caught and logged by the caller</remarks>
-        internal ProbeProcessor(ProbeDefinition probe, int maxEvaluationTimeInMilliseconds)
-            : this(probe, maxEvaluationTimeInMilliseconds, DebuggerGlobalRateLimiter.Instance)
+        internal ProbeProcessor(ProbeDefinition probe, int maxEvaluationTimeInMilliseconds, WeakReference<DynamicInstrumentation>? owner = null)
+            : this(probe, maxEvaluationTimeInMilliseconds, DebuggerGlobalRateLimiter.Instance, owner)
         {
         }
 
-        internal ProbeProcessor(ProbeDefinition probe, int maxEvaluationTimeInMilliseconds, IDebuggerGlobalRateLimiter globalRateLimiter)
+        internal ProbeProcessor(ProbeDefinition probe, int maxEvaluationTimeInMilliseconds, IDebuggerGlobalRateLimiter globalRateLimiter, WeakReference<DynamicInstrumentation>? owner = null)
         {
             _globalRateLimiter = globalRateLimiter ?? throw new ArgumentNullException(nameof(globalRateLimiter));
+            _owner = owner;
             _state = ProbeProcessorState.Create(probe, maxEvaluationTimeInMilliseconds);
         }
 
         [TestingOnly]
         internal int EvaluatorMaxEvaluationTimeInMilliseconds => _state.GetOrCreateEvaluator().MaxEvaluationTimeInMilliseconds;
+
+        internal bool IsOwnedBy(WeakReference<DynamicInstrumentation> owner) => ReferenceEquals(_owner, owner);
 
         private static DebuggerExpression? ToDebuggerExpression(SnapshotSegment? segment)
         {
@@ -143,6 +148,13 @@ namespace Datadog.Trace.Debugger.Expressions
 
         public bool TryBeginProcess(in ProbeData probeData, [NotNullWhen(true)] out IDebuggerSnapshotCreator? snapshotCreator)
         {
+            DynamicInstrumentation? runtime = null;
+            if (_owner is not null && (!_owner.TryGetTarget(out runtime) || runtime is not { IsDisposed: false }))
+            {
+                snapshotCreator = null;
+                return false;
+            }
+
             var state = _state;
             SpanContext? activeSpanContext = null;
             var activeSpanContextResolved = false;
@@ -164,7 +176,7 @@ namespace Datadog.Trace.Debugger.Expressions
                 activeSpanContext = GetActiveScope()?.Span.Context;
             }
 
-            snapshotCreator = new DebuggerSnapshotCreator(state, activeSpanContext);
+            snapshotCreator = new DebuggerSnapshotCreator(state, activeSpanContext, runtime);
             return true;
         }
 
@@ -212,17 +224,17 @@ namespace Datadog.Trace.Debugger.Expressions
             }
 
             var probeInfo = state.ProbeInfo;
-            var dynamicInstrumentation = DebuggerManager.Instance.DynamicInstrumentation;
-            if (dynamicInstrumentation is not null && ShouldRefreshMemoryPressureBeforeCapture(info.MethodState))
-            {
-                dynamicInstrumentation.RefreshMemoryPressureIfStale();
-            }
-
-            if (dynamicInstrumentation?.IsInitialized == false)
+            var runtime = snapshotCreator.Runtime;
+            if (runtime is { IsInitialized: false } or { IsDisposed: true })
             {
                 Log.Debug("Stop processing probe {ID} because Dynamic Instrumentation has not initialized yet or has been disabled, probably dynamically through Remote Config", probeData.ProbeId);
                 snapshotCreator.Stop();
                 return false;
+            }
+
+            if (runtime is not null && ShouldRefreshMemoryPressureBeforeCapture(info.MethodState))
+            {
+                runtime.RefreshMemoryPressureIfStale();
             }
 
             ExpressionEvaluationResult evaluationResult = default;
@@ -470,7 +482,7 @@ namespace Datadog.Trace.Debugger.Expressions
 
             if (evaluationResult.Metric.HasValue && probeInfo.MetricKind.HasValue)
             {
-                DebuggerManager.Instance.DynamicInstrumentation?.SendMetrics(probeInfo, probeInfo.MetricKind.Value, probeInfo.MetricName, evaluationResult.Metric.Value, probeInfo.ProbeId);
+                snapshotCreator.Runtime?.SendMetrics(probeInfo, probeInfo.MetricKind.Value, probeInfo.MetricName, evaluationResult.Metric.Value, probeInfo.ProbeId);
                 // snapshot creator is created for all probes in the method invokers,
                 // if it is a metric probe, once we sent the value, we can stop the invokers and dispose the snapshot creator
                 snapshotCreator.Dispose();
@@ -592,7 +604,7 @@ namespace Datadog.Trace.Debugger.Expressions
 
             if (attachedTags)
             {
-                DebuggerManager.Instance.DynamicInstrumentation?.SetProbeStatusToEmitting(probeInfo);
+                snapshotCreator.Runtime?.SetProbeStatusToEmitting(probeInfo);
             }
         }
 
@@ -722,7 +734,7 @@ namespace Datadog.Trace.Debugger.Expressions
                     if (!probeInfo.IsFullSnapshot)
                     {
                         var snapshot = snapshotCreator.FinalizeMethodSnapshot(probeInfo.ProbeId, probeInfo.ProbeVersion, ref info);
-                        DebuggerManager.Instance.DynamicInstrumentation?.AddSnapshot(probeInfo, snapshot, snapshotCreator.IncompleteReasons);
+                        snapshotCreator.Runtime?.AddSnapshot(probeInfo, snapshot, snapshotCreator.IncompleteReasons);
                         break;
                     }
 
@@ -747,7 +759,7 @@ namespace Datadog.Trace.Debugger.Expressions
                     if (!probeInfo.IsFullSnapshot)
                     {
                         var snapshot = snapshotCreator.FinalizeMethodSnapshot(probeInfo.ProbeId, probeInfo.ProbeVersion, ref info);
-                        DebuggerManager.Instance.DynamicInstrumentation?.AddSnapshot(probeInfo, snapshot, snapshotCreator.IncompleteReasons);
+                        snapshotCreator.Runtime?.AddSnapshot(probeInfo, snapshot, snapshotCreator.IncompleteReasons);
                         break;
                     }
 
@@ -780,7 +792,7 @@ namespace Datadog.Trace.Debugger.Expressions
                         }
 
                         var snapshot = snapshotCreator.FinalizeMethodSnapshot(probeInfo.ProbeId, probeInfo.ProbeVersion, ref info);
-                        DebuggerManager.Instance.DynamicInstrumentation?.AddSnapshot(probeInfo, snapshot, snapshotCreator.IncompleteReasons);
+                        snapshotCreator.Runtime?.AddSnapshot(probeInfo, snapshot, snapshotCreator.IncompleteReasons);
                         snapshotCreator.Stop();
                         break;
                     }
@@ -825,7 +837,7 @@ namespace Datadog.Trace.Debugger.Expressions
                     }
 
                     var snapshot = snapshotCreator.FinalizeLineSnapshot(probeInfo.ProbeId, probeInfo.ProbeVersion, ref info);
-                    DebuggerManager.Instance.DynamicInstrumentation?.AddSnapshot(probeInfo, snapshot, snapshotCreator.IncompleteReasons);
+                    snapshotCreator.Runtime?.AddSnapshot(probeInfo, snapshot, snapshotCreator.IncompleteReasons);
                     snapshotCreator.Stop();
                     break;
 

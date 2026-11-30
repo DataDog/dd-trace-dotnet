@@ -8,14 +8,19 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+#if SHARED_REMOTE_CONFIG
+using System.Linq;
+#endif
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Ci.Tags;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Logging;
-using Datadog.Trace.Processors;
 using Datadog.Trace.RemoteConfigurationManagement.Protocol;
+#if SHARED_REMOTE_CONFIG
+using Datadog.Trace.RemoteConfigurationManagement.Shared;
+#endif
 using Datadog.Trace.RemoteConfigurationManagement.Transport;
 
 namespace Datadog.Trace.RemoteConfigurationManagement
@@ -25,66 +30,117 @@ namespace Datadog.Trace.RemoteConfigurationManagement
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(RemoteConfigurationManager));
 
         private readonly IDiscoveryService _discoveryService;
+        private readonly TracerSettings.SettingsManager _settings;
         private readonly IGitMetadataTagsProvider _gitMetadataTagsProvider;
         private readonly TimeSpan _pollInterval;
         private readonly IRcmSubscriptionManager _subscriptionManager;
         private readonly IDisposable _settingSubscription;
-        private readonly TaskCompletionSource<bool> _processExit = new();
+        private readonly TaskCompletionSource<bool> _processExit = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly object _workerGate = new();
+#if SHARED_REMOTE_CONFIG
+        private readonly string? _nativeLibraryPath;
+#endif
+        private CancellationTokenSource? _managedPollCancellation;
+        private Task? _worker;
+        private TracerManager? _owner;
+        private int _disposed;
 
-        private IRemoteConfigurationApi _remoteConfigurationApi;
+        private ManagedRcmPoll? _managedPoll;
+        private AgentTransport _transport;
         private RcmClientTracer _rcmTracer;
-        private int _isPollingStarted;
-        private bool _isRcmEnabled;
 
         private RemoteConfigurationManager(
             IDiscoveryService discoveryService,
             TracerSettings settings,
-            TimeSpan pollInterval,
+            RemoteConfigurationSettings remoteConfigurationSettings,
             IGitMetadataTagsProvider gitMetadataTagsProvider,
             IRcmSubscriptionManager subscriptionManager)
         {
             _discoveryService = discoveryService;
-            _pollInterval = pollInterval;
+            _settings = settings.Manager;
+            _pollInterval = remoteConfigurationSettings.PollInterval;
             _gitMetadataTagsProvider = gitMetadataTagsProvider;
 
             _subscriptionManager = subscriptionManager;
-            discoveryService.SubscribeToChanges(SetRcmEnabled);
-            UpdateRcmApi(settings.Manager.InitialExporterSettings);
-            UpdateRcmClientTracer(settings.Manager.InitialMutableSettings);
-            _settingSubscription = settings.Manager.SubscribeToChanges(changes =>
+#if SHARED_REMOTE_CONFIG
+            if (subscriptionManager is RcmSubscriptionManager)
             {
-                if (changes.UpdatedMutable is { } updated)
+                _nativeLibraryPath = remoteConfigurationSettings.NativeLibraryPath;
+            }
+#endif
+
+            _transport = CreateTransport(_settings.InitialExporterSettings);
+            var mutableSettings = _settings.InitialMutableSettings;
+            UpdateRcmClientTracer(mutableSettings, targetGeneration: 0);
+            _settingSubscription = _settings.SubscribeToChanges(changes =>
+            {
+                var updated = changes.EffectiveMutable;
+                var targetGeneration = changes.RemoteConfigurationTargetGeneration;
+                var targetChanged = targetGeneration != _rcmTracer.TargetGeneration;
+                if (targetChanged || !ReferenceEquals(mutableSettings, updated))
                 {
-                    UpdateRcmClientTracer(updated);
+#if SHARED_REMOTE_CONFIG
+                    if (targetChanged || _nativeLibraryPath is null || HasRcmMetadataChanged(mutableSettings, updated))
+#endif
+                    {
+                        UpdateRcmClientTracer(updated, targetGeneration);
+                    }
+
+                    mutableSettings = updated;
                 }
 
-                if (changes.UpdatedExporter is { } exporter)
+                var exporter = changes.EffectiveExporter;
+                if (!ReferenceEquals(exporter, Volatile.Read(ref _transport).Exporter))
                 {
-                    UpdateRcmApi(exporter);
+                    Volatile.Write(ref _transport, CreateTransport(exporter));
                 }
             });
 
             [MemberNotNull(nameof(_rcmTracer))]
-            void UpdateRcmClientTracer(MutableSettings mutable)
+            void UpdateRcmClientTracer(MutableSettings mutable, long targetGeneration)
             {
                 var rcmTracer = RcmClientTracer.Create(
                     runtimeId: Util.RuntimeId.Get(),
                     tracerVersion: TracerConstants.SemanticVersion,
-                    // Service Name must be lowercase, otherwise the agent will not be able to find the service
-                    service: TraceUtil.NormalizeTag(mutable.DefaultServiceName),
-                    env: TraceUtil.NormalizeTag(mutable.Environment),
-                    appVersion: mutable.ServiceVersion,
-                    globalTags: mutable.GlobalTags,
-                    processTags: mutable.ProcessTags?.TagsList);
+                    target: RcmClientTarget.FromSettings(mutable),
+                    globalTags: mutable.GlobalTags);
+                rcmTracer.TargetGeneration = targetGeneration;
                 Interlocked.Exchange(ref _rcmTracer!, rcmTracer);
             }
 
-            [MemberNotNull(nameof(_remoteConfigurationApi))]
-            void UpdateRcmApi(ExporterSettings exporter)
+            AgentTransport CreateTransport(ExporterSettings exporter)
             {
-                var rcmApi = RemoteConfigurationApiFactory.Create(exporter, discoveryService);
+#if SHARED_REMOTE_CONFIG
+                if (_nativeLibraryPath is not null)
+                {
+                    return new AgentTransport(exporter, RemoteConfigurationApiFactory.CreateStreaming(exporter));
+                }
+#endif
 
-                Interlocked.Exchange(ref _remoteConfigurationApi!, rcmApi);
+                return new AgentTransport(exporter, RemoteConfigurationApiFactory.Create(exporter));
+            }
+
+#if SHARED_REMOTE_CONFIG
+            static bool HasRcmMetadataChanged(MutableSettings previous, MutableSettings updated)
+                => previous.GitCommitSha != updated.GitCommitSha
+                   || previous.GitRepositoryUrl != updated.GitRepositoryUrl
+                   || (!ReferenceEquals(previous.GlobalTags, updated.GlobalTags) && !previous.GlobalTags.SequenceEqual(updated.GlobalTags));
+#endif
+        }
+
+        public bool IsEnabled => true;
+
+        public Task StopRequested => _processExit.Task;
+
+        private bool RequiresProcessExitDrain
+        {
+            get
+            {
+#if SHARED_REMOTE_CONFIG
+                return _nativeLibraryPath is not null && _worker is not null;
+#else
+                return false;
+#endif
             }
         }
 
@@ -98,22 +154,34 @@ namespace Datadog.Trace.RemoteConfigurationManagement
             return new RemoteConfigurationManager(
                     discoveryService,
                     tracerSettings,
-                    pollInterval: settings.PollInterval,
+                    settings,
                     gitMetadataTagsProvider,
                     subscriptionManager);
         }
 
-        public void Start()
+        public void Start(TracerManager? owner)
         {
-            _ = Task.Run(StartPollingAsync)
-               .ContinueWith(t => { Log.Error(t.Exception, "Remote Configuration management polling failed"); }, TaskContinuationOptions.OnlyOnFaulted);
+            lock (_workerGate)
+            {
+                if (_processExit.Task.IsCompleted || owner is { IsCurrent: false })
+                {
+                    return;
+                }
+
+                if (owner is not null)
+                {
+                    Volatile.Write(ref _owner, owner);
+                }
+
+                _worker ??= SchedulePolling();
+            }
         }
 
         public void Dispose()
         {
-            if (_processExit.TrySetResult(true))
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
-                _discoveryService.RemoveSubscription(SetRcmEnabled);
+                RequestStop();
                 _settingSubscription.Dispose();
             }
             else
@@ -123,28 +191,127 @@ namespace Datadog.Trace.RemoteConfigurationManagement
             }
         }
 
-        private async Task StartPollingAsync()
+        public Func<Task> PrepareRetirement(out bool drainAtProcessExit)
         {
-            if (Interlocked.Exchange(ref _isPollingStarted, 1) != 0)
+            lock (_workerGate)
             {
-                Log.Warning("Remote Configuration management polling is already started.");
-                return;
+                RequestStop();
+                drainAtProcessExit = RequiresProcessExitDrain;
+                return RetireAsync;
+            }
+        }
+
+        public Func<Task>? PrepareShutdownDrain()
+        {
+            lock (_workerGate)
+            {
+                if (!RequiresProcessExitDrain)
+                {
+                    return null;
+                }
+
+                RequestStop();
+                return StopAsync;
+            }
+        }
+
+        internal void Start() => Start(null);
+
+        internal Task StopAsync()
+        {
+            Dispose();
+            lock (_workerGate)
+            {
+                return _worker ?? Task.CompletedTask;
+            }
+        }
+
+        internal async Task RetireAsync()
+        {
+            CancellationTokenSource? cancellation;
+            lock (_workerGate)
+            {
+                cancellation = _managedPollCancellation;
+                _managedPollCancellation = null;
             }
 
+            using (cancellation)
+            {
+                try
+                {
+                    cancellation?.Cancel();
+                }
+                finally
+                {
+                    await StopAsync().ConfigureAwait(false);
+                }
+            }
+        }
+
+        private void RequestStop() => _processExit.TrySetResult(true);
+
+        private Task SchedulePolling()
+        {
+            var cancellation = new CancellationTokenSource();
+            _managedPollCancellation = cancellation;
+            var worker = Task.Run(async () =>
+            {
+                try
+                {
+                    await StartPollingAsync(cancellation.Token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    lock (_workerGate)
+                    {
+                        if (ReferenceEquals(_managedPollCancellation, cancellation))
+                        {
+                            _managedPollCancellation = null;
+                            cancellation.Dispose();
+                        }
+                    }
+                }
+            });
+            _ = worker.ContinueWith(task => { Log.Error(task.Exception, "Remote Configuration management polling failed"); }, TaskContinuationOptions.OnlyOnFaulted);
+            return worker;
+        }
+
+        private async Task StartPollingAsync(CancellationToken managedPollCancellation)
+        {
+#if SHARED_REMOTE_CONFIG
+            using var nativePoller = _nativeLibraryPath is { } path
+                                         ? new NativeAgentPoller(path, (RcmSubscriptionManager)_subscriptionManager)
+                                         : null;
+#endif
             while (!_processExit.Task.IsCompleted)
             {
-                var isRcmEnabled = Volatile.Read(ref _isRcmEnabled);
-
-                if (isRcmEnabled && _subscriptionManager.HasAnySubscription)
+                var owner = Volatile.Read(ref _owner);
+                var transport = Volatile.Read(ref _transport);
+                var tracer = Volatile.Read(ref _rcmTracer);
+                if (IsPollOwnerCurrent(owner)
+                 && tracer.TargetGeneration == _settings.CurrentRemoteConfigurationTargetGeneration
+                 && _discoveryService.CurrentConfiguration is { } configuration
+                 && GetConfigEndpoint(transport, configuration) is { Length: > 0 } endpoint
+                 && _subscriptionManager.HasAnySubscription)
                 {
                     try
                     {
-                        await Poll().ConfigureAwait(false);
+                        var context = new PollContext(owner, transport, endpoint, configuration.RemoteConfigurationEndpointGeneration, tracer.TargetGeneration);
+                        EnrichTagsWithGitMetadata(tracer);
+                        tracer.ExtraServices = ExtraServicesProvider.Instance.GetExtraServices();
+#if SHARED_REMOTE_CONFIG
+                        if (nativePoller is not null)
+                        {
+                            await PollNative(nativePoller, context, tracer).ConfigureAwait(false);
+                        }
+                        else
+#endif
+                        {
+                            await Poll(context, tracer, managedPollCancellation).ConfigureAwait(false);
+                        }
                     }
                     catch (Exception ex)
                     {
-                        // It shouldn't happen because the RcmSubscriptionManager swallows exceptions.
-                        // But hey, we all know what's going to happen sooner or later.
                         Log.Error(ex, "Error while polling remote configuration management service");
                     }
                 }
@@ -160,17 +327,58 @@ namespace Datadog.Trace.RemoteConfigurationManagement
             }
         }
 
-        private Task Poll()
+        private Task Poll(PollContext context, RcmClientTracer tracer, CancellationToken cancellationToken)
         {
-            var rcm = Volatile.Read(ref _rcmTracer);
-            return _subscriptionManager.SendRequest(rcm, request =>
-            {
-                EnrichTagsWithGitMetadata(request.Client.ClientTracer);
-                request.Client.ClientTracer.ExtraServices = ExtraServicesProvider.Instance.GetExtraServices();
+            var poll = _managedPoll ??= _subscriptionManager.CreateManagedPoller();
+            return poll(tracer, request => context.Transport.Api.GetConfigs(request, context.Endpoint, cancellationToken), AcceptResponse, CommitResponse);
 
-                return Volatile.Read(ref _remoteConfigurationApi).GetConfigs(request);
+            bool AcceptResponse() => IsPollCurrent(context, _discoveryService.CurrentConfiguration);
+
+            void CommitResponse(Action update) => TryCommitResponse(context, () =>
+            {
+                update();
+                return true;
             });
         }
+
+#if SHARED_REMOTE_CONFIG
+        private Task PollNative(NativeAgentPoller poller, PollContext context, RcmClientTracer tracer)
+        {
+            return poller.Poll(context.Transport.Api, context.Endpoint, context.EndpointGeneration, tracer, _processExit.Task, IsCurrent, TryCommit);
+
+            bool IsCurrent() => IsPollCurrent(context, _discoveryService.CurrentConfiguration);
+
+            bool TryCommit(Func<bool> publish) => TryCommitResponse(context, publish);
+        }
+#endif
+
+        private bool IsPollOwnerCurrent(TracerManager? owner)
+            => !_processExit.Task.IsCompleted && ReferenceEquals(Volatile.Read(ref _owner), owner) && (owner is null || owner.IsCurrent);
+
+        private bool TryCommitResponse(PollContext context, Func<bool> publish)
+        {
+            return context.Owner is { } owner ? owner.TryRunWhileCurrent(CommitCurrentRoute) : CommitCurrentRoute();
+
+            bool CommitCurrentRoute()
+                => _settings.TryRunWithCurrentAgentConfiguration(
+                    context.Transport.Exporter,
+                    _discoveryService,
+                    configuration => IsPollCurrent(context, configuration) && publish());
+        }
+
+        private string? GetConfigEndpoint(AgentTransport transport, AgentConfiguration? configuration)
+            => configuration is not null &&
+               ReferenceEquals(configuration.DiscoverySettings, transport.Exporter) &&
+               ReferenceEquals(transport.Exporter, _settings.CurrentExporterSettings)
+                   ? configuration.ConfigurationEndpoint
+                   : null;
+
+        private bool IsPollCurrent(PollContext context, AgentConfiguration? configuration)
+            => IsPollOwnerCurrent(context.Owner) &&
+               context.TargetGeneration == _settings.CurrentRemoteConfigurationTargetGeneration &&
+               ReferenceEquals(context.Transport, Volatile.Read(ref _transport)) &&
+               context.EndpointGeneration == configuration?.RemoteConfigurationEndpointGeneration &&
+               string.Equals(context.Endpoint, GetConfigEndpoint(context.Transport, configuration), StringComparison.Ordinal);
 
         private void EnrichTagsWithGitMetadata(RcmClientTracer details)
         {
@@ -194,9 +402,18 @@ namespace Datadog.Trace.RemoteConfigurationManagement
             details.IsGitMetadataAddedToRequestTags = true;
         }
 
-        private void SetRcmEnabled(AgentConfiguration c)
+        private readonly record struct PollContext(
+            TracerManager? Owner,
+            AgentTransport Transport,
+            string Endpoint,
+            long EndpointGeneration,
+            long TargetGeneration);
+
+        private sealed class AgentTransport(ExporterSettings exporter, IRemoteConfigurationApi api)
         {
-            _isRcmEnabled = !string.IsNullOrEmpty(c.ConfigurationEndpoint);
+            public ExporterSettings Exporter { get; } = exporter;
+
+            public IRemoteConfigurationApi Api { get; } = api;
         }
     }
 }
