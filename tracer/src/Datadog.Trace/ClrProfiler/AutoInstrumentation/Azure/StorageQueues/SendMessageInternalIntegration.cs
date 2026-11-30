@@ -56,12 +56,7 @@ public sealed class SendMessageInternalIntegration
             return CallTargetState.GetDefault();
         }
 
-        var payloadSizeBytes = 0L;
-        if (!dataStreamsManager.IsInDefaultState
-            && message?.TryDuckCast<IBinaryData>(out var binaryData) == true)
-        {
-            payloadSizeBytes = binaryData.ToMemory().Length;
-        }
+        var payloadSizeBytes = dataStreamsManager.IsInDefaultState ? 0 : AzureStorageQueuesCommon.GetPayloadSize(message);
 
         var edgeTags = AzureStorageQueuesCommon.GetEdgeTags(dataStreamsManager, instance.Name, isConsume: false);
         span.SetDataStreamsCheckpoint(dataStreamsManager, CheckpointKind.Produce, edgeTags, payloadSizeBytes, 0);
