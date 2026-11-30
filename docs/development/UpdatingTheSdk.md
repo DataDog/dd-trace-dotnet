@@ -26,8 +26,11 @@ Update all references to the SDK version across the repository:
   - `docker-compose.yml`
   - `tracer/build/_build/docker/gitlab/gitlab.windows.dockerfile` - the new version should be built locally pushed, and synced to datadog/images, and used in the new build.
   - `tracer/build/_build/docker/alpine.dockerfile`
-  - `tracer/build/_build/docker/centos7.dockerfile`
-  - `tracer/build/_build/docker/debian.dockerfile`
+  - `tracer/build/_build/docker/ubuntu.dockerfile`
+  - `tracer/build/_build/docker/universal.dockerfile`
+  The Linux images have different artifact and libc responsibilities. See
+  [Native Linux glibc compatibility builds](NativeLinuxGlibcCompatibility.md)
+  before changing their base image, SDK selection, or native build role.
 - **Build Scripts**:
   - `tracer/build_in_docker.ps1`
   - `tracer/build_in_docker.sh`
@@ -98,6 +101,17 @@ When updating to pre-release versions (RC, preview):
 - Enable pre-release rolling forward in runtime configurations
 - May require different container image tags or availability
 - By default we bail out of preview versions of the SDK in SSI environments in the native loader, need to consider whether that needs changing, or whether we should continue to bail out.
+
+## Pre-Release to GA Updates
+
+When moving from the final RC to the GA release, in addition to the version find-and-replace:
+
+- **SSI guard rails**: bump the supported major version ceiling in `shared/src/Datadog.Trace.ClrProfiler.Native/single_step_guard_rails.cpp`, so SSI no longer aborts on the new runtime.
+- **"Next version" preview tests**: update the `#if NETXX_0_OR_GREATER` condition and the expected `".NET XX or higher"` strings in `tracer/test/Datadog.Trace.ClrProfiler.IntegrationTests/TestInfrastructure/InstrumentationTests.cs` to point at the next major version.
+- **Log check patterns**: remove the "only while .NET XX is in preview" `Found incompatible runtime` known-error patterns in `tracer/build/_build/Build.Steps.cs`.
+- **Forced injection in tests**: remove any `DD_INJECT_FORCE` added for the preview framework, e.g. in `profiler/test/Datadog.Profiler.IntegrationTests/Helpers/EnvironmentHelper.cs` and `tracer/test/Datadog.Trace.Tools.dd_dotnet.IntegrationTests/Checks/ProcessBasicChecksTests.cs`.
+- **RC workarounds**: search for comments such as "Remove once we build with .NET XX GA" and for skips or allowed log patterns tied to specific RC SDK versions, and try re-enabling them.
+- **Smoke test images**: once the floating `XX.0-*` MCR tags point to the GA images, re-pin them with the `UpdateSmokeTestImageDigests` Nuke target. Check the image's `DOTNET_VERSION` environment variable to confirm the tag has moved. MCR can lag the SDK release by a day or so.
 
 ## Files Requiring Manual Review
 

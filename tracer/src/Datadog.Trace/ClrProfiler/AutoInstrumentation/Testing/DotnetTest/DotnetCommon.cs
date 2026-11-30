@@ -61,7 +61,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
 
         private static readonly TimeSpan CoverletCollectorXmlReportTimestampTolerance = TimeSpan.FromSeconds(1);
         private static readonly object CoverletCollectorXmlReportBaselineLock = new();
-        private static readonly StringComparer CoverageReportPathComparer = FrameworkDescription.Instance.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        private static readonly StringComparer CoverageReportPathComparer = FilePathComparison.Comparer;
         private static bool? _isDataCollectorDomainCache;
         private static bool? _isMsBuildTaskCache;
         private static CoverletCollectorXmlReportBaseline? _coverletCollectorXmlReportBaseline;
@@ -135,7 +135,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
                             continue;
                         }
 
-                        if (stackFrame.GetMethod()?.DeclaringType?.FullName?.StartsWith("Coverlet.MSbuild.Tasks") == true)
+                        if (stackFrame.GetMethod()?.DeclaringType?.FullName?.StartsWithOrdinal("Coverlet.MSbuild.Tasks") == true)
                         {
                             _isMsBuildTaskCache = true;
                             return true;
@@ -355,7 +355,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
         {
             try
             {
-                var outputPath = Path.Combine(codeCoveragePath, $"session-coverage-{DateTime.UtcNow:yyyy-MM-dd_HH_mm_ss_fffffff}-{Guid.NewGuid():N}.json");
+                var outputPath = Path.Combine(codeCoveragePath, StringUtil.Invariant($"session-coverage-{DateTime.UtcNow:yyyy-MM-dd_HH_mm_ss_fffffff}-{Guid.NewGuid():N}.json"));
                 var runId = EnvironmentHelpers.GetEnvironmentVariable(ConfigurationKeys.CIVisibility.TestOptimizationRunId) ?? TestOptimization.Instance.RunId;
                 var runToken = GlobalCoverageProtocol.GetRunToken(runId);
                 if (!CoverageUtils.TryReadAndCombine(codeCoveragePath, outputPath, runToken, out var globalCoverage) ||
@@ -1320,7 +1320,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
             var orderedResultIds = coverageReports
                                   .Select(coverageReport => GetCoverletXmlFallbackResultId(sessionSpanId, coverageReport))
                                   .OrderBy(resultId => resultId, StringComparer.Ordinal);
-            var payload = Encoding.UTF8.GetBytes($"{CodeCoverageReportSource.CoverletXmlFallback}|group|v1|{sessionSpanId}|{string.Join("|", orderedResultIds)}");
+            var payload = Encoding.UTF8.GetBytes($"{nameof(CodeCoverageReportSource.CoverletXmlFallback)}|group|v1|{sessionSpanId}|{string.Join('|', orderedResultIds)}");
 #if NET6_0_OR_GREATER
             var hash = SHA256.HashData(payload);
 #else
@@ -1333,7 +1333,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
         private static string GetCoverletXmlFallbackResultId(ulong sessionSpanId, CoverletCollectorXmlReport coverageReport)
         {
             var attachmentDirectory = GetAttachmentDirectoryKey(coverageReport.FilePath).Replace('\\', '/');
-            var payload = Encoding.UTF8.GetBytes($"{CodeCoverageReportSource.CoverletXmlFallback}|v1|{sessionSpanId}|{attachmentDirectory}");
+            var payload = Encoding.UTF8.GetBytes($"{nameof(CodeCoverageReportSource.CoverletXmlFallback)}|v1|{sessionSpanId}|{attachmentDirectory}");
 #if NET6_0_OR_GREATER
             var hash = SHA256.HashData(payload);
 #else
@@ -2397,7 +2397,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
                 if (!values.Contains(datadogCoverageCollector, StringComparer.OrdinalIgnoreCase))
                 {
                     Log.Information("InjectCodeCoverageCollector.DotnetTest: Appending the Datadog data collector.");
-                    item = $"{collectProperty}\"{string.Join(";", values.Concat(datadogCoverageCollector))}\"";
+                    item = $"{collectProperty}\"{string.Join(';', values.Concat(datadogCoverageCollector))}\"";
                     msbuildArgsList[isCollectIndex] = item;
                 }
                 else
@@ -2426,7 +2426,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
                     if (!values.Contains(codeCoverageCollectorPath))
                     {
                         Log.Information("InjectCodeCoverageCollector.DotnetTest: Appending the Datadog data collector folder path.");
-                        item = $"{testAdapterPathProperty}\"{string.Join(";", values.Concat(codeCoverageCollectorPath))}\"";
+                        item = $"{testAdapterPathProperty}\"{string.Join(';', values.Concat(codeCoverageCollectorPath))}\"";
                         msbuildArgsList[isTestAdapterPathIndex] = item;
                     }
                     else
@@ -2493,7 +2493,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
                     sb.AppendLine("\tmsbuildArgs: ");
                     foreach (var arg in msbuildArgs)
                     {
-                        sb.AppendLine($"\t\t{arg}");
+                        sb.Append("\t\t").AppendLine(arg);
                     }
                 }
 
@@ -2502,7 +2502,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
                     sb.AppendLine("\tuserDefinedArguments: ");
                     foreach (var arg in userDefinedArguments)
                     {
-                        sb.AppendLine($"\t\t{arg}");
+                        sb.Append("\t\t").AppendLine(arg);
                     }
                 }
 
@@ -2511,12 +2511,12 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
                     sb.AppendLine("\ttrailingArguments: ");
                     foreach (var arg in trailingArguments)
                     {
-                        sb.AppendLine($"\t\t{arg}");
+                        sb.Append("\t\t").AppendLine(arg);
                     }
                 }
 
-                sb.AppendLine("\tnoRestore: " + noRestore);
-                sb.AppendLine("\tmsbuildPath: " + msbuildPath);
+                sb.Append("\tnoRestore: ").Append(noRestore).AppendLine();
+                sb.Append("\tmsbuildPath: ").AppendLine(msbuildPath);
                 Log.Debug("{MessageValue}", StringBuilderCache.GetStringAndRelease(sb));
             }
         }
@@ -2632,7 +2632,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.DotnetTest
                 {
                     for (var i = 0; i < args.Length; i++)
                     {
-                        sb.AppendLine($"\t{i}:{args[i]}");
+                        sb.Append('\t').Append(i.ToStringInvariant()).Append(':').AppendLine(args[i]);
                     }
                 }
 
