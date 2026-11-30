@@ -7,8 +7,9 @@
 
 #include "IMemoryFootprintProvider.h"
 
-#include <string>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 struct FrameInfoView
 {
@@ -29,4 +30,5 @@ public:
     virtual std::pair<bool, FrameInfoView> GetFrame(uintptr_t instructionPointer) = 0;
     virtual bool GetTypeName(ClassID classId, std::string& name) = 0;
     virtual bool GetTypeName(ClassID classId, std::string_view& name) = 0;
+    virtual void OnModuleUnloaded(ModuleID /*moduleId*/, const std::vector<FunctionID>& /*unloadedFunctions*/) {}
 };

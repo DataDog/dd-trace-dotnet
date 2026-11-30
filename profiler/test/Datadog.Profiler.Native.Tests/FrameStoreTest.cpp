@@ -193,6 +193,76 @@ TEST(FrameStoreTest, GetFrame_FakeIps_ShortCircuitToResolvedPlaceholders)
     }
 }
 
+// Test: OnModuleUnloaded unlinks unloaded FunctionIDs from FrameStore::_methods so a reused
+// FunctionID (MethodDesc* address) re-resolves cleanly, while keeping existing FrameInfoView
+// string_views valid in memory via _retiredMethodNodes.
+TEST(FrameStoreTest, OnModuleUnloaded_RetiresFunctionIdWithoutInvalidatingExistingFrameViews)
+{
+    auto mockProfiler = MockProfilerInfo{};
+
+    constexpr ModuleID modA = 0x10;
+    constexpr ModuleID modB = 0x20;
+    constexpr FunctionID reusedFuncId = 0x5555;
+    constexpr uintptr_t codeStart = 0x80000;
+    constexpr ULONG32 codeSize = 0x100;
+
+    mockProfiler.SetFunctionInfo(reusedFuncId, modA);
+
+    MetricsRegistry metricsRegistry;
+    auto cache = std::make_unique<ManagedCodeCache>(&mockProfiler, metricsRegistry);
+    ASSERT_TRUE(cache->Initialize());
+
+    EXPECT_CALL(mockProfiler, GetNativeCodeStartAddresses(reusedFuncId, 0, _, _, _))
+        .Times(2)
+        .WillRepeatedly([codeStart](FunctionID, ReJITID, ULONG32, ULONG32* pcStarts, UINT_PTR starts[]) {
+            *pcStarts = 1;
+            starts[0] = codeStart;
+            return S_OK;
+        });
+    EXPECT_CALL(mockProfiler, GetCodeInfo4(codeStart, _, _, _))
+        .Times(2)
+        .WillRepeatedly([codeStart, codeSize](UINT_PTR, ULONG32, ULONG32* pcInfos, COR_PRF_CODE_INFO infos[]) {
+            *pcInfos = 1;
+            infos[0].startAddress = codeStart;
+            infos[0].size = codeSize;
+            return S_OK;
+        });
+    EXPECT_CALL(mockProfiler, GetModuleInfo2(modA, _, _, _, _, _, _))
+        .WillOnce(Return(E_FAIL));
+
+    cache->AddFunction(reusedFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    FrameStore frameStore(
+        /*pCorProfilerInfo*/ &mockProfiler,
+        /*pConfiguration  */ nullptr,
+        /*pDebugInfoStore */ nullptr,
+        /*pManagedCodeCache*/ cache.get());
+
+    // First resolution: GetModuleMetaData is E_NOTIMPL, so GetManagedFrame returns UnknownManagedFrame
+    // (or exercises GetFunctionInfo2); now also exercise _methods extraction by retiring modA and
+    // verifying reusedFuncId is queried again on a subsequent load in modB.
+    auto [resolved1, view1] = frameStore.GetFrame(codeStart + 0x10);
+    EXPECT_TRUE(resolved1);
+
+    auto unloaded = cache->RemoveModule(modA);
+    ASSERT_EQ(1u, unloaded.size());
+    frameStore.OnModuleUnloaded(modA, unloaded);
+
+    // After unload and before reuse, the IP must no longer resolve as managed
+    auto [resolvedUnloaded, _] = frameStore.GetFrame(codeStart + 0x10);
+    EXPECT_FALSE(resolvedUnloaded);
+
+    // Existing view1 remains readable after OnModuleUnloaded
+    EXPECT_FALSE(view1.Frame.empty());
+
+    // Re-register the same FunctionID and code range under modB
+    mockProfiler.SetFunctionInfo(reusedFuncId, modB);
+    cache->AddFunction(reusedFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+    auto [resolved2, view2] = frameStore.GetFrame(codeStart + 0x10);
+    EXPECT_TRUE(resolved2);
+    EXPECT_FALSE(view2.Frame.empty());
+}
+
 #ifdef _WINDOWS
 // Test (Windows only): cached-path "nullopt" branch simulates the SEH mirror inside
 // ManagedCodeCache::GetFunctionInfo. When ICorProfilerInfo::GetFunctionFromIP crashes

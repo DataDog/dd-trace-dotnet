@@ -8,13 +8,32 @@
 #include "cor.h"
 #include "corprof.h"
 
+#include <algorithm>
 #include <atomic>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 // Mock ICorProfilerInfo9 with the methods that ManagedCodeCache actually uses
 class MockProfilerInfo : public ICorProfilerInfo9 {
 public:
     MockProfilerInfo() = default;
     virtual ~MockProfilerInfo() = default;
+
+    void SetFunctionInfo(FunctionID functionId, ModuleID moduleId, ClassID classId = 0, std::vector<ClassID> typeArgs = {})
+    {
+        _functionInfos[functionId] = {moduleId, classId, std::move(typeArgs)};
+    }
+
+    void SetClassInfo(ClassID classId, ModuleID moduleId, std::vector<ClassID> typeArgs = {})
+    {
+        _classInfos[classId] = {moduleId, std::move(typeArgs)};
+    }
+
+    void SetArrayClass(ClassID arrayClassId, ClassID elementClassId, CorElementType elemType = ELEMENT_TYPE_CLASS, ULONG rank = 1)
+    {
+        _arrayClasses[arrayClassId] = {elementClassId, elemType, rank};
+    }
 
     // IUnknown
     STDMETHOD(QueryInterface)(REFIID riid, void** ppvObject) override {
@@ -59,9 +78,43 @@ public:
          COR_PRF_CODE_INFO codeInfos[]),
         (override, Calltype(STDMETHODCALLTYPE)));
 
-    // All other ICorProfilerInfo4 methods - stub with E_NOTIMPL
-    STDMETHOD(GetClassIDInfo)(ClassID classId, ModuleID* pModuleId, mdTypeDef* pTypeDefToken) override { return E_NOTIMPL; }
-    STDMETHOD(GetFunctionInfo)(FunctionID functionId, ClassID* pClassId, ModuleID* pModuleId, mdToken* pToken) override { return E_NOTIMPL; }
+    // All other ICorProfilerInfo4 methods - stub with E_NOTIMPL (unless configured via Set* helpers)
+    STDMETHOD(GetClassIDInfo)(ClassID classId, ModuleID* pModuleId, mdTypeDef* pTypeDefToken) override {
+        auto it = _classInfos.find(classId);
+        if (it == _classInfos.end())
+        {
+            return E_NOTIMPL;
+        }
+        if (pModuleId != nullptr)
+        {
+            *pModuleId = it->second.moduleId;
+        }
+        if (pTypeDefToken != nullptr)
+        {
+            *pTypeDefToken = 0x02000001;
+        }
+        return S_OK;
+    }
+    STDMETHOD(GetFunctionInfo)(FunctionID functionId, ClassID* pClassId, ModuleID* pModuleId, mdToken* pToken) override {
+        auto it = _functionInfos.find(functionId);
+        if (it == _functionInfos.end())
+        {
+            return E_NOTIMPL;
+        }
+        if (pClassId != nullptr)
+        {
+            *pClassId = it->second.classId;
+        }
+        if (pModuleId != nullptr)
+        {
+            *pModuleId = it->second.moduleId;
+        }
+        if (pToken != nullptr)
+        {
+            *pToken = 0x06000001;
+        }
+        return S_OK;
+    }
     STDMETHOD(SetEventMask)(DWORD dwEvents) override { return E_NOTIMPL; }
     STDMETHOD(SetEnterLeaveFunctionHooks)(FunctionEnter* pFuncEnter, FunctionLeave* pFuncLeave, FunctionTailcall* pFuncTailcall) override { return E_NOTIMPL; }
     STDMETHOD(SetFunctionIDMapper)(FunctionIDMapper* pFunc) override { return E_NOTIMPL; }
@@ -86,15 +139,99 @@ public:
     // ICorProfilerInfo2
     STDMETHOD(DoStackSnapshot)(ThreadID thread, StackSnapshotCallback* callback, ULONG32 infoFlags, void* clientData, BYTE* context, ULONG32 contextSize) override { return E_NOTIMPL; }
     STDMETHOD(SetEnterLeaveFunctionHooks2)(FunctionEnter2* pFuncEnter, FunctionLeave2* pFuncLeave, FunctionTailcall2* pFuncTailcall) override { return E_NOTIMPL; }
-    STDMETHOD(GetFunctionInfo2)(FunctionID funcId, COR_PRF_FRAME_INFO frameInfo, ClassID* pClassId, ModuleID* pModuleId, mdToken* pToken, ULONG32 cTypeArgs, ULONG32* pcTypeArgs, ClassID typeArgs[]) override { return E_NOTIMPL; }
+    STDMETHOD(GetFunctionInfo2)(FunctionID funcId, COR_PRF_FRAME_INFO frameInfo, ClassID* pClassId, ModuleID* pModuleId, mdToken* pToken, ULONG32 cTypeArgs, ULONG32* pcTypeArgs, ClassID typeArgs[]) override {
+        (void)frameInfo;
+        auto it = _functionInfos.find(funcId);
+        if (it == _functionInfos.end())
+        {
+            return E_NOTIMPL;
+        }
+        if (pClassId != nullptr)
+        {
+            *pClassId = it->second.classId;
+        }
+        if (pModuleId != nullptr)
+        {
+            *pModuleId = it->second.moduleId;
+        }
+        if (pToken != nullptr)
+        {
+            *pToken = 0x06000001;
+        }
+        const ULONG32 total = static_cast<ULONG32>(it->second.typeArgs.size());
+        if (pcTypeArgs != nullptr)
+        {
+            *pcTypeArgs = total;
+        }
+        if (typeArgs != nullptr)
+        {
+            const ULONG32 count = (std::min)(cTypeArgs, total);
+            for (ULONG32 i = 0; i < count; ++i)
+            {
+                typeArgs[i] = it->second.typeArgs[i];
+            }
+        }
+        return S_OK;
+    }
     STDMETHOD(GetStringLayout)(ULONG* pBufferLengthOffset, ULONG* pStringLengthOffset, ULONG* pBufferOffset) override { return E_NOTIMPL; }
     STDMETHOD(GetClassLayout)(ClassID classID, COR_FIELD_OFFSET rFieldOffset[], ULONG cFieldOffset, ULONG* pcFieldOffset, ULONG* pulClassSize) override { return E_NOTIMPL; }
-    STDMETHOD(GetClassIDInfo2)(ClassID classId, ModuleID* pModuleId, mdTypeDef* pTypeDefToken, ClassID* pParentClassId, ULONG32 cNumTypeArgs, ULONG32* pcNumTypeArgs, ClassID typeArgs[]) override { return E_NOTIMPL; }
+    STDMETHOD(GetClassIDInfo2)(ClassID classId, ModuleID* pModuleId, mdTypeDef* pTypeDefToken, ClassID* pParentClassId, ULONG32 cNumTypeArgs, ULONG32* pcNumTypeArgs, ClassID typeArgs[]) override {
+        auto it = _classInfos.find(classId);
+        if (it == _classInfos.end())
+        {
+            return E_NOTIMPL;
+        }
+        if (pModuleId != nullptr)
+        {
+            *pModuleId = it->second.moduleId;
+        }
+        if (pTypeDefToken != nullptr)
+        {
+            *pTypeDefToken = 0x02000001;
+        }
+        if (pParentClassId != nullptr)
+        {
+            *pParentClassId = 0;
+        }
+        const ULONG32 total = static_cast<ULONG32>(it->second.typeArgs.size());
+        if (pcNumTypeArgs != nullptr)
+        {
+            *pcNumTypeArgs = total;
+        }
+        if (typeArgs != nullptr)
+        {
+            const ULONG32 count = (std::min)(cNumTypeArgs, total);
+            for (ULONG32 i = 0; i < count; ++i)
+            {
+                typeArgs[i] = it->second.typeArgs[i];
+            }
+        }
+        return S_OK;
+    }
     STDMETHOD(GetCodeInfo)(FunctionID functionId, LPCBYTE* pStart, ULONG* pcSize) override { return E_NOTIMPL; }
     STDMETHOD(GetEventMask)(DWORD* pdwEvents) override { return E_NOTIMPL; }
     STDMETHOD(GetHandleFromThread)(ThreadID threadId, HANDLE* phThread) override { return E_NOTIMPL; }
     STDMETHOD(GetObjectSize)(ObjectID objectId, ULONG* pcSize) override { return E_NOTIMPL; }
-    STDMETHOD(IsArrayClass)(ClassID classId, CorElementType* pBaseElemType, ClassID* pBaseClassId, ULONG* pcRank) override { return E_NOTIMPL; }
+    STDMETHOD(IsArrayClass)(ClassID classId, CorElementType* pBaseElemType, ClassID* pBaseClassId, ULONG* pcRank) override {
+        auto it = _arrayClasses.find(classId);
+        if (it == _arrayClasses.end())
+        {
+            return E_NOTIMPL;
+        }
+        if (pBaseElemType != nullptr)
+        {
+            *pBaseElemType = it->second.elemType;
+        }
+        if (pBaseClassId != nullptr)
+        {
+            *pBaseClassId = it->second.elementClassId;
+        }
+        if (pcRank != nullptr)
+        {
+            *pcRank = it->second.rank;
+        }
+        return S_OK;
+    }
     STDMETHOD(GetThreadInfo)(ThreadID threadId, DWORD* pdwWin32ThreadId) override { return E_NOTIMPL; }
     STDMETHOD(GetCurrentThreadID)(ThreadID* pThreadId) override { return E_NOTIMPL; }
     STDMETHOD(GetClassFromObject)(ObjectID objectId, ClassID* pClassId) override { return E_NOTIMPL; }
@@ -163,5 +300,28 @@ public:
     STDMETHOD(GetILToNativeMapping3)(UINT_PTR pNativeCodeStartAddress, ULONG32 cMap, ULONG32* pcMap, COR_DEBUG_IL_TO_NATIVE_MAP map[]) override { return E_NOTIMPL; }
 
 private:
+    struct FunctionInfoEntry
+    {
+        ModuleID moduleId = 0;
+        ClassID classId = 0;
+        std::vector<ClassID> typeArgs;
+    };
+
+    struct ClassInfoEntry
+    {
+        ModuleID moduleId = 0;
+        std::vector<ClassID> typeArgs;
+    };
+
+    struct ArrayClassEntry
+    {
+        ClassID elementClassId = 0;
+        CorElementType elemType = ELEMENT_TYPE_CLASS;
+        ULONG rank = 1;
+    };
+
     std::atomic<ULONG> _refCount{1};
+    std::unordered_map<FunctionID, FunctionInfoEntry> _functionInfos;
+    std::unordered_map<ClassID, ClassInfoEntry> _classInfos;
+    std::unordered_map<ClassID, ArrayClassEntry> _arrayClasses;
 };

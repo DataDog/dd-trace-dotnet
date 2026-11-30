@@ -112,6 +112,7 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
 
     HRESULT hr;
     std::optional<FunctionID> functionId;
+    std::shared_lock<std::shared_mutex> unloadLock(_unloadMutex);
     if (_pManagedCodeCache == nullptr)
     {
         std::optional<std::pair<HRESULT, FunctionID>> result = GetFunctionFromIP(instructionPointer);
@@ -232,7 +233,7 @@ FrameInfoView FrameStore::GetManagedFrame(FunctionID functionId)
             auto& value = _methods[functionId];
             std::stringstream builder;
             builder << UnknownManagedType << " |fn:" << std::move(methodName) << " |fg:" << std::move(methodGenericParameters) << " |sg:" << std::move(signature);
-            value = {UnknownManagedAssembly, builder.str(), "", 0};
+            value = {UnknownManagedAssembly, builder.str(), "", 0, moduleId};
 
             // Incrementally track item size
             size_t itemSize = value.ModuleName.capacity() + value.Frame.capacity();
@@ -265,7 +266,7 @@ FrameInfoView FrameStore::GetManagedFrame(FunctionID functionId)
         std::lock_guard<std::mutex> lock(_methodsLock);
 
         // store it into the function cache and return an iterator to the stored elements
-        auto [it, _] = _methods.emplace(functionId, FrameInfo{pTypeDesc->Assembly, managedFrame, debugInfo.File, debugInfo.StartLine});
+        auto [it, _] = _methods.emplace(functionId, FrameInfo{pTypeDesc->Assembly, managedFrame, debugInfo.File, debugInfo.StartLine, moduleId});
 
         // Incrementally track item size
         size_t itemSize = it->second.ModuleName.capacity() + it->second.Frame.capacity();
@@ -336,6 +337,37 @@ bool FrameStore::GetTypeName(ClassID classId, std::string_view& name)
     _cachedItemsSize.fetch_add(entry.capacity(), std::memory_order_relaxed);
 
     return true;
+}
+
+void FrameStore::OnModuleUnloaded(ModuleID moduleId, const std::vector<FunctionID>& unloadedFunctions)
+{
+    std::unique_lock<std::shared_mutex> unloadLock(_unloadMutex);
+    std::lock_guard<std::mutex> methodsLock(_methodsLock);
+
+    for (FunctionID funcId : unloadedFunctions)
+    {
+        auto it = _methods.find(funcId);
+        if (it != _methods.end())
+        {
+            _retiredMethodNodes.push_back(_methods.extract(it));
+        }
+    }
+
+    if (moduleId != 0)
+    {
+        for (auto it = _methods.begin(); it != _methods.end(); )
+        {
+            if (it->second.ModuleId == moduleId)
+            {
+                auto toExtract = it++;
+                _retiredMethodNodes.push_back(_methods.extract(toExtract));
+            }
+            else
+            {
+                ++it;
+            }
+        }
+    }
 }
 
 bool FrameStore::GetCachedTypeDesc(ClassID classId, TypeDesc*& typeDesc)
