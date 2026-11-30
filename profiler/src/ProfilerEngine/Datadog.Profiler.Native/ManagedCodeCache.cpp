@@ -90,13 +90,34 @@ struct IMAGE_NT_HEADERS_GENERIC
     WORD    Magic;
 };
 
+// HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) = 0x8007007A
+static constexpr HRESULT InsufficientBufferHr = static_cast<HRESULT>(0x8007007A);
+#ifdef _WINDOWS
+static_assert(InsufficientBufferHr == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER),
+              "InsufficientBufferHr must match HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)");
+#endif
+
 ManagedCodeCache::ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, MetricsRegistry& metricsRegistry)
     : _profilerInfo(pProfilerInfo),
       _lockFailureMetric(metricsRegistry.GetOrRegister<CounterMetric>("dotnet_managed_code_cache_lock_failures"))
 {
+    if (_profilerInfo != nullptr)
+    {
+        if (FAILED(_profilerInfo->QueryInterface(__uuidof(ICorProfilerInfo9), reinterpret_cast<void**>(&_profilerInfo9))))
+        {
+            _profilerInfo9 = nullptr;
+        }
+    }
 }
 
-ManagedCodeCache::~ManagedCodeCache() = default;
+ManagedCodeCache::~ManagedCodeCache()
+{
+    if (_profilerInfo9 != nullptr)
+    {
+        _profilerInfo9->Release();
+        _profilerInfo9 = nullptr;
+    }
+}
 
 bool ManagedCodeCache::Initialize()
 {
@@ -167,7 +188,9 @@ std::optional<ManagedCodeCache::FunctionInfo> ManagedCodeCache::GetFunctionInfo(
     if (functionId.has_value() && functionId.value() != InvalidFunctionId) {
         // We found a function id and we can add it synchronously to our cache.
         // Precompiled (R2R/NGEN) code is never dynamic: a dynamic method only exists at runtime.
-        AddFunctionImpl(functionId.value(), /*isDynamic*/ false);
+        // Stay on GetCodeInfo2 here (useAllVersions=false): GetFunctionInfo runs on the
+        // frame-resolution thread outside JIT/ReJIT callbacks, where GetCodeInfo4 must not be called.
+        AddFunctionImpl(functionId.value(), /*rejitId*/ 0, /*isDynamic*/ false, /*useAllVersions*/ false);
         return FunctionInfo{functionId.value(), false};
     }
     // If we arrive here, it means that the call to GetFunctionFromIP_Original possibly crashed.
@@ -290,15 +313,20 @@ std::optional<bool> ManagedCodeCache::IsManagedImpl(std::uintptr_t ip) const noe
     return IsCodeInR2RModule(ip, true);
 }
 
+void ManagedCodeCache::AddFunction(FunctionID functionId, ReJITID rejitId, bool isDynamic)
+{
+    AddFunctionImpl(functionId, rejitId, isDynamic, /*useAllVersions*/ true);
+}
+
 void ManagedCodeCache::AddFunction(FunctionID functionId, bool isDynamic)
 {
-    AddFunctionImpl(functionId, isDynamic);
+    AddFunction(functionId, /*rejitId*/ 0, isDynamic);
 }
 
 // Maybe rename this into OnJitCompilation
-void ManagedCodeCache::AddFunctionImpl(FunctionID functionId, bool isDynamic)
+void ManagedCodeCache::AddFunctionImpl(FunctionID functionId, ReJITID rejitId, bool isDynamic, bool useAllVersions)
 {
-    auto ranges = GetCodeRanges(functionId, isDynamic);
+    auto ranges = GetCodeRanges(functionId, rejitId, isDynamic, useAllVersions);
 
     if (ranges.empty())
     {
@@ -365,12 +393,12 @@ void ManagedCodeCache::RemoveModule(ModuleID moduleId)
     }
 }
 
-std::vector<CodeRange> ManagedCodeCache::GetCodeRanges(FunctionID functionId, bool isDynamic)
+std::vector<CodeRange> ManagedCodeCache::GetCodeRangesV2(FunctionID functionId, bool isDynamic)
 {
     std::vector<CodeRange> result;
-    constexpr size_t MAX_CODE_INFOS = 8;
+    constexpr ULONG32 MAX_CODE_INFOS = 8;
     COR_PRF_CODE_INFO codeInfos[MAX_CODE_INFOS];
-    ULONG32 nbCodeInfos;
+    ULONG32 nbCodeInfos = 0;
 
     // For each code version of the function, there are at most 2 code ranges:
     // hot and cold.
@@ -382,8 +410,9 @@ std::vector<CodeRange> ManagedCodeCache::GetCodeRanges(FunctionID functionId, bo
         return result;  // No code ranges
     }
 
-    result.reserve(nbCodeInfos);
-    for (ULONG32 i = 0; i < nbCodeInfos; i++)
+    const ULONG32 count = (std::min)(nbCodeInfos, MAX_CODE_INFOS);
+    result.reserve(count);
+    for (ULONG32 i = 0; i < count; i++)
     {
         if (codeInfos[i].size == 0)
         {
@@ -399,12 +428,158 @@ std::vector<CodeRange> ManagedCodeCache::GetCodeRanges(FunctionID functionId, bo
     return result;
 }
 
+std::vector<CodeRange> ManagedCodeCache::GetCodeRanges(FunctionID functionId, ReJITID rejitId, bool isDynamic, bool useAllVersions)
+{
+    if (_profilerInfo9 == nullptr || isDynamic || !useAllVersions)
+    {
+        return GetCodeRangesV2(functionId, isDynamic);
+    }
+
+    constexpr ULONG32 STACK_CODE_STARTS = 16;
+    UINT_PTR stackCodeStarts[STACK_CODE_STARTS];
+    ULONG32 nbCodeStarts = 0;
+
+    HRESULT hr = _profilerInfo9->GetNativeCodeStartAddresses(
+        functionId,
+        rejitId,
+        STACK_CODE_STARTS,
+        &nbCodeStarts,
+        stackCodeStarts);
+
+    std::vector<UINT_PTR> heapCodeStarts;
+    const UINT_PTR* codeStartsPtr = stackCodeStarts;
+    ULONG32 codeStartsCount = 0;
+
+    if (hr == InsufficientBufferHr || (SUCCEEDED(hr) && nbCodeStarts > STACK_CODE_STARTS))
+    {
+        if (nbCodeStarts > 0)
+        {
+            heapCodeStarts.resize(nbCodeStarts);
+            ULONG32 retryCount = 0;
+            hr = _profilerInfo9->GetNativeCodeStartAddresses(
+                functionId,
+                rejitId,
+                nbCodeStarts,
+                &retryCount,
+                heapCodeStarts.data());
+            if (SUCCEEDED(hr))
+            {
+                codeStartsPtr = heapCodeStarts.data();
+                codeStartsCount = (std::min)(retryCount, static_cast<ULONG32>(heapCodeStarts.size()));
+            }
+        }
+    }
+    else if (SUCCEEDED(hr))
+    {
+        codeStartsCount = (std::min)(nbCodeStarts, STACK_CODE_STARTS);
+    }
+
+    if (FAILED(hr) || codeStartsCount == 0)
+    {
+        return rejitId == 0 ? GetCodeRangesV2(functionId, isDynamic) : std::vector<CodeRange>{};
+    }
+
+    std::vector<CodeRange> result;
+    result.reserve(codeStartsCount * 2);
+
+    constexpr ULONG32 MAX_CODE_INFOS = 8;
+    COR_PRF_CODE_INFO stackCodeInfos[MAX_CODE_INFOS];
+    std::vector<COR_PRF_CODE_INFO> heapCodeInfos;
+    bool anyCodeInfo4Succeeded = false;
+
+    for (ULONG32 startIdx = 0; startIdx < codeStartsCount; ++startIdx)
+    {
+        const UINT_PTR codeStart = codeStartsPtr[startIdx];
+        if (codeStart == 0)
+        {
+            continue;
+        }
+
+        ULONG32 nbCodeInfos = 0;
+        HRESULT infoHr = _profilerInfo9->GetCodeInfo4(codeStart, MAX_CODE_INFOS, &nbCodeInfos, stackCodeInfos);
+
+        const COR_PRF_CODE_INFO* codeInfosPtr = stackCodeInfos;
+        ULONG32 codeInfosCount = 0;
+
+        if (infoHr == InsufficientBufferHr || (SUCCEEDED(infoHr) && nbCodeInfos > MAX_CODE_INFOS))
+        {
+            if (nbCodeInfos > 0)
+            {
+                heapCodeInfos.resize(nbCodeInfos);
+                ULONG32 retryCount = 0;
+                infoHr = _profilerInfo9->GetCodeInfo4(codeStart, nbCodeInfos, &retryCount, heapCodeInfos.data());
+                if (SUCCEEDED(infoHr))
+                {
+                    codeInfosPtr = heapCodeInfos.data();
+                    codeInfosCount = (std::min)(retryCount, static_cast<ULONG32>(heapCodeInfos.size()));
+                }
+            }
+        }
+        else if (SUCCEEDED(infoHr))
+        {
+            codeInfosCount = (std::min)(nbCodeInfos, MAX_CODE_INFOS);
+        }
+
+        if (FAILED(infoHr))
+        {
+            continue;
+        }
+
+        anyCodeInfo4Succeeded = true;
+        for (ULONG32 i = 0; i < codeInfosCount; ++i)
+        {
+            if (codeInfosPtr[i].size == 0)
+            {
+                continue;
+            }
+            result.emplace_back(
+                codeInfosPtr[i].startAddress,
+                codeInfosPtr[i].startAddress + codeInfosPtr[i].size - 1,
+                functionId,
+                isDynamic);
+        }
+    }
+
+    if (result.empty() && !anyCodeInfo4Succeeded && rejitId == 0)
+    {
+        return GetCodeRangesV2(functionId, isDynamic);
+    }
+
+    return result;
+}
+
 void ManagedCodeCache::InsertCodeRangeIntoPage(PagesMap::iterator pageIt,
     const CodeRange& range)
 {
     std::unique_lock<CodeCacheMutex> pageLock(pageIt->second.lock);
     auto& ranges = pageIt->second.ranges;
-    ranges.insert(std::upper_bound(ranges.begin(), ranges.end(), range), range);
+
+    // Ranges in each page are kept sorted by startAddress and pairwise non-overlapping.
+    auto it = std::lower_bound(ranges.begin(), ranges.end(), range);
+    if (it != ranges.end() &&
+        it->startAddress == range.startAddress &&
+        it->endAddress == range.endAddress &&
+        it->functionId == range.functionId &&
+        it->isDynamic == range.isDynamic)
+    {
+        return;
+    }
+
+    // Find the contiguous span of existing ranges that overlap [range.startAddress, range.endAddress].
+    auto firstOverlap = it;
+    if (it != ranges.begin() && std::prev(it)->endAddress >= range.startAddress)
+    {
+        firstOverlap = std::prev(it);
+    }
+
+    auto lastOverlap = firstOverlap;
+    while (lastOverlap != ranges.end() && lastOverlap->startAddress <= range.endAddress)
+    {
+        ++lastOverlap;
+    }
+
+    auto insertPos = (firstOverlap != lastOverlap) ? ranges.erase(firstOverlap, lastOverlap) : it;
+    ranges.insert(insertPos, range);
 }
 
 void ManagedCodeCache::AddFunctionRangesToCache(std::vector<CodeRange> newRanges)

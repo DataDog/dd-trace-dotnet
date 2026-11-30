@@ -77,22 +77,30 @@ struct ModuleCodeRange {
 class IConfiguration;
 
 // Thread-safe cache for managed code address ranges
-// 
-// STRATEGY: Event-Driven Accumulative Caching
-// ===========================================
-// Based on .NET runtime analysis, we discovered:
-// 1. GetCodeInfo3 only returns ONE native code version (the first one)
-// 2. JITCompilationFinished is called MULTIPLE times for tiered compilation
-// 3. Runtime keeps ALL native code versions in memory (for stack safety)
-// 4. Therefore: We capture each tier when it's compiled and NEVER remove old ranges
 //
-// This approach:
-// - Works with ICorProfilerInfo4 (.NET Framework 4.5+)
-// - Captures all tiers (Tier 0, Tier 1, Tier 1 OSR, etc.)
-// - Has minimal overhead (one API call per tier)
-// - Is simpler than querying with Info9
+// STRATEGY: Event-Driven Multi-Version Caching
+// ============================================
+// Tier 1, OSR, and ReJIT native code versions live in explicit
+// NativeCodeVersionNode entries in the CLR and do NOT update
+// MethodDesc::GetNativeCode(). Consequently, ICorProfilerInfo2::GetCodeInfo2
+// only ever returns the initial Tier 0 / R2R version.
 //
-// See: dotnet-runtime/docs/design/features/code-versioning-profiler-breaking-changes.md
+// Therefore, on .NET Core 2.1+ (when ICorProfilerInfo9 is available), during
+// JITCompilationFinished and ReJITCompilationFinished we query
+// ICorProfilerInfo9::GetNativeCodeStartAddresses(functionId, rejitId, ...)
+// followed by ICorProfilerInfo9::GetCodeInfo4(codeStart, ...) to cache every
+// native code version (Tier 0, Tier 1, OSR, and ReJIT). Calling GetCodeInfo4
+// synchronously in JIT/ReJIT callbacks is safe because the CLR holds the
+// thread in preemptive mode and GetCodeInfo4 is GC_NOTRIGGER.
+//
+// Dynamic methods (DynamicMethodJITCompilationFinished), the R2R fallback path
+// in GetFunctionInfo (which runs on the frame-resolution thread outside JIT
+// callbacks), and runtimes without ICorProfilerInfo9 (.NET Framework 4.x)
+// continue to use GetCodeInfo2.
+//
+// Exact duplicate ranges (e.g. Tier 0 re-reported alongside Tier 1) are
+// skipped, while overlapping ranges are replaced on insert so collectible
+// assembly unloads and subsequent address reuse never return stale functions.
 class ManagedCodeCache {
 public:
     static constexpr FunctionID InvalidFunctionId = -1;
@@ -112,6 +120,7 @@ public:
     [[nodiscard]] std::optional<FunctionInfo> GetFunctionInfo(std::uintptr_t ip) noexcept;
 
     // isDynamic is true only when called from DynamicMethodJITCompilationFinished
+    void AddFunction(FunctionID functionId, ReJITID rejitId, bool isDynamic);
     void AddFunction(FunctionID functionId, bool isDynamic);
     void AddModule(ModuleID moduleId);
     void RemoveModule(ModuleID moduleId);
@@ -150,12 +159,13 @@ private:
         return address >> PAGE_SHIFT;
     }
     
-    // Query the runtime for code ranges for a specific version
-    // This is called when a new tier is compiled
-    std::vector<CodeRange> GetCodeRanges(FunctionID functionId, bool isDynamic);
+    // Query the runtime for code ranges for all native versions (when ICorProfilerInfo9 is available
+    // and useAllVersions is true) or fall back to GetCodeInfo2.
+    std::vector<CodeRange> GetCodeRanges(FunctionID functionId, ReJITID rejitId, bool isDynamic, bool useAllVersions);
+    std::vector<CodeRange> GetCodeRangesV2(FunctionID functionId, bool isDynamic);
     
-    // Append new ranges to the cache (accumulative - never removes old ranges)
-    // This preserves old tier code that might still be on the stack
+    // Append new ranges to the cache, skipping exact duplicates and replacing
+    // stale overlapping ranges on address reuse.
     void AddFunctionRangesToCache(std::vector<CodeRange> newRanges);
 
 // Expose the helpers below to tests without duplicating the declarations.
@@ -177,6 +187,18 @@ public:
     {
         return std::unique_lock<CodeCacheMutex>(_modulesMutex);
     }
+    size_t GetPageRangeCountForTest(std::uintptr_t ip) const
+    {
+        uint64_t page = GetPageNumber(static_cast<UINT_PTR>(ip));
+        std::shared_lock<CodeCacheMutex> mapLock(_pagesMutex);
+        auto pageIt = _pagesMap.find(page);
+        if (pageIt == _pagesMap.end())
+        {
+            return 0;
+        }
+        std::shared_lock<CodeCacheMutex> pageLock(pageIt->second.lock);
+        return pageIt->second.ranges.size();
+    }
 private:
 #endif
     std::vector<ModuleCodeRange> GetModuleCodeRanges(ModuleID moduleId);
@@ -195,6 +217,8 @@ private:
     
     // Profiler interface (ICorProfilerInfo4 is available in .NET Framework 4.5+)
     ICorProfilerInfo4* _profilerInfo;
+    // Optional ICorProfilerInfo9 (.NET Core 2.1+) used to enumerate all native code versions
+    ICorProfilerInfo9* _profilerInfo9 = nullptr;
 
     // Counts how many times IsManaged failed to acquire a lock within the timeout
     // (signal-handler read path backing off instead of blocking).
@@ -203,7 +227,7 @@ private:
     std::optional<FunctionInfo> GetFunctionInfoImpl(std::uintptr_t ip) const noexcept;
     std::optional<bool> IsCodeInR2RModule(std::uintptr_t ip, bool signalSafe) const noexcept;
     std::optional<FunctionID> GetFunctionFromIP_Original(std::uintptr_t ip) noexcept;
-    void AddFunctionImpl(FunctionID functionId, bool isDynamic);
+    void AddFunctionImpl(FunctionID functionId, ReJITID rejitId, bool isDynamic, bool useAllVersions);
 };
 
 // Compile-time checks for signal-safety

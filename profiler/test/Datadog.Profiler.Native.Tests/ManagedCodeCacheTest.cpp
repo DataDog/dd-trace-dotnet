@@ -8,10 +8,16 @@
 #include "MetricsRegistry.h"
 #include "MockProfilerInfo.h"
 
-#include <thread>
 #include <chrono>
+#include <thread>
+#include <utility>
+#include <vector>
 
 using namespace testing;
+
+namespace {
+constexpr HRESULT InsufficientBufferHr = static_cast<HRESULT>(0x8007007A);
+}
 
 // Test fixture
 class ManagedCodeCacheTest : public Test {
@@ -21,7 +27,7 @@ protected:
     std::unique_ptr<ManagedCodeCache> cache;
 
     void SetUp() override {
-        mockProfiler = new MockProfilerInfo();
+        mockProfiler = new MockProfilerInfo(/*supportsProfilerInfo9*/ true);
         cache = std::make_unique<ManagedCodeCache>(mockProfiler, metricsRegistry);
         cache->Initialize();
     }
@@ -32,8 +38,8 @@ protected:
         mockProfiler = nullptr;
     }
 
-    // Helper: Setup mock for AddFunction scenario
-    void SetupMockCodeInfo(FunctionID funcId, uintptr_t start, ULONG32 size) {
+    // Helper: Setup GetCodeInfo2 mock
+    void SetupMockCodeInfoV2(FunctionID funcId, uintptr_t start, ULONG32 size) {
         EXPECT_CALL(*mockProfiler, GetCodeInfo2(funcId, _, _, _))
             .WillOnce([start, size](FunctionID, ULONG32, ULONG32* pcCodeInfos,
                                    COR_PRF_CODE_INFO codeInfos[]) {
@@ -46,6 +52,47 @@ protected:
                 }
                 return S_OK;
             });
+    }
+
+    // Helper: Setup ICorProfilerInfo9 (GetNativeCodeStartAddresses + GetCodeInfo4) for one or more native versions
+    void SetupMockCodeInfoV9(FunctionID funcId, ReJITID rejitId, const std::vector<std::pair<uintptr_t, ULONG32>>& versions) {
+        EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(funcId, rejitId, _, _, _))
+            .WillOnce([versions](FunctionID, ReJITID, ULONG32 cCodeStartAddresses,
+                                 ULONG32* pcCodeStartAddresses, UINT_PTR codeStartAddresses[]) {
+                if (pcCodeStartAddresses != nullptr) {
+                    *pcCodeStartAddresses = static_cast<ULONG32>(versions.size());
+                }
+                if (codeStartAddresses != nullptr) {
+                    const ULONG32 count = (std::min)(cCodeStartAddresses, static_cast<ULONG32>(versions.size()));
+                    for (ULONG32 i = 0; i < count; ++i) {
+                        codeStartAddresses[i] = versions[i].first;
+                    }
+                }
+                return S_OK;
+            });
+
+        for (const auto& [start, size] : versions) {
+            if (start == 0) {
+                continue;
+            }
+            EXPECT_CALL(*mockProfiler, GetCodeInfo4(start, _, _, _))
+                .WillOnce([start, size](UINT_PTR, ULONG32, ULONG32* pcCodeInfos,
+                                        COR_PRF_CODE_INFO codeInfos[]) {
+                    if (pcCodeInfos != nullptr) {
+                        *pcCodeInfos = 1;
+                    }
+                    if (codeInfos != nullptr) {
+                        codeInfos[0].startAddress = start;
+                        codeInfos[0].size = size;
+                    }
+                    return S_OK;
+                });
+        }
+    }
+
+    // Helper: Setup mock for single-range non-dynamic AddFunction (ICorProfilerInfo9 path)
+    void SetupMockCodeInfo(FunctionID funcId, uintptr_t start, ULONG32 size) {
+        SetupMockCodeInfoV9(funcId, /*rejitId*/ 0, {{start, size}});
     }
 
     // Helper: read (and reset) the IsManaged lock-failure counter.
@@ -72,7 +119,7 @@ TEST_F(ManagedCodeCacheTest, AddFunction_SingleRange_GetFunctionInfoReturnsCorre
 
     SetupMockCodeInfo(testFuncId, codeStart, codeSize);
 
-    cache->AddFunction(testFuncId, /*isDynamic*/ false);
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
     // Test IPs within range
     EXPECT_EQ(testFuncId, GetFuncIdOr0(codeStart));
     EXPECT_EQ(testFuncId, GetFuncIdOr0(codeStart + 0x100));
@@ -87,8 +134,8 @@ TEST_F(ManagedCodeCacheTest, AddFunction_SingleRange_GetFunctionInfoReturnsCorre
     EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, borderIp->FunctionId);
 }
 
-// Test: Multiple ranges (tiered JIT simulation)
-TEST_F(ManagedCodeCacheTest, AddFunction_MultipleRanges_AccumulatesCorrectly) {
+// Test: Tiered compilation (Tier 0 followed by Tier 0 + Tier 1 reported by GetNativeCodeStartAddresses)
+TEST_F(ManagedCodeCacheTest, AddFunction_TieredCompilation_CachesTier0AndTier1WithoutDuplicates) {
     FunctionID testFuncId = 67890;
     uintptr_t tier0Start = 0x2000;
     ULONG32 tier0Size = 0x100;
@@ -96,17 +143,43 @@ TEST_F(ManagedCodeCacheTest, AddFunction_MultipleRanges_AccumulatesCorrectly) {
     ULONG32 tier1Size = 0x200;
 
     // First JIT (Tier 0)
-    SetupMockCodeInfo(testFuncId, tier0Start, tier0Size);
-    cache->AddFunction(testFuncId, /*isDynamic*/ false);
-    // Verify Tier 0 works
+    SetupMockCodeInfoV9(testFuncId, 0, {{tier0Start, tier0Size}});
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
     EXPECT_EQ(testFuncId, GetFuncIdOr0(tier0Start + 0x50));
+    EXPECT_TRUE(cache->IsManaged(tier0Start + 0x50).value_or(false));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(tier0Start));
 
-    // Second JIT (Tier 1)
-    SetupMockCodeInfo(testFuncId, tier1Start, tier1Size);
-    cache->AddFunction(testFuncId, /*isDynamic*/ false);
-    // Both ranges should work (accumulation)
+    // Second JIT (Tier 1): runtime reports both Tier 0 and Tier 1 start addresses
+    SetupMockCodeInfoV9(testFuncId, 0, {{tier0Start, tier0Size}, {tier1Start, tier1Size}});
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    // Both Tier 0 and Tier 1 IPs must resolve and be reported as managed
     EXPECT_EQ(testFuncId, GetFuncIdOr0(tier0Start + 0x50));
     EXPECT_EQ(testFuncId, GetFuncIdOr0(tier1Start + 0x100));
+    EXPECT_TRUE(cache->IsManaged(tier0Start + 0x50).value_or(false));
+    EXPECT_TRUE(cache->IsManaged(tier1Start + 0x100).value_or(false));
+
+    // Tier 0 and Tier 1 are on the same 64KB page (0x0000..0xFFFF); Tier 0 must not be duplicated
+    EXPECT_EQ(2u, cache->GetPageRangeCountForTest(tier0Start));
+}
+
+// Test: ReJIT passes non-zero rejitId to GetNativeCodeStartAddresses and caches the ReJIT code range
+TEST_F(ManagedCodeCacheTest, AddFunction_ReJIT_PassesRejitIdAndCachesCodeRange) {
+    FunctionID testFuncId = 77777;
+    ReJITID rejitId = 0x42;
+    uintptr_t rejitStart = 0x40000;
+    ULONG32 rejitSize = 0x300;
+
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(_, _, _, _)).Times(0);
+    SetupMockCodeInfoV9(testFuncId, rejitId, {{rejitStart, rejitSize}});
+
+    cache->AddFunction(testFuncId, rejitId, /*isDynamic*/ false);
+
+    auto info = cache->GetFunctionInfo(rejitStart + 0x150);
+    ASSERT_TRUE(info.has_value());
+    EXPECT_EQ(testFuncId, info->FunctionId);
+    EXPECT_FALSE(info->IsDynamic);
+    EXPECT_TRUE(cache->IsManaged(rejitStart + 0x150).value_or(false));
 }
 
 // Test: IsManaged for valid managed IP
@@ -117,7 +190,7 @@ TEST_F(ManagedCodeCacheTest, IsManaged_ValidManagedIP_ReturnsTrue) {
 
     SetupMockCodeInfo(testFuncId, codeStart, codeSize);
     cache->AddFunction(testFuncId, /*isDynamic*/ false);
-    EXPECT_TRUE(cache->IsManaged(codeStart + 0x50));
+    EXPECT_TRUE(cache->IsManaged(codeStart + 0x50).value_or(false));
 }
 
 // Test: IsManaged for invalid IP
@@ -195,7 +268,7 @@ TEST_F(ManagedCodeCacheTest, AddFunction_ConcurrentCalls_ThreadSafe) {
             EXPECT_EQ(funcId, result.has_value() ? result->FunctionId : 0)
                 << "Wrong FunctionID for function " << funcId;
 
-            EXPECT_TRUE(cache->IsManaged(codeStart + 0x50))
+            EXPECT_TRUE(cache->IsManaged(codeStart + 0x50).value_or(false))
                 << "IsManaged returned false for function " << funcId;
         }
     }
@@ -225,7 +298,7 @@ TEST_F(ManagedCodeCacheTest, IsManaged_ConcurrentAccess) {
     for (int t = 0; t < 4; t++) {
         threads.emplace_back([this, codeStart, &successCount, numCalls]() {
             for (int i = 0; i < numCalls; i++) {
-                if (cache->IsManaged(codeStart + 0x50)) {
+                if (cache->IsManaged(codeStart + 0x50).value_or(false)) {
                     successCount++;
                 }
             }
@@ -297,7 +370,9 @@ TEST_F(ManagedCodeCacheTest, AddFunction_ZeroSizeRangeAtAddressZero_DoesNotHang)
     uintptr_t codeStart = 0;
     ULONG32 codeSize = 0;
 
-    SetupMockCodeInfo(testFuncId, codeStart, codeSize);
+    // With ICorProfilerInfo9, a 0 start address is skipped and falls back to GetCodeInfo2
+    SetupMockCodeInfoV9(testFuncId, 0, {{codeStart, codeSize}});
+    SetupMockCodeInfoV2(testFuncId, codeStart, codeSize);
     // If the synchronous insert is stuck this call blocks until the test times out.
     cache->AddFunction(testFuncId, /*isDynamic*/ false);
 
@@ -328,10 +403,93 @@ TEST_F(ManagedCodeCacheTest, GetFunctionInfo_NullIP_ReturnsInvalidFunctionId) {
     EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, nullIp->FunctionId);
 }
 
-// Test: GetCodeInfo2 failure handling
+// Test: Fallback to GetCodeInfo2 when QueryInterface(ICorProfilerInfo9) returns E_NOINTERFACE
+TEST_F(ManagedCodeCacheTest, AddFunction_NoProfilerInfo9_FallsBackToGetCodeInfo2) {
+    auto* info4OnlyProfiler = new MockProfilerInfo(/*supportsProfilerInfo9*/ false);
+    auto info4Cache = std::make_unique<ManagedCodeCache>(info4OnlyProfiler, metricsRegistry);
+    info4Cache->Initialize();
+
+    FunctionID testFuncId = 5151;
+    uintptr_t codeStart = 0x50000;
+    ULONG32 codeSize = 0x180;
+
+    EXPECT_CALL(*info4OnlyProfiler, GetNativeCodeStartAddresses(_, _, _, _, _)).Times(0);
+    EXPECT_CALL(*info4OnlyProfiler, GetCodeInfo4(_, _, _, _)).Times(0);
+    EXPECT_CALL(*info4OnlyProfiler, GetCodeInfo2(testFuncId, _, _, _))
+        .WillOnce([codeStart, codeSize](FunctionID, ULONG32, ULONG32* pcCodeInfos,
+                                        COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 1;
+            codeInfos[0].startAddress = codeStart;
+            codeInfos[0].size = codeSize;
+            return S_OK;
+        });
+
+    info4Cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    auto info = info4Cache->GetFunctionInfo(codeStart + 0x40);
+    ASSERT_TRUE(info.has_value());
+    EXPECT_EQ(testFuncId, info->FunctionId);
+    EXPECT_FALSE(info->IsDynamic);
+
+    info4Cache.reset();
+    info4OnlyProfiler->Release();
+}
+
+// Test: Fallback to GetCodeInfo2 when GetNativeCodeStartAddresses fails (rejitId == 0)
+TEST_F(ManagedCodeCacheTest, AddFunction_GetNativeCodeStartAddressesFails_FallsBackToGetCodeInfo2) {
+    FunctionID testFuncId = 5252;
+    uintptr_t codeStart = 0x52000;
+    ULONG32 codeSize = 0x100;
+
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .WillOnce(Return(E_FAIL));
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(_, _, _, _)).Times(0);
+    SetupMockCodeInfoV2(testFuncId, codeStart, codeSize);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(testFuncId, GetFuncIdOr0(codeStart + 0x20));
+}
+
+// Test: Fallback to GetCodeInfo2 when every GetCodeInfo4 fails (rejitId == 0)
+TEST_F(ManagedCodeCacheTest, AddFunction_AllGetCodeInfo4Fail_FallsBackToGetCodeInfo2) {
+    FunctionID testFuncId = 5353;
+    uintptr_t codeStart = 0x53000;
+    ULONG32 codeSize = 0x120;
+
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .WillOnce([codeStart](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+            *pcCodeStarts = 1;
+            codeStarts[0] = codeStart;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(codeStart, _, _, _))
+        .WillOnce(Return(E_FAIL));
+    SetupMockCodeInfoV2(testFuncId, codeStart, codeSize);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(testFuncId, GetFuncIdOr0(codeStart + 0x20));
+}
+
+// Test: ReJIT does NOT fall back to GetCodeInfo2 when GetNativeCodeStartAddresses fails
+TEST_F(ManagedCodeCacheTest, AddFunction_ReJIT_GetNativeCodeStartAddressesFails_DoesNotFallbackToGetCodeInfo2) {
+    FunctionID testFuncId = 5454;
+    ReJITID rejitId = 0x99;
+
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, rejitId, _, _, _))
+        .WillOnce(Return(E_FAIL));
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(_, _, _, _)).Times(0);
+
+    cache->AddFunction(testFuncId, rejitId, /*isDynamic*/ false);
+}
+
+// Test: GetCodeInfo2 failure handling when both V9 and V2 fail
 TEST_F(ManagedCodeCacheTest, AddFunction_GetCodeInfo2Fails_HandledGracefully) {
     FunctionID testFuncId = 999;
 
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .WillOnce(Return(E_FAIL));
     EXPECT_CALL(*mockProfiler, GetCodeInfo2(testFuncId, _, _, _))
         .WillOnce(Return(E_FAIL));
 
@@ -342,14 +500,17 @@ TEST_F(ManagedCodeCacheTest, AddFunction_GetCodeInfo2Fails_HandledGracefully) {
     EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, nullIp->FunctionId);
 }
 
-// Test: isDynamic given to AddFunction is returned by GetFunctionInfo
-TEST_F(ManagedCodeCacheTest, AddFunction_DynamicMethod_IsDynamicPropagatedToLookup) {
+// Test: Dynamic methods (isDynamic == true) use GetCodeInfo2 and never call Info9 APIs
+TEST_F(ManagedCodeCacheTest, AddFunction_DynamicMethod_UsesGetCodeInfo2AndPropagatesIsDynamic) {
     FunctionID testFuncId = 424242;
     uintptr_t codeStart = 0xE000;
     ULONG32 codeSize = 0x100;
 
-    SetupMockCodeInfo(testFuncId, codeStart, codeSize);
-    cache->AddFunction(testFuncId, /*isDynamic*/ true);
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(_, _, _, _, _)).Times(0);
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(_, _, _, _)).Times(0);
+    SetupMockCodeInfoV2(testFuncId, codeStart, codeSize);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ true);
 
     auto info = cache->GetFunctionInfo(codeStart + 0x50);
     ASSERT_TRUE(info.has_value());
@@ -373,9 +534,9 @@ TEST_F(ManagedCodeCacheTest, AddFunction_RegularMethod_IsDynamicFalse) {
     EXPECT_FALSE(info->IsDynamic);
 }
 
-// Test: the R2R fallback path (GetFunctionFromIP_Original) always returns IsDynamic = false
-// because precompiled code is never dynamic.
-TEST_F(ManagedCodeCacheTest, GetFunctionInfo_R2RFallbackSucceeds_IsDynamicFalse) {
+// Test: the R2R fallback path (GetFunctionFromIP_Original) uses GetCodeInfo2 (never Info9)
+// and always returns IsDynamic = false because precompiled code is never dynamic.
+TEST_F(ManagedCodeCacheTest, GetFunctionInfo_R2RFallbackSucceeds_UsesGetCodeInfo2OnlyAndIsDynamicFalse) {
     uintptr_t r2rCodeStart = 0xB1000000;
     uintptr_t r2rCodeEnd   = 0xB100FFFF;
     uintptr_t ipInR2R      = r2rCodeStart + 0x500;
@@ -385,18 +546,190 @@ TEST_F(ManagedCodeCacheTest, GetFunctionInfo_R2RFallbackSucceeds_IsDynamicFalse)
     moduleRanges.emplace_back(r2rCodeStart, r2rCodeEnd);
     cache->AddModuleRangesToCache(std::move(moduleRanges));
 
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(_, _, _, _, _)).Times(0);
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(_, _, _, _)).Times(0);
     EXPECT_CALL(*mockProfiler, GetFunctionFromIP(reinterpret_cast<LPCBYTE>(ipInR2R), _))
         .WillOnce([r2rFuncId](LPCBYTE, FunctionID* pFunctionId) -> HRESULT {
             *pFunctionId = r2rFuncId;
             return S_OK;
         });
-    // On success, the range is synchronously added to the cache: this calls GetCodeInfo2
-    SetupMockCodeInfo(r2rFuncId, r2rCodeStart, static_cast<ULONG32>(r2rCodeEnd - r2rCodeStart + 1));
+    // On success, the range is synchronously added to the cache via GetCodeInfo2 only
+    SetupMockCodeInfoV2(r2rFuncId, r2rCodeStart, static_cast<ULONG32>(r2rCodeEnd - r2rCodeStart + 1));
 
     auto info = cache->GetFunctionInfo(ipInR2R);
     ASSERT_TRUE(info.has_value());
     EXPECT_EQ(r2rFuncId, info->FunctionId);
     EXPECT_FALSE(info->IsDynamic);
+}
+
+// Test: Buffer growth when GetNativeCodeStartAddresses returns ERROR_INSUFFICIENT_BUFFER
+TEST_F(ManagedCodeCacheTest, AddFunction_InsufficientBuffer_RetriesWithHeapBuffer) {
+    FunctionID testFuncId = 6060;
+    constexpr ULONG32 totalVersions = 20; // Exceeds 16-entry stack buffer
+    std::vector<std::pair<uintptr_t, ULONG32>> versions;
+    versions.reserve(totalVersions);
+    for (ULONG32 i = 0; i < totalVersions; ++i) {
+        versions.emplace_back(0x60000 + (i * 0x200), 0x100);
+    }
+
+    {
+        InSequence seq;
+        EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, Lt(totalVersions), _, _))
+            .WillOnce([totalVersions](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR[]) {
+                *pcCodeStarts = totalVersions;
+                return InsufficientBufferHr;
+            });
+        EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, Ge(totalVersions), _, _))
+            .WillOnce([versions](FunctionID, ReJITID, ULONG32 cCodeStarts, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+                *pcCodeStarts = static_cast<ULONG32>(versions.size());
+                const ULONG32 count = (std::min)(cCodeStarts, static_cast<ULONG32>(versions.size()));
+                for (ULONG32 i = 0; i < count; ++i) {
+                    codeStarts[i] = versions[i].first;
+                }
+                return S_OK;
+            });
+    }
+
+    for (const auto& [start, size] : versions) {
+        EXPECT_CALL(*mockProfiler, GetCodeInfo4(start, _, _, _))
+            .WillOnce([start, size](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+                *pcCodeInfos = 1;
+                codeInfos[0].startAddress = start;
+                codeInfos[0].size = size;
+                return S_OK;
+            });
+    }
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    // Every version including the ones beyond index 15 must be cached
+    for (const auto& [start, size] : versions) {
+        EXPECT_EQ(testFuncId, GetFuncIdOr0(start + 0x40));
+        EXPECT_TRUE(cache->IsManaged(start + 0x40).value_or(false));
+    }
+}
+
+// Collectible code address reuse case 1: Exact reuse
+TEST_F(ManagedCodeCacheTest, InsertRange_ExactAddressReuse_ReplacesStaleFunction) {
+    FunctionID funcA = 1001;
+    FunctionID funcB = 1002;
+    uintptr_t start = 0x1000;
+    ULONG32 size = 0x200; // [0x1000, 0x11FF]
+
+    SetupMockCodeInfo(funcA, start, size);
+    cache->AddFunction(funcA, /*isDynamic*/ false);
+    EXPECT_EQ(funcA, GetFuncIdOr0(0x1050));
+
+    SetupMockCodeInfo(funcB, start, size);
+    cache->AddFunction(funcB, /*isDynamic*/ false);
+    EXPECT_EQ(funcB, GetFuncIdOr0(0x1000));
+    EXPECT_EQ(funcB, GetFuncIdOr0(0x1050));
+    EXPECT_EQ(funcB, GetFuncIdOr0(0x11FF));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(start));
+}
+
+// Collectible code address reuse case 2: Partial overlap
+TEST_F(ManagedCodeCacheTest, InsertRange_PartialOverlap_RemovesStaleRange) {
+    FunctionID funcA = 2001;
+    FunctionID funcB = 2002;
+
+    // funcA at [0x1000, 0x11FF]
+    SetupMockCodeInfo(funcA, 0x1000, 0x200);
+    cache->AddFunction(funcA, /*isDynamic*/ false);
+    EXPECT_EQ(funcA, GetFuncIdOr0(0x1050));
+
+    // funcB at [0x1080, 0x127F]
+    SetupMockCodeInfo(funcB, 0x1080, 0x200);
+    cache->AddFunction(funcB, /*isDynamic*/ false);
+
+    // New range resolves to funcB
+    EXPECT_EQ(funcB, GetFuncIdOr0(0x1080));
+    EXPECT_EQ(funcB, GetFuncIdOr0(0x1150));
+    EXPECT_EQ(funcB, GetFuncIdOr0(0x127F));
+
+    // Uncovered prefix [0x1000, 0x107F] from stale funcA must no longer match
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x1000));
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x107F));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x1000));
+}
+
+// Collectible code address reuse case 3: Multiple stale ranges replaced while unrelated neighbor stays intact
+TEST_F(ManagedCodeCacheTest, InsertRange_MultipleOverlappingRanges_ReplacesAllOverlapsPreservesNeighbor) {
+    FunctionID funcA = 3001;
+    FunctionID funcB = 3002;
+    FunctionID funcC = 3003;
+    FunctionID funcD = 3004;
+
+    // funcA [0x1000, 0x10FF], funcB [0x1100, 0x11FF], neighbor funcD [0x1300, 0x13FF]
+    SetupMockCodeInfo(funcA, 0x1000, 0x100);
+    SetupMockCodeInfo(funcB, 0x1100, 0x100);
+    SetupMockCodeInfo(funcD, 0x1300, 0x100);
+    cache->AddFunction(funcA, /*isDynamic*/ false);
+    cache->AddFunction(funcB, /*isDynamic*/ false);
+    cache->AddFunction(funcD, /*isDynamic*/ false);
+    EXPECT_EQ(3u, cache->GetPageRangeCountForTest(0x1000));
+
+    // funcC [0x1050, 0x1250] overlaps both funcA and funcB, does not overlap funcD
+    SetupMockCodeInfo(funcC, 0x1050, 0x201);
+    cache->AddFunction(funcC, /*isDynamic*/ false);
+
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x1000));
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x104F));
+    EXPECT_EQ(funcC, GetFuncIdOr0(0x1050));
+    EXPECT_EQ(funcC, GetFuncIdOr0(0x1150));
+    EXPECT_EQ(funcC, GetFuncIdOr0(0x1250));
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x1251));
+    // Unrelated neighbor funcD must remain intact
+    EXPECT_EQ(funcD, GetFuncIdOr0(0x1300));
+    EXPECT_EQ(funcD, GetFuncIdOr0(0x1380));
+    EXPECT_EQ(funcD, GetFuncIdOr0(0x13FF));
+    EXPECT_EQ(2u, cache->GetPageRangeCountForTest(0x1000));
+}
+
+// Collectible code address reuse case 4: isDynamic flip on reuse
+TEST_F(ManagedCodeCacheTest, InsertRange_IsDynamicFlipOnReuse_UpdatesFunctionAndIsDynamic) {
+    FunctionID dynamicFunc = 4001;
+    FunctionID regularFunc = 4002;
+    uintptr_t start = 0x1000;
+    ULONG32 size = 0x200; // [0x1000, 0x11FF]
+
+    // Dynamic method registered via GetCodeInfo2
+    SetupMockCodeInfoV2(dynamicFunc, start, size);
+    cache->AddFunction(dynamicFunc, /*rejitId*/ 0, /*isDynamic*/ true);
+    auto before = cache->GetFunctionInfo(start + 0x50);
+    ASSERT_TRUE(before.has_value());
+    EXPECT_EQ(dynamicFunc, before->FunctionId);
+    EXPECT_TRUE(before->IsDynamic);
+
+    // Regular method later reuses the same address
+    SetupMockCodeInfo(regularFunc, start, size);
+    cache->AddFunction(regularFunc, /*rejitId*/ 0, /*isDynamic*/ false);
+    auto after = cache->GetFunctionInfo(start + 0x50);
+    ASSERT_TRUE(after.has_value());
+    EXPECT_EQ(regularFunc, after->FunctionId);
+    EXPECT_FALSE(after->IsDynamic);
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(start));
+}
+
+// Collectible code address reuse case 5: Exact duplicate suppression
+TEST_F(ManagedCodeCacheTest, InsertRange_ExactDuplicateSuppressed_NoDuplicateInPageVector) {
+    FunctionID funcA = 5001;
+    uintptr_t tier0Start = 0x1000;
+    ULONG32 tier0Size = 0x200; // [0x1000, 0x11FF]
+    uintptr_t tier1Start = 0x2000;
+    ULONG32 tier1Size = 0x200; // [0x2000, 0x21FF]
+
+    SetupMockCodeInfoV9(funcA, 0, {{tier0Start, tier0Size}});
+    cache->AddFunction(funcA, /*rejitId*/ 0, /*isDynamic*/ false);
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(tier0Start));
+
+    // Tier 0 reported again alongside Tier 1
+    SetupMockCodeInfoV9(funcA, 0, {{tier0Start, tier0Size}, {tier1Start, tier1Size}});
+    cache->AddFunction(funcA, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(funcA, GetFuncIdOr0(0x1080));
+    EXPECT_EQ(funcA, GetFuncIdOr0(0x2080));
+    EXPECT_EQ(2u, cache->GetPageRangeCountForTest(tier0Start));
 }
 
 #ifdef _WINDOWS
@@ -567,7 +900,7 @@ TEST_F(ManagedCodeCacheTest, IsManaged_IPInR2RModule_NotInPageMap_ReturnsTrue) {
 
     // An IP within the R2R range but with no JIT page entry should still be detected as managed
     uintptr_t ipInR2R = r2rCodeStart + 0x500;
-    EXPECT_TRUE(cache->IsManaged(ipInR2R))
+    EXPECT_TRUE(cache->IsManaged(ipInR2R).value_or(false))
         << "IsManaged should return true for an IP in an R2R module even when the JIT page map has no entry for that page";
 
     // An IP outside both the JIT page map and any R2R module should still be false

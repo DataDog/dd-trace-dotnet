@@ -10,10 +10,17 @@
 
 #include <atomic>
 
-// Mock ICorProfilerInfo4 with only 3 methods that ManagedCodeCache actually uses
-class MockProfilerInfo : public ICorProfilerInfo4 {
+// Mock ICorProfilerInfo9 with the methods that ManagedCodeCache actually uses
+class MockProfilerInfo : public ICorProfilerInfo9 {
 public:
+    explicit MockProfilerInfo(bool supportsProfilerInfo9 = true)
+        : _supportsProfilerInfo9(supportsProfilerInfo9)
+    {
+    }
+
     virtual ~MockProfilerInfo() = default;
+
+    void SetSupportsProfilerInfo9(bool supports) { _supportsProfilerInfo9 = supports; }
 
     // IUnknown
     STDMETHOD(QueryInterface)(REFIID riid, void** ppvObject) override {
@@ -22,9 +29,27 @@ public:
             return E_POINTER;
         }
 
-        *ppvObject = static_cast<ICorProfilerInfo4*>(this);
-        AddRef();
-        return S_OK;
+        *ppvObject = nullptr;
+
+        if (riid == __uuidof(IUnknown) ||
+            riid == __uuidof(ICorProfilerInfo) ||
+            riid == __uuidof(ICorProfilerInfo2) ||
+            riid == __uuidof(ICorProfilerInfo3) ||
+            riid == __uuidof(ICorProfilerInfo4))
+        {
+            *ppvObject = static_cast<ICorProfilerInfo4*>(this);
+            AddRef();
+            return S_OK;
+        }
+
+        if (_supportsProfilerInfo9 && riid == __uuidof(ICorProfilerInfo9))
+        {
+            *ppvObject = static_cast<ICorProfilerInfo9*>(this);
+            AddRef();
+            return S_OK;
+        }
+
+        return E_NOINTERFACE;
     }
     STDMETHOD_(ULONG, AddRef)() override { return ++_refCount; }
     STDMETHOD_(ULONG, Release)() override {
@@ -33,7 +58,7 @@ public:
         return count;
     }
 
-    // Mocked methods (3 total - only what ManagedCodeCache uses)
+    // Mocked methods (5 total - only what ManagedCodeCache uses)
     MOCK_METHOD(HRESULT, GetFunctionFromIP,
         (LPCBYTE ip, FunctionID* pFunctionId),
         (override, Calltype(STDMETHODCALLTYPE)));
@@ -47,6 +72,16 @@ public:
         (ModuleID moduleId, LPCBYTE* ppBaseLoadAddress, ULONG cchName,
          ULONG* pcchName, WCHAR szName[], AssemblyID* pAssemblyId,
          DWORD* pdwModuleFlags),
+        (override, Calltype(STDMETHODCALLTYPE)));
+
+    MOCK_METHOD(HRESULT, GetNativeCodeStartAddresses,
+        (FunctionID functionID, ReJITID reJitId, ULONG32 cCodeStartAddresses,
+         ULONG32* pcCodeStartAddresses, UINT_PTR codeStartAddresses[]),
+        (override, Calltype(STDMETHODCALLTYPE)));
+
+    MOCK_METHOD(HRESULT, GetCodeInfo4,
+        (UINT_PTR pNativeCodeStartAddress, ULONG32 cCodeInfos, ULONG32* pcCodeInfos,
+         COR_PRF_CODE_INFO codeInfos[]),
         (override, Calltype(STDMETHODCALLTYPE)));
 
     // All other ICorProfilerInfo4 methods - stub with E_NOTIMPL
@@ -132,6 +167,27 @@ public:
     STDMETHOD(EnumJITedFunctions2)(ICorProfilerFunctionEnum** ppEnum) override { return E_NOTIMPL; }
     STDMETHOD(GetObjectSize2)(ObjectID objectId, SIZE_T* pcSize) override { return E_NOTIMPL; }
 
+    // ICorProfilerInfo5
+    STDMETHOD(GetEventMask2)(DWORD* pdwEventsLow, DWORD* pdwEventsHigh) override { return E_NOTIMPL; }
+    STDMETHOD(SetEventMask2)(DWORD dwEventsLow, DWORD dwEventsHigh) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo6
+    STDMETHOD(EnumNgenModuleMethodsInliningThisMethod)(ModuleID inlinersModuleId, ModuleID inlineeModuleId, mdMethodDef inlineeMethodId, BOOL* incompleteData, ICorProfilerMethodEnum** ppEnum) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo7
+    STDMETHOD(ApplyMetaData)(ModuleID moduleId) override { return E_NOTIMPL; }
+    STDMETHOD(GetInMemorySymbolsLength)(ModuleID moduleId, DWORD* pCountSymbolBytes) override { return E_NOTIMPL; }
+    STDMETHOD(ReadInMemorySymbols)(ModuleID moduleId, DWORD symbolsReadOffset, BYTE* pSymbolBytes, DWORD countSymbolBytes, DWORD* pCountSymbolBytesRead) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo8
+    STDMETHOD(IsFunctionDynamic)(FunctionID functionId, BOOL* isDynamic) override { return E_NOTIMPL; }
+    STDMETHOD(GetFunctionFromIP3)(LPCBYTE ip, FunctionID* functionId, ReJITID* pReJitId) override { return E_NOTIMPL; }
+    STDMETHOD(GetDynamicFunctionInfo)(FunctionID functionId, ModuleID* moduleId, PCCOR_SIGNATURE* ppvSig, ULONG* pbSig, ULONG cchName, ULONG* pcchName, WCHAR wszName[]) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo9
+    STDMETHOD(GetILToNativeMapping3)(UINT_PTR pNativeCodeStartAddress, ULONG32 cMap, ULONG32* pcMap, COR_DEBUG_IL_TO_NATIVE_MAP map[]) override { return E_NOTIMPL; }
+
 private:
     std::atomic<ULONG> _refCount{1};
+    bool _supportsProfilerInfo9 = true;
 };

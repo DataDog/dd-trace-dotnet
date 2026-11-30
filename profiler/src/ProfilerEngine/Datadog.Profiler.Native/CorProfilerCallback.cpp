@@ -2309,7 +2309,7 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::JITCompilationFinished(FunctionID
 {
     if (_managedCodeCache != nullptr && SUCCEEDED(hrStatus) && !_pSsiManager->IsProfilingPermanentlyDisabled())
     {
-        _managedCodeCache->AddFunction(functionId, /*isDynamic*/ false);
+        _managedCodeCache->AddFunction(functionId, /*rejitId*/ 0, /*isDynamic*/ false);
     }
     return S_OK;
 }
@@ -2862,7 +2862,7 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ReJITCompilationFinished(Function
 {
     if (_managedCodeCache != nullptr && SUCCEEDED(hrStatus) && !_pSsiManager->IsProfilingPermanentlyDisabled())
     {
-        _managedCodeCache->AddFunction(functionId, /*isDynamic*/ false);
+        _managedCodeCache->AddFunction(functionId, rejitId, /*isDynamic*/ false);
     }
 
     return S_OK;
@@ -2909,7 +2909,7 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::DynamicMethodJITCompilationFinish
     {
         // The CLR calls this callback (and not JITCompilationFinished) for every
         // dynamic method, so no need to ask it if the function is dynamic or not.
-        _managedCodeCache->AddFunction(functionId, /*isDynamic*/ true);
+        _managedCodeCache->AddFunction(functionId, /*rejitId*/ 0, /*isDynamic*/ true);
     }
     return S_OK;
 }
