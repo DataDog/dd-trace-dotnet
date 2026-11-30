@@ -975,6 +975,18 @@ supportedConfigurations:
     documentation: |-
       Configuration key for the interval (in milliseconds) between flushing statuses.
       Default value is 0 (dynamic).
+      Ignored when <see cref="ConfigurationKeys.Debugger.UploadIntervalSeconds"/> is set to a valid value.
+  DD_DYNAMIC_INSTRUMENTATION_UPLOAD_INTERVAL_SECONDS:
+  - implementation: D
+    scope: managed
+    type: decimal
+    default: null
+    product: Debugger
+    const_name: UploadIntervalSeconds
+    documentation: |-
+      Configuration key for the interval (in seconds) between flushing snapshots and statuses.
+      Accepts fractions of a second, for example 0.1. 0 means dynamic.
+      Takes precedence over <see cref="ConfigurationKeys.Debugger.UploadFlushInterval"/>, which is used when this key is not set or invalid.
   DD_ENV:
   - implementation: B
     scope: managed, native

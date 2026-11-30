@@ -307,6 +307,57 @@ namespace Datadog.Trace.Tests.Debugger
             settings.UploadFlushIntervalMilliseconds.Should().Be(0);
         }
 
+        [Theory]
+        [InlineData("0", 0)]
+        [InlineData("0.1", 100)]
+        [InlineData("1", 1000)]
+        [InlineData("2.5", 2500)]
+        [InlineData("0.0001", 1)]
+        [InlineData("2147483.647", int.MaxValue)]
+        public void UploadIntervalSeconds_ConvertedToMilliseconds(string value, int expected)
+        {
+            var settings = new DebuggerSettings(
+                new NameValueConfigurationSource(new() { { ConfigurationKeys.Debugger.UploadIntervalSeconds, value }, }),
+                NullConfigurationTelemetry.Instance);
+
+            settings.UploadFlushIntervalMilliseconds.Should().Be(expected);
+        }
+
+        [Fact]
+        public void UploadIntervalSeconds_TakesPrecedenceOverUploadFlushInterval()
+        {
+            var settings = new DebuggerSettings(
+                new NameValueConfigurationSource(new()
+                {
+                    { ConfigurationKeys.Debugger.UploadIntervalSeconds, "0.5" },
+                    { ConfigurationKeys.Debugger.UploadFlushInterval, "1500" },
+                }),
+                NullConfigurationTelemetry.Instance);
+
+            settings.UploadFlushIntervalMilliseconds.Should().Be(500);
+        }
+
+        [Theory]
+        [InlineData("-0.1")]
+        [InlineData("2147483.648")]
+        [InlineData("NaN")]
+        [InlineData("Infinity")]
+        [InlineData("abc")]
+        [InlineData("")]
+        [InlineData(null)]
+        public void InvalidUploadIntervalSeconds_FallsBackToUploadFlushInterval(string value)
+        {
+            var settings = new DebuggerSettings(
+                new NameValueConfigurationSource(new()
+                {
+                    { ConfigurationKeys.Debugger.UploadIntervalSeconds, value },
+                    { ConfigurationKeys.Debugger.UploadFlushInterval, "1500" },
+                }),
+                NullConfigurationTelemetry.Instance);
+
+            settings.UploadFlushIntervalMilliseconds.Should().Be(1500);
+        }
+
         [Fact]
         public void MaxProbesPerType_DefaultUsed_WhenNotSet()
         {
