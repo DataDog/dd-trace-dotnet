@@ -2,17 +2,17 @@ using System.Runtime.CompilerServices;
 
 namespace Samples.Probes.TestRuns.SmokeTests
 {
-    // Phase 1: three line probes on the same line, installed together: a plain one, one whose condition is true and one whose condition is false.
+    // Phase 1
     // The line is the first line of a loop body, so it is also a branch target.
     [LogLineProbeTestData(lineNumber: 51, phase: 1, expectedNumberOfSnapshots: 3, probeId: KeptProbeId)]
     [LogLineProbeTestData(lineNumber: 51, phase: 1, expectedNumberOfSnapshots: 3, conditionJson: ConditionEvaluatesToTrueJson)]
     [LogLineProbeTestData(lineNumber: 51, phase: 1, expectedNumberOfSnapshots: 0, conditionJson: ConditionEvaluatesToFalseJson)]
 
-    // Phase 2: the two conditional probes are removed and a new probe is added on the same line. The kept probe keeps emitting.
+    // Phase 2: the conditional probes are removed and a new probe is added; the kept probe keeps emitting.
     [LogLineProbeTestData(lineNumber: 51, phase: 2, expectedNumberOfSnapshots: 3, probeId: KeptProbeId)]
     [LogLineProbeTestData(lineNumber: 51, phase: 2, expectedNumberOfSnapshots: 3)]
 
-    // Phase 3: two line probes on the same line next to a method probe and a span probe on the same method.
+    // Phase 3: with a method probe and a span probe on the same method.
     // The span probe starts a trace, and a probe captures only once per trace, so each line probe emits once.
     [LogLineProbeTestData(lineNumber: 51, phase: 3, expectedNumberOfSnapshots: 1, probeId: KeptProbeId)]
     [LogLineProbeTestData(lineNumber: 51, phase: 3, expectedNumberOfSnapshots: 1, conditionJson: ConditionEvaluatesToTrueJson)]

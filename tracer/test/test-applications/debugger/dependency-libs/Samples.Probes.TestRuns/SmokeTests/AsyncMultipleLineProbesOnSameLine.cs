@@ -3,13 +3,13 @@ using System.Threading.Tasks;
 
 namespace Samples.Probes.TestRuns.SmokeTests
 {
-    // Phase 1: three line probes on the same line of an async method (inside MoveNext, after an await, in a loop), installed together:
-    // a plain one, one whose condition is true and one whose condition is false.
+    // Phase 1
+    // The line runs inside MoveNext, after an await, in a loop.
     [LogLineProbeTestData(lineNumber: 47, phase: 1, expectedNumberOfSnapshots: 3, probeId: KeptProbeId)]
     [LogLineProbeTestData(lineNumber: 47, phase: 1, expectedNumberOfSnapshots: 3, conditionJson: ConditionEvaluatesToTrueJson)]
     [LogLineProbeTestData(lineNumber: 47, phase: 1, expectedNumberOfSnapshots: 0, conditionJson: ConditionEvaluatesToFalseJson)]
 
-    // Phase 2: the two conditional probes are removed and a new probe is added on the same line. The kept probe keeps emitting.
+    // Phase 2: the conditional probes are removed and a new probe is added; the kept probe keeps emitting.
     [LogLineProbeTestData(lineNumber: 47, phase: 2, expectedNumberOfSnapshots: 3, probeId: KeptProbeId)]
     [LogLineProbeTestData(lineNumber: 47, phase: 2, expectedNumberOfSnapshots: 3)]
     public class AsyncMultipleLineProbesOnSameLine : IAsyncRun
