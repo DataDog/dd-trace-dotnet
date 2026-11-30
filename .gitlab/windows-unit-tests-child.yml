@@ -32,7 +32,7 @@ workflow:
         'GITLAB_CI',
         'CI_PROJECT_URL',
         'CI_PIPELINE_ID',
-        'CI_REPOSITORY_URL',
+        "CI_REPOSITORY_URL=${env:CI_PROJECT_URL}.git",
         'CI_COMMIT_SHA',
         'CI_COMMIT_BRANCH',
         'CI_COMMIT_TAG',

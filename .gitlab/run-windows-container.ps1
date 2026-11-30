@@ -4,7 +4,6 @@ param (
     [ValidateScript({ $_ -ge 0 })]
     [long]$MemoryLimitBytes = 20GB,
     [string]$ContainerName,
-    [string]$EntryPoint,
     [string[]]$Environment = @(),
     [Parameter(Mandatory=$true)]
     [ValidateNotNullOrEmpty()]
@@ -32,9 +31,6 @@ if ($MemoryLimitBytes -gt 0) {
 }
 if (-not [string]::IsNullOrWhiteSpace($ContainerName)) {
     $dockerArguments += @('--name', $ContainerName)
-}
-if (-not [string]::IsNullOrWhiteSpace($EntryPoint)) {
-    $dockerArguments += @('--entrypoint', $EntryPoint)
 }
 foreach ($variable in $Environment) {
     if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*(=|$)') {

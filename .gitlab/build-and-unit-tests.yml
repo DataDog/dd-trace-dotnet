@@ -34,7 +34,6 @@ check-linux-ci-images-arm64:
   variables:
     LINUX_IMAGE_ARCHITECTURE: arm64
 
-# Consumer overlays gate only their architecture.
 .linux-ci-images-x64-ready:
   needs:
     - job: check-linux-ci-images-x64
@@ -45,7 +44,6 @@ check-linux-ci-images-arm64:
     - job: check-linux-ci-images-arm64
       artifacts: false
 
-# Windows jobs use CI Identity on the host for registry authentication only.
 generate-unit-tests-pipelines:
   stage: build
   timeout: 30m
