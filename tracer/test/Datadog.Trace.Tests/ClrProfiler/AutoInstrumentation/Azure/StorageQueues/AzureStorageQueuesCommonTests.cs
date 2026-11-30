@@ -252,6 +252,11 @@ public class AzureStorageQueuesCommonTests
 
     public sealed class FakeBinaryData(byte[] bytes)
     {
-        public ReadOnlyMemory<byte> ToMemory() => bytes;
+        public FakeBody ToMemory() => new(bytes.Length);
+    }
+
+    public sealed class FakeBody(int length)
+    {
+        public int Length => length;
     }
 }
