@@ -395,15 +395,19 @@ services:
   ProfilerIntegrationTests:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
         - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll BuildAndRunProfilerIntegrationTests
     volumes:
       - ./:/project
     cap_add:
       - SYS_PTRACE
+    # Allow reusing TIME_WAIT ports after 1 s (not default 2, which is loopback-only) so
+    # OpenLdapTests does not exhaust ephemeral ports against openldap-server:389.
+    sysctls:
+      - net.ipv4.tcp_tw_reuse=1
     environment:
       - NUKE_TELEMETRY_OPTOUT=1
       - NugetPackageDirectory=/project/${relativeNugetPackageDirectory:-packages}
@@ -447,10 +451,10 @@ services:
   IntegrationTests:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
         - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunIntegrationTests
     volumes:
       - ./:/project
@@ -532,10 +536,10 @@ services:
   IntegrationTests.Debugger:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
         - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunDebuggerIntegrationTests
     volumes:
       - ./:/project
@@ -586,10 +590,10 @@ services:
   IntegrationTests.Serverless:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
         - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunIntegrationTests
     volumes:
       - ./:/project
@@ -645,10 +649,10 @@ services:
   ExplorationTests:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
         - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunExplorationTests
     volumes:
       - ./:/project
@@ -736,10 +740,10 @@ services:
   IntegrationTests.ARM64:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
         - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunIntegrationTests
     volumes:
       - ./:/project
@@ -754,7 +758,7 @@ services:
       - Filter=${Filter:-} #optional
       - SampleName=${SampleName:- } #optional
       - CodeCoverageEnabled=${CodeCoverageEnabled:-false}
-      - baseImage=${baseImage:-debian}
+      - baseImage=${baseImage:-ubuntu}
       - TestAllPackageVersions=${TestAllPackageVersions:-true}
       - IncludeMinorPackageVersions=${IncludeMinorPackageVersions:-false}
       - enable_crash_dumps=${enable_crash_dumps:-true}
@@ -847,10 +851,10 @@ services:
   IntegrationTests.ARM64.Debugger:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
         - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunDebuggerIntegrationTests
     volumes:
       - ./:/project
@@ -861,7 +865,7 @@ services:
       - NugetPackageDirectory=/project/${relativeNugetPackageDirectory:-packages}
       - artifacts=/project/${relativeArtifacts:-artifacts/output}
       - framework=${framework:-netcoreapp3.1}
-      - baseImage=${baseImage:-debian}
+      - baseImage=${baseImage:-ubuntu}
       - targetplatform=${targetplatform:-x64}
       - enable_crash_dumps=${enable_crash_dumps:-true}
       - Verify_DisableClipboard=true
