@@ -302,7 +302,7 @@ namespace Datadog.Trace.Debugger.Sink
                             current.HasBeenReturned = true;
                         }
 
-                        probeStatusList.Add(WithServiceName(timedMessage, serviceName));
+                        probeStatusList.Add(RefreshServiceName(timedMessage, serviceName));
                         if (current.RemoveAfterEmit && isCurrentMessage)
                         {
                             _diagnostics.Remove(diagnostics.ProbeId);
@@ -322,10 +322,9 @@ namespace Datadog.Trace.Debugger.Sink
             }
         }
 
-        private static ProbeStatus WithServiceName(TimedMessage timedMessage, string serviceName)
+        private static ProbeStatus RefreshServiceName(TimedMessage timedMessage, string serviceName)
         {
-            // The service name can change at runtime, so refresh cached statuses when they are emitted.
-            // The copy is cached so later re-emits don't allocate, and statuses already returned stay unchanged.
+            // The service name can change at runtime; copy instead of mutating so returned statuses stay unchanged.
             var probe = timedMessage.Message;
             if (!string.Equals(probe.Service, serviceName, StringComparison.Ordinal))
             {
