@@ -283,8 +283,9 @@ public class CoordinatedSamplingTests
         var deciding = CreateProcessor(CreateLogProbe("deciding", captureSnapshot: true), globalLimiter);
         TryBeginAndDispose(deciding, new CountingSampler(false)).Should().BeFalse();
 
+        // The condition is false, but it is never evaluated, so the hit is still skipped and counted.
         var conditionalSampler = new CountingSampler(true);
-        var conditional = CreateProcessor(CreateConditionalLogProbe("conditional", TrueConditionJson), globalLimiter);
+        var conditional = CreateProcessor(CreateConditionalLogProbe("conditional", FalseConditionJson), globalLimiter);
         TryBeginAndDispose(conditional, conditionalSampler).Should().BeFalse();
 
         // A conditional template log isn't coordinated, so the trace's drop doesn't apply to it.
@@ -404,6 +405,7 @@ public class CoordinatedSamplingTests
         try
         {
             entered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+            // Blocking is the failure here, and nothing signals it, so only a timed wait can catch it.
             var check = Task.Run(() => coordinator.IsDropKnown("second"));
             (await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(check);
             (await check).Should().BeFalse();

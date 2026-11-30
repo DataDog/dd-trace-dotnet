@@ -144,14 +144,7 @@ namespace Datadog.Trace.Debugger.Expressions
         public bool TryBeginProcess(in ProbeData probeData, [NotNullWhen(true)] out IDebuggerSnapshotCreator? snapshotCreator)
         {
             var state = _state;
-            SpanContext? activeSpanContext = null;
-            var activeSpanContextResolved = false;
-            if (state.ShouldCoordinateSampling)
-            {
-                activeSpanContext = GetActiveScope()?.Span.Context;
-                activeSpanContextResolved = true;
-            }
-
+            SpanContext? activeSpanContext = state.ShouldCoordinateSampling ? GetActiveScope()?.Span.Context : null;
             if (state.HasCondition
                     ? SkipIfDroppedBeforeCondition(state, activeSpanContext?.TraceContext)
                     : !SamplePayload(state, probeData.Sampler, activeSpanContext?.TraceContext))
@@ -160,7 +153,7 @@ namespace Datadog.Trace.Debugger.Expressions
                 return false;
             }
 
-            if (!activeSpanContextResolved &&
+            if (!state.ShouldCoordinateSampling &&
                 state.ProbeInfo.ProbeType is ProbeType.Log or ProbeType.Snapshot)
             {
                 activeSpanContext = GetActiveScope()?.Span.Context;
@@ -181,7 +174,7 @@ namespace Datadog.Trace.Debugger.Expressions
                 return false;
             }
 
-            DebuggerGuardrailMetrics.RecordEventsSkipped(state.ProbeInfo.ProbeType, MetricTags.DebuggerEventsSkippedReason.RateLimitProbe);
+            ApplySamplingDecision(state.ProbeInfo.ProbeType, DebuggerSamplingDecision.DropProbe);
             return true;
         }
 
@@ -209,8 +202,7 @@ namespace Datadog.Trace.Debugger.Expressions
         {
             // The probe's own rate first, so hits it refuses don't take global tokens from other probes. A global refusal
             // still counts as the probe's sample: the adaptive sampler makes up missed samples, so not charging it would
-            // let every probe burst far above its rate once the global limit recovers. Below 1/s the probe instead waits
-            // out its interval.
+            // let refused probes burst once the global limit recovers. A probe below 1/s loses its whole interval to it.
             if (!sampler.Sample())
             {
                 return DebuggerSamplingDecision.DropProbe;
