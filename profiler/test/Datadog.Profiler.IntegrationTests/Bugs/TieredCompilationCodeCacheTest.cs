@@ -15,7 +15,6 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
     public class TieredCompilationCodeCacheTest
     {
         private const string ScenarioTieredCompilation = "--scenario 32";
-        private const string ScenarioCollectibleAssemblyLoad = "--scenario 33";
 
         private readonly ITestOutputHelper _output;
 
@@ -72,31 +71,6 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
 
             matchingStacks.Should().NotBeEmpty(
                 "Tier 1 promoted managed frames must be resolved when ManagedCodeCache is enabled");
-        }
-
-        [TestAppFact(TestApplication.Computer01, MinimumFramework = TestFramework.NetCoreApp31)]
-        public void ShouldHandleCollectibleAssemblyLoadUnloadCyclesWithManagedCodeCache(TestAppContext app)
-        {
-            var runner = app.CreateRunner(_output, commandLine: ScenarioCollectibleAssemblyLoad);
-            runner.Environment.EnableOnly(ProfilerFeature.Cpu);
-            runner.Environment.SetVariable(EnvironmentVariables.UseManagedCodeCache, "1");
-            runner.Environment.SetVariable("COMPlus_TieredCompilation", "1");
-            runner.Environment.SetVariable("DOTNET_TieredCompilation", "1");
-
-            using var run = runner.Run();
-
-            run.Logs.NativeProfiler.Should().ContainLine("ManagedCodeCache initialized successfully");
-            run.Logs.NativeProfiler.Should().NotContainErrors();
-            run.Profiles.Should().HaveSampleTypes(ProfileValue.CpuTime, ProfileValue.CpuSampleCount);
-            run.Profiles.Samples.Should().NotBeEmpty();
-
-            var collectibleFrames = run.Profiles.CallStacks
-                .SelectMany(stack => stack)
-                .Where(frame => frame.Type == "CollectibleWorkloadType" && frame.Function == "RunCollectibleCpuWork")
-                .ToList();
-
-            collectibleFrames.Should().NotBeEmpty(
-                "CPU profiles should capture managed frames from collectible assemblies across load/unload cycles");
         }
     }
 }

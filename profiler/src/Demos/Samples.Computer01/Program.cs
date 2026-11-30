@@ -46,7 +46,6 @@ namespace Samples.Computer01
         AppDomainCrash,
         ReferenceChain,  // parameter = scenario number (1-7)
         TieredCompilation,
-        CollectibleAssemblyLoad,
     }
 
     public class Program
@@ -89,7 +88,6 @@ namespace Samples.Computer01
             // 30: appdomain crash (.NET Framework)
             // 31: reference chain scenarios
             // 32: tiered compilation hot worker (Tier 1 + OSR)
-            // 33: collectible AssemblyLoadContext load/unload cycles
             //
             Console.WriteLine($"{Environment.NewLine}Usage:{Environment.NewLine} > {Process.GetCurrentProcess().ProcessName} " +
             $"[--service] [--iterations <number of iterations to execute>] " +

@@ -19,6 +19,7 @@ namespace Samples.Computer01
 
         private bool _warmedUp;
         private bool _osrExecuted;
+        private volatile int _callerIterations = 4;
         private volatile int _workIterations;
         private long _sink;
 
@@ -77,13 +78,29 @@ namespace Samples.Computer01
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void OuterTieredCaller()
         {
+            var steps = _callerIterations;
+            long acc = 3;
+            for (var i = 0; i < steps; i++)
+            {
+                acc = (acc * 31L) ^ i;
+            }
+
             MiddleTieredCaller();
+            Volatile.Write(ref _sink, acc ^ Volatile.Read(ref _sink));
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void MiddleTieredCaller()
         {
+            var steps = _callerIterations;
+            long acc = 5;
+            for (var i = 0; i < steps; i++)
+            {
+                acc = (acc * 29L) ^ i;
+            }
+
             HotTier1Worker();
+            Volatile.Write(ref _sink, acc ^ Volatile.Read(ref _sink));
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

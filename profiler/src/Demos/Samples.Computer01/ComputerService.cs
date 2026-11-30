@@ -61,9 +61,6 @@ namespace Samples.Computer01
 #endif
         private ReferenceChainScenarios _referenceChainScenarios;
         private TieredCompilation _tieredCompilation;
-#if NETCOREAPP
-        private CollectibleAssemblyLoad _collectibleAssemblyLoad;
-#endif
 
         public void StartService(Scenario scenario, int nbThreads, int parameter)
         {
@@ -221,13 +218,6 @@ namespace Samples.Computer01
                     _tieredCompilation.Start();
                     break;
 
-#if NETCOREAPP
-                case Scenario.CollectibleAssemblyLoad:
-                    _collectibleAssemblyLoad = new CollectibleAssemblyLoad();
-                    _collectibleAssemblyLoad.Start();
-                    break;
-#endif
-
                 default:
                     throw new ArgumentOutOfRangeException(nameof(scenario), $"Unsupported scenario #{_scenario}");
             }
@@ -379,12 +369,6 @@ namespace Samples.Computer01
                 case Scenario.TieredCompilation:
                     _tieredCompilation.Stop();
                     break;
-
-#if NETCOREAPP
-                case Scenario.CollectibleAssemblyLoad:
-                    _collectibleAssemblyLoad.Stop();
-                    break;
-#endif
             }
         }
 
@@ -536,12 +520,6 @@ namespace Samples.Computer01
                     case Scenario.TieredCompilation:
                         RunTieredCompilation();
                         break;
-
-#if NETCOREAPP
-                    case Scenario.CollectibleAssemblyLoad:
-                        RunCollectibleAssemblyLoad();
-                        break;
-#endif
 
                     default:
                         throw new ArgumentOutOfRangeException(nameof(scenario), $"Unsupported scenario #{_scenario}");
@@ -1091,14 +1069,6 @@ namespace Samples.Computer01
             var test = new TieredCompilation();
             test.Run();
         }
-
-#if NETCOREAPP
-        private void RunCollectibleAssemblyLoad()
-        {
-            var test = new CollectibleAssemblyLoad();
-            test.Run();
-        }
-#endif
 
         public class MySpecialClassA
         {
