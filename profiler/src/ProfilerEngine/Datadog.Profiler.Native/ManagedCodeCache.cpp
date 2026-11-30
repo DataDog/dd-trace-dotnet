@@ -455,17 +455,17 @@ std::vector<CodeRange> ManagedCodeCache::GetCodeRanges(FunctionID functionId, Re
         if (nbCodeStarts > 0)
         {
             heapCodeStarts.resize(nbCodeStarts);
-            ULONG32 retryCount = 0;
+            nbCodeStarts = 0;
             hr = _profilerInfo9->GetNativeCodeStartAddresses(
                 functionId,
                 rejitId,
-                nbCodeStarts,
-                &retryCount,
+                static_cast<ULONG32>(heapCodeStarts.size()),
+                &nbCodeStarts,
                 heapCodeStarts.data());
             if (SUCCEEDED(hr))
             {
                 codeStartsPtr = heapCodeStarts.data();
-                codeStartsCount = (std::min)(retryCount, static_cast<ULONG32>(heapCodeStarts.size()));
+                codeStartsCount = (std::min)(nbCodeStarts, static_cast<ULONG32>(heapCodeStarts.size()));
             }
         }
     }
@@ -506,12 +506,16 @@ std::vector<CodeRange> ManagedCodeCache::GetCodeRanges(FunctionID functionId, Re
             if (nbCodeInfos > 0)
             {
                 heapCodeInfos.resize(nbCodeInfos);
-                ULONG32 retryCount = 0;
-                infoHr = _profilerInfo9->GetCodeInfo4(codeStart, nbCodeInfos, &retryCount, heapCodeInfos.data());
+                nbCodeInfos = 0;
+                infoHr = _profilerInfo9->GetCodeInfo4(
+                    codeStart,
+                    static_cast<ULONG32>(heapCodeInfos.size()),
+                    &nbCodeInfos,
+                    heapCodeInfos.data());
                 if (SUCCEEDED(infoHr))
                 {
                     codeInfosPtr = heapCodeInfos.data();
-                    codeInfosCount = (std::min)(retryCount, static_cast<ULONG32>(heapCodeInfos.size()));
+                    codeInfosCount = (std::min)(nbCodeInfos, static_cast<ULONG32>(heapCodeInfos.size()));
                 }
             }
         }
