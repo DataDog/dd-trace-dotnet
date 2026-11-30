@@ -477,6 +477,75 @@ namespace Datadog.Trace.Tests.Debugger
             _sink.GetDiagnostics().Should().NotBeEmpty();
         }
 
+        [Theory]
+        [InlineData((int)Status.RECEIVED)]
+        [InlineData((int)Status.INSTALLED)]
+        [InlineData((int)Status.BLOCKED)]
+        [InlineData((int)Status.EMITTING)]
+        [InlineData((int)Status.ERROR)]
+        public void ReemitUsesCurrentServiceName(int statusValue)
+        {
+            var status = (Status)statusValue;
+            _timeLord.StopTime();
+            var serviceName = "old-service";
+            var sink = DiagnosticsSink.Create(() => serviceName, _settings);
+            var probeId = Guid.NewGuid().ToString();
+            var errorMessage = status == Status.ERROR ? "probe error" : null;
+
+            sink.AddProbeStatus(probeId, status, errorMessage: errorMessage);
+            var first = sink.GetDiagnostics().Should().ContainSingle().Subject;
+            first.Service.Should().Be("old-service");
+
+            serviceName = "new-service";
+            _timeLord.TravelTo(_timeLord.UtcNow.AddSeconds(_settings.DiagnosticsIntervalSeconds));
+
+            sink.GetDiagnostics().Should().Equal(new[]
+            {
+                new ProbeStatus("new-service", probeId, status, errorMessage: errorMessage)
+            });
+            first.Service.Should().Be("old-service");
+        }
+
+        [Theory]
+        [InlineData((int)Status.RECEIVED)]
+        [InlineData((int)Status.INSTALLED)]
+        [InlineData((int)Status.BLOCKED)]
+        [InlineData((int)Status.EMITTING)]
+        [InlineData((int)Status.ERROR)]
+        public void QueuedStatusUsesCurrentServiceName(int statusValue)
+        {
+            var status = (Status)statusValue;
+            var serviceName = "old-service";
+            var sink = DiagnosticsSink.Create(() => serviceName, _settings);
+            var probeId = Guid.NewGuid().ToString();
+            var errorMessage = status == Status.ERROR ? "probe error" : null;
+
+            sink.AddProbeStatus(probeId, status, errorMessage: errorMessage);
+            serviceName = "new-service";
+
+            sink.GetDiagnostics().Should().Equal(new[]
+            {
+                new ProbeStatus("new-service", probeId, status, errorMessage: errorMessage)
+            });
+        }
+
+        [Fact]
+        public void RemovedEmittingUsesCurrentServiceName()
+        {
+            var serviceName = "old-service";
+            var sink = DiagnosticsSink.Create(() => serviceName, _settings);
+            var probeId = Guid.NewGuid().ToString();
+
+            sink.AddProbeStatus(probeId, Status.EMITTING);
+            sink.Remove(probeId);
+            serviceName = "new-service";
+
+            sink.GetDiagnostics().Should().Equal(new[]
+            {
+                new ProbeStatus("new-service", probeId, Status.EMITTING)
+            });
+        }
+
         [Fact]
         public void ReemitOnlyLatestMessage()
         {
