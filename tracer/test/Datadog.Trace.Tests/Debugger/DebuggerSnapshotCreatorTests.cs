@@ -7,6 +7,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -111,6 +112,95 @@ namespace Datadog.Trace.Tests.Debugger
 
             Assert.Contains("\"Street\":{\"type\":\"String\",\"value\":\"Harlem\"}", snapshot);
             Assert.Contains("\"City\":{\"type\":\"CollectionElementDepthPlace\",\"notCapturedReason\":\"depth\"}", snapshot);
+        }
+
+        [Theory]
+        [InlineData(1, 1)]
+        [InlineData(2, 2)]
+        [InlineData(3, 3)]
+        [InlineData(4, -1)]
+        public void Limits_NestedLists_UseOneDepthLevelPerList(int maxReferenceDepth, int expectedDepthStubLevel)
+        {
+            var value = new List<List<List<List<int>>>> { new() { new() { new() { 42 } } } };
+
+            var json = SerializeWithDepth(value, maxReferenceDepth, out var incompleteReasons);
+
+            AssertDepthStubLevel(json, c => c["elements"]?.FirstOrDefault(), expectedDepthStubLevel, incompleteReasons);
+            Assert.Equal(expectedDepthStubLevel == -1, json.ToString().Contains("\"42\""));
+        }
+
+        [Theory]
+        [InlineData(1, 1)]
+        [InlineData(2, 2)]
+        [InlineData(3, 3)]
+        [InlineData(4, -1)]
+        public void Limits_NestedDictionaryValues_UseOneDepthLevelPerDictionary(int maxReferenceDepth, int expectedDepthStubLevel)
+        {
+            var value = new Dictionary<string, Dictionary<string, Dictionary<string, Dictionary<string, int>>>>
+            {
+                ["a"] = new() { ["b"] = new() { ["c"] = new() { ["d"] = 42 } } }
+            };
+
+            var json = SerializeWithDepth(value, maxReferenceDepth, out var incompleteReasons);
+
+            AssertDepthStubLevel(json, c => c["entries"]?.FirstOrDefault()?[1], expectedDepthStubLevel, incompleteReasons);
+            Assert.Equal(expectedDepthStubLevel == -1, json.ToString().Contains("\"42\""));
+        }
+
+        [Theory]
+        [InlineData(1, true)]
+        [InlineData(2, false)]
+        [InlineData(3, false)]
+        public void Limits_DictionaryKeyCollection_UsesOneDepthLevel(int maxReferenceDepth, bool keyStoppedByDepth)
+        {
+            var value = new Dictionary<List<int>, int> { [new List<int> { 42 }] = 7 };
+
+            var json = SerializeWithDepth(value, maxReferenceDepth, out _);
+
+            var entry = json["entries"]![0]!;
+            Assert.Equal(keyStoppedByDepth ? "depth" : null, entry[0]!["notCapturedReason"]?.Value<string>());
+            Assert.Equal(keyStoppedByDepth ? 0 : 1, entry[0]!["elements"]!.Count());
+            Assert.Equal("7", entry[1]!["value"]?.Value<string>());
+        }
+
+        [Theory]
+        [InlineData(1, true, false)]
+        [InlineData(2, false, true)]
+        [InlineData(3, false, false)]
+        public void Limits_ListOfListsOfObjects_OnlyInnerListUsesDepthLevel(int maxReferenceDepth, bool innerListStoppedByDepth, bool childStoppedByDepth)
+        {
+            var value = new List<List<DepthNode>> { new() { new DepthNode() } };
+
+            var json = SerializeWithDepth(value, maxReferenceDepth, out _);
+
+            var innerList = json["elements"]![0]!;
+            Assert.Equal(innerListStoppedByDepth ? "depth" : null, innerList["notCapturedReason"]?.Value<string>());
+            if (innerListStoppedByDepth)
+            {
+                Assert.Empty(innerList["elements"]!);
+                return;
+            }
+
+            var node = innerList["elements"]![0]!;
+            Assert.Equal("node", node["fields"]!["Name"]!["value"]?.Value<string>());
+            var child = node["fields"]!["Child"]!;
+            Assert.Equal(childStoppedByDepth ? "depth" : null, child["notCapturedReason"]?.Value<string>());
+            Assert.Equal(childStoppedByDepth ? null : "child", child["fields"]?["Name"]?["value"]?.Value<string>());
+        }
+
+        [Theory]
+        [InlineData(1, true)]
+        [InlineData(2, false)]
+        public void Limits_ListOfObjects_ElementsKeepCollectionDepth(int maxReferenceDepth, bool childStoppedByDepth)
+        {
+            var value = new List<DepthNode> { new DepthNode() };
+
+            var json = SerializeWithDepth(value, maxReferenceDepth, out _);
+
+            var node = json["elements"]![0]!;
+            Assert.Null(node["notCapturedReason"]);
+            Assert.Equal("node", node["fields"]!["Name"]!["value"]?.Value<string>());
+            Assert.Equal(childStoppedByDepth ? "depth" : null, node["fields"]!["Child"]!["notCapturedReason"]?.Value<string>());
         }
 
         [Fact]
@@ -854,6 +944,48 @@ namespace Datadog.Trace.Tests.Debugger
                     cts.Dispose();
                 }
             }
+        }
+
+        private static JObject SerializeWithDepth(object value, int maxReferenceDepth, out uint incompleteReasons)
+        {
+            var limitInfo = new CaptureLimitInfo(
+                MaxReferenceDepth: maxReferenceDepth,
+                MaxCollectionSize: DebuggerSettings.DefaultMaxNumberOfItemsInCollectionToCopy,
+                MaxLength: DebuggerSettings.DefaultMaxStringLength,
+                MaxFieldCount: DebuggerSettings.DefaultMaxNumberOfFieldsToCopy);
+
+            using var stringWriter = new StringWriter();
+            using var jsonWriter = new JsonTextWriter(stringWriter);
+            jsonWriter.WriteStartObject();
+            incompleteReasons = 0;
+            DebuggerSnapshotSerializer.Serialize(value, value.GetType(), "value", jsonWriter, limitInfo, ref incompleteReasons);
+            jsonWriter.WriteEndObject();
+
+            return (JObject)JObject.Parse(stringWriter.ToString())["value"];
+        }
+
+        /// <summary>
+        /// Walks the first element of each nested collection and asserts that the collection at
+        /// <paramref name="expectedLevel"/> (0 is the outermost) is the only one stopped by depth, or none when it is -1.
+        /// </summary>
+        private static void AssertDepthStubLevel(JToken collection, Func<JToken, JToken> firstElement, int expectedLevel, uint incompleteReasons)
+        {
+            var level = 0;
+            var stubLevel = -1;
+            for (var current = collection; current is not null; current = firstElement(current), level++)
+            {
+                if (current["notCapturedReason"]?.Value<string>() == "depth")
+                {
+                    stubLevel = level;
+                    Assert.Equal(1, current["size"]?.Value<int>());
+                    Assert.Empty(current["elements"] ?? current["entries"]!);
+                    break;
+                }
+            }
+
+            Assert.Equal(expectedLevel, stubLevel);
+            var depthMarked = (incompleteReasons & (1u << (int)MetricTags.DebuggerCaptureIncompleteReason.Depth)) != 0;
+            Assert.Equal(expectedLevel != -1, depthMarked);
         }
 
         private static CaptureLimitInfo CreateCaptureLimitInfo()
@@ -2193,6 +2325,18 @@ namespace Datadog.Trace.Tests.Debugger
         private class CollectionElementDepthPlace
         {
             public string Name { get; } = "New York";
+        }
+
+        private class DepthNode
+        {
+            public string Name { get; } = "node";
+
+            public DepthLeaf Child { get; } = new();
+        }
+
+        private class DepthLeaf
+        {
+            public string Name { get; } = "child";
         }
     }
 }
