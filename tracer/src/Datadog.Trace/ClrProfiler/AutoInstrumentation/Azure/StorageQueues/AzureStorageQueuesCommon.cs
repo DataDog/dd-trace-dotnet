@@ -37,6 +37,10 @@ internal static class AzureStorageQueuesCommon
 
     private const string DatadogPropertyName = "\"" + PayloadKey + "\"";
 
+    private const string EncryptedMessageContentsPropertyName = "EncryptedMessageContents";
+
+    private const string EncryptionDataPropertyName = "EncryptionData";
+
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(AzureStorageQueuesCommon));
 
     private static readonly EdgeTags DefaultProduceEdgeTags = new(["direction:out", $"type:{QueueTypeTag}"]);
@@ -125,7 +129,7 @@ internal static class AzureStorageQueuesCommon
             }
 
             var payload = ParseJsonDictionary(messageText);
-            if (payload is null || payload.Count == 0)
+            if (payload is null || payload.Count == 0 || IsClientSideEncryptionEnvelope(payload))
             {
                 return messageText;
             }
@@ -249,6 +253,9 @@ internal static class AzureStorageQueuesCommon
             return null;
         }
     }
+
+    private static bool IsClientSideEncryptionEnvelope(Dictionary<string, object> payload)
+        => payload.ContainsKey(EncryptedMessageContentsPropertyName) || payload.ContainsKey(EncryptionDataPropertyName);
 
     private static string SerializeDictionary(Dictionary<string, object> dictionary)
     {
