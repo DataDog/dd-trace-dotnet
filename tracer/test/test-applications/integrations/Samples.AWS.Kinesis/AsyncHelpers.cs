@@ -27,13 +27,10 @@ namespace Samples.AWS.Kinesis
                 Thread.Sleep(1000);
                 await PutRecordAsync(kinesisClient);
                 await PutRecordsAsync(kinesisClient);
-#if KINESIS_3_7_0
-                if (Common.UseStreamArn)
-                {
-                    var streamArn = await GetStreamArnAsync(kinesisClient);
-                    await PutRecordByStreamArnAsync(kinesisClient, streamArn);
-                    await PutRecordsByStreamArnAsync(kinesisClient, streamArn);
-                }
+#if KINESIS_4_0_0
+                var streamArn = await GetStreamArnAsync(kinesisClient);
+                await PutRecordByStreamArnAsync(kinesisClient, streamArn);
+                await PutRecordsByStreamArnAsync(kinesisClient, streamArn);
 #endif
 
                 await DeleteStreamAsync(kinesisClient);
@@ -100,7 +97,7 @@ namespace Samples.AWS.Kinesis
             Console.WriteLine($"PutRecordsAsync(PutRecordsRequest) HTTP status code: {response.HttpStatusCode}");
         }
 
-#if KINESIS_3_7_0
+#if KINESIS_4_0_0
         // A stream can be named by its ARN, which the span tags as aws.stream.arn
         public static async Task<string> GetStreamArnAsync(AmazonKinesisClient kinesisClient)
         {

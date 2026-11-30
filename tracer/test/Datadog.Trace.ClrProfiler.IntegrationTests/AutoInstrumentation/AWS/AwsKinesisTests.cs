@@ -46,12 +46,8 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AWS
         {
             const string metadataSchemaVersion = "v0";
             var clientSpanServiceName = $"{EnvironmentHelper.FullSampleName}-aws-kinesis";
+            // From AWSSDK v4 on, the sample also puts records by stream ARN
             var hasStreamArn = !string.IsNullOrEmpty(packageVersion) && new Version(packageVersion) >= new Version("4.0.0");
-            if (hasStreamArn)
-            {
-                // The sample also puts records by stream ARN, which DataStreamsMonitoringAwsKinesisTests does not expect
-                SetEnvironmentVariable("KINESIS_SAMPLE_USE_STREAM_ARN", "true");
-            }
 
             using var telemetry = this.ConfigureTelemetry();
             using (var agent = EnvironmentHelper.GetMockAgent())
