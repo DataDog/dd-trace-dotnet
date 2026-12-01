@@ -324,6 +324,11 @@ internal static class MetricTags
         /// The captured event exceeded the 1 MB intake payload limit and was discarded.
         /// </summary>
         [Description("reason:payloadTooLarge")] PayloadTooLarge = 1,
+
+        /// <summary>
+        /// The uploader discarded the batch because the Agent route was unavailable.
+        /// </summary>
+        [Description("reason:routeUnavailable")] RouteUnavailable = 2,
     }
 
     internal enum DebuggerCaptureIncompleteReason

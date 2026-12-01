@@ -33,16 +33,18 @@ internal sealed class DebuggerFactory
     {
         var globalRateLimiter = DebuggerGlobalRateLimiter.Instance;
         var snapshotSlicer = SnapshotSlicer.Create(debuggerSettings);
-        var snapshotSink = SnapshotSink.Create(debuggerSettings, snapshotSlicer, MetricTags.DebuggerCaptureEventType.Snapshot);
-        var logSink = SnapshotSink.Create(debuggerSettings, snapshotSlicer, MetricTags.DebuggerCaptureEventType.Log);
+        const MetricTags.DebuggerCaptureEventType snapshotEventType = MetricTags.DebuggerCaptureEventType.Snapshot;
+        const MetricTags.DebuggerCaptureEventType logEventType = MetricTags.DebuggerCaptureEventType.Log;
+        var snapshotSink = SnapshotSink.Create(debuggerSettings, snapshotSlicer, snapshotEventType);
+        var logSink = SnapshotSink.Create(debuggerSettings, snapshotSlicer, logEventType);
         var diagnosticsSink = DiagnosticsSink.Create(serviceNameProvider, debuggerSettings);
 
         var settings = tracerSettings.Manager;
         var uploadTransport = new DebuggerAgentTransport(settings, discoveryService, CreateAgentRequestFactory);
         try
         {
-            var snapshotUploader = SnapshotUploader.Create(snapshotSink, BatchUploader.Create(new SnapshotUploadApi(uploadTransport, gitMetadataTagsProvider)), debuggerSettings);
-            var logUploader = SnapshotUploader.Create(logSink, BatchUploader.Create(new LogUploadApi(uploadTransport, gitMetadataTagsProvider)), debuggerSettings);
+            var snapshotUploader = SnapshotUploader.Create(snapshotSink, BatchUploader.Create(new SnapshotUploadApi(uploadTransport, gitMetadataTagsProvider), snapshotEventType), debuggerSettings);
+            var logUploader = SnapshotUploader.Create(logSink, BatchUploader.Create(new LogUploadApi(uploadTransport, gitMetadataTagsProvider), logEventType), debuggerSettings);
             var diagnosticsUploader = DiagnosticsUploader.Create(diagnosticsSink, BatchUploader.Create(new DiagnosticsUploadApi(uploadTransport, gitMetadataTagsProvider)), debuggerSettings);
             var lineProbeResolver = LineProbeResolver.Create(debuggerSettings.ThirdPartyDetectionExcludes, debuggerSettings.ThirdPartyDetectionIncludes);
             var probeStatusPoller = ProbeStatusPoller.Create(diagnosticsSink, debuggerSettings);

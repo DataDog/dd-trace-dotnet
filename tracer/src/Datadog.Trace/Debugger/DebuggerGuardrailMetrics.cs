@@ -30,11 +30,11 @@ internal static class DebuggerGuardrailMetrics
         TelemetryFactory.Metrics.RecordCountDebuggerEventsSkipped(reason, eventType);
     }
 
-    internal static void RecordEventsDropped(MetricTags.DebuggerCaptureEventType? eventType, MetricTags.DebuggerEventsDroppedReason reason)
+    internal static void RecordEventsDropped(MetricTags.DebuggerCaptureEventType? eventType, MetricTags.DebuggerEventsDroppedReason reason, int count = 1)
     {
         if (eventType is { } type)
         {
-            TelemetryFactory.Metrics.RecordCountDebuggerEventsDropped(reason, type);
+            TelemetryFactory.Metrics.RecordCountDebuggerEventsDropped(reason, type, count);
         }
     }
 

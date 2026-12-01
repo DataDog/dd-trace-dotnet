@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading.Tasks;
 using Datadog.Trace.Debugger.Upload;
 using Datadog.Trace.Logging;
+using Datadog.Trace.Telemetry.Metrics;
 
 namespace Datadog.Trace.Debugger.Sink
 {
@@ -26,19 +27,21 @@ namespace Datadog.Trace.Debugger.Sink
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<BatchUploader>();
 
         private readonly IBatchUploadApi _api;
+        private readonly MetricTags.DebuggerCaptureEventType? _eventType;
         private readonly StringBuilder _sb;
 
         private byte[] _serializedPayloads = new byte[InitialPayloadSizeBytes];
 
-        private BatchUploader(IBatchUploadApi api)
+        private BatchUploader(IBatchUploadApi api, MetricTags.DebuggerCaptureEventType? eventType)
         {
             _api = api;
+            _eventType = eventType;
             _sb = new StringBuilder(InitialBuilderSizeBytes);
         }
 
-        public static BatchUploader Create(IBatchUploadApi api)
+        public static BatchUploader Create(IBatchUploadApi api, MetricTags.DebuggerCaptureEventType? eventType = null)
         {
-            return new BatchUploader(api);
+            return new BatchUploader(api, eventType);
         }
 
         public async Task Upload(IEnumerable<string> payloads)
@@ -47,7 +50,11 @@ namespace Datadog.Trace.Debugger.Sink
             {
                 foreach (var batch in GetBatches(payloads))
                 {
-                    await _api.SendBatchAsync(batch).ConfigureAwait(false);
+                    var result = await _api.SendBatchAsync(batch.Data).ConfigureAwait(false);
+                    if (result == BatchUploadResult.RouteUnavailable)
+                    {
+                        DebuggerGuardrailMetrics.RecordEventsDropped(_eventType, MetricTags.DebuggerEventsDroppedReason.RouteUnavailable, batch.EventCount);
+                    }
                 }
             }
             catch (Exception e)
@@ -60,12 +67,13 @@ namespace Datadog.Trace.Debugger.Sink
             }
         }
 
-        private IEnumerable<ArraySegment<byte>> GetBatches(IEnumerable<string> payloads)
+        private IEnumerable<Batch> GetBatches(IEnumerable<string> payloads)
         {
             _sb.Clear();
             _sb.Append('[');
 
             var totalBatchSize = InitialClosingBracketsLength;
+            var eventCount = 0;
             foreach (var payload in payloads)
             {
                 var payloadSize = Encoding.UTF8.GetByteCount(payload);
@@ -77,9 +85,10 @@ namespace Datadog.Trace.Debugger.Sink
 
                 if (totalBatchSize + payloadSize > MaxTotalPayloadSize)
                 {
-                    yield return FinalizeBatch(totalBatchSize);
+                    yield return new Batch(FinalizeBatch(totalBatchSize), eventCount);
 
                     totalBatchSize = InitialClosingBracketsLength;
+                    eventCount = 0;
                     _sb.Clear();
                     _sb.Append('[');
                 }
@@ -87,15 +96,15 @@ namespace Datadog.Trace.Debugger.Sink
                 _sb.Append(payload);
                 _sb.Append(',');
                 totalBatchSize += payloadSize + SeparatorLength;
+                eventCount++;
             }
 
-            var noPayloadsAdded = _sb.Length == 1;
-            if (noPayloadsAdded)
+            if (eventCount == 0)
             {
                 yield break;
             }
 
-            yield return FinalizeBatch(totalBatchSize);
+            yield return new Batch(FinalizeBatch(totalBatchSize), eventCount);
         }
 
         internal static bool IsSinglePayloadTooLarge(int payloadSize, int maxPayloadSize = MaxSinglePayloadSize) => payloadSize >= maxPayloadSize;
@@ -119,6 +128,19 @@ namespace Datadog.Trace.Debugger.Sink
                 _sb[_sb.Length - 1] = ']';
                 totalBatchSize--;
             }
+        }
+
+        private readonly struct Batch
+        {
+            public Batch(ArraySegment<byte> data, int eventCount)
+            {
+                Data = data;
+                EventCount = eventCount;
+            }
+
+            public ArraySegment<byte> Data { get; }
+
+            public int EventCount { get; }
         }
     }
 }

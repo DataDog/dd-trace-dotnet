@@ -207,6 +207,39 @@ public class TracerFlareManagerTests
 
     [SkippableTheory]
     [CombinatorialData]
+    public async Task WhenStoppingWithPendingUpload_LeavesRequestUnacknowledged(bool directoryClaim)
+    {
+        Skip.If(directoryClaim && !LinuxFlareClaimDirectory.IsSupported, "Directory claims require Linux x64 or ARM64.");
+        if (directoryClaim)
+        {
+            Directory.CreateDirectory(Path.Combine(_logsDir, $"dotnet-tracer-sentinel-{_requestId}.log"));
+        }
+
+        using var claim = FlareClaimStore.TryToCreateSentinelFile(_logsDir, _requestId);
+        claim.Should().NotBeNull();
+
+        var requestedStop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = new TestRequestFactory();
+        var manager = new TracerFlareManager(
+            new DiscoveryServiceMock(),
+            Mock.Of<IRcmSubscriptionManager>(),
+            NullTelemetryController.Instance,
+            new TracerFlareApi(requests),
+            requestedStop.Task);
+
+        var waiting = manager.TrySendDebugLogs(ConfigPath, _validConfigBytes, _requestId, _logsDir);
+        waiting.IsCompleted.Should().BeFalse();
+        requestedStop.SetResult(true);
+
+        (await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromSeconds(5)))).Should().BeSameAs(waiting);
+        var result = await waiting;
+        result.Filename.Should().Be(ConfigPath);
+        result.ApplyState.Should().Be(ApplyStates.UNACKNOWLEDGED);
+        requests.RequestsSent.Should().BeEmpty();
+    }
+
+    [SkippableTheory]
+    [CombinatorialData]
     public async Task WhenShouldShip_SendsRequest_ReturnsSuccess(bool directoryClaim)
     {
         Skip.If(directoryClaim && !LinuxFlareClaimDirectory.IsSupported, "Directory claims require Linux x64 or ARM64.");

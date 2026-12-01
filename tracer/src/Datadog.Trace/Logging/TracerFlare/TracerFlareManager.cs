@@ -37,6 +37,7 @@ internal sealed class TracerFlareManager : ITracerFlareManager
     private readonly IRcmSubscriptionManager _subscriptionManager;
     private readonly ITelemetryController _telemetryController;
     private readonly TracerFlareApi _flareApi;
+    private readonly Task? _stopRequested;
 
     private string? _debugEnabledConfigPath;
     private ISubscription? _subscription;
@@ -48,12 +49,14 @@ internal sealed class TracerFlareManager : ITracerFlareManager
         IDiscoveryService discoveryService,
         IRcmSubscriptionManager subscriptionManager,
         ITelemetryController telemetryController,
-        TracerFlareApi flareApi)
+        TracerFlareApi flareApi,
+        Task? stopRequested = null)
     {
         _subscriptionManager = subscriptionManager;
         _telemetryController = telemetryController;
         _flareApi = flareApi;
         _discoveryService = discoveryService;
+        _stopRequested = stopRequested;
     }
 
     public bool? CanSendTracerFlare { get; private set; }
@@ -241,6 +244,12 @@ internal sealed class TracerFlareManager : ITracerFlareManager
             var result = new ApplyDetails[config.Count];
             for (var i = 0; i < result.Length; i++)
             {
+                if (_stopRequested?.IsCompleted is true)
+                {
+                    Array.Resize(ref result, i);
+                    break;
+                }
+
                 var remoteConfig = config[i];
                 result[i] = await TrySendDebugLogs(remoteConfig.Path.Path, remoteConfig.Contents, remoteConfig.Path.Id, fileLogDirectory).ConfigureAwait(false);
             }
@@ -304,7 +313,12 @@ internal sealed class TracerFlareManager : ITracerFlareManager
             using var sentinel = FlareClaimStore.TryToCreateSentinelFile(fileLogDirectory, configId);
             if (sentinel is null)
             {
-                var uploadSucceeded = await FlareClaimStore.WaitForSentinelResult(fileLogDirectory, configId, UploadReceiptWait).ConfigureAwait(false);
+                var uploadSucceeded = await FlareClaimStore.WaitForSentinelResult(fileLogDirectory, configId, UploadReceiptWait, _stopRequested).ConfigureAwait(false);
+                if (_stopRequested?.IsCompleted is true)
+                {
+                    return new ApplyDetails(configPath);
+                }
+
                 return uploadSucceeded switch
                 {
                     true => ApplyDetails.FromOk(configPath),

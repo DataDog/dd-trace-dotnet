@@ -84,6 +84,11 @@ internal sealed partial class RcmSubscriptionManager : IRcmSubscriptionManager
     {
         lock (_syncRoot)
         {
+            if (!_subscriptions.Contains(subscription))
+            {
+                return;
+            }
+
             Volatile.Write(ref _subscriptions, new List<ISubscription>(_subscriptions.Where(s => s != subscription)));
             ForgetUnregisteredOwner(subscription);
             RefreshProductKeys();

@@ -157,7 +157,7 @@ namespace Datadog.Trace.Debugger
 
             lock (_instanceLock)
             {
-                if (IsDisposed || _remoteConfigurationRegistration == RemoteConfigurationRegistration.None)
+                if (IsDisposed)
                 {
                     return false;
                 }

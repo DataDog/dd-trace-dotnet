@@ -56,12 +56,12 @@ namespace Datadog.Trace.Debugger.Upload
             return new SnapshotUploadApi(apiRequestFactory, discoveryService, gitMetadataTagsProvider, staticEndpoint);
         }
 
-        public async Task<bool> SendBatchAsync(ArraySegment<byte> data)
+        public async Task<BatchUploadResult> SendBatchAsync(ArraySegment<byte> data)
         {
             if (BuildTarget() is not { } target || !TryStartPost(target, data, out var post))
             {
                 Log.Debug("Failed to upload snapshot: debugger route unavailable");
-                return false;
+                return BatchUploadResult.RouteUnavailable;
             }
 
             Log.Debug("Sending debugger snapshots");
@@ -70,12 +70,12 @@ namespace Datadog.Trace.Debugger.Upload
             if (response.StatusCode is >= 200 and <= 299)
             {
                 Log.Debug<int>("Sent debugger snapshots with status code {StatusCode}", response.StatusCode);
-                return true;
+                return BatchUploadResult.Sent;
             }
 
             var content = await response.ReadAsStringAsync().ConfigureAwait(false);
             Log.Warning<int, string>("Failed to upload snapshot with status code {StatusCode} and message: {ResponseContent}", response.StatusCode, content);
-            return false;
+            return BatchUploadResult.Failed;
         }
     }
 }

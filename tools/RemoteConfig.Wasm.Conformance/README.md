@@ -79,7 +79,7 @@ The `--verify-raw-apm-publication` cases withdraw the route after an APM callbac
 
 The `--verify-native-debugger-disable` case applies a disable update while debugger startup waits for Agent discovery. It checks that startup ends and that the tracer has no Live Debugging subscription.
 
-The `--verify-debugger-startup-replacement` case replaces the tracer after startup captures its settings. The debugger must send a snapshot through the successor's Agent route and label it with the successor's service.
+The `--verify-debugger-startup-replacement` case starts automatic Debugger activation before discovery supplies the upload route. It replaces the tracer and then publishes the successor's route. The debugger sends a snapshot through that route with the successor's service.
 
 The `--verify-native-debugger-agent-change` case changes the Agent before and after debugger activation. It leaves a poll outstanding on the original Agent during the first switch. The same tracer rejects that response and sends each synthetic snapshot to the current Agent.
 

@@ -25,9 +25,9 @@ namespace Datadog.Trace.Tests.Debugger
             var snapshotApi = SnapshotUploadApi.Create(factory, discoveryService: null, gitMetadataProvider, staticEndpoint: "/api/v2/debugger");
 
             var payload = new ArraySegment<byte>(new byte[] { 1, 2, 3 });
-            var success = await snapshotApi.SendBatchAsync(payload);
+            var result = await snapshotApi.SendBatchAsync(payload);
 
-            success.Should().BeTrue();
+            result.Should().Be(BatchUploadResult.Sent);
             factory.RequestsSent.Should().ContainSingle();
             var requestUri = factory.RequestsSent[0].Endpoint;
             requestUri.GetLeftPart(UriPartial.Path).Should().Be("https://debugger-intake.example/api/v2/debugger");

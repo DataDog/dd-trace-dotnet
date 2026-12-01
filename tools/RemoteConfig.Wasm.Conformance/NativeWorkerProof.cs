@@ -18,6 +18,8 @@ using Datadog.Trace.Debugger.RateLimiting;
 using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.Debugger.Upload;
 using Datadog.Trace.HttpOverStreams;
+using Datadog.Trace.Logging;
+using Datadog.Trace.Logging.TracerFlare;
 using Datadog.Trace.PlatformHelpers;
 using Datadog.Trace.RemoteConfigurationManagement;
 using Datadog.Trace.RemoteConfigurationManagement.Protocol;
@@ -186,6 +188,60 @@ internal static class NativeWorkerProof
             discovery.Publish(endpoint, settings.Manager.InitialExporterSettings);
             manager.Start();
             return manager;
+        }
+    }
+
+    public static async Task VerifyFlareShutdown(string artifact)
+    {
+        const string endpoint = "/v0.7/config";
+        const string flareEndpoint = "/tracer_flare/v1";
+        const string pending = "a-pending";
+        const string remaining = "z-unstarted";
+        const string config = """{"task_type":"tracer_flare","args":{"case_id":"1","hostname":"example.invalid","user_handle":"test@example.invalid"}}""";
+        var logs = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"dd-rc-flare-{Guid.NewGuid():N}"));
+        AppDomain.CurrentDomain.SetData(NativeAgentPoller.LibraryPathSetting, artifact);
+        Environment.SetEnvironmentVariable(ConfigurationKeys.DebugEnabled, "true");
+        Environment.SetEnvironmentVariable(ConfigurationKeys.LogDirectory, logs.FullName);
+        Environment.SetEnvironmentVariable("DD_REMOTE_CONFIG_POLL_INTERVAL_SECONDS", "0.05");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var requests = Channel.CreateUnbounded<Exchange>();
+        await using var agent = CreateAgent(endpoint, socketPath: null, requests.Writer, timeout.Token);
+        agent.MapGet("/info", () => Results.Json(new { endpoints = new[] { endpoint, flareEndpoint } }));
+        try
+        {
+            if (LinuxFlareClaimDirectory.IsSupported)
+            {
+                logs.CreateSubdirectory($"dotnet-tracer-sentinel-{pending}.log");
+            }
+
+            using var claim = FlareClaimStore.TryToCreateSentinelFile(logs.FullName, pending);
+            Require(claim is not null, "Could not seed a pending flare receipt");
+            await agent.StartAsync(timeout.Token);
+            Tracer.Configure(ReplacementSettings(agent.Urls.Single(), "flare-shutdown", remoteConfigEnabled: true));
+            var owner = Tracer.Instance.TracerManager;
+            var poll = await requests.Reader.ReadAsync(timeout.Token);
+            Require(AdvertisesProduct(poll, RcmProducts.TracerFlareRequested), "The tracer did not advertise the flare product");
+            poll.Completion.SetResult(new Reply(200, Assignment(RcmProducts.TracerFlareRequested, 1, (pending, 1, config), (remaining, 1, config))));
+            while (!logs.EnumerateFiles("dotnet-tracer-managed-*.log").Any(StartedFlare))
+            {
+                await Task.Delay(25, timeout.Token);
+            }
+
+            await owner.ShutdownAsync().WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
+            Require(!logs.EnumerateFileSystemInfos($"dotnet-tracer-sentinel-{remaining}.log").Any(),
+                    "Shutdown started another flare from the pending delivery");
+            Console.WriteLine("Tracer shutdown released a pending flare receipt and skipped the remaining file");
+        }
+        finally
+        {
+            DatadogLogging.CloseAndFlush();
+            logs.Delete(recursive: true);
+        }
+
+        static bool StartedFlare(FileInfo file)
+        {
+            using var log = new StreamReader(file.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            return log.ReadToEnd().Contains("Waiting for tracer flare receipt for " + pending, StringComparison.Ordinal);
         }
     }
 
@@ -479,6 +535,7 @@ internal static class NativeWorkerProof
         var installed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var replayEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseReplay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFinal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var siblingCalls = 0;
         var original = new Subscription(
             async (upserts, _) =>
@@ -543,10 +600,11 @@ internal static class NativeWorkerProof
                 },
                 Product);
             var finalOwner = new Subscription(
-                (upserts, _) =>
+                async (upserts, _) =>
                 {
                     Require(upserts[Product].Single().Version == 2, "The unchanged poll replayed an obsolete assignment");
                     installedWithoutChange.TrySetResult();
+                    await releaseFinal.Task.WaitAsync(timeout.Token);
                     return Acknowledge(upserts, Product);
                 },
                 Product);
@@ -560,8 +618,15 @@ internal static class NativeWorkerProof
             Require(!installedWithoutChange.Task.IsCompleted, "The poll waited for another replay after the registration changed");
             VerifyReceipt(duringHandoff, "sibling", 2, version: 1);
             duringHandoff.Completion.SetResult(new Reply(204, []));
-            var unchanged = await requests.Reader.ReadAsync(timeout.Token);
             await installedWithoutChange.Task.WaitAsync(timeout.Token);
+            var replaySubscriptions = subscriptions.CapturePollInterest().Subscriptions;
+            subscriptions.Unsubscribe(replacement);
+            Require(subscriptions.AreSubscriptionsCurrent(replaySubscriptions, [], [], completeAssignment: true),
+                    "Unsubscribing an absent subscriber invalidated the assignment replay");
+            releaseFinal.TrySetResult();
+
+            var unchanged = await requests.Reader.ReadAsync(timeout.Token);
+            VerifyReceipt(unchanged, "primary", 2, version: 2);
             VerifyReceipt(unchanged, "sibling", 2, version: 1);
             Require(Volatile.Read(ref siblingCalls) == 1, "The unchanged sibling was delivered again");
             unchanged.Completion.SetResult(new Reply(204, []));
@@ -570,6 +635,7 @@ internal static class NativeWorkerProof
         {
             release.TrySetResult();
             releaseReplay.TrySetResult();
+            releaseFinal.TrySetResult();
             await manager.StopAsync().WaitAsync(timeout.Token);
         }
 
@@ -1346,7 +1412,7 @@ internal static class NativeWorkerProof
         var currentTags = new PausedUploadTags(timeout.Token);
         currentTags.Resume.TrySetResult();
         var current = new DiagnosticsUploadApi(transport, currentTags);
-        Require(await current.SendBatchAsync(data).WaitAsync(timeout.Token), "A route with only the Debugger endpoint did not accept uploads");
+        Require(await current.SendBatchAsync(data).WaitAsync(timeout.Token) == BatchUploadResult.Sent, "A route with only the Debugger endpoint did not accept uploads");
         Require(Volatile.Read(ref uploads) == 1, "The current route did not reach the loopback Agent");
 
         var pausedTags = new PausedUploadTags(timeout.Token);
@@ -1369,15 +1435,15 @@ internal static class NativeWorkerProof
             }
 
             pausedTags.Resume.TrySetResult();
-            var sent = await pending.WaitAsync(timeout.Token);
+            var result = await pending.WaitAsync(timeout.Token);
             if (routeChange == "replay")
             {
-                Require(sent && Volatile.Read(ref uploads) == 2, "Replaying discovery dropped an upload on the current route");
+                Require(result == BatchUploadResult.Sent && Volatile.Read(ref uploads) == 2, "Replaying discovery dropped an upload on the current route");
                 Console.WriteLine("Debugger upload admission preserved the replayed route");
             }
             else
             {
-                Require(!sent && Volatile.Read(ref uploads) == 1, "Debugger upload started after its route retired");
+                Require(result == BatchUploadResult.RouteUnavailable && Volatile.Read(ref uploads) == 1, "Debugger upload started after its route retired");
                 Console.WriteLine("Debugger upload admission rejected the retired route");
             }
         }
@@ -1429,7 +1495,7 @@ internal static class NativeWorkerProof
 
             Require(changed && transport.Current is null, "The exporter was not moved while the connection waited");
             connections.Resume.TrySetResult();
-            Require(await pending.WaitAsync(timeout.Token), "The admitted upload did not finish after the exporter moved");
+            Require(await pending.WaitAsync(timeout.Token) == BatchUploadResult.Sent, "The admitted upload did not finish after the exporter moved");
             Console.WriteLine("Debugger connection setup left exporter publication available");
         }
         finally
@@ -1576,13 +1642,6 @@ internal static class NativeWorkerProof
             Require(!rateLimiter.ShouldSampleSnapshot("file-only"), "The canceled candidate reset the running debugger's sampling budget");
 
             Tracer.Configure(ReplacementSettings(newAgent.Urls.Single(), "remote-probes", remoteConfigEnabled: true));
-            var first = await requests.Reader.ReadAsync(timeout.Token);
-            Require(!AdvertisesProduct(first, RcmProducts.LiveDebugging), "The successor advertised Live Debugging before it applied its settings");
-            first.Completion.SetResult(new Reply(200, WatchAssignment(1, ("enable-debugger", 1, enabled))));
-            var acknowledged = await requests.Reader.ReadAsync(timeout.Token);
-            VerifyReceipt(acknowledged, "enable-debugger", 2, version: 1);
-            acknowledged.Completion.SetResult(new Reply(204, []));
-
             for (var poll = 0; poll < 60; poll++)
             {
                 var exchange = await requests.Reader.ReadAsync(timeout.Token);
@@ -1590,7 +1649,7 @@ internal static class NativeWorkerProof
                 if (AdvertisesProduct(exchange, RcmProducts.LiveDebugging))
                 {
                     await startup.WaitAsync(timeout.Token);
-                    Console.WriteLine("The successor registered Live Debugging after replacing a file-only debugger");
+                    Console.WriteLine("The successor registered Live Debugging with unchanged replies after replacing a file-only debugger");
                     return;
                 }
             }
@@ -1667,23 +1726,20 @@ internal static class NativeWorkerProof
         agent.MapGet("/info", () => Results.Json(new { endpoints = new[] { configEndpoint, debuggerEndpoint, uploadEndpoint } }));
         agent.MapPost(configEndpoint, async (HttpContext context) =>
         {
-            if (activeBeforeReplacement)
+            using var document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+            var client = document.RootElement.GetProperty("client");
+            var service = client.GetProperty("client_tracer").GetProperty("service").GetString();
+            var registered = client.GetProperty("products").EnumerateArray().Any(product => product.GetString() == RcmProducts.LiveDebugging);
+            if (service == pendingService)
             {
-                using var document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
-                var client = document.RootElement.GetProperty("client");
-                var service = client.GetProperty("client_tracer").GetProperty("service").GetString();
-                var registered = client.GetProperty("products").EnumerateArray().Any(product => product.GetString() == RcmProducts.LiveDebugging);
-                if (service == pendingService)
+                firstPendingPoll.TrySetResult(registered);
+            }
+            else if (service == successorService)
+            {
+                firstSuccessorPoll.TrySetResult(registered);
+                if (registered)
                 {
-                    firstPendingPoll.TrySetResult(registered);
-                }
-                else if (service == successorService)
-                {
-                    firstSuccessorPoll.TrySetResult(registered);
-                    if (registered)
-                    {
-                        successorRegistered.TrySetResult();
-                    }
+                    successorRegistered.TrySetResult();
                 }
             }
 
@@ -1693,49 +1749,48 @@ internal static class NativeWorkerProof
         await agent.StartAsync(timeout.Token);
 
         var address = agent.Urls.Single();
-        Tracer.Configure(ReplacementSettings(address, "debugger-predecessor", remoteConfigEnabled: true));
-        var predecessor = Tracer.Instance.TracerManager;
+        if (activeBeforeReplacement)
+        {
+            Tracer.Configure(ReplacementSettings(address, "debugger-predecessor", remoteConfigEnabled: true));
+        }
+        else
+        {
+            ReplaceWithConfigurationOnlyRoute(pendingService);
+        }
+
         var manager = DebuggerManager.Instance;
+        var predecessor = Tracer.Instance.TracerManager;
         DynamicInstrumentation? previous = null;
+        DebuggerTakeoverDiscovery? pendingDiscovery = null;
         if (activeBeforeReplacement)
         {
             await manager.UpdateConfiguration(predecessor.Settings, owner: predecessor).WaitAsync(timeout.Token);
             previous = manager.DynamicInstrumentation;
             Require(previous is { IsRegisteredForRemoteConfiguration: true }, "The predecessor did not register Live Debugging");
-        }
-
-        DebuggerTakeoverDiscovery? successorDiscovery = null;
-        if (activeBeforeReplacement)
-        {
-            var pendingDiscovery = ReplaceWithConfigurationOnlyRoute(pendingService);
+            pendingDiscovery = ReplaceWithConfigurationOnlyRoute(pendingService);
             Tracer.Instance.TracerManager.Start();
-            Require(!await firstPendingPoll.Task.WaitAsync(timeout.Token), "The pending successor advertised the predecessor's Debugger subscription");
-            Require(ReferenceEquals(manager.DynamicInstrumentation, previous), "The installed Debugger retired while the pending successor waited for discovery");
-
-            successorDiscovery = ReplaceWithConfigurationOnlyRoute(successorService);
-            pendingDiscovery.PublishReadyRoute(uploadEndpoint: uploadEndpoint);
         }
         else
         {
-            Tracer.Configure(ReplacementSettings(address, successorService, remoteConfigEnabled: true));
+            predecessor.Start();
+            TracerManager.InitializeDebugger();
+            Require(manager.DebuggerSettings.DynamicInstrumentationEnabled &&
+                    !manager.NeedsDynamicInstrumentationActivation(predecessor, manager.DebuggerSettings, desired: true),
+                    "Automatic Debugger startup did not schedule activation for the predecessor");
         }
 
+        Require(!await firstPendingPoll.Task.WaitAsync(timeout.Token), "The pending tracer advertised a Debugger subscription before discovery");
+        Require(ReferenceEquals(manager.DynamicInstrumentation, previous), "The Debugger runtime changed while the pending tracer waited for discovery");
+        var successorDiscovery = ReplaceWithConfigurationOnlyRoute(successorService);
+        pendingDiscovery?.PublishReadyRoute(uploadEndpoint: uploadEndpoint);
         var successor = Tracer.Instance.TracerManager;
         try
         {
-            if (successorDiscovery is not null)
-            {
-                successor.Start();
-                Require(!await firstSuccessorPoll.Task.WaitAsync(timeout.Token), "The first successor poll advertised the predecessor's Debugger subscription");
-                Require(ReferenceEquals(manager.DynamicInstrumentation, previous), "The installed Debugger retired before its successor had a complete route");
-                successorDiscovery.PublishReadyRoute(uploadEndpoint: uploadEndpoint);
-                await successorRegistered.Task.WaitAsync(timeout.Token);
-            }
-            else
-            {
-                // Startup captured the predecessor's settings before it was replaced.
-                await manager.UpdateConfiguration(predecessor.Settings).WaitAsync(timeout.Token);
-            }
+            successor.Start();
+            Require(!await firstSuccessorPoll.Task.WaitAsync(timeout.Token), "The first successor poll advertised Live Debugging before discovery");
+            Require(ReferenceEquals(manager.DynamicInstrumentation, previous), "The Debugger runtime changed before its successor had a complete route");
+            successorDiscovery.PublishReadyRoute(uploadEndpoint: uploadEndpoint);
+            await successorRegistered.Task.WaitAsync(timeout.Token);
 
             var runtime = manager.DynamicInstrumentation;
             Require(runtime is { IsInitialized: true }, "The debugger did not start on the successor");

@@ -161,10 +161,10 @@ public class BatchUploaderTests
     {
         public List<byte[]> Segments { get; } = new List<byte[]>();
 
-        public Task<bool> SendBatchAsync(ArraySegment<byte> symbols)
+        public Task<BatchUploadResult> SendBatchAsync(ArraySegment<byte> symbols)
         {
             Segments.Add(symbols.ToArray());
-            return Task.FromResult(true);
+            return Task.FromResult(BatchUploadResult.Sent);
         }
     }
 }

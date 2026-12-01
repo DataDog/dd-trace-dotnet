@@ -259,6 +259,17 @@ namespace Datadog.Trace
             }
         }
 
+        internal static void InitializeDebugger()
+        {
+            lock (_globalInstanceLock)
+            {
+                if (Instance is { IsCurrent: true } owner)
+                {
+                    DebuggerManager.Start(owner);
+                }
+            }
+        }
+
         internal bool TryRunWhileCurrent(Action update)
         {
             lock (_globalInstanceLock)

@@ -75,9 +75,9 @@ namespace Datadog.Trace.RemoteConfigurationManagement.Transport
                     throw new RemoteConfigurationDeserializationException(error);
                 }
             }
-            catch (Exception error) when (cancellationToken.IsCancellationRequested)
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
-                Log.Debug(error, "Remote Configuration request canceled during retirement");
+                Log.Debug("Remote Configuration request canceled during retirement");
                 return null;
             }
         }

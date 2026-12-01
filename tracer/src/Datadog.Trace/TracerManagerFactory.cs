@@ -175,7 +175,12 @@ namespace Datadog.Trace
                 }
 
                 dynamicConfigurationManager ??= new DynamicConfigurationManager(RcmSubscriptionManager.Instance);
-                tracerFlareManager ??= new TracerFlareManager(discoveryService, RcmSubscriptionManager.Instance, telemetry, TracerFlareApi.CreateManaged(settings.Manager));
+                tracerFlareManager ??= new TracerFlareManager(
+                    discoveryService,
+                    RcmSubscriptionManager.Instance,
+                    telemetry,
+                    TracerFlareApi.CreateManaged(settings.Manager),
+                    remoteConfigurationManager.StopRequested);
                 spanEventsManager ??= new SpanEventsManager(discoveryService);
             }
             else

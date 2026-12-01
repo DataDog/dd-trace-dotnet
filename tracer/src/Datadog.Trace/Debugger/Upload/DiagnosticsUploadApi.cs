@@ -21,23 +21,23 @@ namespace Datadog.Trace.Debugger.Upload
         {
         }
 
-        public async Task<bool> SendBatchAsync(ArraySegment<byte> data)
+        public async Task<BatchUploadResult> SendBatchAsync(ArraySegment<byte> data)
         {
             if (BuildTarget() is not { } target || !TryStartPost(target, data, out var post))
             {
                 Log.Debug("Failed to upload diagnostics: debugger route unavailable");
-                return false;
+                return BatchUploadResult.RouteUnavailable;
             }
 
             using var response = await post.ConfigureAwait(false);
             if (response.StatusCode is >= 200 and <= 299)
             {
-                return true;
+                return BatchUploadResult.Sent;
             }
 
             var content = await response.ReadAsStringAsync().ConfigureAwait(false);
             Log.Warning<int, string>("Failed to upload diagnostics with status code {StatusCode} and message: {ResponseContent}", response.StatusCode, content);
-            return false;
+            return BatchUploadResult.Failed;
         }
     }
 }

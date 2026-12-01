@@ -81,6 +81,12 @@ if (args is ["--verify-native-shutdown" or "--verify-native-shutdown-after-repla
     return;
 }
 
+if (args is ["--verify-native-flare-shutdown", var flareArtifact])
+{
+    await NativeWorkerProof.VerifyFlareShutdown(flareArtifact);
+    return;
+}
+
 if (args is ["--verify-native-managed-successor-shutdown", var managedSuccessorArtifact])
 {
     await NativeWorkerProof.VerifyManagedSuccessorShutdown(managedSuccessorArtifact);
@@ -217,7 +223,8 @@ try
     var initial = Exchange(reactor, client, unchanged, out _);
     Require(!initial.GetProperty("ready").GetBoolean() && initial.GetProperty("batch").GetInt32() == 0, "No change made the initial session ready");
 
-    var first = Exchange(reactor, client, Assignment(configPath, 1, payload, includePayload: true), out _, bodyCapacity: 512 * 1024);
+    var initialAssignment = Assignment(configPath, 1, payload, includePayload: true);
+    var first = Exchange(reactor, client, initialAssignment, out _, bodyCapacity: initialAssignment.Length - 1);
     var firstView = first.GetProperty("batch").GetInt32();
     Require(first.GetProperty("ready").GetBoolean() && firstView > 0, "Initial assignment is missing");
     var firstReceipt = reactor.Check(reactor.File(firstView, 0, 0));

@@ -305,7 +305,6 @@ internal sealed class NativeAgentPoller(string libraryPath, RcmSubscriptionManag
     private static async Task<Reply> Fetch(Reactor reactor, IRemoteConfigurationApi api, string endpoint, ArraySegment<byte> request, CancellationToken cancellationToken)
     {
         byte[]? rented = null;
-        List<ArraySegment<byte>>? rentedSegments = null;
         Reactor.HttpBodyBuffer? streamedBody = null;
         try
         {
@@ -335,7 +334,7 @@ internal sealed class NativeAgentPoller(string libraryPath, RcmSubscriptionManag
                 if (size > MaxPooledResponseBytes)
                 {
                     streamedBody = reactor.AllocateHttpBody(size);
-                    await ReadFixedLengthBody(stream, streamedBody, size, cancellationToken).ConfigureAwait(false);
+                    await ReadBody(stream, streamedBody, size, cancellationToken).ConfigureAwait(false);
                     return new Reply(status, default, StreamedBody: streamedBody);
                 }
 
@@ -367,16 +366,19 @@ internal sealed class NativeAgentPoller(string libraryPath, RcmSubscriptionManag
                     var total = used + count;
                     if (total > MaxPooledResponseBytes)
                     {
-                        rentedSegments = [new(storage, 0, used)];
+                        streamedBody = reactor.AllocateHttpBody(Math.Max(total, MaxPooledResponseBytes * 2));
+                        streamedBody.Append(storage.AsSpan(0, used));
+                        streamedBody.Append(buffer.AsSpan(0, count));
+                        ReturnBuffer(rented);
                         rented = null;
-                        var reply = await ReadSegmentedReply(stream, status, rentedSegments, buffer, count, cancellationToken).ConfigureAwait(false);
-                        if (reply.Failure != FetchFailure.None)
+                        var remaining = await ReadBody(stream, streamedBody, Reactor.MaxBufferBytes - total, cancellationToken).ConfigureAwait(false);
+                        if (remaining == 0 && await stream.ReadAsync(buffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) != 0)
                         {
-                            ReturnResponseSegments(rentedSegments);
-                            rentedSegments = null;
+                            streamedBody.Dispose();
+                            return Reply.TooLarge;
                         }
 
-                        return reply;
+                        return new Reply(status, default, StreamedBody: streamedBody);
                     }
 
                     if (total > storage.Length)
@@ -404,10 +406,6 @@ internal sealed class NativeAgentPoller(string libraryPath, RcmSubscriptionManag
         {
             streamedBody?.Dispose();
             ReturnBuffer(rented);
-            if (rentedSegments is not null)
-            {
-                ReturnResponseSegments(rentedSegments);
-            }
 
             if (exception is IOException or HttpRequestException or OperationCanceledException)
             {
@@ -422,64 +420,7 @@ internal sealed class NativeAgentPoller(string libraryPath, RcmSubscriptionManag
         }
     }
 
-    private static async Task<Reply> ReadSegmentedReply(
-        Stream stream,
-        int status,
-        List<ArraySegment<byte>> segments,
-        byte[] scratch,
-        int firstRead,
-        CancellationToken cancellationToken)
-    {
-        byte[]? segment = null;
-        try
-        {
-            segment = TransportBuffers.Rent(MaxPooledResponseBytes);
-            scratch.AsSpan(0, firstRead).CopyTo(segment);
-            var used = firstRead;
-            var total = segments[0].Count + firstRead;
-
-            while (total < Reactor.MaxBufferBytes)
-            {
-                if (used == segment.Length)
-                {
-                    segments.Add(new ArraySegment<byte>(segment));
-                    segment = null;
-                    segment = TransportBuffers.Rent(MaxPooledResponseBytes);
-                    used = 0;
-                }
-
-                var remaining = Math.Min(segment.Length - used, Reactor.MaxBufferBytes - total);
-                var count = await stream.ReadAsync(segment.AsMemory(used, remaining), cancellationToken).ConfigureAwait(false);
-                if (count == 0)
-                {
-                    break;
-                }
-
-                used += count;
-                total += count;
-            }
-
-            if (total == Reactor.MaxBufferBytes &&
-                await stream.ReadAsync(scratch.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) != 0)
-            {
-                return Reply.TooLarge;
-            }
-
-            if (used != 0)
-            {
-                segments.Add(new ArraySegment<byte>(segment, 0, used));
-                segment = null;
-            }
-
-            return new Reply(status, default, Segments: segments, SegmentedLength: total);
-        }
-        finally
-        {
-            ReturnBuffer(segment);
-        }
-    }
-
-    private static async Task ReadFixedLengthBody(Stream stream, Reactor.HttpBodyBuffer body, int remaining, CancellationToken cancellationToken)
+    private static async Task<int> ReadBody(Stream stream, Reactor.HttpBodyBuffer body, int remaining, CancellationToken cancellationToken)
     {
         var buffer = TransportBuffers.Rent(MaxPooledResponseBytes);
         try
@@ -495,6 +436,8 @@ internal sealed class NativeAgentPoller(string libraryPath, RcmSubscriptionManag
                 body.Append(buffer.AsSpan(0, count));
                 remaining -= count;
             }
+
+            return remaining;
         }
         finally
         {
@@ -507,14 +450,6 @@ internal sealed class NativeAgentPoller(string libraryPath, RcmSubscriptionManag
         if (buffer is not null)
         {
             TransportBuffers.Return(buffer);
-        }
-    }
-
-    private static void ReturnResponseSegments(List<ArraySegment<byte>> segments)
-    {
-        foreach (var segment in segments)
-        {
-            ReturnBuffer(segment.Array);
         }
     }
 
@@ -1001,8 +936,6 @@ internal sealed class NativeAgentPoller(string libraryPath, RcmSubscriptionManag
         ReadOnlyMemory<byte> Body,
         FetchFailure Failure = FetchFailure.None,
         byte[]? Rented = null,
-        List<ArraySegment<byte>>? Segments = null,
-        int SegmentedLength = 0,
         Reactor.HttpBodyBuffer? StreamedBody = null) : IDisposable
     {
         public static readonly Reply Unavailable = new(0, default, FetchFailure.Transport);
@@ -1014,10 +947,6 @@ internal sealed class NativeAgentPoller(string libraryPath, RcmSubscriptionManag
             {
                 body.Complete(client, operation, Status);
             }
-            else if (Segments is { } segments)
-            {
-                reactor.CompleteHttp(client, operation, segments, SegmentedLength, Status);
-            }
             else
             {
                 reactor.CompleteHttp(client, operation, Body.Span, Status);
@@ -1028,10 +957,6 @@ internal sealed class NativeAgentPoller(string libraryPath, RcmSubscriptionManag
         {
             StreamedBody?.Dispose();
             ReturnBuffer(Rented);
-            if (Segments is { } segments)
-            {
-                ReturnResponseSegments(segments);
-            }
         }
     }
 

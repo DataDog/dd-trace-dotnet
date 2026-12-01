@@ -50,6 +50,7 @@ namespace Datadog.Trace.Debugger
         private readonly object _diActivationLock = new();
         private string _serviceName;
         private int _initialized;
+        private bool _startupActivationPending;
         private volatile int _snapshotPipelineConfigured;
         private volatile DynamicInstrumentationActivation? _diActivation;
         private volatile DynamicInstrumentation? _dynamicInstrumentation;
@@ -122,6 +123,36 @@ namespace Datadog.Trace.Debugger
                 || (debuggerSettings.SymbolDatabaseUploadEnabled && tracerSettings.IsRemoteConfigurationAvailable);
         }
 
+        internal static void Start(TracerManager owner)
+        {
+            var manager = Instance;
+            var settings = manager.DebuggerSettings;
+            if (!settings.DynamicInstrumentationEnabled)
+            {
+                Log.Information("Dynamic Instrumentation is disabled. To enable it, please set DD_DYNAMIC_INSTRUMENTATION_ENABLED environment variable to 'true'.");
+            }
+
+            if (!ShouldInitialize(owner.Settings, settings, manager.ExceptionReplaySettings.Enabled))
+            {
+                Log.Debug("Debugger products are not enabled");
+                return;
+            }
+
+            if (settings.DynamicInstrumentationEnabled &&
+                settings.DynamicSettings.DynamicInstrumentationEnabled != false &&
+                manager.DynamicInstrumentation is null)
+            {
+                Volatile.Write(ref manager._startupActivationPending, true);
+            }
+
+            _ = manager.UpdateConfiguration(owner.Settings, owner: owner)
+                       .ContinueWith(
+                            static t => Log.Error(t.Exception, "Error initializing debugger"),
+                            CancellationToken.None,
+                            TaskContinuationOptions.OnlyOnFaulted,
+                            TaskScheduler.Default);
+        }
+
         internal static void StartRemoteConfigurationHandoff(TracerManager owner)
         {
             if (!_lazyInstance.IsValueCreated)
@@ -130,14 +161,21 @@ namespace Datadog.Trace.Debugger
             }
 
             var manager = _lazyInstance.Value;
-            if (manager.DynamicInstrumentation?.PrepareRemoteConfigurationHandoff(owner) is not true ||
-                !owner.RemoteConfigurationManager.IsEnabled ||
-                !owner.Settings.IsRemoteConfigurationAvailable)
+            var instrumentation = manager.DynamicInstrumentation;
+            var prepared = instrumentation?.PrepareRemoteConfigurationHandoff(owner) is true;
+            var remoteAvailable = owner.RemoteConfigurationManager.IsEnabled && owner.Settings.IsRemoteConfigurationAvailable;
+            var settings = manager.DebuggerSettings;
+            // Retirement can finish the old activation before the successor starts.
+            var needsStartup = instrumentation is null &&
+                               Volatile.Read(ref manager._startupActivationPending) &&
+                               (remoteAvailable || !string.IsNullOrEmpty(settings.ProbeFile)) &&
+                               manager.NeedsDynamicInstrumentationActivation(owner, settings, settings.DynamicSettings.DynamicInstrumentationEnabled);
+            if (!(prepared && remoteAvailable) && !needsStartup)
             {
                 return;
             }
 
-            _ = manager.DebouncedUpdateDynamicInstrumentationAsync(owner.Settings, manager.DebuggerSettings, owner)
+            _ = manager.DebouncedUpdateDynamicInstrumentationAsync(owner.Settings, settings, owner)
                        .ContinueWith(
                             static t => Log.Error(t.Exception, "Error transferring Dynamic Instrumentation to the successor"),
                             CancellationToken.None,
@@ -239,7 +277,7 @@ namespace Datadog.Trace.Debugger
         // Callers are expected to gate on ShouldInitialize / ShouldApplyDynamicDebuggerConfig
         // before invoking this method, so we don't allocate Task/ContinueWith continuations
         // for no-op updates. The two callers today are:
-        //   - Instrumentation.InitializeDebugger (gates with ShouldInitialize)
+        //   - Start (gates with ShouldInitialize)
         //   - DynamicConfigurationManager.OnConfigurationChanged (gates with ShouldApplyDynamicDebuggerConfig)
         internal Task UpdateConfiguration(TracerSettings tracerSettings, DebuggerSettings? newDebuggerSettings = null, TracerManager? owner = null)
         {
@@ -862,6 +900,7 @@ namespace Datadog.Trace.Debugger
                         _dynamicInstrumentation = instrumentation;
                         instrumentation = null;
                         _diState = 2;
+                        Volatile.Write(ref _startupActivationPending, false);
                     }
 
                     tracerManager.Telemetry.ProductChanged(TelemetryProductType.DynamicInstrumentation, enabled: true, error: null);

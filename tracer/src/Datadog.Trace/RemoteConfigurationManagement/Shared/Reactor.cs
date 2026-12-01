@@ -142,27 +142,6 @@ internal sealed class Reactor : IDisposable
 
     internal HttpBodyBuffer AllocateHttpBody(int capacity) => new(this, capacity);
 
-    internal void CompleteHttp(int client, int operation, List<ArraySegment<byte>> segments, int length, int statusCode)
-    {
-        var body = Check(_allocate(length));
-        try
-        {
-            var destination = _binding.BorrowWrite(body, length);
-            foreach (var segment in segments)
-            {
-                segment.AsSpan().CopyTo(destination);
-                destination = destination[segment.Count..];
-            }
-        }
-        catch
-        {
-            Free(body);
-            throw;
-        }
-
-        ReplyHttp(client, operation, body, statusCode);
-    }
-
     internal int WithText(string value, Func<int, int> operation)
     {
         return WithBytes(Encoding.UTF8.GetBytes(value), operation);
@@ -306,7 +285,7 @@ internal sealed class Reactor : IDisposable
     internal sealed class HttpBodyBuffer : IDisposable
     {
         private readonly Reactor _reactor;
-        private readonly int _capacity;
+        private int _capacity;
         private int _handle;
         private int _length;
 
@@ -328,22 +307,32 @@ internal sealed class Reactor : IDisposable
 
         internal void Append(ReadOnlySpan<byte> bytes)
         {
+            var length = checked(_length + bytes.Length);
+            if (length > _capacity)
+            {
+                Resize(Math.Max(length, Math.Min(MaxBufferBytes, _capacity * 2)));
+            }
+
             bytes.CopyTo(_reactor._binding.BorrowWrite(_handle, _capacity)[_length..]);
-            _length += bytes.Length;
+            _length = length;
         }
 
         internal void Complete(int client, int operation, int status)
         {
-            if (_length == _capacity)
+            if (_length != _capacity)
             {
-                var handle = _handle;
-                _handle = 0;
-                _reactor.ReplyHttp(client, operation, handle, status);
-                return;
+                Resize(_length);
             }
 
+            var handle = _handle;
+            _handle = 0;
+            _reactor.ReplyHttp(client, operation, handle, status);
+        }
+
+        private void Resize(int capacity)
+        {
             // Allocate before borrowing, since allocation can grow WASM linear memory.
-            var body = _reactor.Check(_reactor._allocate(_length));
+            var body = _reactor.Check(_reactor._allocate(capacity));
             try
             {
                 _reactor._binding.BorrowRead(_handle, _length).CopyTo(_reactor._binding.BorrowWrite(body, _length));
@@ -354,7 +343,10 @@ internal sealed class Reactor : IDisposable
                 throw;
             }
 
-            _reactor.ReplyHttp(client, operation, body, status);
+            var previous = _handle;
+            _handle = body;
+            _capacity = capacity;
+            _reactor.Free(previous);
         }
     }
 

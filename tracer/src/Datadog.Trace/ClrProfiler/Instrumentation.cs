@@ -479,7 +479,7 @@ namespace Datadog.Trace.ClrProfiler
             {
                 try
                 {
-                    InitializeDebugger(tracer.Settings);
+                    TracerManager.InitializeDebugger();
                 }
                 catch (Exception e)
                 {
@@ -595,35 +595,6 @@ namespace Datadog.Trace.ClrProfiler
             return false;
         }
 #endif // #if !NETFRAMEWORK
-
-        private static void InitializeDebugger(TracerSettings tracerSettings)
-        {
-            // DebuggerManager construction is intentionally cheap: it only reads the default
-            // settings sources. The "should we actually start any debugger product?" decision
-            // is made here, at the call site, so when nothing is enabled we don't even allocate
-            // the Task/ContinueWith pair for UpdateConfiguration.
-            var manager = DebuggerManager.Instance;
-            var debuggerSettings = manager.DebuggerSettings;
-
-            if (!debuggerSettings.DynamicInstrumentationEnabled)
-            {
-                // we need this line for tests
-                Log.Information("Dynamic Instrumentation is disabled. To enable it, please set DD_DYNAMIC_INSTRUMENTATION_ENABLED environment variable to 'true'.");
-            }
-
-            if (!DebuggerManager.ShouldInitialize(tracerSettings, debuggerSettings, manager.ExceptionReplaySettings.Enabled))
-            {
-                Log.Debug("Debugger products are not enabled");
-                return;
-            }
-
-            _ = manager.UpdateConfiguration(tracerSettings)
-                       .ContinueWith(
-                            static t => Log.Error(t?.Exception, "Error initializing debugger"),
-                            CancellationToken.None,
-                            TaskContinuationOptions.OnlyOnFaulted,
-                            TaskScheduler.Default);
-        }
 
         // /!\ This method is called by reflection in the SampleHelpers
         // If you remove it then you need to provide an alternative way to wait for the discovery service

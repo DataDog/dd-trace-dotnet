@@ -121,7 +121,7 @@ internal static class FlareClaimStore
         sentinel.Flush();
     }
 
-    public static async Task<bool?> WaitForSentinelResult(string logDirectory, string flareRequestId, TimeSpan timeout)
+    public static async Task<bool?> WaitForSentinelResult(string logDirectory, string flareRequestId, TimeSpan timeout, Task? stopRequested = null)
     {
         if (GetSentinelPath(logDirectory, flareRequestId) is not { } claimPath)
         {
@@ -136,7 +136,7 @@ internal static class FlareClaimStore
         }
 
         Stopwatch? waiting = null;
-        while (true)
+        while (stopRequested?.IsCompleted is not true)
         {
             try
             {
@@ -172,14 +172,22 @@ internal static class FlareClaimStore
                 }
             }
 
-            waiting ??= Stopwatch.StartNew();
+            if (waiting is null)
+            {
+                waiting = Stopwatch.StartNew();
+                Log.Debug("Waiting for tracer flare receipt for {FlareRequestId}", flareRequestId);
+            }
+
             if (waiting.Elapsed >= timeout)
             {
                 return null;
             }
 
-            await Task.Delay(250).ConfigureAwait(false);
+            var retry = Task.Delay(250);
+            await (stopRequested is null ? retry : Task.WhenAny(retry, stopRequested)).ConfigureAwait(false);
         }
+
+        return null;
     }
 
     internal static void CleanExpiredClaimDirectories(string logDirectory, DateTime cutoff)

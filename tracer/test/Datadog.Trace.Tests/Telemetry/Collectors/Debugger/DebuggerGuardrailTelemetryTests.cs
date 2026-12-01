@@ -12,11 +12,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Debugger;
 using Datadog.Trace.Debugger.Expressions;
+using Datadog.Trace.Debugger.Sink;
+using Datadog.Trace.Debugger.Upload;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Tests.Telemetry;
 using FluentAssertions;
 using FluentAssertions.Execution;
+using Moq;
 using Xunit;
 
 namespace Datadog.Trace.Tests.Telemetry.Collectors;
@@ -27,7 +30,7 @@ public class DebuggerGuardrailTelemetryTests
     private static readonly string[] SkippedEventTypeTags = ["event_type:snapshot", "event_type:log", "event_type:metric", "event_type:span"];
     private static readonly string[] CaptureEventTypeTags = ["event_type:snapshot", "event_type:log"];
     private static readonly string[] EventsSkippedReasonTags = ["reason:rateLimitGlobal", "reason:rateLimitProbe", "reason:evaluationTimeout"];
-    private static readonly string[] EventsDroppedReasonTags = ["reason:queueFull", "reason:payloadTooLarge"];
+    private static readonly string[] EventsDroppedReasonTags = ["reason:queueFull", "reason:payloadTooLarge", "reason:routeUnavailable"];
     private static readonly string[] CaptureIncompleteReasonTags = ["reason:runtimeError", "reason:timeout", "reason:depth", "reason:fieldCount", "reason:collectionSize", "reason:stringLength", "reason:payloadTooLarge", "reason:other"];
 
     [Fact]
@@ -64,7 +67,7 @@ public class DebuggerGuardrailTelemetryTests
 
         using (new AssertionScope())
         {
-            metrics.Should().HaveCount(32);
+            metrics.Should().HaveCount(34);
             metrics.Should().OnlyContain(
                 metric => metric.Namespace == MetricNamespaceConstants.Debugger
                        && metric.Common
@@ -104,6 +107,40 @@ public class DebuggerGuardrailTelemetryTests
             GetTagCombinations(metrics, "events.skipped")
                .Should()
                .BeEquivalentTo(["reason:rateLimitProbe;event_type:snapshot", "reason:rateLimitProbe;event_type:log"]);
+        }
+        finally
+        {
+            TelemetryFactory.SetMetricsForTesting(previous);
+            await collector.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "event_type:snapshot")]
+    [InlineData(true, "event_type:log")]
+    public async Task Upload_CountsEventsInRouteRejectedBatches(bool log, string eventTag)
+    {
+        var collector = new MetricsTelemetryCollector(Timeout.InfiniteTimeSpan);
+        var previous = TelemetryFactory.SetMetricsForTesting(collector);
+        try
+        {
+            var api = new Mock<IBatchUploadApi>();
+            api.SetupSequence(x => x.SendBatchAsync(It.IsAny<ArraySegment<byte>>()))
+               .ReturnsAsync(BatchUploadResult.RouteUnavailable)
+               .ReturnsAsync(BatchUploadResult.Failed)
+               .ReturnsAsync(BatchUploadResult.Sent);
+            var eventType = log ? MetricTags.DebuggerCaptureEventType.Log : MetricTags.DebuggerCaptureEventType.Snapshot;
+            var uploader = BatchUploader.Create(api.Object, eventType);
+
+            await uploader.Upload(["{}", new string('x', BatchUploader.MaxSinglePayloadSize), "{}"]);
+            await uploader.Upload(["{}"]);
+            await uploader.Upload(["{}"]);
+
+            collector.AggregateMetrics();
+            var metric = collector.GetMetrics().Metrics!.Should()
+                                  .ContainSingle(candidate => candidate.Namespace == MetricNamespaceConstants.Debugger && candidate.Metric == "events.dropped").Which;
+            metric.Tags.Should().BeEquivalentTo(["reason:routeUnavailable", eventTag]);
+            metric.Points.Should().ContainSingle().Which.Value.Should().Be(2);
         }
         finally
         {

@@ -11,6 +11,6 @@ namespace Datadog.Trace.Debugger.Upload
 {
     internal interface IBatchUploadApi
     {
-        Task<bool> SendBatchAsync(ArraySegment<byte> data);
+        Task<BatchUploadResult> SendBatchAsync(ArraySegment<byte> data);
     }
 }

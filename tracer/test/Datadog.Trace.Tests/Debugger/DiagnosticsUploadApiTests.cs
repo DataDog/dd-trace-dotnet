@@ -76,7 +76,7 @@ public class DiagnosticsUploadApiTests
             settings, _discoveryServiceMock, exporter => ReferenceEquals(exporter, originalExporter) ? _testRequestFactory : updatedFactory);
         var api = new DiagnosticsUploadApi(transport, _nullGitMetadataProvider);
         _discoveryServiceMock.TriggerChange(diagnosticsEndpoint: endpoint, discoverySettings: originalExporter);
-        (await api.SendBatchAsync(_data)).Should().BeTrue();
+        (await api.SendBatchAsync(_data)).Should().Be(BatchUploadResult.Sent);
         var originalDiscovery = _discoveryServiceMock.CurrentConfiguration;
 
         var manual = new ManualInstrumentationConfigurationSource(
@@ -87,17 +87,17 @@ public class DiagnosticsUploadApiTests
         replay(originalDiscovery);
         if (!discoveryFirst)
         {
-            (await api.SendBatchAsync(_data)).Should().BeFalse();
+            (await api.SendBatchAsync(_data)).Should().Be(BatchUploadResult.RouteUnavailable);
             updatedFactory.RequestsSent.Should().BeEmpty();
             _discoveryServiceMock.TriggerChange(diagnosticsEndpoint: endpoint, discoverySettings: updatedExporter);
         }
 
-        (await api.SendBatchAsync(_data)).Should().BeTrue();
+        (await api.SendBatchAsync(_data)).Should().Be(BatchUploadResult.Sent);
         _testRequestFactory.RequestsSent.Should().ContainSingle();
         updatedFactory.RequestsSent.Should().ContainSingle();
         transport.Dispose();
         _discoveryServiceMock.Callbacks.Should().BeEmpty();
-        (await api.SendBatchAsync(_data)).Should().BeFalse();
+        (await api.SendBatchAsync(_data)).Should().Be(BatchUploadResult.RouteUnavailable);
     }
 
     [Fact]
@@ -113,7 +113,7 @@ public class DiagnosticsUploadApiTests
         var api = new DiagnosticsUploadApi(transport, _nullGitMetadataProvider);
         _discoveryServiceMock.TriggerChange(diagnosticsEndpoint: "debugger/v1/diagnostics", discoverySettings: settings.InitialExporterSettings);
 
-        (await api.SendBatchAsync(_data)).Should().BeTrue();
+        (await api.SendBatchAsync(_data)).Should().Be(BatchUploadResult.Sent);
 
         var request = _testRequestFactory.RequestsSent.Should().ContainSingle().Which;
         Uri.UnescapeDataString(request.Endpoint.Query).Should().Contain("env:rc-debugger-owner")
@@ -124,7 +124,7 @@ public class DiagnosticsUploadApiTests
             useDefaultSources: true);
         settings.UpdateManualConfigurationSettings(manual, new ConfigurationTelemetry()).Should().BeTrue();
 
-        (await api.SendBatchAsync(_data)).Should().BeTrue();
+        (await api.SendBatchAsync(_data)).Should().Be(BatchUploadResult.Sent);
 
         _testRequestFactory.RequestsSent.Should().HaveCount(2);
         Uri.UnescapeDataString(_testRequestFactory.RequestsSent[1].Endpoint.Query).Should().Contain("env:rc-debugger-updated")
@@ -192,7 +192,7 @@ public class DiagnosticsUploadApiTests
         exporterNotificationReleased.Should().BeTrue();
 
         var api = new DiagnosticsUploadApi(transport, _nullGitMetadataProvider);
-        (await api.SendBatchAsync(_data)).Should().BeTrue();
+        (await api.SendBatchAsync(_data)).Should().Be(BatchUploadResult.Sent);
         _testRequestFactory.RequestsSent.Should().BeEmpty();
         updatedFactory.RequestsSent.Should().ContainSingle();
     }
