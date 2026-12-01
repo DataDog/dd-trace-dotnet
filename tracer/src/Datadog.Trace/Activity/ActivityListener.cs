@@ -154,9 +154,6 @@ namespace Datadog.Trace.Activity
                     CreateDiagnosticSourceListenerInstance(diagnosticListenerType);
                 }
 
-                // Kick off the reconciliation sweep that bounds ActivityMappingById growth
-                // when customer code creates Activities without calling Stop.
-                ActivityHandlerCommon.StartReconciliationLoop();
                 return;
             }
 
@@ -196,8 +193,6 @@ namespace Datadog.Trace.Activity
 
         public static void StopListeners()
         {
-            ActivityHandlerCommon.StopReconciliationLoop();
-
             // If there are activity listener instances we dispose the instances and clear them. There are none on the
             // DiagnosticListener path, or if the listeners were already stopped.
             if (Interlocked.Exchange(ref _activityListenerInstances, null) is { } listeners)
