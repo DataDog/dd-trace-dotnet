@@ -9,18 +9,38 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Datadog.Trace.SourceGenerators;
+using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 
 namespace Datadog.Trace.FeatureFlags.Rcm.Model;
 
 internal sealed class ConditionConfiguration
 {
     private Regex? _regex;
+    private object? _value;
 
     public ConditionOperator? Operator { get; set; }
 
     public string? Attribute { get; set; }
 
-    public object? Value { get; set; }
+    public object? Value
+    {
+        get => _value;
+        set
+        {
+            _value = value;
+
+            // Only ONE_OF and NOT_ONE_OF take a list, and the parser sets each value once, so
+            // the index is built when the configuration is parsed.
+            Membership = value is JArray list ? MembershipIndex.Build(list) : null;
+        }
+    }
+
+    internal MembershipIndex? Membership { get; private set; }
+
+    /// <summary>Leaves only the scan, which the tests compare the index with.</summary>
+    [TestingAndPrivateOnly]
+    internal void DropMembership() => Membership = null;
 
     internal bool MatchesRegex(object attributeValue)
     {

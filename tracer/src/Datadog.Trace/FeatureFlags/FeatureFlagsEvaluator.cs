@@ -367,9 +367,9 @@ namespace Datadog.Trace.FeatureFlags
                 case ConditionOperator.NOT_MATCHES:
                     return !condition.MatchesRegex(attributeValue);
                 case ConditionOperator.ONE_OF:
-                    return IsOneOf(attributeValue, condition.Value);
+                    return IsOneOf(attributeValue, condition);
                 case ConditionOperator.NOT_ONE_OF:
-                    return !IsOneOf(attributeValue, condition.Value);
+                    return !IsOneOf(attributeValue, condition);
                 case ConditionOperator.GTE:
                     return CompareNumber(attributeValue, condition.Value, (a, b) => a >= b);
                 case ConditionOperator.GT:
@@ -395,7 +395,18 @@ namespace Datadog.Trace.FeatureFlags
             }
         }
 
-        private static bool IsOneOf(object attributeValue, object? conditionValue)
+        private static bool IsOneOf(object attributeValue, ConditionConfiguration condition)
+        {
+            if (condition.Membership is { } membership && membership.TryMatch(attributeValue, out var matched))
+            {
+                return matched;
+            }
+
+            return ScanOneOf(attributeValue, condition.Value);
+        }
+
+        // The comparison that the membership index reproduces.
+        internal static bool ScanOneOf(object attributeValue, object? conditionValue)
         {
             if (conditionValue is not IEnumerable enumerable)
             {
@@ -413,7 +424,7 @@ namespace Datadog.Trace.FeatureFlags
             return false;
         }
 
-        private static bool CompareString(object a, object? b)
+        internal static bool CompareString(object a, object? b)
         {
             if (b is null)
             {
@@ -430,21 +441,22 @@ namespace Datadog.Trace.FeatureFlags
                 return aTxt.Equals(bTxt);
             }
 
-            return string.Equals(ToString(a), ToString(b), StringComparison.Ordinal);
+            return string.Equals(ScanText(a), ScanText(b), StringComparison.Ordinal);
+        }
 
-            static string? ToString(object obj)
+        // The text that ONE_OF compares, in the current culture.
+        internal static string? ScanText(object obj)
+        {
+            if (obj is bool boolObj)
             {
-                if (obj is bool boolObj)
+                return boolObj switch
                 {
-                    return boolObj switch
-                    {
-                        true => "true",
-                        _ => "false",
-                    };
-                }
-
-                return Convert.ToString(obj);
+                    true => "true",
+                    _ => "false",
+                };
             }
+
+            return Convert.ToString(obj);
         }
 
         private static bool CompareNumber(object attributeValue, object? conditionValue, NumberEquality comparator)
