@@ -4,59 +4,85 @@
 // </copyright>
 
 #nullable enable
-using System.Collections.Generic;
+using System;
 using Datadog.Trace.Ci.Tags;
+using Datadog.Trace.Vendors.Newtonsoft.Json;
 
 namespace Datadog.Trace.Ci;
 
 /// <summary>
-/// OS and runtime tags reported to Test Optimization: the detected values with the DD_TEST_OPTIMIZATION_RUNTIME_TAGS overrides applied.
+/// OS and runtime tag values from DD_TEST_OPTIMIZATION_RUNTIME_TAGS that replace the detected ones. A null value keeps the detected tag.
 /// </summary>
 internal sealed class TestOptimizationRuntimeTags
 {
-    private TestOptimizationRuntimeTags(ITestOptimization testOptimization)
-    {
-        var framework = FrameworkDescription.Instance;
-        var overrides = testOptimization.Settings.RuntimeTags;
-        OSPlatform = Get(overrides, CommonTags.OSPlatform, framework.OSPlatform);
-        OSVersion = Get(overrides, CommonTags.OSVersion, testOptimization.HostInfo.GetOperatingSystemVersion());
-        OSArchitecture = Get(overrides, CommonTags.OSArchitecture, framework.OSArchitecture);
-        RuntimeName = Get(overrides, CommonTags.RuntimeName, framework.Name);
-        RuntimeVersion = Get(overrides, CommonTags.RuntimeVersion, framework.ProductVersion);
-        RuntimeArchitecture = Get(overrides, CommonTags.RuntimeArchitecture, framework.ProcessArchitecture);
-    }
+    public static readonly TestOptimizationRuntimeTags Empty = new();
 
-    public string OSPlatform { get; }
+    [JsonProperty(CommonTags.OSPlatform)]
+    [JsonConverter(typeof(TagValueConverter))]
+    public string? OSPlatform { get; private set; }
 
-    public string OSVersion { get; }
+    [JsonProperty(CommonTags.OSVersion)]
+    [JsonConverter(typeof(TagValueConverter))]
+    public string? OSVersion { get; private set; }
 
-    public string OSArchitecture { get; }
+    [JsonProperty(CommonTags.OSArchitecture)]
+    [JsonConverter(typeof(TagValueConverter))]
+    public string? OSArchitecture { get; private set; }
 
-    public string RuntimeName { get; }
+    [JsonProperty(CommonTags.RuntimeName)]
+    [JsonConverter(typeof(TagValueConverter))]
+    public string? RuntimeName { get; private set; }
 
-    public string RuntimeVersion { get; }
+    [JsonProperty(CommonTags.RuntimeVersion)]
+    [JsonConverter(typeof(TagValueConverter))]
+    public string? RuntimeVersion { get; private set; }
 
-    public string RuntimeArchitecture { get; }
-
-    public static TestOptimizationRuntimeTags Create(ITestOptimization testOptimization) => new(testOptimization);
+    [JsonProperty(CommonTags.RuntimeArchitecture)]
+    [JsonConverter(typeof(TagValueConverter))]
+    public string? RuntimeArchitecture { get; private set; }
 
     /// <summary>
     /// Sets the overrides on a span again once it has started, because the tracer applies DD_TAGS to every new span.
     /// </summary>
-    public static void SetOverrides(ITestOptimization testOptimization, Span span)
+    public void SetTags(Span span)
     {
-        var overrides = testOptimization.Settings.RuntimeTags;
-        if (overrides.Count == 0)
-        {
-            return;
-        }
+        SetTag(span, CommonTags.OSPlatform, OSPlatform);
+        SetTag(span, CommonTags.OSVersion, OSVersion);
+        SetTag(span, CommonTags.OSArchitecture, OSArchitecture);
+        SetTag(span, CommonTags.RuntimeName, RuntimeName);
+        SetTag(span, CommonTags.RuntimeVersion, RuntimeVersion);
+        SetTag(span, CommonTags.RuntimeArchitecture, RuntimeArchitecture);
+    }
 
-        foreach (var tag in overrides)
+    private static void SetTag(Span span, string tag, string? value)
+    {
+        if (value is not null)
         {
-            span.SetTag(tag.Key, tag.Value);
+            span.SetTag(tag, value);
         }
     }
 
-    private static string Get(IReadOnlyDictionary<string, string> overrides, string tag, string detected)
-        => overrides.TryGetValue(tag, out var value) ? value : detected;
+    /// <summary>
+    /// Reads a JSON string without surrounding whitespace. A blank string, a number or any other value sets no override.
+    /// </summary>
+    private sealed class TagValueConverter : JsonConverter
+    {
+        public override bool CanWrite => false;
+
+        public override bool CanConvert(Type objectType) => objectType == typeof(string);
+
+        public override object? ReadJson(JsonReader reader, Type objectType, object? existingValue, JsonSerializer serializer)
+        {
+            if (reader is { TokenType: JsonToken.String, Value: string value })
+            {
+                return value.Trim() is { Length: > 0 } trimmed ? trimmed : null;
+            }
+
+            reader.Skip();
+            return null;
+        }
+
+        public override void WriteJson(JsonWriter writer, object? value, JsonSerializer serializer)
+            => throw new NotSupportedException();
+    }
 }

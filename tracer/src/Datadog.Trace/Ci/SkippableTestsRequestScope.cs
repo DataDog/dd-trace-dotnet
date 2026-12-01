@@ -96,7 +96,8 @@ internal readonly struct SkippableTestsRequestScope : IEquatable<SkippableTestsR
     private static string BuildFingerprint(ITestOptimization testOptimization, string testBundle)
     {
         var settings = testOptimization.Settings.TracerSettings.Manager.InitialMutableSettings;
-        var runtimeTags = TestOptimizationRuntimeTags.Create(testOptimization);
+        var framework = FrameworkDescription.Instance;
+        var runtimeTags = testOptimization.Settings.RuntimeTags;
         var ciValues = testOptimization.CIValues;
         var builder = new StringBuilder();
         Append(builder, "v", "2");
@@ -106,12 +107,12 @@ internal readonly struct SkippableTestsRequestScope : IEquatable<SkippableTestsR
         Append(builder, "sha", ciValues.Commit ?? string.Empty);
         Append(builder, "test_level", TestLevel);
         Append(builder, Tags.TestTags.Bundle, testBundle);
-        Append(builder, Tags.CommonTags.OSPlatform, runtimeTags.OSPlatform);
-        Append(builder, Tags.CommonTags.OSVersion, runtimeTags.OSVersion);
-        Append(builder, Tags.CommonTags.OSArchitecture, runtimeTags.OSArchitecture);
-        Append(builder, Tags.CommonTags.RuntimeName, runtimeTags.RuntimeName);
-        Append(builder, Tags.CommonTags.RuntimeVersion, runtimeTags.RuntimeVersion);
-        Append(builder, Tags.CommonTags.RuntimeArchitecture, runtimeTags.RuntimeArchitecture);
+        Append(builder, Tags.CommonTags.OSPlatform, runtimeTags.OSPlatform ?? framework.OSPlatform);
+        Append(builder, Tags.CommonTags.OSVersion, runtimeTags.OSVersion ?? testOptimization.HostInfo.GetOperatingSystemVersion());
+        Append(builder, Tags.CommonTags.OSArchitecture, runtimeTags.OSArchitecture ?? framework.OSArchitecture);
+        Append(builder, Tags.CommonTags.RuntimeName, runtimeTags.RuntimeName ?? framework.Name);
+        Append(builder, Tags.CommonTags.RuntimeVersion, runtimeTags.RuntimeVersion ?? framework.ProductVersion);
+        Append(builder, Tags.CommonTags.RuntimeArchitecture, runtimeTags.RuntimeArchitecture ?? framework.ProcessArchitecture);
         AppendCustomTestConfigurations(builder, settings.GlobalTags);
 
         var payload = Encoding.UTF8.GetBytes(builder.ToString());

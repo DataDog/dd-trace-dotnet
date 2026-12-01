@@ -10,6 +10,7 @@ using Datadog.Trace.Ci;
 using Datadog.Trace.Ci.CiEnvironment;
 using Datadog.Trace.Ci.Configuration;
 using Datadog.Trace.Ci.Tagging;
+using Datadog.Trace.Ci.Tags;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Logging;
@@ -26,39 +27,12 @@ public class TestOptimizationRuntimeTagsTests : SettingsTestsBase
     private const string DetectedOSVersion = "detected-os-version";
 
     [Fact]
-    public void ReportsDetectedValuesWithoutOverrides()
+    public void SetTagsReplacesTagsSetBeforeOnTheSpan()
     {
-        var tags = TestOptimizationRuntimeTags.Create(CreateTestOptimization(runtimeTags: null).Object);
-
-        var framework = FrameworkDescription.Instance;
-        tags.OSPlatform.Should().Be(framework.OSPlatform);
-        tags.OSVersion.Should().Be(DetectedOSVersion);
-        tags.OSArchitecture.Should().Be(framework.OSArchitecture);
-        tags.RuntimeName.Should().Be(framework.Name);
-        tags.RuntimeVersion.Should().Be(framework.ProductVersion);
-        tags.RuntimeArchitecture.Should().Be(framework.ProcessArchitecture);
-    }
-
-    [Fact]
-    public void AppliesOverridesAndKeepsOtherDetectedValues()
-    {
-        var tags = TestOptimizationRuntimeTags.Create(CreateTestOptimization("{\"os.version\":\"6.12.0\",\"runtime.version\":\"8.0.0\"}").Object);
-
-        var framework = FrameworkDescription.Instance;
-        tags.OSVersion.Should().Be("6.12.0");
-        tags.RuntimeVersion.Should().Be("8.0.0");
-        tags.OSPlatform.Should().Be(framework.OSPlatform);
-        tags.RuntimeName.Should().Be(framework.Name);
-    }
-
-    [Fact]
-    public void SetOverridesReplacesTagsSetBeforeOnTheSpan()
-    {
-        var testOptimization = CreateTestOptimization("{\"os.version\":\"6.12.0\"}");
         var tags = new TestModuleSpanTags { OSVersion = "from-dd-tags", RuntimeVersion = "detected" };
         using var scope = Tracer.Instance.StartActiveInternal("runtime-tags", tags: tags);
 
-        TestOptimizationRuntimeTags.SetOverrides(testOptimization.Object, scope.Span);
+        CreateTestOptimization("{\"os.version\":\"6.12.0\"}").Object.Settings.RuntimeTags.SetTags(scope.Span);
 
         tags.OSVersion.Should().Be("6.12.0");
         tags.RuntimeVersion.Should().Be("detected");
@@ -79,10 +53,13 @@ public class TestOptimizationRuntimeTagsTests : SettingsTestsBase
         try
         {
             session = TestSession.GetOrCreate("dotnet test", workingDirectory: null, framework: "xunit", startDate: null);
+            session.Tags.GetTag(CommonTags.OSVersion).Should().Be("6.12.0");
+            session.Tags.GetTag(CommonTags.RuntimeVersion).Should().Be("8.0.0");
             module = session.CreateModule("runtime-tags");
             module.Tags.OSVersion.Should().Be("6.12.0");
             module.Tags.RuntimeVersion.Should().Be("8.0.0");
             module.Tags.OSPlatform.Should().Be(FrameworkDescription.Instance.OSPlatform);
+            module.Tags.RuntimeName.Should().Be(FrameworkDescription.Instance.Name);
         }
         finally
         {

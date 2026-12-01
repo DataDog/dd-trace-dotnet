@@ -133,13 +133,27 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData("{\"os.version\":\" 6.12.0 \"}", "os.version=6.12.0")]
         [InlineData("{\"os.version\":\"2026-01-02T03:04:05Z\"}", "os.version=2026-01-02T03:04:05Z")]
         [InlineData("{\"os.platform\":\"Linux\",\"os.architecture\":\"X64\",\"os.version\":\"6.12.0\",\"runtime.name\":\".NET\",\"runtime.version\":\"8.0.0\",\"runtime.architecture\":\"X64\"}", "os.architecture=X64,os.platform=Linux,os.version=6.12.0,runtime.architecture=X64,runtime.name=.NET,runtime.version=8.0.0")]
-        [InlineData("{\"os.version\":\"6.12.0\",\"runtime.version\":\"  \",\"os.platform\":null,\"os.architecture\":64,\"runtime.vendor\":\"ignored\",\"custom.tag\":\"ignored\"}", "os.version=6.12.0")]
+        [InlineData("{\"os.version\":\"6.12.0\",\"runtime.version\":\"  \",\"os.platform\":null,\"os.architecture\":64,\"runtime.name\":true,\"runtime.architecture\":{\"a\":\"b\"},\"runtime.vendor\":\"ignored\",\"custom.tag\":\"ignored\"}", "os.version=6.12.0")]
+        [InlineData("{\"os.version\":\"first\",\"os.version\":\"last\"}", "os.version=last")]
+        [InlineData("{\"os.version\":[\"6.12.0\"],\"runtime.version\":\"8.0.0\"}", "runtime.version=8.0.0")]
+        [InlineData("{\"osVersion\":\"6.12.0\",\"OSPlatform\":\"Linux\",\"runtime.version\":\"8.0.0\"}", "runtime.version=8.0.0")]
+        [InlineData("{\"$type\":null,\"$id\":\"1\",\"os.version\":\"6.12.0\"}", "os.version=6.12.0")]
         public void RuntimeTags(string value, string expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.CIVisibility.TestOptimizationRuntimeTags, value));
             var settings = new TestOptimizationSettings(source, NullConfigurationTelemetry.Instance);
 
-            string.Join(",", settings.RuntimeTags.OrderBy(tag => tag.Key, StringComparer.Ordinal).Select(tag => $"{tag.Key}={tag.Value}"))
+            var tags = settings.RuntimeTags;
+            var values = new[]
+            {
+                ("os.architecture", tags.OSArchitecture),
+                ("os.platform", tags.OSPlatform),
+                ("os.version", tags.OSVersion),
+                ("runtime.architecture", tags.RuntimeArchitecture),
+                ("runtime.name", tags.RuntimeName),
+                ("runtime.version", tags.RuntimeVersion),
+            };
+            string.Join(",", values.Where(tag => tag.Item2 is not null).Select(tag => $"{tag.Item1}={tag.Item2}"))
                   .Should().Be(expected);
         }
 

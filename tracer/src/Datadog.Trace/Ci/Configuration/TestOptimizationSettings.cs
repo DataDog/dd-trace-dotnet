@@ -6,7 +6,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using Datadog.Trace.Ci.Tags;
@@ -19,7 +18,6 @@ using Datadog.Trace.Telemetry;
 using Datadog.Trace.Util;
 using Datadog.Trace.Util.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
-using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 
 namespace Datadog.Trace.Ci.Configuration
 {
@@ -29,15 +27,7 @@ namespace Datadog.Trace.Ci.Configuration
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<TestOptimizationSettings>();
 
-        private static readonly string[] OverridableRuntimeTags =
-        [
-            CommonTags.OSPlatform,
-            CommonTags.OSArchitecture,
-            CommonTags.OSVersion,
-            CommonTags.RuntimeName,
-            CommonTags.RuntimeVersion,
-            CommonTags.RuntimeArchitecture,
-        ];
+        private static readonly JsonSerializerSettings RuntimeTagsSerializerSettings = new() { DateParseHandling = DateParseHandling.None, MetadataPropertyHandling = MetadataPropertyHandling.Ignore };
 
         private TracerSettings? _tracerSettings;
 
@@ -143,8 +133,8 @@ namespace Datadog.Trace.Ci.Configuration
             DynamicFlakyRetryCounts = config.WithKeys(ConfigurationKeys.CIVisibility.DynamicFlakyRetryBuckets).GetAsClass<int[]>(validator: null, converter: ParseDynamicFlakyRetryCounts);
 
             // Runtime tags overrides
-            RuntimeTags = config.WithKeys(ConfigurationKeys.CIVisibility.TestOptimizationRuntimeTags).GetAsClass<IReadOnlyDictionary<string, string>>(validator: null, converter: ParseRuntimeTags)
-                       ?? new Dictionary<string, string>();
+            RuntimeTags = config.WithKeys(ConfigurationKeys.CIVisibility.TestOptimizationRuntimeTags).GetAsClass<TestOptimizationRuntimeTags>(validator: null, converter: ParseRuntimeTags)
+                       ?? TestOptimizationRuntimeTags.Empty;
 
             // Test Impact Analysis enablement
             ImpactedTestsDetectionEnabled = config.WithKeys(ConfigurationKeys.CIVisibility.ImpactedTestsDetectionEnabled).AsBool();
@@ -304,7 +294,7 @@ namespace Datadog.Trace.Ci.Configuration
         /// <summary>
         /// Gets the OS and runtime tag values from DD_TEST_OPTIMIZATION_RUNTIME_TAGS that replace the detected ones, keyed by tag name.
         /// </summary>
-        public IReadOnlyDictionary<string, string> RuntimeTags { get; }
+        public TestOptimizationRuntimeTags RuntimeTags { get; }
 
         /// <summary>
         /// Gets a value indicating whether the Impacted Tests Detection feature is enabled.
@@ -418,40 +408,28 @@ namespace Datadog.Trace.Ci.Configuration
             return ParsingResult<int[]>.Failure();
         }
 
-        private static ParsingResult<IReadOnlyDictionary<string, string>> ParseRuntimeTags(string value)
+        private static ParsingResult<TestOptimizationRuntimeTags> ParseRuntimeTags(string value)
         {
             // Empty and invalid values set no override instead of falling back to a lower-priority source
-            var tags = new Dictionary<string, string>();
             if (StringUtil.IsNullOrWhiteSpace(value))
             {
-                return ParsingResult<IReadOnlyDictionary<string, string>>.Success(tags);
+                return ParsingResult<TestOptimizationRuntimeTags>.Success(TestOptimizationRuntimeTags.Empty);
             }
 
-            JObject overrides;
             try
             {
-                using var reader = new JsonTextReader(new StringReader(value)) { DateParseHandling = DateParseHandling.None, ArrayPool = JsonArrayPool.Shared };
-                overrides = JObject.Load(reader);
-                while (reader.Read())
-                {
-                    // validate no trailing content
-                }
+                return ParsingResult<TestOptimizationRuntimeTags>.Success(JsonHelper.DeserializeObject<TestOptimizationRuntimeTags>(value, RuntimeTagsSerializerSettings) ?? InvalidRuntimeTags(value));
             }
             catch (JsonException)
             {
-                Log.Warning("TestOptimizationSettings: Ignoring DD_TEST_OPTIMIZATION_RUNTIME_TAGS={Value}, expected a JSON object.", value);
-                return ParsingResult<IReadOnlyDictionary<string, string>>.Success(tags);
+                return ParsingResult<TestOptimizationRuntimeTags>.Success(InvalidRuntimeTags(value));
             }
+        }
 
-            foreach (var tag in OverridableRuntimeTags)
-            {
-                if (overrides[tag] is JValue { Type: JTokenType.String, Value: string tagValue } && tagValue.Trim() is { Length: > 0 } trimmedValue)
-                {
-                    tags[tag] = trimmedValue;
-                }
-            }
-
-            return ParsingResult<IReadOnlyDictionary<string, string>>.Success(tags);
+        private static TestOptimizationRuntimeTags InvalidRuntimeTags(string value)
+        {
+            Log.Warning("TestOptimizationSettings: Ignoring DD_TEST_OPTIMIZATION_RUNTIME_TAGS={Value}, expected a JSON object.", value);
+            return TestOptimizationRuntimeTags.Empty;
         }
 
         private TracerSettings InitializeTracerSettings()
