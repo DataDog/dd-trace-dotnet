@@ -119,55 +119,115 @@ namespace Datadog.InstrumentedAssemblyVerification
                 return null;
             }
 
-            var assemblyVersionsFolders = Directory.EnumerateDirectories(assemblyFolder).ToList();
-            if (assemblyVersionsFolders.Count == 0)
+            string versionFolder = SelectNugetVersionFolder(Directory.EnumerateDirectories(assemblyFolder).Select(Path.GetFileName), assemblyVersion);
+            if (versionFolder == null)
             {
                 return null;
             }
 
-            string majorAndMinorVersion = $"{assemblyVersion.Major}.{assemblyVersion.Minor}";
-            var matchedMajorAndMinorVersion = assemblyVersionsFolders.Where(folder => folder.StartsWith(majorAndMinorVersion)).ToList();
-
-            string assemblyVersionFolder;
-            switch (matchedMajorAndMinorVersion.Count)
+            string libFolder = Path.Combine(assemblyFolder, versionFolder, "lib");
+            if (!Directory.Exists(libFolder))
             {
-                case 0:
-                    var matchedMajorVersion = assemblyVersionsFolders.Where(folder =>
-                        folder.StartsWith(assemblyVersion.Major.ToString())).ToList();
-                    assemblyVersionFolder = matchedMajorVersion.Any() ? matchedMajorVersion.Max() : assemblyVersionsFolders.Max();
-                    break;
-                case 1:
-                    assemblyVersionFolder = matchedMajorAndMinorVersion[0];
-                    break;
-                default:
-                    assemblyVersionFolder = matchedMajorAndMinorVersion.Max();
-                    break;
+                return null;
             }
 
-            string assemblyFile = null;
-            foreach (string directory in Directory.EnumerateDirectories(Path.Combine(assemblyVersionFolder, "lib")))
+            // The assembly loads into this process, so a .NET Core build is only an option when we run on .NET Core
+            bool isCoreClr = IsCoreClr();
+            // .NET Core 2.x reports 4.0.30319, so cap it at 2.0
+            var runtimeVersion = !isCoreClr ? null : Environment.Version.Major == 4 ? new Version(2, 0) : Environment.Version;
+            string tfmFolder = SelectNugetLibFolder(Directory.EnumerateDirectories(libFolder).Select(Path.GetFileName), isNetCore && isCoreClr, runtimeVersion);
+            if (tfmFolder == null)
             {
-                if (isNetCore && Path.GetDirectoryName(directory)?.StartsWith("netstandard") == true)
-                {
-                    assemblyFile = directory;
-                    break;
-                }
-                if (!isNetCore && Path.GetDirectoryName(directory)?.StartsWith("netstandard") == false)
-                {
-                    assemblyFile = directory;
-                    break;
-                }
+                return null;
             }
 
-            if (!string.IsNullOrEmpty(assemblyFile))
+            string assemblyFile = Path.Combine(libFolder, tfmFolder, assemblyName + ".dll");
+            return File.Exists(assemblyFile) ? Assembly.LoadFile(assemblyFile) : null;
+        }
+
+        /// <summary>
+        /// Pick the package version folder for an assembly version: the highest version with the same major and minor,
+        /// else the highest with the same major, else the highest.
+        /// </summary>
+        internal static string SelectNugetVersionFolder(IEnumerable<string> versionFolderNames, Version assemblyVersion)
+        {
+            var versions = versionFolderNames
+                          .Select(name => (name, version: ParsePackageVersion(name)))
+                          .Where(folder => folder.version != null)
+                          .OrderByDescending(folder => folder.version)
+                          .ToList();
+
+            return versions.FirstOrDefault(folder => folder.version.Major == assemblyVersion.Major && folder.version.Minor == assemblyVersion.Minor).name ??
+                   versions.FirstOrDefault(folder => folder.version.Major == assemblyVersion.Major).name ??
+                   versions.FirstOrDefault().name;
+        }
+
+        /// <summary>
+        /// Pick the lib/&lt;tfm&gt; folder to load an assembly for .NET Core or .NET Framework from:
+        /// the highest framework of the same kind (for .NET Core, not above the running runtime), else the highest netstandard
+        /// the runtime supports (2.1 needs .NET Core 3.0).
+        /// </summary>
+        internal static string SelectNugetLibFolder(IEnumerable<string> tfmFolderNames, bool isNetCore, Version runtimeVersion)
+        {
+            var frameworks = tfmFolderNames
+                            .Select(name => (name, framework: ParseTargetFramework(name)))
+                            .Where(folder => folder.framework.HasValue)
+                            .OrderByDescending(folder => folder.framework.Value.version)
+                            .ToList();
+
+            string preferredKind = isNetCore ? NetCoreKind : NetFrameworkKind;
+            var runtimeCap = isNetCore && runtimeVersion != null ? new Version(runtimeVersion.Major, runtimeVersion.Minor) : null;
+            var netStandardCap = runtimeCap != null && runtimeCap.Major >= 3 ? null : new Version(2, 0);
+            return frameworks.FirstOrDefault(folder => folder.framework.Value.kind == preferredKind &&
+                                                       (runtimeCap == null || folder.framework.Value.version <= runtimeCap)).name ??
+                   frameworks.FirstOrDefault(folder => folder.framework.Value.kind == NetStandardKind &&
+                                                       (netStandardCap == null || folder.framework.Value.version <= netStandardCap)).name;
+        }
+
+        private const string NetCoreKind = "netcore";
+        private const string NetFrameworkKind = "netframework";
+        private const string NetStandardKind = "netstandard";
+
+        private static (string kind, Version version)? ParseTargetFramework(string tfm)
+        {
+            tfm = tfm.ToLowerInvariant();
+            int platformIndex = tfm.IndexOf('-'); // e.g. net8.0-windows
+            if (platformIndex >= 0)
             {
-                assemblyFile = Path.Combine(assemblyFile, assemblyName + ".dll");
-                if (File.Exists(assemblyFile))
-                {
-                    return Assembly.LoadFile(assemblyFile);
-                }
+                tfm = tfm.Substring(0, platformIndex);
             }
-            return null;
+
+            if (tfm.StartsWith(NetStandardKind))
+            {
+                return Version.TryParse(tfm.Substring(NetStandardKind.Length), out var version) ? (NetStandardKind, version) : null;
+            }
+
+            if (tfm.StartsWith("netcoreapp"))
+            {
+                return Version.TryParse(tfm.Substring("netcoreapp".Length), out var version) ? (NetCoreKind, version) : null;
+            }
+
+            if (!tfm.StartsWith("net"))
+            {
+                return null;
+            }
+
+            string number = tfm.Substring("net".Length);
+            if (number.Contains("."))
+            {
+                // net5.0 and above
+                return Version.TryParse(number, out var version) ? (NetCoreKind, version) : null;
+            }
+
+            // net48, net462: one digit per version part
+            return number.Length >= 2 && number.All(char.IsDigit) ? (NetFrameworkKind, new Version(string.Join(".", number.ToCharArray()))) : null;
+        }
+
+        private static Version ParsePackageVersion(string folderName)
+        {
+            // drop pre-release and build metadata, e.g. 8.0.0-preview.1 or 1.0.0+abc
+            int suffixIndex = folderName.IndexOfAny(['-', '+']);
+            return Version.TryParse(suffixIndex >= 0 ? folderName.Substring(0, suffixIndex) : folderName, out var version) ? version : null;
         }
 
         private static string GetNugetGlobalPackagesFolder()
