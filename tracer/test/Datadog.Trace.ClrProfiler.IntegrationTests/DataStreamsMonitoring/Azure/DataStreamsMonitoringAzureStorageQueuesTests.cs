@@ -42,6 +42,7 @@ public class DataStreamsMonitoringAzureStorageQueuesTests : TracingIntegrationTe
     [Trait("RequiresDockerDependency", "true")]
     [Trait("DockerGroup", "2")]
     [Trait("Category", "EndToEnd")]
+    [Trait("Category", "ArmUnsupported")]
     public async Task SubmitsDsmMetrics(string packageVersion)
     {
         SetEnvironmentVariable(ConfigurationKeys.DataStreamsMonitoring.Enabled, "1");
