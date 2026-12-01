@@ -97,6 +97,64 @@ namespace Datadog.Trace.Tests
             span.GetTag(Tags.PeerServiceRemappedFrom).Should().Be("a-peer-service");
         }
 
+        [Theory]
+        [InlineData(Tags.Env, "trace-env")]
+        [InlineData(Tags.Version, "trace-version")]
+        [InlineData(Tags.Origin, "trace-origin")]
+        public void SetTag_TraceMetadataIsStoredOnTraceContext(string key, string value)
+        {
+            var span = StartSpan("Operation");
+
+            span.SetTag(key, value);
+
+            span.GetTag(key).Should().Be(value);
+            span.Tags.GetTag(key).Should().BeNull();
+        }
+
+        [Theory]
+        [InlineData(Tags.ManualKeep, SamplingPriorityValues.UserKeep)]
+        [InlineData(Tags.ManualDrop, SamplingPriorityValues.UserReject)]
+        public void SetTag_ManualSamplingUpdatesTraceContext(string key, int expectedPriority)
+        {
+            var span = StartSpan("Operation");
+
+            span.SetTag(key, "true");
+
+            span.Context.TraceContext.SamplingPriority.Should().Be(expectedPriority);
+            span.Tags.GetTag(key).Should().BeNull();
+        }
+
+        [Theory]
+        [InlineData(Tags.Analytics, "true", 1.0)]
+        [InlineData(Tags.Analytics, "false", 0.0)]
+        [InlineData(Tags.Analytics, "0.25", 0.25)]
+        [InlineData(Tags.Analytics, null, null)]
+        [InlineData(Tags.Measured, "true", 1.0)]
+        [InlineData(Tags.Measured, "false", 0.0)]
+        [InlineData(Tags.Measured, null, null)]
+        public void SetTag_NumericPseudoTagsUpdateMetrics(string key, string value, double? expected)
+        {
+            var span = StartSpan("Operation");
+            span.SetMetric(key, 42);
+
+            span.SetTag(key, value);
+
+            span.GetMetric(key).Should().Be(expected);
+            span.Tags.GetTag(key).Should().BeNull();
+        }
+
+        [Fact]
+        public void SetTag_AfterFinishDoesNotChangeStoredValue()
+        {
+            var span = StartSpan("Operation");
+            span.SetTag("key", "before");
+            span.Finish();
+
+            span.SetTag("key", "after");
+
+            span.GetTag("key").Should().Be("before");
+        }
+
         [Fact]
         public void AddLink_BeforeSpanFinished_IsSuccessful()
         {
@@ -430,10 +488,10 @@ namespace Datadog.Trace.Tests
             span.AddEvent(spanEvent);
             span.Finish();
 
-            span.SpanEvents.Should().ContainSingle().Which.Should().Match<SpanEvent>(e =>
-                e.Name == eventName &&
-                e.Timestamp == eventTimestamp &&
-                e.Attributes == eventAttributes);
+            var addedEvent = span.SpanEvents.Should().ContainSingle().Which;
+            addedEvent.Name.Should().Be(eventName);
+            addedEvent.Timestamp.Should().Be(eventTimestamp);
+            addedEvent.Attributes.Should().Equal(eventAttributes);
         }
 
         [Fact]

@@ -11,6 +11,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Datadog.Trace.Activity;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Agent.MessagePack;
@@ -33,6 +34,16 @@ namespace Datadog.Trace.Tests.Agent.MessagePack;
 public class SpanMessagePackFormatterTests
 {
     private readonly StubDatadogTracer _stubTracer = new();
+
+    [Fact]
+    public void IndividualSpanImplementationsCannotBypassTraceChunkSerialization()
+    {
+        Action native = () => SpanFormatterResolver.Instance.GetFormatter<TraceSpan>();
+        Action activity = () => SpanFormatterResolver.Instance.GetFormatter<ActivityBackedSpan>();
+
+        native.Should().Throw<NotSupportedException>();
+        activity.Should().Throw<NotSupportedException>();
+    }
 
     [Fact]
     public void SerializeSpans()

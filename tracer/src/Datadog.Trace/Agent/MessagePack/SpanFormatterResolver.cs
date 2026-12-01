@@ -28,7 +28,7 @@ namespace Datadog.Trace.Agent.MessagePack
                 return (IMessagePackFormatter<T>)_formatter;
             }
 
-            if (typeof(T) == typeof(Span) || typeof(T) == typeof(TraceSpan) || typeof(T) == typeof(SpanModel))
+            if (typeof(T) == typeof(Span) || typeof(TraceSpan).IsAssignableFrom(typeof(T)) || typeof(T) == typeof(SpanModel))
             {
                 // We block IMessagePackFormatter<Span> and IMessagePackFormatter<SpanModel> since it
                 // can return wrong results and we want to catch any tests trying to use it.

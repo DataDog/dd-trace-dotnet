@@ -14,10 +14,15 @@ using Datadog.Trace.Activity;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Configuration.Schema;
+using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.Sampling;
+using Datadog.Trace.Telemetry;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
+using Datadog.Trace.Tests.Agent;
 using Datadog.Trace.Vendors.MessagePack;
+using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using FluentAssertions;
 using Moq;
 using Xunit;
@@ -57,6 +62,12 @@ public class ActivityBackedSpanTests
         activity.SetTag("exported", "from-activity");
         activity.SetTag("integer", -42);
         scope.Span.SetMetric("dd.metric", 1.5);
+        byte[] structuredData = [0x80];
+        scope.Span.SetMetaStruct("custom", structuredData);
+        scope.Span.OperationName = "updated.operation";
+        scope.Span.Type = "custom-type";
+        scope.Span.Error = true;
+        scope.Span.SetService("custom-service", ServiceNameMetadata.Manual);
 
         scope.Span.ResourceName = "datadog resource";
         activity.DisplayName.Should().Be("datadog resource");
@@ -83,10 +94,101 @@ public class ActivityBackedSpanTests
         var exported = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(bytes).Should().ContainSingle().Which;
         exported.TraceId.Should().Be(scope.Span.TraceId);
         exported.SpanId.Should().Be(scope.Span.SpanId);
+        exported.Name.Should().Be("updated.operation");
+        exported.Service.Should().Be("custom-service");
+        exported.Type.Should().Be("custom-type");
+        exported.Error.Should().Be(1);
         exported.Resource.Should().Be("activity resource");
         exported.GetTag("exported").Should().Be("from-activity");
         exported.GetTag("integer").Should().Be("-42");
         exported.Metrics["dd.metric"].Should().Be(1.5);
+        exported.MetaStruct["custom"].Should().Equal(structuredData);
+    }
+
+    [Fact]
+    public async Task EventsAreSharedImmediatelyInBothDirections()
+    {
+        await using var tracer = TracerHelper.Create(CreateSettings());
+        using var scope = (Scope)tracer.StartActive("events");
+        scope.Span.ActivityBackingStore.Should().NotBeNull();
+        var activity = SD.Activity.Current;
+        var timestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var attributes = new List<KeyValuePair<string, object>> { new("key", "value"), new("count", 42), new("empty", null) };
+
+        scope.Span.AddEvent(new SpanEvent("datadog", timestamp, attributes));
+
+        var activityEvent = activity.Events.Should().ContainSingle().Which;
+        activityEvent.Name.Should().Be("datadog");
+        activityEvent.Timestamp.Should().Be(timestamp);
+        activityEvent.Tags.Should().Equal(attributes.Where(a => a.Value is not null));
+        var events = scope.Span.SpanEvents;
+        events.Should().ContainSingle();
+
+        // Activity copies the tags collection, while array-valued attributes remain shared.
+        int[] values = [1, 2];
+        var activityTags = new SD.ActivityTagsCollection { { "values", values } };
+        activity.AddEvent(new SD.ActivityEvent("activity", timestamp.AddSeconds(1), activityTags));
+        events.Count.Should().Be(2);
+        events.Select(e => e.Name).Should().Equal("datadog", "activity");
+        events.Last().Timestamp.Should().Be(timestamp.AddSeconds(1));
+        events.Last().Attributes.Should().ContainSingle().Which.Value.Should().BeSameAs(values);
+
+        values[0] = 3;
+        ((int[])events.Last().Attributes.Single().Value).Should().Equal(3, 2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EventsFromBothApisAndStopCallbacksAreExported(bool nativeSpanEventsEnabled)
+    {
+        var writer = new Mock<IAgentWriter>();
+        var discoveryService = new DiscoveryServiceMock();
+        await using var tracer = TracerHelper.Create(CreateSettings(), writer.Object, sampler: null, scopeManager: null, statsd: null, NullTelemetryController.Instance, discoveryService: discoveryService);
+        tracer.TracerManager.Start();
+        discoveryService.TriggerChange(spanEvents: nativeSpanEventsEnabled);
+        var timestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        int[] values = [1, 2];
+        var activityTags = new SD.ActivityTagsCollection { { "state", "initial" }, { "count", 42 }, { "enabled", true }, { "values", values } };
+        using var listener = Listen(stopped: activity =>
+        {
+            values[0] = 3;
+            activity.AddEvent(new SD.ActivityEvent("stopped", timestamp.AddSeconds(2)));
+        });
+        var scope = (Scope)tracer.StartActive("events");
+        scope.Span.ActivityBackingStore.Should().NotBeNull();
+        scope.Span.AddEvent(new SpanEvent("datadog", timestamp));
+        SD.Activity.Current.AddEvent(new SD.ActivityEvent("activity", timestamp.AddSeconds(1), activityTags));
+        var events = scope.Span.SpanEvents;
+        events.Last().Attributes.Should().Contain(new KeyValuePair<string, object>("state", "initial"));
+
+        scope.Close();
+
+        events.Count.Should().Be(3);
+        var trace = (SpanCollection)writer.Invocations.Single(i => i.Method.Name == nameof(IAgentWriter.WriteTrace)).Arguments[0];
+        var bytes = MessagePackSerializer.Serialize(new TraceChunkModel(trace), SpanFormatterResolver.Instance);
+        var exported = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(bytes).Should().ContainSingle().Which;
+        if (nativeSpanEventsEnabled)
+        {
+            exported.SpanEvents.Select(e => e.Name).Should().Equal("datadog", "activity", "stopped");
+            exported.SpanEvents[0].Timestamp.Should().Be(timestamp.ToUnixTimeNanoseconds());
+            exported.SpanEvents[1].Timestamp.Should().Be(timestamp.AddSeconds(1).ToUnixTimeNanoseconds());
+            exported.SpanEvents[1].Attributes["state"].StringValue.Should().Be("initial");
+            exported.SpanEvents[1].Attributes["count"].IntValue.Should().Be(42);
+            exported.SpanEvents[1].Attributes["enabled"].BoolValue.Should().BeTrue();
+            exported.SpanEvents[1].Attributes["values"].ArrayValue.Values.Select(v => v.IntValue).Should().Equal(3, 2);
+        }
+        else
+        {
+            var exportedEvents = JArray.Parse(exported.GetTag("events"));
+            exportedEvents.Select(e => (string)e["name"]).Should().Equal("datadog", "activity", "stopped");
+            ((long)exportedEvents[0]["time_unix_nano"]).Should().Be(timestamp.ToUnixTimeNanoseconds());
+            ((long)exportedEvents[1]["time_unix_nano"]).Should().Be(timestamp.AddSeconds(1).ToUnixTimeNanoseconds());
+            ((string)exportedEvents[1]["attributes"]["state"]).Should().Be("initial");
+            ((int)exportedEvents[1]["attributes"]["count"]).Should().Be(42);
+            ((bool)exportedEvents[1]["attributes"]["enabled"]).Should().BeTrue();
+            exportedEvents[1]["attributes"]["values"].Select(v => (int)v).Should().Equal(3, 2);
+        }
     }
 
     [Fact]
@@ -99,11 +201,13 @@ public class ActivityBackedSpanTests
             activity.SetStartTime(start.UtcDateTime);
             activity.DisplayName = "from-listener";
             activity.SetTag("listener.tag", "visible");
+            activity.AddEvent(new SD.ActivityEvent("listener-event"));
         });
         using var scope = (Scope)tracer.StartActive("manual");
         scope.Span.StartTime.Should().Be(start);
         scope.Span.ResourceName.Should().Be("from-listener");
         scope.Span.GetTag("listener.tag").Should().Be("visible");
+        scope.Span.SpanEvents.Should().ContainSingle().Which.Name.Should().Be("listener-event");
     }
 
     [Fact]

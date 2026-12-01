@@ -31,21 +31,29 @@ Framework runtime behavior remains unverified.
 ## Internal span abstraction
 
 `Datadog.Trace.Span` and its `ISpan` implementation are unchanged. Scopes,
-trace buffering, sampling, processors, and serializers consume `TraceSpan`.
-Its default implementation adapts an existing `Span`, with a weak-key cache
-preserving adapter identity when the original span finishes itself. The cache
-does not extend the lifetime of abandoned spans.
+trace buffering, sampling, processors, and serializers consume the
+`TraceSpan` contract, whose Datadog metadata helpers operate on each implementation's
+own storage.
 
-`ActivityBackedSpan` overrides resource name, start time, duration, and completion.
-Every pipeline consumer retains that implementation and reads the Activity's live
-values, including changes made by Activity stop callbacks before sampling and
-serialization. There is no completion-time snapshot into a normal span. A normal
-`Span` is retained only to reuse Datadog metadata and special-tag behavior; it
-is never independently completed or submitted to the pipeline.
+The default `TraceSpan` constructor wraps an existing `Span`. A weak-key cache
+preserves adapter identity when the original span finishes itself. The cache does not extend the
+lifetime of abandoned spans and contains entries only for native-storage spans.
 
-This introduces an adapter allocation for ordinary spans and weak-cache lookups
-when adapting them. Activity-backed spans also retain the metadata span. The
-performance and allocation costs require measurement before production adoption.
+`ActivityBackedSpan` reads resource name, start time, duration, string tags, and events
+from `ActivityBackingStore`. It owns operation name, type, error state, links,
+and the OpenTelemetry-semantics flag directly. Service metadata remains
+on its `SpanContext`; numeric metrics and structured metadata use the backing
+store's inherited `TagsList` storage. No inner `Span` is allocated or retained,
+and Activity-backed spans use a protected constructor that does not create or
+register native Span storage.
+
+Every pipeline consumer retains the selected implementation and reads the
+Activity's live values, including changes made by stop callbacks before sampling
+and serialization. There is no completion-time snapshot into a normal span.
+
+Ordinary spans still incur an adapter allocation and weak-cache lookups.
+Activity-backed spans retain their Activity, backing store, and duck proxies.
+The performance and allocation costs require measurement before production adoption.
 
 ## Storage and ownership
 
@@ -56,13 +64,21 @@ performance and allocation costs require measurement before production adoption.
 | Start time and duration | Activity; ActivityBackedSpan reads and writes this storage |
 | Resource name | Activity.DisplayName |
 | Ordinary string tags | Activity.TagObjects, through ActivityBackingStore |
+| Events | Activity.Events; Datadog AddEvent writes to the Activity immediately, and the pipeline reads a live view |
 | Operation name | Datadog retains its mutable operation name; Activity.OperationName is its initial name |
-| Service, span type, error, numeric metrics, meta_struct, links, events | Existing Datadog storage |
+| Service, span type, error, numeric metrics, meta_struct, links | Existing Datadog storage |
 | Trace sampling, trace tags, buffering, processors, serialization and transport | Existing Datadog pipeline |
 
 Special tags such as `env`, `version`, and `manual.keep` retain their existing
 Datadog semantics. Typed integration tag classes are deliberately outside the
 experiment; many integrations set those properties directly.
+
+Events added through either API, including in Activity stop callbacks, are visible
+to Datadog serialization without a second stored event list. Event attributes
+follow Activity's semantics: its event constructor copies the supplied tags and
+discards null-valued tags. Links retain their
+existing Datadog implementation: DiagnosticSource 6-8 only accepts Activity links
+at creation, while `Activity.AddLink` requires version 9+.
 
 Activities use the source `Datadog.Trace.ActivityBackedSpans`. A dedicated listener
 requests `AllData` to guarantee a backing object without requiring an external
@@ -108,7 +124,9 @@ dotnet test tracer/test/Datadog.Trace.Tests/Datadog.Trace.Tests.csproj \
 
 The existing `SpanTests` contracts also run in two fixtures: `SpanTests` uses the
 original storage, and `ActivityBackedSpanContractTests` inherits the same tests with Activity
-storage enabled. All 75 existing assertion lines are unchanged. Creation helpers
+storage enabled. Event attributes are compared by value because Activity owns their
+collection; additional cases cover special tags,
+manual sampling, numeric pseudo-tags, and mutations after completion. Creation helpers
 assert which storage was actually selected, so fallback cannot produce a false pass.
 They also close test scopes and Activities during teardown. The native fixture
 runs through the `TraceSpan` adapter; `TraceSpanTests` separately verifies direct
@@ -131,8 +149,8 @@ dotnet test tracer/test/Datadog.Trace.Tests/Datadog.Trace.Tests.csproj \
   -f net8.0 --filter 'FullyQualifiedName~Datadog.Trace.Tests.SpanTests.|FullyQualifiedName~Datadog.Trace.Tests.ActivityBackedSpanContractTests.'
 ```
 
-On both .NET 6 and .NET 8, the same 27 cases run for each fixture. Original storage
-passes all 27; Activity storage passes 26 and fails
+Both fixtures run the same contract cases. The original cases pass with native
+storage; Activity storage retains the known failure in
 `Finish_EndTimeInThePast_DurationIs0`: the contract expects zero, but the Activity
 path returns one tick. That failure remains enabled to expose the parity gap.
 

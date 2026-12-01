@@ -6,10 +6,13 @@
 #nullable enable
 
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Handlers;
+using Datadog.Trace.Activity.Helpers;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Propagators;
@@ -29,6 +32,7 @@ internal sealed class ActivityBackingStore : TagsList
 
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<ActivityBackingStore>();
     private static readonly Lazy<Factory?> ActivityFactory = new(CreateFactory);
+    private ActivityEventCollection? _events;
 
     private ActivityBackingStore(IActivity6 activity, SpanContext context)
     {
@@ -41,6 +45,10 @@ internal sealed class ActivityBackingStore : TagsList
     internal SpanContext Context { get; }
 
     internal object? PreviousActivity { get; set; }
+
+    // The view reads Activity.Events on every enumeration, including after stop callbacks.
+    // No second event list or completion-time snapshot is retained by Datadog.
+    internal IReadOnlyCollection<SpanEvent>? Events => Activity.HasEvents() ? _events ??= new ActivityEventCollection(Activity) : null;
 
     public override string? GetTag(string key) => Activity.GetTagItem(key) as string;
 
@@ -78,6 +86,8 @@ internal sealed class ActivityBackingStore : TagsList
     public static bool ShouldListenTo<T>(T source)
         where T : IActivitySource
         => source.Name == SourceName;
+
+    internal void AddEvent(SpanEvent spanEvent) => ActivityFactory.Value!.AddEvent(Activity, spanEvent);
 
     internal void Finish(TimeSpan duration)
     {
@@ -123,12 +133,59 @@ internal sealed class ActivityBackingStore : TagsList
         return new Factory(sourceType);
     }
 
+    private sealed class ActivityEventCollection : IReadOnlyCollection<SpanEvent>
+    {
+        private readonly IActivity6 _activity;
+
+        internal ActivityEventCollection(IActivity6 activity) => _activity = activity;
+
+        public int Count
+        {
+            get
+            {
+                var events = _activity.Events;
+                if (events is ICollection collection)
+                {
+                    return collection.Count;
+                }
+
+                var count = 0;
+                foreach (var activityEvent in events)
+                {
+                    count++;
+                }
+
+                return count;
+            }
+        }
+
+        public IEnumerator<SpanEvent> GetEnumerator()
+        {
+            foreach (var item in _activity.Events)
+            {
+                var activityEvent = item.DuckCast<ActivityEvent>();
+                List<KeyValuePair<string, object>>? attributes = null;
+                foreach (var tag in activityEvent.Tags)
+                {
+                    (attributes ??= []).Add(new(tag.Key, tag.Value!));
+                }
+
+                yield return new SpanEvent(activityEvent.Name, activityEvent.Timestamp, attributes);
+            }
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     private sealed class Factory
     {
         private readonly object _source;
         private readonly MethodInfo _createActivity;
         private readonly MethodInfo _parseContext;
         private readonly ConstructorInfo _createContext;
+        private readonly ConstructorInfo _createEvent;
+        private readonly ConstructorInfo _createEventTags;
+        private readonly MethodInfo _addEvent;
         private readonly PropertyInfo _current;
         private readonly object _emptyContext;
         private readonly object _kind;
@@ -142,12 +199,18 @@ internal sealed class ActivityBackingStore : TagsList
             var samplingResultType = assembly.GetType("System.Diagnostics.ActivitySamplingResult", throwOnError: true)!;
             var sampleActivityType = assembly.GetType("System.Diagnostics.SampleActivity`1", throwOnError: true)!;
             var listenerType = assembly.GetType("System.Diagnostics.ActivityListener", throwOnError: true)!;
+            var activityType = assembly.GetType("System.Diagnostics.Activity", throwOnError: true)!;
+            var eventType = assembly.GetType("System.Diagnostics.ActivityEvent", throwOnError: true)!;
+            var tagsType = assembly.GetType("System.Diagnostics.ActivityTagsCollection", throwOnError: true)!;
 
             _createActivity = sourceType.GetMethods().Single(
                 m => m.Name == "CreateActivity" && m.GetParameters() is { Length: 6 } parameters && parameters[2].ParameterType == activityContextType);
             _parseContext = activityContextType.GetMethod("Parse", [typeof(string), typeof(string)])!;
             _createContext = activityContextType.GetConstructors().Single(c => c.GetParameters().Length == 5);
-            _current = assembly.GetType("System.Diagnostics.Activity", throwOnError: true)!.GetProperty("Current")!;
+            _createEvent = eventType.GetConstructor([typeof(string), typeof(DateTimeOffset), tagsType])!;
+            _createEventTags = tagsType.GetConstructor([typeof(IEnumerable<KeyValuePair<string, object>>)])!;
+            _addEvent = activityType.GetMethod("AddEvent", [eventType])!;
+            _current = activityType.GetProperty("Current")!;
             _emptyContext = Activator.CreateInstance(activityContextType)!;
             _kind = Enum.ToObject(assembly.GetType("System.Diagnostics.ActivityKind", throwOnError: true)!, 0);
             _idFormat = Enum.ToObject(assembly.GetType("System.Diagnostics.ActivityIdFormat", throwOnError: true)!, (int)ActivityIdFormat.W3C);
@@ -231,6 +294,13 @@ internal sealed class ActivityBackingStore : TagsList
                 // Creation and activation are separate. Scope activation makes it current.
                 _current.SetValue(null, previous);
             }
+        }
+
+        internal void AddEvent(IActivity6 activity, SpanEvent spanEvent)
+        {
+            var tags = spanEvent.Attributes is null ? null : _createEventTags.Invoke([spanEvent.Attributes]);
+            var activityEvent = _createEvent.Invoke([spanEvent.Name, spanEvent.Timestamp, tags]);
+            _addEvent.Invoke(activity.Instance, [activityEvent]);
         }
 
         private object CreateParentContext(ISpanContext parent, string? currentTraceId, string? currentSpanId)
