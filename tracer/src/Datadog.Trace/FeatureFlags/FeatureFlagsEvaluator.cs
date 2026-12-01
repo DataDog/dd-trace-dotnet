@@ -406,6 +406,7 @@ namespace Datadog.Trace.FeatureFlags
         }
 
         // The comparison that the membership index reproduces.
+        [TestingAndPrivateOnly]
         internal static bool ScanOneOf(object attributeValue, object? conditionValue)
         {
             if (conditionValue is not IEnumerable enumerable)

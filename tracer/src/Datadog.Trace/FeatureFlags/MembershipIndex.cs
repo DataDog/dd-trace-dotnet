@@ -86,7 +86,9 @@ internal sealed class MembershipIndex
             return null;
         }
 
-        Dictionary<string, byte>? strings = null;
+        // Two passes, so that the string table is sized for its own keys: a list of numeric IDs puts
+        // nearly every key in the integer table.
+        List<KeyValuePair<string, byte>>? texts = null;
         List<KeyValuePair<long, byte>>? integers = null;
         List<JToken>? cultureSensitive = null;
         List<JToken>? unindexed = null;
@@ -132,8 +134,17 @@ internal sealed class MembershipIndex
             }
             else
             {
-                strings ??= new Dictionary<string, byte>(values.Count, StringComparer.Ordinal);
-                strings[text] = strings.TryGetValue(text, out var existing) ? (byte)(existing | flag) : flag;
+                (texts ??= []).Add(new KeyValuePair<string, byte>(text, flag));
+            }
+        }
+
+        Dictionary<string, byte>? strings = null;
+        if (texts is not null)
+        {
+            strings = new Dictionary<string, byte>(texts.Count, StringComparer.Ordinal);
+            foreach (var pair in texts)
+            {
+                strings[pair.Key] = strings.TryGetValue(pair.Key, out var existing) ? (byte)(existing | pair.Value) : pair.Value;
             }
         }
 
@@ -295,27 +306,23 @@ internal sealed class MembershipIndex
             return 0;
         }
 
-        var mask = _integerKeys.Length - 1;
-        var slot = (int)(((ulong)key * Fibonacci) >> _integerShift);
-        var probes = 1;
-        while (_integerFlags![slot] != 0 && _integerKeys[slot] != key)
-        {
-            slot = (slot + 1) & mask;
-            probes++;
-        }
-
+        FindSlot(key, out var probes);
         return probes;
     }
 
-    private int FindSlot(long key)
+    private int FindSlot(long key) => FindSlot(key, out _);
+
+    private int FindSlot(long key, out int probes)
     {
         // The high bits of the product: small integers and powers of two have zero low bits, and
         // a slot from the low bits would put them all in one place.
         var mask = _integerKeys!.Length - 1;
         var slot = (int)(((ulong)key * Fibonacci) >> _integerShift);
+        probes = 1;
         while (_integerFlags![slot] != 0 && _integerKeys[slot] != key)
         {
             slot = (slot + 1) & mask;
+            probes++;
         }
 
         return slot;

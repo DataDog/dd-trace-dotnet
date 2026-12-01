@@ -30,8 +30,8 @@ internal sealed class ConditionConfiguration
         {
             _value = value;
 
-            // Only ONE_OF and NOT_ONE_OF take a list, and the parser sets each value once, so
-            // the index is built when the configuration is parsed.
+            // Rebuilt on each assignment, which the parser makes while it reads the configuration.
+            // Only a JArray gets an index.
             Membership = value is JArray list ? MembershipIndex.Build(list) : null;
         }
     }
