@@ -7,6 +7,7 @@
 
 using System;
 using Datadog.Trace.Activity.DuckTypes;
+using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Util;
 
 namespace Datadog.Trace.Activity.Handlers
@@ -56,7 +57,7 @@ namespace Datadog.Trace.Activity.Handlers
                 return;
             }
 
-            if ((activity.Parent is not { } parent || parent.StartTimeUtc < span.StartTime.UtcDateTime)
+            if ((activity.Parent is not { } parent || parent.DuckCast<ActivityParent>().StartTimeUtc < span.StartTime.UtcDateTime)
              && activity.SpanId is not null
              && activity.TraceId is not null)
             {

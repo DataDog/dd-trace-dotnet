@@ -50,7 +50,7 @@ namespace Datadog.Trace.Activity.Handlers
                 return;
             }
 
-            ActivityHandlerCommon.ActivityStarted(IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
+            ActivityHandlerCommon.ActivityStarted(IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags());
         }
 
         public void LegacyActivityStarted<T>(string sourceName, T activity)
@@ -62,7 +62,7 @@ namespace Datadog.Trace.Activity.Handlers
                 return;
             }
 
-            ActivityHandlerCommon.LegacyActivityStarted(IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
+            ActivityHandlerCommon.LegacyActivityStarted(IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags());
         }
 
         public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
@@ -98,7 +98,7 @@ namespace Datadog.Trace.Activity.Handlers
                 return;
             }
 
-            if (TryTakeQuartzScope(activity, out var scope))
+            if (TryTakeLegacyQuartzScope(activity, out var scope))
             {
                 // Finish the span manually
                 EnhanceLegacyActivityMetadata(activity);
@@ -113,30 +113,39 @@ namespace Datadog.Trace.Activity.Handlers
             }
         }
 
-        // Find the scope and remove the mapping before the common handler processes it
+        // Find the scope and remove it before the common handler processes it
         private static bool TryTakeQuartzScope<T>(T activity, [NotNullWhen(true)] out Scope? scope)
+            where T : IActivity5
+            => LogTakeResult(activity, ActivityScopeStore.TryTake(activity, out scope));
+
+        private static bool TryTakeLegacyQuartzScope<T>(T activity, [NotNullWhen(true)] out Scope? scope)
             where T : IActivity
         {
-            var key = ActivityKey.From(activity);
-
-            if (key.IsValid() && ActivityHandlerCommon.ActivityMappingById.TryRemove(key, out var activityMapping) && activityMapping.Scope is { Span: not null } foundScope)
+            if (activity.Instance is { } activityInstance)
             {
-                if (Log.IsEnabled(LogEventLevel.Debug))
-                {
-                    Log.Debug("ActivityStopped: Processing span for activity '{ActivityId}'", activity.Id);
-                }
-
-                scope = foundScope;
-                return true;
-            }
-
-            if (Log.IsEnabled(LogEventLevel.Debug))
-            {
-                Log.Debug("Could not find span for activity '{ActivityId}' with key '{Key}'", activity.Id, key);
+                return LogTakeResult(activity, ActivityScopeStore.TryTakeLegacy(activityInstance, out scope));
             }
 
             scope = null;
-            return false;
+            return LogTakeResult(activity, found: false);
+        }
+
+        private static bool LogTakeResult<T>(T activity, bool found)
+            where T : IActivity
+        {
+            if (Log.IsEnabled(LogEventLevel.Debug))
+            {
+                if (found)
+                {
+                    Log.Debug("ActivityStopped: Processing span for activity '{ActivityId}'", activity.Id);
+                }
+                else
+                {
+                    Log.Debug("Could not find span for activity '{ActivityId}'", activity.Id);
+                }
+            }
+
+            return found;
         }
     }
 }

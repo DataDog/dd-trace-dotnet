@@ -4,12 +4,11 @@
 // </copyright>
 
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
-using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Handlers;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
-using Datadog.Trace.DuckTyping;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using FluentAssertions;
@@ -32,8 +31,7 @@ public class ActivityReparentingTests
     public async Task ChildIsReparentedUnderActiveSpan_OnlyWhenItsParentIsOlder(int parentStartOffsetSeconds, bool expectReparented)
     {
         var parentStartOffset = TimeSpan.FromSeconds(parentStartOffsetSeconds);
-        await using var tracer = TracerHelper.Create(new TracerSettings(), agentWriter: Mock.Of<IAgentWriter>());
-        TracerRestorerAttribute.SetTracer(tracer);
+        await using var tracer = CreateTracer();
 
         using var activeScope = (Scope)tracer.StartActive("active-span");
         var activeSpan = activeScope.Span;
@@ -71,6 +69,253 @@ public class ActivityReparentingTests
             handler.StopActivity(SourceName, child);
 
             parent.Stop();
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task ExplicitContext_OfALiveActivityInTheActiveScopeChain_ResolvesToItsSpan(int depth)
+    {
+        await using var tracer = CreateTracer();
+        var handler = new DefaultActivityHandler();
+        var activities = new ActivityStack(handler);
+
+        try
+        {
+            var target = activities.Start(SD.ActivityIdFormat.W3C);
+            for (var i = 1; i < depth; i++)
+            {
+                activities.Start(SD.ActivityIdFormat.W3C);
+            }
+
+            var child = activities.Start(SD.ActivityIdFormat.W3C, a => a.SetParentId(target.TraceId, target.SpanId));
+            child.Parent.Should().BeNull("an explicit parent context means the Activity has no Parent object");
+
+            var targetSpan = GetSpan(target);
+            var childSpan = GetSpan(child);
+            childSpan.Context.ParentId.Should().Be(targetSpan.SpanId);
+            childSpan.Context.TraceContext.Should().BeSameAs(targetSpan.Context.TraceContext, "a local parent keeps the child in the same trace segment");
+        }
+        finally
+        {
+            activities.StopAll();
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitContext_FromADifferentTrace_IsTreatedAsRemote()
+    {
+        await using var tracer = CreateTracer();
+        var handler = new DefaultActivityHandler();
+        var activities = new ActivityStack(handler);
+
+        try
+        {
+            var current = activities.Start(SD.ActivityIdFormat.W3C);
+            var remoteTraceId = SD.ActivityTraceId.CreateRandom();
+            var remoteSpanId = SD.ActivitySpanId.CreateRandom();
+
+            var child = activities.Start(SD.ActivityIdFormat.W3C, a => a.SetParentId(remoteTraceId, remoteSpanId));
+
+            var childSpan = GetSpan(child);
+            childSpan.Context.RawTraceId.Should().Be(remoteTraceId.ToHexString());
+            childSpan.Context.ParentId.Should().Be(Convert.ToUInt64(remoteSpanId.ToHexString(), 16));
+            childSpan.Context.TraceContext.Should().NotBeSameAs(GetSpan(current).Context.TraceContext);
+        }
+        finally
+        {
+            activities.StopAll();
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitContext_OfALiveActivityOutsideTheActiveScopeChain_IsTreatedAsRemote()
+    {
+        await using var tracer = CreateTracer();
+        var handler = new DefaultActivityHandler();
+        var activities = new ActivityStack(handler);
+        SD.Activity otherFlow = null;
+
+        try
+        {
+            var current = activities.Start(SD.ActivityIdFormat.W3C);
+
+            // Started in a different async flow, so it's in the same trace but not in our active scope chain
+            otherFlow = await Task.Run(
+                () =>
+                {
+                    var activity = new SD.Activity("other-flow");
+                    activity.SetIdFormat(SD.ActivityIdFormat.W3C);
+                    activity.Start();
+                    handler.StartActivity(SourceName, activity);
+                    return activity;
+                });
+
+            var otherFlowSpan = GetSpan(otherFlow);
+            otherFlowSpan.Context.TraceContext.Should().BeSameAs(GetSpan(current).Context.TraceContext, "the other flow inherited the active trace");
+
+            var child = activities.Start(SD.ActivityIdFormat.W3C, a => a.SetParentId(otherFlow.TraceId, otherFlow.SpanId));
+
+            var childSpan = GetSpan(child);
+            childSpan.Context.ParentId.Should().Be(otherFlowSpan.SpanId);
+            childSpan.Context.TraceContext.Should().NotBeSameAs(otherFlowSpan.Context.TraceContext, "only parents in the active scope chain are resolved locally");
+        }
+        finally
+        {
+            activities.StopAll();
+            if (otherFlow is not null)
+            {
+                otherFlow.Stop();
+                handler.StopActivity(SourceName, otherFlow);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Hierarchical_WithAParentObject_UsesTheParentActivitysSpan()
+    {
+        await using var tracer = CreateTracer();
+        var handler = new DefaultActivityHandler();
+        var activities = new ActivityStack(handler);
+
+        try
+        {
+            var parent = activities.Start(SD.ActivityIdFormat.Hierarchical);
+
+            // A manual span in between, so that the active span is not the parent Activity's span
+            using var manualScope = tracer.StartActive("manual");
+
+            var child = activities.Start(SD.ActivityIdFormat.Hierarchical);
+            child.Parent.Should().BeSameAs(parent);
+
+            GetSpan(child).Context.ParentId.Should().Be(GetSpan(parent).SpanId);
+        }
+        finally
+        {
+            activities.StopAll();
+        }
+    }
+
+    [Fact]
+    public async Task Hierarchical_WithAnExplicitParentIdOfTheCurrentActivity_UsesTheActiveSpan()
+    {
+        await using var tracer = CreateTracer();
+        var handler = new DefaultActivityHandler();
+        var activities = new ActivityStack(handler);
+
+        try
+        {
+            var parent = activities.Start(SD.ActivityIdFormat.Hierarchical);
+
+            var child = activities.Start(SD.ActivityIdFormat.Hierarchical, a => a.SetParentId(parent.Id!));
+            child.Parent.Should().BeNull();
+
+            GetSpan(child).Context.ParentId.Should().Be(GetSpan(parent).SpanId);
+        }
+        finally
+        {
+            activities.StopAll();
+        }
+    }
+
+    // Documents a known limitation: an explicit hierarchical parent ID is never resolved, so we use the active span
+    [Fact]
+    public async Task Hierarchical_WithAnExplicitParentIdOfAnAncestor_UsesTheActiveSpan()
+    {
+        await using var tracer = CreateTracer();
+        var handler = new DefaultActivityHandler();
+        var activities = new ActivityStack(handler);
+
+        try
+        {
+            var grandparent = activities.Start(SD.ActivityIdFormat.Hierarchical);
+            var parent = activities.Start(SD.ActivityIdFormat.Hierarchical);
+
+            var child = activities.Start(SD.ActivityIdFormat.Hierarchical, a => a.SetParentId(grandparent.Id!));
+
+            GetSpan(child).Context.ParentId.Should().Be(GetSpan(parent).SpanId);
+        }
+        finally
+        {
+            activities.StopAll();
+        }
+    }
+
+    [Fact]
+    public async Task StartingTheSameActivityTwice_CreatesASingleSpan()
+    {
+        await using var tracer = CreateTracer();
+        var handler = new DefaultActivityHandler();
+        var activities = new ActivityStack(handler);
+
+        try
+        {
+            var activity = activities.Start(SD.ActivityIdFormat.W3C);
+            var firstScope = tracer.ActiveScope;
+
+            handler.StartActivity(SourceName, activity);
+
+            tracer.ActiveScope.Should().BeSameAs(firstScope, "a second start must not create and activate another span");
+            activity.TryGetStoredScope(out var stored).Should().BeTrue();
+            stored.Should().BeSameAs(firstScope);
+        }
+        finally
+        {
+            activities.StopAll();
+        }
+    }
+
+    [Fact]
+    public async Task StoppingAnActivity_ReleasesItsScope()
+    {
+        await using var tracer = CreateTracer();
+        var handler = new DefaultActivityHandler();
+        var activities = new ActivityStack(handler);
+        var activity = activities.Start(SD.ActivityIdFormat.W3C);
+
+        activities.StopAll();
+
+        activity.TryGetStoredScope(out _).Should().BeFalse("a stopped Activity must not keep its trace alive");
+    }
+
+    private static ScopedTracer CreateTracer()
+    {
+        var tracer = TracerHelper.Create(new TracerSettings(), agentWriter: Mock.Of<IAgentWriter>());
+        TracerRestorerAttribute.SetTracer(tracer);
+        return tracer;
+    }
+
+    private static Span GetSpan(SD.Activity activity)
+    {
+        activity.TryGetStoredScope(out var scope).Should().BeTrue($"the handler should have created a span for {activity.OperationName}");
+        return scope!.Span;
+    }
+
+    // Starts activities through the handler, and stops them in reverse order
+    private sealed class ActivityStack(DefaultActivityHandler handler)
+    {
+        private readonly Stack<SD.Activity> _activities = new();
+
+        public SD.Activity Start(SD.ActivityIdFormat format, Action<SD.Activity> configure = null)
+        {
+            var activity = new SD.Activity($"activity-{_activities.Count}");
+            activity.SetIdFormat(format);
+            configure?.Invoke(activity);
+            activity.Start();
+            handler.StartActivity(SourceName, activity);
+            _activities.Push(activity);
+            return activity;
+        }
+
+        public void StopAll()
+        {
+            while (_activities.Count > 0)
+            {
+                var activity = _activities.Pop();
+                activity.Stop();
+                handler.StopActivity(SourceName, activity);
+            }
         }
     }
 }

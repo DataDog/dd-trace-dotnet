@@ -24,23 +24,22 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
 
         public static void OnStart(object processor, object activityData)
         {
+            // The OpenTelemetry SDK requires DiagnosticSource 5.0+, so the Activity always has the IActivity5 shape
             if (_getResourceDelegate is null
-                || !activityData.TryDuckCast<IActivity>(out var activity)
+                || !activityData.TryDuckCast<IActivity5>(out var activity)
                 || !processor.TryDuckCast<BaseProcessorStruct>(out var baseProcessor))
             {
                 return;
             }
 
-            var key = ActivityKey.From(activity);
-
-            if (key.IsValid() && ActivityHandlerCommon.ActivityMappingById.TryGetValue(key, out var activityMapping))
+            if (ActivityScopeStore.TryGet(activity, out var scope))
             {
                 if (baseProcessor.ParentProvider is not null)
                 {
                     var resourceObject = _getResourceDelegate(baseProcessor.ParentProvider);
                     if (resourceObject.TryDuckCast<IResource>(out var resource))
                     {
-                        var span = activityMapping.Scope.Span;
+                        var span = scope.Span;
                         foreach (var attribute in resource.Attributes)
                         {
                             span.SetTag(attribute.Key, attribute.Value?.ToString());
