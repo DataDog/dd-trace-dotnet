@@ -23,7 +23,9 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
     {
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ShadowStackTree));
 
-        private readonly AsyncLocal<TrackedStackFrameNode?> _trackedStackFrameActiveNode = new();
+        // Shared by every tree, so an execution context uses one AsyncLocal slot however many requests left a frame active in it.
+        private static readonly AsyncLocal<ActiveFrame?> ActiveFrames = new();
+
         private readonly HashSet<int> _uniqueSequencesLeaves = new();
         private readonly ConcurrentDictionary<TrackedStackFrameNode, Exception> _prematurelyUnwoundedFrames = new();
         private TrackedStackFrameNode? _trackedStackFrameRootNode;
@@ -35,7 +37,21 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             Owner = owner;
         }
 
-        public TrackedStackFrameNode? CurrentStackFrameNode => _trackedStackFrameActiveNode.Value;
+        public TrackedStackFrameNode? CurrentStackFrameNode
+        {
+            get
+            {
+                for (var frame = ActiveFrames.Value; frame is not null; frame = frame.Next)
+                {
+                    if (frame.Tree == this)
+                    {
+                        return frame.Node;
+                    }
+                }
+
+                return null;
+            }
+        }
 
         // The live tree the execution context held when this one began, tracked again once this one ends.
         public ShadowStackTree? Outer { get; private set; }
@@ -48,19 +64,21 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
         public TrackedStackFrameNode Enter(MethodBase method, bool isInvalidPath = false)
         {
-            _trackedStackFrameActiveNode.Value = new TrackedStackFrameNode(_trackedStackFrameActiveNode.Value, method, isInvalidPath);
-            return _trackedStackFrameActiveNode.Value;
+            var node = new TrackedStackFrameNode(CurrentStackFrameNode, method, isInvalidPath);
+            SetCurrentStackFrameNode(node);
+            return node;
         }
 
         public TrackedStackFrameNode EnterFake(MethodBase method)
         {
-            _trackedStackFrameActiveNode.Value = new FakeTrackedStackFrameNode(_trackedStackFrameActiveNode.Value, method);
-            return _trackedStackFrameActiveNode.Value;
+            var node = new FakeTrackedStackFrameNode(CurrentStackFrameNode, method);
+            SetCurrentStackFrameNode(node);
+            return node;
         }
 
         public bool Leave(TrackedStackFrameNode trackedStackFrameNode, Exception? exception)
         {
-            var currentActiveNode = _trackedStackFrameActiveNode.Value;
+            var currentActiveNode = CurrentStackFrameNode;
 
             // If the top of the shadow stack is different from the unwinding frame, we consider it to be 'prematurely unwounded' and keep it for future unwindings.
             if (trackedStackFrameNode != currentActiveNode)
@@ -89,14 +107,14 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 _trackedStackFrameRootNode = currentActiveNode;
             }
 
-            _trackedStackFrameActiveNode.Value = parent;
+            SetCurrentStackFrameNode(parent);
 
             // Try to handle previously collected prematurely unwounded frames.
             if (!_prematurelyUnwoundedFrames.IsEmpty &&
-                _trackedStackFrameActiveNode.Value != null &&
-                _prematurelyUnwoundedFrames.TryRemove(_trackedStackFrameActiveNode.Value, out var prematureException))
+                parent != null &&
+                _prematurelyUnwoundedFrames.TryRemove(parent, out var prematureException))
             {
-                Leave(_trackedStackFrameActiveNode.Value, prematureException);
+                Leave(parent, prematureException);
             }
 
             return _trackedStackFrameRootNode == currentActiveNode;
@@ -111,16 +129,11 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
         {
             var tree = new ExceptionStackTreeRecord();
 
-            if (_trackedStackFrameRootNode == null && _trackedStackFrameActiveNode.Value == null)
-            {
-                Log.Warning($"{nameof(ShadowStackTree)}: returning an empty tree.");
-                return tree;
-            }
-
-            var rootNode = _trackedStackFrameRootNode ?? _trackedStackFrameActiveNode.Value;
+            var rootNode = _trackedStackFrameRootNode ?? CurrentStackFrameNode;
 
             if (rootNode == null)
             {
+                Log.Warning($"{nameof(ShadowStackTree)}: returning an empty tree.");
                 return tree;
             }
 
@@ -163,12 +176,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
         public bool ContainsReport(Exception exceptionPath)
         {
-            if (_trackedStackFrameRootNode == null && _trackedStackFrameActiveNode.Value == null)
-            {
-                return false;
-            }
-
-            var rootNode = _trackedStackFrameRootNode ?? _trackedStackFrameActiveNode.Value;
+            var rootNode = _trackedStackFrameRootNode ?? CurrentStackFrameNode;
 
             return rootNode?.HasChildException(exceptionPath) == true;
         }
@@ -202,6 +210,38 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
             // Skip outer trees that already ended, so overlapping requests don't build a chain that keeps them all alive.
             Outer = Outer?.SkipEnded();
+        }
+
+        // Replaces this tree's entry, and drops the entries of trees that ended.
+        private void SetCurrentStackFrameNode(TrackedStackFrameNode? node)
+        {
+            ActiveFrame? others = null;
+            for (var frame = ActiveFrames.Value; frame is not null; frame = frame.Next)
+            {
+                if (frame.Tree != this && !frame.Tree.IsEnded)
+                {
+                    others = new ActiveFrame(frame.Tree, frame.Node, others);
+                }
+            }
+
+            ActiveFrames.Value = node is null || IsEnded ? others : new ActiveFrame(this, node, others);
+        }
+
+        // One tree's active frame in an execution context; Next holds the other trees' frames.
+        private sealed class ActiveFrame
+        {
+            public ActiveFrame(ShadowStackTree tree, TrackedStackFrameNode node, ActiveFrame? next)
+            {
+                Tree = tree;
+                Node = node;
+                Next = next;
+            }
+
+            public ShadowStackTree Tree { get; }
+
+            public TrackedStackFrameNode Node { get; }
+
+            public ActiveFrame? Next { get; }
         }
     }
 }

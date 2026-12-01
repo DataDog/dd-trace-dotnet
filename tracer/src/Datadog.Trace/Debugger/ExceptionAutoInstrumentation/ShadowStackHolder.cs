@@ -20,15 +20,17 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
         public static ShadowStackTree? ShadowStack
         {
-            // An ended tree in the execution context resolves to the live tree held before it, if any, never to the thread's tree.
-            get => ShadowStackTree.Value is { } tree ? tree.SkipEnded() : _lastShadowStackTreeOnThisThread;
+            // Never an ended tree: one in the execution context resolves to the live tree held before it, if any, never to the thread's tree.
+            get => ShadowStackTree.Value is { } tree ? tree.SkipEnded() : LiveTreeOnThisThread;
             set => ShadowStackTree.Value = value!;
         }
 
-        public static bool IsShadowStackTrackingEnabled => ShadowStack is { IsEnded: false };
+        // Reporting and tracking fall back to the thread's tree under the same rule: only while it hasn't ended.
+        private static ShadowStackTree? LiveTreeOnThisThread => _lastShadowStackTreeOnThisThread is { IsEnded: false } tree ? tree : null;
 
         /// <summary>
         /// Gets the live tree to track the current execution context on, or null when there is none.
+        /// For work running without the request's execution context, it creates a tree that ends with that request.
         /// </summary>
         public static ShadowStackTree? GetShadowStackForTracking()
         {
@@ -43,7 +45,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 return live;
             }
 
-            if (_lastShadowStackTreeOnThisThread is not { IsEnded: false } threadTree)
+            if (LiveTreeOnThisThread is not { } threadTree)
             {
                 return null;
             }

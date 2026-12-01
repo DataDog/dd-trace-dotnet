@@ -109,6 +109,7 @@
     <Compile Include="Controllers\ApiController.cs" />
     <Compile Include="Controllers\ConventionsController.cs" />
     <Compile Include="Controllers\ErrorController.cs" />
+    <Compile Include="Controllers\ExceptionReplayController.cs" />
     <Compile Include="Controllers\GraphqlController.cs" />
     <Compile Include="Controllers\HomeController.cs" />
     <Compile Include="Controllers\SyncParentController.cs" />

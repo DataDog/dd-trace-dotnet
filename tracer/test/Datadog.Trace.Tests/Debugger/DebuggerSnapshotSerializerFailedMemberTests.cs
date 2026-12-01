@@ -6,10 +6,11 @@
 #nullable enable
 
 using System;
-using Datadog.Trace.Debugger;
+using System.IO;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.Telemetry.Metrics;
+using Datadog.Trace.Vendors.Newtonsoft.Json;
 using FluentAssertions;
 using Newtonsoft.Json.Linq;
 using Xunit;
@@ -18,26 +19,29 @@ namespace Datadog.Trace.Tests.Debugger;
 
 public class DebuggerSnapshotSerializerFailedMemberTests
 {
-    [Fact]
-    public void Capture_WhenFieldFailsHalfWritten_LaterArgumentsAreCapturedInPlace()
-    {
-        var (arguments, incompleteReasons) = CaptureThenInt(new LinkHolder { Link = new ThrowingUri() }, typeof(LinkHolder));
+    private const string FailingValue = "fails when written";
+    private static readonly CaptureLimitInfo Limits = new(MaxReferenceDepth: 3, MaxCollectionSize: 100, MaxLength: 255, MaxFieldCount: 20);
 
-        ((string?)arguments.SelectToken("after.value")).Should().Be("42");
-        arguments.SelectToken("failing.after").Should().BeNull();
-        ((string?)arguments.SelectToken("failing.fields.Link.type")).Should().Be("Uri");
-        ShouldBeJsonNull(arguments.SelectToken("failing.fields.Link.value"));
+    [Fact]
+    public void Serialize_WhenFieldFailsHalfWritten_LaterMembersAreWrittenInPlace()
+    {
+        var (members, incompleteReasons) = SerializeThenInt(new TextHolder { Text = FailingValue }, typeof(TextHolder));
+
+        ((string?)members.SelectToken("after.value")).Should().Be("42");
+        members.SelectToken("failing.after").Should().BeNull();
+        ((string?)members.SelectToken("failing.fields.Text.type")).Should().Be("String");
+        ShouldBeJsonNull(members.SelectToken("failing.fields.Text.value"));
         HasRuntimeError(incompleteReasons).Should().BeTrue();
     }
 
     [Fact]
-    public void Capture_WhenArgumentFailsHalfWritten_LaterArgumentsAreCaptured()
+    public void Serialize_WhenMemberFailsHalfWritten_LaterMembersAreWritten()
     {
-        var (arguments, incompleteReasons) = CaptureThenInt(new ThrowingUri(), typeof(Uri));
+        var (members, incompleteReasons) = SerializeThenInt(FailingValue, typeof(string));
 
-        ((string?)arguments.SelectToken("after.value")).Should().Be("42");
-        ((string?)arguments.SelectToken("failing.type")).Should().Be("Uri");
-        ShouldBeJsonNull(arguments.SelectToken("failing.value"));
+        ((string?)members.SelectToken("after.value")).Should().Be("42");
+        ((string?)members.SelectToken("failing.type")).Should().Be("String");
+        ShouldBeJsonNull(members.SelectToken("failing.value"));
         HasRuntimeError(incompleteReasons).Should().BeTrue();
     }
 
@@ -47,44 +51,45 @@ public class DebuggerSnapshotSerializerFailedMemberTests
         token!.Type.Should().Be(JTokenType.Null);
     }
 
-    private static (JToken Arguments, uint IncompleteReasons) CaptureThenInt(object failing, Type failingType)
+    private static (JObject Members, uint IncompleteReasons) SerializeThenInt(object failing, Type failingType)
     {
-        var snapshotCreator = new DebuggerSnapshotCreator(
-            isFullSnapshot: true,
-            ProbeLocation.Method,
-            hasCondition: false,
-            tags: [],
-            new CaptureLimitInfo(MaxReferenceDepth: 3, MaxCollectionSize: 100, MaxLength: 255, MaxFieldCount: 20),
-            processTagsProvider: static () => null,
-            serviceNameProvider: static () => "test-service");
+        using var output = new StringWriter();
+        using var writer = new FailingValueWriter(output);
+        uint incompleteReasons = 0;
 
-        snapshotCreator.StartEntry();
-        snapshotCreator.CaptureArgument(failing, "failing", failingType);
-        snapshotCreator.CaptureArgument(42, "after", typeof(int));
-        snapshotCreator.EndEntry();
-        snapshotCreator.FinalizeSnapshot("Foo", "Bar", "foo");
+        writer.WriteStartObject();
+        DebuggerSnapshotSerializer.Serialize(failing, failingType, "failing", writer, Limits, ref incompleteReasons);
+        DebuggerSnapshotSerializer.Serialize(42, typeof(int), "after", writer, Limits, ref incompleteReasons);
+        writer.WriteEndObject();
+        writer.Flush();
 
-        var arguments = JObject.Parse(snapshotCreator.GetSnapshotJson()).SelectToken("$..entry.arguments");
-        arguments.Should().NotBeNull();
-        return (arguments!, snapshotCreator.IncompleteReasons);
+        return (JObject.Parse(output.ToString()), incompleteReasons);
     }
 
     private static bool HasRuntimeError(uint incompleteReasons)
         => (incompleteReasons & (1u << (int)MetricTags.DebuggerCaptureIncompleteReason.RuntimeError)) != 0;
 
-    private sealed class LinkHolder
+    private sealed class TextHolder
     {
-        public Uri? Link { get; set; }
+        public string? Text { get; set; }
     }
 
-    // The serializer calls ToString on Uri values. This one fails after the member's name and type are written.
-    private sealed class ThrowingUri : Uri
+    // Fails after the member's name, type and "value" property are written, as a value whose ToString throws would.
+    private sealed class FailingValueWriter : JsonTextWriter
     {
-        public ThrowingUri()
-            : base("http://localhost/")
+        public FailingValueWriter(TextWriter output)
+            : base(output)
         {
         }
 
-        public override string ToString() => throw new InvalidOperationException("ToString failed");
+        public override void WriteValue(string? value)
+        {
+            if (value == FailingValue)
+            {
+                throw new InvalidOperationException("Writing the value failed");
+            }
+
+            base.WriteValue(value);
+        }
     }
 }

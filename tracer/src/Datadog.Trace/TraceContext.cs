@@ -224,9 +224,10 @@ namespace Datadog.Trace
         public void AddSpan(Span span)
         {
             // first span added is the local root span
-            if (Interlocked.CompareExchange(ref _rootSpan, span, null) == null)
+            if (Interlocked.CompareExchange(ref _rootSpan, span, null) == null
+             && DebuggerManager.Instance.ExceptionReplay is { } exceptionReplay)
             {
-                _exceptionReplayShadowStack = DebuggerManager.Instance.ExceptionReplay?.BeginRequest();
+                _exceptionReplayShadowStack = exceptionReplay.BeginRequest();
             }
 
             lock (_rootSpan)

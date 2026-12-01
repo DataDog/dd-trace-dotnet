@@ -134,7 +134,6 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                         if (shadowStack.CurrentStackFrameNode is not { } currentNode)
                         {
                             // No active frame in this execution context, so there is no call path to record.
-                            Log.Debug("ExceptionReplayProcessor: No active frame while leaving with an exception. Probe Id: {ProbeId}", ProbeId);
                             return false;
                         }
 
