@@ -21,7 +21,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Azure;
 public class DataStreamsMonitoringAzureStorageQueuesTests : TracingIntegrationTest
 {
     public DataStreamsMonitoringAzureStorageQueuesTests(ITestOutputHelper output)
-        : base("Samples.DataStreams.AzureStorageQueues", output)
+        : base("DataStreams.AzureStorageQueues", output)
     {
     }
 
