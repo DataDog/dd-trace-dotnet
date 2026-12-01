@@ -204,6 +204,12 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
         // Frames aren't disposed: work the request left running may still be leaving them.
         public void End()
         {
+            // Tracking calls this on every hit in a context that keeps an ended tree.
+            if (_isEnded)
+            {
+                return;
+            }
+
             _isEnded = true;
             _trackedStackFrameRootNode = null;
             _prematurelyUnwoundedFrames.Clear();

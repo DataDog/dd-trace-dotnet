@@ -159,6 +159,57 @@ public class ExceptionReplayShadowStackTests
     }
 
     [Fact]
+    public void WorkWithoutRequestExecutionContext_AfterItsRequestEnded_IsTrackedForTheNextRequest()
+    {
+        var method = typeof(ExceptionReplayShadowStackTests).GetMethod(nameof(InstrumentedMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
+        var contextWithoutRequest = ExecutionContext.Capture()!;
+        var exception = new InvalidOperationException();
+        ShadowStackTree? first = null;
+        ShadowStackTree? second = null;
+
+        try
+        {
+            // One context for all the work, as a background loop's, while requests run on the same thread in their own contexts.
+            ExecutionContext.Run(
+                contextWithoutRequest.CreateCopy(),
+                _ =>
+                {
+                    first = BeginRequestInItsOwnContext(contextWithoutRequest);
+                    var forFirst = ShadowStackHolder.GetShadowStackForTracking()!;
+                    forFirst.Leave(forFirst.Enter(method), exception);
+                    forFirst.ContainsReport(exception).Should().BeTrue();
+
+                    // No live request on the thread: the context has no tree, and the ended one lets go of its frames.
+                    ShadowStackHolder.EndRequest(first);
+                    ShadowStackHolder.ShadowStack.Should().BeNull();
+                    ShadowStackHolder.GetShadowStackForTracking().Should().BeNull();
+                    ShadowStackHolder.GetShadowStackForTracking().Should().BeNull();
+                    forFirst.ContainsReport(exception).Should().BeFalse();
+
+                    second = BeginRequestInItsOwnContext(contextWithoutRequest);
+                    ShadowStackHolder.ShadowStack.Should().BeSameAs(second);
+                    var forSecond = ShadowStackHolder.GetShadowStackForTracking();
+                    forSecond.Should().NotBeNull().And.NotBeSameAs(forFirst);
+                    forSecond!.Owner.Should().BeSameAs(second);
+                    ShadowStackHolder.ShadowStack.Should().BeSameAs(forSecond);
+                },
+                null);
+        }
+        finally
+        {
+            if (first is not null)
+            {
+                ShadowStackHolder.EndRequest(first);
+            }
+
+            if (second is not null)
+            {
+                ShadowStackHolder.EndRequest(second);
+            }
+        }
+    }
+
+    [Fact]
     public void Process_AfterRequestEnded_DoesNotTrackFrames()
     {
         var method = typeof(ExceptionReplayShadowStackTests).GetMethod(nameof(InstrumentedMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
@@ -314,6 +365,14 @@ public class ExceptionReplayShadowStackTests
         var frame = new WeakReference(tree.Enter(method));
         ShadowStackHolder.EndRequest(tree);
         return frame;
+    }
+
+    // The request runs on this thread, in an execution context of its own.
+    private static ShadowStackTree BeginRequestInItsOwnContext(ExecutionContext context)
+    {
+        ShadowStackTree? tree = null;
+        ExecutionContext.Run(context.CreateCopy(), _ => tree = ShadowStackHolder.BeginRequest(), null);
+        return tree!;
     }
 
     private static void InstrumentedMethod()

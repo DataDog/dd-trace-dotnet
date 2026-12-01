@@ -297,7 +297,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 var resultCallStackTree = rootSpan != null && ShadowStackHolder.ShadowStack is { } shadowStack
                                               ? shadowStack.CreateResultReport(exceptionPath: exception)
                                               : null;
-                if (resultCallStackTree == null || resultCallStackTree.Frames.Count == 0)
+                if (rootSpan == null || resultCallStackTree == null || resultCallStackTree.Frames.Count == 0)
                 {
                     Log.Warning("ExceptionTrackManager: Checking why there are no frames captured for exception: {Exception}.", exception.ToString());
 
@@ -352,12 +352,6 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 }
                 else
                 {
-                    if (rootSpan == null)
-                    {
-                        Log.Error("The RootSpan is null in the branch of extracting snapshots. Should not happen. Exception: {Exception}", exception.ToString());
-                        return;
-                    }
-
                     var exceptionCaptureId = Guid.NewGuid().ToString();
 
                     // Attach tags to the root span

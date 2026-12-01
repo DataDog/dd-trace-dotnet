@@ -20,8 +20,8 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
         public static ShadowStackTree? ShadowStack
         {
-            // Never an ended tree: one in the execution context resolves to the live tree held before it, if any, never to the thread's tree.
-            get => ShadowStackTree.Value is { } tree ? tree.SkipEnded() : LiveTreeOnThisThread;
+            // Never an ended tree: a request's tree in the execution context resolves to the live tree held before it, if any, never to the thread's tree.
+            get => CountedTree(ShadowStackTree.Value) is { } tree ? tree.SkipEnded() : LiveTreeOnThisThread;
             set => ShadowStackTree.Value = value!;
         }
 
@@ -30,11 +30,12 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
         /// <summary>
         /// Gets the live tree to track the current execution context on, or null when there is none.
-        /// For work running without the request's execution context, it creates a tree that ends with that request.
+        /// For work running without the request's execution context, it creates a tree that ends with that request, and a new one for a later request.
         /// </summary>
         public static ShadowStackTree? GetShadowStackForTracking()
         {
-            if (ShadowStackTree.Value is { } current)
+            var contextTree = ShadowStackTree.Value;
+            if (CountedTree(contextTree) is { } current)
             {
                 var live = current.SkipEnded();
                 if (live is not null)
@@ -44,6 +45,9 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
                 return live;
             }
+
+            // The context can outlive the request, as a background loop's does: release the frames its ended tree kept.
+            contextTree?.End();
 
             if (LiveTreeOnThisThread is not { } threadTree)
             {
@@ -84,5 +88,8 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             ShadowStackTree.Value = null;
             _lastShadowStackTreeOnThisThread = null;
         }
+
+        // A tree made for work without the request's execution context counts only until its request ends; then the context has no tree.
+        private static ShadowStackTree? CountedTree(ShadowStackTree? contextTree) => contextTree is { Owner: not null, IsEnded: true } ? null : contextTree;
     }
 }
