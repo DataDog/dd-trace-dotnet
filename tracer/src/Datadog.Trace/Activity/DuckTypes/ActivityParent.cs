@@ -11,7 +11,7 @@ using Datadog.Trace.DuckTyping;
 namespace Datadog.Trace.Activity.DuckTypes
 {
     /// <summary>
-    /// The parent Activity fields we read, copied by value so reading <see cref="IActivity.Parent"/> doesn't allocate a proxy.
+    /// The parent Activity fields we read, copied by value from <see cref="IActivity.Parent"/> so reading them doesn't allocate a proxy.
     /// </summary>
     [DuckCopy]
     internal struct ActivityParent
