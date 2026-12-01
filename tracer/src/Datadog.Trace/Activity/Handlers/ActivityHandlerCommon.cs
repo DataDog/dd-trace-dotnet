@@ -6,15 +6,11 @@
 #nullable enable
 
 using System;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Threading;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
-using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Serilog.Events;
@@ -27,26 +23,12 @@ namespace Datadog.Trace.Activity.Handlers
         private const int MaxParentSearchDepth = 32;
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ActivityHandlerCommon));
-        internal static readonly ConcurrentDictionary<ActivityKey, ActivityMapping> ActivityMappingById = new();
-
-        // Periodic sweep that handles two reliability cases that the hot-path Stop callback
-        // cannot: 1. Activities the customer abandoned without calling Stop (their WeakReference
-        // target is GC'd); 2. Activities whose Stop fired but our listener callback missed.
-        private static readonly TimeSpan ReconciliationInterval = TimeSpan.FromSeconds(10);
-
-        // Activity.Stop() sets Duration before our listener callback runs. The sweep can race
-        // that callback, so we only treat a stopped activity as "missed" once it's been stopped
-        // long enough that an in-flight listener would have completed.
-        private static readonly TimeSpan MissedStopGracePeriod = TimeSpan.FromMinutes(1);
 
         // Activity.StartTimeUtc comes from DateTime.UtcNow while Span.StartTime comes from
         // TraceClock (a Stopwatch-based clock calibrated against DateTime.UtcNow periodically).
         // The two sources can drift apart, so when comparing parent/child ordering across them
         // we allow a small tolerance to avoid spurious "parent appears newer than child" results.
         private static readonly TimeSpan ParentReorderingClockSkewTolerance = TimeSpan.FromMilliseconds(50);
-
-        private static int _sweepInProgress;
-        private static Timer? _reconciliationTimer;
 
         /// <summary>
         /// Handles when a new Activity is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
@@ -459,176 +441,6 @@ namespace Datadog.Trace.Activity.Handlers
             }
         }
 
-        internal static void StartReconciliationLoop()
-        {
-            if (Volatile.Read(ref _reconciliationTimer) is not null)
-            {
-                return;
-            }
-
-            var timer = new Timer(static _ => RunReconciliationSweep(), state: null, dueTime: ReconciliationInterval, period: ReconciliationInterval);
-            if (Interlocked.CompareExchange(ref _reconciliationTimer, timer, null) is not null)
-            {
-                // Another thread won the race and already started the loop
-                timer.Dispose();
-            }
-        }
-
-        internal static void StopReconciliationLoop()
-        {
-            var timer = Interlocked.Exchange(ref _reconciliationTimer, null);
-            timer?.Dispose();
-        }
-
-        internal static void RunReconciliationSweep()
-        {
-            // Skip if a sweep is already in flight (Timer callbacks can overlap on the threadpool).
-            if (Interlocked.CompareExchange(ref _sweepInProgress, 1, 0) == 1)
-            {
-                return;
-            }
-
-            try
-            {
-                // Activities whose end time is at or after missedStopCutoff are considered "still
-                // in the grace period" and skipped — the listener callback may still be in flight.
-                var result = ReconcileSweepCore(ActivityMappingById, missedStopCutoff: DateTime.UtcNow - MissedStopGracePeriod);
-                if ((result.GcCollected > 0 || result.MissedStop > 0) && Log.IsEnabled(LogEventLevel.Debug))
-                {
-                    Log.Debug<int, int, int>(
-                        "ActivityHandlerCommon: reconciliation swept {GcCollected} GC'd activities and {MissedStop} missed-Stop activities (iterated {Iterated})",
-                        result.GcCollected,
-                        result.MissedStop,
-                        result.Iterated);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "Error during Activity reconciliation sweep");
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _sweepInProgress, 0);
-            }
-        }
-
-        [TestingAndPrivateOnly]
-        internal static ReconciliationSweepResult ReconcileSweepCore(
-            ConcurrentDictionary<ActivityKey, ActivityMapping> mappings,
-            DateTime missedStopCutoff)
-        {
-            var gcCollected = 0;
-            var missedStop = 0;
-            var iterated = 0;
-
-            foreach (var kvp in mappings)
-            {
-                iterated++;
-                var activityRef = kvp.Value.Activity;
-
-                if (!activityRef.TryGetTarget(out var activityObject))
-                {
-                    // Activity was GC'd before Stop was called. Take ownership atomically; if
-                    // another thread already removed this entry, bail without closing.
-                    if (mappings.TryRemove(kvp.Key, out var owned) && owned.Scope is { Span: { } span } scope)
-                    {
-                        // Do some "clean up" of the span, to make sure it has sensible defaults
-                        // Roughly analogous to OtlpHelpers.AgentConvertSpan, but much more basic with extra assumption
-                        if (span.Tags is OpenTelemetryTags tags)
-                        {
-                            if (string.IsNullOrEmpty(tags.SpanKind))
-                            {
-                                tags.SpanKind = SpanKinds.Internal;
-                            }
-
-                            if (string.IsNullOrEmpty(span.OperationName))
-                            {
-                                span.OperationName = OperationNameMapper.GetOperationName(tags);
-                            }
-
-                            if (string.IsNullOrEmpty(tags.OtelStatusCode))
-                            {
-                                tags.OtelStatusCode = "STATUS_CODE_UNSET";
-                            }
-
-                            if (span.ServiceName is null)
-                            {
-                                // this is _Very_ unlikely to be set, as we won't have copied the tags
-                                // across before the Activity was "lost" to GC, but check it just in case
-                                span.SetService(
-                                    span.GetTag("peer.service") switch
-                                    {
-                                        { } peerService when !string.IsNullOrEmpty(peerService) => peerService,
-                                        _ => "OTLPResourceNoServiceName",
-                                    },
-                                    source: null);
-                            }
-
-                            if (string.IsNullOrEmpty(span.ResourceName))
-                            {
-                                span.ResourceName = "ONGOING_ACTIVITY";
-                            }
-
-                            if (string.IsNullOrWhiteSpace(span.Type))
-                            {
-                                span.Type = SpanTypes.Custom;
-                            }
-                        }
-
-                        span.SetTag("closed_reason", "garbage_collected");
-
-                        span.Finish();
-                        scope.Close();
-                        gcCollected++;
-                    }
-
-                    continue;
-                }
-
-                // Activity is still alive. A non-zero Duration on an entry that's still in
-                // the dictionary means Stop() was called but our listener callback hasn't
-                // processed it yet. Skip if it stopped inside the grace window — the
-                // listener may still be in flight, and closing here would double-close the
-                // scope. Past the grace window, close it using the real end time.
-                if (activityObject.TryDuckCast<IActivity6>(out var activity6))
-                {
-                    if (IsMissedStop(activity6, missedStopCutoff)
-                     && mappings.TryRemove(kvp.Key, out var owned)
-                     && owned.Scope is { } scope)
-                    {
-                        CloseActivityScope(activity6, scope, ActivityStatus.From(activity6));
-                        missedStop++;
-                    }
-                }
-                else if (activityObject.TryDuckCast<IActivity5>(out var activity5))
-                {
-                    if (IsMissedStop(activity5, missedStopCutoff)
-                     && mappings.TryRemove(kvp.Key, out var owned)
-                     && owned.Scope is { } scope)
-                    {
-                        CloseActivityScope(activity5, scope, default);
-                        missedStop++;
-                    }
-                }
-                else if (activityObject.TryDuckCast<IActivity>(out var legacyActivity))
-                {
-                    if (IsMissedStop(legacyActivity, missedStopCutoff)
-                     && mappings.TryRemove(kvp.Key, out var owned)
-                     && owned.Scope is { } scope)
-                    {
-                        CloseLegacyActivityScope(legacyActivity, scope);
-                        missedStop++;
-                    }
-                }
-            }
-
-            return new ReconciliationSweepResult(gcCollected, missedStop, iterated);
-        }
-
-        private static bool IsMissedStop<T>(T activity, DateTime missedStopCutoff)
-            where T : IActivity
-            => activity.Duration != TimeSpan.Zero && activity.StartTimeUtc.Add(activity.Duration) < missedStopCutoff;
-
         private static void CloseActivityScope<TInner>(TInner activity, Scope scope, in ActivityStatus status)
             where TInner : IActivity5
         {
@@ -659,20 +471,6 @@ namespace Datadog.Trace.Activity.Handlers
             scope.Span.Finish((DateTimeOffset)activity.StartTimeUtc.Add(activity.Duration));
 
             scope.Close();
-        }
-
-        internal readonly struct ReconciliationSweepResult
-        {
-            public readonly int GcCollected;
-            public readonly int MissedStop;
-            public readonly int Iterated;
-
-            public ReconciliationSweepResult(int gcCollected, int missedStop, int iterated)
-            {
-                GcCollected = gcCollected;
-                MissedStop = missedStop;
-                Iterated = iterated;
-            }
         }
     }
 }
