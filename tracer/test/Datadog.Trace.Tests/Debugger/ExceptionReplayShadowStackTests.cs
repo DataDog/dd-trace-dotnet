@@ -58,6 +58,32 @@ public class ExceptionReplayShadowStackTests
         }
     }
 
+    [Fact]
+    public void WorkLeftRunningByRequest_WhileTheThreadRunsAnotherRequest_IsNotTracked()
+    {
+        var contextWithoutRequest = ExecutionContext.Capture()!;
+        var request = ShadowStackHolder.BeginRequest();
+        ShadowStackTree? other = null;
+
+        try
+        {
+            ShadowStackHolder.EndRequest(request);
+            other = BeginRequestInItsOwnContext(contextWithoutRequest);
+
+            ShadowStackHolder.GetShadowStackForTracking().Should().BeNull();
+            ShadowStackHolder.ShadowStack.Should().BeNull();
+        }
+        finally
+        {
+            if (other is not null)
+            {
+                ShadowStackHolder.EndRequest(other);
+            }
+
+            ShadowStackHolder.EndRequest(request);
+        }
+    }
+
     [Theory]
     [CombinatorialData]
     public void NestedRequest_WhenEnded_TracksOuterRequestAgain(bool endOnOtherThread)
@@ -182,7 +208,6 @@ public class ExceptionReplayShadowStackTests
                     // No live request on the thread: the context has no tree, and the ended one lets go of its frames.
                     ShadowStackHolder.EndRequest(first);
                     ShadowStackHolder.ShadowStack.Should().BeNull();
-                    ShadowStackHolder.GetShadowStackForTracking().Should().BeNull();
                     ShadowStackHolder.GetShadowStackForTracking().Should().BeNull();
                     forFirst.ContainsReport(exception).Should().BeFalse();
 
