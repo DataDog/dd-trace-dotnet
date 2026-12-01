@@ -24,21 +24,27 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ShadowStackTree));
 
         private readonly AsyncLocal<TrackedStackFrameNode?> _trackedStackFrameActiveNode = new();
-        private ReaderWriterLockSlim _lock;
-        private HashSet<int> _uniqueSequencesLeaves;
+        private readonly HashSet<int> _uniqueSequencesLeaves = new();
+        private readonly ConcurrentDictionary<TrackedStackFrameNode, Exception> _prematurelyUnwoundedFrames = new();
         private TrackedStackFrameNode? _trackedStackFrameRootNode;
-        private ConcurrentDictionary<TrackedStackFrameNode, Exception> _prematurelyUnwoundedFrames;
+        private volatile bool _isEnded;
 
-        internal ShadowStackTree()
+        internal ShadowStackTree(ShadowStackTree? outer = null, ShadowStackTree? owner = null)
         {
-            _uniqueSequencesLeaves = new HashSet<int>();
-            _prematurelyUnwoundedFrames = new ConcurrentDictionary<TrackedStackFrameNode, Exception>();
-            _lock = new ReaderWriterLockSlim();
+            Outer = outer;
+            Owner = owner;
         }
 
         public TrackedStackFrameNode? CurrentStackFrameNode => _trackedStackFrameActiveNode.Value;
 
-        public bool IsInRequestContext { get; set; }
+        // The live tree the execution context held when this one began, tracked again once this one ends.
+        public ShadowStackTree? Outer { get; private set; }
+
+        // For work running without the request's execution context: the request tree this one ends with.
+        public ShadowStackTree? Owner { get; }
+
+        // Work that outlives the request can still reach the tree, so it must check this.
+        public bool IsEnded => _isEnded || Owner?._isEnded == true;
 
         public TrackedStackFrameNode Enter(MethodBase method, bool isInvalidPath = false)
         {
@@ -169,60 +175,33 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
         public bool AddUniqueId(int id)
         {
-            _lock.EnterWriteLock();
-            try
+            lock (_uniqueSequencesLeaves)
             {
                 return _uniqueSequencesLeaves.Add(id);
             }
-            finally
-            {
-                _lock.ExitWriteLock();
-            }
         }
 
-        public bool ContainsUniqueId(int id)
+        // This tree, or the nearest outer tree, that hasn't ended.
+        public ShadowStackTree? SkipEnded()
         {
-            _lock.EnterReadLock();
-            try
+            var tree = this;
+            while (tree is { IsEnded: true })
             {
-                return _uniqueSequencesLeaves.Contains(id);
+                tree = tree.Outer;
             }
-            finally
-            {
-                _lock.ExitReadLock();
-            }
+
+            return tree;
         }
 
-        public bool RemoveUniqueId(int id)
+        // Frames aren't disposed: work the request left running may still be leaving them.
+        public void End()
         {
-            _lock.EnterWriteLock();
-            try
-            {
-                return _uniqueSequencesLeaves.Remove(id);
-            }
-            finally
-            {
-                _lock.ExitWriteLock();
-            }
-        }
-
-        public void Clear()
-        {
-            _trackedStackFrameRootNode?.Dispose();
+            _isEnded = true;
             _trackedStackFrameRootNode = null;
-            _trackedStackFrameActiveNode.Value?.Dispose();
-            _trackedStackFrameActiveNode.Value = null;
-            IsInRequestContext = false;
-            _uniqueSequencesLeaves.Clear();
             _prematurelyUnwoundedFrames.Clear();
-            _lock.Dispose();
-        }
 
-        public void Init()
-        {
-            _uniqueSequencesLeaves = new HashSet<int>();
-            _prematurelyUnwoundedFrames = new ConcurrentDictionary<TrackedStackFrameNode, Exception>();
-            _lock = new ReaderWriterLockSlim();
+            // Skip outer trees that already ended, so overlapping requests don't build a chain that keeps them all alive.
+            Outer = Outer?.SkipEnded();
         }
     }
 }

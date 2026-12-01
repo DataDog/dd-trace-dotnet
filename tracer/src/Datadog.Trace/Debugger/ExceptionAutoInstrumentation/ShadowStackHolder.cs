@@ -20,17 +20,60 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
         public static ShadowStackTree? ShadowStack
         {
-            get => ShadowStackTree.Value ?? _lastShadowStackTreeOnThisThread;
+            // An ended tree in the execution context resolves to the live tree held before it, if any, never to the thread's tree.
+            get => ShadowStackTree.Value is { } tree ? tree.SkipEnded() : _lastShadowStackTreeOnThisThread;
             set => ShadowStackTree.Value = value!;
         }
 
-        public static bool IsShadowStackTrackingEnabled => ShadowStack != null;
+        public static bool IsShadowStackTrackingEnabled => ShadowStack is { IsEnded: false };
 
-        public static ShadowStackTree EnsureShadowStackEnabled()
+        /// <summary>
+        /// Gets the live tree to track the current execution context on, or null when there is none.
+        /// </summary>
+        public static ShadowStackTree? GetShadowStackForTracking()
         {
-            ShadowStackTree.Value ??= new ShadowStackTree();
-            _lastShadowStackTreeOnThisThread = ShadowStackTree.Value;
-            return _lastShadowStackTreeOnThisThread;
+            if (ShadowStackTree.Value is { } current)
+            {
+                var live = current.SkipEnded();
+                if (live is not null)
+                {
+                    _lastShadowStackTreeOnThisThread = live;
+                }
+
+                return live;
+            }
+
+            if (_lastShadowStackTreeOnThisThread is not { IsEnded: false } threadTree)
+            {
+                return null;
+            }
+
+            // The thread last ran a live request, but this execution context doesn't carry its tree. Track this work on its own tree, which ends with that request.
+            var tree = new ShadowStackTree(owner: threadTree.Owner ?? threadTree);
+            ShadowStackTree.Value = tree;
+            _lastShadowStackTreeOnThisThread = tree;
+            return tree;
+        }
+
+        // The live tree the execution context held is kept, and tracked again when this one ends.
+        public static ShadowStackTree BeginRequest()
+        {
+            var tree = new ShadowStackTree(outer: ShadowStackTree.Value?.SkipEnded());
+            ShadowStackTree.Value = tree;
+            _lastShadowStackTreeOnThisThread = tree;
+            return tree;
+        }
+
+        public static void EndRequest(ShadowStackTree tree)
+        {
+            tree.End();
+
+            // Execution contexts holding the tree now see it as ended; only this thread's tree needs switching back.
+            var threadTree = _lastShadowStackTreeOnThisThread;
+            if (ReferenceEquals(threadTree, tree) || ReferenceEquals(threadTree?.Owner, tree))
+            {
+                _lastShadowStackTreeOnThisThread = tree.SkipEnded();
+            }
         }
 
         public static void DisableShadowStackTracking()

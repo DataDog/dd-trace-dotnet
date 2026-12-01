@@ -173,7 +173,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 return;
             }
 
-            var nonEmptyShadowStack = ShadowStackHolder.IsShadowStackTrackingEnabled && ShadowStackHolder.ShadowStack!.ContainsReport(exception);
+            var nonEmptyShadowStack = ShadowStackHolder.ShadowStack is { IsEnded: false } shadowStack && shadowStack.ContainsReport(exception);
             if (nonEmptyShadowStack)
             {
                 SetDiagnosticTag(rootSpan, ExceptionReplayDiagnosticTagNames.Eligible, normalizedExHash);
@@ -258,7 +258,11 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 {
                     _evaluateWithRootSpanCases.Add(normalizedExHash);
 
-                    Log.Error("rootSpan is null while processing invalidated case. Should not happen. exception: {Exception}", exception.ToString());
+                    if (Log.IsEnabled(LogEventLevel.Debug))
+                    {
+                        Log.Debug("Deferring an invalidated exception case until it occurs with a root span. Exception: {Exception}", exception.ToString());
+                    }
+
                     return;
                 }
 
@@ -297,20 +301,30 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 Log.Information("Exception case re-occurred, data can be collected. Exception : {FullName} {Message}.", exception.GetType().FullName, exception.Message);
 
                 var shouldCheckWhyThereAreNoFrames = false;
+                var shadowStack = ShadowStackHolder.ShadowStack;
 
                 if (rootSpan == null)
                 {
-                    Log.Error("The RootSpan is null. Exception: {Exception}", exception.ToString());
+                    // Expected for exceptions processed from the background queue.
+                    if (Log.IsEnabled(LogEventLevel.Debug))
+                    {
+                        Log.Debug("Collecting an exception case without a root span. Exception: {Exception}", exception.ToString());
+                    }
+
                     shouldCheckWhyThereAreNoFrames = true;
                 }
-
-                if (!ShadowStackHolder.IsShadowStackTrackingEnabled)
+                else if (shadowStack is not { IsEnded: false })
                 {
-                    Log.Error("The shadow stack is not enabled, while processing IsCollecting state of an exception. Exception: {Exception}.", exception.ToString());
+                    // Expected when the exception is reported outside the request's execution context.
+                    if (Log.IsEnabled(LogEventLevel.Debug))
+                    {
+                        Log.Debug("The shadow stack is not enabled, while processing IsCollecting state of an exception. Exception: {Exception}.", exception.ToString());
+                    }
+
                     shouldCheckWhyThereAreNoFrames = true;
                 }
 
-                var resultCallStackTree = shouldCheckWhyThereAreNoFrames ? null : ShadowStackHolder.ShadowStack!.CreateResultReport(exceptionPath: exception);
+                var resultCallStackTree = shouldCheckWhyThereAreNoFrames ? null : shadowStack?.CreateResultReport(exceptionPath: exception);
                 if (resultCallStackTree == null || resultCallStackTree.Frames.Count == 0)
                 {
                     Log.Warning("ExceptionTrackManager: Checking why there are no frames captured for exception: {Exception}.", exception.ToString());
