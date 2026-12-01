@@ -84,7 +84,8 @@ namespace Datadog.InstrumentedAssemblyVerification
                 {
                     try
                     {
-                        var existingType = asm.GetType(type);
+                        // dnlib separates nested types with '/', reflection with '+'
+                        var existingType = asm.GetType(type.Replace('/', '+'));
                         if (existingType == null)
                         {
                             _logger.Warn($"{nameof(PrepareMethodVerification)} Type {type} not found in assembly {asm.FullName}");
