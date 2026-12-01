@@ -119,7 +119,7 @@ public sealed class AmqpConsumerReceiveAsyncIntegration
         tags.MessagingOperation = OperationName;
 
         var (serviceName, serviceNameSource) = tracer.CurrentTraceSettings.Schema.Messaging.GetServiceNameMetadata(MessagingSchema.ServiceType.AzureEventHubs);
-        var scope = tracer.StartActiveInternal(SpanOperationName, tags: tags, serviceName: serviceName, serviceNameSource: serviceNameSource, links: spanLinks);
+        var scope = AzureMessagingCommon.StartReceiveScope(tracer, SpanOperationName, spanLinks, tags, serviceName, serviceNameSource);
         var span = scope.Span;
 
         var eventHubName = consumerInstance.EventHubName;

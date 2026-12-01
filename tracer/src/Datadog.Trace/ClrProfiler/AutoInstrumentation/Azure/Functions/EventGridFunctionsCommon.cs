@@ -159,7 +159,8 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Functions
                 var links = CreateSpanLinks(producerContexts, tracer.Settings.AzureEventGridBatchLinksEnabled);
                 var (serviceName, serviceNameSource) = tracer.CurrentTraceSettings.Schema.Messaging.GetServiceNameMetadata(MessagingSchema.ServiceType.AzureEventGrid);
 
-                using var scope = tracer.StartActiveInternal(
+                using var scope = AzureMessagingCommon.StartReceiveScope(
+                    tracer,
                     "azure_eventgrid.receive",
                     parent: SpanContext.None,
                     tags: tags,

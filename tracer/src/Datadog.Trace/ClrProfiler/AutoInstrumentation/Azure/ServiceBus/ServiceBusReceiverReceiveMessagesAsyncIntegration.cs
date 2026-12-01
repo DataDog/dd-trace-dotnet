@@ -170,7 +170,8 @@ public sealed class ServiceBusReceiverReceiveMessagesAsyncIntegration
         tags.MessagingSystem = "servicebus";
 
         var (serviceName, serviceNameSource) = tracer.CurrentTraceSettings.Schema.Messaging.GetServiceNameMetadata(MessagingSchema.ServiceType.AzureServiceBus);
-        var scope = tracer.StartActiveInternal(
+        var scope = AzureMessagingCommon.StartReceiveScope(
+            tracer,
             OperationName,
             links: spanLinks,
             tags: tags,
