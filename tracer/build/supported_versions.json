@@ -552,9 +552,9 @@
         "minVersionAvailableInclusive": "12.0.0",
         "minVersionSupportedInclusive": "12.5.0",
         "minVersionTestedInclusive": "12.5.0",
-        "maxVersionSupportedInclusive": "12.28.1",
-        "maxVersionAvailableInclusive": "12.28.1",
-        "maxVersionTestedInclusive": "12.28.1"
+        "maxVersionSupportedInclusive": "12.28.2",
+        "maxVersionAvailableInclusive": "12.28.2",
+        "maxVersionTestedInclusive": "12.28.2"
       }
     ]
   },
