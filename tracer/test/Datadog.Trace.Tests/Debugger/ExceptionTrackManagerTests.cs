@@ -37,7 +37,6 @@ namespace Datadog.Trace.Tests.Debugger
         [Fact]
         public void AssignFramesToProbes_SingleCapturedFrame_IsUploadedWithoutNoCaptureReason()
         {
-            // The probe status is never refreshed when the throwing method is the only probe, so it stays RECEIVED.
             var thrower = GetMethod(nameof(Thrower));
             ExceptionReplayProbe[] probes = [CreateProbe(thrower)];
             List<string> allFrames = [FrameOf(nameof(Thrower)), "Microsoft.AspNetCore.Mvc.Infrastructure.ActionMethodExecutor.Execute"];
@@ -97,7 +96,7 @@ namespace Datadog.Trace.Tests.Debugger
         [Fact]
         public void AssignFramesToProbes_MisleadingFrameBelowHead_IsUploadedForBothOccurrences()
         {
-            // ExceptionDispatchInfo.Throw() puts Rethrower on the stack twice, while the case has a single probe for it
+            // A recursive call to Rethrower, which also rethrows with ExceptionDispatchInfo.Throw(), while the case has a single probe for it
             var outer = GetMethod(nameof(Outer));
             var rethrower = GetMethod(nameof(Rethrower));
             var thrower = GetMethod(nameof(Thrower));
@@ -113,11 +112,43 @@ namespace Datadog.Trace.Tests.Debugger
                 Upload(frameIndex: 2, capturedFrameIndex: 1, probes[1]));
         }
 
+        [Fact]
+        public void AssignFramesToProbes_HeadFrameDuplicatedByExceptionDispatchInfo_TagsTheOtherOccurrence()
+        {
+            var rethrower = GetMethod(nameof(Rethrower));
+            var thrower = GetMethod(nameof(Thrower));
+            ExceptionReplayProbe[] probes = [CreateProbe(rethrower, Status.INSTRUMENTED), CreateProbe(thrower, Status.INSTRUMENTED)];
+            List<string> allFrames = [FrameOf(nameof(Thrower)), FrameOf(nameof(Rethrower)), FrameOf(nameof(Rethrower))];
+
+            var assignments = ExceptionTrackManager.AssignFramesToProbes(probes, [rethrower, thrower], allFrames, maxFramesToCapture: 4, new Exception());
+
+            assignments.Should().Equal(
+                Upload(frameIndex: 2, capturedFrameIndex: 0, probes[0]),
+                Upload(frameIndex: 0, capturedFrameIndex: 1, probes[1]),
+                Missing(frameIndex: 1, probes[0], "This frame of Rethrower is a duplication, due to `ExceptionDispatchInfo.Throw()`."));
+        }
+
+        [Fact]
+        public void AssignFramesToProbes_MaxFramesToCapture_DoesNotCountTheHeadFrame()
+        {
+            var outer = GetMethod(nameof(Outer));
+            var middle = GetMethod(nameof(Middle));
+            var thrower = GetMethod(nameof(Thrower));
+            ExceptionReplayProbe[] probes = [CreateProbe(outer), CreateProbe(middle), CreateProbe(thrower)];
+            List<string> allFrames = [FrameOf(nameof(Thrower)), FrameOf(nameof(Middle)), FrameOf(nameof(Outer))];
+
+            var assignments = ExceptionTrackManager.AssignFramesToProbes(probes, [outer, middle, thrower], allFrames, maxFramesToCapture: 1, new Exception());
+
+            assignments.Should().Equal(
+                Upload(frameIndex: 2, capturedFrameIndex: 0, probes[0]),
+                Upload(frameIndex: 0, capturedFrameIndex: 2, probes[2]));
+        }
+
         private static ExceptionTrackManager.FrameAssignment Upload(int frameIndex, int capturedFrameIndex, ExceptionReplayProbe probe)
-            => new(frameIndex, capturedFrameIndex, probe, NoCaptureReason: string.Empty);
+            => ExceptionTrackManager.FrameAssignment.Upload(frameIndex, capturedFrameIndex, probe);
 
         private static ExceptionTrackManager.FrameAssignment Missing(int frameIndex, ExceptionReplayProbe probe, string reason)
-            => new(frameIndex, CapturedFrameIndex: -1, probe, reason);
+            => ExceptionTrackManager.FrameAssignment.Missing(frameIndex, probe, reason);
 
         private static ExceptionReplayProbe CreateProbe(MethodInfo method, Status status = Status.RECEIVED, string? errorMessage = null)
             => new(new MethodUniqueIdentifier(method.Module.ModuleVersionId, method.MetadataToken, method), maxFramesToCapture: 4) { ProbeStatus = status, ErrorMessage = errorMessage };

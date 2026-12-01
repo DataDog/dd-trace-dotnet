@@ -433,14 +433,15 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
         [TestingAndPrivateOnly]
         internal static List<FrameAssignment> AssignFramesToProbes(ExceptionReplayProbe[] probes, MethodBase[] capturedMethods, List<string> allFrames, int maxFramesToCapture, Exception exception)
         {
-            // The head probe is the outermost frame. It is handled first, so the walk below never reports a no-capture reason for it again
-            const int headProbeIndex = 0;
-            var assignments = new List<FrameAssignment>();
+            var assignments = new List<FrameAssignment>(probes.Length);
             var frameIndex = allFrames.Count - 1;
             var uploadedHeadFrame = false;
 
+            // The frame the head probe (the outermost frame) was uploaded or tagged at. The walk below never tags that frame again
+            var headFrameIndex = int.MinValue;
+
             // Upload head frame
-            if (capturedMethods[0].Equals(probes[headProbeIndex].Method.Method))
+            if (capturedMethods[0].Equals(probes[0].Method.Method))
             {
                 while (frameIndex >= 0 && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], capturedMethods[0]))
                 {
@@ -448,13 +449,14 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                     frameIndex -= 1;
                 }
 
-                assignments.Add(new FrameAssignment(frameIndex, CapturedFrameIndex: 0, probes[headProbeIndex], NoCaptureReason: string.Empty));
+                assignments.Add(FrameAssignment.Upload(frameIndex, capturedFrameIndex: 0, probes[0]));
+                headFrameIndex = frameIndex;
                 uploadedHeadFrame = true;
             }
             else
             {
                 // Missing head
-                var probe = probes[headProbeIndex];
+                var probe = probes[0];
                 var noCaptureReason = GetNoCaptureReason(probe.Method.Method.Name, probe);
 
                 if (!string.IsNullOrEmpty(noCaptureReason))
@@ -465,7 +467,8 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                         frameIndex -= 1;
                     }
 
-                    assignments.Add(new FrameAssignment(frameIndex, CapturedFrameIndex: -1, probe, noCaptureReason));
+                    assignments.Add(FrameAssignment.Missing(frameIndex, probe, noCaptureReason));
+                    headFrameIndex = frameIndex;
                 }
             }
 
@@ -481,7 +484,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                     // No 'captured frames' left for matching
                     while (probeIndex >= 0)
                     {
-                        var noCaptureReason = probeIndex == headProbeIndex ? string.Empty : GetNoCaptureReason(probes[probeIndex].Method.Method.Name, probes[probeIndex]);
+                        var noCaptureReason = GetNoCaptureReason(probes[probeIndex].Method.Method.Name, probes[probeIndex]);
 
                         if (!string.IsNullOrEmpty(noCaptureReason))
                         {
@@ -497,7 +500,10 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                                 break;
                             }
 
-                            assignments.Add(new FrameAssignment(frameIndex, CapturedFrameIndex: -1, probes[probeIndex], noCaptureReason));
+                            if (frameIndex != headFrameIndex)
+                            {
+                                assignments.Add(FrameAssignment.Missing(frameIndex, probes[probeIndex], noCaptureReason));
+                            }
                         }
 
                         probeIndex -= 1;
@@ -518,7 +524,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                         break;
                     }
 
-                    var noCaptureReason = probeIndex == headProbeIndex ? string.Empty : GetNoCaptureReason(probes[probeIndex].Method.Method.Name, probes[probeIndex]);
+                    var noCaptureReason = GetNoCaptureReason(probes[probeIndex].Method.Method.Name, probes[probeIndex]);
 
                     if (!string.IsNullOrEmpty(noCaptureReason))
                     {
@@ -528,7 +534,10 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                             frameIndex += 1;
                         }
 
-                        assignments.Add(new FrameAssignment(frameIndex, CapturedFrameIndex: -1, probes[probeIndex], noCaptureReason));
+                        if (frameIndex != headFrameIndex)
+                        {
+                            assignments.Add(FrameAssignment.Missing(frameIndex, probes[probeIndex], noCaptureReason));
+                        }
                     }
 
                     probeIndex -= 1;
@@ -551,7 +560,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                     break;
                 }
 
-                assignments.Add(new FrameAssignment(frameIndex, capturedFrameIndex, probes[probeIndex], NoCaptureReason: string.Empty));
+                assignments.Add(FrameAssignment.Upload(frameIndex, capturedFrameIndex, probes[probeIndex]));
                 capturedFrameIndex -= 1;
                 probeIndex -= 1;
                 frameIndex += 1;
@@ -868,6 +877,11 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
         /// <summary>
         /// A frame of the exception's stack trace matched with a probe: uploaded when <see cref="CapturedFrameIndex"/> is not negative, otherwise tagged with <see cref="NoCaptureReason"/>.
         /// </summary>
-        internal readonly record struct FrameAssignment(int FrameIndex, int CapturedFrameIndex, ExceptionReplayProbe Probe, string NoCaptureReason);
+        internal readonly record struct FrameAssignment(int FrameIndex, int CapturedFrameIndex, ExceptionReplayProbe Probe, string NoCaptureReason)
+        {
+            internal static FrameAssignment Upload(int frameIndex, int capturedFrameIndex, ExceptionReplayProbe probe) => new(frameIndex, capturedFrameIndex, probe, string.Empty);
+
+            internal static FrameAssignment Missing(int frameIndex, ExceptionReplayProbe probe, string noCaptureReason) => new(frameIndex, CapturedFrameIndex: -1, probe, noCaptureReason);
+        }
     }
 }
