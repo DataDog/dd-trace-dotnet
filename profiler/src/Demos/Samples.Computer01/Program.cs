@@ -87,7 +87,7 @@ namespace Samples.Computer01
             // 29: sync over async with GetAwaiter().GetResult() for n threads
             // 30: appdomain crash (.NET Framework)
             // 31: reference chain scenarios
-            // 32: tiered compilation hot worker (Tier 1 + OSR)
+            // 32: tiered compilation hot worker (Tier 1)
             //
             Console.WriteLine($"{Environment.NewLine}Usage:{Environment.NewLine} > {Process.GetCurrentProcess().ProcessName} " +
             $"[--service] [--iterations <number of iterations to execute>] " +

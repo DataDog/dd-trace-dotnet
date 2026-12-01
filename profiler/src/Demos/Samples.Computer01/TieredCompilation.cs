@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using Datadog.Trace.Annotations;
 
 namespace Samples.Computer01
 {
@@ -15,10 +16,8 @@ namespace Samples.Computer01
     {
         private const int WarmupCallCount = 60;
         private const int HotWorkIterations = 25_000_000;
-        private const int OsrWorkIterations = 150_000_000;
 
         private bool _warmedUp;
-        private bool _osrExecuted;
         private volatile int _callerIterations = 4;
         private volatile int _workIterations;
         private long _sink;
@@ -29,12 +28,6 @@ namespace Samples.Computer01
             {
                 WarmUpToTier1();
                 _warmedUp = true;
-            }
-
-            if (!_osrExecuted)
-            {
-                _osrExecuted = true;
-                OsrOuterCaller();
             }
 
             _workIterations = HotWorkIterations;
@@ -75,6 +68,7 @@ namespace Samples.Computer01
             }
         }
 
+        [Trace(ResourceName = nameof(OuterTieredCaller))]
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void OuterTieredCaller()
         {
@@ -89,6 +83,7 @@ namespace Samples.Computer01
             Volatile.Write(ref _sink, acc ^ Volatile.Read(ref _sink));
         }
 
+        [Trace(ResourceName = nameof(MiddleTieredCaller))]
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void MiddleTieredCaller()
         {
@@ -103,6 +98,7 @@ namespace Samples.Computer01
             Volatile.Write(ref _sink, acc ^ Volatile.Read(ref _sink));
         }
 
+        [Trace(ResourceName = nameof(HotTier1Worker))]
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void HotTier1Worker()
         {
@@ -111,30 +107,6 @@ namespace Samples.Computer01
             for (var i = 0; i < iterations; i++)
             {
                 acc = (acc * 31L) ^ i;
-            }
-
-            Volatile.Write(ref _sink, acc);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private void OsrOuterCaller()
-        {
-            OsrMiddleCaller();
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private void OsrMiddleCaller()
-        {
-            OsrLoopWorker();
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private void OsrLoopWorker()
-        {
-            long acc = 7;
-            for (var i = 0; i < OsrWorkIterations; i++)
-            {
-                acc = (acc * 17L) ^ i;
             }
 
             Volatile.Write(ref _sink, acc);

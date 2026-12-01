@@ -3,12 +3,16 @@
 
 #include "gtest/gtest.h"
 #include "gmock/gmock.h"
+#include "CorProfilerArray.h"
 #include "CounterMetric.h"
 #include "ManagedCodeCache.h"
 #include "MetricsRegistry.h"
 #include "MockProfilerInfo.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -17,7 +21,32 @@
 using namespace testing;
 
 namespace {
-constexpr HRESULT InsufficientBufferHr = static_cast<HRESULT>(0x8007007A);
+
+// Body of a GetCodeInfo2/GetCodeInfo4 mock reporting `infos`. When the buffer is too small, the
+// runtime either fails with ERROR_INSUFFICIENT_BUFFER or succeeds: both report the full count.
+HRESULT ReportCodeInfos(const std::vector<COR_PRF_CODE_INFO>& infos, bool insufficientBufferHr,
+                        ULONG32 capacity, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+    *pcCodeInfos = static_cast<ULONG32>(infos.size());
+    if (capacity < infos.size() && insufficientBufferHr) {
+        return InsufficientBufferHr;
+    }
+    const ULONG32 count = (std::min)(capacity, static_cast<ULONG32>(infos.size()));
+    for (ULONG32 i = 0; i < count; ++i) {
+        codeInfos[i] = infos[i];
+    }
+    return S_OK;
+}
+
+// `count` separate code ranges, such as the hot/cold splits of many native code versions
+std::vector<COR_PRF_CODE_INFO> MakeCodeInfos(UINT_PTR firstStart, ULONG32 count) {
+    std::vector<COR_PRF_CODE_INFO> infos(count);
+    for (ULONG32 i = 0; i < count; ++i) {
+        infos[i].startAddress = firstStart + (i * 0x200);
+        infos[i].size = 0x100;
+    }
+    return infos;
+}
+
 }
 
 // Test fixture
@@ -96,11 +125,41 @@ protected:
         SetupMockCodeInfoV9(funcId, /*rejitId*/ 0, {{start, size}});
     }
 
+    // Helper: Setup ICorProfilerInfo9 for a single native code version made of `infos` code ranges.
+    // The first GetCodeInfo4 call (stack buffer) is too small and the second one gets a buffer sized by the runtime.
+    void SetupMockCodeInfoV9WithManyCodeInfos(FunctionID funcId, uintptr_t start, const std::vector<COR_PRF_CODE_INFO>& infos, bool insufficientBufferHr) {
+        const auto totalInfos = static_cast<ULONG32>(infos.size());
+
+        EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(funcId, 0, _, _, _))
+            .WillOnce([start](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+                *pcCodeStarts = 1;
+                codeStarts[0] = start;
+                return S_OK;
+            });
+
+        InSequence seq;
+        EXPECT_CALL(*mockProfiler, GetCodeInfo4(start, Lt(totalInfos), _, _))
+            .WillOnce([infos, insufficientBufferHr](UINT_PTR, ULONG32 capacity, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+                return ReportCodeInfos(infos, insufficientBufferHr, capacity, pcCodeInfos, codeInfos);
+            });
+        EXPECT_CALL(*mockProfiler, GetCodeInfo4(start, Ge(totalInfos), _, _))
+            .WillOnce([infos, insufficientBufferHr](UINT_PTR, ULONG32 capacity, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+                return ReportCodeInfos(infos, insufficientBufferHr, capacity, pcCodeInfos, codeInfos);
+            });
+    }
+
     // Helper: read (and reset) the IsManaged lock-failure counter.
     // GetMetrics() exchanges the underlying atomic to 0, so each call returns the
     // number of failures recorded since the previous read.
     uint64_t GetLockFailureCount() {
         auto metric = metricsRegistry.GetOrRegister<CounterMetric>("dotnet_managed_code_cache_lock_failures");
+        auto metrics = metric->GetMetrics();
+        return metrics.empty() ? 0 : static_cast<uint64_t>(metrics.front().second);
+    }
+
+    // Helper: read (and reset) the counter of failed ICorProfilerInfo code info calls.
+    uint64_t GetCodeInfoFailureCount() {
+        auto metric = metricsRegistry.GetOrRegister<CounterMetric>("dotnet_managed_code_cache_code_info_failures");
         auto metrics = metric->GetMetrics();
         return metrics.empty() ? 0 : static_cast<uint64_t>(metrics.front().second);
     }
@@ -360,6 +419,7 @@ TEST_F(ManagedCodeCacheTest, AddFunction_ZeroSizeRange_DoesNotPolluteCacheNonZer
     ULONG32 codeSize = 0;
 
     SetupMockCodeInfo(testFuncId, codeStart, codeSize);
+    SetupMockCodeInfoV2(testFuncId, codeStart, codeSize);
     cache->AddFunction(testFuncId, /*isDynamic*/ false);
     // A zero-size range has no valid code; no IP should be reported as managed.
     auto codeStartIp = cache->IsManaged(codeStart);
@@ -514,6 +574,116 @@ TEST_F(ManagedCodeCacheTest, AddFunction_GetCodeInfo2Fails_HandledGracefully) {
     EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, nullIp->FunctionId);
 }
 
+// Test: each failed ICorProfilerInfo code info call is counted
+TEST_F(ManagedCodeCacheTest, AddFunction_GetNativeCodeStartAddressesFails_CountedAndFallsBackToGetCodeInfo2) {
+    FunctionID testFuncId = 1001;
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .WillOnce(Return(E_FAIL));
+    SetupMockCodeInfoV2(testFuncId, 0x1000, 0x200);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(testFuncId, GetFuncIdOr0(0x1050));
+    EXPECT_EQ(1u, GetCodeInfoFailureCount());
+}
+
+TEST_F(ManagedCodeCacheTest, AddFunction_GetCodeInfo4Fails_CountedAndFallsBackToGetCodeInfo2) {
+    FunctionID testFuncId = 1002;
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .WillOnce([](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+            *pcCodeStarts = 1;
+            codeStarts[0] = 0x1000;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(0x1000, _, _, _))
+        .WillOnce(Return(E_FAIL));
+    SetupMockCodeInfoV2(testFuncId, 0x1000, 0x200);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(testFuncId, GetFuncIdOr0(0x1050));
+    EXPECT_EQ(1u, GetCodeInfoFailureCount());
+}
+
+TEST_F(ManagedCodeCacheTest, AddFunction_GetCodeInfo4FailsForOneVersion_CountedAndOtherVersionsCached) {
+    FunctionID testFuncId = 1003;
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .WillOnce([](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+            *pcCodeStarts = 2;
+            codeStarts[0] = 0x1000;
+            codeStarts[1] = 0x2000;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(0x1000, _, _, _))
+        .WillOnce(Return(E_FAIL));
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(0x2000, _, _, _))
+        .WillOnce([](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 1;
+            codeInfos[0].startAddress = 0x2000;
+            codeInfos[0].size = 0x100;
+            return S_OK;
+        });
+    // The other version is cached: no fallback
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(_, _, _, _)).Times(0);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(testFuncId, GetFuncIdOr0(0x2050));
+    EXPECT_NE(testFuncId, GetFuncIdOr0(0x1050));
+    EXPECT_EQ(1u, GetCodeInfoFailureCount());
+}
+
+TEST_F(ManagedCodeCacheTest, AddFunction_GetCodeInfo2Fails_Counted) {
+    FunctionID testFuncId = 1004;
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(testFuncId, _, _, _))
+        .WillOnce(Return(E_FAIL));
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ true);
+
+    EXPECT_EQ(1u, GetCodeInfoFailureCount());
+}
+
+TEST_F(ManagedCodeCacheTest, AddFunction_NoFailure_NotCounted) {
+    FunctionID testFuncId = 1005;
+    SetupMockCodeInfo(testFuncId, 0x1000, 0x200);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(0u, GetCodeInfoFailureCount());
+}
+
+TEST_F(ManagedCodeCacheTest, AddFunction_GetNativeCodeStartAddressesEmpty_RejitZeroFallsBackWithoutFailureMetric) {
+    FunctionID testFuncId = 1006;
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .WillOnce([](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR[]) {
+            *pcCodeStarts = 0;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(_, _, _, _)).Times(0);
+    SetupMockCodeInfoV2(testFuncId, 0x1000, 0x200);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(testFuncId, GetFuncIdOr0(0x1050));
+    EXPECT_EQ(0u, GetCodeInfoFailureCount());
+}
+
+TEST_F(ManagedCodeCacheTest, AddFunction_GetNativeCodeStartAddressesEmpty_NonZeroRejitSkipsGetCodeInfo2WithoutFailureMetric) {
+    FunctionID testFuncId = 1007;
+    ReJITID rejitId = 3;
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, rejitId, _, _, _))
+        .WillOnce([](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR[]) {
+            *pcCodeStarts = 0;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(_, _, _, _)).Times(0);
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(_, _, _, _)).Times(0);
+
+    cache->AddFunction(testFuncId, rejitId, /*isDynamic*/ false);
+
+    EXPECT_EQ(0u, GetCodeInfoFailureCount());
+}
+
 // Test: Dynamic methods (isDynamic == true) use GetCodeInfo2 and never call Info9 APIs
 TEST_F(ManagedCodeCacheTest, AddFunction_DynamicMethod_UsesGetCodeInfo2AndPropagatesIsDynamic) {
     FunctionID testFuncId = 424242;
@@ -576,6 +746,62 @@ TEST_F(ManagedCodeCacheTest, GetFunctionInfo_R2RFallbackSucceeds_UsesGetCodeInfo
     EXPECT_FALSE(info->IsDynamic);
 }
 
+// Test: on .NET 5-10, precompiled R2R P/Invoke stubs resolve via GetFunctionFromIP but fail
+// GetCodeInfo2 with CORPROF_E_FUNCTION_NOT_COMPILED. GetFunctionInfo caches [ip, ip] so
+// subsequent samples at the same IP hit the cache without calling into the CLR again.
+TEST_F(ManagedCodeCacheTest, GetFunctionInfo_R2RPInvokeNotCompiled_CachesPointRangeAndAvoidsRepeatClrCalls) {
+    uintptr_t r2rCodeStart = 0xB2000000;
+    uintptr_t r2rCodeEnd   = 0xB200FFFF;
+    uintptr_t sampledIp    = r2rCodeStart + 0x55C;
+    uintptr_t otherStubIp  = r2rCodeStart + 0x560;
+    FunctionID pinvokeFuncId = 0xBEEF;
+
+    cache->AddModuleRangesToCache({ModuleCodeRange{r2rCodeStart, r2rCodeEnd}});
+
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(_, _, _, _, _)).Times(0);
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(_, _, _, _)).Times(0);
+    EXPECT_CALL(*mockProfiler, GetFunctionFromIP(reinterpret_cast<LPCBYTE>(sampledIp), _))
+        .Times(1)
+        .WillOnce([pinvokeFuncId](LPCBYTE, FunctionID* pFunctionId) -> HRESULT {
+            *pFunctionId = pinvokeFuncId;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(pinvokeFuncId, _, _, _))
+        .Times(1)
+        .WillOnce(Return(CORPROF_E_FUNCTION_NOT_COMPILED));
+
+    // First lookup resolves via GetFunctionFromIP and caches [sampledIp, sampledIp]
+    auto first = cache->GetFunctionInfo(sampledIp);
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(pinvokeFuncId, first->FunctionId);
+    EXPECT_FALSE(first->IsDynamic);
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(sampledIp));
+    EXPECT_EQ(1u, GetCodeInfoFailureCount());
+
+    // Repeated lookup at the same IP hits the cache (no extra GetFunctionFromIP / GetCodeInfo2 calls)
+    auto second = cache->GetFunctionInfo(sampledIp);
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ(pinvokeFuncId, second->FunctionId);
+    EXPECT_FALSE(second->IsDynamic);
+    EXPECT_EQ(0u, GetCodeInfoFailureCount());
+
+    // Another offset in the same stub is not covered by [sampledIp, sampledIp] and caches its own point range
+    EXPECT_CALL(*mockProfiler, GetFunctionFromIP(reinterpret_cast<LPCBYTE>(otherStubIp), _))
+        .Times(1)
+        .WillOnce([pinvokeFuncId](LPCBYTE, FunctionID* pFunctionId) -> HRESULT {
+            *pFunctionId = pinvokeFuncId;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(pinvokeFuncId, _, _, _))
+        .Times(1)
+        .WillOnce(Return(CORPROF_E_FUNCTION_NOT_COMPILED));
+
+    auto other = cache->GetFunctionInfo(otherStubIp);
+    ASSERT_TRUE(other.has_value());
+    EXPECT_EQ(pinvokeFuncId, other->FunctionId);
+    EXPECT_EQ(2u, cache->GetPageRangeCountForTest(sampledIp));
+}
+
 // Test: Buffer growth when GetNativeCodeStartAddresses returns ERROR_INSUFFICIENT_BUFFER
 TEST_F(ManagedCodeCacheTest, AddFunction_InsufficientBuffer_RetriesWithHeapBuffer) {
     FunctionID testFuncId = 6060;
@@ -622,6 +848,103 @@ TEST_F(ManagedCodeCacheTest, AddFunction_InsufficientBuffer_RetriesWithHeapBuffe
         EXPECT_TRUE(cache->IsManaged(start + 0x40).value_or(false));
     }
 }
+
+// Test: GetNativeCodeStartAddresses succeeds but reports more versions than the stack buffer holds
+TEST_F(ManagedCodeCacheTest, AddFunction_SuccessWithLargerCount_RetriesWithHeapBuffer) {
+    FunctionID testFuncId = 6061;
+    constexpr ULONG32 totalVersions = 20; // Exceeds 16-entry stack buffer
+    std::vector<std::pair<uintptr_t, ULONG32>> versions;
+    for (ULONG32 i = 0; i < totalVersions; ++i) {
+        versions.emplace_back(0x64000 + (i * 0x200), 0x100);
+    }
+
+    std::vector<ULONG32> capacities;
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .Times(2)
+        .WillRepeatedly([&](FunctionID, ReJITID, ULONG32 cCodeStarts, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+            capacities.push_back(cCodeStarts);
+            *pcCodeStarts = totalVersions;
+            const ULONG32 count = (std::min)(cCodeStarts, totalVersions);
+            for (ULONG32 i = 0; i < count; ++i) {
+                codeStarts[i] = versions[i].first;
+            }
+            return S_OK;
+        });
+
+    for (const auto& [start, size] : versions) {
+        EXPECT_CALL(*mockProfiler, GetCodeInfo4(start, _, _, _))
+            .WillOnce([start, size](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+                *pcCodeInfos = 1;
+                codeInfos[0].startAddress = start;
+                codeInfos[0].size = size;
+                return S_OK;
+            });
+    }
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    ASSERT_EQ(2u, capacities.size());
+    EXPECT_LT(capacities[0], totalVersions);
+    EXPECT_GE(capacities[1], totalVersions);
+    for (const auto& [start, size] : versions) {
+        EXPECT_EQ(testFuncId, GetFuncIdOr0(start + 0x40));
+    }
+}
+
+// Test: GetCodeInfo4 reports more code infos (hot/cold ranges) than the stack buffer holds
+class ManagedCodeCacheManyCodeInfosTest : public ManagedCodeCacheTest, public WithParamInterface<bool> {};
+
+TEST_P(ManagedCodeCacheManyCodeInfosTest, AddFunction_GetCodeInfo4_MoreThanStackBuffer_AllRangesCached) {
+    const bool insufficientBufferHr = GetParam();
+    FunctionID testFuncId = 6062;
+    constexpr ULONG32 totalInfos = 12; // Exceeds 8-entry stack buffer
+    const uintptr_t codeStart = 0x68000;
+    const auto infos = MakeCodeInfos(codeStart, totalInfos);
+
+    SetupMockCodeInfoV9WithManyCodeInfos(testFuncId, codeStart, infos, insufficientBufferHr);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    for (const auto& info : infos) {
+        EXPECT_EQ(testFuncId, GetFuncIdOr0(info.startAddress)) << std::hex << info.startAddress;
+        EXPECT_EQ(testFuncId, GetFuncIdOr0(info.startAddress + info.size - 1)) << std::hex << info.startAddress;
+        EXPECT_NE(testFuncId, GetFuncIdOr0(info.startAddress + info.size)) << std::hex << info.startAddress;
+    }
+}
+
+// The GetCodeInfo2 path (dynamic methods, runtimes without ICorProfilerInfo9) goes through the same helper
+TEST_P(ManagedCodeCacheManyCodeInfosTest, AddFunction_GetCodeInfo2_MoreThanStackBuffer_AllRangesCached) {
+    const bool insufficientBufferHr = GetParam();
+    FunctionID testFuncId = 6063;
+    constexpr ULONG32 totalInfos = 12; // Exceeds 8-entry stack buffer
+    const auto infos = MakeCodeInfos(0x6C000, totalInfos);
+
+    std::vector<ULONG32> capacities;
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(testFuncId, _, _, _))
+        .Times(2)
+        .WillRepeatedly([&](FunctionID, ULONG32 capacity, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            capacities.push_back(capacity);
+            return ReportCodeInfos(infos, insufficientBufferHr, capacity, pcCodeInfos, codeInfos);
+        });
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ true);
+
+    ASSERT_EQ(2u, capacities.size());
+    EXPECT_LT(capacities[0], totalInfos);
+    EXPECT_GE(capacities[1], totalInfos);
+    for (const auto& info : infos) {
+        auto functionInfo = cache->GetFunctionInfo(info.startAddress + 0x40);
+        ASSERT_TRUE(functionInfo.has_value());
+        EXPECT_EQ(testFuncId, functionInfo->FunctionId) << std::hex << info.startAddress;
+        EXPECT_TRUE(functionInfo->IsDynamic);
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    BufferTooSmallReporting,
+    ManagedCodeCacheManyCodeInfosTest,
+    Bool(),
+    [](const TestParamInfo<bool>& info) { return info.param ? "InsufficientBufferHr" : "SuccessWithLargerCount"; });
 
 // Collectible code address reuse case 1: Exact reuse
 TEST_F(ManagedCodeCacheTest, InsertRange_ExactAddressReuse_ReplacesStaleFunction) {
@@ -746,6 +1069,72 @@ TEST_F(ManagedCodeCacheTest, InsertRange_ExactDuplicateSuppressed_NoDuplicateInP
     EXPECT_EQ(2u, cache->GetPageRangeCountForTest(tier0Start));
 }
 
+// Test: Tier 0 + Tier 1 where each version is split by RyuJIT into hot + cold extents on
+// distant 64 KB pages, with Tier 0 re-reported on Tier 1 promotion without duplicating extents.
+TEST_F(ManagedCodeCacheTest, AddFunction_MultiVersionHotColdSplitAcrossDistantPages_CachesAllExtents) {
+    FunctionID funcId = 5050;
+    uintptr_t tier0Hot  = 0x001000; // Page 0
+    uintptr_t tier0Cold = 0x050000; // Page 5
+    uintptr_t tier1Hot  = 0x0A0000; // Page 10
+    uintptr_t tier1Cold = 0x0F0000; // Page 15
+    ULONG32 extentSize  = 0x180;
+
+    // Initial Tier 0 compilation (hot + cold)
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(funcId, 0, _, _, _))
+        .WillOnce([tier0Hot](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+            *pcCodeStarts = 1;
+            codeStarts[0] = tier0Hot;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(tier0Hot, _, _, _))
+        .WillOnce([tier0Hot, tier0Cold, extentSize](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 2;
+            codeInfos[0] = {tier0Hot, extentSize};
+            codeInfos[1] = {tier0Cold, extentSize};
+            return S_OK;
+        });
+
+    cache->AddFunction(funcId, /*rejitId*/ 0, /*isDynamic*/ false);
+    EXPECT_EQ(funcId, GetFuncIdOr0(tier0Hot + 0x40));
+    EXPECT_EQ(funcId, GetFuncIdOr0(tier0Cold + 0x40));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(tier0Hot));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(tier0Cold));
+
+    // Tier 1 promotion re-reports Tier 0 alongside Tier 1 (each with hot + cold extents)
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(funcId, 0, _, _, _))
+        .WillOnce([tier0Hot, tier1Hot](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+            *pcCodeStarts = 2;
+            codeStarts[0] = tier0Hot;
+            codeStarts[1] = tier1Hot;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(tier0Hot, _, _, _))
+        .WillOnce([tier0Hot, tier0Cold, extentSize](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 2;
+            codeInfos[0] = {tier0Hot, extentSize};
+            codeInfos[1] = {tier0Cold, extentSize};
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(tier1Hot, _, _, _))
+        .WillOnce([tier1Hot, tier1Cold, extentSize](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 2;
+            codeInfos[0] = {tier1Hot, extentSize};
+            codeInfos[1] = {tier1Cold, extentSize};
+            return S_OK;
+        });
+
+    cache->AddFunction(funcId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(funcId, GetFuncIdOr0(tier0Hot + 0x40));
+    EXPECT_EQ(funcId, GetFuncIdOr0(tier0Cold + 0x40));
+    EXPECT_EQ(funcId, GetFuncIdOr0(tier1Hot + 0x40));
+    EXPECT_EQ(funcId, GetFuncIdOr0(tier1Cold + 0x40));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(tier0Hot));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(tier0Cold));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(tier1Hot));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(tier1Cold));
+}
+
 // Multi-page overlap case 1: Cross-page range [0xFF00, 0x10100] (Pages 0 & 1) overwritten by smaller
 // range on Page 0 only ([0xFF00, 0xFF80]) must also purge stale funcA from sibling Page 1.
 TEST_F(ManagedCodeCacheTest, InsertRange_CrossPageRangeOverwrittenOnFirstPage_PurgesSiblingPage) {
@@ -818,6 +1207,45 @@ TEST_F(ManagedCodeCacheTest, InsertRange_CrossPageRangeOverwrittenOnSecondPage_P
     EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x10060));
 }
 
+// Multi-page overlap case 2b: 3-page range [0xFE00, 0x20200] (Pages 0, 1, 2) overwritten by a
+// range on middle Page 1 only ([0x10050, 0x10080]), purging both lower (Page 0) and upper (Page 2)
+// sibling pages in a single InsertCodeRange call while preserving unrelated neighbors.
+TEST_F(ManagedCodeCacheTest, InsertRange_ThreePageRangeOverwrittenOnMiddlePage_PurgesBothLowerAndUpperSiblings) {
+    FunctionID funcA = 6251;
+    FunctionID funcB = 6252;
+    FunctionID neighborPage0 = 6253;
+    FunctionID neighborPage2 = 6254;
+
+    SetupMockCodeInfo(funcA, 0xFE00, 0x10401); // [0xFE00, 0x20200] across Pages 0, 1, 2
+    SetupMockCodeInfo(neighborPage0, 0x1000, 0x100);
+    SetupMockCodeInfo(neighborPage2, 0x25000, 0x100);
+    cache->AddFunction(funcA, /*isDynamic*/ false);
+    cache->AddFunction(neighborPage0, /*isDynamic*/ false);
+    cache->AddFunction(neighborPage2, /*isDynamic*/ false);
+    EXPECT_EQ(funcA, GetFuncIdOr0(0xFE50));
+    EXPECT_EQ(funcA, GetFuncIdOr0(0x10060));
+    EXPECT_EQ(funcA, GetFuncIdOr0(0x20100));
+
+    SetupMockCodeInfo(funcB, 0x10050, 0x31); // [0x10050, 0x10080] on Page 1 only
+    cache->AddFunction(funcB, /*isDynamic*/ false);
+
+    // Lower sibling Page 0: funcA purged, neighborPage0 preserved
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0xFE50));
+    EXPECT_EQ(neighborPage0, GetFuncIdOr0(0x1050));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0xFE50));
+
+    // Middle Page 1: funcB replaces funcA
+    EXPECT_EQ(funcB, GetFuncIdOr0(0x10060));
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x10010));
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x15000));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x10060));
+
+    // Upper sibling Page 2: funcA purged, neighborPage2 preserved
+    EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x20100));
+    EXPECT_EQ(neighborPage2, GetFuncIdOr0(0x25050));
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x20100));
+}
+
 // Multi-page overlap case 3: Concurrent overlapping multi-page insertions across [0xFF00, 0x10100]
 // must never deadlock and must leave Page 0 and Page 1 with identical winning FunctionID (no torn state).
 TEST_F(ManagedCodeCacheTest, InsertRange_ConcurrentMultiPageOverlaps_AtomicNoTornCrossPageState) {
@@ -875,6 +1303,89 @@ TEST_F(ManagedCodeCacheTest, InsertRange_ConcurrentMultiPageOverlaps_AtomicNoTor
         << "Page 0 and Page 1 must agree on the winning FunctionID (no torn multi-page state)";
     EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0xFF50));
     EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x10050));
+}
+
+// Multi-page overlap case 4: Concurrent threads alternating between a 3-page range ([0xFE00, 0x20200],
+// Pages 0..2) and a middle-page range ([0x10050, 0x10080], Page 1) exercise the ascending re-lock
+// expansion loop in GetPagesAffectedByInsertion without deadlock or stale sibling fragments.
+TEST_F(ManagedCodeCacheTest, InsertRange_ConcurrentThreePageAndMiddlePageOverlaps_NoDeadlockOrStaleFragments) {
+    constexpr int numThreads = 4;
+    constexpr int opsPerThread = 50;
+    constexpr uintptr_t wideStart = 0xFE00;
+    constexpr ULONG32 wideSize = 0x10401;   // [0xFE00, 0x20200] across Pages 0, 1, 2
+    constexpr uintptr_t midStart = 0x10050;
+    constexpr ULONG32 midSize = 0x31;       // [0x10050, 0x10080] on Page 1 only
+
+    for (int t = 0; t < numThreads; ++t) {
+        const uintptr_t start = (t % 2 == 0) ? wideStart : midStart;
+        for (int i = 0; i < opsPerThread; ++i) {
+            FunctionID funcId = 80000 + (t * 1000) + i;
+            EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(funcId, 0, _, _, _))
+                .WillOnce([start](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+                    *pcCodeStarts = 1;
+                    codeStarts[0] = start;
+                    return S_OK;
+                });
+        }
+    }
+
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(wideStart, _, _, _))
+        .Times((numThreads / 2) * opsPerThread)
+        .WillRepeatedly([](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 1;
+            codeInfos[0].startAddress = wideStart;
+            codeInfos[0].size = wideSize;
+            return S_OK;
+        });
+
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(midStart, _, _, _))
+        .Times((numThreads / 2) * opsPerThread)
+        .WillRepeatedly([](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 1;
+            codeInfos[0].startAddress = midStart;
+            codeInfos[0].size = midSize;
+            return S_OK;
+        });
+
+    std::atomic<bool> go{false};
+    std::vector<std::thread> threads;
+    threads.reserve(numThreads);
+    for (int t = 0; t < numThreads; ++t) {
+        threads.emplace_back([this, t, &go]() {
+            while (!go.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            for (int i = 0; i < opsPerThread; ++i) {
+                FunctionID funcId = 80000 + (t * 1000) + i;
+                cache->AddFunction(funcId, /*isDynamic*/ false);
+            }
+        });
+    }
+
+    go.store(true, std::memory_order_release);
+    for (auto& th : threads) {
+        th.join();
+    }
+
+    FunctionID page1Winner = GetFuncIdOr0(0x10060);
+    ASSERT_NE(0u, page1Winner);
+    ASSERT_NE(ManagedCodeCache::InvalidFunctionId, page1Winner);
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x10060));
+
+    const int winningThread = static_cast<int>((page1Winner - 80000) / 1000);
+    if (winningThread % 2 == 0) {
+        // 3-page winner: Pages 0, 1, and 2 must all agree on page1Winner
+        EXPECT_EQ(page1Winner, GetFuncIdOr0(0xFE50));
+        EXPECT_EQ(page1Winner, GetFuncIdOr0(0x20100));
+        EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0xFE50));
+        EXPECT_EQ(1u, cache->GetPageRangeCountForTest(0x20100));
+    } else {
+        // Middle-page winner: Pages 0 and 2 must have zero stale fragments
+        EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0xFE50));
+        EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, GetFuncIdOr0(0x20100));
+        EXPECT_EQ(0u, cache->GetPageRangeCountForTest(0xFE50));
+        EXPECT_EQ(0u, cache->GetPageRangeCountForTest(0x20100));
+    }
 }
 
 #ifdef _WINDOWS
@@ -1052,4 +1563,389 @@ TEST_F(ManagedCodeCacheTest, IsManaged_IPInR2RModule_NotInPageMap_ReturnsTrue) {
     auto outsideIsManaged = cache->IsManaged(0xDEADBEEF);
     EXPECT_TRUE(outsideIsManaged.has_value());
     EXPECT_FALSE(outsideIsManaged.value());
+}
+
+namespace {
+
+// Minimal in-memory PE image with a single executable section so AddModule/RemoveModule
+// exercise the real PE header parser concurrently with readers without touching disk.
+struct FakeR2RModuleImage {
+    static constexpr DWORD CodeOffset = 0x400;
+    static constexpr DWORD CodeSize = 0x1000;
+    static constexpr ULONG32 SubSlotSize = 0x100;
+    static constexpr size_t NumSubSlots = CodeSize / SubSlotSize; // 16
+
+    struct NtHeaderPrefix {
+        DWORD Signature;
+        IMAGE_FILE_HEADER FileHeader;
+    };
+
+    IMAGE_DOS_HEADER dosHeader{};
+    NtHeaderPrefix ntHeaders{};
+    IMAGE_SECTION_HEADER textSection{};
+    BYTE backingBytes[CodeOffset + CodeSize]{};
+
+    FakeR2RModuleImage() {
+        dosHeader.e_magic = IMAGE_DOS_SIGNATURE;
+        dosHeader.e_lfanew = static_cast<LONG>(offsetof(FakeR2RModuleImage, ntHeaders));
+        ntHeaders.Signature = IMAGE_NT_SIGNATURE;
+        ntHeaders.FileHeader.NumberOfSections = 1;
+        ntHeaders.FileHeader.SizeOfOptionalHeader = 0;
+        textSection.Characteristics = IMAGE_SCN_MEM_EXECUTE;
+        textSection.VirtualAddress = CodeOffset;
+        textSection.Misc.VirtualSize = CodeSize;
+    }
+
+    UINT_PTR BaseAddress() const noexcept { return reinterpret_cast<UINT_PTR>(this); }
+    UINT_PTR CodeStart() const noexcept { return BaseAddress() + CodeOffset; }
+    UINT_PTR SubSlotAddress(size_t subSlot) const noexcept { return CodeStart() + (subSlot * SubSlotSize); }
+};
+
+static_assert(offsetof(FakeR2RModuleImage, textSection) ==
+              offsetof(FakeR2RModuleImage, ntHeaders) + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER));
+
+// Stateless, lock-free ICorProfilerInfo9 stub for TSAN stress testing: avoids GoogleMock's
+// internal mutex so threads contend directly on ManagedCodeCache's locks with no artificial
+// happens-before edges.
+//
+// FunctionID parity invariant across all bands: `isDynamic == ((funcId & 1) != 0)`.
+//   Band 1 [100000..199998] (even, isDynamic=false): 3-page range [jitPage0 + 0xFE00, jitPage0 + 0x20200]
+//   Band 2 [200001..299999] (odd,  isDynamic=true ): middle-page range [jitPage0 + 0x10050, jitPage0 + 0x10080]
+//   Band 3 [300000..399998] (even, isDynamic=false): Tier0 + Tier1 hot/cold across growing pages
+//   Band 4 [400000..499998] (even, isDynamic=false): R2R module functions (even sub-slots have code
+//                                                    ranges; odd sub-slots simulate P/Invoke stubs)
+class LockFreeConcurrentProfilerInfo final : public MockProfilerInfo {
+public:
+    static constexpr size_t NumModules = 32;
+    static constexpr size_t NumGrowingFunctions = 64;
+    static constexpr ModuleID BaseModuleId = 1000;
+    static constexpr uintptr_t WideOffset = 0xFE00;
+    static constexpr ULONG32 WideSize = 0x10401; // [jitPage0 + 0xFE00, jitPage0 + 0x20200]
+    static constexpr uintptr_t MidOffset = 0x10050;
+    static constexpr ULONG32 MidSize = 0x31; // [jitPage0 + 0x10050, jitPage0 + 0x10080]
+    static constexpr uintptr_t GrowingOffset = 0x40000;
+    static constexpr uintptr_t GrowingStride = 0x20000;
+    static constexpr size_t ArenaBytes = GrowingOffset + (NumGrowingFunctions * GrowingStride) + 0x20000;
+
+    LockFreeConcurrentProfilerInfo(uintptr_t jitPage0, const std::vector<FakeR2RModuleImage>& modules)
+        : _jitPage0(jitPage0), _modules(modules) {}
+
+    uintptr_t WideStart() const noexcept { return _jitPage0 + WideOffset; }
+    uintptr_t MidStart() const noexcept { return _jitPage0 + MidOffset; }
+    uintptr_t GrowingBase() const noexcept { return _jitPage0 + GrowingOffset; }
+
+    STDMETHOD(GetNativeCodeStartAddresses)(FunctionID functionId, ReJITID, ULONG32 cCodeStartAddresses,
+                                           ULONG32* pcCodeStartAddresses, UINT_PTR codeStartAddresses[]) override {
+        if (functionId >= 100000 && functionId < 200000) {
+            *pcCodeStartAddresses = 1;
+            if (cCodeStartAddresses >= 1 && codeStartAddresses != nullptr) {
+                codeStartAddresses[0] = WideStart();
+            }
+            return S_OK;
+        }
+        if (functionId >= 300000 && functionId < 400000) {
+            const uintptr_t idx = (functionId - 300000) / 2;
+            const uintptr_t tier0Start = GrowingBase() + (idx * GrowingStride);
+            const uintptr_t tier1Start = tier0Start + 0x10000;
+            *pcCodeStartAddresses = 2;
+            if (codeStartAddresses != nullptr) {
+                if (cCodeStartAddresses >= 1) codeStartAddresses[0] = tier0Start;
+                if (cCodeStartAddresses >= 2) codeStartAddresses[1] = tier1Start;
+            }
+            return S_OK;
+        }
+        return E_FAIL;
+    }
+
+    STDMETHOD(GetCodeInfo4)(UINT_PTR startAddress, ULONG32 cCodeInfos,
+                            ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) override {
+        if (startAddress == WideStart()) {
+            *pcCodeInfos = 1;
+            if (cCodeInfos >= 1 && codeInfos != nullptr) {
+                codeInfos[0] = {WideStart(), WideSize};
+            }
+            return S_OK;
+        }
+        const uintptr_t growingBase = GrowingBase();
+        const uintptr_t growingEnd = growingBase + (NumGrowingFunctions * GrowingStride);
+        if (startAddress >= growingBase && startAddress < growingEnd) {
+            const uintptr_t offset = (startAddress - growingBase) % GrowingStride;
+            if (offset == 0) {
+                // Tier 0 single range
+                *pcCodeInfos = 1;
+                if (cCodeInfos >= 1 && codeInfos != nullptr) {
+                    codeInfos[0] = {startAddress, 0x100};
+                }
+                return S_OK;
+            }
+            if (offset == 0x10000) {
+                // Tier 1 hot + cold split
+                *pcCodeInfos = 2;
+                if (codeInfos != nullptr) {
+                    if (cCodeInfos >= 1) codeInfos[0] = {startAddress, 0x100};
+                    if (cCodeInfos >= 2) codeInfos[1] = {startAddress + 0x400, 0x80};
+                }
+                return S_OK;
+            }
+        }
+        return E_FAIL;
+    }
+
+    STDMETHOD(GetCodeInfo2)(FunctionID functionId, ULONG32 cCodeInfos,
+                            ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) override {
+        if (functionId >= 200001 && functionId < 300000) {
+            *pcCodeInfos = 1;
+            if (cCodeInfos >= 1 && codeInfos != nullptr) {
+                codeInfos[0] = {MidStart(), MidSize};
+            }
+            return S_OK;
+        }
+        if (functionId >= 400000 && functionId < 500000) {
+            const size_t offset = static_cast<size_t>(functionId - 400000);
+            const size_t moduleIdx = offset / 32;
+            const size_t subSlot = (offset % 32) / 2;
+            if (moduleIdx >= _modules.size() || subSlot >= FakeR2RModuleImage::NumSubSlots) {
+                return E_FAIL;
+            }
+            if ((subSlot % 2) == 1) {
+                // Simulate R2R P/Invoke stub without NativeCodeSlot
+                *pcCodeInfos = 0;
+                return CORPROF_E_FUNCTION_NOT_COMPILED;
+            }
+            *pcCodeInfos = 1;
+            if (cCodeInfos >= 1 && codeInfos != nullptr) {
+                codeInfos[0] = {_modules[moduleIdx].SubSlotAddress(subSlot), 0x80};
+            }
+            return S_OK;
+        }
+        return E_FAIL;
+    }
+
+    STDMETHOD(GetFunctionFromIP)(LPCBYTE ip, FunctionID* pFunctionId) override {
+        const auto addr = reinterpret_cast<UINT_PTR>(ip);
+        for (size_t m = 0; m < _modules.size(); ++m) {
+            const UINT_PTR start = _modules[m].CodeStart();
+            const UINT_PTR end = start + FakeR2RModuleImage::CodeSize;
+            if (addr >= start && addr < end) {
+                const size_t subSlot = (addr - start) / FakeR2RModuleImage::SubSlotSize;
+                *pFunctionId = static_cast<FunctionID>(400000 + (m * 32) + (subSlot * 2));
+                return S_OK;
+            }
+        }
+        return E_FAIL;
+    }
+
+    STDMETHOD(GetModuleInfo2)(ModuleID moduleId, LPCBYTE* ppBaseLoadAddress, ULONG,
+                              ULONG*, WCHAR[], AssemblyID*, DWORD* pdwModuleFlags) override {
+        if (moduleId < BaseModuleId || moduleId >= BaseModuleId + _modules.size()) {
+            return E_FAIL;
+        }
+        const size_t idx = static_cast<size_t>(moduleId - BaseModuleId);
+        if (ppBaseLoadAddress != nullptr) {
+            *ppBaseLoadAddress = reinterpret_cast<LPCBYTE>(_modules[idx].BaseAddress());
+        }
+        if (pdwModuleFlags != nullptr) {
+            *pdwModuleFlags = COR_PRF_MODULE_NGEN;
+        }
+        return S_OK;
+    }
+
+private:
+    uintptr_t _jitPage0;
+    const std::vector<FakeR2RModuleImage>& _modules;
+};
+
+} // namespace
+
+// Concurrent stress test designed for TSAN: simultaneously exercises
+//   - multi-page overlapping writes + ascending re-lock loop (3 contiguous pages),
+//   - _pagesMap growth/rehashing + multi-version hot/cold insertions,
+//   - AddModule / RemoveModule mutating _modulesCodeRanges,
+//   - signal-handler IsManaged reads (JIT pages, R2R fallback, unmapped IPs),
+//   - symbolizer GetFunctionInfo reads + concurrent R2R lazy backfill (normal + P/Invoke point ranges).
+TEST(ManagedCodeCacheConcurrencyTest, ConcurrentReadersWritersAndModules_NoDataRaceOrTornState) {
+    constexpr size_t NumGrowingFunctions = LockFreeConcurrentProfilerInfo::NumGrowingFunctions;
+    constexpr int ChurnIterations = 200;
+    constexpr int ReaderIterations = 600;
+
+    // Carve synthetic JIT pages out of a live allocation so they are guaranteed disjoint from
+    // `modules` on both 32-bit (x86) and 64-bit address spaces (including 64 KB page boundaries).
+    std::vector<BYTE> jitArena(LockFreeConcurrentProfilerInfo::ArenaBytes);
+    const uintptr_t jitPage0 = (reinterpret_cast<uintptr_t>(jitArena.data()) + 0xFFFFu) & ~uintptr_t{0xFFFFu};
+    const uintptr_t unmappedIp = jitPage0 + 0x5000;
+    const uintptr_t page0Ip = jitPage0 + 0xFE50;
+    const uintptr_t page1Ip = jitPage0 + 0x10060;
+    const uintptr_t page2Ip = jitPage0 + 0x20100;
+
+    std::vector<FakeR2RModuleImage> modules(LockFreeConcurrentProfilerInfo::NumModules);
+    auto* profilerInfo = new LockFreeConcurrentProfilerInfo(jitPage0, modules);
+    const uintptr_t growingBase = profilerInfo->GrowingBase();
+    MetricsRegistry metricsRegistry;
+    ManagedCodeCache concurrentCache(profilerInfo, metricsRegistry);
+    ASSERT_TRUE(concurrentCache.Initialize());
+
+    std::atomic<bool> go{false};
+    std::atomic<uint64_t> invariantViolations{0};
+    std::vector<std::thread> threads;
+
+    auto waitForStart = [&go]() {
+        while (!go.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+    };
+
+    auto validateFunctionInfo = [&invariantViolations](const std::optional<ManagedCodeCache::FunctionInfo>& info) {
+        if (!info.has_value()) {
+            invariantViolations.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        if (info->FunctionId == ManagedCodeCache::InvalidFunctionId) {
+            if (info->IsDynamic) {
+                invariantViolations.fetch_add(1, std::memory_order_relaxed);
+            }
+            return;
+        }
+        const bool expectedDynamic = ((info->FunctionId & 1) != 0);
+        if (info->IsDynamic != expectedDynamic) {
+            invariantViolations.fetch_add(1, std::memory_order_relaxed);
+        }
+    };
+
+    // Writer 1 & 2: Contended 3-page even functions vs middle-page odd dynamic functions
+    for (int w = 0; w < 2; ++w) {
+        threads.emplace_back([&, w]() {
+            waitForStart();
+            for (int i = 0; i < ChurnIterations; ++i) {
+                if (w == 0) {
+                    const FunctionID funcId = static_cast<FunctionID>(100000 + (i * 2));
+                    concurrentCache.AddFunction(funcId, /*rejitId*/ 0, /*isDynamic*/ false);
+                } else {
+                    const FunctionID funcId = static_cast<FunctionID>(200001 + (i * 2));
+                    concurrentCache.AddFunction(funcId, /*rejitId*/ 0, /*isDynamic*/ true);
+                }
+            }
+        });
+    }
+
+    // Writer 3: Multi-version (Tier 0 + Tier 1 hot/cold) functions across 128 new pages (triggers _pagesMap rehashing)
+    threads.emplace_back([&]() {
+        waitForStart();
+        for (size_t i = 0; i < NumGrowingFunctions; ++i) {
+            const FunctionID funcId = static_cast<FunctionID>(300000 + (i * 2));
+            concurrentCache.AddFunction(funcId, /*rejitId*/ 0, /*isDynamic*/ false);
+        }
+    });
+
+    // Writer 4: R2R module loads (vector growth/sorted insert) and unloads (isRemoved = true)
+    threads.emplace_back([&]() {
+        waitForStart();
+        for (size_t m = 0; m < LockFreeConcurrentProfilerInfo::NumModules; ++m) {
+            const ModuleID moduleId = LockFreeConcurrentProfilerInfo::BaseModuleId + m;
+            concurrentCache.AddModule(moduleId);
+            if ((m % 2) == 1) {
+                std::this_thread::yield();
+                concurrentCache.RemoveModule(moduleId);
+            }
+        }
+    });
+
+    // Readers 1 & 2: Signal-handler path (IsManaged) across contended pages, growing pages, R2R modules, and unmapped IP
+    for (int r = 0; r < 2; ++r) {
+        threads.emplace_back([&, r]() {
+            waitForStart();
+            for (int i = 0; i < ReaderIterations; ++i) {
+                (void)concurrentCache.IsManaged(page0Ip);
+                (void)concurrentCache.IsManaged(page1Ip);
+                (void)concurrentCache.IsManaged(page2Ip);
+
+                const size_t growIdx = static_cast<size_t>((i + r * 17) % NumGrowingFunctions);
+                const uintptr_t growIp = growingBase + (growIdx * LockFreeConcurrentProfilerInfo::GrowingStride) + 0x10420;
+                (void)concurrentCache.IsManaged(growIp);
+
+                // Probe sub-slots 0..14 only (leave sub-slot 15 untouched for deterministic post-unload assertions)
+                const size_t modIdx = static_cast<size_t>((i + r * 7) % LockFreeConcurrentProfilerInfo::NumModules);
+                const size_t subSlot = static_cast<size_t>(i % 15);
+                (void)concurrentCache.IsManaged(modules[modIdx].SubSlotAddress(subSlot) + 0x20);
+
+                auto unmapped = concurrentCache.IsManaged(unmappedIp);
+                if (unmapped.has_value() && unmapped.value()) {
+                    invariantViolations.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        });
+    }
+
+    // Readers 3 & 4: Symbolizer path (GetFunctionInfo) + concurrent R2R lazy backfill
+    for (int r = 0; r < 2; ++r) {
+        threads.emplace_back([&, r]() {
+            waitForStart();
+            for (int i = 0; i < ReaderIterations; ++i) {
+                validateFunctionInfo(concurrentCache.GetFunctionInfo(page0Ip));
+                validateFunctionInfo(concurrentCache.GetFunctionInfo(page1Ip));
+                validateFunctionInfo(concurrentCache.GetFunctionInfo(page2Ip));
+
+                const size_t growIdx = static_cast<size_t>((i + r * 13) % NumGrowingFunctions);
+                const uintptr_t tier1ColdIp = growingBase + (growIdx * LockFreeConcurrentProfilerInfo::GrowingStride) + 0x10420;
+                validateFunctionInfo(concurrentCache.GetFunctionInfo(tier1ColdIp));
+
+                // Probe sub-slots 0..14 (even = normal R2R range backfill, odd = P/Invoke [ip, ip] point-range backfill)
+                const size_t modIdx = static_cast<size_t>((i + r * 5) % LockFreeConcurrentProfilerInfo::NumModules);
+                const size_t subSlot = static_cast<size_t>((i + r) % 15);
+                validateFunctionInfo(concurrentCache.GetFunctionInfo(modules[modIdx].SubSlotAddress(subSlot) + 0x20));
+
+                auto unmapped = concurrentCache.GetFunctionInfo(unmappedIp);
+                if (!unmapped.has_value() || unmapped->FunctionId != ManagedCodeCache::InvalidFunctionId || unmapped->IsDynamic) {
+                    invariantViolations.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        });
+    }
+
+    go.store(true, std::memory_order_release);
+    for (auto& th : threads) {
+        th.join();
+    }
+
+    EXPECT_EQ(0u, invariantViolations.load()) << "Observed torn FunctionInfo or invalid concurrent lookup result";
+
+    // Post-join consistency check 1: Pages 0..2 must reflect a single consistent winner
+    auto page1Winner = concurrentCache.GetFunctionInfo(page1Ip);
+    ASSERT_TRUE(page1Winner.has_value());
+    ASSERT_NE(ManagedCodeCache::InvalidFunctionId, page1Winner->FunctionId);
+    if (!page1Winner->IsDynamic) {
+        EXPECT_EQ(page1Winner->FunctionId, concurrentCache.GetFunctionInfo(page0Ip)->FunctionId);
+        EXPECT_EQ(page1Winner->FunctionId, concurrentCache.GetFunctionInfo(page2Ip)->FunctionId);
+    } else {
+        EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, concurrentCache.GetFunctionInfo(page0Ip)->FunctionId);
+        EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, concurrentCache.GetFunctionInfo(page2Ip)->FunctionId);
+    }
+
+    // Post-join consistency check 2: All Tier 0 & Tier 1 hot/cold extents in Band 3 are present
+    for (size_t i = 0; i < NumGrowingFunctions; ++i) {
+        const auto expectedFuncId = static_cast<FunctionID>(300000 + (i * 2));
+        const uintptr_t base = growingBase + (i * LockFreeConcurrentProfilerInfo::GrowingStride);
+        EXPECT_EQ(expectedFuncId, concurrentCache.GetFunctionInfo(base + 0x20)->FunctionId);
+        EXPECT_EQ(expectedFuncId, concurrentCache.GetFunctionInfo(base + 0x10020)->FunctionId);
+        EXPECT_EQ(expectedFuncId, concurrentCache.GetFunctionInfo(base + 0x10420)->FunctionId);
+    }
+
+    // Post-join consistency check 3: Untouched sub-slot 15 reflects final loaded vs unloaded R2R module state
+    for (size_t m = 0; m < LockFreeConcurrentProfilerInfo::NumModules; ++m) {
+        const uintptr_t untouchedR2rIp = modules[m].SubSlotAddress(15) + 0x20;
+        if ((m % 2) == 0) {
+            EXPECT_TRUE(concurrentCache.IsManaged(untouchedR2rIp).value_or(false));
+            const auto expectedFuncId = static_cast<FunctionID>(400000 + (m * 32) + (15 * 2));
+            auto info = concurrentCache.GetFunctionInfo(untouchedR2rIp);
+            ASSERT_TRUE(info.has_value());
+            EXPECT_EQ(expectedFuncId, info->FunctionId);
+            EXPECT_FALSE(info->IsDynamic);
+        } else {
+            EXPECT_FALSE(concurrentCache.IsManaged(untouchedR2rIp).value_or(true));
+            auto info = concurrentCache.GetFunctionInfo(untouchedR2rIp);
+            ASSERT_TRUE(info.has_value());
+            EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, info->FunctionId);
+        }
+    }
+
+    profilerInfo->Release();
 }

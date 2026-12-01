@@ -53,6 +53,8 @@ struct CodeRange {
         return startAddress < other.startAddress;
     }
 
+    bool operator==(const CodeRange& other) const = default;
+
     // Check if IP is within this range
     bool contains(UINT_PTR ip) const {
         return ip >= startAddress && ip <= endAddress;
@@ -84,33 +86,39 @@ class IConfiguration;
 // Tier 1, OSR, and ReJIT native code versions live in explicit
 // NativeCodeVersionNode entries in the CLR and do NOT update
 // MethodDesc::GetNativeCode(). Consequently, ICorProfilerInfo2::GetCodeInfo2
-// only ever returns the initial Tier 0 / R2R version.
+// only ever returns the initial native code version (initial JIT or R2R/NGen).
 //
 // Therefore, on .NET Core 2.1+ (when ICorProfilerInfo9 is available), during
 // JITCompilationFinished and ReJITCompilationFinished we query
 // ICorProfilerInfo9::GetNativeCodeStartAddresses(functionId, rejitId, ...)
 // followed by ICorProfilerInfo9::GetCodeInfo4(codeStart, ...) to cache every
-// native code version (Tier 0, Tier 1, OSR, and ReJIT). Calling GetCodeInfo4
-// synchronously in JIT/ReJIT callbacks is safe because the CLR holds the
-// thread in preemptive mode and GetCodeInfo4 is GC_NOTRIGGER.
+// native code version (Tier 0, Tier 1, OSR, and ReJIT). In CoreCLR (.NET 6),
+// GetCodeInfo4 is declared GC_TRIGGERS (kP2EETriggers, matching the Microsoft
+// docs), but the only helper it calls (GetCodeInfoFromCodeStart) is declared
+// GC_NOTRIGGER (and GetCodeInfo4 itself was updated to GC_NOTRIGGER in newer
+// CoreCLR).
 //
 // Dynamic methods (DynamicMethodJITCompilationFinished), the R2R fallback path
-// in GetFunctionInfo (which runs on the frame-resolution thread outside JIT
-// callbacks), and runtimes without ICorProfilerInfo9 (.NET Framework 4.x)
-// continue to use GetCodeInfo2.
+// in GetFunctionInfo (outside callbacks, where synchronous GetCodeInfo4 returns
+// CORPROF_E_UNSUPPORTED_CALL_SEQUENCE), and runtimes without ICorProfilerInfo9
+// (.NET Framework 4.x) use GetCodeInfo2. On .NET 5-10, GetCodeInfo2 fails with
+// CORPROF_E_FUNCTION_NOT_COMPILED for precompiled R2R P/Invoke stubs
+// (NDirectMethodDesc has no NativeCodeSlot); GetFunctionInfo then caches the
+// sampled [ip, ip] point range from GetFunctionFromIP so repeated samples at
+// that IP hit the cache.
 //
 // .NET Framework limitation: ICorProfilerInfo9 is unavailable on .NET Framework
 // (max is ICorProfilerInfo8 in 4.7.2+), so regular JIT/NGen methods work via
 // GetCodeInfo2, but ReJIT ranges are not cached. To support ReJIT on .NET
 // Framework, fall back to ICorProfilerInfo4::GetCodeInfo3(functionId, rejitId)
 // inside ReJITCompilationFinished only (it is synchronous and declared
-// GC_TRIGGERS / kP2EETriggers on .NET Framework and .NET Core 2.1-9.0).
+// GC_TRIGGERS / kP2EETriggers).
 //
 // Exact duplicate ranges (e.g. Tier 0 re-reported alongside Tier 1) are
 // skipped, while overlapping ranges are replaced on insert when an address is
-// reused by a later JIT compilation. Immediate eviction during the async
-// window between ModuleUnloadStarted and SamplesCollector resolution is tracked
-// separately in PROF-16962.
+// reused by a later JIT compilation. Unloaded JIT and dynamic-method ranges
+// are not evicted on unload; they remain cached until overwritten on address
+// reuse.
 class ManagedCodeCache {
 public:
     static constexpr FunctionID InvalidFunctionId = -1;
@@ -177,13 +185,22 @@ private:
     }
     
     // Query the runtime for code ranges for all native versions (when ICorProfilerInfo9 is available
-    // and useAllVersions is true) or fall back to GetCodeInfo2.
-    std::vector<CodeRange> GetCodeRanges(FunctionID functionId, ReJITID rejitId, bool isDynamic, bool useAllVersions);
-    std::vector<CodeRange> GetCodeRangesV2(FunctionID functionId, bool isDynamic);
+    // and !isDynamic) or fall back to GetCodeInfo2 (when rejitId == 0).
+    std::vector<CodeRange> GetCodeRanges(FunctionID functionId, ReJITID rejitId, bool isDynamic);
+    std::vector<CodeRange> GetCodeRangesFromCodeInfo4(FunctionID functionId, ReJITID rejitId);
+    std::vector<CodeRange> GetCodeRangesFromCodeInfo2(FunctionID functionId, bool isDynamic);
     
     // Append new ranges to the cache, skipping exact duplicates and replacing
     // stale overlapping ranges on address reuse.
     void AddFunctionRangesToCache(std::vector<CodeRange> newRanges);
+
+    // Existing pages, in ascending order, and their locks (same order).
+    struct LockedPages {
+        std::vector<std::pair<uint64_t, PagesMap::iterator>> pages;
+        std::vector<std::unique_lock<CodeCacheMutex>> locks;
+    };
+
+    LockedPages GetPagesAffectedByInsertion(const CodeRange& range);
 
 // Expose the helpers below to tests without duplicating the declarations.
 #ifdef DD_TEST
@@ -219,9 +236,9 @@ public:
 private:
 #endif
     std::vector<ModuleCodeRange> GetModuleCodeRanges(ModuleID moduleId);
-    void InsertCodeRangeAcrossPages(const CodeRange& range);
+    void InsertCodeRange(const CodeRange& range);
     static void UpsertCodeRangeInPage(std::vector<CodeRange>& ranges, const CodeRange& range);
-    static void PurgeOverlappingRangesFromPage(std::vector<CodeRange>& ranges, const CodeRange& range);
+    static void RemoveCodeRangesFromPage(std::vector<CodeRange>& ranges, const CodeRange& range);
 
     std::optional<bool> IsManagedImpl(std::uintptr_t ip) const noexcept;
 
@@ -244,12 +261,16 @@ private:
     // (signal-handler read path backing off instead of blocking).
     std::shared_ptr<CounterMetric> _lockFailureMetric;
 
+    // Counts failed ICorProfilerInfo code-range queries (GetNativeCodeStartAddresses,
+    // GetCodeInfo4, GetCodeInfo2). A fallback (GetCodeInfo2 for rejitId == 0, or [ip, ip]
+    // in GetFunctionInfo) may still cache the default version or sampled IP.
+    std::shared_ptr<CounterMetric> _codeInfoFailureMetric;
+
     ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, ICorProfilerInfo9* pProfilerInfo9, MetricsRegistry& metricsRegistry);
 
     std::optional<FunctionInfo> GetFunctionInfoImpl(std::uintptr_t ip) const noexcept;
     std::optional<bool> IsCodeInR2RModule(std::uintptr_t ip, bool signalSafe) const noexcept;
     std::optional<FunctionID> GetFunctionFromIP_Original(std::uintptr_t ip) noexcept;
-    void AddFunctionImpl(FunctionID functionId, ReJITID rejitId, bool isDynamic, bool useAllVersions);
 };
 
 // Compile-time checks for signal-safety

@@ -1739,7 +1739,7 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::Initialize(IUnknown* corProfilerI
 
     if (_pConfiguration->UseManagedCodeCache())
     {
-        eventMask |= COR_PRF_MONITOR_JIT_COMPILATION | COR_PRF_ENABLE_REJIT;
+        eventMask |= COR_PRF_MONITOR_JIT_COMPILATION | COR_PRF_ENABLE_REJIT | COR_PRF_MONITOR_MODULE_LOADS;
     }
 
     if (_pConfiguration->IsExceptionProfilingEnabled())
@@ -2288,6 +2288,12 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadStarted(ModuleID modu
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadFinished(ModuleID moduleId, HRESULT hrStatus)
 {
+    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
+    if (!engineGuard.IsActive())
+    {
+        return S_OK;
+    }
+
     if (_managedCodeCache != nullptr)
     {
         _managedCodeCache->RemoveModule(moduleId);
@@ -2332,6 +2338,12 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::JITCompilationStarted(FunctionID 
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::JITCompilationFinished(FunctionID functionId, HRESULT hrStatus, BOOL fIsSafeToBlock)
 {
+    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
+    if (!engineGuard.IsActive())
+    {
+        return S_OK;
+    }
+
     if (_managedCodeCache != nullptr && SUCCEEDED(hrStatus) && !_pSsiManager->IsProfilingPermanentlyDisabled())
     {
         _managedCodeCache->AddFunction(functionId, /*rejitId*/ 0, /*isDynamic*/ false);
@@ -2885,6 +2897,12 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::GetReJITParameters(ModuleID modul
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::ReJITCompilationFinished(FunctionID functionId, ReJITID rejitId, HRESULT hrStatus, BOOL fIsSafeToBlock)
 {
+    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
+    if (!engineGuard.IsActive())
+    {
+        return S_OK;
+    }
+
     if (_managedCodeCache != nullptr && SUCCEEDED(hrStatus) && !_pSsiManager->IsProfilingPermanentlyDisabled())
     {
         _managedCodeCache->AddFunction(functionId, rejitId, /*isDynamic*/ false);
@@ -2930,6 +2948,12 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::DynamicMethodJITCompilationStarte
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::DynamicMethodJITCompilationFinished(FunctionID functionId, HRESULT hrStatus, BOOL fIsSafeToBlock)
 {
+    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
+    if (!engineGuard.IsActive())
+    {
+        return S_OK;
+    }
+
     if (_managedCodeCache != nullptr && SUCCEEDED(hrStatus) && !_pSsiManager->IsProfilingPermanentlyDisabled())
     {
         // The CLR calls this callback (and not JITCompilationFinished) for every

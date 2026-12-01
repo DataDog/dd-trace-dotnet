@@ -3,11 +3,15 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
 // </copyright>
 
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using Datadog.Profiler.IntegrationTests.Helpers;
 using Datadog.Profiler.IntegrationTests.Helpers.Logs;
 using Datadog.Profiler.IntegrationTests.Helpers.Profiles;
+using Datadog.Trace.TestHelpers;
 using FluentAssertions;
+using MessagePack;
 using Xunit.Abstractions;
 
 namespace Datadog.Profiler.IntegrationTests.Bugs
@@ -15,6 +19,26 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
     public class TieredCompilationCodeCacheTest
     {
         private const string ScenarioTieredCompilation = "--scenario 32";
+
+        private static readonly StackTrace ExpectedTieredStack = new(
+            StackFrame.Build()
+                .Module("Samples.Computer01")
+                .Namespace("Samples.Computer01")
+                .Type("TieredCompilation")
+                .Function("HotTier1Worker")
+                .Signature("()"),
+            StackFrame.Build()
+                .Module("Samples.Computer01")
+                .Namespace("Samples.Computer01")
+                .Type("TieredCompilation")
+                .Function("MiddleTieredCaller")
+                .Signature("()"),
+            StackFrame.Build()
+                .Module("Samples.Computer01")
+                .Namespace("Samples.Computer01")
+                .Type("TieredCompilation")
+                .Function("OuterTieredCaller")
+                .Signature("()"));
 
         private readonly ITestOutputHelper _output;
 
@@ -27,17 +51,58 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
         public void ShouldResolveTier1FramesWithManagedCodeCache(TestAppContext app)
         {
             var runner = app.CreateRunner(_output, commandLine: ScenarioTieredCompilation);
-            runner.Environment.EnableOnly(ProfilerFeature.Cpu);
-            runner.Environment.SetVariable(EnvironmentVariables.UseManagedCodeCache, "1");
+            ConfigureTieredCpuCodeCacheRun(runner);
+
+            using var run = runner.Run();
+
+            AssertTier1StackResolved(run);
+        }
+
+        [TestAppFact(TestApplication.Computer01, MinimumFramework = TestFramework.NetCoreApp31)]
+        public void ShouldResolveReJittedTier1FramesWithManagedCodeCache(TestAppContext app)
+        {
+            var runner = app.CreateRunner(_output, commandLine: ScenarioTieredCompilation, enableTracer: true);
+            ConfigureTieredCpuCodeCacheRun(runner);
+
+            using var agent = MockDatadogAgent.CreateHttpAgent(runner.XUnitLogger);
+            var spanResources = new ConcurrentBag<string>();
+            agent.TracerRequestReceived += (_, ctx) =>
+            {
+                var traces = MessagePackSerializer.Deserialize<List<List<MockSpan>>>(ctx.Value.Request.InputStream);
+                foreach (var trace in traces)
+                {
+                    foreach (var span in trace)
+                    {
+                        if (!string.IsNullOrEmpty(span.Resource))
+                        {
+                            spanResources.Add(span.Resource);
+                        }
+                    }
+                }
+            };
+
+            runner.Run(agent);
+            using var run = ProfilerTestRun.From(runner, agent);
+
+            spanResources.Should().Contain(
+                ["OuterTieredCaller", "MiddleTieredCaller", "HotTier1Worker"],
+                "CallTarget must ReJIT all three [Trace]-annotated methods in the tiered call chain");
+            AssertTier1StackResolved(run);
+        }
+
+        private static void ConfigureTieredCpuCodeCacheRun(TestApplicationRunner runner)
+        {
+            runner.Environment.EnableOnly(ProfilerFeature.Cpu, ProfilerFeature.ManagedCodeCache);
             runner.Environment.SetVariable("COMPlus_TieredCompilation", "1");
             runner.Environment.SetVariable("DOTNET_TieredCompilation", "1");
             runner.Environment.SetVariable("COMPlus_TC_CallCountThreshold", "30");
             runner.Environment.SetVariable("DOTNET_TC_CallCountThreshold", "30");
             runner.Environment.SetVariable("COMPlus_TC_QuickJitForLoops", "1");
             runner.Environment.SetVariable("DOTNET_TC_QuickJitForLoops", "1");
+        }
 
-            using var run = runner.Run();
-
+        private static void AssertTier1StackResolved(ProfilerTestRun run)
+        {
             run.Logs.NativeProfiler.Should().ContainLine("ManagedCodeCache initialized successfully");
             run.ProcessOutput.Should().Contain(
                 "AllPromoted=True",
@@ -45,28 +110,8 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
             run.Profiles.Should().HaveSampleTypes(ProfileValue.CpuTime, ProfileValue.CpuSampleCount);
             run.Profiles.Samples.Should().NotBeEmpty();
 
-            var expectedStack = new StackTrace(
-                StackFrame.Build()
-                    .Module("Samples.Computer01")
-                    .Namespace("Samples.Computer01")
-                    .Type("TieredCompilation")
-                    .Function("HotTier1Worker")
-                    .Signature("()"),
-                StackFrame.Build()
-                    .Module("Samples.Computer01")
-                    .Namespace("Samples.Computer01")
-                    .Type("TieredCompilation")
-                    .Function("MiddleTieredCaller")
-                    .Signature("()"),
-                StackFrame.Build()
-                    .Module("Samples.Computer01")
-                    .Namespace("Samples.Computer01")
-                    .Type("TieredCompilation")
-                    .Function("OuterTieredCaller")
-                    .Signature("()"));
-
             var matchingStacks = run.Profiles.CallStacks
-                .Where(stack => stack.ContainsSequence(expectedStack))
+                .Where(stack => stack.ContainsSequence(ExpectedTieredStack))
                 .ToList();
 
             matchingStacks.Should().NotBeEmpty(
