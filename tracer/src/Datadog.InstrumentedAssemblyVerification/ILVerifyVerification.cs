@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Runtime.InteropServices;
 using System.Text;
 using ILVerify;
 using Internal.TypeSystem;
@@ -31,28 +32,41 @@ namespace Datadog.InstrumentedAssemblyVerification
         private readonly List<(string type, string method)> _methods;
         private readonly Verifier _verifier;
         private readonly InstrumentationVerificationLogger _logger;
+        private readonly bool _isNetFrameworkModule;
 
-        public ILVerifyVerification(string assemblyLocation, List<(string type, string method)> methods, InstrumentationVerificationLogger logger)
+        // originalAssemblyLocation is the assembly that was instrumented: its folder has the dependencies
+        public ILVerifyVerification(string assemblyLocation, string originalAssemblyLocation, List<(string type, string method)> methods, InstrumentationVerificationLogger logger)
         {
             _logger = logger;
             _assemblyLocation = assemblyLocation;
             _methods = methods;
+            // Decided from the original: instrumenting a netstandard module adds a reference to the core library it ran on
+            _isNetFrameworkModule = IsNetFrameworkModule(originalAssemblyLocation);
 
             _verifier =
                 new Verifier(
-                    new Resolver(_assemblyLocation),
+                    new Resolver(_assemblyLocation, originalAssemblyLocation, _isNetFrameworkModule),
                     new VerifierOptions { SanityChecks = true, IncludeMetadataTokensInErrorMessages = true });
+        }
+
+        /// <summary>
+        /// A module that references mscorlib, or a netstandard module while we run on .NET Framework, runs on .NET Framework
+        /// </summary>
+        private static bool IsNetFrameworkModule(string assemblyLocation)
+        {
+            using var peReader = new PEReader(File.OpenRead(assemblyLocation));
+            var reader = peReader.GetMetadataReader();
+            var references = reader.AssemblyReferences.Select(ar => reader.GetString(reader.GetAssemblyReference(ar).Name)).ToList();
+            return references.Contains("mscorlib") ||
+                   (!AssemblyUtils.IsCoreClr() && !references.Contains("System.Private.CoreLib"));
         }
 
         public List<string> Verify()
         {
             _logger.Info($"{nameof(ILVerifyVerification)} Verifying {_assemblyLocation} starts");
 
-            var peReader = new PEReader(File.OpenRead(_assemblyLocation));
-            var reader = peReader.GetMetadataReader();
-
-            var mscorlibReferenced = reader.AssemblyReferences.Any(ar => reader.GetString(reader.GetAssemblyReference(ar).Name) == "mscorlib");
-            _verifier.SetSystemModuleName(new AssemblyName(mscorlibReferenced ? CoreLibAssemblyNetFramework : CoreLibAssemblyNetCore));
+            using var peReader = new PEReader(File.OpenRead(_assemblyLocation));
+            _verifier.SetSystemModuleName(new AssemblyName(_isNetFrameworkModule ? CoreLibAssemblyNetFramework : CoreLibAssemblyNetCore));
 
             // "GetModule" method is internal, but we need to work around it with Reflection.
             // Not sure why it's like that, as it is needed by anyone trying to consume ILVerify externally :/ 
@@ -89,6 +103,10 @@ namespace Datadog.InstrumentedAssemblyVerification
             _logger.Debug("--- Verification Stats: ---");
             _logger.Debug($"Types found and verified: {verifiedTypeCounter}");
             _logger.Debug($"Methods found and verified: {verifiedMethodCounter}");
+            if (_methods.Count > 0 && verifiedMethodCounter == 0)
+            {
+                _logger.Error($"{nameof(ILVerifyVerification)} verified none of the {_methods.Count} instrumented methods of {path}");
+            }
 
             return errors;
         }
@@ -99,14 +117,14 @@ namespace Datadog.InstrumentedAssemblyVerification
             verifiedMethodCounter = 0;
             string moduleName = Path.GetFileName(path);
             MetadataReader metadataReader = peReader.GetMetadataReader();
-            var methodsWithoutParameters = _methods.Select(m => m.method.Substring(0, m.method.IndexOf('('))).ToList();
+            var methodsWithoutParameters = new HashSet<string>(_methods.Select(m => m.type + "." + m.method.Substring(0, m.method.IndexOf('('))));
             foreach (var methodHandle in metadataReader.MethodDefinitions)
             {
                 string methodName = null;
                 try
                 {
                     methodName = GetQualifiedMethodName(metadataReader, methodHandle);
-                    // verify only instrumented methods (and all their overloads). 
+                    // verify only instrumented methods (and all their overloads).
                     if (!methodsWithoutParameters.Contains(methodName))
                     {
                         continue;
@@ -124,11 +142,11 @@ namespace Datadog.InstrumentedAssemblyVerification
 
                     verifiedMethodCounter++;
                 }
-                catch (AssemblyResolutionException)
+                catch (AssemblyResolutionException e)
                 {
-                    // Ignore this - it is expected and completely legitimate that some references cannot be resolved,
-                    // as there may have been many assemblies which were not loaded at the time we captured the
-                    // information.
+                    // Expected when a referenced assembly wasn't loaded at the time we captured the information,
+                    // but the method is then not verified, so say so
+                    _logger.Warn($"{nameof(ILVerifyVerification)} Skipped {methodName}: {e.Message}");
                 }
                 catch (Exception e)
                 {
@@ -160,12 +178,7 @@ namespace Datadog.InstrumentedAssemblyVerification
 
             MetadataReader metadataReader = module.MetadataReader;
 
-            TypeDefinition typeDef = metadataReader.GetTypeDefinition(metadataReader.GetMethodDefinition(result.Method).GetDeclaringType());
-            string typeNamespace = metadataReader.GetString(typeDef.Namespace);
-            sb.Append(typeNamespace);
-            sb.Append(".");
-            string typeName = metadataReader.GetString(typeDef.Name);
-            sb.Append(typeName);
+            sb.Append(GetTypeFullName(metadataReader, metadataReader.GetMethodDefinition(result.Method).GetDeclaringType()));
             sb.Append("::");
             var method = (EcmaMethod) module.GetMethod(result.Method);
             sb.Append(PrintMethod(method));
@@ -255,7 +268,17 @@ namespace Datadog.InstrumentedAssemblyVerification
 #if DEBUG
                 string className = GetQualifiedClassName(metadataReader, typeHandle);
 #endif
-                var results = _verifier.Verify(peReader, typeHandle);
+                IEnumerable<VerificationResult> results;
+                try
+                {
+                    results = _verifier.Verify(peReader, typeHandle).ToList();
+                }
+                catch (AssemblyResolutionException e)
+                {
+                    _logger.Warn($"{nameof(ILVerifyVerification)} Skipped type {GetTypeFullName(metadataReader, typeHandle)}: {e.Message}");
+                    continue;
+                }
+
                 foreach (VerificationResult result in results)
                 {
                     if (!ShouldIgnoreVerificationResult(result))
@@ -300,26 +323,23 @@ namespace Datadog.InstrumentedAssemblyVerification
         /// This method exists to avoid additional assembly resolving, which might be triggered by calling
         /// MethodDesc.ToString().
         /// </summary>
-        private string GetQualifiedMethodName(MetadataReader metadataReader, MethodDefinitionHandle methodHandle)
+        private static string GetQualifiedMethodName(MetadataReader metadataReader, MethodDefinitionHandle methodHandle)
         {
             var methodDef = metadataReader.GetMethodDefinition(methodHandle);
-            var typeDef = metadataReader.GetTypeDefinition(methodDef.GetDeclaringType());
+            return GetTypeFullName(metadataReader, methodDef.GetDeclaringType()) + "." + metadataReader.GetString(methodDef.Name);
+        }
 
-            string methodName = metadataReader.GetString(metadataReader.GetMethodDefinition(methodHandle).Name);
-            string typeName = metadataReader.GetString(typeDef.Name);
+        /// <summary>
+        /// The type name the way dnlib writes TypeDef.FullName, which is how the instrumented methods are given to us:
+        /// "Namespace.Type", and "Namespace.Outer/Nested" for a nested type.
+        /// </summary>
+        private static string GetTypeFullName(MetadataReader metadataReader, TypeDefinitionHandle typeHandle)
+        {
+            var typeDef = metadataReader.GetTypeDefinition(typeHandle);
             string namespaceName = metadataReader.GetString(typeDef.Namespace);
-            // string assemblyName = metadataReader.GetString(metadataReader.IsAssembly ? metadataReader.GetAssemblyDefinition().Name : metadataReader.GetModuleDefinition().Name);
-
-            var builder = new StringBuilder();
-            // builder.Append($"[{assemblyName}]");
-            if (!string.IsNullOrEmpty(namespaceName))
-            {
-                builder.Append($"{namespaceName}.");
-            }
-
-            builder.Append($"{typeName}.{methodName}");
-
-            return builder.ToString();
+            string name = string.IsNullOrEmpty(namespaceName) ? metadataReader.GetString(typeDef.Name) : namespaceName + "." + metadataReader.GetString(typeDef.Name);
+            var declaringType = typeDef.GetDeclaringType();
+            return declaringType.IsNil ? name : GetTypeFullName(metadataReader, declaringType) + "/" + name;
         }
 
         private bool ShouldIgnoreVerificationResult(VerificationResult result)
@@ -330,11 +350,33 @@ namespace Datadog.InstrumentedAssemblyVerification
 
         private class Resolver : IResolver
         {
-            private readonly string _directory;
+            private readonly string[] _directories;
 
-            public Resolver(string assemblyLocation)
+            public Resolver(string assemblyLocation, string originalAssemblyLocation, bool isNetFrameworkModule)
             {
-                _directory = Path.GetDirectoryName(assemblyLocation);
+                _directories = new[] { assemblyLocation, originalAssemblyLocation }
+                              .Select(Path.GetDirectoryName)
+                              .Concat(new[] { GetFrameworkDirectory(isNetFrameworkModule) })
+                              .Where(directory => !string.IsNullOrEmpty(directory))
+                              .Distinct(StringComparer.OrdinalIgnoreCase)
+                              .ToArray();
+            }
+
+            /// <summary>
+            /// The folder of the framework assemblies: the runtime we run on when it's the module's kind of runtime,
+            /// else the installed .NET Framework 4 for a .NET Framework module.
+            /// </summary>
+            private static string GetFrameworkDirectory(bool isNetFrameworkModule)
+            {
+                if (isNetFrameworkModule == !AssemblyUtils.IsCoreClr())
+                {
+                    return RuntimeEnvironment.GetRuntimeDirectory();
+                }
+
+                string windows = Environment.GetEnvironmentVariable("WINDIR");
+                return isNetFrameworkModule && windows != null
+                           ? Path.Combine(windows, "Microsoft.NET", Environment.Is64BitProcess ? "Framework64" : "Framework", "v4.0.30319")
+                           : null;
             }
 
             public PEReader Resolve(string simpleName)
@@ -342,19 +384,29 @@ namespace Datadog.InstrumentedAssemblyVerification
                 // TODO: we can use "Runtime package store" to resolve modules that doesn't exist in original modules folder
                 // https://docs.microsoft.com/en-us/dotnet/core/deploying/runtime-store
                 // /usr/local/share/dotnet/store on macOS/Linux and C:/Program Files/dotnet/store on Windows
-                string firstCandidate = Path.Combine(_directory, simpleName);
-                string[] candidates = new string[] {
-                    firstCandidate,
-                    firstCandidate + ".dll",
-                    firstCandidate + ".exe",
-                    firstCandidate + ".so",
-                };
-                foreach (string candidate in candidates)
+                foreach (string directory in _directories)
                 {
-                    if (File.Exists(candidate))
+                    string firstCandidate = Path.Combine(directory, simpleName);
+                    foreach (string candidate in new[] { firstCandidate, firstCandidate + ".dll", firstCandidate + ".exe", firstCandidate + ".so" })
                     {
-                        return new PEReader(File.OpenRead(candidate));
+                        if (File.Exists(candidate))
+                        {
+                            return new PEReader(File.OpenRead(candidate));
+                        }
                     }
+                }
+
+                // Instrumented code calls Datadog.Trace, which is in neither folder but is loaded here
+                string name = Path.GetExtension(simpleName) is ".dll" or ".exe" ? Path.GetFileNameWithoutExtension(simpleName) : simpleName;
+                var loaded = !name.StartsWith("Datadog.Trace", StringComparison.OrdinalIgnoreCase)
+                                 ? null
+                                 : AppDomain.CurrentDomain.GetAssemblies()
+                                            .FirstOrDefault(assembly => !assembly.IsDynamic &&
+                                                                        !string.IsNullOrEmpty(assembly.Location) &&
+                                                                        string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase));
+                if (loaded != null)
+                {
+                    return new PEReader(File.OpenRead(loaded.Location));
                 }
 
                 throw new AssemblyResolutionException("Could not resolve assembly " + simpleName);
