@@ -263,6 +263,7 @@ private:
     std::optional<bool> IsCodeInR2RModule(std::uintptr_t ip, bool signalSafe) const noexcept;
     std::optional<FunctionID> GetFunctionFromIP_Original(std::uintptr_t ip) noexcept;
     void AddFunctionImpl(FunctionID functionId, ReJITID rejitId, bool isDynamic, bool useAllVersions);
+    void DiagnoseLazyCodeInfo2Failure(std::uintptr_t ip, FunctionID functionId, HRESULT hr);
 };
 
 // Compile-time checks for signal-safety

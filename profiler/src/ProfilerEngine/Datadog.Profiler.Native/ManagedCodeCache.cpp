@@ -21,6 +21,20 @@
 #endif
 
 #include "Log.h"
+#include "OpSysTools.h"
+
+#include <atomic>
+#include <unordered_map>
+
+// PROF-16975 experiment: is GetCodeInfo2's result tied to the calling context?
+namespace prof16975 {
+thread_local bool t_inJitCallback = false;     // set by AddFunction (only called from JIT/ReJIT/DynamicMethod callbacks)
+thread_local HRESULT t_lastCodeInfo2Hr = S_OK; // last GetCodeInfo2 HRESULT on this thread
+std::mutex g_mutex;
+std::unordered_map<FunctionID, HRESULT> g_callbackHr; // fid -> GetCodeInfo2 HRESULT seen inside a callback
+std::atomic<int> g_logBudget{400};
+bool CanLog() { return g_logBudget.fetch_sub(1, std::memory_order_relaxed) > 0; }
+} // namespace prof16975
 
 // Maximum time the signal-handler read path waits to acquire a cache lock
 // before giving up and returning std::nullopt.
@@ -188,7 +202,12 @@ std::optional<ManagedCodeCache::FunctionInfo> ManagedCodeCache::GetFunctionInfo(
         // Precompiled (R2R/NGEN) code is never dynamic: a dynamic method only exists at runtime.
         // Stay on GetCodeInfo2 here (useAllVersions=false): GetFunctionInfo runs on the
         // frame-resolution thread outside JIT/ReJIT callbacks, where GetCodeInfo4 must not be called.
+        prof16975::t_lastCodeInfo2Hr = S_OK;
         AddFunctionImpl(functionId.value(), /*rejitId*/ 0, /*isDynamic*/ false, /*useAllVersions*/ false);
+        if (FAILED(prof16975::t_lastCodeInfo2Hr) && prof16975::CanLog())
+        {
+            DiagnoseLazyCodeInfo2Failure(ip, functionId.value(), prof16975::t_lastCodeInfo2Hr);
+        }
         return FunctionInfo{functionId.value(), false};
     }
     // If we arrive here, it means that the call to GetFunctionFromIP_Original possibly crashed.
@@ -318,7 +337,87 @@ std::optional<bool> ManagedCodeCache::IsManagedImpl(std::uintptr_t ip) const noe
 
 void ManagedCodeCache::AddFunction(FunctionID functionId, ReJITID rejitId, bool isDynamic)
 {
+    prof16975::t_inJitCallback = true;
+    if (rejitId == 0 && !isDynamic && _profilerInfo != nullptr)
+    {
+        // Same call as the lazy path, for the same FunctionID, but from inside the callback.
+        // Tier-1/OSR JITCompilationFinished is raised for R2R methods too, so lazy-path fids can show up here.
+        ULONG32 count = 0;
+        HRESULT hr = _profilerInfo->GetCodeInfo2(functionId, 0, &count, nullptr);
+        {
+            std::lock_guard<std::mutex> lock(prof16975::g_mutex);
+            prof16975::g_callbackHr[functionId] = hr;
+        }
+        if (FAILED(hr) && prof16975::CanLog())
+        {
+            Log::Info("[PROF-16975] GetCodeInfo2 caller=callback inCallback=1 tid=", OpSysTools::GetThreadId(),
+                      " fid=0x", std::hex, functionId, std::dec, " hr=", HResultConverter::ToStringWithCode(hr));
+        }
+    }
     AddFunctionImpl(functionId, rejitId, isDynamic, /*useAllVersions*/ true);
+    prof16975::t_inJitCallback = false;
+}
+
+void ManagedCodeCache::DiagnoseLazyCodeInfo2Failure(std::uintptr_t ip, FunctionID functionId, HRESULT hr)
+{
+    // Token / module / generic arity, to name the method and spot shared generics
+    ClassID classId = 0;
+    ModuleID moduleId = 0;
+    mdToken token = 0;
+    ULONG32 typeArgs = 0;
+    HRESULT fiHr = _profilerInfo->GetFunctionInfo2(functionId, 0, &classId, &moduleId, &token, 0, &typeArgs, nullptr);
+
+    // Did the tracer ReJIT this method (CallTarget)?
+    ULONG rejitCount = 0;
+    HRESULT rjHr = _profilerInfo->GetReJITIDs(functionId, 0, &rejitCount, nullptr);
+
+    // Does any native code version exist, and does one of them contain the sampled IP?
+    HRESULT nsHr = E_NOTIMPL;
+    ULONG32 nbStarts = 0;
+    int gci4Ok = 0;
+    bool ipInVersion = false;
+    if (_profilerInfo9 != nullptr)
+    {
+        UINT_PTR starts[16] = {};
+        nsHr = _profilerInfo9->GetNativeCodeStartAddresses(functionId, 0, 16, &nbStarts, starts);
+        for (ULONG32 i = 0; SUCCEEDED(nsHr) && i < std::min<ULONG32>(nbStarts, 16); i++)
+        {
+            COR_PRF_CODE_INFO infos[8] = {};
+            ULONG32 nbInfos = 0;
+            if (SUCCEEDED(_profilerInfo9->GetCodeInfo4(starts[i], 8, &nbInfos, infos)))
+            {
+                gci4Ok++;
+                for (ULONG32 j = 0; j < std::min<ULONG32>(nbInfos, 8); j++)
+                {
+                    ipInVersion |= ip >= infos[j].startAddress && ip < infos[j].startAddress + infos[j].size;
+                }
+            }
+        }
+    }
+
+    // Does the CLR still map the IP to the same FunctionID?
+    FunctionID again = 0;
+    HRESULT againHr = _profilerInfo->GetFunctionFromIP(reinterpret_cast<LPCBYTE>(ip), &again);
+
+    HRESULT callbackHr = S_FALSE; // S_FALSE = this fid was never seen in a JIT callback
+    {
+        std::lock_guard<std::mutex> lock(prof16975::g_mutex);
+        auto it = prof16975::g_callbackHr.find(functionId);
+        if (it != prof16975::g_callbackHr.end())
+        {
+            callbackHr = it->second;
+        }
+    }
+
+    Log::Info("[PROF-16975] GetCodeInfo2 caller=lazy inCallback=", prof16975::t_inJitCallback ? 1 : 0,
+              " tid=", OpSysTools::GetThreadId(), " ip=0x", std::hex, ip, " fid=0x", functionId,
+              " module=0x", moduleId, " token=0x", token, std::dec, " typeArgs=", typeArgs, " (", HResultConverter::ToStringWithCode(fiHr), ")",
+              " hr=", HResultConverter::ToStringWithCode(hr),
+              " callbackHr=", HResultConverter::ToStringWithCode(callbackHr),
+              " rejitIds=", rejitCount, " (", HResultConverter::ToStringWithCode(rjHr), ")",
+              " nativeStarts=", nbStarts, " (", HResultConverter::ToStringWithCode(nsHr), ")",
+              " gci4Ok=", gci4Ok, " ipInVersion=", ipInVersion ? 1 : 0,
+              " fromIpAgain=0x", std::hex, again, std::dec, " (", HResultConverter::ToStringWithCode(againHr), ")");
 }
 
 void ManagedCodeCache::AddFunction(FunctionID functionId, bool isDynamic)
@@ -435,6 +534,7 @@ std::vector<CodeRange> ManagedCodeCache::GetCodeRangesFromCodeInfo2(FunctionID f
     auto codeInfos = codeInfosBuffer.Query([&](ULONG32 cItems, ULONG32* pcItems, COR_PRF_CODE_INFO* items) {
         return _profilerInfo->GetCodeInfo2(functionId, cItems, pcItems, items);
     });
+    prof16975::t_lastCodeInfo2Hr = codeInfos.hr;
 
     if (!codeInfos.Succeeded()) [[unlikely]]
     {
