@@ -179,11 +179,19 @@ private:
     // Query the runtime for code ranges for all native versions (when ICorProfilerInfo9 is available
     // and useAllVersions is true) or fall back to GetCodeInfo2.
     std::vector<CodeRange> GetCodeRanges(FunctionID functionId, ReJITID rejitId, bool isDynamic, bool useAllVersions);
-    std::vector<CodeRange> GetCodeRangesV2(FunctionID functionId, bool isDynamic);
+    std::vector<CodeRange> GetCodeRangesFromCodeInfo2(FunctionID functionId, bool isDynamic);
     
     // Append new ranges to the cache, skipping exact duplicates and replacing
     // stale overlapping ranges on address reuse.
     void AddFunctionRangesToCache(std::vector<CodeRange> newRanges);
+
+    // Existing pages, in ascending order, and their locks (same order).
+    struct LockedPages {
+        std::vector<std::pair<uint64_t, PagesMap::iterator>> pages;
+        std::vector<std::unique_lock<CodeCacheMutex>> locks;
+    };
+
+    LockedPages GetPagesAffectedByInsertion(const CodeRange& range);
 
 // Expose the helpers below to tests without duplicating the declarations.
 #ifdef DD_TEST
@@ -219,9 +227,9 @@ public:
 private:
 #endif
     std::vector<ModuleCodeRange> GetModuleCodeRanges(ModuleID moduleId);
-    void InsertCodeRangeAcrossPages(const CodeRange& range);
+    void InsertCodeRange(const CodeRange& range);
     static void UpsertCodeRangeInPage(std::vector<CodeRange>& ranges, const CodeRange& range);
-    static void PurgeOverlappingRangesFromPage(std::vector<CodeRange>& ranges, const CodeRange& range);
+    static void RemoveCodeRangesFromPage(std::vector<CodeRange>& ranges, const CodeRange& range);
 
     std::optional<bool> IsManagedImpl(std::uintptr_t ip) const noexcept;
 
@@ -243,6 +251,11 @@ private:
     // Counts how many times IsManaged failed to acquire a lock within the timeout
     // (signal-handler read path backing off instead of blocking).
     std::shared_ptr<CounterMetric> _lockFailureMetric;
+
+    // Counts the failed ICorProfilerInfo calls that give the native code ranges of a function
+    // (GetNativeCodeStartAddresses, GetCodeInfo4, GetCodeInfo2): the code of the function, or of
+    // one of its native code versions, is then missing from the cache.
+    std::shared_ptr<CounterMetric> _codeInfoFailureMetric;
 
     ManagedCodeCache(ICorProfilerInfo4* pProfilerInfo, ICorProfilerInfo9* pProfilerInfo9, MetricsRegistry& metricsRegistry);
 

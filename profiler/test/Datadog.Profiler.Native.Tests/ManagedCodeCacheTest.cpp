@@ -3,11 +3,13 @@
 
 #include "gtest/gtest.h"
 #include "gmock/gmock.h"
+#include "CorProfilerArray.h"
 #include "CounterMetric.h"
 #include "ManagedCodeCache.h"
 #include "MetricsRegistry.h"
 #include "MockProfilerInfo.h"
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <type_traits>
@@ -17,7 +19,32 @@
 using namespace testing;
 
 namespace {
-constexpr HRESULT InsufficientBufferHr = static_cast<HRESULT>(0x8007007A);
+
+// Body of a GetCodeInfo2/GetCodeInfo4 mock reporting `infos`. When the buffer is too small, the
+// runtime either fails with ERROR_INSUFFICIENT_BUFFER or succeeds: both report the full count.
+HRESULT ReportCodeInfos(const std::vector<COR_PRF_CODE_INFO>& infos, bool insufficientBufferHr,
+                        ULONG32 capacity, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+    *pcCodeInfos = static_cast<ULONG32>(infos.size());
+    if (capacity < infos.size() && insufficientBufferHr) {
+        return InsufficientBufferHr;
+    }
+    const ULONG32 count = (std::min)(capacity, static_cast<ULONG32>(infos.size()));
+    for (ULONG32 i = 0; i < count; ++i) {
+        codeInfos[i] = infos[i];
+    }
+    return S_OK;
+}
+
+// `count` separate code ranges, such as the hot/cold splits of many native code versions
+std::vector<COR_PRF_CODE_INFO> MakeCodeInfos(UINT_PTR firstStart, ULONG32 count) {
+    std::vector<COR_PRF_CODE_INFO> infos(count);
+    for (ULONG32 i = 0; i < count; ++i) {
+        infos[i].startAddress = firstStart + (i * 0x200);
+        infos[i].size = 0x100;
+    }
+    return infos;
+}
+
 }
 
 // Test fixture
@@ -96,11 +123,41 @@ protected:
         SetupMockCodeInfoV9(funcId, /*rejitId*/ 0, {{start, size}});
     }
 
+    // Helper: Setup ICorProfilerInfo9 for a single native code version made of `infos` code ranges.
+    // The first GetCodeInfo4 call (stack buffer) is too small and the second one gets a buffer sized by the runtime.
+    void SetupMockCodeInfoV9WithManyCodeInfos(FunctionID funcId, uintptr_t start, const std::vector<COR_PRF_CODE_INFO>& infos, bool insufficientBufferHr) {
+        const auto totalInfos = static_cast<ULONG32>(infos.size());
+
+        EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(funcId, 0, _, _, _))
+            .WillOnce([start](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+                *pcCodeStarts = 1;
+                codeStarts[0] = start;
+                return S_OK;
+            });
+
+        InSequence seq;
+        EXPECT_CALL(*mockProfiler, GetCodeInfo4(start, Lt(totalInfos), _, _))
+            .WillOnce([infos, insufficientBufferHr](UINT_PTR, ULONG32 capacity, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+                return ReportCodeInfos(infos, insufficientBufferHr, capacity, pcCodeInfos, codeInfos);
+            });
+        EXPECT_CALL(*mockProfiler, GetCodeInfo4(start, Ge(totalInfos), _, _))
+            .WillOnce([infos, insufficientBufferHr](UINT_PTR, ULONG32 capacity, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+                return ReportCodeInfos(infos, insufficientBufferHr, capacity, pcCodeInfos, codeInfos);
+            });
+    }
+
     // Helper: read (and reset) the IsManaged lock-failure counter.
     // GetMetrics() exchanges the underlying atomic to 0, so each call returns the
     // number of failures recorded since the previous read.
     uint64_t GetLockFailureCount() {
         auto metric = metricsRegistry.GetOrRegister<CounterMetric>("dotnet_managed_code_cache_lock_failures");
+        auto metrics = metric->GetMetrics();
+        return metrics.empty() ? 0 : static_cast<uint64_t>(metrics.front().second);
+    }
+
+    // Helper: read (and reset) the counter of failed ICorProfilerInfo code info calls.
+    uint64_t GetCodeInfoFailureCount() {
+        auto metric = metricsRegistry.GetOrRegister<CounterMetric>("dotnet_managed_code_cache_code_info_failures");
         auto metrics = metric->GetMetrics();
         return metrics.empty() ? 0 : static_cast<uint64_t>(metrics.front().second);
     }
@@ -514,6 +571,84 @@ TEST_F(ManagedCodeCacheTest, AddFunction_GetCodeInfo2Fails_HandledGracefully) {
     EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, nullIp->FunctionId);
 }
 
+// Test: each failed ICorProfilerInfo code info call is counted
+TEST_F(ManagedCodeCacheTest, AddFunction_GetNativeCodeStartAddressesFails_CountedAndFallsBackToGetCodeInfo2) {
+    FunctionID testFuncId = 1001;
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .WillOnce(Return(E_FAIL));
+    SetupMockCodeInfoV2(testFuncId, 0x1000, 0x200);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(testFuncId, GetFuncIdOr0(0x1050));
+    EXPECT_EQ(1u, GetCodeInfoFailureCount());
+}
+
+TEST_F(ManagedCodeCacheTest, AddFunction_GetCodeInfo4Fails_CountedAndFallsBackToGetCodeInfo2) {
+    FunctionID testFuncId = 1002;
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .WillOnce([](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+            *pcCodeStarts = 1;
+            codeStarts[0] = 0x1000;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(0x1000, _, _, _))
+        .WillOnce(Return(E_FAIL));
+    SetupMockCodeInfoV2(testFuncId, 0x1000, 0x200);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(testFuncId, GetFuncIdOr0(0x1050));
+    EXPECT_EQ(1u, GetCodeInfoFailureCount());
+}
+
+TEST_F(ManagedCodeCacheTest, AddFunction_GetCodeInfo4FailsForOneVersion_CountedAndOtherVersionsCached) {
+    FunctionID testFuncId = 1003;
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .WillOnce([](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+            *pcCodeStarts = 2;
+            codeStarts[0] = 0x1000;
+            codeStarts[1] = 0x2000;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(0x1000, _, _, _))
+        .WillOnce(Return(E_FAIL));
+    EXPECT_CALL(*mockProfiler, GetCodeInfo4(0x2000, _, _, _))
+        .WillOnce([](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 1;
+            codeInfos[0].startAddress = 0x2000;
+            codeInfos[0].size = 0x100;
+            return S_OK;
+        });
+    // The other version is cached: no fallback
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(_, _, _, _)).Times(0);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(testFuncId, GetFuncIdOr0(0x2050));
+    EXPECT_NE(testFuncId, GetFuncIdOr0(0x1050));
+    EXPECT_EQ(1u, GetCodeInfoFailureCount());
+}
+
+TEST_F(ManagedCodeCacheTest, AddFunction_GetCodeInfo2Fails_Counted) {
+    FunctionID testFuncId = 1004;
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(testFuncId, _, _, _))
+        .WillOnce(Return(E_FAIL));
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ true);
+
+    EXPECT_EQ(1u, GetCodeInfoFailureCount());
+}
+
+TEST_F(ManagedCodeCacheTest, AddFunction_NoFailure_NotCounted) {
+    FunctionID testFuncId = 1005;
+    SetupMockCodeInfo(testFuncId, 0x1000, 0x200);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    EXPECT_EQ(0u, GetCodeInfoFailureCount());
+}
+
 // Test: Dynamic methods (isDynamic == true) use GetCodeInfo2 and never call Info9 APIs
 TEST_F(ManagedCodeCacheTest, AddFunction_DynamicMethod_UsesGetCodeInfo2AndPropagatesIsDynamic) {
     FunctionID testFuncId = 424242;
@@ -622,6 +757,103 @@ TEST_F(ManagedCodeCacheTest, AddFunction_InsufficientBuffer_RetriesWithHeapBuffe
         EXPECT_TRUE(cache->IsManaged(start + 0x40).value_or(false));
     }
 }
+
+// Test: GetNativeCodeStartAddresses succeeds but reports more versions than the stack buffer holds
+TEST_F(ManagedCodeCacheTest, AddFunction_SuccessWithLargerCount_RetriesWithHeapBuffer) {
+    FunctionID testFuncId = 6061;
+    constexpr ULONG32 totalVersions = 20; // Exceeds 16-entry stack buffer
+    std::vector<std::pair<uintptr_t, ULONG32>> versions;
+    for (ULONG32 i = 0; i < totalVersions; ++i) {
+        versions.emplace_back(0x64000 + (i * 0x200), 0x100);
+    }
+
+    std::vector<ULONG32> capacities;
+    EXPECT_CALL(*mockProfiler, GetNativeCodeStartAddresses(testFuncId, 0, _, _, _))
+        .Times(2)
+        .WillRepeatedly([&](FunctionID, ReJITID, ULONG32 cCodeStarts, ULONG32* pcCodeStarts, UINT_PTR codeStarts[]) {
+            capacities.push_back(cCodeStarts);
+            *pcCodeStarts = totalVersions;
+            const ULONG32 count = (std::min)(cCodeStarts, totalVersions);
+            for (ULONG32 i = 0; i < count; ++i) {
+                codeStarts[i] = versions[i].first;
+            }
+            return S_OK;
+        });
+
+    for (const auto& [start, size] : versions) {
+        EXPECT_CALL(*mockProfiler, GetCodeInfo4(start, _, _, _))
+            .WillOnce([start, size](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+                *pcCodeInfos = 1;
+                codeInfos[0].startAddress = start;
+                codeInfos[0].size = size;
+                return S_OK;
+            });
+    }
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    ASSERT_EQ(2u, capacities.size());
+    EXPECT_LT(capacities[0], totalVersions);
+    EXPECT_GE(capacities[1], totalVersions);
+    for (const auto& [start, size] : versions) {
+        EXPECT_EQ(testFuncId, GetFuncIdOr0(start + 0x40));
+    }
+}
+
+// Test: GetCodeInfo4 reports more code infos (hot/cold ranges) than the stack buffer holds
+class ManagedCodeCacheManyCodeInfosTest : public ManagedCodeCacheTest, public WithParamInterface<bool> {};
+
+TEST_P(ManagedCodeCacheManyCodeInfosTest, AddFunction_GetCodeInfo4_MoreThanStackBuffer_AllRangesCached) {
+    const bool insufficientBufferHr = GetParam();
+    FunctionID testFuncId = 6062;
+    constexpr ULONG32 totalInfos = 12; // Exceeds 8-entry stack buffer
+    const uintptr_t codeStart = 0x68000;
+    const auto infos = MakeCodeInfos(codeStart, totalInfos);
+
+    SetupMockCodeInfoV9WithManyCodeInfos(testFuncId, codeStart, infos, insufficientBufferHr);
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ false);
+
+    for (const auto& info : infos) {
+        EXPECT_EQ(testFuncId, GetFuncIdOr0(info.startAddress)) << std::hex << info.startAddress;
+        EXPECT_EQ(testFuncId, GetFuncIdOr0(info.startAddress + info.size - 1)) << std::hex << info.startAddress;
+        EXPECT_NE(testFuncId, GetFuncIdOr0(info.startAddress + info.size)) << std::hex << info.startAddress;
+    }
+}
+
+// The GetCodeInfo2 path (dynamic methods, runtimes without ICorProfilerInfo9) goes through the same helper
+TEST_P(ManagedCodeCacheManyCodeInfosTest, AddFunction_GetCodeInfo2_MoreThanStackBuffer_AllRangesCached) {
+    const bool insufficientBufferHr = GetParam();
+    FunctionID testFuncId = 6063;
+    constexpr ULONG32 totalInfos = 12; // Exceeds 8-entry stack buffer
+    const auto infos = MakeCodeInfos(0x6C000, totalInfos);
+
+    std::vector<ULONG32> capacities;
+    EXPECT_CALL(*mockProfiler, GetCodeInfo2(testFuncId, _, _, _))
+        .Times(2)
+        .WillRepeatedly([&](FunctionID, ULONG32 capacity, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            capacities.push_back(capacity);
+            return ReportCodeInfos(infos, insufficientBufferHr, capacity, pcCodeInfos, codeInfos);
+        });
+
+    cache->AddFunction(testFuncId, /*rejitId*/ 0, /*isDynamic*/ true);
+
+    ASSERT_EQ(2u, capacities.size());
+    EXPECT_LT(capacities[0], totalInfos);
+    EXPECT_GE(capacities[1], totalInfos);
+    for (const auto& info : infos) {
+        auto functionInfo = cache->GetFunctionInfo(info.startAddress + 0x40);
+        ASSERT_TRUE(functionInfo.has_value());
+        EXPECT_EQ(testFuncId, functionInfo->FunctionId) << std::hex << info.startAddress;
+        EXPECT_TRUE(functionInfo->IsDynamic);
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    BufferTooSmallReporting,
+    ManagedCodeCacheManyCodeInfosTest,
+    Bool(),
+    [](const TestParamInfo<bool>& info) { return info.param ? "InsufficientBufferHr" : "SuccessWithLargerCount"; });
 
 // Collectible code address reuse case 1: Exact reuse
 TEST_F(ManagedCodeCacheTest, InsertRange_ExactAddressReuse_ReplacesStaleFunction) {
