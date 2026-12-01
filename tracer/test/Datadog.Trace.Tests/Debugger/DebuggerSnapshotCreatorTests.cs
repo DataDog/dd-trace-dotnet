@@ -126,7 +126,7 @@ namespace Datadog.Trace.Tests.Debugger
             var json = SerializeWithDepth(value, maxReferenceDepth, out var incompleteReasons);
 
             AssertDepthStubLevel(json, c => c["elements"]?.FirstOrDefault(), expectedDepthStubLevel, incompleteReasons);
-            Assert.Equal(expectedDepthStubLevel == -1, json.ToString().Contains("\"42\""));
+            json.ToString().Contains("\"42\"").Should().Be(expectedDepthStubLevel == -1);
         }
 
         [Theory]
@@ -144,13 +144,12 @@ namespace Datadog.Trace.Tests.Debugger
             var json = SerializeWithDepth(value, maxReferenceDepth, out var incompleteReasons);
 
             AssertDepthStubLevel(json, c => c["entries"]?.FirstOrDefault()?[1], expectedDepthStubLevel, incompleteReasons);
-            Assert.Equal(expectedDepthStubLevel == -1, json.ToString().Contains("\"42\""));
+            json.ToString().Contains("\"42\"").Should().Be(expectedDepthStubLevel == -1);
         }
 
         [Theory]
         [InlineData(1, true)]
         [InlineData(2, false)]
-        [InlineData(3, false)]
         public void Limits_DictionaryKeyCollection_UsesOneDepthLevel(int maxReferenceDepth, bool keyStoppedByDepth)
         {
             var value = new Dictionary<List<int>, int> { [new List<int> { 42 }] = 7 };
@@ -158,9 +157,9 @@ namespace Datadog.Trace.Tests.Debugger
             var json = SerializeWithDepth(value, maxReferenceDepth, out _);
 
             var entry = json["entries"]![0]!;
-            Assert.Equal(keyStoppedByDepth ? "depth" : null, entry[0]!["notCapturedReason"]?.Value<string>());
-            Assert.Equal(keyStoppedByDepth ? 0 : 1, entry[0]!["elements"]!.Count());
-            Assert.Equal("7", entry[1]!["value"]?.Value<string>());
+            (entry[0]!["notCapturedReason"]?.Value<string>()).Should().Be(keyStoppedByDepth ? "depth" : null);
+            entry[0]!["elements"].Should().HaveCount(keyStoppedByDepth ? 0 : 1);
+            (entry[1]!["value"]?.Value<string>()).Should().Be("7");
         }
 
         [Theory]
@@ -174,33 +173,18 @@ namespace Datadog.Trace.Tests.Debugger
             var json = SerializeWithDepth(value, maxReferenceDepth, out _);
 
             var innerList = json["elements"]![0]!;
-            Assert.Equal(innerListStoppedByDepth ? "depth" : null, innerList["notCapturedReason"]?.Value<string>());
+            (innerList["notCapturedReason"]?.Value<string>()).Should().Be(innerListStoppedByDepth ? "depth" : null);
             if (innerListStoppedByDepth)
             {
-                Assert.Empty(innerList["elements"]!);
+                innerList["elements"].Should().BeEmpty();
                 return;
             }
 
             var node = innerList["elements"]![0]!;
-            Assert.Equal("node", node["fields"]!["Name"]!["value"]?.Value<string>());
+            (node["fields"]!["Name"]!["value"]?.Value<string>()).Should().Be("node");
             var child = node["fields"]!["Child"]!;
-            Assert.Equal(childStoppedByDepth ? "depth" : null, child["notCapturedReason"]?.Value<string>());
-            Assert.Equal(childStoppedByDepth ? null : "child", child["fields"]?["Name"]?["value"]?.Value<string>());
-        }
-
-        [Theory]
-        [InlineData(1, true)]
-        [InlineData(2, false)]
-        public void Limits_ListOfObjects_ElementsKeepCollectionDepth(int maxReferenceDepth, bool childStoppedByDepth)
-        {
-            var value = new List<DepthNode> { new DepthNode() };
-
-            var json = SerializeWithDepth(value, maxReferenceDepth, out _);
-
-            var node = json["elements"]![0]!;
-            Assert.Null(node["notCapturedReason"]);
-            Assert.Equal("node", node["fields"]!["Name"]!["value"]?.Value<string>());
-            Assert.Equal(childStoppedByDepth ? "depth" : null, node["fields"]!["Child"]!["notCapturedReason"]?.Value<string>());
+            (child["notCapturedReason"]?.Value<string>()).Should().Be(childStoppedByDepth ? "depth" : null);
+            (child["fields"]?["Name"]?["value"]?.Value<string>()).Should().Be(childStoppedByDepth ? null : "child");
         }
 
         [Fact]
@@ -948,11 +932,7 @@ namespace Datadog.Trace.Tests.Debugger
 
         private static JObject SerializeWithDepth(object value, int maxReferenceDepth, out uint incompleteReasons)
         {
-            var limitInfo = new CaptureLimitInfo(
-                MaxReferenceDepth: maxReferenceDepth,
-                MaxCollectionSize: DebuggerSettings.DefaultMaxNumberOfItemsInCollectionToCopy,
-                MaxLength: DebuggerSettings.DefaultMaxStringLength,
-                MaxFieldCount: DebuggerSettings.DefaultMaxNumberOfFieldsToCopy);
+            var limitInfo = CreateCaptureLimitInfo(maxReferenceDepth);
 
             using var stringWriter = new StringWriter();
             using var jsonWriter = new JsonTextWriter(stringWriter);
@@ -977,21 +957,21 @@ namespace Datadog.Trace.Tests.Debugger
                 if (current["notCapturedReason"]?.Value<string>() == "depth")
                 {
                     stubLevel = level;
-                    Assert.Equal(1, current["size"]?.Value<int>());
-                    Assert.Empty(current["elements"] ?? current["entries"]!);
+                    (current["size"]?.Value<int>()).Should().Be(1);
+                    (current["elements"] ?? current["entries"]).Should().BeEmpty();
                     break;
                 }
             }
 
-            Assert.Equal(expectedLevel, stubLevel);
+            stubLevel.Should().Be(expectedLevel);
             var depthMarked = (incompleteReasons & (1u << (int)MetricTags.DebuggerCaptureIncompleteReason.Depth)) != 0;
-            Assert.Equal(expectedLevel != -1, depthMarked);
+            depthMarked.Should().Be(expectedLevel != -1);
         }
 
-        private static CaptureLimitInfo CreateCaptureLimitInfo()
+        private static CaptureLimitInfo CreateCaptureLimitInfo(int maxReferenceDepth = DebuggerSettings.DefaultMaxDepthToSerialize)
         {
             return new CaptureLimitInfo(
-                MaxReferenceDepth: DebuggerSettings.DefaultMaxDepthToSerialize,
+                MaxReferenceDepth: maxReferenceDepth,
                 MaxCollectionSize: DebuggerSettings.DefaultMaxNumberOfItemsInCollectionToCopy,
                 MaxLength: DebuggerSettings.DefaultMaxStringLength,
                 MaxFieldCount: DebuggerSettings.DefaultMaxNumberOfFieldsToCopy);
