@@ -64,6 +64,8 @@ static const WSTRING managed_profiler_debugger_async_linestatetype = WStr("Datad
 
 // Async method probes
 static const WSTRING managed_profiler_debugger_is_first_entry_field_name = WStr("<>dd_liveDebugger_isReEntryToMoveNext");
+// A C# async method's state field: -1 when MoveNext is entered for the first time, the await index on a resume.
+static const WSTRING async_state_machine_state_field_name = WStr("<>1__state");
 static const WSTRING managed_profiler_debugger_async_method_debugger_state_field_name = WStr("LogState"); // See `Datadog.Trace.Debugger.Instrumentation.AsyncDebuggerState.LogState`
 static const WSTRING managed_profiler_debugger_begin_async_method_name = WStr("BeginMethod");
 // Also defined in `dd_profiler_constants.h` as `asyncmethoddebuggerinvokerv2_type_name`
@@ -586,6 +588,9 @@ public:
     HRESULT WriteRentArray(void* rewriterWrapperPtr, const TypeSignature& currentType, ILInstr** instruction);
 
     HRESULT GetIsFirstEntryToMoveNextFieldToken(mdToken type, mdFieldDef& token);
+
+    // S_OK with the token of the state machine's int32 `<>1__state` field, or S_FALSE with mdFieldDefNil.
+    HRESULT GetAsyncStateMachineStateFieldToken(mdToken type, mdFieldDef& token);
 
     HRESULT WriteDispose(void* rewriterWrapperPtr, ILInstr** instruction, ProbeType probeType);
 };

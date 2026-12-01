@@ -297,6 +297,96 @@ public class ProbesTests : TestHelper
         }
     }
 
+    [SkippableFact]
+    [Trait("Category", "EndToEnd")]
+    [Trait("RunOnWindows", "True")]
+    public async Task AsyncSpanProbeSkipsCallAlreadyRunningWhenInstalled()
+    {
+        var testDescription = DebuggerTestHelper.SpecificTestDescription(typeof(AsyncSpanProbeInstalledMidCallTest));
+        var spanProbe = GetProbeConfiguration(testDescription.TestType, unlisted: true, new DeterministicGuidGenerator()).Single().Probe;
+
+        using var agent = EnvironmentHelper.GetMockAgent();
+        SetDebuggerEnvironment(agent);
+        using var logEntryWatcher = CreateLogEntryWatcher();
+        using var sample = await DebuggerTestHelper.StartSample(this, agent, testDescription.TestType.FullName);
+        try
+        {
+            // Start a call and leave it suspended at its await, then install the probe
+            await sample.RunCodeSample();
+            SetProbeConfiguration(agent, [spanProbe]);
+            await logEntryWatcher.WaitForLogEntry(AddedProbesInstrumentedLogEntry);
+
+            // Release the suspended call, then make a new call
+            await sample.RunCodeSample();
+
+            // Only the new call should have a span. Once it arrived, wait a few seconds for one from the released call.
+            await agent.WaitForSpansAsync(1, operationName: SpanProbeOperationName);
+            var spans = await agent.WaitForSpansAsync(2, timeoutInMilliseconds: 5_000, operationName: SpanProbeOperationName, failOnTimeout: false);
+            spans.Where(s => s.Name == SpanProbeOperationName)
+                 .Select(s => s.Tags["debugger.probeid"])
+                 .Should()
+                 .Equal(spanProbe.Id);
+        }
+        finally
+        {
+            await sample.StopSample();
+        }
+    }
+
+    [SkippableFact]
+    [Trait("Category", "EndToEnd")]
+    [Trait("RunOnWindows", "True")]
+    public async Task SecondSpanProbeOnSameMethodReportsError()
+    {
+        const string onlyOneSpanProbeError = "Only one span probe per method is supported; this method already has span probe ";
+        var testDescription = DebuggerTestHelper.SpecificTestDescription(typeof(TwoSpanProbesOnSameMethodTest));
+        var probes = GetProbeConfiguration(testDescription.TestType, unlisted: true, new DeterministicGuidGenerator()).Select(p => p.Probe).ToArray();
+        probes.Should().HaveCount(2);
+
+        using var agent = EnvironmentHelper.GetMockAgent();
+        SetDebuggerEnvironment(agent);
+        using var logEntryWatcher = CreateLogEntryWatcher();
+        using var sample = await DebuggerTestHelper.StartSample(this, agent, testDescription.TestType.FullName);
+        try
+        {
+            SetProbeConfiguration(agent, probes);
+            await logEntryWatcher.WaitForLogEntry(AddedProbesInstrumentedLogEntry);
+
+            // Before the method runs, one probe reports an error that names the other one
+            var statuses = await WaitForProbeDiagnostics(agent, probes.Length, expectedFailedStatuses: 1);
+            var rejectedProbe = probes.Single(p => statuses[p.Id]["status"].Value<string>() == "ERROR");
+            var appliedProbeId = probes.Single(p => p.Id != rejectedProbe.Id).Id;
+            statuses[rejectedProbe.Id]["exception"]["message"].Value<string>().Should().Be($"{onlyOneSpanProbeError}{appliedProbeId}.");
+            statuses[appliedProbeId]["status"].Value<string>().Should().Be("INSTALLED");
+
+            // Only the applied probe emits a span. Once it arrived, wait a few seconds for one from the other probe.
+            await sample.RunCodeSample();
+            await agent.WaitForSpansAsync(1, operationName: SpanProbeOperationName);
+            var spans = await agent.WaitForSpansAsync(2, timeoutInMilliseconds: 5_000, operationName: SpanProbeOperationName, failOnTimeout: false);
+            spans.Where(s => s.Name == SpanProbeOperationName)
+                 .Select(s => s.Tags["debugger.probeid"])
+                 .Should()
+                 .Equal(appliedProbeId);
+
+            // Removing the applied probe lifts the other one's error before the method runs again, then lets it emit
+            SetProbeConfiguration(agent, [rejectedProbe]);
+            await logEntryWatcher.WaitForLogEntry(RemovedProbesInstrumentedLogEntry);
+            statuses = await WaitForProbeDiagnostics(agent, statusCount: 1, expectedFailedStatuses: 0);
+            statuses[rejectedProbe.Id]["status"].Value<string>().Should().Be("INSTALLED");
+
+            await sample.RunCodeSample();
+            spans = await agent.WaitForSpansAsync(2, operationName: SpanProbeOperationName);
+            spans.Where(s => s.Name == SpanProbeOperationName)
+                 .Select(s => s.Tags["debugger.probeid"])
+                 .Should()
+                 .BeEquivalentTo(appliedProbeId, rejectedProbe.Id);
+        }
+        finally
+        {
+            await sample.StopSample();
+        }
+    }
+
     [SkippableFact(Skip = "Too flakey")]
     [Trait("Category", "EndToEnd")]
     [Trait("RunOnWindows", "True")]
@@ -1182,6 +1272,15 @@ public class ProbesTests : TestHelper
                   .OrderBy(name => name)
                   .ToArray();
         }
+    }
+
+    private async Task<Dictionary<string, JToken>> WaitForProbeDiagnostics(MockTracerAgent agent, int statusCount, int expectedFailedStatuses)
+    {
+        // Native statuses are polled on a timer (about 1 and 11 seconds after a probe change), so allow more than the default wait
+        agent.ClearProbeStatuses();
+        var statuses = await agent.WaitForProbesStatuses(statusCount, TimeSpan.FromSeconds(15), expectedFailedStatuses);
+        return statuses.Select(s => JObject.Parse(s)["debugger"]["diagnostics"])
+                       .ToDictionary(d => d["probeId"].Value<string>());
     }
 
     private Task ApproveSnapshots(string[] snapshots, ProbeTestDescription testDescription, bool isMultiPhase, int phaseNumber)

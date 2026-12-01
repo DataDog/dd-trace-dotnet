@@ -458,6 +458,15 @@ void DebuggerProbesInstrumentationRequester::RemoveProbes(debugger::DebuggerRemo
                         Logger::Debug("Removed from the method handler Probe Id: ", probeIdToRemove);
                     }
 
+                    // A span probe rejected because the removed one was on this method is the applied one now.
+                    // Lift its error here: the rewrite that applies it waits for the method's next call.
+                    const auto appliedSpanProbe = debuggerMethodHandler->GetAppliedSpanProbe();
+                    if (appliedSpanProbe != nullptr)
+                    {
+                        ProbesMetadataTracker::Instance()->ClearErrorProbeStatus(appliedSpanProbe->probeId,
+                                                                                 span_probe_already_on_method);
+                    }
+
                     revertRequests.emplace(module, method.methodToken);
                 }
             }
