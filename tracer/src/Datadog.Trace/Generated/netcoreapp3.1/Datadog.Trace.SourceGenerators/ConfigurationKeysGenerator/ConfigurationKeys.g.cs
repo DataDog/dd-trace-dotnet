@@ -378,6 +378,14 @@ internal static partial class ConfigurationKeys
     public const string AzureEventHubsBatchLinksEnabled = "DD_TRACE_AZURE_EVENTHUBS_BATCH_LINKS_ENABLED";
 
     /// <summary>
+    /// Controls whether new Azure Service Bus, Event Hubs, and Event Grid receive traces inherit sampling decisions from linked producer spans.
+    /// Set to <c>false</c> to sample new receive traces locally while keeping span links.
+    /// Default value is <c>true</c>.
+    /// </summary>
+    /// <seealso cref="Datadog.Trace.Configuration.TracerSettings.AzureMessagingSamplingInheritanceEnabled"/>
+    public const string AzureMessagingSamplingInheritanceEnabled = "DD_TRACE_AZURE_MESSAGING_SAMPLING_INHERITANCE_ENABLED";
+
+    /// <summary>
     /// Configuration key to enable or disable the creation of individual message spans and span links
     /// when using Azure Service Bus batch operations.
     /// Default value is <c>true</c> (enabled).
