@@ -454,6 +454,17 @@ supportedConfigurations:
     product: CIVisibility
     const_name: CodeCoveragePath
     documentation: Configuration key for setting the code coverage jsons destination path.
+  DD_CIVISIBILITY_CODE_COVERAGE_PORTABLE_PDB_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'true'
+    product: CIVisibility
+    const_name: CodeCoveragePortablePdbEnabled
+    documentation: |-
+      Configuration key for writing portable PDBs when the Code Coverage collector rewrites an assembly that has a Windows PDB.
+      When disabled, the collector keeps the Windows PDB format and writes those assemblies one at a time.
+      Default value is true.
   DD_CIVISIBILITY_CODE_COVERAGE_SNK_FILEPATH:
   - implementation: A
     scope: managed
@@ -2851,6 +2862,18 @@ supportedConfigurations:
     documentation: |-
       Configuration key for toggling span pointers on AWS requests.
       Default value is true
+  DD_TRACE_AWS_LAMBDA_STRIP_CONTEXT_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'false'
+    product: Aws
+    const_name: LambdaStripContextEnabled
+    documentation: |-
+      When true, removes the _datadog trace-context carrier injected by Datadog
+      into AWS Lambda event payloads (EventBridge detail, SQS body, SNS Message)
+      before the customer handler reads them.
+      Default value is false.
   DD_TRACE_AZURE_EVENTGRID_BATCH_LINKS_ENABLED:
   - implementation: A
     scope: managed
@@ -3462,6 +3485,7 @@ supportedConfigurations:
       Enables publishing the active trace and span identifiers of each thread using the OpenTelemetry
       thread context protocol (OTEP 4947), so out-of-process readers such as the OpenTelemetry eBPF
       profiler can correlate their observations with the active trace. Linux x64 and arm64 only.
+      Enabled by default when <see cref="ConfigurationKeys.AppSec.Enabled"/> is enabled, except in serverless environments and Azure App Service.
       <seealso cref="Datadog.Trace.Configuration.TracerSettings.OtelThreadContextEnabled"/>
   DD_TRACE_OTEL_ENABLED:
   - implementation: B

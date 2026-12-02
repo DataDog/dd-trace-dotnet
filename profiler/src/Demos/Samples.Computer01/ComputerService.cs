@@ -60,6 +60,7 @@ namespace Samples.Computer01
         private AppDomainCrash _appDomainCrash;
 #endif
         private ReferenceChainScenarios _referenceChainScenarios;
+        private TieredCompilation _tieredCompilation;
 
         public void StartService(Scenario scenario, int nbThreads, int parameter)
         {
@@ -212,6 +213,11 @@ namespace Samples.Computer01
                     _referenceChainScenarios.Start();
                     break;
 
+                case Scenario.TieredCompilation:
+                    _tieredCompilation = new TieredCompilation();
+                    _tieredCompilation.Start();
+                    break;
+
                 default:
                     throw new ArgumentOutOfRangeException(nameof(scenario), $"Unsupported scenario #{_scenario}");
             }
@@ -359,6 +365,10 @@ namespace Samples.Computer01
                 case Scenario.ReferenceChain:
                     _referenceChainScenarios.Stop();
                     break;
+
+                case Scenario.TieredCompilation:
+                    _tieredCompilation.Stop();
+                    break;
             }
         }
 
@@ -505,6 +515,10 @@ namespace Samples.Computer01
 #endif
                     case Scenario.ReferenceChain:
                         RunReferenceChain(parameter);
+                        break;
+
+                    case Scenario.TieredCompilation:
+                        RunTieredCompilation();
                         break;
 
                     default:
@@ -1047,6 +1061,12 @@ namespace Samples.Computer01
         private void RunReferenceChain(int scenarioNumber)
         {
             var test = new ReferenceChainScenarios(scenarioNumber);
+            test.Run();
+        }
+
+        private void RunTieredCompilation()
+        {
+            var test = new TieredCompilation();
             test.Run();
         }
 
