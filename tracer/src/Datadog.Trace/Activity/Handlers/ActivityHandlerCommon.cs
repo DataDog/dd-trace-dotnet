@@ -46,7 +46,23 @@ namespace Datadog.Trace.Activity.Handlers
         private static Timer? _reconciliationTimer;
 
         /// <summary>
-        /// Handles when a new Activity is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
+        /// Handles when a new Activity (DiagnosticSource 5.0+) is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
+        /// </summary>
+        /// <param name="integrationId">The integration that generated the Activity.</param>
+        /// <param name="sourceName">The name of the Activity source</param>
+        /// <param name="activity">The Activity object</param>
+        /// <param name="tags">
+        /// The tags that will be associated with the <see cref="Span"/>.
+        /// <see cref="OpenTelemetryTags"/> is used for mapping the operation name.
+        /// </param>
+        /// <param name="activityMapping">The mapping of Activity to its <see cref="Scope"/>.</param>
+        /// <typeparam name="T">The <see cref="IActivity5"/>.</typeparam>
+        public static void ActivityStarted<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
+            where T : IActivity5
+            => StartActivity(integrationId, sourceName, activity, tags, out activityMapping);
+
+        /// <summary>
+        /// Handles when a new legacy Activity (DiagnosticSource [4.0.4, 5.0)) is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
         /// </summary>
         /// <param name="integrationId">The integration that generated the Activity.</param>
         /// <param name="sourceName">The name of the Activity source</param>
@@ -57,7 +73,12 @@ namespace Datadog.Trace.Activity.Handlers
         /// </param>
         /// <param name="activityMapping">The mapping of Activity to its <see cref="Scope"/>.</param>
         /// <typeparam name="T">The <see cref="IActivity"/>.</typeparam>
-        public static void ActivityStarted<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
+        public static void LegacyActivityStarted<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
+            where T : IActivity
+            => StartActivity(integrationId, sourceName, activity, tags, out activityMapping);
+
+        // Start handling only needs the base IActivity members, so both shapes share it
+        private static void StartActivity<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
             where T : IActivity
         {
             Tracer.Instance.TracerManager.Telemetry.IntegrationRunning(integrationId);

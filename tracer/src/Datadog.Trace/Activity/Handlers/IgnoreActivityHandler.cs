@@ -92,6 +92,13 @@ namespace Datadog.Trace.Activity.Handlers
         }
 
         public void ActivityStarted<T>(string sourceName, T activity)
+            where T : IActivity5
+        {
+            // Propagate Trace and Parent Span ids
+            IgnoreActivity(activity, (Span?)Tracer.Instance.ActiveScope?.Span);
+        }
+
+        public void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity
         {
             // Propagate Trace and Parent Span ids

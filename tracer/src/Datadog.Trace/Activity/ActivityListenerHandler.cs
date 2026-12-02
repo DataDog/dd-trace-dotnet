@@ -85,13 +85,25 @@ namespace Datadog.Trace.Activity
         }
 
         public static void OnActivityWithSourceStarted<T>(string sourceName, T activity)
+            where T : IActivity5
+        {
+            if (TryGetHandler(sourceName, activity.OperationName, out var sName, out var handler))
+            {
+                handler.ActivityStarted(sName, activity);
+            }
+            else
+            {
+                Log.Debug("ActivityListenerHandler: There's no handler to process the ActivityStarted event. [Source={SourceName}]", sName);
+            }
+        }
+
+        // DiagnosticListener path: legacy activities have no Source, so the name is passed in
+        public static void OnLegacyActivityWithSourceStarted<T>(string sourceName, T activity)
             where T : IActivity
         {
-            var sName = sourceName ?? "(null)";
-            if (HandlerBySource.TryGetValue(sName, out var handler))
+            if (TryGetHandler(sourceName, activity.OperationName, out var sName, out var handler))
             {
-                handler = ResolveHandler(sourceName, activity.OperationName, handler);
-                handler.ActivityStarted(sName, activity);
+                handler.LegacyActivityStarted(sName, activity);
             }
             else
             {
@@ -102,9 +114,13 @@ namespace Datadog.Trace.Activity
         public static void OnActivityWithSourceStopped<T>(string sourceName, T activity, in ActivityStatus status)
             where T : IActivity5
         {
-            if (TryGetStopHandler(sourceName, activity.OperationName, out var sName, out var handler))
+            if (TryGetHandler(sourceName, activity.OperationName, out var sName, out var handler))
             {
                 handler.ActivityStopped(sName, activity, in status);
+            }
+            else
+            {
+                Log.Warning("ActivityListenerHandler: There's no handler to process the ActivityStopped event.  [Source={SourceName}]", sName);
             }
         }
 
@@ -112,13 +128,17 @@ namespace Datadog.Trace.Activity
         public static void OnLegacyActivityWithSourceStopped<T>(string sourceName, T activity)
             where T : IActivity
         {
-            if (TryGetStopHandler(sourceName, activity.OperationName, out var sName, out var handler))
+            if (TryGetHandler(sourceName, activity.OperationName, out var sName, out var handler))
             {
                 handler.LegacyActivityStopped(sName, activity);
             }
+            else
+            {
+                Log.Warning("ActivityListenerHandler: There's no handler to process the ActivityStopped event.  [Source={SourceName}]", sName);
+            }
         }
 
-        private static bool TryGetStopHandler(string? sourceName, string? operationName, out string sName, [NotNullWhen(true)] out IActivityHandler? handler)
+        private static bool TryGetHandler(string? sourceName, string? operationName, out string sName, [NotNullWhen(true)] out IActivityHandler? handler)
         {
             sName = sourceName ?? "(null)";
             if (HandlerBySource.TryGetValue(sName, out handler))
@@ -127,7 +147,6 @@ namespace Datadog.Trace.Activity
                 return true;
             }
 
-            Log.Warning("ActivityListenerHandler: There's no handler to process the ActivityStopped event.  [Source={SourceName}]", sName);
             return false;
         }
 

@@ -88,7 +88,7 @@ public class IntegrationActivityHandlerTests
 
         var startHandler = ActivityListenerHandler.ResolveHandler(sourceName, duckActivity.OperationName, registeredHandler);
         startHandler.Should().BeOfType<QuartzActivityHandler>();
-        startHandler.ActivityStarted(sourceName, duckActivity);
+        startHandler.StartActivity(sourceName, activity);
 
         var span = (Span)tracer.ActiveScope!.Span;
 
@@ -119,9 +119,8 @@ public class IntegrationActivityHandlerTests
 
         var activity = new System.Diagnostics.Activity("Azure.Messaging.ServiceBus");
         activity.Start();
-        var duckActivity = activity.DuckCast<IActivity>();
 
-        handler.ActivityStarted("Azure.Messaging.ServiceBus", duckActivity);
+        handler.StartActivity("Azure.Messaging.ServiceBus", activity);
         var span = (Span)tracer.ActiveScope!.Span;
         if (enabled)
         {

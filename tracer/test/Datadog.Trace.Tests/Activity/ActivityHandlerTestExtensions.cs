@@ -13,6 +13,21 @@ namespace Datadog.Trace.Tests.Activity;
 internal static class ActivityHandlerTestExtensions
 {
     /// <summary>
+    /// Calls the start method that matches the Activity shape available on the current runtime.
+    /// </summary>
+    public static void StartActivity(this IActivityHandler handler, string sourceName, SD.Activity activity)
+    {
+        if (activity.TryDuckCast<IActivity5>(out var activity5))
+        {
+            handler.ActivityStarted(sourceName, activity5);
+        }
+        else
+        {
+            handler.LegacyActivityStarted(sourceName, activity.DuckCast<IActivity>());
+        }
+    }
+
+    /// <summary>
     /// Calls the stop method that matches the Activity shape available on the current runtime.
     /// </summary>
     public static void StopActivity(this IActivityHandler handler, string sourceName, SD.Activity activity)

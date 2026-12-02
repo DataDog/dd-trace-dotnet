@@ -13,8 +13,12 @@ namespace Datadog.Trace.Activity.Handlers
     {
         bool ShouldListenTo(string sourceName, string? version);
 
-        // All shapes (start handling only needs the base IActivity members)
+        // ActivityListener path (DiagnosticSource 5.0+)
         void ActivityStarted<T>(string sourceName, T activity)
+            where T : IActivity5;
+
+        // DiagnosticListener path (DiagnosticSource [4.0.4, 5.0))
+        void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity;
 
         // ActivityListener path (DiagnosticSource 5.0+)

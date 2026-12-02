@@ -42,7 +42,7 @@ namespace Datadog.Trace.Activity.Handlers
             => operationName is ExecuteOperationName or VetoOperationName;
 
         public void ActivityStarted<T>(string sourceName, T activity)
-            where T : IActivity
+            where T : IActivity5
         {
             if (!Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
             {
@@ -51,6 +51,18 @@ namespace Datadog.Trace.Activity.Handlers
             }
 
             ActivityHandlerCommon.ActivityStarted(IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
+        }
+
+        public void LegacyActivityStarted<T>(string sourceName, T activity)
+            where T : IActivity
+        {
+            if (!Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
+            {
+                DefaultHandler.LegacyActivityStarted(sourceName, activity);
+                return;
+            }
+
+            ActivityHandlerCommon.LegacyActivityStarted(IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
         }
 
         public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)

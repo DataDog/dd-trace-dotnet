@@ -49,7 +49,7 @@ public class ActivityReparentingTests
         child.Parent.Should().BeSameAs(parent);
 
         var handler = new DefaultActivityHandler();
-        handler.ActivityStarted(SourceName, child.DuckCast<IActivity>());
+        handler.StartActivity(SourceName, child);
 
         try
         {
