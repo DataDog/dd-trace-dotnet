@@ -11,6 +11,7 @@ using System.Security;
 using System.Text;
 using Datadog.Trace.Debugger.Snapshots;
 using FluentAssertions;
+using Newtonsoft.Json.Linq;
 using VerifyXunit;
 using Xunit;
 
@@ -460,6 +461,28 @@ namespace Datadog.Trace.Tests.Debugger
             reason.Should().Be(RedactionReason.Type);
         }
 
+        [Fact]
+        public void Snapshot_UriTypedMemberHoldingRedactedSubclass_IsRedacted()
+        {
+            Redaction.Instance.SetConfig([], [], [typeof(RedactedUri).FullName]);
+            var subclass = new RedactedUri();
+
+            var member = GetCapturedValue(new ValueHolder<Uri>(subclass));
+
+            subclass.ToStringCallCount.Should().Be(0);
+            AssertRedactedType(member, "Uri");
+        }
+
+        [Fact]
+        public void Snapshot_ObjectTypedMemberHoldingRedactedType_IsRedacted()
+        {
+            Redaction.Instance.SetConfig([], [], [typeof(RedactedSecret).FullName]);
+
+            var member = GetCapturedValue(new ValueHolder<object>(new RedactedSecret()));
+
+            AssertRedactedType(member, "Object");
+        }
+
         [Theory]
         [InlineData("password", typeof(System.Security.SecureString), RedactionReason.Identifier)]
         [InlineData("no-password", typeof(System.Security.SecureString), RedactionReason.Type)]
@@ -480,6 +503,41 @@ namespace Datadog.Trace.Tests.Debugger
             // Assert
             Assert.Equal(expectedReason, reason);
             Assert.Equal(expectedReason != RedactionReason.None, result);
+        }
+
+        private static JToken GetCapturedValue(object holder)
+        {
+            var snapshot = SnapshotHelper.GenerateSnapshot(holder, prettify: false);
+            return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return.locals.local0.fields.Value");
+        }
+
+        private static void AssertRedactedType(JToken member, string declaredTypeName)
+        {
+            member.Should().NotBeNull();
+            member.Value<string>("type").Should().Be(declaredTypeName);
+            member.Value<string>("notCapturedReason").Should().Be("redactedType");
+            member["value"].Should().BeNull();
+            member["fields"].Should().BeNull();
+        }
+
+        private sealed class ValueHolder<T>(T value)
+        {
+            public T Value { get; } = value;
+        }
+
+        private sealed class RedactedUri() : Uri("https://example.com/secret")
+        {
+            public int ToStringCallCount { get; private set; }
+
+            public override string ToString()
+            {
+                ToStringCallCount++;
+                return "customer-tostring";
+            }
+        }
+
+        private sealed class RedactedSecret
+        {
         }
     }
 }
