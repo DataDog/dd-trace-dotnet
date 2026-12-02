@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using Datadog.Trace.FeatureFlags;
 using OpenFeature.Constant;
 using Xunit;
+using RcmModel = Tracer::Datadog.Trace.FeatureFlags.Rcm.Model;
 using TracerFlags = Tracer::Datadog.Trace.FeatureFlags;
 
 namespace Datadog.FeatureFlags.OpenFeature.Tests;
@@ -144,6 +145,46 @@ public class ExperimentationOptOutTests
             "flag", Trace.FeatureFlags.ValueType.Boolean, false, null, evaluate: null, evaluationEventsHook: null, deferredExposure: false, experimentationOptOutImmediate: true);
         Assert.False(result.Value);
         Assert.Equal(ErrorType.ProviderNotReady, result.ErrorType);
+    }
+
+    [Fact]
+    public void ImmediateOptOutSkipsAllocationWhenDoLogIsOmitted()
+    {
+        var flags = new RcmModel.FlagCollection
+        {
+            ["flag"] = new RcmModel.Flag
+            {
+                Key = "flag",
+                Enabled = true,
+                VariationType = TracerFlags.ValueType.String,
+                Variations = new Dictionary<string, RcmModel.Variant>
+                {
+                    ["experiment"] = new("experiment", "experiment"),
+                    ["ordinary"] = new("ordinary", "ordinary"),
+                },
+                Allocations =
+                [
+                    new RcmModel.Allocation
+                    {
+                        Key = "experiment",
+                        Splits = [new RcmModel.Split { VariationKey = "experiment", Shards = [] }],
+                    },
+                    new RcmModel.Allocation
+                    {
+                        Key = "ordinary",
+                        DoLog = false,
+                        Splits = [new RcmModel.Split { VariationKey = "ordinary", Shards = [] }],
+                    },
+                ],
+            },
+        };
+        var evaluator = new TracerFlags.FeatureFlagsEvaluator(null, new RcmModel.ServerConfiguration { Flags = flags });
+        var context = new TracerFlags.EvaluationContext(
+            "subject",
+            new Dictionary<string, object?> { [TracerFlags.ExperimentationOptOut.Attribute] = "2026-10-19T12:00:00Z" });
+
+        Assert.Equal("experiment", evaluator.Evaluate("flag", TracerFlags.ValueType.String, "default", context).Value);
+        Assert.Equal("ordinary", evaluator.Evaluate("flag", TracerFlags.ValueType.String, "default", context, experimentationOptOutImmediate: true).Value);
     }
 
     [Fact]

@@ -14,6 +14,6 @@ public enum ExperimentationOptOutMode
     /// <summary>Ignores dd_experimentation_opt_out_at, overriding central configuration.</summary>
     Disabled = 1,
 
-    /// <summary>Excludes subjects immediately when dd_experimentation_opt_out_at contains an RFC3339 timestamp.</summary>
+    /// <summary>Excludes subjects immediately when dd_experimentation_opt_out_at contains a timestamp accepted by allocation date parsing.</summary>
     Immediate = 2,
 }

@@ -96,6 +96,13 @@ class Program
             }
         }
 
+        if (args.Contains("opt-out"))
+        {
+            Evaluator.ExperimentationOptOutChecks();
+            Console.WriteLine("<OPT-OUT: OK>");
+            return;
+        }
+
         if (enrichMode)
         {
             await RunEnriched();
