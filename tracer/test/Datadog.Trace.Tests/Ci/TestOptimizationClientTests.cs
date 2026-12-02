@@ -532,7 +532,7 @@ public class TestOptimizationClientTests : SettingsTestsBase
                 (ConfigurationKeys.CIVisibility.CodeCoveragePath, Path.Combine(workspacePath, "coverage")));
             var testOptimization = CreateTestOptimization(settings, workspacePath);
             var sourceClient = new ScopedCountingClient();
-            var fileClient = new FileTestOptimizationClient(sourceClient, testOptimization.Object);
+            var fileClient = new FileTestOptimizationClient(sourceClient, testOptimization.Object, CreateConfigurations(runtimeVersion: "10.0.15"));
             var netFrameworkScope = new SkippableTestsRequestScope("Samples.XUnitTests", "net-framework-scope");
             var netScope = new SkippableTestsRequestScope("Samples.XUnitTests", "net-scope");
 
@@ -543,6 +543,52 @@ public class TestOptimizationClientTests : SettingsTestsBase
             await fileClient.GetSkippableTestsAsync();
 
             sourceClient.SkippableRequestScopes.Should().Equal(netFrameworkScope, netScope, default, default);
+        }
+        finally
+        {
+            if (Directory.Exists(workspacePath))
+            {
+                Directory.Delete(workspacePath, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task FileClientDoesNotShareRuntimeDependentResponsesAcrossRuntimes()
+    {
+        // `dotnet test` runs on the SDK runtime and shares the run folder with testhosts running on the test project runtime.
+        var workspacePath = Path.Combine(Path.GetTempPath(), $"dd-trace-dotnet-file-client-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(workspacePath);
+            var testOptimization = CreateTestOptimization(CreateSettings(), workspacePath);
+            var dotnetTestSource = new ScopedCountingClient();
+            var dotnetTestClient = new FileTestOptimizationClient(dotnetTestSource, testOptimization.Object, CreateConfigurations(runtimeVersion: "11.0.0"));
+            await dotnetTestClient.GetSettingsAsync();
+            await dotnetTestClient.GetSettingsAsync(skipFrameworkInfo: true);
+            await dotnetTestClient.GetKnownTestsAsync();
+            await dotnetTestClient.GetSkippableTestsAsync();
+
+            var testHostSource = new ScopedCountingClient();
+            var testHostClient = new FileTestOptimizationClient(testHostSource, testOptimization.Object, CreateConfigurations(runtimeVersion: "10.0.15"));
+            await testHostClient.GetSettingsAsync();
+            await testHostClient.GetSettingsAsync(skipFrameworkInfo: true);
+            await testHostClient.GetKnownTestsAsync();
+            await testHostClient.GetSkippableTestsAsync();
+
+            var sameRuntimeTestHostSource = new ScopedCountingClient();
+            var sameRuntimeTestHostClient = new FileTestOptimizationClient(sameRuntimeTestHostSource, testOptimization.Object, CreateConfigurations(runtimeVersion: "10.0.15"));
+            await sameRuntimeTestHostClient.GetSettingsAsync();
+            await sameRuntimeTestHostClient.GetKnownTestsAsync();
+            await sameRuntimeTestHostClient.GetSkippableTestsAsync();
+
+            // The settings request without framework info doesn't carry the runtime, so it stays shared.
+            testHostSource.SettingsRequests.Should().Equal(false);
+            testHostSource.KnownTestsRequests.Should().Be(1);
+            testHostSource.SkippableRequestScopes.Should().Equal(default(SkippableTestsRequestScope));
+            sameRuntimeTestHostSource.SettingsRequests.Should().BeEmpty();
+            sameRuntimeTestHostSource.KnownTestsRequests.Should().Be(0);
+            sameRuntimeTestHostSource.SkippableRequestScopes.Should().BeEmpty();
         }
         finally
         {
@@ -569,6 +615,9 @@ public class TestOptimizationClientTests : SettingsTestsBase
     private static TestOptimizationSettings CreateSettings(params (string Key, string Value)[] values)
         => new(CreateConfigurationSource(values), NullConfigurationTelemetry.Instance);
 
+    private static TestsConfigurations CreateConfigurations(string runtimeVersion)
+        => new("linux", "6.8.0", "x64", ".NET", runtimeVersion, "x64", custom: null);
+
     private static Mock<ITestOptimization> CreateTestOptimization(TestOptimizationSettings settings, string workspacePath)
     {
         var testOptimization = new Mock<ITestOptimization>();
@@ -583,11 +632,33 @@ public class TestOptimizationClientTests : SettingsTestsBase
     {
         public List<SkippableTestsRequestScope> SkippableRequestScopes { get; } = [];
 
+        public List<bool> SettingsRequests { get; } = [];
+
+        public int KnownTestsRequests { get; private set; }
+
         public Task<TestOptimizationClient.SettingsResponse> GetSettingsAsync(bool skipFrameworkInfo = false)
-            => Task.FromResult(default(TestOptimizationClient.SettingsResponse));
+        {
+            SettingsRequests.Add(skipFrameworkInfo);
+
+            // The file client only caches settings responses that don't require a git upload.
+            return Task.FromResult(
+                new TestOptimizationClient.SettingsResponse(
+                    codeCoverage: false,
+                    testsSkipping: true,
+                    requireGit: false,
+                    impactedTestsEnabled: false,
+                    flakyTestRetries: false,
+                    earlyFlakeDetection: default,
+                    knownTestsEnabled: false,
+                    testManagement: default,
+                    dynamicInstrumentationEnabled: false));
+        }
 
         public Task<TestOptimizationClient.KnownTestsResponse> GetKnownTestsAsync()
-            => Task.FromResult(default(TestOptimizationClient.KnownTestsResponse));
+        {
+            KnownTestsRequests++;
+            return Task.FromResult(default(TestOptimizationClient.KnownTestsResponse));
+        }
 
         public Task<TestOptimizationClient.SearchCommitResponse> GetCommitsAsync()
             => Task.FromResult(default(TestOptimizationClient.SearchCommitResponse));
