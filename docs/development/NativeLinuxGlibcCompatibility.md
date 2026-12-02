@@ -279,6 +279,78 @@ toolchain file. CMake reads a toolchain only during the first configuration;
 reusing an existing cache can silently retain the host linker settings. The
 root `CMakeLists.txt` contains a guard for the common stale-cache case.
 
+## musl sysroot
+
+The musl artifacts will keep their musl floor with a frozen musl sysroot, the same
+way the glibc artifacts use the glibc 2.17 sysroot. Nothing consumes it yet.
+
+### Inputs
+
+[`musl-sysroot.harvest.dockerfile`](../../tracer/build/_build/docker/musl-sysroot.harvest.dockerfile)
+uses one base image per architecture, pinned by digest:
+
+- x86_64: `alpine:3.17` (musl 1.2.3, gcc 12.2);
+- aarch64: `alpine:3.18` (musl 1.2.4, gcc 12.2).
+
+Other platforms are not supported. The harvest installs `musl-dev`,
+`linux-headers`, `g++` and `libstdc++-dev`, and contains:
+
+- `/usr/include`: musl, Linux and C++ (`/usr/include/c++/<gcc version>`) headers;
+- `/lib/ld-musl-<arch>.so.1`, `/usr/lib/libc.so`, the musl start files and the
+  other `musl-dev` archives;
+- `libstdc++.a` and `libsupc++.a` in `/usr/lib`;
+- `crtbegin*.o`, `crtend*.o`, `libgcc.a` and `libgcc_eh.a` in
+  `/usr/lib/gcc/<arch>-alpine-linux-musl/<gcc version>/`, the path Alpine uses;
+- `sysroot-packages.txt` (`apk info -v`) and `sysroot-info.txt` (base image,
+  musl version, gcc triple and version).
+
+Toolchain files that consume this sysroot should use a fixed gcc path, `usr/lib/gcc/<arch>-alpine-linux-musl/12.2.1`.
+`sysroot-info.txt` records the triple and version to check it after a refresh.
+`libgcc_s.so` is not harvested: the musl libraries link with `-static-libgcc`.
+
+### Harvest
+
+x86_64, from the repository root:
+
+```bash
+docker build \
+  --platform linux/amd64 \
+  --target harvest \
+  --output type=local,dest=./musl-sysroot-out \
+  --file tracer/build/_build/docker/musl-sysroot.harvest.dockerfile \
+  tracer/build/_build/docker
+
+tar -czf musl-sysroot-x86_64.tar.gz -C ./musl-sysroot-out .
+sha512sum musl-sysroot-x86_64.tar.gz
+```
+
+aarch64, on an arm64 host:
+
+```bash
+docker build \
+  --platform linux/arm64 \
+  --target harvest \
+  --output type=local,dest=./musl-sysroot-out-aarch64 \
+  --file tracer/build/_build/docker/musl-sysroot.harvest.dockerfile \
+  tracer/build/_build/docker
+
+tar -czf musl-sysroot-aarch64.tar.gz -C ./musl-sysroot-out-aarch64 .
+sha512sum musl-sysroot-aarch64.tar.gz
+```
+
+Check `sysroot-packages.txt` for the expected `musl-<version>` line.
+
+### Publish and pin
+
+Upload `musl-sysroot-x86_64.tar.gz` and `musl-sysroot-aarch64.tar.gz` to:
+
+```text
+https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/
+```
+
+Record each archive's SHA-512 and pin it in the build image that extracts the
+sysroot.
+
 ## Validation
 
 Compatibility is established in layers. No single check proves all of them.
