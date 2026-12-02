@@ -30,8 +30,8 @@ internal sealed class ConditionConfiguration
         {
             _value = value;
 
-            // Rebuilt on each assignment, which the parser makes while it reads the configuration.
-            // Only a JArray gets an index.
+            // A JArray gets an index of the list as it is now, rebuilt on each assignment; any other
+            // value keeps the scan. The parser assigns the value while it reads the configuration.
             Membership = value is JArray list ? MembershipIndex.Build(list) : null;
         }
     }

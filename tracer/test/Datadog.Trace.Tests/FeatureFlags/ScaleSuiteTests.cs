@@ -22,9 +22,9 @@ using ValueType = Datadog.Trace.FeatureFlags.ValueType;
 namespace Datadog.Trace.Tests.FeatureFlags;
 
 /// <summary>
-/// Evaluates every case of the opt-in scale suite of the shared FFE fixtures: 10,000-value ONE_OF
-/// lists, 10,000 flags, deep rules, wide contexts. A change that resolves a large configuration
-/// wrongly fails here, not only in a benchmark run.
+/// Evaluates every case of the opt-in scale suite of the shared FFE fixtures: large ONE_OF lists,
+/// many flags, deep rules, wide contexts. A change that resolves a large configuration wrongly
+/// fails here, not only in a benchmark run.
 /// </summary>
 public class ScaleSuiteTests
 {
@@ -50,7 +50,7 @@ public class ScaleSuiteTests
         "wide-context.json",
     ];
 
-    // Parsed once: the configuration is 8 MB.
+    // Parsed once: the configuration is large.
     private static readonly Lazy<FeatureFlagsEvaluator> Evaluator = new(() =>
     {
         var json = ResourceHelper.ReadAllText<ScaleSuiteTests>(Suite + ".ufc-config.json");
@@ -99,13 +99,15 @@ public class ScaleSuiteTests
             var defaultValue = testCase["defaultValue"]!.ToObject<object?>();
             var expected = (JObject)testCase["result"]!;
 
-            // Twice: an index or cache built on the first evaluation must give the same result.
+            // Twice: an evaluation must leave nothing behind that changes the next one.
             for (var round = 0; round < 2; round++)
             {
                 var result = Evaluator.Value.Evaluate(flag, type, defaultValue, context);
                 var because = $"{file}: {flag} with {testCase["attributes"]!.ToString(Formatting.None)}, round {round + 1}";
 
-                Text(result.Value).Should().Be(Text(expected["value"]!.ToObject<object?>()), because);
+                // As JSON, so a string "true" does not pass for the boolean true.
+                JToken.DeepEquals(result.Value is null ? JValue.CreateNull() : JToken.FromObject(result.Value), expected["value"]!)
+                      .Should().BeTrue($"{because}: got {Text(result.Value)}, expected {expected["value"]!.ToString(Formatting.None)}");
                 Reason(result.Reason).Should().Be(expected.Value<string>("reason"), because);
                 if (expected["variant"] is { } variant)
                 {

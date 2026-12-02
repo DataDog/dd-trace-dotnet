@@ -17,19 +17,24 @@ namespace Datadog.Trace.FeatureFlags;
 /// A hash index over the values of a ONE_OF or NOT_ONE_OF list, built when the configuration is
 /// parsed. It gives the same result as <see cref="FeatureFlagsEvaluator.ScanOneOf"/>, which
 /// compares the attribute's text with each value's text, both formatted in the current culture.
-/// The index keys each value by its invariant text, and a key whose text a culture can change
-/// (a negative or fractional number) counts only while the current culture formats numbers like
-/// the invariant culture; otherwise the evaluator compares those values one by one, as the scan does.
+/// The index keys each value by its invariant text, and a key whose text a culture can change (a
+/// negative number, or one written with a fraction or an exponent) counts only while the current
+/// culture formats numbers like the invariant culture; otherwise the evaluator compares those
+/// values one by one, as the scan does.
 /// </summary>
 internal sealed class MembershipIndex
 {
-    internal const int MinimumSize = 2;
+    private const int MinimumSize = 2;
 
     // Key flags. Zero marks an empty slot of the integer table.
     private const byte CultureInvariant = 1;
     private const byte CultureSensitive = 2;
 
     private const ulong Fibonacci = 0x9E3779B97F4A7C15UL;
+
+    // A table at most half full probes about 1.5 slots for each insert. Keys chosen to share
+    // slots probe far more; past this budget the list keeps the scan instead.
+    private const int ProbesPerKey = 8;
 
     // Keys whose text is not a canonical integer, such as "user-1", "True", "" (null) or "1.5".
     private readonly Dictionary<string, byte>? _strings;
@@ -48,17 +53,21 @@ internal sealed class MembershipIndex
     // token types), always compared one by one.
     private readonly JToken[]? _unindexed;
 
-    private MembershipIndex(Dictionary<string, byte>? strings, List<KeyValuePair<long, byte>>? integers, JToken[]? cultureSensitive, JToken[]? unindexed)
+    private MembershipIndex(int stringCount, int integerCount, JToken[]? cultureSensitive, JToken[]? unindexed)
     {
-        _strings = strings;
         _cultureSensitive = cultureSensitive;
         _unindexed = unindexed;
 
-        if (integers is { Count: > 0 })
+        if (stringCount > 0)
+        {
+            _strings = new Dictionary<string, byte>(stringCount, StringComparer.Ordinal);
+        }
+
+        if (integerCount > 0)
         {
             // At most half full, so a probe ends quickly at an empty slot.
             var bits = 1;
-            while ((1 << bits) < integers.Count * 2)
+            while ((1 << bits) < integerCount * 2)
             {
                 bits++;
             }
@@ -66,18 +75,19 @@ internal sealed class MembershipIndex
             _integerKeys = new long[1 << bits];
             _integerFlags = new byte[1 << bits];
             _integerShift = 64 - bits;
-            foreach (var pair in integers)
-            {
-                var slot = FindSlot(pair.Key);
-                _integerKeys[slot] = pair.Key;
-                _integerFlags[slot] |= pair.Value;
-            }
         }
     }
 
+    private enum KeyKind
+    {
+        Unindexed,
+        Text,
+        Integer,
+    }
+
     /// <summary>
-    /// Builds the index for a list of at least <see cref="MinimumSize"/> values; a shorter list
-    /// keeps the scan.
+    /// Builds the index for a list of at least <see cref="MinimumSize"/> values; a shorter list,
+    /// or one whose integers share too many slots, keeps the scan.
     /// </summary>
     public static MembershipIndex? Build(JArray values)
     {
@@ -86,69 +96,58 @@ internal sealed class MembershipIndex
             return null;
         }
 
-        // Two passes, so that the string table is sized for its own keys: a list of numeric IDs puts
-        // nearly every key in the integer table.
-        List<KeyValuePair<string, byte>>? texts = null;
-        List<KeyValuePair<long, byte>>? integers = null;
+        // Two passes, so that each table is sized for its own keys without collecting them first.
+        // The first counts the keys of each kind; the second inserts them.
+        var stringCount = 0;
+        var integerCount = 0;
         List<JToken>? cultureSensitive = null;
         List<JToken>? unindexed = null;
-
         foreach (var token in values)
         {
-            byte flag;
-            switch (token.Type)
+            switch (Classify(token, out _, out _, out var flag))
             {
-                case JTokenType.String:
-                case JTokenType.Boolean:
-                case JTokenType.Null:
-                case JTokenType.Undefined:
-                    flag = CultureInvariant;
+                case KeyKind.Text:
+                    stringCount++;
                     break;
-                case JTokenType.Integer:
-                    flag = 0;
-                    break;
-                case JTokenType.Float when IsFinite(((JValue)token).Value):
-                    flag = 0;
+                case KeyKind.Integer:
+                    integerCount++;
                     break;
                 default:
                     (unindexed ??= []).Add(token);
                     continue;
             }
 
-            // The scan's text for the value, in the invariant culture: a string itself, "True" or
-            // "False" for a boolean, "" for null.
-            var text = Convert.ToString(token, CultureInfo.InvariantCulture) ?? string.Empty;
-            if (flag == 0)
+            if (flag == CultureSensitive)
             {
-                // A number's text is the same in every culture only when it is all digits.
-                flag = IsAllDigits(text) ? CultureInvariant : CultureSensitive;
-                if (flag == CultureSensitive)
-                {
-                    (cultureSensitive ??= []).Add(token);
-                }
-            }
-
-            if (TryParseCanonicalInteger(text, out var integer))
-            {
-                (integers ??= []).Add(new KeyValuePair<long, byte>(integer, flag));
-            }
-            else
-            {
-                (texts ??= []).Add(new KeyValuePair<string, byte>(text, flag));
+                (cultureSensitive ??= []).Add(token);
             }
         }
 
-        Dictionary<string, byte>? strings = null;
-        if (texts is not null)
+        var index = new MembershipIndex(stringCount, integerCount, cultureSensitive?.ToArray(), unindexed?.ToArray());
+        var probeBudget = (long)integerCount * ProbesPerKey;
+        foreach (var token in values)
         {
-            strings = new Dictionary<string, byte>(texts.Count, StringComparer.Ordinal);
-            foreach (var pair in texts)
+            switch (Classify(token, out var text, out var integer, out var flag))
             {
-                strings[pair.Key] = strings.TryGetValue(pair.Key, out var existing) ? (byte)(existing | pair.Value) : pair.Value;
+                case KeyKind.Text:
+                    var strings = index._strings!;
+                    strings[text!] = strings.TryGetValue(text!, out var existing) ? (byte)(existing | flag) : flag;
+                    break;
+                case KeyKind.Integer:
+                    var slot = index.FindSlot(integer, out var probes);
+                    probeBudget -= probes;
+                    if (probeBudget < 0)
+                    {
+                        return null;
+                    }
+
+                    index._integerKeys![slot] = integer;
+                    index._integerFlags![slot] |= flag;
+                    break;
             }
         }
 
-        return new MembershipIndex(strings, integers, cultureSensitive?.ToArray(), unindexed?.ToArray());
+        return index;
     }
 
     /// <summary>
@@ -204,6 +203,7 @@ internal sealed class MembershipIndex
 
     // The canonical text of a long in the invariant culture: an optional '-', then digits without
     // a leading zero, or "0". The text of every other key goes to the string table.
+    [TestingAndPrivateOnly]
     internal static bool TryParseCanonicalInteger(string text, out long value)
     {
         value = 0;
@@ -279,6 +279,49 @@ internal sealed class MembershipIndex
             _ => true,
         };
 
+    // The key of a value: its text in the invariant culture, which is the scan's text for it ("True"
+    // or "False" for a boolean, "" for null), and whether a culture can change that text.
+    private static KeyKind Classify(JToken token, out string? text, out long integer, out byte flag)
+    {
+        text = null;
+        integer = 0;
+        switch (token.Type)
+        {
+            case JTokenType.String:
+                text = (string)((JValue)token).Value!;
+                flag = CultureInvariant;
+                break;
+            case JTokenType.Boolean:
+            case JTokenType.Null:
+            case JTokenType.Undefined:
+                text = Convert.ToString(token, CultureInfo.InvariantCulture) ?? string.Empty;
+                flag = CultureInvariant;
+                break;
+            case JTokenType.Integer when ((JValue)token).Value is long value:
+                // The invariant text of a long is canonical, and a culture changes only its sign.
+                integer = value;
+                flag = value >= 0 ? CultureInvariant : CultureSensitive;
+                return KeyKind.Integer;
+            case JTokenType.Integer:
+            case JTokenType.Float when IsFinite(((JValue)token).Value):
+                // A number's text is the same in every culture only when it is all digits.
+                text = Convert.ToString(token, CultureInfo.InvariantCulture) ?? string.Empty;
+                flag = IsAllDigits(text) ? CultureInvariant : CultureSensitive;
+                break;
+            default:
+                flag = 0;
+                return KeyKind.Unindexed;
+        }
+
+        if (TryParseCanonicalInteger(text, out integer))
+        {
+            text = null;
+            return KeyKind.Integer;
+        }
+
+        return KeyKind.Text;
+    }
+
     private static bool IsAllDigits(string text)
     {
         if (text.Length == 0)
@@ -314,8 +357,9 @@ internal sealed class MembershipIndex
 
     private int FindSlot(long key, out int probes)
     {
-        // The high bits of the product: small integers and powers of two have zero low bits, and
-        // a slot from the low bits would put them all in one place.
+        // The high bits of the product: keys that are multiples of a large power of two (powers of
+        // two, IDs in steps of 1024) share their low bits, and so do their products, so a slot
+        // from the low bits would put them in one place. The high bits mix in every bit of the key.
         var mask = _integerKeys!.Length - 1;
         var slot = (int)(((ulong)key * Fibonacci) >> _integerShift);
         probes = 1;
@@ -326,6 +370,18 @@ internal sealed class MembershipIndex
         }
 
         return slot;
+    }
+
+    private byte TextFlags(string text)
+    {
+        if (TryParseCanonicalInteger(text, out var value))
+        {
+            return IntegerFlags(value);
+        }
+
+        byte flags = 0;
+        _strings?.TryGetValue(text, out flags);
+        return flags;
     }
 
     private byte IntegerFlags(long key)
@@ -377,17 +433,7 @@ internal sealed class MembershipIndex
 
         public bool MatchesText(string text, object attributeValue)
         {
-            byte flags = 0;
-            if (TryParseCanonicalInteger(text, out var value))
-            {
-                flags = _index.IntegerFlags(value);
-            }
-            else if (_index._strings is not null)
-            {
-                _index._strings.TryGetValue(text, out flags);
-            }
-
-            return Accepts(flags) || MatchesOneByOne(attributeValue);
+            return Accepts(_index.TextFlags(text)) || MatchesOneByOne(attributeValue);
         }
 
         private bool Accepts(byte flags)

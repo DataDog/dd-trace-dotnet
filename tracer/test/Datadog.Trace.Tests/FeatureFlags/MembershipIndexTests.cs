@@ -34,7 +34,7 @@ public class MembershipIndexTests
         "42", "0", "-0", "-5", "1.5", "-1.5", "4.2e1", "42.0", "1e20", "1E+20", "0.1", "255", "65535", "1.0", "-0.0", "1e-7",
         "9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809", "18446744073709551615",
         "NaN", "Infinity", "-Infinity",
-        "true", "false", "null",
+        "true", "false", "null", "undefined",
         "[]", "[1,2]", "[\"a\"]", "{}", "{\"k\":\"v\"}", "{\"a\":1,\"b\":2}", "new Date(1)",
     ];
 
@@ -53,36 +53,14 @@ public class MembershipIndexTests
     ];
 
     public static IEnumerable<object[]> Cultures()
-    {
-        yield return [CultureInfo.InvariantCulture];
-        yield return [CultureInfo.GetCultureInfo("en-US")];
-        yield return [CultureInfo.GetCultureInfo("de-DE")];
-        yield return [CultureInfo.GetCultureInfo("sv-SE")];
-
-        // Every symbol that the number formats use differs from the invariant culture's, whether
-        // or not the platform ships cultures that do so.
-        var custom = (CultureInfo)CultureInfo.InvariantCulture.Clone();
-        custom.NumberFormat.NegativeSign = "~";
-        custom.NumberFormat.PositiveSign = "p";
-        custom.NumberFormat.NumberDecimalSeparator = ",";
-        custom.NumberFormat.NaNSymbol = "nan";
-        custom.NumberFormat.PositiveInfinitySymbol = "inf";
-        custom.NumberFormat.NegativeInfinitySymbol = "~inf";
-        yield return [custom];
-
-        var decimalOnly = (CultureInfo)CultureInfo.InvariantCulture.Clone();
-        decimalOnly.NumberFormat.NumberDecimalSeparator = ",";
-        yield return [decimalOnly];
-
-        var signOnly = (CultureInfo)CultureInfo.InvariantCulture.Clone();
-        signOnly.NumberFormat.NegativeSign = "−";
-        yield return [signOnly];
-    }
+        => new[] { "invariant", "en-US", "de-DE", "sv-SE", "custom", "decimal-only", "negative-only", "positive-only", "nan-infinity-only" }
+              .Select(name => new object[] { name });
 
     [Theory]
     [MemberData(nameof(Cultures))]
-    public void IndexMatchesScanOnRandomLists(CultureInfo culture)
+    public void IndexMatchesScanOnRandomLists(string cultureName)
     {
+        var culture = Culture(cultureName);
         var random = new Random(20261201);
         var lists = new List<string>();
         for (var i = 0; i < 1500; i++)
@@ -131,12 +109,19 @@ public class MembershipIndexTests
                     var expected = withScan.Evaluate(flagKey, ValueType.String, "default", context);
                     var actual = withIndex.Evaluate(flagKey, ValueType.String, "default", context);
 
-                    var because = $"flag {flagKey} with attribute {Describe(attribute)} in culture '{culture.Name}' over {ListOf(lists, flagKey)}";
-                    actual.Value.Should().Be(expected.Value, because);
-                    actual.Reason.Should().Be(expected.Reason, because);
-                    actual.Variant.Should().Be(expected.Variant, because);
-                    actual.Error.Should().Be(expected.Error, because);
-                    actual.FlagMetadata.Should().BeEquivalentTo(expected.FlagMetadata, because);
+                    // Compared cheaply, then asserted with a message only on a difference: the test makes
+                    // millions of comparisons on each target framework.
+                    if (!Equals(actual.Value, expected.Value) || actual.Reason != expected.Reason || actual.Variant != expected.Variant
+                        || actual.Error != expected.Error || !SameMetadata(actual.FlagMetadata, expected.FlagMetadata))
+                    {
+                        var because = $"flag {flagKey} with attribute {Describe(attribute)} in culture '{cultureName}' over {ListOf(lists, flagKey)}";
+                        actual.Value.Should().Be(expected.Value, because);
+                        actual.Reason.Should().Be(expected.Reason, because);
+                        actual.Variant.Should().Be(expected.Variant, because);
+                        actual.Error.Should().Be(expected.Error, because);
+                        actual.FlagMetadata.Should().BeEquivalentTo(expected.FlagMetadata, because);
+                    }
+
                     if (expected.Reason == EvaluationReason.TargetingMatch)
                     {
                         matches++;
@@ -199,9 +184,30 @@ public class MembershipIndexTests
 
         condition.Value = new JArray("premium", "basic");
         condition.Membership.Should().NotBeNull();
+        Match(condition.Membership!, "premium").Should().BeTrue();
+
+        // A new list replaces the index of the old one.
+        condition.Value = new JArray("enterprise", "basic");
+        Match(condition.Membership!, "premium").Should().BeFalse();
+        Match(condition.Membership!, "enterprise").Should().BeTrue();
 
         condition.Value = "premium";
         condition.Membership.Should().BeNull();
+    }
+
+    [Fact]
+    public void IntegersChosenToShareSlotsKeepTheScan()
+    {
+        // Multiples of the inverse of the hash multiplier land in one slot, which would make every
+        // insert and lookup probe the whole table.
+        var keys = Enumerable.Range(1, 5_000).Select(i => unchecked((long)((ulong)i * 0xF1DE83E19937733DUL))).ToList();
+        MembershipIndex.Build(new JArray(keys)).Should().BeNull();
+
+        var condition = new ConditionConfiguration { Operator = ConditionOperator.ONE_OF, Attribute = "id", Value = new JArray(keys) };
+        condition.Membership.Should().BeNull();
+        FeatureFlagsEvaluator.ScanOneOf(keys[4_999], condition.Value).Should().BeTrue();
+
+        MembershipIndex.Build(new JArray(Enumerable.Range(1, 5_000).Select(i => (long)i))).Should().NotBeNull();
     }
 
     [Theory]
@@ -221,8 +227,8 @@ public class MembershipIndexTests
     [Fact]
     public void IntegerKeysSpreadOverTheTable()
     {
-        // Small integers and powers of two have zero low bits, so a slot from the low bits of the
-        // product would put them in one place.
+        // Powers of two and IDs in large steps share their low bits, so a slot from the low bits of
+        // the product would put them in one place.
         var keys = Enumerable.Range(1, 1000).Select(i => (long)i)
                              .Concat(Enumerable.Range(0, 53).Select(i => 1L << i))
                              .Concat(Enumerable.Range(1, 500).Select(i => -(long)i))
@@ -296,6 +302,66 @@ public class MembershipIndexTests
         index.TryMatch(new JValue(42L), out _).Should().BeFalse();
         index.TryMatch(new List<object>(), out _).Should().BeFalse();
         index.TryMatch(DateTime.UtcNow, out _).Should().BeFalse();
+    }
+
+    private static CultureInfo Culture(string name)
+    {
+        // Each clone changes the number symbols that the name says, whether or not the platform
+        // ships cultures that do so.
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        var format = culture.NumberFormat;
+        switch (name)
+        {
+            case "invariant":
+                return CultureInfo.InvariantCulture;
+            case "custom":
+                format.NegativeSign = "~";
+                format.PositiveSign = "p";
+                format.NumberDecimalSeparator = ",";
+                format.NaNSymbol = "nan";
+                format.PositiveInfinitySymbol = "inf";
+                format.NegativeInfinitySymbol = "~inf";
+                return culture;
+            case "decimal-only":
+                format.NumberDecimalSeparator = ",";
+                return culture;
+            case "negative-only":
+                format.NegativeSign = "\u2212";
+                return culture;
+            case "positive-only":
+                format.PositiveSign = "p";
+                return culture;
+            case "nan-infinity-only":
+                format.NaNSymbol = "nan";
+                format.PositiveInfinitySymbol = "inf";
+                format.NegativeInfinitySymbol = "-inf";
+                return culture;
+            default:
+                return CultureInfo.GetCultureInfo(name);
+        }
+    }
+
+    private static bool SameMetadata(IDictionary<string, string>? actual, IDictionary<string, string>? expected)
+    {
+        if (actual is null || expected is null)
+        {
+            return actual is null && expected is null;
+        }
+
+        if (actual.Count != expected.Count)
+        {
+            return false;
+        }
+
+        foreach (var pair in expected)
+        {
+            if (!actual.TryGetValue(pair.Key, out var value) || value != pair.Value)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool Match(MembershipIndex index, object attribute)

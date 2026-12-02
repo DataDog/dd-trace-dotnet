@@ -405,7 +405,6 @@ namespace Datadog.Trace.FeatureFlags
             return ScanOneOf(attributeValue, condition.Value);
         }
 
-        // The comparison that the membership index reproduces.
         [TestingAndPrivateOnly]
         internal static bool ScanOneOf(object attributeValue, object? conditionValue)
         {
