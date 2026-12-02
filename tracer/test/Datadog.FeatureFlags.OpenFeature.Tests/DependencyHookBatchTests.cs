@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics.Metrics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.FeatureFlags;
 using FluentAssertions;
@@ -122,12 +123,33 @@ public class DependencyHookBatchTests
         using var metrics = new MetricCapture(prefix);
         using var hook = new FlagEvalMetricsHook();
 
+        hook.RecordDependencies(resolution.FlagMetadata);
         await hook.FinallyAsync(Context(prefix + "-root"), Details(resolution));
 
         metrics.Measurements.Select(m => m.Key).Should().Equal(prefix + "-success", prefix + "-failure", prefix + "-root");
         metrics.Measurements[0].Error.Should().BeNull();
         metrics.Measurements[1].Error.Should().Be("flag_not_found");
         metrics.Measurements[2].Error.Should().Be("general");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReachedDependencyMetricsSurviveAfterFailure(bool failAfter)
+    {
+        var prefix = $"hook-failure-metric-{Guid.NewGuid():N}";
+        var resolution = Resolution(prefix + "-root", null, [Dependency(prefix + "-dependency", exposureEligible: false)]);
+        using var metrics = new MetricCapture(prefix);
+        using var hook = new FlagEvalMetricsHook();
+        IReadOnlyList<Hook> hooks = failAfter
+                                        ? [hook, new ThrowingAfterHook()]
+                                        : [hook];
+
+        hook.RecordDependencies(resolution.FlagMetadata);
+        var result = DatadogProvider.RunPostResolutionHooks(hooks, Context(prefix + "-root"), resolution);
+
+        result.ErrorType.Should().Be(failAfter ? ErrorType.General : ErrorType.None);
+        metrics.Measurements.Select(m => m.Key).Should().Equal(prefix + "-dependency", prefix + "-root");
     }
 
     [Fact]
@@ -140,6 +162,7 @@ public class DependencyHookBatchTests
         {
             var root = $"{prefix}-root-{index}";
             var resolution = Resolution(root, null, [Dependency($"{prefix}-dependency-{index}", exposureEligible: false)]);
+            hook.RecordDependencies(resolution.FlagMetadata);
             await hook.FinallyAsync(Context(root), Details(resolution));
         });
 
@@ -224,6 +247,12 @@ public class DependencyHookBatchTests
     }
 
 #if NET6_0_OR_GREATER
+    private sealed class ThrowingAfterHook : Hook
+    {
+        public override ValueTask AfterAsync<T>(HookContext<T> context, FlagEvaluationDetails<T> details, IReadOnlyDictionary<string, object>? hints = null, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("after failed");
+    }
+
     private sealed class MetricCapture : IDisposable
     {
         private readonly string _prefix;
