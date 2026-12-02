@@ -7,6 +7,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -3291,6 +3292,59 @@ namespace Datadog.Trace.Tests.Debugger
             result.Errors.Should().BeNullOrEmpty();
         }
 
+        [Theory]
+        [InlineData(@"{""ref"":""HolderLocal""}", "_uri=System.Uri, _stackTrace=System.Diagnostics.StackTrace")]
+        [InlineData(@"{""ref"":""UriListLocal""}", "[System.Uri]")]
+        [InlineData(@"{""ref"":""StackTraceListLocal""}", "[System.Diagnostics.StackTrace]")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "System.Uri")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}", "System.Diagnostics.StackTrace")]
+        [InlineData(@"{""index"":[{""ref"":""UriListLocal""},0]}", "System.Uri")]
+        [InlineData(@"{""index"":[{""ref"":""StackTraceListLocal""},0]}", "System.Diagnostics.StackTrace")]
+        public void ProbeExpressionEvaluator_TemplateDump_DoesNotCallToStringOverrideOfAllowedTypeSubclass(string json, string expectedTemplate)
+        {
+            var uri = new CountingToStringUri("https://example.com/path");
+            var stackTrace = new CountingToStringStackTrace();
+
+            var result = EvaluateAllowedToStringTypesTemplate(json, uri, stackTrace);
+
+            uri.ToStringCalls.Should().Be(0);
+            stackTrace.ToStringCalls.Should().Be(0);
+            result.Template.Should().Be(expectedTemplate);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(@"{""ref"":""HolderLocal""}", "_uri={0}, _stackTrace={1}")]
+        [InlineData(@"{""ref"":""UriListLocal""}", "[{0}]")]
+        [InlineData(@"{""ref"":""StackTraceListLocal""}", "[{1}]")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "{0}")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}", "{1}")]
+        [InlineData(@"{""index"":[{""ref"":""UriListLocal""},0]}", "{0}")]
+        [InlineData(@"{""index"":[{""ref"":""StackTraceListLocal""},0]}", "{1}")]
+        public void ProbeExpressionEvaluator_TemplateDump_CallsToStringOfExactAllowedType(string json, string expectedTemplateFormat)
+        {
+            var uri = new Uri("https://example.com/path");
+            var stackTrace = new StackTrace(false);
+
+            var result = EvaluateAllowedToStringTypesTemplate(json, uri, stackTrace);
+
+            result.Template.Should().Be(string.Format(expectedTemplateFormat, uri.ToString(), stackTrace.ToString()));
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}")]
+        [InlineData(@"{""index"":[{""ref"":""UriListLocal""},0]}")]
+        [InlineData(@"{""index"":[{""ref"":""StackTraceListLocal""},0]}")]
+        public void ProbeExpressionEvaluator_TemplateDump_DumpsNullForNullAllowedNonSealedType(string json)
+        {
+            var result = EvaluateAllowedToStringTypesTemplate(json, uri: null, stackTrace: null);
+
+            result.Template.Should().Be("null");
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
         [Fact]
         public void ProbeExpressionEvaluator_SpanDecorationDump_RedactsSensitiveObjectFields()
         {
@@ -3638,6 +3692,23 @@ namespace Datadog.Trace.Tests.Debugger
                 scopeMembers.Exception,
                 scopeMembers.Members,
                 ref budget);
+        }
+
+        private ExpressionEvaluationResult EvaluateAllowedToStringTypesTemplate(string json, Uri uri, StackTrace stackTrace)
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(AllowedToStringTypesHolder), new AllowedToStringTypesHolder(uri, stackTrace), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("UriListLocal", typeof(List<Uri>), new List<Uri> { uri }, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("StackTraceListLocal", typeof(List<StackTrace>), new List<StackTrace> { stackTrace }, ScopeMemberKind.Local));
+
+            var evaluator = CreateEvaluator(
+                templates: [new DebuggerExpression(string.Empty, json, null)],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+
+            return evaluator.Evaluate(scopeMembers);
         }
 
         private (string Template, bool? Condition, double? Metric, List<EvaluationError> Errors) Evaluate((ProbeExpressionEvaluator Evaluator, MethodScopeMembers ScopeMembers) evaluator)
@@ -4180,6 +4251,55 @@ namespace Datadog.Trace.Tests.Debugger
                     { "Authorization", authorizationSecret },
                     { "public", publicValue },
                 };
+            }
+        }
+
+        private class AllowedToStringTypesHolder
+        {
+            private readonly Uri _uri;
+
+            private readonly StackTrace _stackTrace;
+
+            public AllowedToStringTypesHolder(Uri uri, StackTrace stackTrace)
+            {
+                _uri = uri;
+                _stackTrace = stackTrace;
+            }
+        }
+
+        private sealed class CountingToStringUri : Uri
+        {
+            private int _toStringCalls;
+
+            public CountingToStringUri(string uriString)
+                : base(uriString)
+            {
+            }
+
+            public int ToStringCalls => _toStringCalls;
+
+            public override string ToString()
+            {
+                _toStringCalls++;
+                return "subclass ToString";
+            }
+        }
+
+        private sealed class CountingToStringStackTrace : StackTrace
+        {
+            private int _toStringCalls;
+
+            public CountingToStringStackTrace()
+                : base(false)
+            {
+            }
+
+            public int ToStringCalls => _toStringCalls;
+
+            public override string ToString()
+            {
+                _toStringCalls++;
+                return "subclass ToString";
             }
         }
 
