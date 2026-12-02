@@ -536,7 +536,6 @@ profiler_cpu_timer_create-arm64:
     # Results are collected here, not in after_script, so missing results fail
     # the job instead of surfacing later as an SLO breach.
     - .gitlab/benchmarks/macrobenchmarks/steps/fetch-windows-results.sh
-    - .gitlab/benchmarks/macrobenchmarks/steps/upload-windows-results-to-bp-ui.sh
   after_script:
     - |
       if [ "$CLEANUP" == "true" ]; then
@@ -546,6 +545,8 @@ profiler_cpu_timer_create-arm64:
       else
         echo "'CLEANUP' is set to 'false'. Will not cleanup."
       fi
+    # Keep dashboard upload non-blocking after results are collected in script.
+    - .gitlab/benchmarks/macrobenchmarks/steps/upload-windows-results-to-bp-ui.sh
 
 baseline-win:
   extends: .benchmarks-win
