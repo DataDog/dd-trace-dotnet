@@ -154,6 +154,40 @@ storage; Activity storage retains the known failure in
 `Finish_EndTimeInThePast_DurationIs0`: the contract expects zero, but the Activity
 path returns one tick. That failure remains enabled to expose the parity gap.
 
+### Process-level integration coverage
+
+Run the existing HTTP and Activity workloads on .NET 6 and .NET 8 against a freshly
+built monitoring home:
+
+| Tests | Coverage |
+| --- | --- |
+| `HttpMessageHandlerTests.HttpClient_SubmitsTraces` | Both storage options across the existing handler, metadata-schema, query-string, and trace-ID settings; manual span counts, HTTP parenting, and propagation |
+| `HttpMessageHandlerTests.TracingDisabled_DoesNotSubmitsTraces` | Both storage options with per-request HTTP tracing disabled |
+| `NetActivitySdkTests.SubmitsTraces` | Both feature-flag values against the same Activity bridge, event, link, and metadata snapshot |
+| `OpenTelemetrySdkTests.SubmitsTraces`, `SubmitsTracesWithActivitySource`, and `IntegrationDisabled` | Both feature-flag values with a real OpenTelemetry SDK provider, additional source registration, and the bridge disabled |
+
+The HTTP sample already invokes the full tracer through `SampleHelpers.CreateScope`
+around its synchronous and asynchronous requests. Its workload is unchanged between
+the storage options. Counting manual spans alongside HTTP spans detects duplicate
+bridge spans, and propagation checks account for Activity's 128-bit ID generation.
+Older HTTP test targets retain only native storage because the experiment requires
+DiagnosticSource 6+. Focused live-event sharing assertions remain in the existing
+`Datadog.Trace.Tests.Activity.ActivityBackedSpanTests` unit fixture.
+
+Build the test assembly and the `HttpMessageHandler`, `NetActivitySdk`, and `OpenTelemetrySdk` samples
+for the selected framework before running the pairwise matrix:
+
+```sh
+USE_FULL_TEST_CONFIG=false dotnet test tracer/test/Datadog.Trace.ClrProfiler.IntegrationTests/Datadog.Trace.ClrProfiler.IntegrationTests.csproj \
+  -f net8.0 --no-build --no-restore \
+  --filter 'FullyQualifiedName~HttpMessageHandlerTests|FullyQualifiedName~NetActivitySdkTests.SubmitsTraces|FullyQualifiedName~OpenTelemetrySdkTests.SubmitsTraces|FullyQualifiedName~OpenTelemetrySdkTests.IntegrationDisabled'
+```
+
+Repeat with `-f net6.0`. These tests use local mock agents and an HTTP server;
+they do not require external services. The older-DiagnosticSource fallback still
+needs the existing `ActivityBackedSpanCompatibilityTests` on .NET Framework or
+.NET Core 3.1; modern runtimes supply DiagnosticSource 6+ themselves.
+
 ## Deliberate POC limits
 
 - Datadog owns completion. Consumers may inspect the Activity and change its
