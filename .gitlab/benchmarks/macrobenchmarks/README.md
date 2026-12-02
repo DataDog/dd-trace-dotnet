@@ -63,6 +63,7 @@ cd .gitlab/benchmarks/macrobenchmarks
 cp .env.example .env        # set DD_API_KEY and the k6 options you want
 ssh-add ~/.ssh/your-key     # needed to fetch private deps during image build
 export buildId=123456       # an Azure consolidated-pipeline build id
+export ENDPOINT=hello       # or hello/Exception
 set -a; source .env; set +a
 ./steps/setup-sut.sh        # clones dd-trace-dotnet and fetches build artifacts
 bp-runner bp-runner.yml --debug --local
