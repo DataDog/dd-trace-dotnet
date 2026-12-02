@@ -91,6 +91,12 @@ namespace Datadog.InstrumentedAssemblyVerification
             var methodsErrors = VerifyMethods(peReader, module, path, out int verifiedMethodCounter);
             var typesErrors = VerifyTypes(peReader, out int verifiedTypeCounter);
             var errors = methodsErrors.Concat(typesErrors).ToList();
+            if (_methods.Count > 0 && verifiedMethodCounter == 0)
+            {
+                // No path in the error, so the same failure on the original module cancels it out
+                errors.Add($"{nameof(ILVerifyVerification)} verified none of the {_methods.Count} instrumented methods");
+            }
+
             if (errors.Count > 0)
             {
                 _logger.Error($"{nameof(ILVerifyVerification)} Verifying {path} ended with errors");
@@ -103,10 +109,6 @@ namespace Datadog.InstrumentedAssemblyVerification
             _logger.Debug("--- Verification Stats: ---");
             _logger.Debug($"Types found and verified: {verifiedTypeCounter}");
             _logger.Debug($"Methods found and verified: {verifiedMethodCounter}");
-            if (_methods.Count > 0 && verifiedMethodCounter == 0)
-            {
-                _logger.Error($"{nameof(ILVerifyVerification)} verified none of the {_methods.Count} instrumented methods of {path}");
-            }
 
             return errors;
         }

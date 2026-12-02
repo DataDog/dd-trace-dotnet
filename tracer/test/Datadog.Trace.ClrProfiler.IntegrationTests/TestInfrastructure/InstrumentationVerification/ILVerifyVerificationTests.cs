@@ -38,6 +38,27 @@ public class ILVerifyVerificationTests
         }
     }
 
+    [Fact]
+    public void Verify_ReportsAnErrorWhenNoInstrumentedMethodIsVerified()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()));
+        try
+        {
+            var assemblyPath = Path.Combine(folder.FullName, "IvBroken.dll");
+            WriteAssemblyWithStackUnderflows(assemblyPath);
+            using var logger = new InstrumentationVerificationLogger(assemblyPath);
+
+            var errors = new ILVerifyVerification(assemblyPath, assemblyPath, [("Samples.Outer", "Missing()")], logger).Verify();
+
+            errors.Should().ContainSingle()
+                  .Which.Should().Contain("verified none of the 1 instrumented methods").And.NotContain(folder.FullName);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     private static void WriteAssemblyWithStackUnderflows(string path)
     {
         var module = new ModuleDefUser("IvBroken.dll", Guid.NewGuid(), new AssemblyRefUser(typeof(object).Assembly.GetName())) { Kind = ModuleKind.Dll };

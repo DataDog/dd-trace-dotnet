@@ -37,7 +37,7 @@ public class AssemblyUtilsTests
     [InlineData("1.0.0.0", "13.1.0-beta1")]
     public void SelectNugetVersionFolder_PrefersTheSameMajorAndMinor(string assemblyVersion, string expected)
     {
-        string[] folders = ["12.0.2", "12.0.10", "13.0.1", "13.0.3", "13.1.0-beta1", "not-a-version"];
+        string[] folders = ["12.0.2", "12.0.10", "13.0.1", "13.0.3-beta1", "13.0.3", "13.1.0-beta1", "not-a-version"];
 
         AssemblyUtils.SelectNugetVersionFolder(folders, new Version(assemblyVersion)).Should().Be(expected);
     }

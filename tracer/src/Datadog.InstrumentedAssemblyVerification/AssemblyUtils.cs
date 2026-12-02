@@ -155,6 +155,7 @@ namespace Datadog.InstrumentedAssemblyVerification
                           .Select(name => (name, version: ParsePackageVersion(name)))
                           .Where(folder => folder.version != null)
                           .OrderByDescending(folder => folder.version)
+                          .ThenBy(folder => folder.name.Contains("-")) // a release before its prerelease
                           .ToList();
 
             return versions.FirstOrDefault(folder => folder.version.Major == assemblyVersion.Major && folder.version.Minor == assemblyVersion.Minor).name ??
