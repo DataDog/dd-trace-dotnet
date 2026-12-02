@@ -173,7 +173,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 return;
             }
 
-            var nonEmptyShadowStack = ShadowStackHolder.IsShadowStackTrackingEnabled && ShadowStackHolder.ShadowStack!.ContainsReport(exception);
+            var nonEmptyShadowStack = ShadowStackHolder.ShadowStack is { } shadowStack && shadowStack.ContainsReport(exception);
             if (nonEmptyShadowStack)
             {
                 SetDiagnosticTag(rootSpan, ExceptionReplayDiagnosticTagNames.Eligible, normalizedExHash);
@@ -257,8 +257,6 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 if (rootSpan == null)
                 {
                     _evaluateWithRootSpanCases.Add(normalizedExHash);
-
-                    Log.Error("rootSpan is null while processing invalidated case. Should not happen. exception: {Exception}", exception.ToString());
                     return;
                 }
 
@@ -296,22 +294,10 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             {
                 Log.Information("Exception case re-occurred, data can be collected. Exception : {FullName} {Message}.", exception.GetType().FullName, exception.Message);
 
-                var shouldCheckWhyThereAreNoFrames = false;
-
-                if (rootSpan == null)
-                {
-                    Log.Error("The RootSpan is null. Exception: {Exception}", exception.ToString());
-                    shouldCheckWhyThereAreNoFrames = true;
-                }
-
-                if (!ShadowStackHolder.IsShadowStackTrackingEnabled)
-                {
-                    Log.Error("The shadow stack is not enabled, while processing IsCollecting state of an exception. Exception: {Exception}.", exception.ToString());
-                    shouldCheckWhyThereAreNoFrames = true;
-                }
-
-                var resultCallStackTree = shouldCheckWhyThereAreNoFrames ? null : ShadowStackHolder.ShadowStack!.CreateResultReport(exceptionPath: exception);
-                if (resultCallStackTree == null || resultCallStackTree.Frames.Count == 0)
+                var resultCallStackTree = rootSpan != null && ShadowStackHolder.ShadowStack is { } shadowStack
+                                              ? shadowStack.CreateResultReport(exceptionPath: exception)
+                                              : null;
+                if (rootSpan == null || resultCallStackTree == null || resultCallStackTree.Frames.Count == 0)
                 {
                     Log.Warning("ExceptionTrackManager: Checking why there are no frames captured for exception: {Exception}.", exception.ToString());
 
@@ -366,12 +352,6 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 }
                 else
                 {
-                    if (rootSpan == null)
-                    {
-                        Log.Error("The RootSpan is null in the branch of extracting snapshots. Should not happen. Exception: {Exception}", exception.ToString());
-                        return;
-                    }
-
                     var exceptionCaptureId = Guid.NewGuid().ToString();
 
                     // Attach tags to the root span

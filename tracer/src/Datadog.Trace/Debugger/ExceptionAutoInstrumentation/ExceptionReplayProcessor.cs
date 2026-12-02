@@ -35,42 +35,41 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
         public MethodUniqueIdentifier Method { get; }
 
-        private bool ShouldProcess()
+        private static ShadowStackTree? GetShadowStackToProcess()
         {
-            if (!ShadowStackHolder.IsShadowStackTrackingEnabled)
+            // In Exception Debugging V1, we only care about exceptions propagating up the call stack in webservice apps, when there's a request in-flight.
+            // When we will support Caught & Logged Exceptions, we will need to adjust this.
+            if (ShadowStackHolder.GetShadowStackForTracking() is not { } shadowStack ||
+                shadowStack.CurrentStackFrameNode?.IsInvalidPath == true)
             {
-                // In Exception Debugging V1, we only care about exceptions propagating up the call stack in webservice apps, when there's a request in-flight.
-                // When we will support Caught & Logged Exceptions, we will need to adjust this.
-                // `IsShadowStackTrackingEnabled` is equivalent to using `ShadowStackTree.IsInRequestContext`, as of now.
-                return false;
+                return null;
             }
 
-            var shadowStack = ShadowStackHolder.EnsureShadowStackEnabled();
-
-            if (shadowStack.CurrentStackFrameNode?.IsInvalidPath == true)
-            {
-                return false;
-            }
-
-            return true;
+            return shadowStack;
         }
 
         public bool TryBeginProcess(in ProbeData probeData, [NotNullWhen(true)] out IDebuggerSnapshotCreator? snapshotCreator)
         {
-            if (!ShouldProcess())
+            if (GetShadowStackToProcess() is not { } shadowStack)
             {
                 snapshotCreator = null;
                 return false;
             }
 
-            snapshotCreator = CreateSnapshotCreator();
+            snapshotCreator = CreateSnapshotCreator(shadowStack);
             return true;
         }
 
         public bool Process<TCapture>(ref CaptureInfo<TCapture> info, IDebuggerSnapshotCreator inSnapshotCreator, in ProbeData probeData)
         {
             var snapshotCreator = (ExceptionSnapshotCreator)inSnapshotCreator;
-            ShadowStackTree shadowStack;
+            var shadowStack = snapshotCreator.ShadowStack;
+
+            if (shadowStack.IsEnded)
+            {
+                // The request ended before this method finished.
+                return false;
+            }
 
             try
             {
@@ -81,9 +80,8 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                         break;
                     case MethodState.EntryStart:
                     case MethodState.EntryAsync:
-                        shadowStack = ShadowStackHolder.EnsureShadowStackEnabled();
                         var currentFrame = shadowStack.CurrentStackFrameNode;
-                        snapshotCreator.EnterHash = SimpleHash.Combine(info.Method.MetadataToken, shadowStack.CurrentStackFrameNode?.EnterSequenceHash ?? SimpleHash.FnvOffsetBias);
+                        snapshotCreator.EnterHash = SimpleHash.Combine(info.Method.MetadataToken, currentFrame?.EnterSequenceHash ?? SimpleHash.FnvOffsetBias);
 
                         if (currentFrame?.Method == info.Method && _isMisleadingMethod)
                         {
@@ -121,8 +119,6 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                             return false;
                         }
 
-                        shadowStack = ShadowStackHolder.EnsureShadowStackEnabled();
-
                         if (snapshotCreator.TrackedStackFrameNode.IsInvalidPath)
                         {
                             shadowStack.Leave(snapshotCreator.TrackedStackFrameNode);
@@ -135,9 +131,15 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                             return false;
                         }
 
+                        if (shadowStack.CurrentStackFrameNode is not { } currentNode)
+                        {
+                            // No active frame in this execution context, so there is no call path to record.
+                            return false;
+                        }
+
                         var exception = info.Value as Exception;
                         snapshotCreator.TrackedStackFrameNode.LeavingException = exception;
-                        snapshotCreator.LeaveHash = shadowStack.CurrentStackFrameNode!.LeaveSequenceHash;
+                        snapshotCreator.LeaveHash = currentNode.LeaveSequenceHash;
 
                         if (snapshotCreator.TrackedStackFrameNode is FakeTrackedStackFrameNode)
                         {
@@ -164,16 +166,9 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
                                 // Full Snapshot / Lightweight
 
-                                var sequenceHash = snapshotCreator.TrackedStackFrameNode.SequenceHash;
-                                if (!shadowStack.ContainsUniqueId(sequenceHash))
-                                {
-                                    shadowStack.AddUniqueId(sequenceHash);
-                                    snapshotCreator.TrackedStackFrameNode.CapturingStrategy = SnapshotCapturingStrategy.FullSnapshot;
-                                }
-                                else
-                                {
-                                    snapshotCreator.TrackedStackFrameNode.CapturingStrategy = SnapshotCapturingStrategy.LightweightSnapshot;
-                                }
+                                snapshotCreator.TrackedStackFrameNode.CapturingStrategy = shadowStack.AddUniqueId(snapshotCreator.TrackedStackFrameNode.SequenceHash)
+                                                                                              ? SnapshotCapturingStrategy.FullSnapshot
+                                                                                              : SnapshotCapturingStrategy.LightweightSnapshot;
 
                                 snapshotCreator.TrackedStackFrameNode.AddScopeMember(info.Name, info.Type, info.Value, info.MemberKind);
 
@@ -249,8 +244,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 return;
             }
 
-            var shadowStack = ShadowStackHolder.EnsureShadowStackEnabled();
-            shadowStack.Leave(snapshotCreator.TrackedStackFrameNode);
+            snapshotCreator.ShadowStack.Leave(snapshotCreator.TrackedStackFrameNode);
         }
 
         public IProbeProcessor UpdateProbeProcessor(ProbeDefinition probe, int maxEvaluationTimeInMilliseconds)
@@ -258,10 +252,10 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             return this;
         }
 
-        private ExceptionSnapshotCreator CreateSnapshotCreator()
+        private ExceptionSnapshotCreator CreateSnapshotCreator(ShadowStackTree shadowStack)
         {
             // ReSharper disable once InconsistentlySynchronizedField
-            return new ExceptionSnapshotCreator(_processors, ProbeId);
+            return new ExceptionSnapshotCreator(_processors, ProbeId, shadowStack);
         }
 
         public void AddProbeProcessor(ExceptionProbeProcessor processor)
