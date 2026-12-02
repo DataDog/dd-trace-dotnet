@@ -695,7 +695,7 @@ partial class Build
                         if (!Directory.Exists(NativeBuildDirectory))
                         {
                             CMake.Value(
-                                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory}");
+                                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory}{SysrootCMakeArgs}");
                         }
                         // In CI, the folder might already exist. Which means that CMake was already configured
                         // and libdatadog artifact (correct one) was already downloaded.

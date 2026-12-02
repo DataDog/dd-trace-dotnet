@@ -302,7 +302,7 @@ root `CMakeLists.txt` contains a guard for the common stale-cache case.
 ## musl sysroot
 
 The musl artifacts will keep their musl floor with a frozen musl sysroot, the same
-way the glibc artifacts use the glibc 2.17 sysroot. Nothing consumes it yet.
+way the glibc artifacts use the glibc 2.17 sysroot. `alpine.dockerfile` fetches it and `Musl.cmake.<arch>` uses it.
 
 ### Inputs
 
