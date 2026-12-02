@@ -137,7 +137,17 @@ COPY . /build
 RUN dotnet build /build --no-restore
 WORKDIR /project
 
-FROM base AS tester
+# .NET Core 3.1, .NET 5 and .NET 6 don't know Alpine 3.24 in their RID graph: they fall back to the
+# glibc linux-<arch> RID and don't select the linux-musl native assets (e_sqlite3, SqlClient,
+# System.DirectoryServices.Protocols...). Force the portable musl RID for every process of the image.
+# ENV cannot branch on the architecture: one stage per BuildKit TARGETARCH.
+FROM base AS tester-amd64
+ENV DOTNET_RUNTIME_ID=linux-musl-x64
+
+FROM base AS tester-arm64
+ENV DOTNET_RUNTIME_ID=linux-musl-arm64
+
+FROM tester-${TARGETARCH} AS tester
 
 # OpenSSL 1.1 for .NET Core 3.1 and older, and .NET 5. Alpine >= 3.19 dropped it, so install
 # the packages of Alpine 3.18 (the last release that ships it, in community), pinned by SHA-256.

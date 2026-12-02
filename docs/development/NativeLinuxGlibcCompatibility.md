@@ -491,6 +491,10 @@ libraries and names that the distributions dropped:
   glibc 2.34 merged libdl into libc, and Ubuntu 22.04 only ships `libdl.a`:
   `ubuntu.dockerfile` links `libdl.so` to `libdl.so.2`. `alpine.dockerfile`
   does not add it.
+- **RID graph.** The hosts of netcoreapp3.1, net5.0 and net6.0 don't know
+  Alpine 3.24 and fall back to the glibc `linux-<arch>` RID, so they skip the
+  `linux-musl` native assets. The Alpine `tester` image sets
+  `DOTNET_RUNTIME_ID=linux-musl-<arch>` (one stage per `TARGETARCH`).
 
 ## Known risks and follow-ups
 
