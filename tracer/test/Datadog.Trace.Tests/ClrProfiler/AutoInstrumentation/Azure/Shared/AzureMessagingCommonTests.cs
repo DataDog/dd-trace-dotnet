@@ -5,9 +5,11 @@
 
 #nullable enable
 
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared;
+using Datadog.Trace.Configuration;
 using Datadog.Trace.OtelThreadContext;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.Tagging;
@@ -43,6 +45,45 @@ public class AzureMessagingCommonTests
         context.TraceContext.SamplingPriority.Should().Be(producerPriority);
         context.TraceContext.Tags.GetTag(Tags.Propagated.DecisionMaker).Should().Be(expectedDecisionMaker);
         context.TraceContext.Tags.GetTag(Tags.Propagated.KnuthSamplingRate).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task StartReceiveScope_InheritsAutoRejectFromBareW3CTraceparent()
+    {
+        var sampler = new Mock<ITraceSampler>();
+        sampler.Setup(s => s.MakeSamplingDecision(It.IsAny<Span>())).Returns(SamplingDecision.Default);
+        await using var tracer = TracerHelper.Create(agentWriter: Mock.Of<IAgentWriter>(), sampler: sampler.Object);
+
+        var properties = new Dictionary<string, object>
+        {
+            ["traceparent"] = $"00-{1:x32}-{1:x16}-00",
+        };
+        var propagationContext = tracer.TracerManager.SpanContextPropagator.Extract(properties, default(AzureMessagingCommon.DictionaryContextPropagation));
+        propagationContext.SpanContext.Should().NotBeNull();
+
+        using var scope = AzureMessagingCommon.StartReceiveScope(
+            tracer, "azure_eventgrid.receive", [new SpanLink(propagationContext.SpanContext!)], new TagsList(), "test-service", serviceNameSource: null, parent: SpanContext.None);
+
+        scope.Span.Context.TraceContext.GetOrMakeSamplingDecision().Should().Be(SamplingPriorityValues.AutoReject);
+        sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<Span>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task StartReceiveScope_WithSamplingInheritanceDisabled_SamplesLocallyAndKeepsLink()
+    {
+        var settings = TracerSettings.Create(new()
+        {
+            { ConfigurationKeys.AzureMessagingSamplingInheritanceEnabled, "false" },
+            { ConfigurationKeys.GlobalSamplingRate, 0.0 },
+        });
+        await using var tracer = TracerHelper.CreateWithFakeAgent(settings);
+        var link = CreateLink(traceId: 1, spanId: 1, SamplingPriorityValues.AutoKeep);
+
+        using var scope = AzureMessagingCommon.StartReceiveScope(
+            tracer, "azure_eventgrid.receive", [link], new TagsList(), "test-service", serviceNameSource: null, parent: SpanContext.None);
+
+        scope.Span.Context.TraceContext.GetOrMakeSamplingDecision().Should().Be(SamplingPriorityValues.UserReject);
+        scope.Span.SpanLinks.Should().ContainSingle().Which.Should().BeSameAs(link);
     }
 
     [Theory]

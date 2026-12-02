@@ -57,7 +57,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Functions
                     return extractedContexts;
                 }
 
-                var uniqueSpanContexts = new HashSet<SpanContext>(new SpanContextComparer());
+                var spanContextIndexes = new Dictionary<SpanContext, int>(new SpanContextComparer());
 
                 foreach (var cloudEventProps in cloudEvents)
                 {
@@ -66,9 +66,19 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Functions
                     var extractedContext = AzureMessagingCommon.ExtractContext(cloudEventProps);
                     if (extractedContext.SpanContext is { } spanContext)
                     {
-                        if (uniqueSpanContexts.Add(spanContext))
+                        if (!spanContextIndexes.TryGetValue(spanContext, out var index))
                         {
+                            spanContextIndexes.Add(spanContext, extractedContexts.Count);
                             extractedContexts.Add(extractedContext);
+                        }
+                        else
+                        {
+                            var current = extractedContexts[index];
+                            if (Nullable.Compare(spanContext.SamplingPriority, current.SpanContext?.SamplingPriority) > 0)
+                            {
+                                // Keep the baggage from the first extracted context.
+                                extractedContexts[index] = new PropagationContext(spanContext, current.Baggage, current.Links);
+                            }
                         }
                     }
                     else if (extractedContext.Baggage is { Count: > 0 })

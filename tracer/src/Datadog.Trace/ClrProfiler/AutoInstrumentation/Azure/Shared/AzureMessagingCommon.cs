@@ -29,7 +29,8 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared
             var span = tracer.StartSpan(operationName, tags: tags, parent: parent, serviceName: serviceName, serviceNameSource: serviceNameSource, links: links);
             var context = span.Context;
 
-            if (tracer.Settings.ApmTracingEnabled &&
+            if (tracer.Settings.AzureMessagingSamplingInheritanceEnabled &&
+                tracer.Settings.ApmTracingEnabled &&
                 span.SpanLinks is { Count: > 0 } producerLinks &&
                 (context.Parent is null || ReferenceEquals(context.Parent, SpanContext.None)) &&
                 context.TraceContext.SamplingPriority is null)
@@ -84,6 +85,15 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared
             {
                 Log.Warning(ex, "Failed to extract propagation context from message properties");
                 return default;
+            }
+        }
+
+        internal static void AddOrUpdateProducerContext(Dictionary<SpanContext, SpanContext> contexts, SpanContext candidate)
+        {
+            if (!contexts.TryGetValue(candidate, out var current) ||
+                Nullable.Compare(candidate.SamplingPriority, current.SamplingPriority) > 0)
+            {
+                contexts[candidate] = candidate;
             }
         }
 

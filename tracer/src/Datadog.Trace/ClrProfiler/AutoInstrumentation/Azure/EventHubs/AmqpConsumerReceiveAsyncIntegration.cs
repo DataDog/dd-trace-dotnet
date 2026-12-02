@@ -79,7 +79,7 @@ public sealed class AmqpConsumerReceiveAsyncIntegration
 
     private static List<SpanLink>? ExtractSpanLinksFromMessages(Tracer tracer, IReadOnlyList<object> eventsList)
     {
-        var extractedContexts = new HashSet<SpanContext>(new SpanContextComparer());
+        var extractedContexts = new Dictionary<SpanContext, SpanContext>(new SpanContextComparer());
 
         try
         {
@@ -89,16 +89,16 @@ public sealed class AmqpConsumerReceiveAsyncIntegration
                     eventData.Properties != null)
                 {
                     var extractedContext = AzureMessagingCommon.ExtractContext(eventData.Properties);
-                    if (extractedContext.SpanContext != null)
+                    if (extractedContext.SpanContext is { } spanContext)
                     {
-                        extractedContexts.Add(extractedContext.SpanContext);
+                        AzureMessagingCommon.AddOrUpdateProducerContext(extractedContexts, spanContext);
                     }
                 }
             }
 
             var spanLinks = new List<SpanLink>(extractedContexts.Count);
 
-            foreach (var ctx in extractedContexts)
+            foreach (var ctx in extractedContexts.Values)
             {
                 spanLinks.Add(new SpanLink(ctx));
             }
