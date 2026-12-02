@@ -108,7 +108,7 @@ RUN set -eux; \
             *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;; \
         esac; \
         curl -sSL https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/musl-sysroot-${ARCH}.tar.gz --output musl-sysroot.tar.gz; \
-        echo "${SYSROOT_SHA512}  musl-sysroot.tar.gz" | sha512sum --check; \
+        echo "${SYSROOT_SHA512}  musl-sysroot.tar.gz" | sha512sum -c; \
         tar -xzf musl-sysroot.tar.gz -C /sysroot/${ARCH}-musl; \
         rm musl-sysroot.tar.gz; \
     fi
