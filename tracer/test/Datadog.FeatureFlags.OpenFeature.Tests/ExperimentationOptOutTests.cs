@@ -47,7 +47,7 @@ public class ExperimentationOptOutTests
     public void UnsupportedModesAreRejected()
     {
         Assert.Throws<ArgumentException>(() => DatadogProvider.ResolveExperimentationOptOutMode(ExperimentationOptOutMode.Default, "unsupported"));
-        Assert.Throws<ArgumentOutOfRangeException>(() => new DatadogProvider((ExperimentationOptOutMode)99));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DatadogProvider(new DatadogProviderOptions { ExperimentationOptOutMode = (ExperimentationOptOutMode)99 }));
     }
 
     [Fact]

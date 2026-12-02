@@ -306,13 +306,28 @@ non-string values return the application's default with `InvalidContext`.
 A future timestamp takes effect immediately; it does not schedule exclusion.
 Disabled mode ignores the attribute.
 
-The provider resolves the mode at construction. An explicit enum overrides central
-configuration, for example `new DatadogProvider(ExperimentationOptOutMode.Disabled)`.
+The provider resolves the mode at construction. An explicit
+`DatadogProviderOptions.ExperimentationOptOutMode` overrides central configuration
+and combines with the other provider options:
+
+```csharp
+var provider = new DatadogProvider(new DatadogProviderOptions
+{
+    ExperimentationOptOutMode = ExperimentationOptOutMode.Immediate,
+});
+```
+
 Unsupported configuration values cause construction to fail.
 
 Update both the automatic tracer and the `Datadog.FeatureFlags.OpenFeature` package
-to versions that support this setting. Immediate mode does not fall back to
-ordinary evaluation when the installed tracer lacks the required integration.
+to versions that support this setting. With an older tracer, the provider cannot
+read tracer configuration sources such as `datadog.json`, `App.config` or
+`Web.config`, or fleet configuration. In that case immediate mode applies only
+when it is set explicitly in `DatadogProviderOptions` or in the
+`DD_FEATURE_FLAGS_EXPERIMENTATION_OPT_OUT_MODE` environment variable, and it never
+falls back to ordinary evaluation. A mode set only in another configuration
+source is not visible to the provider, which then uses disabled mode, enrolling
+opted-out subjects and recording their exposures.
 
 This setting does not change evaluation telemetry. Immediate withdrawal can change
 an enrolled subject's experience. Account for that change in experiment analysis.

@@ -66,6 +66,32 @@ public class FlagSelectionOptionTests
         bridge.Calls[0].Tags.Should().Equal("mobile", null);
     }
 
+    [Theory]
+    [InlineData(ExperimentationOptOutMode.Disabled, false)]
+    [InlineData(ExperimentationOptOutMode.Immediate, true)]
+    public void ASelectionCombinesWithAnOptOutMode(ExperimentationOptOutMode mode, bool immediate)
+    {
+        var bridge = new BridgeRecorder();
+        var options = new DatadogProviderOptions { FlagSelection = new FlagSelection { Tags = ["mobile"] }, ExperimentationOptOutMode = mode };
+
+        using var provider = new DatadogProvider(options, bridge.Set, bridge.Release);
+        options.ExperimentationOptOutMode = immediate ? ExperimentationOptOutMode.Disabled : ExperimentationOptOutMode.Immediate;
+
+        provider.ExperimentationOptOutImmediate.Should().Be(immediate);
+        bridge.Calls.Should().ContainSingle().Which.Tags.Should().Equal("mobile");
+    }
+
+    [Fact]
+    public void AnUnsupportedOptOutModeLeavesNoClaim()
+    {
+        var bridge = new BridgeRecorder();
+        var options = new DatadogProviderOptions { FlagSelection = new FlagSelection { Tags = ["mobile"] }, ExperimentationOptOutMode = (ExperimentationOptOutMode)99 };
+
+        FluentActions.Invoking(() => new DatadogProvider(options, bridge.Set, bridge.Release))
+                     .Should().Throw<ArgumentOutOfRangeException>();
+        bridge.Calls.Should().BeEmpty();
+    }
+
     [Fact]
     public void TheOptionsConstructorRequiresOptions()
         => FluentActions.Invoking(() => new DatadogProvider((DatadogProviderOptions)null!))

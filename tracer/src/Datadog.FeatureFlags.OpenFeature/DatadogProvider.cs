@@ -66,24 +66,17 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     {
     }
 
-    /// <summary>Initializes a new instance of the <see cref="DatadogProvider"/> class with an experimentation opt-out mode override.</summary>
-    /// <param name="experimentationOptOutMode">Default reads central SDK configuration. Disabled and Immediate override it.</param>
-    public DatadogProvider(ExperimentationOptOutMode experimentationOptOutMode)
-        : this(new DatadogProviderOptions(), experimentationOptOutMode, FeatureFlagsSdk.SetFlagSelection, FeatureFlagsSdk.ReleaseFlagSelection, FeatureFlagsSdk.CanDeferExposures, FeatureFlagsSdk.CommitExposure)
-    {
-    }
-
     /// <summary>Initializes a new instance of the <see cref="DatadogProvider"/> class with the supplied options.</summary>
     /// <param name="options">Options copied at construction.</param>
     public DatadogProvider(DatadogProviderOptions options)
-        : this(options, ExperimentationOptOutMode.Default, FeatureFlagsSdk.SetFlagSelection, FeatureFlagsSdk.ReleaseFlagSelection, FeatureFlagsSdk.CanDeferExposures, FeatureFlagsSdk.CommitExposure)
+        : this(options, FeatureFlagsSdk.SetFlagSelection, FeatureFlagsSdk.ReleaseFlagSelection, FeatureFlagsSdk.CanDeferExposures, FeatureFlagsSdk.CommitExposure)
     {
     }
 
     // Unit tests stand in for the tracer's flag selection entry points.
     [TestingOnly]
     internal DatadogProvider(DatadogProviderOptions options, Func<string?[]?, string?[]?, bool> setFlagSelection, Action releaseFlagSelection)
-        : this(options, ExperimentationOptOutMode.Default, setFlagSelection, releaseFlagSelection, FeatureFlagsSdk.CanDeferExposures, FeatureFlagsSdk.CommitExposure)
+        : this(options, setFlagSelection, releaseFlagSelection, FeatureFlagsSdk.CanDeferExposures, FeatureFlagsSdk.CommitExposure)
     {
     }
 
@@ -97,13 +90,13 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
 
     // Unit tests stand in for both tracer entry points and for the capability probe.
     internal DatadogProvider(FeatureFlagsSdk.EvaluationCallback evaluate, FeatureFlagsSdk.EvaluationCallback evaluateDeferred, Func<bool> canDeferExposures, Func<IDictionary<string, string>, int> commitExposure)
-        : this(new DatadogProviderOptions(), ExperimentationOptOutMode.Default, FeatureFlagsSdk.SetFlagSelection, FeatureFlagsSdk.ReleaseFlagSelection, canDeferExposures, commitExposure)
+        : this(new DatadogProviderOptions(), FeatureFlagsSdk.SetFlagSelection, FeatureFlagsSdk.ReleaseFlagSelection, canDeferExposures, commitExposure)
     {
         _evaluate = evaluate ?? throw new ArgumentNullException(nameof(evaluate));
         _evaluateDeferred = evaluateDeferred ?? throw new ArgumentNullException(nameof(evaluateDeferred));
     }
 
-    private DatadogProvider(DatadogProviderOptions options, ExperimentationOptOutMode experimentationOptOutMode, Func<string?[]?, string?[]?, bool> setFlagSelection, Action releaseFlagSelection, Func<bool> canDeferExposures, Func<IDictionary<string, string>, int> commitExposure)
+    private DatadogProvider(DatadogProviderOptions options, Func<string?[]?, string?[]?, bool> setFlagSelection, Action releaseFlagSelection, Func<bool> canDeferExposures, Func<IDictionary<string, string>, int> commitExposure)
     {
         if (options is null)
         {
@@ -111,7 +104,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
         }
 
         // Resolved before the flag selection claim, so an unsupported mode leaves no claim behind.
-        _experimentationOptOutImmediate = ResolveExperimentationOptOutMode(experimentationOptOutMode);
+        _experimentationOptOutImmediate = ResolveExperimentationOptOutMode(options.ExperimentationOptOutMode);
 
         // Handed over at construction rather than at initialization, because an evaluation before
         // InitializeAsync also starts delivery. The lists are copied, so later changes have no effect.
@@ -144,6 +137,9 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
 
     /// <summary> Gets a value indicating whether the Datadog's provider is instrumented and available  </summary>
     public static bool IsAvailable => FeatureFlagsSdk.IsAvailable();
+
+    [TestingOnly]
+    internal bool ExperimentationOptOutImmediate => _experimentationOptOutImmediate;
 
     [TestingAndPrivateOnly]
     internal static bool ResolveExperimentationOptOutMode(ExperimentationOptOutMode mode, string? configured = null)
