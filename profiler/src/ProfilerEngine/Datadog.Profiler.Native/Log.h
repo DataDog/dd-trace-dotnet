@@ -79,5 +79,5 @@ public:
     {                                                                                                                      \
         static std::once_flag UNIQUE_ONCE_FLAG_##__COUNTER__;                                                              \
         std::call_once(                                                                                                    \
-            UNIQUE_ONCE_FLAG_##__COUNTER__, [](auto&&... args) { Log::level(std::forward<decltype(args)>(args)...); }, __VA_ARGS__); \
+            UNIQUE_ONCE_FLAG_##__COUNTER__, [&](auto&&... args) { Log::level(__VA_ARGS__);  }); \
     } while (0) // NOLINT

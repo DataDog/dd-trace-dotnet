@@ -10,6 +10,7 @@
 #ifdef ARM64
 #include "HybridUnwinder.h"
 #include "ManagedCodeCache.h"
+#include "MockProfilerInfo.h"
 #else
 #include "Backtrace2Unwinder.h"
 #endif
@@ -165,8 +166,9 @@ public:
         _workerThread = std::make_unique<WorkerThread>(_stopWorker);
 
 #ifdef ARM64
-        // TODO maybe a mock of ICorProfilerInfo to avoid crashing
-        _pManagedCodeCache = std::make_unique<ManagedCodeCache>(nullptr, _metricsRegistry);
+        _pMockProfilerInfo = new MockProfilerInfo();
+        _pManagedCodeCache = std::make_unique<ManagedCodeCache>(_pMockProfilerInfo, _metricsRegistry);
+        ASSERT_TRUE(_pManagedCodeCache->Initialize());
         _pUnwinder = std::make_unique<HybridUnwinder>(_pManagedCodeCache.get());
 #else
         _pUnwinder = std::make_unique<Backtrace2Unwinder>();
@@ -196,6 +198,14 @@ public:
         inside_wrapped_functions = 0;
         _librariesInfoCache->Stop();
         _pUnwinder.reset();
+#ifdef ARM64
+        _pManagedCodeCache.reset();
+        if (_pMockProfilerInfo != nullptr)
+        {
+            _pMockProfilerInfo->Release();
+            _pMockProfilerInfo = nullptr;
+        }
+#endif
     }
 
     void StopTest()
@@ -370,6 +380,7 @@ private:
     std::unique_ptr<IConfiguration> _configuration;
     MetricsRegistry _metricsRegistry;
 #ifdef ARM64
+    MockProfilerInfo* _pMockProfilerInfo = nullptr;
     std::unique_ptr<ManagedCodeCache> _pManagedCodeCache;
 #endif
     std::unique_ptr<IUnwinder> _pUnwinder;
