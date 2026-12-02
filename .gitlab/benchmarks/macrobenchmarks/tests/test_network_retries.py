@@ -47,6 +47,10 @@ requires_gnu_tools = unittest.skipUnless(
     _gnu_tools_available(),
     "requires GNU coreutils + jq; run ./test.sh for the full Linux run")
 
+requires_pwsh = unittest.skipUnless(
+    shutil.which("pwsh") is not None,
+    "requires PowerShell (pwsh)")
+
 
 class NetworkRetriesTest(unittest.TestCase):
     def setUp(self):
@@ -388,6 +392,59 @@ Path(outpath).write_text('{}')
             self.assertTrue(
                 (self.work / f"artifacts/candidate-{scenario}--calltarget_ngen-win.converted.json").is_file()
             )
+
+
+    @requires_pwsh
+    def test_windows_build_sut_splats_zero_one_and_two_flags(self):
+        self.stub("fake-dotnet", """
+import json, os, sys
+from pathlib import Path
+Path(os.environ['TEST_WORK'], 'dotnet-args').write_text(json.dumps(sys.argv[1:]))
+sys.exit(int(os.environ.get('FAKE_DOTNET_EXIT', '0')))
+""")
+        fake_dotnet = str(self.bin / "fake-dotnet")
+        ps_script = str(REPO / "run-benchmarks.ps1")
+        cases = [
+            (None, ["build"]),
+            ("", ["build"]),
+            ("   ", ["build"]),
+            ("/p:MANUAL_INSTRUMENTATION=true", ["build", "/p:MANUAL_INSTRUMENTATION=true"]),
+            (
+                "/p:MANUAL_INSTRUMENTATION=true /p:MANUAL_ONLY_INSTRUMENTATION=true",
+                ["build", "/p:MANUAL_INSTRUMENTATION=true", "/p:MANUAL_ONLY_INSTRUMENTATION=true"],
+            ),
+        ]
+        loader = (
+            "$tokens = $null; $errs = $null; "
+            "$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:PS_SCRIPT, [ref]$tokens, [ref]$errs); "
+            "if ($errs.Count -gt 0) { throw $errs[0].Message }; "
+            "$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Build-Sut' }, $true); "
+            "Invoke-Expression $fn.Extent.Text; "
+            "Build-Sut -DotNetPath $env:FAKE_DOTNET"
+        )
+        base_env = dict(self.env, PS_SCRIPT=ps_script, FAKE_DOTNET=fake_dotnet)
+        for raw_args, expected in cases:
+            with self.subTest(DOTNET_BUILD_ARGS=raw_args):
+                env = dict(base_env)
+                if raw_args is None:
+                    env.pop("DOTNET_BUILD_ARGS", None)
+                else:
+                    env["DOTNET_BUILD_ARGS"] = raw_args
+                result = subprocess.run(
+                    ["pwsh", "-NoProfile", "-Command", loader],
+                    cwd=self.work, env=env, capture_output=True, timeout=20,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                actual = json.loads((self.work / "dotnet-args").read_text())
+                self.assertEqual(actual, expected)
+
+        fail_env = dict(base_env, DOTNET_BUILD_ARGS="", FAKE_DOTNET_EXIT="2")
+        failed = subprocess.run(
+            ["pwsh", "-NoProfile", "-Command", loader],
+            cwd=self.work, env=fail_env, capture_output=True, timeout=20,
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b"Building the SUT failed with exit code 2", failed.stderr)
 
 
 if __name__ == "__main__":
