@@ -485,7 +485,7 @@ namespace Datadog.Trace.FeatureFlags
                         {
                             [FeatureFlagMetadataKeys.PendingExposure] = "true",
                         };
-                        deferred.SetPendingExposureBatch(flagKey, [exposure]);
+                        deferred.SetPendingExposure(in exposure);
                         independent.FlagMetadata = deferred;
                         WarnIfExposuresStayUncommitted();
                     }

@@ -258,7 +258,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     public override Task<ResolutionDetails<bool>> ResolveBooleanValueAsync(string flagKey, bool defaultValue, EvaluationContext? context = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var res = FeatureFlagsSdk.Resolve<bool>(flagKey, Trace.FeatureFlags.ValueType.Boolean, defaultValue, context, deferredExposure: _deferExposures, evaluate: Evaluator(), evaluationEventsHook: _evpHook);
+        var res = ResolveWithDependencyMetrics<bool>(flagKey, Trace.FeatureFlags.ValueType.Boolean, defaultValue, context);
         return Task.FromResult(res);
     }
 
@@ -271,7 +271,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     public override Task<ResolutionDetails<double>> ResolveDoubleValueAsync(string flagKey, double defaultValue, EvaluationContext? context = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var res = FeatureFlagsSdk.Resolve<double>(flagKey, Trace.FeatureFlags.ValueType.Numeric, defaultValue, context, deferredExposure: _deferExposures, evaluate: Evaluator(), evaluationEventsHook: _evpHook);
+        var res = ResolveWithDependencyMetrics<double>(flagKey, Trace.FeatureFlags.ValueType.Numeric, defaultValue, context);
         return Task.FromResult(res);
     }
 
@@ -284,7 +284,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     public override Task<ResolutionDetails<int>> ResolveIntegerValueAsync(string flagKey, int defaultValue, EvaluationContext? context = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var res = FeatureFlagsSdk.Resolve<int>(flagKey, Trace.FeatureFlags.ValueType.Integer, defaultValue, context, deferredExposure: _deferExposures, evaluate: Evaluator(), evaluationEventsHook: _evpHook);
+        var res = ResolveWithDependencyMetrics<int>(flagKey, Trace.FeatureFlags.ValueType.Integer, defaultValue, context);
         return Task.FromResult(res);
     }
 
@@ -297,7 +297,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     public override Task<ResolutionDetails<string>> ResolveStringValueAsync(string flagKey, string defaultValue, EvaluationContext? context = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var res = FeatureFlagsSdk.Resolve<string>(flagKey, Trace.FeatureFlags.ValueType.String, defaultValue, context, deferredExposure: _deferExposures, evaluate: Evaluator(), evaluationEventsHook: _evpHook);
+        var res = ResolveWithDependencyMetrics<string>(flagKey, Trace.FeatureFlags.ValueType.String, defaultValue, context);
         return Task.FromResult(res);
     }
 
@@ -310,7 +310,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     public override Task<ResolutionDetails<Value>> ResolveStructureValueAsync(string flagKey, Value defaultValue, EvaluationContext? context = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var res = FeatureFlagsSdk.Resolve<Value>(flagKey, Trace.FeatureFlags.ValueType.Json, defaultValue, context, deferredExposure: _deferExposures, evaluate: Evaluator(), evaluationEventsHook: _evpHook);
+        var res = ResolveWithDependencyMetrics<Value>(flagKey, Trace.FeatureFlags.ValueType.Json, defaultValue, context);
         return Task.FromResult(res);
     }
 
@@ -353,5 +353,14 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
         }
 
         return hooks.ToImmutable();
+    }
+
+    private ResolutionDetails<T> ResolveWithDependencyMetrics<T>(string flagKey, Trace.FeatureFlags.ValueType targetType, T defaultValue, EvaluationContext? context)
+    {
+        var resolution = FeatureFlagsSdk.Resolve(flagKey, targetType, defaultValue, context, evaluate: Evaluator(), evaluationEventsHook: _evpHook, deferredExposure: _deferExposures);
+#if NET6_0_OR_GREATER
+        _metricsHook.RecordDependencies(resolution.FlagMetadata);
+#endif
+        return resolution;
     }
 }

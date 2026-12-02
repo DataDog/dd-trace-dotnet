@@ -19,8 +19,8 @@ namespace Datadog.FeatureFlags.OpenFeature;
 
 /// <summary>
 /// OpenFeature hook that records flag evaluation metrics.
-/// Uses the Finally hook stage so metrics are recorded after all evaluation logic completes,
-/// including type conversion errors that happen after evaluate() returns.
+/// Records prerequisite metrics during provider resolution and root metrics in Finally,
+/// including root type conversion errors that happen after evaluate() returns.
 /// </summary>
 internal sealed class FlagEvalMetricsHook : Hook, IDisposable
 {
@@ -41,27 +41,6 @@ internal sealed class FlagEvalMetricsHook : Hook, IDisposable
         IReadOnlyDictionary<string, object>? hints = null,
         CancellationToken cancellationToken = default)
     {
-        if (FeatureFlagsSdk.GetResult(details.FlagMetadata)?.DependencyEvaluations is { } dependencies)
-        {
-            for (var i = 0; i < dependencies.Count; i++)
-            {
-                try
-                {
-                    var dependency = dependencies[i];
-                    _metrics.Record(
-                        dependency.FlagKey,
-                        dependency.Variant,
-                        ToTelemetryReason((Datadog.Trace.FeatureFlags.EvaluationReason)dependency.Reason),
-                        ErrorCodeToString(dependency.ErrorCode),
-                        dependency.AllocationKey);
-                }
-                catch (Exception)
-                {
-                    // A malformed dependency record must not suppress later dependencies or the root.
-                }
-            }
-        }
-
         try
         {
             var flagKey = context.FlagKey;
@@ -87,6 +66,30 @@ internal sealed class FlagEvalMetricsHook : Hook, IDisposable
         }
 
         return default;
+    }
+
+    internal void RecordDependencies(ImmutableMetadata? metadata)
+    {
+        if (FeatureFlagsSdk.GetResult(metadata)?.DependencyEvaluations is { } dependencies)
+        {
+            for (var i = 0; i < dependencies.Count; i++)
+            {
+                try
+                {
+                    var dependency = dependencies[i];
+                    _metrics.Record(
+                        dependency.FlagKey,
+                        dependency.Variant,
+                        ToTelemetryReason((Datadog.Trace.FeatureFlags.EvaluationReason)dependency.Reason),
+                        ErrorCodeToString(dependency.ErrorCode),
+                        dependency.AllocationKey);
+                }
+                catch (Exception)
+                {
+                    // A malformed dependency record must not suppress later dependencies or the root.
+                }
+            }
+        }
     }
 
     /// <inheritdoc/>

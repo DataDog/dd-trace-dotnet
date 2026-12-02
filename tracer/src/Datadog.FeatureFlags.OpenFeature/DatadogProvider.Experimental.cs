@@ -218,14 +218,11 @@ public sealed partial class DatadogProvider
     private ResolutionDetails<T> ResolveSync<T>(string flagKey, Trace.FeatureFlags.ValueType valueType, FlagValueType flagValueType, T defaultValue, EvaluationContext? context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var resolution = FeatureFlagsSdk.Resolve(
+        var resolution = ResolveWithDependencyMetrics(
             flagKey,
             valueType,
             defaultValue,
-            context,
-            deferredExposure: _deferExposures,
-            evaluate: Evaluator(),
-            evaluationEventsHook: _evpHook);
+            context);
         var hooks = WithApiExposureHooks(_providerHooks);
         return hooks.Count == 0
             ? resolution
