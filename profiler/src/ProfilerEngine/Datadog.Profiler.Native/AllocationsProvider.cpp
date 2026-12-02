@@ -94,6 +94,10 @@ AllocationsProvider::AllocationsProvider(
 
     // disable sub sampling when recording allocations
     _shouldSubSample = !_pConfiguration->IsAllocationRecorderEnabled();
+
+    // when only live heap profiling is enabled, this provider is not registered in the SamplesCollector:
+    // the samples would never be drained
+    _isAllocationProfilingEnabled = _pConfiguration->IsAllocationProfilingEnabled();
 }
 
 void AllocationsProvider::OnAllocation(uint32_t allocationKind,
@@ -164,7 +168,10 @@ void AllocationsProvider::OnAllocation(uint32_t allocationKind,
         _pListener->OnAllocation(rawSample);
     }
 
-    Add(std::move(rawSample));
+    if (_isAllocationProfilingEnabled)
+    {
+        Add(std::move(rawSample));
+    }
     _sampledAllocationsCountMetric->Incr();
     _sampledAllocationsSizeMetric->Add((double_t)objectSize);
 }
@@ -254,7 +261,10 @@ void AllocationsProvider::OnAllocationSampled(
         _pListener->OnAllocation(rawSample);
     }
 
-    Add(std::move(rawSample));
+    if (_isAllocationProfilingEnabled)
+    {
+        Add(std::move(rawSample));
+    }
     _sampledAllocationsCountMetric->Incr();
     _sampledAllocationsSizeMetric->Add((double_t)objectSize);
 }
@@ -357,7 +367,10 @@ void AllocationsProvider::OnAllocation(std::chrono::nanoseconds timestamp,
         _pListener->OnAllocation(rawSample);
     }
 
-    Add(std::move(rawSample));
+    if (_isAllocationProfilingEnabled)
+    {
+        Add(std::move(rawSample));
+    }
     _sampledAllocationsCountMetric->Incr();
 
     // TODO: don't create that metric if running under .NET Framework
