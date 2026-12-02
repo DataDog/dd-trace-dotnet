@@ -476,13 +476,25 @@ partial class Build : NukeBuild
             var publishFolder = ArtifactsDirectory / "dd-dotnet" / rid;
 
             var useGlibc217Sysroot = UseHarvestedSysroot && IsLinux && !IsAlpine;
+            var useMuslSysroot = UseHarvestedSysroot && IsAlpine;
+            var useSysroot = useGlibc217Sysroot || useMuslSysroot;
 
-            // Must match the defaults in build/cmake/Glibc217.cmake.*, which NativeAOT publishing doesn't read.
-            AbsolutePath sysrootDirectory = (AbsolutePath)$"/sysroot/{(IsArm64 ? "aarch64" : "x86_64")}-glibc217";
-            AbsolutePath toolchainLibDirectory = sysrootDirectory / (IsArm64 ? "devtoolset10" : "devtoolset11") / "lib";
+            // Must match the defaults in build/cmake/Glibc217.cmake.* and Musl.cmake.*, which NativeAOT publishing doesn't read.
+            var arch = IsArm64 ? "aarch64" : "x86_64";
+            AbsolutePath sysrootDirectory = useMuslSysroot
+                                                ? (AbsolutePath)$"/sysroot/{arch}-musl"
+                                                : (AbsolutePath)$"/sysroot/{arch}-glibc217";
+            AbsolutePath toolchainLibDirectory = useMuslSysroot
+                                                     ? sysrootDirectory / "usr" / "lib" / "gcc" / $"{arch}-alpine-linux-musl" / "12.2.1"
+                                                     : sysrootDirectory / (IsArm64 ? "devtoolset10" : "devtoolset11") / "lib";
             if (useGlibc217Sysroot)
             {
                 Assert.DirectoryExists(toolchainLibDirectory, "The harvested glibc 2.17 sysroot is missing. It is provided by ubuntu.dockerfile.");
+            }
+
+            if (useMuslSysroot)
+            {
+                Assert.DirectoryExists(toolchainLibDirectory, "The harvested musl sysroot, or its gcc 12.2.1 folder, is missing. It is provided by alpine.dockerfile.");
             }
 
             DotNetPublish(x => x
@@ -492,10 +504,10 @@ partial class Build : NukeBuild
                 .SetRuntime(rid)
                 .SetConfiguration(BuildConfiguration)
                 .SetOutput(publishFolder)
-                .When(useGlibc217Sysroot, o => o
+                .When(useSysroot, o => o
                     .SetProperty("SysRoot", sysrootDirectory)
-                    .SetProperty("Glibc217ToolchainLibPath", toolchainLibDirectory)
-                    // Only the glibc 2.17 validation needs the decompressed copy; Alpine and ordinary publishes must not run upx -d.
+                    .SetProperty("SysrootToolchainLibPath", toolchainLibDirectory)
+                    // Only the sysroot validations need the decompressed copy; ordinary publishes must not run upx -d.
                     .SetProperty("UncompressedNativeBinaryPath", GetUncompressedDdDotnetPath(rid))));
 
             var file = IsWin ? "dd-dotnet.exe" : "dd-dotnet";

@@ -364,6 +364,33 @@ partial class Build
             ElfDynamicLinkingChecker.ValidateInterpreter(programHeaders, interpreter, "dd-dotnet");
         });
 
+    Target ValidateDdDotnetMuslCompatibility => _ => _
+        .Unlisted()
+        .Description("Validates the musl requirements of the uncompressed dd-dotnet NativeAOT executable")
+        .OnlyWhenStatic(() => UseHarvestedSysroot && IsAlpine)
+        .After(BuildDdDotnet)
+        .Executes(() =>
+        {
+            var binary = GetUncompressedDdDotnetPath(DdDotnetRuntimeIdentifier);
+            Assert.FileExists(binary, "BuildDdDotnet writes the uncompressed copy of dd-dotnet that is validated here.");
+
+            // Undefined symbols must be in the Alpine 3.14 allowlist. No snapshot (null prefix):
+            // the symbols come from the NativeAOT runtime and change with the .NET SDK.
+            var helper = new NativeValidationHelper(Nm, IsAlpine, BuildProjectDirectory);
+            helper.ValidateNativeLibraryCompatibility(binary, new Version(2, 17), snapshotPrefix: null);
+
+            var arch = IsArm64 ? "aarch64" : "x86_64";
+            var dynamicSection = ReadElf.Value($"--wide --dynamic \"{binary}\"", logOutput: false)
+                                        .Where(x => x.Type == OutputType.Std)
+                                        .Select(x => x.Text);
+            ElfDynamicLinkingChecker.ValidateNeededLibraries(dynamicSection, [$"libc.musl-{arch}.so.1"], "dd-dotnet");
+
+            var programHeaders = ReadElf.Value($"--wide --program-headers \"{binary}\"", logOutput: false)
+                                        .Where(x => x.Type == OutputType.Std)
+                                        .Select(x => x.Text);
+            ElfDynamicLinkingChecker.ValidateInterpreter(programHeaders, $"/lib/ld-musl-{arch}.so.1", "dd-dotnet");
+        });
+
     Target ValidateNativeConfigurations => _ => _
         .Description("Validates that every DD_* environment variable read by native code is registered in supported-configurations.yaml with native scope")
         .Executes(() =>
