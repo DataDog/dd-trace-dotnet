@@ -5,21 +5,23 @@
 
 #nullable enable
 
+extern alias Tracer;
+
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using Datadog.Trace.FeatureFlags;
-using Datadog.Trace.FeatureFlags.Rcm.Model;
-using Datadog.Trace.TestHelpers;
-using Datadog.Trace.Vendors.Newtonsoft.Json;
-using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using FluentAssertions;
+using Tracer::Datadog.Trace.FeatureFlags;
+using Tracer::Datadog.Trace.FeatureFlags.Rcm.Model;
+using Tracer::Datadog.Trace.Vendors.Newtonsoft.Json;
+using Tracer::Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using Xunit;
-using ValueType = Datadog.Trace.FeatureFlags.ValueType;
+using EvaluationContext = Tracer::Datadog.Trace.FeatureFlags.EvaluationContext;
+using ValueType = Tracer::Datadog.Trace.FeatureFlags.ValueType;
 
-namespace Datadog.Trace.Tests.FeatureFlags;
+namespace Datadog.FeatureFlags.OpenFeature.Tests;
 
 /// <summary>
 /// Evaluates every case of the opt-in scale suite of the shared FFE fixtures: large ONE_OF lists,
@@ -28,7 +30,7 @@ namespace Datadog.Trace.Tests.FeatureFlags;
 /// </summary>
 public class ScaleSuiteTests
 {
-    private const string Suite = "ffe_system_test_data.evaluation_suites.scale";
+    private const string CasesPrefix = "Fixtures.scale.cases.";
 
     // Every case file of the suite. A new file in the fixtures fails ListsEveryCaseFile until it
     // is added here.
@@ -53,7 +55,7 @@ public class ScaleSuiteTests
     // Parsed once: the configuration is large.
     private static readonly Lazy<FeatureFlagsEvaluator> Evaluator = new(() =>
     {
-        var json = ResourceHelper.ReadAllText<ScaleSuiteTests>(Suite + ".ufc-config.json");
+        var json = ReadResource("Fixtures.scale.ufc-config.json");
         using var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None };
         var config = JsonSerializer.CreateDefault().Deserialize<ServerConfiguration>(reader);
 
@@ -66,10 +68,9 @@ public class ScaleSuiteTests
     [Fact]
     public void ListsEveryCaseFile()
     {
-        var prefix = typeof(ScaleSuiteTests).Namespace + "." + Suite + ".cases.";
         var found = typeof(ScaleSuiteTests).Assembly.GetManifestResourceNames()
-                                           .Where(name => name.StartsWith(prefix, StringComparison.Ordinal))
-                                           .Select(name => name.Substring(prefix.Length))
+                                           .Where(name => name.StartsWith(CasesPrefix, StringComparison.Ordinal))
+                                           .Select(name => name.Substring(CasesPrefix.Length))
                                            .OrderBy(name => name, StringComparer.Ordinal);
         found.Should().Equal(CaseFiles.OrderBy(name => name, StringComparer.Ordinal));
     }
@@ -78,7 +79,7 @@ public class ScaleSuiteTests
     [MemberData(nameof(Files))]
     public void EvaluatesEveryCase(string file)
     {
-        var json = ResourceHelper.ReadAllText<ScaleSuiteTests>(Suite + ".cases." + file);
+        var json = ReadResource(CasesPrefix + file);
         var cases = JArray.Parse(json);
         cases.Should().NotBeEmpty();
 
@@ -137,6 +138,14 @@ public class ScaleSuiteTests
         }
     }
 
+    private static string ReadResource(string name)
+    {
+        using var stream = typeof(ScaleSuiteTests).Assembly.GetManifestResourceStream(name)
+                        ?? throw new InvalidOperationException($"Missing scale fixture: {name}");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
     private static Dictionary<string, string> Features(IDictionary<string, string> metadata, string prefix)
         => metadata.Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
                    .ToDictionary(pair => pair.Key.Substring(prefix.Length), pair => pair.Value);
@@ -150,12 +159,7 @@ public class ScaleSuiteTests
     {
         null => "null",
         bool b => b ? "true" : "false",
-#if NETCOREAPP3_0_OR_GREATER
         double d => d.ToString("R", CultureInfo.InvariantCulture),
-#else
-        // As the evaluator writes a number feature before .NET Core 3.0.
-        double d => d.ToString("G17", CultureInfo.InvariantCulture),
-#endif
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "null",
     };
 
