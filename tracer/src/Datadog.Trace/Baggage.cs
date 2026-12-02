@@ -55,6 +55,11 @@ internal sealed class Baggage : IDictionary<string, string?>
     }
 
     /// <summary>
+    /// Gets the baggage collection for the current execution context without initializing a new instance if none is set.
+    /// </summary>
+    internal static Baggage? CurrentOrDefault => AsyncStorage.Value;
+
+    /// <summary>
     /// Gets the count of items in this baggage instance.
     /// </summary>
     public int Count => _items?.Count ?? 0;

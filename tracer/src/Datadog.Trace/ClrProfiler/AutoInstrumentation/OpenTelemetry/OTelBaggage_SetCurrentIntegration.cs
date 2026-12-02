@@ -8,7 +8,6 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using Datadog.Trace;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 
@@ -43,24 +42,15 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
             return CallTargetState.GetDefault();
         }
 
-        internal static CallTargetReturn OnMethodEnd<TTarget>(TTarget instance, Exception exception, in CallTargetState state)
+        internal static CallTargetReturn OnMethodEnd<TTarget>(TTarget instance, Exception? exception, in CallTargetState state)
         {
             if (state.State is IReadOnlyDictionary<string, string?> baggage
                 && exception is null)
             {
-                // We treat Datadog.Trace.Baggage.Current as the single source of truth for the baggage API interopability, so we completely replace its
-                // contents with the items from the new OpenTelemetry.Baggage object. In order to keep the mutable model of Datadog.Trace.Baggage.Current,
-                // we must clear the contents of Datadog.Trace.Baggage.Current and then add the new items.
-                //
-                // The typical use case is:
-                // - Datadog web server instrumentations populate Datadog.Trace.Baggage.Current with baggage items from the current request headers.
-                // - The user modifies the current baggage by calling OpenTelemetry.Baggage.get_Current() and calling other OpenTelemetry.Baggage APIs as needed -
-                //   our instrumentation updates OpenTelemetry.Baggage.Current so its items match the latest Datadog.Trace.Baggage.Current.
-                // - The user sets their completed baggage as OpenTelemetry.Baggage.Current either by using this OpenTelemetry.Baggage.set_Current() API or calling
-                //   one of the static OpenTelemetry.Baggage APIs, and our instrumentation will replace the contents of Datadog.Trace.Baggage.Current with the specified baggage items.
-                Baggage.Current.Clear();
-                var newBaggage = new Baggage(baggage);
-                newBaggage.MergeInto(Baggage.Current);
+                // We treat Datadog.Trace.Baggage.Current as the single source of truth for baggage API interoperability.
+                // In isolated safe flow, replace Datadog.Trace.Baggage.Current so async child writes do not leak to parent/forked contexts.
+                // In legacy shared flow, clear and merge into Datadog.Trace.Baggage.Current in place.
+                OTelBaggageHelper<TTarget>.SyncFromOTelBaggage(baggage);
             }
 
             return CallTargetReturn.GetDefault();

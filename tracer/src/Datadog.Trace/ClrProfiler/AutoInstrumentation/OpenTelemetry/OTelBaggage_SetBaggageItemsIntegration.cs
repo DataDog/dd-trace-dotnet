@@ -8,7 +8,6 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using Datadog.Trace;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DuckTyping;
@@ -34,42 +33,30 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
         internal const IntegrationId IntegrationId = Configuration.IntegrationId.OpenTelemetry;
 
         internal static CallTargetState OnMethodBegin<TInstance, TBaggage>(TInstance instance, IEnumerable<KeyValuePair<string, string?>> baggageItems, TBaggage apiBaggage)
-            where TBaggage : IApiBaggage
         {
-            // If the user provides the default baggage instance, then OpenTelemetry.Baggage.Current will be used as the baggage source,
-            // so we must update the underlying OpenTelemetry.Baggage.Current store to the latest Datadog.Trace.Baggage.Current items.
-            if (Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
-                && apiBaggage.Baggage is null)
+            // In isolated safe flow, upstream SetBaggage already routes through get_Current / set_Current.
+            // In legacy shared flow, when the default baggage instance is passed, update the underlying holder before OpenTelemetry reads it.
+            if (!OTelBaggageHelper<TInstance>.UseSafeFlow
+                && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
+                && apiBaggage.TryDuckCast<ILegacyApiBaggage>(out var legacyApiBaggage)
+                && legacyApiBaggage.Baggage is null)
             {
-                // Since Datadog.Trace.Baggage.Current may have been updated since the last time OpenTelemetry.Baggage.Current was accessed,
-                // we must update the underlying OpenTelemetry.Baggage.Current store with the latest Datadog.Trace.Baggage.Current items.
-                // Note: When the user sets OpenTelemetry.Baggage.Current, those changes will override the contents of Datadog.Trace.Baggage.Current,
-                // so we can always consider Datadog.Trace.Baggage.Current as being up-to-date.
-                var baggageHolder = apiBaggage.EnsureBaggageHolder();
-                baggageHolder.Baggage = apiBaggage.Create(Baggage.Current.AsDictionary());
+                OTelBaggageHelper<TInstance>.SyncToLegacyBaggageHolder(legacyApiBaggage);
             }
 
             return CallTargetState.GetDefault();
         }
 
-        internal static CallTargetReturn<TReturn> OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn returnValue, Exception exception, in CallTargetState state)
+        internal static CallTargetReturn<TReturn> OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn returnValue, Exception? exception, in CallTargetState state)
         {
-            if (Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
+            // In isolated safe flow, upstream SetBaggage already updates Current via set_Current (handled by OTelBaggage_SetCurrentIntegration).
+            // Only sync here in legacy shared flow, where OpenTelemetry mutates the backing holder directly.
+            if (!OTelBaggageHelper<TTarget>.UseSafeFlow
+                && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
                 && exception is null
                 && returnValue.TryDuckCast<IApiBaggage>(out var apiBaggage))
             {
-                // Important: Before returning to the caller, the static OpenTelemetry.Baggage APIs set the to-be-returned baggage object as OpenTelemetry.Baggage.Current.
-                // However, this is not done through the public setter (which we instrument), but through the backing field, so we must manually update Datadog.Trace.Baggage.Current
-                // so it remains in-sync.
-                //
-                // Additional notes:
-                // - Since the Datadog Baggage model is mutable (allowing the user to get the Datadog.Trace.Baggage.Current once and continue to mutate that reference),
-                //   we must clear then add the new baggage items.
-                // - The API can be invoked with an arbitrary OpenTelemetry.Baggage object passed via the parameter, so we must replace all baggage items every time
-                //   we perform this instrumentation.
-                Baggage.Current.Clear();
-                var newBaggage = new Baggage(apiBaggage.GetBaggage());
-                newBaggage.MergeInto(Baggage.Current);
+                OTelBaggageHelper<TTarget>.SyncFromOTelBaggage(apiBaggage.GetBaggage());
             }
 
             return new CallTargetReturn<TReturn>(returnValue);

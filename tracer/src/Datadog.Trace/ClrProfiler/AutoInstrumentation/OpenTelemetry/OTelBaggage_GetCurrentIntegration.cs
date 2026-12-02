@@ -7,10 +7,8 @@
 
 using System;
 using System.ComponentModel;
-using Datadog.Trace;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
-using Datadog.Trace.DuckTyping;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
 {
@@ -32,20 +30,31 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
     {
         internal const IntegrationId IntegrationId = Configuration.IntegrationId.OpenTelemetry;
 
-        internal static CallTargetState OnMethodBegin<TInstance>(TInstance apiBaggage)
-            where TInstance : IApiBaggage
+        internal static CallTargetState OnMethodBegin<TTarget>(TTarget instance)
         {
-            if (Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId))
+            if (!OTelBaggageHelper<TTarget>.UseSafeFlow
+                && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId))
             {
-                // Since Datadog.Trace.Baggage.Current may have been updated since the last time OpenTelemetry.Baggage.Current was accessed,
-                // we must update the underlying OpenTelemetry.Baggage.Current store with the latest Datadog.Trace.Baggage.Current items.
-                // Note: When the user sets OpenTelemetry.Baggage.Current, those changes will override the contents of Datadog.Trace.Baggage.Current,
-                // so we can always consider Datadog.Trace.Baggage.Current as being up-to-date.
-                var baggageHolder = apiBaggage.EnsureBaggageHolder();
-                baggageHolder.Baggage = apiBaggage.Create(Baggage.Current.AsDictionary());
+                // In legacy shared flow, update the underlying OpenTelemetry.Baggage holder before get_Current reads it.
+                OTelBaggageHelper<TTarget>.SyncToLegacyBaggageHolder();
             }
 
             return CallTargetState.GetDefault();
+        }
+
+        internal static CallTargetReturn<TReturn> OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn returnValue, Exception? exception, in CallTargetState state)
+        {
+            if (OTelBaggageHelper<TTarget>.UseSafeFlow
+                && exception is null
+                && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
+                && OTelBaggageHelper<TReturn>.TryCreateFromCurrentDatadogBaggage(out var synced))
+            {
+                // In isolated safe flow, return a fresh OpenTelemetry.Baggage created from Datadog.Trace.Baggage.CurrentOrDefault
+                // without mutating any shared BaggageHolder.
+                return new CallTargetReturn<TReturn>(synced);
+            }
+
+            return new CallTargetReturn<TReturn>(returnValue);
         }
     }
 }
