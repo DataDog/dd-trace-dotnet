@@ -7,6 +7,7 @@ using System;
 using System.ComponentModel;
 using System.Reflection;
 using System.Reflection.Emit;
+using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DuckTyping;
@@ -114,6 +115,17 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
 
             Type baseProcessorOfActivityType = baseProcessorType.MakeGenericType(activityType);
 
+            // The OpenTelemetry SDK requires DiagnosticSource 5.0+, so the Activity always has at least the IActivity5 shape.
+            // Passing the struct proxy to a generic helper avoids boxing it on every Activity start.
+            var activityProxyResult = DuckType.GetOrCreateProxyType(typeof(IActivity5), activityType);
+            if (!activityProxyResult.CanCreate())
+            {
+                return null;
+            }
+
+            var activityProxyType = activityProxyResult.ProxyType;
+            var activityProxyCtor = activityProxyType.GetConstructors()[0];
+
             var assemblyName = new AssemblyName("Datadog.OpenTelemetry.Dynamic");
             assemblyName.Version = typeof(TracerProviderBuilderIntegration).Assembly.GetName().Version;
             var assemblyBuilder = AssemblyBuilder.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.Run);
@@ -130,11 +142,14 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
             var methodAttributes = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.HideBySig;
 
             // OnStart
-            var onStartHelperMethodInfo = typeof(ResourceAttributeProcessorHelper).GetMethod(nameof(ResourceAttributeProcessorHelper.OnStart), BindingFlags.Static | BindingFlags.Public)!;
+            var onStartHelperMethodInfo = typeof(ResourceAttributeProcessorHelper)
+                                         .GetMethod(nameof(ResourceAttributeProcessorHelper.OnStart), BindingFlags.Static | BindingFlags.Public)!
+                                         .MakeGenericMethod(activityProxyType);
             var onStartMethod = typeBuilder.DefineMethod("OnStart", methodAttributes, typeof(void), new[] { activityType });
             var onStartMethodIl = onStartMethod.GetILGenerator();
             onStartMethodIl.Emit(OpCodes.Ldarg_0);
             onStartMethodIl.Emit(OpCodes.Ldarg_1);
+            onStartMethodIl.Emit(OpCodes.Newobj, activityProxyCtor);
             onStartMethodIl.EmitCall(OpCodes.Call, onStartHelperMethodInfo, null);
             onStartMethodIl.Emit(OpCodes.Ret);
 

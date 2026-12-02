@@ -22,18 +22,20 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
             _getResourceDelegate = CreateGetResourceDelegate();
         }
 
-        public static void OnStart(object processor, object activityData)
+        public static void OnStart<TActivity>(object processor, TActivity activity)
+            where TActivity : IActivity5
         {
-            if (_getResourceDelegate is null
-                || !activityData.TryDuckCast<IActivity>(out var activity)
-                || !processor.TryDuckCast<BaseProcessorStruct>(out var baseProcessor))
+            if (_getResourceDelegate is null)
             {
                 return;
             }
 
+            // Look up the span first, so Activities we aren't tracking return before any duck typing
             var key = ActivityKey.From(activity);
 
-            if (key.IsValid() && ActivityHandlerCommon.ActivityMappingById.TryGetValue(key, out var activityMapping))
+            if (key.IsValid()
+             && ActivityHandlerCommon.ActivityMappingById.TryGetValue(key, out var activityMapping)
+             && processor.TryDuckCast<BaseProcessorStruct>(out var baseProcessor))
             {
                 if (baseProcessor.ParentProvider is not null)
                 {
