@@ -75,6 +75,7 @@ public class FlagSelectionOptionTests
         var options = new DatadogProviderOptions { FlagSelection = new FlagSelection { Tags = ["mobile"] }, ExperimentationOptOutMode = mode };
 
         using var provider = new DatadogProvider(options, bridge.Set, bridge.Release);
+        // The mode is copied at construction, so flipping it afterwards must have no effect.
         options.ExperimentationOptOutMode = immediate ? ExperimentationOptOutMode.Disabled : ExperimentationOptOutMode.Immediate;
 
         provider.ExperimentationOptOutImmediate.Should().Be(immediate);
