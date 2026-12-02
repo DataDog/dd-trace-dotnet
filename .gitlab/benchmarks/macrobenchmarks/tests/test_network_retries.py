@@ -352,15 +352,14 @@ sys.exit(1)
         self.assertEqual(call["args"][-4:], ["--cli-connect-timeout", "15", "--cli-read-timeout", "60"])
 
 
-    def test_missing_scenario_results_fail_the_fetch(self):
+    def stub_windows_fetch(self, job_name, scenarios):
         self.stub("bp-infra", "pass\n")
         self.stub("git", "print(0)\n")
-        # The instance uploads raw k6 output; normal_operation is missing here.
-        self.stub("aws", """
+        self.stub("aws", f"""
 import gzip, sys, zipfile
 with zipfile.ZipFile(sys.argv[4], 'w') as archive:
-    for scenario in ('warmup', 'high_load'):
-        archive.writestr(f'{scenario}--baseline-win.json.gz', gzip.compress(b'{}'))
+    for scenario in {scenarios!r}:
+        archive.writestr(f'{{scenario}}--{job_name}.json.gz', gzip.compress(b'{{}}'))
 """)
         self.stub("benchmark_analyzer", """
 import sys
@@ -368,11 +367,27 @@ from pathlib import Path
 outpath = next(arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--outpath='))
 Path(outpath).write_text('{}')
 """)
-        self.env.update(AWS_REGION="us-east-1", DD_SERVICE="baseline-win")
+
+    def test_missing_scenario_results_fail_the_fetch(self):
+        self.stub_windows_fetch("calltarget_ngen-win", ("warmup", "high_load"))
+        self.env.update(AWS_REGION="us-east-1", CI_JOB_NAME="calltarget_ngen-win",
+                        DD_SERVICE="calltarget-ngen-win")
         result = self.run_bash(f'bash "{REPO}/steps/fetch-windows-results.sh"')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"Missing results for scenario normal_operation", result.stderr)
         self.assertNotIn(b"Missing results for scenario warmup", result.stderr)
+
+    def test_complete_windows_results_succeed_for_underscored_job_name(self):
+        self.stub_windows_fetch("calltarget_ngen-win",
+                                ("warmup", "normal_operation", "high_load"))
+        self.env.update(AWS_REGION="us-east-1", CI_JOB_NAME="calltarget_ngen-win",
+                        DD_SERVICE="calltarget-ngen-win")
+        result = self.run_bash(f'bash "{REPO}/steps/fetch-windows-results.sh"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for scenario in ("warmup", "normal_operation", "high_load"):
+            self.assertTrue(
+                (self.work / f"artifacts/candidate-{scenario}--calltarget_ngen-win.converted.json").is_file()
+            )
 
 
 if __name__ == "__main__":

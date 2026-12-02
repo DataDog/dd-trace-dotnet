@@ -68,7 +68,7 @@ done
 # Each job runs three k6 scenarios; fail when any of their results is missing.
 missing=0
 for scenario in warmup normal_operation high_load; do
-    expected="$ARTIFACTS_DIR/candidate-${scenario}--${DD_SERVICE:?DD_SERVICE must be set}.converted.json"
+    expected="$ARTIFACTS_DIR/candidate-${scenario}--${CI_JOB_NAME:?CI_JOB_NAME must be set}.converted.json"
     if [ ! -f "$expected" ]; then
         echo "ERROR: Missing results for scenario $scenario: $expected" >&2
         missing=1
