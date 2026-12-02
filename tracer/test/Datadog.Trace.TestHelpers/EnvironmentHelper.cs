@@ -345,6 +345,15 @@ namespace Datadog.Trace.TestHelpers
 
             ConfigureTransportVariables(environmentVariables, agent);
 
+#if NETCOREAPP3_1 || NET5_0 || NET6_0
+            // The RID graph of these runtimes doesn't know the Alpine version of the test image,
+            // so they don't select the linux-musl native assets (e_sqlite3, SqlClient...): force the RID
+            if (IsAlpine())
+            {
+                environmentVariables["DOTNET_RUNTIME_ID"] = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "linux-musl-arm64" : "linux-musl-x64";
+            }
+#endif
+
             foreach (var key in CustomEnvironmentVariables.Keys)
             {
                 environmentVariables[key] = CustomEnvironmentVariables[key];
