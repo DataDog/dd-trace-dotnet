@@ -1205,6 +1205,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 new object[] { "5.2.3" },
                 new object[] { "6.1.8" },
                 new object[] { "7.1.2" },
+                new object[] { "8.0.0" },
 #endif
 #if NETCOREAPP2_1
                 new object[] { "1.1.4" },
@@ -1274,6 +1275,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 new object[] { "5.2.3" },
                 new object[] { "6.1.8" },
                 new object[] { "7.1.2" },
+                new object[] { "8.0.0" },
 #endif
 #if NET11_0
                 new object[] { "1.1.4" },
@@ -1283,6 +1285,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 new object[] { "5.2.3" },
                 new object[] { "6.1.8" },
                 new object[] { "7.1.2" },
+                new object[] { "8.0.0" },
 #endif
 #endif
             };
