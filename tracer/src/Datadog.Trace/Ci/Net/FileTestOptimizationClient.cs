@@ -31,6 +31,8 @@ internal sealed class FileTestOptimizationClient : ITestOptimizationClient
     /// Every process of a run shares the cache folder, but they don't all run on the same runtime: `dotnet test`
     /// runs on the SDK runtime and each testhost on its target framework runtime. Responses to requests that carry
     /// the runtime are only reused by processes that would send the same configurations.
+    /// It's only empty when <see cref="_cacheFolder"/> is empty too, which disables the cache, so a key built
+    /// from an empty hash is never read or written.
     /// </summary>
     private readonly string _requestConfigurationsHash;
 
@@ -51,13 +53,13 @@ internal sealed class FileTestOptimizationClient : ITestOptimizationClient
         {
             var values = testOptimization.CIValues;
             var salt = values.Branch + values.Commit + values.WorkspacePath + testOptimization.Settings.TestSessionName;
-            var serializedConfigurations = JsonHelper.SerializeObject(requestConfigurations);
             lock (Hasher)
             {
                 var hash = Hasher.ComputeHash(Encoding.UTF8.GetBytes(salt));
                 salt = StringUtil.ToLowerInvariant(BitConverter.ToString(hash));
-                requestConfigurationsHash = HexString.ToHexString(Hasher.ComputeHash(Encoding.UTF8.GetBytes(serializedConfigurations)));
             }
+
+            requestConfigurationsHash = Sha256Helper.ComputeHashAsHexString(JsonHelper.SerializeObject(requestConfigurations));
 
             var runFolder = CoverageBackfillDataStore.GetOrCreateRunFolder(testOptimization);
             cacheFolder = Path.Combine(runFolder, salt, "http");

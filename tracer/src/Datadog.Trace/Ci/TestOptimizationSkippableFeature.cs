@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Ci.Configuration;
 using Datadog.Trace.Ci.Coverage.Backfill;
@@ -25,6 +26,7 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
     private readonly ITestOptimizationClient _testOptimizationClient;
     // Unscoped request, started by the first test framework integration that needs it. Starting it at initialization
     // would also send it from processes that never run tests, like `dotnet test` itself, with their runtime instead of the testhost one.
+    // Modules and skip checks can ask for it from several threads at once, so the lazy must start a single request.
     private readonly Lazy<Task<SkippableTestsDictionary>>? _skippableTestsRequest;
     private readonly Dictionary<string, Task<SkippableTestsDictionary>> _scopedSkippableTestsTasks = new(StringComparer.Ordinal);
     // Stores scoped skippable responses that actually produced ITR skips, keyed by the backend scope fingerprint when available.
@@ -60,7 +62,9 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
         if (settings.TestsSkippingEnabled == true)
         {
             Log.Information("TestOptimizationSkippableFeature: Test skipping is enabled.");
-            _skippableTestsRequest = _coverageBackfillRequiresScopedRequests ? null : new(() => Task.Run(() => InternalGetSkippableTestsAsync(testOptimizationClient, testOptimization, default)));
+            _skippableTestsRequest = _coverageBackfillRequiresScopedRequests ?
+                                         null :
+                                         new(() => Task.Run(() => InternalGetSkippableTestsAsync(testOptimizationClient, testOptimization, default)), LazyThreadSafetyMode.ExecutionAndPublication);
             Enabled = true;
         }
         else
