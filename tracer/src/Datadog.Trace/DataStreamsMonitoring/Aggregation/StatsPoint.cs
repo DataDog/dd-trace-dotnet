@@ -18,6 +18,13 @@ internal readonly struct StatsPoint
     public readonly long EdgeLatencyNs;
     public readonly long PayloadSizeBytes;
 
+    /// <summary>Service the checkpoint is reported under when it isn't the tracer's service, else <c>null</c>.</summary>
+    public readonly string? ServiceOverride;
+
+    /// <summary>When the pathway started. Used for the origin bucket, so every checkpoint of a pathway shares it
+    /// even when a checkpoint is backdated and recorded later.</summary>
+    public readonly long OriginTimestampNs;
+
     public StatsPoint(
         string[] edgeTags,
         PathwayHash hash,
@@ -25,7 +32,9 @@ internal readonly struct StatsPoint
         long timestampNs,
         long pathwayLatencyNs,
         long edgeLatencyNs,
-        long payloadSizeBytes)
+        long payloadSizeBytes,
+        string? serviceOverride = null,
+        long? originTimestampNs = null)
     {
         EdgeTags = edgeTags;
         Hash = hash;
@@ -34,5 +43,7 @@ internal readonly struct StatsPoint
         PathwayLatencyNs = pathwayLatencyNs;
         EdgeLatencyNs = edgeLatencyNs;
         PayloadSizeBytes = payloadSizeBytes;
+        ServiceOverride = serviceOverride;
+        OriginTimestampNs = originTimestampNs ?? timestampNs - pathwayLatencyNs;
     }
 }

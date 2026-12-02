@@ -120,7 +120,8 @@ namespace Datadog.Trace.DataStreamsMonitoring.Aggregation
             long bucketDurationNs,
             List<SerializableStatsBucket> statsBuckets,
             List<SerializableBacklogBucket> backlogsBuckets,
-            byte[] transactionData)
+            byte[] transactionData,
+            byte[]? serviceOverrideBytes = null)
         {
             var hasTransactions = transactionData.Length > 0;
             var withProcessTags = _writeProcessTags && _processTags?.TagsList.Count > 0;
@@ -137,7 +138,7 @@ namespace Datadog.Trace.DataStreamsMonitoring.Aggregation
             bytesWritten += MessagePackBinary.WriteStringBytes(stream, _environmentValueBytes);
 
             bytesWritten += MessagePackBinary.WriteStringBytes(stream, ServiceBytes);
-            bytesWritten += MessagePackBinary.WriteStringBytes(stream, _serviceValueBytes);
+            bytesWritten += MessagePackBinary.WriteStringBytes(stream, serviceOverrideBytes ?? _serviceValueBytes);
 
             // We never have a primary tag currently, make sure to increase header size if/when we add it
             // offset += MessagePackBinary.WriteStringBytes(stream, _primaryTagBytes);
