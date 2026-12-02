@@ -149,6 +149,7 @@ public class DependencyHookBatchTests
         var result = DatadogProvider.RunPostResolutionHooks(hooks, Context(prefix + "-root"), resolution);
 
         result.ErrorType.Should().Be(failAfter ? ErrorType.General : ErrorType.None);
+        metrics.Measurements.Last().Error.Should().Be(failAfter ? "general" : null);
         metrics.Measurements.Select(m => m.Key).Should().Equal(prefix + "-dependency", prefix + "-root");
     }
 

@@ -222,10 +222,7 @@ public sealed partial class DatadogProvider
             flagKey,
             valueType,
             defaultValue,
-            context,
-            deferredExposure: _deferExposures,
-            evaluate: Evaluator(),
-            evaluationEventsHook: _evpHook);
+            context);
         var hooks = WithApiExposureHooks(_providerHooks);
         return hooks.Count == 0
             ? resolution
