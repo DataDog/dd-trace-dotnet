@@ -141,6 +141,9 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
 
             var methodAttributes = MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.HideBySig;
 
+            // Caches the tags for the provider's Resource, which is fixed once the provider is built
+            var resourceTagsField = typeBuilder.DefineField("_resourceTags", typeof(ResourceTags), FieldAttributes.Private);
+
             // OnStart
             var onStartHelperMethodInfo = typeof(ResourceAttributeProcessorHelper)
                                          .GetMethod(nameof(ResourceAttributeProcessorHelper.OnStart), BindingFlags.Static | BindingFlags.Public)!
@@ -148,6 +151,8 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
             var onStartMethod = typeBuilder.DefineMethod("OnStart", methodAttributes, typeof(void), new[] { activityType });
             var onStartMethodIl = onStartMethod.GetILGenerator();
             onStartMethodIl.Emit(OpCodes.Ldarg_0);
+            onStartMethodIl.Emit(OpCodes.Ldarg_0);
+            onStartMethodIl.Emit(OpCodes.Ldflda, resourceTagsField);
             onStartMethodIl.Emit(OpCodes.Ldarg_1);
             onStartMethodIl.Emit(OpCodes.Newobj, activityProxyCtor);
             onStartMethodIl.EmitCall(OpCodes.Call, onStartHelperMethodInfo, null);
