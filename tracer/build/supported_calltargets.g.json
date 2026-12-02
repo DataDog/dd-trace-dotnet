@@ -13519,7 +13519,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13544,7 +13544,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13566,7 +13566,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13590,7 +13590,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13612,7 +13612,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13636,7 +13636,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13660,7 +13660,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13685,7 +13685,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13707,7 +13707,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13731,7 +13731,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13753,7 +13753,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13777,7 +13777,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13801,7 +13801,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13823,7 +13823,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -13847,7 +13847,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 2,
+      "Item1": 3,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14049,7 +14049,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14074,7 +14074,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14096,7 +14096,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14120,7 +14120,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14142,7 +14142,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14166,7 +14166,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14191,7 +14191,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14213,7 +14213,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14237,7 +14237,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14263,7 +14263,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 8,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14287,7 +14287,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14311,7 +14311,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14333,7 +14333,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14357,7 +14357,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 10,
+      "Item1": 11,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -14976,6 +14976,53 @@
       "Item3": 65535
     },
     "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.OpenFeature.OpenFeatureSdkRegisterOnNewConfigEventHandlerIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "OpenFeature",
+    "AssemblyName": "Datadog.FeatureFlags.OpenFeature",
+    "TargetTypeName": "Datadog.FeatureFlags.OpenFeature.FeatureFlagsSdk",
+    "TargetMethodName": "ReleaseFlagSelection",
+    "TargetReturnType": "System.Void",
+    "TargetParameterTypes": [],
+    "MinimumVersion": {
+      "Item1": 2,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 2,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.OpenFeature.OpenFeatureSdkReleaseFlagSelectionIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "OpenFeature",
+    "AssemblyName": "Datadog.FeatureFlags.OpenFeature",
+    "TargetTypeName": "Datadog.FeatureFlags.OpenFeature.FeatureFlagsSdk",
+    "TargetMethodName": "SetFlagSelection",
+    "TargetReturnType": "System.Boolean",
+    "TargetParameterTypes": [
+      "System.String[]",
+      "System.String[]"
+    ],
+    "MinimumVersion": {
+      "Item1": 2,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 2,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.OpenFeature.OpenFeatureSdkSetFlagSelectionIntegration",
     "IntegrationKind": 0,
     "IsAdoNetIntegration": false,
     "InstrumentationCategory": 1
@@ -16924,6 +16971,66 @@
     "TargetMethodName": "BasicPublishAsync",
     "TargetReturnType": "System.Threading.Tasks.ValueTask",
     "TargetParameterTypes": [
+      "System.String",
+      "System.String",
+      "System.Boolean",
+      "!!0",
+      "System.ReadOnlyMemory`1[System.Byte]",
+      "System.IDisposable",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 7,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 7,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.RabbitMQ.BasicPublishAsyncBodyOwnerIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "RabbitMQ",
+    "AssemblyName": "RabbitMQ.Client",
+    "TargetTypeName": "RabbitMQ.Client.Impl.Channel",
+    "TargetMethodName": "BasicPublishAsync",
+    "TargetReturnType": "System.Threading.Tasks.ValueTask",
+    "TargetParameterTypes": [
+      "RabbitMQ.Client.CachedString",
+      "RabbitMQ.Client.CachedString",
+      "System.Boolean",
+      "!!0",
+      "System.ReadOnlyMemory`1[System.Byte]",
+      "System.IDisposable",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 7,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 7,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.RabbitMQ.BasicPublishAsyncCachedStringsBodyOwnerIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "RabbitMQ",
+    "AssemblyName": "RabbitMQ.Client",
+    "TargetTypeName": "RabbitMQ.Client.Impl.Channel",
+    "TargetMethodName": "BasicPublishAsync",
+    "TargetReturnType": "System.Threading.Tasks.ValueTask",
+    "TargetParameterTypes": [
       "RabbitMQ.Client.CachedString",
       "RabbitMQ.Client.CachedString",
       "System.Boolean",
@@ -16953,6 +17060,36 @@
     "TargetMethodName": "BasicPublishAsync",
     "TargetReturnType": "System.Threading.Tasks.ValueTask",
     "TargetParameterTypes": [
+      "RabbitMQ.Client.CachedString",
+      "RabbitMQ.Client.CachedString",
+      "System.Boolean",
+      "!!0",
+      "System.Buffers.ReadOnlySequence`1[System.Byte]",
+      "System.IDisposable",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 7,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 7,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.RabbitMQ.BasicPublishAsyncCachedStringsSequenceIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "RabbitMQ",
+    "AssemblyName": "RabbitMQ.Client",
+    "TargetTypeName": "RabbitMQ.Client.Impl.Channel",
+    "TargetMethodName": "BasicPublishAsync",
+    "TargetReturnType": "System.Threading.Tasks.ValueTask",
+    "TargetParameterTypes": [
       "System.String",
       "System.String",
       "System.Boolean",
@@ -16971,6 +17108,36 @@
       "Item3": 65535
     },
     "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.RabbitMQ.BasicPublishAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "RabbitMQ",
+    "AssemblyName": "RabbitMQ.Client",
+    "TargetTypeName": "RabbitMQ.Client.Impl.Channel",
+    "TargetMethodName": "BasicPublishAsync",
+    "TargetReturnType": "System.Threading.Tasks.ValueTask",
+    "TargetParameterTypes": [
+      "System.String",
+      "System.String",
+      "System.Boolean",
+      "!!0",
+      "System.Buffers.ReadOnlySequence`1[System.Byte]",
+      "System.IDisposable",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 7,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 7,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.RabbitMQ.BasicPublishAsyncSequenceIntegration",
     "IntegrationKind": 0,
     "IsAdoNetIntegration": false,
     "InstrumentationCategory": 1
@@ -17028,6 +17195,33 @@
       "Item3": 65535
     },
     "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.RabbitMQ.PopulateBasicPropertiesHeadersIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "RabbitMQ",
+    "AssemblyName": "RabbitMQ.Client",
+    "TargetTypeName": "RabbitMQ.Client.Impl.Channel",
+    "TargetMethodName": "PopulateBasicPropertiesHeaders",
+    "TargetReturnType": "RabbitMQ.Client.BasicProperties",
+    "TargetParameterTypes": [
+      "!!0",
+      "RabbitMQ.Client.ResolvedTracingOptions",
+      "System.Diagnostics.Activity",
+      "System.UInt64"
+    ],
+    "MinimumVersion": {
+      "Item1": 7,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 7,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.RabbitMQ.PopulateBasicPropertiesHeadersWithTracingOptionsIntegration",
     "IntegrationKind": 0,
     "IsAdoNetIntegration": false,
     "InstrumentationCategory": 1
@@ -17830,7 +18024,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -17855,7 +18049,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -17877,7 +18071,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -17901,7 +18095,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -17923,7 +18117,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -17947,7 +18141,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -17969,7 +18163,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -17993,7 +18187,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -18017,7 +18211,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -18042,7 +18236,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -18064,7 +18258,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -18088,7 +18282,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -18110,7 +18304,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -18134,7 +18328,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -18158,7 +18352,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -18180,7 +18374,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },
@@ -18204,7 +18398,7 @@
       "Item3": 0
     },
     "MaximumVersion": {
-      "Item1": 7,
+      "Item1": 8,
       "Item2": 65535,
       "Item3": 65535
     },

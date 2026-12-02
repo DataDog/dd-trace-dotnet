@@ -98,12 +98,13 @@ internal sealed partial class TestOptimizationClient : ITestOptimizationClient
 
     public static ITestOptimizationClient Create(string workingDirectory, ITestOptimization testOptimization)
     {
-        return new FileTestOptimizationClient(new TestOptimizationClient(workingDirectory, testOptimization), testOptimization);
+        var client = new TestOptimizationClient(workingDirectory, testOptimization);
+        return new FileTestOptimizationClient(client, testOptimization, client.GetTestConfigurations());
     }
 
     public static ITestOptimizationClient CreateCached(string workingDirectory, ITestOptimization testOptimization)
     {
-        return new CachedTestOptimizationClient(new FileTestOptimizationClient(new TestOptimizationClient(workingDirectory, testOptimization), testOptimization));
+        return new CachedTestOptimizationClient(Create(workingDirectory, testOptimization));
     }
 
     internal static Dictionary<string, string>? GetCustomTestsConfigurations(IReadOnlyDictionary<string, string> globalTags)

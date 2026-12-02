@@ -27,7 +27,7 @@ build-dd-trace-dotnet-microbenchmarks-ami:
   timeout: 3h
   allow_failure: true
   when: manual
-  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:newest
+  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:7cfba0c4
   variables:
     # Adding managed-by:bp-infra lets us filter CI runner metrics to monitor bp-infra-managed jobs.
     # See https://datadoghq.atlassian.net/wiki/spaces/DEVX/pages/2889355451/Gitlab+Runner+fork#Metrics
@@ -65,8 +65,8 @@ build-dd-trace-dotnet-microbenchmarks-ami:
 run-benchmarks:
   stage: benchmarks
   tags: ["arch:amd64"]
-  timeout: 2h
-  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:newest
+  timeout: 4h
+  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:7cfba0c4
   id_tokens:
     DDOCTOSTS_ID_TOKEN:
       aud: dd-octo-sts
@@ -98,7 +98,7 @@ run-benchmarks:
     # Benchmarks matching this regex are marked as flaky by benchmark_analyzer
     # and excluded from the check-big-regressions job.
     # See https://datadoghq.atlassian.net/wiki/spaces/APMINT/pages/7223313012/Flaky+Benchmarks+Monitoring for more details.
-    FLAKY_BENCHMARKS_REGEX: "ActivityBenchmark|SpanBenchmark|TraceAnnotationsBenchmark|StringAspectsBenchmark|CharSliceBenchmark|AppSecWafBenchmark|AppSecBodyBenchmark|AppSecEncoderBenchmark|CIVisibilityProtocolWriterBenchmark|AgentWriterBenchmark|AspNetCoreBenchmark|SingleSpanAspNetCoreBenchmark|ElasticsearchBenchmark|GraphQLBenchmark|Log4netBenchmark|SerilogBenchmark|RedisBenchmark|ILoggerBenchmark"
+    FLAKY_BENCHMARKS_REGEX: "ActivityBenchmark|SpanBenchmark|TraceAnnotationsBenchmark|StringAspectsBenchmark|CharSliceBenchmark|AppSecWafBenchmark|AppSecBodyBenchmark|AppSecEncoderBenchmark|CIVisibilityProtocolWriterBenchmark|AgentWriterBenchmark|AspNetCoreBenchmark|SingleSpanAspNetCoreBenchmark|ElasticsearchBenchmark|GraphQLBenchmark|Log4netBenchmark|SerilogBenchmark|RedisBenchmark|ILoggerBenchmark|NLogBenchmark|OpenTelemetry\\.(Instrumented)?Api\\.Trace\\.TracerBenchmark"
 
     # Scope for dd-octo-sts to get GitHub token for cloning dd-trace-dotnet
     DDOCTOSTS_SCOPE: "DataDog/dd-trace-dotnet"
@@ -158,7 +158,7 @@ run-benchmarks:
 check-big-regressions:
   stage: gate
   tags: ["arch:amd64"]
-  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:newest
+  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:7cfba0c4
   needs: ["run-benchmarks"]
   # TODO: Remove "allow_failure: true" when tooling updates allow excluding flaky metrics from check-big-regressions
   allow_failure: true

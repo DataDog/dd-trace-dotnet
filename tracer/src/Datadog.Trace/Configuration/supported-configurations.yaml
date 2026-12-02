@@ -454,6 +454,17 @@ supportedConfigurations:
     product: CIVisibility
     const_name: CodeCoveragePath
     documentation: Configuration key for setting the code coverage jsons destination path.
+  DD_CIVISIBILITY_CODE_COVERAGE_PORTABLE_PDB_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'true'
+    product: CIVisibility
+    const_name: CodeCoveragePortablePdbEnabled
+    documentation: |-
+      Configuration key for writing portable PDBs when the Code Coverage collector rewrites an assembly that has a Windows PDB.
+      When disabled, the collector keeps the Windows PDB format and writes those assemblies one at a time.
+      Default value is true.
   DD_CIVISIBILITY_CODE_COVERAGE_SNK_FILEPATH:
   - implementation: A
     scope: managed
@@ -2894,6 +2905,17 @@ supportedConfigurations:
     documentation: |-
       Controls whether Azure Functions instrumentation is enabled.
       Default is true.
+  DD_TRACE_AZURE_MESSAGING_SAMPLING_INHERITANCE_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'true'
+    const_name: AzureMessagingSamplingInheritanceEnabled
+    documentation: |-
+      Controls whether new Azure Service Bus, Event Hubs, and Event Grid receive traces inherit sampling decisions from linked producer spans.
+      Set to <c>false</c> to sample new receive traces locally while keeping span links.
+      Default value is <c>true</c>.
+      <seealso cref="Datadog.Trace.Configuration.TracerSettings.AzureMessagingSamplingInheritanceEnabled"/>
   DD_TRACE_AZURE_SERVICEBUS_BATCH_LINKS_ENABLED:
   - implementation: A
     scope: managed

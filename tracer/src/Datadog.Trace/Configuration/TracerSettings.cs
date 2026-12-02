@@ -109,7 +109,7 @@ namespace Datadog.Trace.Configuration
                                       .WithKeys(ConfigurationKeys.ApmTracingEnabled)
                                       .AsBool(defaultValue: true);
 
-            var otelSdkDisabledResult = GetOtelSdkDisabled(config);
+            var otelSdkDisabledResult = GetOtelSdkDisabled(in config);
             var otelSdkDisabled = otelSdkDisabledResult.ConfigurationResult is { IsValid: true, Result: true };
 
             // Unlike other OTEL_* settings, OTEL_SDK_DISABLED=true takes precedence over its Datadog equivalent.
@@ -409,6 +409,10 @@ namespace Datadog.Trace.Configuration
                                              .WithKeys(ConfigurationKeys.AzureEventGridBatchLinksEnabled)
                                              .AsBool(defaultValue: true);
 
+            AzureMessagingSamplingInheritanceEnabled = config
+                                                       .WithKeys(ConfigurationKeys.AzureMessagingSamplingInheritanceEnabled)
+                                                       .AsBool(defaultValue: true);
+
             AgentFeaturePollingEnabled = config
                                         .WithKeys(ConfigurationKeys.AgentFeaturePollingEnabled)
                                         .AsBool(defaultValue: true);
@@ -634,7 +638,7 @@ namespace Datadog.Trace.Configuration
                             Log.Warning<int, string>(
                                 "DD_TRACE_STATS_ADDITIONAL_TAGS exceeds the maximum of {Max} keys. The following keys were dropped: {Dropped}",
                                 maxStatsAdditionalTagKeys,
-                                string.Join(",", dropped));
+                                string.Join(',', dropped));
                         }
                     }
                     else
@@ -1132,6 +1136,12 @@ namespace Datadog.Trace.Configuration
         public bool AzureEventGridBatchLinksEnabled { get; }
 
         /// <summary>
+        /// Gets a value indicating whether new Azure messaging receive traces inherit sampling decisions from linked producers.
+        /// </summary>
+        /// <seealso cref="ConfigurationKeys.AzureMessagingSamplingInheritanceEnabled"/>
+        internal bool AzureMessagingSamplingInheritanceEnabled { get; }
+
+        /// <summary>
         /// Gets a value indicating whether the agent discovery service is enabled.
         /// When disabled, the tracer will not query the agent for available endpoints.
         /// This is useful in environments where the discovery endpoint is not available (e.g., Azure Functions with Rust agent).
@@ -1557,7 +1567,7 @@ namespace Datadog.Trace.Configuration
                                 : ParsingResult<bool>.Failure());
 
         internal static bool IsOtelSdkDisabled(in ConfigurationBuilder config)
-            => GetOtelSdkDisabled(config).ConfigurationResult is { IsValid: true, Result: true };
+            => GetOtelSdkDisabled(in config).ConfigurationResult is { IsValid: true, Result: true };
 
         internal static ReadOnlyDictionary<string, string>? TrimConfigKeysValues(ConfigurationBuilder.HasKeys key)
         {

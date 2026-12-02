@@ -9,12 +9,37 @@ using System;
 using System.Collections.Generic;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Propagators;
+using Datadog.Trace.Tagging;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared
 {
     internal static class AzureMessagingCommon
     {
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(AzureMessagingCommon));
+
+        internal static Scope StartReceiveScope(
+            Tracer tracer,
+            string operationName,
+            IEnumerable<SpanLink>? links,
+            ITags tags,
+            string serviceName,
+            string? serviceNameSource,
+            ISpanContext? parent = null)
+        {
+            var span = tracer.StartSpan(operationName, tags: tags, parent: parent, serviceName: serviceName, serviceNameSource: serviceNameSource, links: links);
+            var context = span.Context;
+
+            if (tracer.Settings.AzureMessagingSamplingInheritanceEnabled &&
+                tracer.Settings.ApmTracingEnabled &&
+                span.SpanLinks is { Count: > 0 } producerLinks &&
+                (context.Parent is null || ReferenceEquals(context.Parent, SpanContext.None)) &&
+                context.TraceContext.SamplingPriority is null)
+            {
+                InheritSamplingDecision(context.TraceContext, producerLinks);
+            }
+
+            return tracer.ActivateSpan(span);
+        }
 
         /// <summary>
         /// Injects trace context into message properties dictionary
@@ -60,6 +85,58 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared
             {
                 Log.Warning(ex, "Failed to extract propagation context from message properties");
                 return default;
+            }
+        }
+
+        internal static void AddOrUpdateProducerContext(Dictionary<SpanContext, SpanContext> contexts, SpanContext candidate)
+        {
+            if (!contexts.TryGetValue(candidate, out var current) ||
+                Nullable.Compare(candidate.SamplingPriority, current.SamplingPriority) > 0)
+            {
+                contexts[candidate] = candidate;
+            }
+        }
+
+        private static void InheritSamplingDecision(TraceContext traceContext, List<SpanLink> producerLinks)
+        {
+            SpanContext? decisionSource = null;
+            int? samplingPriority = null;
+
+            // The highest priority wins, so any kept producer can keep the receive trace.
+            foreach (var link in producerLinks)
+            {
+                var producerContext = link.Context;
+                if (producerContext.SamplingPriority is { } priority &&
+                    (samplingPriority is null || priority > samplingPriority.Value))
+                {
+                    samplingPriority = priority;
+                    decisionSource = producerContext;
+                }
+            }
+
+            if (decisionSource is null || samplingPriority is not { } selectedPriority)
+            {
+                return;
+            }
+
+            if (decisionSource.PropagatedTags is { } sourceTags)
+            {
+                CopyTag(sourceTags, traceContext.Tags, Tags.Propagated.TraceSource);
+
+                if (SamplingPriorityValues.IsKeep(selectedPriority))
+                {
+                    CopyTag(sourceTags, traceContext.Tags, Tags.Propagated.DecisionMaker);
+                }
+            }
+
+            traceContext.SetSamplingPriority(selectedPriority, notifyDistributedTracer: false);
+        }
+
+        private static void CopyTag(TraceTagCollection source, TraceTagCollection destination, string name)
+        {
+            if (source.GetTag(name) is { } value)
+            {
+                destination.TryAddTag(name, value);
             }
         }
 
