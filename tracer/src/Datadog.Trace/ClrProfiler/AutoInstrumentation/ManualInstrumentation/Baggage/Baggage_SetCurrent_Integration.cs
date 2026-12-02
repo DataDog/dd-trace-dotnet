@@ -30,9 +30,16 @@ public sealed class Baggage_SetCurrent_Integration
 {
     internal static CallTargetState OnMethodBegin<TTarget>(ref IDictionary<string, string?>? value)
     {
+        // Baggage.Current returns the stateless AmbientBaggageProxy singleton (not a point-in-time snapshot),
+        // so assigning it back to Baggage.Current is a no-op rather than re-wrapping or cloning the proxy.
+        if (value is AmbientBaggageProxy)
+        {
+            return CallTargetState.GetDefault();
+        }
+
         Trace.Baggage.Current = value switch
         {
-            Trace.Baggage b => b,
+            Trace.Baggage b => b.Clone(),
             null => new Trace.Baggage(),
             _ => new Trace.Baggage(value)
         };

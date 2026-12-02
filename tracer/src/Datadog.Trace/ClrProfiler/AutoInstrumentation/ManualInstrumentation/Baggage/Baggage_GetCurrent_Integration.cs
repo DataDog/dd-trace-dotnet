@@ -33,6 +33,6 @@ public sealed class Baggage_GetCurrent_Integration
         Exception? exception,
         in CallTargetState state)
     {
-        return new CallTargetReturn<IDictionary<string, string?>?>(Trace.Baggage.Current);
+        return new CallTargetReturn<IDictionary<string, string?>?>(AmbientBaggageProxy.Instance);
     }
 }

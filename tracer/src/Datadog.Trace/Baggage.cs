@@ -45,6 +45,11 @@ internal sealed class Baggage : IDictionary<string, string?>
         }
     }
 
+    private Baggage(List<KeyValuePair<string, string?>> items)
+    {
+        _items = items;
+    }
+
     /// <summary>
     /// Gets or sets the baggage collection for the current execution context.
     /// </summary>
@@ -368,6 +373,26 @@ internal sealed class Baggage : IDictionary<string, string?>
                 _items?.Clear();
             }
         }
+    }
+
+    /// <summary>
+    /// Creates a shallow copy of this baggage instance with an independent backing list.
+    /// </summary>
+    /// <returns>A new <see cref="Baggage"/> instance containing the same items.</returns>
+    internal Baggage Clone()
+    {
+        if (_items is { } items)
+        {
+            lock (items)
+            {
+                if (items.Count > 0)
+                {
+                    return new Baggage(new List<KeyValuePair<string, string?>>(items));
+                }
+            }
+        }
+
+        return new Baggage();
     }
 
     /// <summary>
