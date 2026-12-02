@@ -279,17 +279,17 @@ Set this environment variable before starting the application:
 DD_FEATURE_FLAGS_EXPERIMENTATION_OPT_OUT_MODE=immediate
 ```
 
-Pass the customer's stored opt-out time in each subject's evaluation context:
+Pass each subject's stored opt-out time in its evaluation context:
 
 ```csharp
 var provider = new DatadogProvider();
 await OpenFeature.Api.Instance.SetProviderAsync(provider);
 var client = OpenFeature.Api.Instance.GetClient();
 var context = EvaluationContext.Builder()
-    .SetTargetingKey("athlete-123")
+    .SetTargetingKey("subject-123")
     .Set("dd_experimentation_opt_out_at", "2026-10-19T12:00:00Z")
     .Build();
-bool enabled = await client.GetBooleanValueAsync("new-route-planner", false, context);
+bool enabled = await client.GetBooleanValueAsync("new-checkout", false, context);
 ```
 
 Supply an RFC3339 timestamp with an explicit timezone, as shown above. Validation

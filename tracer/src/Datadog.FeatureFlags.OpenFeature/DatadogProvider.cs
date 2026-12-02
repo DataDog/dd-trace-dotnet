@@ -145,6 +145,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     /// <summary> Gets a value indicating whether the Datadog's provider is instrumented and available  </summary>
     public static bool IsAvailable => FeatureFlagsSdk.IsAvailable();
 
+    [TestingAndPrivateOnly]
     internal static bool ResolveExperimentationOptOutMode(ExperimentationOptOutMode mode, string? configured = null)
     {
         switch (mode)

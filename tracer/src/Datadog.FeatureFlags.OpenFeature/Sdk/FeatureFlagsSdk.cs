@@ -34,6 +34,9 @@ internal static class FeatureFlagsSdk
     // Set by the first ExposureHook. Until then, skip work that only ExposureHook needs.
     private static volatile bool _exposureHookCreated;
 
+    // The tracer reports INVALID_CONTEXT only for an unusable dd_experimentation_opt_out_at value.
+    internal const string ExperimentationOptOutInvalidContextMessage = "dd_experimentation_opt_out_at must be a timestamp string accepted by allocation date parsing, such as RFC3339 with a timezone (2026-10-19T12:00:00Z); supply a valid timestamp to opt out, or omit the attribute to permit experimentation";
+
     internal delegate IEvaluation? EvaluationCallback(string flagKey, Trace.FeatureFlags.ValueType targetType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes);
 
     internal static bool ExposureHookCreated => _exposureHookCreated;
@@ -291,7 +294,7 @@ internal static class FeatureFlagsSdk
                         ? defaultValue
                         : typeof(T) == typeof(Value) ? (T)(object)JsonToValue(evaluation.Value) : (T)evaluation.Value!;
         var errorMessage = errorType == ErrorType.InvalidContext
-            ? "dd_experimentation_opt_out_at must be a timestamp string accepted by allocation date parsing; supply a valid timestamp to opt out, or omit the attribute to permit experimentation"
+            ? ExperimentationOptOutInvalidContextMessage
             : evaluation.Error;
         var res = new ResolutionDetails<T>(
             evaluation.FlagKey,

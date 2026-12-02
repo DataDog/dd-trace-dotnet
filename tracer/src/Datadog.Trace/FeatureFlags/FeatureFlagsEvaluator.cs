@@ -81,11 +81,8 @@ namespace Datadog.Trace.FeatureFlags
         public Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, EvaluationContext? context)
             => Evaluate(flagKey, resultType, defaultValue, context, deferExposure: false);
 
-        // Leaves the exposure pending on the returned DeferredExposureMetadata, for the caller to commit
-        // after the evaluation.
-        public Evaluation EvaluateWithDeferredExposure(string flagKey, ValueType resultType, object? defaultValue, EvaluationContext? context)
-            => Evaluate(flagKey, resultType, defaultValue, context, deferExposure: true);
-
+        // With deferExposure, the exposure stays pending on the returned DeferredExposureMetadata, for the
+        // caller to commit after the evaluation.
         internal Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, EvaluationContext? context, bool deferExposure = false, bool experimentationOptOutImmediate = false)
         {
             // Capture before evaluating: even an exception after a configuration update keeps this consent.

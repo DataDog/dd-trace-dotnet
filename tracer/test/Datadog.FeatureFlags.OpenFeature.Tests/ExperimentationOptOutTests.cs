@@ -9,6 +9,7 @@ extern alias Tracer;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Datadog.Trace.FeatureFlags;
 using OpenFeature.Constant;
 using Xunit;
@@ -190,6 +191,6 @@ public class ExperimentationOptOutTests
     [Fact]
     public void SharedFixturesIncludeImmediateCapability()
     {
-        Assert.Equal(56, System.Linq.Enumerable.Count(CanonicalFixtureTests.Cases(), row => (bool)row[3]));
+        Assert.Equal(56, CanonicalFixtureTests.Cases().Count(row => (bool)row[3]));
     }
 }
