@@ -26,20 +26,37 @@ internal sealed class FileTestOptimizationClient : ITestOptimizationClient
     private readonly ITestOptimization _testOptimization;
     private readonly string _cacheFolder;
 
-    internal FileTestOptimizationClient(ITestOptimizationClient testOptimizationClient, ITestOptimization testOptimization)
+    /// <summary>
+    /// Hash of the configurations sent with the settings, known-tests and skippable-tests requests.
+    /// Every process of a run shares the cache folder, but they don't all run on the same runtime: `dotnet test`
+    /// runs on the SDK runtime and each testhost on its target framework runtime. Responses to requests that carry
+    /// the runtime are only reused by processes that would send the same configurations.
+    /// </summary>
+    private readonly string _requestConfigurationsHash;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="FileTestOptimizationClient"/> class.
+    /// </summary>
+    /// <param name="testOptimizationClient">Client used when the response isn't cached yet.</param>
+    /// <param name="testOptimization">Test Optimization instance that owns the run folder.</param>
+    /// <param name="requestConfigurations">Configurations the wrapped client sends for the current process.</param>
+    internal FileTestOptimizationClient(ITestOptimizationClient testOptimizationClient, ITestOptimization testOptimization, TestsConfigurations requestConfigurations)
     {
         _testOptimizationClient = testOptimizationClient;
         _testOptimization = testOptimization;
 
         string cacheFolder;
+        string requestConfigurationsHash;
         try
         {
             var values = testOptimization.CIValues;
             var salt = values.Branch + values.Commit + values.WorkspacePath + testOptimization.Settings.TestSessionName;
+            var serializedConfigurations = JsonHelper.SerializeObject(requestConfigurations);
             lock (Hasher)
             {
                 var hash = Hasher.ComputeHash(Encoding.UTF8.GetBytes(salt));
                 salt = StringUtil.ToLowerInvariant(BitConverter.ToString(hash));
+                requestConfigurationsHash = HexString.ToHexString(Hasher.ComputeHash(Encoding.UTF8.GetBytes(serializedConfigurations)));
             }
 
             var runFolder = CoverageBackfillDataStore.GetOrCreateRunFolder(testOptimization);
@@ -52,18 +69,21 @@ internal sealed class FileTestOptimizationClient : ITestOptimizationClient
         catch (Exception ex)
         {
             cacheFolder = string.Empty;
+            requestConfigurationsHash = string.Empty;
             Log.Warning(ex, "FileTestOptimizationClient: error creating the cache folder, disabling cache.");
         }
 
         _cacheFolder = cacheFolder;
+        _requestConfigurationsHash = requestConfigurationsHash;
     }
 
     public async Task<TestOptimizationClient.SettingsResponse> GetSettingsAsync(bool skipFrameworkInfo = false)
     {
         using var cd = CodeDuration.Create();
-        const string keySkipFrameworkInfoFalse = "getSettings-false.json";
-        const string keySkipFrameworkInfoTrue = "getSettings-true.json";
-        var key = skipFrameworkInfo ? keySkipFrameworkInfoTrue : keySkipFrameworkInfoFalse;
+
+        // Without framework info the request doesn't carry the runtime, so the response stays shared
+        // and the children of `dd-trace ci run` can reuse the one the runner already requested.
+        var key = skipFrameworkInfo ? "getSettings-true.json" : $"getSettings-false-{_requestConfigurationsHash}.json";
 
         if (TryReadPayload<TestOptimizationClient.SettingsResponse>(key, out var payload))
         {
@@ -83,7 +103,7 @@ internal sealed class FileTestOptimizationClient : ITestOptimizationClient
     public async Task<TestOptimizationClient.KnownTestsResponse> GetKnownTestsAsync()
     {
         using var cd = CodeDuration.Create();
-        const string key = "getKnownTests.json";
+        var key = $"getKnownTests-{_requestConfigurationsHash}.json";
         if (TryReadPayload<TestOptimizationClient.KnownTestsResponse>(key, out var payload))
         {
             return payload;
@@ -152,18 +172,19 @@ internal sealed class FileTestOptimizationClient : ITestOptimizationClient
     }
 
     /// <summary>
-    /// Builds the file-cache key for the skippable-tests response without sharing coverage aggregates across request scopes.
+    /// Builds the file-cache key for the skippable-tests response without sharing responses across request scopes or configurations.
     /// </summary>
     /// <param name="scope">Skippable-tests request scope.</param>
     /// <returns>Cache file name for the supplied scope.</returns>
     private string GetSkippableTestsCacheKey(SkippableTestsRequestScope scope)
     {
+        // The scope fingerprint already covers the request configurations.
         if (scope.HasFingerprint)
         {
             return $"getSkippableTests-{scope.Fingerprint}.json";
         }
 
-        return "getSkippableTests.json";
+        return $"getSkippableTests-{_requestConfigurationsHash}.json";
     }
 
     private bool TryReadPayload<T>(string name, [NotNullWhen(true)] out T? payload)
