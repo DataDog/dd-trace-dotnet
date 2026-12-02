@@ -30,10 +30,28 @@ Linux artifacts do not all use the same libc build path.
   executables (see [NativeAOT `dd-dotnet`](#nativeaot-dd-dotnet)).
   The non-musl `tool_artifacts_tests_linux` jobs also use this image. They
   execute the already-built artifacts and do not link them again.
-- **Alpine** builds the musl tracer and profiler artifacts.
+- **Alpine with the musl sysroot** builds the musl tracer and profiler
+  artifacts. [`alpine.dockerfile`](../../tracer/build/_build/docker/alpine.dockerfile)
+  is based on `alpine:3.24` with Alpine's `clang16` package and GNU `ld`. It
+  extracts a musl sysroot harvested from `alpine:3.17` (x86_64, musl 1.2.3) or
+  `alpine:3.18` (aarch64, musl 1.2.4) to `/sysroot/<arch>-musl`, and sets
+  `UseMuslSysroot=true`. The Nuke build then passes
+  [`Musl.cmake.x86_64`](../../build/cmake/Musl.cmake.x86_64) or
+  [`Musl.cmake.aarch64`](../../build/cmake/Musl.cmake.aarch64) as
+  `CMAKE_TOOLCHAIN_FILE`. C headers, musl, the C++ headers, `libstdc++.a` and
+  `libgcc.a` come from the sysroot; `libstdc++` and `libgcc` are linked
+  statically. The toolchain adds `-U_FORTIFY_SOURCE`: the packaged `clang16`
+  enables fortify by default, and our code does not build with it. Native
+  unit tests use the same build directory and toolchain. Executables link with
+  `--allow-shlib-undefined`: the prebuilt `libdatadog_profiling.so` needs
+  `libgcc_s.so.1`, which the sysroot does not contain. The Alpine 3.14
+  allowlist and the `*-alpine-*` snapshots check the undefined symbols (see
+  [Validation](#validation)).
 - **Universal** builds the shipped native loader and Linux API wrapper as
   musl-based binaries. These artifacts are merged into the glibc package later
-  in the pipeline; they do not use the glibc 2.17 sysroot.
+  in the pipeline; they use neither the glibc 2.17 nor the musl sysroot.
+  `universal.dockerfile` also sets `IsAlpine=true`: the musl sysroot is
+  selected only by `UseMuslSysroot` (Nuke) and `USE_MUSL_SYSROOT` (CMake).
 - **Alpine** also builds the musl `dd-dotnet` executables, without a sysroot.
 - **Ubuntu in the generated test matrices** (unit, integration, debugger
   integration, and exploration tests) uses the same image, but those jobs run
@@ -74,7 +92,9 @@ The architecture-specific settings are:
   Developer Toolset 11 was not released for CentOS 7 arm64.
 
 Selecting the toolchain file is the CMake opt-in. The toolchain sets
-`USE_GLIBC217_SYSROOT`; callers must not also enable the Universal/musl mode.
+`USE_GLIBC217_SYSROOT` (`Musl.cmake.*` sets `USE_MUSL_SYSROOT`). The root
+`CMakeLists.txt` rejects any two of `UNIVERSAL`, `USE_GLIBC217_SYSROOT` and
+`USE_MUSL_SYSROOT` together.
 
 ## What is in the sysroot
 
@@ -443,6 +463,35 @@ Repeat for `Datadog.Profiler.Native.so`. Check for:
 Use `-Wl,-verbose`, `-Wl,--trace`, or the equivalent lld options when the
 problem is which archive or shared object the linker selected.
 
+## Test images and old .NET runtimes
+
+The `tester` images of `ubuntu.dockerfile` and `alpine.dockerfile` run
+netcoreapp3.x and net5.0 tests on recent distributions. These runtimes need
+libraries and names that the distributions dropped:
+
+- **OpenSSL 1.1.** netcoreapp3.x and net5.0 only load OpenSSL 1.1.
+  - Ubuntu 22.04 ships OpenSSL 3 only: `ubuntu.dockerfile` installs
+    `libssl1.1_1.1.1f-1ubuntu2.24` from the Ubuntu security (amd64) or ports
+    (arm64) pool, pinned by SHA-256.
+  - Alpine 3.24 ships OpenSSL 3 only: `alpine.dockerfile` installs
+    `libcrypto1.1`, `libssl1.1` and `openssl1.1-compat` (`1.1.1u-r1`) from the
+    Alpine 3.18 community repository for the image architecture, pinned by
+    SHA-256. Alpine's `ca-certificates-bundle` links `/etc/ssl1.1/cert.pem` and
+    `/etc/ssl1.1/certs` to the system CA store; the image checks they exist.
+- **`openssl.cnf`.** Ubuntu's `/etc/ssl/openssl.cnf` is OpenSSL 3 style. Its
+  `providers = provider_sect` line makes OpenSSL 1.1 fail with `unknown module
+  name`, so `ubuntu.dockerfile` removes it and fails the build if the line
+  changes. On Alpine, OpenSSL 1.1 reads its own `/etc/ssl1.1/openssl.cnf`:
+  `alpine.dockerfile` fails the build if that file mentions `providers`.
+- **`libldap-2.4.so.2`.** System.DirectoryServices.Protocols 6.x and 7.x
+  load `libldap-2.4.so.2` by name. Both distributions ship OpenLDAP 2.5 or 2.6
+  under another name, with a compatible client API: both images add a
+  `libldap-2.4.so.2` link.
+- **`libdl.so`.** Grpc.Core 2.29 and 2.30 load the unversioned `libdl.so`.
+  glibc 2.34 merged libdl into libc, and Ubuntu 22.04 only ships `libdl.a`:
+  `ubuntu.dockerfile` links `libdl.so` to `libdl.so.2`. `alpine.dockerfile`
+  does not add it.
+
 ## Known risks and follow-ups
 
 The items below should be reviewed before treating the sysroot as a hermetic
@@ -472,6 +521,32 @@ unless the Docker base image and CentOS vault inputs are pinned by digest.
 For a refresh, record the base image digest and installed package versions
 alongside the new archive hashes. Consider pinning those inputs if sysroot
 refreshes become frequent.
+
+### Tests do not run on the libc floor
+
+The sysroot and the symbol checks guarantee which libc symbols the binaries
+need. The native, unit, and integration tests run on the libc of the build or
+test image, not on the floor:
+
+- glibc: glibc 2.35 (Ubuntu 22.04), floor 2.17;
+- musl: musl 1.2.6 (Alpine 3.24), floor 1.2.3 on x86_64 and 1.2.4 on aarch64.
+
+A behavior that differs only on the floor libc is not caught by these tests.
+Only the smoke tests on old distributions (CentOS 7, old Alpine images) and the
+load checks run the binaries on the floor.
+
+### Linkers and `libgcc_s.so.1`
+
+The prebuilt `libdatadog_profiling.so` needs `libgcc_s.so.1`, which neither
+sysroot contains. The glibc path links with `lld-16`, which skips checking a
+shared library whose dependencies it cannot load, so no flag is needed there.
+The musl path links with GNU `ld` (Alpine 3.22 and later do not package
+`lld16`), which needs `--allow-shlib-undefined` on executables for the same
+result.
+
+When the Alpine build moves to a newer clang/LLVM, switch the musl toolchain
+from GNU `ld` to the matching `lld`, as the glibc path does, and check whether
+`--allow-shlib-undefined` is still needed.
 
 ### Mixed package provenance
 

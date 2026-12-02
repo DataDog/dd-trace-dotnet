@@ -15,29 +15,36 @@ set(LIBUNWIND_TOOLCHAIN_CONFIGURE_ARGS)
 set(LIBUNWIND_CC "${CMAKE_C_COMPILER}")
 set(LIBUNWIND_CXX "${CMAKE_CXX_COMPILER}")
 
-if (USE_GLIBC217_SYSROOT)
+if (USE_GLIBC217_SYSROOT OR USE_MUSL_SYSROOT)
     # Autoconf probes and the subsequent make do not inherit CMake's toolchain
     # settings. Keep compilation and feature detection on the same compiler target,
-    # C++ headers, and glibc217 link sysroot as the parent native build.
+    # C++ headers, and link sysroot (glibc 2.17 or musl) as the parent native build.
     #
     # Libtool's shared-library link keeps an allowlist of flags (LDFLAGS' -B is
     # not on it) and then asks clang for crtbeginS.o. Without -B, clang passes
-    # the bare filename to lld. Ubuntu 22.04 happened to have that file next to
+    # the bare filename to the linker. Ubuntu 22.04 happened to have that file next to
     # the host GCC; Ubuntu 26.04 does not. -B has to be part of CC/CXX.
-    if (NOT GLIBC217_TOOLCHAIN_LIB)
-        message(FATAL_ERROR "USE_GLIBC217_SYSROOT is set but GLIBC217_TOOLCHAIN_LIB is empty. "
-                            "The glibc 2.17 toolchain file should point it at the Developer Toolset lib directory.")
+    if (USE_GLIBC217_SYSROOT)
+        set(LIBUNWIND_TOOLCHAIN_LIB "${GLIBC217_TOOLCHAIN_LIB}")
+    else()
+        set(LIBUNWIND_TOOLCHAIN_LIB "${MUSL_TOOLCHAIN_LIB}")
+    endif()
+    if (NOT LIBUNWIND_TOOLCHAIN_LIB)
+        message(FATAL_ERROR "USE_GLIBC217_SYSROOT or USE_MUSL_SYSROOT is set but GLIBC217_TOOLCHAIN_LIB/MUSL_TOOLCHAIN_LIB is empty. "
+                            "The toolchain file should point it at the directory containing crtbeginS.o and libgcc.")
     endif()
     set(LIBUNWIND_SYSROOT_FLAG "--sysroot=${CMAKE_SYSROOT}")
-    set(LIBUNWIND_CC "${CMAKE_C_COMPILER} -B${GLIBC217_TOOLCHAIN_LIB}")
-    set(LIBUNWIND_CXX "${CMAKE_CXX_COMPILER} -B${GLIBC217_TOOLCHAIN_LIB}")
+    set(LIBUNWIND_CC "${CMAKE_C_COMPILER} -B${LIBUNWIND_TOOLCHAIN_LIB}")
+    set(LIBUNWIND_CXX "${CMAKE_CXX_COMPILER} -B${LIBUNWIND_TOOLCHAIN_LIB}")
     set(LIBUNWIND_CFLAGS "${CMAKE_C_FLAGS} ${LIBUNWIND_SYSROOT_FLAG} --target=${CMAKE_C_COMPILER_TARGET} ${LIBUNWIND_CFLAGS}")
     set(LIBUNWIND_CXXFLAGS "${CMAKE_CXX_FLAGS} ${LIBUNWIND_SYSROOT_FLAG} --target=${CMAKE_CXX_COMPILER_TARGET} ${LIBUNWIND_CXXFLAGS}")
     string(STRIP "${LIBUNWIND_CFLAGS}" LIBUNWIND_CFLAGS)
     string(STRIP "${LIBUNWIND_CXXFLAGS}" LIBUNWIND_CXXFLAGS)
-    # CentOS 7 headers predate NT_ARM_PAC_MASK. 0x406 is that Linux note type.
-    # Defining it here compiles PAC stripping into libunwind.
-    set(LIBUNWIND_CFLAGS "${LIBUNWIND_CFLAGS} -DNT_ARM_PAC_MASK=0x406")
+    if (USE_GLIBC217_SYSROOT)
+        # CentOS 7 headers predate NT_ARM_PAC_MASK. 0x406 is that Linux note type.
+        # Defining it here compiles PAC stripping into libunwind. The musl headers define it.
+        set(LIBUNWIND_CFLAGS "${LIBUNWIND_CFLAGS} -DNT_ARM_PAC_MASK=0x406")
+    endif()
     list(APPEND LIBUNWIND_TOOLCHAIN_CONFIGURE_ARGS
         "LDFLAGS=${CMAKE_EXE_LINKER_FLAGS} ${LIBUNWIND_SYSROOT_FLAG}")
 endif()
