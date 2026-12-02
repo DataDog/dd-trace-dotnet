@@ -207,6 +207,23 @@ internal static partial class ConfigurationKeys
     public const string SsiDeployed = "DD_INJECTION_ENABLED";
 
     /// <summary>
+    /// .NET Framework only. When enabled (the default), the tracer makes every I/O completion port thread of the
+    /// CLR thread pool run one no-op callback at startup, once per process. This works around a .NET Framework crash
+    /// (access violation in <c>clr!ThreadpoolMgr::CallbackForContinueDrainageOfCompletionPortQueue</c>) when an
+    /// AppDomain unloads with pending overlapped I/O while a completion port thread created before CLR startup
+    /// finished has not run any callback yet.
+    /// </summary>
+    public const string InternalCompletionPortThreadWarmupEnabled = "DD_INTERNAL_COMPLETION_PORT_THREAD_WARMUP_ENABLED";
+
+    /// <summary>
+    /// .NET Framework only. Set by the tracer to the current process ID once the I/O completion port thread warm-up
+    /// (see <see cref="ConfigurationKeys.InternalCompletionPortThreadWarmupEnabled"/>) has run, so that it runs once
+    /// per process even when several AppDomains load the tracer. Child processes inherit it with a different
+    /// process ID, so they still run the warm-up. This is an output variable, not a user-settable override.
+    /// </summary>
+    public const string InternalCompletionPortThreadWarmupPid = "DD_INTERNAL_COMPLETION_PORT_THREAD_WARMUP_PID";
+
+    /// <summary>
     /// This variable is set by the native loader after trying to load the profiler.
     /// It means the profiler is _there_ though it may not be _loaded_. This only works
     /// on Windows at the moment. We assume that the CLR profiler must be attached in this scenario

@@ -60,5 +60,17 @@ namespace Datadog.Trace.Tests.Configuration
 
             settings.DiagnosticSourceEnabled.Should().Be(expected);
         }
+
+#if NETFRAMEWORK
+        [Theory]
+        [MemberData(nameof(BooleanTestCases), true)]
+        public void CompletionPortThreadWarmupEnabled(string value, bool expected)
+        {
+            var source = CreateConfigurationSource((ConfigurationKeys.InternalCompletionPortThreadWarmupEnabled, value));
+            var settings = new GlobalSettings(source, NullConfigurationTelemetry.Instance, new OverrideErrorLog());
+
+            settings.CompletionPortThreadWarmupEnabled.Should().Be(expected);
+        }
+#endif
     }
 }

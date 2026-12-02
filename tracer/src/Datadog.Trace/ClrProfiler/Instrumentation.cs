@@ -324,7 +324,10 @@ namespace Datadog.Trace.ClrProfiler
             // inherit it even if spawned before the first telemetry flush.
             _ = RuntimeId.GetRootSessionId();
 
-#if !NETFRAMEWORK
+#if NETFRAMEWORK
+            // Before any product starts I/O (e.g. to the agent) that can still be pending when an AppDomain unloads.
+            CompletionPortThreadWarmUp.RunOnce(GlobalSettings.Instance.CompletionPortThreadWarmupEnabled);
+#else
             // Before any product starts threads that compress.
             var frameworkDescription = FrameworkDescription.Instance;
             if (frameworkDescription.RuntimeVersion.Major < 9 &&

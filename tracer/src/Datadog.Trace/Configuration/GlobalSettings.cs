@@ -51,6 +51,12 @@ namespace Datadog.Trace.Configuration
             DiagnosticSourceEnabled = builder
                                      .WithKeys(ConfigurationKeys.DiagnosticSourceEnabled)
                                      .AsBool(true);
+
+#if NETFRAMEWORK
+            CompletionPortThreadWarmupEnabled = builder
+                                               .WithKeys(ConfigurationKeys.InternalCompletionPortThreadWarmupEnabled)
+                                               .AsBool(true);
+#endif
         }
 
         /// <summary>
@@ -73,6 +79,15 @@ namespace Datadog.Trace.Configuration
         /// or a configuration file, not through code.
         /// </summary>
         internal bool DiagnosticSourceEnabled { get; }
+
+#if NETFRAMEWORK
+        /// <summary>
+        /// Gets a value indicating whether the I/O completion port thread warm-up runs at startup.
+        /// Default is <c>true</c>.
+        /// </summary>
+        /// <seealso cref="ConfigurationKeys.InternalCompletionPortThreadWarmupEnabled"/>
+        internal bool CompletionPortThreadWarmupEnabled { get; }
+#endif
 
         /// <summary>
         /// Set whether debug mode is enabled.
