@@ -73,6 +73,7 @@ internal static partial class ConfigurationKeys
 
     /// <summary>
     /// Configuration key for enabling or disabling the injection of Base Hash in SQL Comments.
+    /// For Oracle in service mode, the Base Hash is written to the session ACTION instead of SQL comments.
     /// Default value is false (disabled).
     /// </summary>
     /// <seealso cref="Datadog.Trace.Configuration.TracerSettings.DbmInjectSqlBasehash"/>
@@ -82,6 +83,7 @@ internal static partial class ConfigurationKeys
     /// Configuration key for setting DBM propagation mode
     /// Default value is disabled, expected values are either: disabled, service, dynamic_service or full
     /// dynamic_service is equivalent to service with DD_DBM_INJECT_SQL_BASEHASH=true
+    /// For Oracle, dynamic_service writes the Base Hash to the session ACTION instead of injecting SQL comments
     /// </summary>
     /// <seealso cref="Datadog.Trace.Configuration.TracerSettings.DbmPropagationMode"/>
     public const string DbmPropagationMode = "DD_DBM_PROPAGATION_MODE";
@@ -258,6 +260,7 @@ internal static partial class ConfigurationKeys
     /// <summary>
     /// Configuration key for enabling or disabling runtime metrics sent to DogStatsD.
     /// Default value is <c>true</c> (enabled) on .NET 6+ and <c>false</c> (disabled) otherwise.
+    /// Runtime metrics are always disabled when <see cref="ConfigurationKeys.OpenTelemetry.SdkDisabled"/> is <c>true</c>.
     /// </summary>
     public const string RuntimeMetricsEnabled = "DD_RUNTIME_METRICS_ENABLED";
 
@@ -373,6 +376,14 @@ internal static partial class ConfigurationKeys
     /// </summary>
     /// <seealso cref="Datadog.Trace.Configuration.TracerSettings.AzureEventHubsBatchLinksEnabled"/>
     public const string AzureEventHubsBatchLinksEnabled = "DD_TRACE_AZURE_EVENTHUBS_BATCH_LINKS_ENABLED";
+
+    /// <summary>
+    /// Controls whether new Azure Service Bus, Event Hubs, and Event Grid receive traces inherit sampling decisions from linked producer spans.
+    /// Set to <c>false</c> to sample new receive traces locally while keeping span links.
+    /// Default value is <c>true</c>.
+    /// </summary>
+    /// <seealso cref="Datadog.Trace.Configuration.TracerSettings.AzureMessagingSamplingInheritanceEnabled"/>
+    public const string AzureMessagingSamplingInheritanceEnabled = "DD_TRACE_AZURE_MESSAGING_SAMPLING_INHERITANCE_ENABLED";
 
     /// <summary>
     /// Configuration key to enable or disable the creation of individual message spans and span links

@@ -71,8 +71,6 @@ partial class Build
     const string GitHubRepositoryOwner = "DataDog";
     const string AzureDevopsOrganisation = "https://dev.azure.com/datadoghq";
 
-    string FullVersion => ProjectInfo.SemVer;
-
     Target AssignPullRequestToMilestone => _ => _
        .Unlisted()
        .Requires(() => GitHubRepositoryName)
@@ -390,6 +388,7 @@ partial class Build
             Console.WriteLine("::set-output name=version::" + Version);
             Console.WriteLine("::set-output name=full_version::" + FullVersion);
             Console.WriteLine("::set-output name=isprerelease::" + (IsPrerelease ? "true" : "false"));
+            Console.WriteLine("::set-output name=version_suffix::" + VersionSuffix);
             Console.WriteLine("::set-output name=lib_waf_version::" + LibDdwafVersion);
 
             var rulesPath = Solution.GetProject(Projects.DatadogTrace)!.Directory / "AppSec" / "Waf" / "ConfigFiles" / "rule-set.json";
@@ -434,6 +433,7 @@ partial class Build
             Console.WriteLine("::set-output name=full_version::" + nextVersion);
             Console.WriteLine("::set-output name=previous_version::" + Version);
             Console.WriteLine("::set-output name=isprerelease::false");
+            Console.WriteLine("::set-output name=version_suffix::");
         });
 
     Target VerifyChangedFilesFromVersionBump => _ => _
@@ -580,6 +580,7 @@ partial class Build
             const string profiler = "Continuous Profiler";
             const string debugger = "Debugger";
             const string serverless = "Serverless";
+            const string featureFlags = "Feature Flags";
             const string dsm = "Data Streams Monitoring";
 
             var nextVersion = FullVersion;
@@ -664,15 +665,19 @@ partial class Build
             static (string category, Issue issue) CategorizeIssue(Issue issue)
             {
                 var fixIssues = new[] { "type:bug", "type:regression", "type:cleanup" };
-                var areaLabelToComponentMap = new Dictionary<string, string>() {
-                    { "area:tracer", tracer },
-                    { "area:ci-visibility", ciVisibility },
-                    { "area:asm", appSecMonitoring },
-                    { "asm-iast", appSecMonitoring },
-                    { "area:profiler", profiler },
-                    { "area:debugger", debugger },
-                    { "area:serverless", serverless },
-                    { "area:data-streams-monitoring", dsm },
+                // Checked in order, so the first match wins. FFE PRs are also labelled
+                // area:tracer (they live in Datadog.Trace), so FFE must come first
+                var areaLabelToComponentMap = new (string Label, string Component)[] {
+                    ("area:ffe", featureFlags),
+                    ("feature_flags", featureFlags),
+                    ("area:tracer", tracer),
+                    ("area:ci-visibility", ciVisibility),
+                    ("area:asm", appSecMonitoring),
+                    ("area:asm-iast", appSecMonitoring),
+                    ("area:profiler", profiler),
+                    ("area:debugger", debugger),
+                    ("area:serverless", serverless),
+                    ("area:data-streams-monitoring", dsm),
                 };
 
                 var buildAndTestIssues = new []
@@ -718,8 +723,9 @@ partial class Build
                 profiler => 3,
                 debugger => 4,
                 serverless => 5,
-                fixes => 6,
-                _ => 7
+                featureFlags => 6,
+                fixes => 7,
+                _ => 8
             };
         });
 

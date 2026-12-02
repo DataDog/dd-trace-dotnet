@@ -141,7 +141,7 @@ public class ExperimentationOptOutTests
     public void ImmediateModeDoesNotFallBackToOldTracerEvaluation()
     {
         var result = FeatureFlagsSdk.Resolve(
-            "flag", Trace.FeatureFlags.ValueType.Boolean, false, null, experimentationOptOutImmediate: true);
+            "flag", Trace.FeatureFlags.ValueType.Boolean, false, null, evaluate: null, evaluationEventsHook: null, deferredExposure: false, experimentationOptOutImmediate: true);
         Assert.False(result.Value);
         Assert.Equal(ErrorType.ProviderNotReady, result.ErrorType);
     }
@@ -149,6 +149,6 @@ public class ExperimentationOptOutTests
     [Fact]
     public void SharedFixturesIncludeImmediateCapability()
     {
-        Assert.Equal(52, System.Linq.Enumerable.Count(CanonicalFixtureTests.Cases(), row => (bool)row[3]));
+        Assert.Equal(56, System.Linq.Enumerable.Count(CanonicalFixtureTests.Cases(), row => (bool)row[3]));
     }
 }

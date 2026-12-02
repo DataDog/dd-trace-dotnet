@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using Datadog.Trace.Agent;
+using Datadog.Trace.AppSec;
 using Datadog.Trace.ClrProfiler;
 using Datadog.Trace.ClrProfiler.ServerlessInstrumentation;
 using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
@@ -18,6 +19,7 @@ using Datadog.Trace.DataStreamsMonitoring.TransactionTracking;
 using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Logging.DirectSubmission;
+using Datadog.Trace.OtelThreadContext;
 using Datadog.Trace.PlatformHelpers;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Sampling;
@@ -85,8 +87,10 @@ namespace Datadog.Trace.Configuration
             GCPFunctionSettings = new ImmutableGCPFunctionSettings(source, telemetry);
             IsRunningInGCPFunctions = GCPFunctionSettings.IsGCPFunction;
 
+            var untrackedConfig = new ConfigurationBuilder(source, NullConfigurationTelemetry.Instance);
+
             // We don't want/need to record this value, so explicitly use null telemetry
-            IsRunningInCiVisibility = new ConfigurationBuilder(source, NullConfigurationTelemetry.Instance)
+            IsRunningInCiVisibility = untrackedConfig
                                      .WithKeys(ConfigurationKeys.CIVisibility.IsRunningInCiVisMode)
                                      .AsBool(false);
 
@@ -105,16 +109,17 @@ namespace Datadog.Trace.Configuration
                                       .WithKeys(ConfigurationKeys.ApmTracingEnabled)
                                       .AsBool(defaultValue: true);
 
-            var otelActivityListenerEnabled = config
-                                             .WithKeys(ConfigurationKeys.OpenTelemetry.SdkDisabled)
-                                             .AsBoolResult(
-                                                  value => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
-                                                               ? ParsingResult<bool>.Success(result: false)
-                                                               : ParsingResult<bool>.Failure());
-            IsActivityListenerEnabled = config
-                                       .WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled)
-                                       .AsBoolResult()
-                                       .OverrideWith(in otelActivityListenerEnabled, ErrorLog, defaultValue: false);
+            var otelSdkDisabledResult = GetOtelSdkDisabled(in config);
+            var otelSdkDisabled = otelSdkDisabledResult.ConfigurationResult is { IsValid: true, Result: true };
+
+            // Unlike other OTEL_* settings, OTEL_SDK_DISABLED=true takes precedence over its Datadog equivalent.
+            // Otherwise it's unset or invalid, so OverrideWith only uses it to report a hidden or invalid value.
+            var activityListenerEnabled = config
+                                         .WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled)
+                                         .AsBoolResult();
+            IsActivityListenerEnabled = otelSdkDisabled
+                                            ? DisableIfOtelSdkDisabled(activityListenerEnabled.ConfigurationResult is { IsValid: true, Result: true }, ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled)
+                                            : activityListenerEnabled.OverrideWith(in otelSdkDisabledResult, ErrorLog, defaultValue: false);
 
             PeerServiceTagsEnabled = config
                .WithKeys(ConfigurationKeys.PeerServiceDefaultsEnabled)
@@ -125,6 +130,9 @@ namespace Datadog.Trace.Configuration
             SpanPointersEnabled = config
                .WithKeys(ConfigurationKeys.SpanPointersEnabled)
                .AsBool(defaultValue: true);
+            AwsLambdaStripContextEnabled = config
+               .WithKeys(ConfigurationKeys.Aws.LambdaStripContextEnabled)
+               .AsBool(defaultValue: false);
 
             PeerServiceNameMappings = TrimConfigKeysValues(config.WithKeys(ConfigurationKeys.PeerServiceNameMappings));
 
@@ -191,6 +199,15 @@ namespace Datadog.Trace.Configuration
                 RuntimeMetricsEnabled = runtimeMetricsEnabledResult.WithDefault(defaultRuntimeMetrics);
             }
 
+            if (otelSdkDisabled)
+            {
+                // OTEL_SDK_DISABLED=true disables runtime metrics, even when DD_RUNTIME_METRICS_ENABLED=true.
+                // Only warn when they were enabled explicitly, not by the .NET 6+ default.
+                RuntimeMetricsEnabled = DisableIfOtelSdkDisabled(
+                    runtimeMetricsEnabledResult.ConfigurationResult is { IsValid: true, Result: true },
+                    ConfigurationKeys.RuntimeMetricsEnabled);
+            }
+
             var runtimeMetricsDiagnosticsMetricsApiEnabledResult = config
                                                                   .WithKeys(ConfigurationKeys.RuntimeMetricsDiagnosticsMetricsApiEnabled)
                                                                   .AsBoolResult();
@@ -219,7 +236,7 @@ namespace Datadog.Trace.Configuration
 
             OtelMetricExportIntervalMs = config
                             .WithKeys(ConfigurationKeys.OpenTelemetry.MetricExportIntervalMs)
-                            .AsInt32(defaultValue: 10_000);
+                            .AsInt32(defaultValue: 10_000, validator: x => x > 0).Value;
 
             OtelMetricExportTimeoutMs = config
                             .WithKeys(ConfigurationKeys.OpenTelemetry.MetricExportTimeoutMs)
@@ -283,7 +300,7 @@ namespace Datadog.Trace.Configuration
                                     .WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled)
                                     .AsBool(defaultValue: false);
 
-            OpenTelemetryLogsEnabled = OpenTelemetryLogsEnabled && OtelLogsExporterEnabled;
+            OpenTelemetryLogsEnabled = DisableIfOtelSdkDisabled(OpenTelemetryLogsEnabled, ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled) && OtelLogsExporterEnabled;
 
             // We should also be writing telemetry for OTEL_LOGS_EXPORTER similar to OTEL_METRICS_EXPORTER, but we don't have a corresponding Datadog config
             // When we do, we can insert that here
@@ -323,7 +340,7 @@ namespace Datadog.Trace.Configuration
             // If Lambda/GCP we don't want to have a flush interval. Some serverless integrations
             // manually calls flush and waits for the result before ending execution.
             // This can artificially increase the execution time of functions.
-            var defaultTraceBatchInterval = LambdaMetadata.IsRunningInLambda || IsRunningInGCPFunctions || IsRunningInAzureFunctions ? 0 : 100;
+            var defaultTraceBatchInterval = IsRunningInServerless ? 0 : 100;
             TraceBatchInterval = config
                                 .WithKeys(ConfigurationKeys.SerializationBatchInterval)
                                 .AsInt32(defaultTraceBatchInterval);
@@ -391,6 +408,10 @@ namespace Datadog.Trace.Configuration
             AzureEventGridBatchLinksEnabled = config
                                              .WithKeys(ConfigurationKeys.AzureEventGridBatchLinksEnabled)
                                              .AsBool(defaultValue: true);
+
+            AzureMessagingSamplingInheritanceEnabled = config
+                                                       .WithKeys(ConfigurationKeys.AzureMessagingSamplingInheritanceEnabled)
+                                                       .AsBool(defaultValue: true);
 
             AgentFeaturePollingEnabled = config
                                         .WithKeys(ConfigurationKeys.AgentFeaturePollingEnabled)
@@ -617,7 +638,7 @@ namespace Datadog.Trace.Configuration
                             Log.Warning<int, string>(
                                 "DD_TRACE_STATS_ADDITIONAL_TAGS exceeds the maximum of {Max} keys. The following keys were dropped: {Dropped}",
                                 maxStatsAdditionalTagKeys,
-                                string.Join(",", dropped));
+                                string.Join(',', dropped));
                         }
                     }
                     else
@@ -729,9 +750,9 @@ namespace Datadog.Trace.Configuration
                 }
             }
 
-            OpenTelemetryMetricsEnabled = config
-                                    .WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryMetricsEnabled)
-                                    .AsBool(defaultValue: false);
+            OpenTelemetryMetricsEnabled = DisableIfOtelSdkDisabled(
+                config.WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryMetricsEnabled).AsBool(defaultValue: false),
+                ConfigurationKeys.FeatureFlags.OpenTelemetryMetricsEnabled);
 
             var enabledMeters = config.WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryMeterNames).AsString();
             OpenTelemetryMeterNames = !string.IsNullOrEmpty(enabledMeters)
@@ -750,12 +771,20 @@ namespace Datadog.Trace.Configuration
             var otelTracesExporter = config.WithKeys(ConfigurationKeys.OpenTelemetry.TracesExporter).AsString()
                                   ?? (OtelSemanticsEnabled ? "otlp" : null);
             var explicitSpanMetrics = config.WithKeys(ConfigurationKeys.OpenTelemetry.TracesSpanMetricsEnabled).AsBool();
-            OtelTracesSpanMetricsEnabled = explicitSpanMetrics
-                ?? (string.Equals(otelTracesExporter, "otlp", StringComparison.OrdinalIgnoreCase) && OpenTelemetryMetricsEnabled);
+            OtelTracesSpanMetricsEnabled = DisableIfOtelSdkDisabled(
+                explicitSpanMetrics ?? (string.Equals(otelTracesExporter, "otlp", StringComparison.OrdinalIgnoreCase) && OpenTelemetryMetricsEnabled),
+                ConfigurationKeys.OpenTelemetry.TracesSpanMetricsEnabled);
 
+            // Serverless and Azure App Service are excluded because the out-of-process reader can't run there.
+            // DD_APPSEC_ENABLED is read untracked: SecuritySettings already records it, and a second record duplicates it in telemetry.
+            var otelThreadContextEnabledByDefault =
+                OtelThreadContextPublisher.IsPlatformSupported(FrameworkDescription.Instance)
+             && !IsRunningInServerless
+             && !IsRunningInAzureAppService
+             && SecuritySettings.ReadAppsecEnabled(untrackedConfig, out _);
             OtelThreadContextEnabled = config
                 .WithKeys(ConfigurationKeys.OpenTelemetry.OtelThreadContextEnabled)
-                .AsBool(defaultValue: false);
+                .AsBool(defaultValue: otelThreadContextEnabledByDefault);
 
             if (OtelSemanticsEnabled)
             {
@@ -853,6 +882,27 @@ namespace Datadog.Trace.Configuration
 
                 OtelTracesSpanMetricsEnabled = false;
                 telemetry.Record(ConfigurationKeys.OpenTelemetry.TracesSpanMetricsEnabled, false, ConfigurationOrigins.Calculated);
+            }
+
+            // OTEL_SDK_DISABLED=true turns off OpenTelemetry mode for every signal,
+            // so it takes precedence over the DD_* and OTEL_* settings that enable it.
+            bool DisableIfOtelSdkDisabled(bool enabled, string key)
+            {
+                if (!otelSdkDisabled)
+                {
+                    return enabled;
+                }
+
+                if (enabled)
+                {
+                    Log.Warning(
+                        "{ConfigurationKey} is enabled, but {OtelSdkDisabledKey} is set to true. Using false instead.",
+                        key,
+                        ConfigurationKeys.OpenTelemetry.SdkDisabled);
+                }
+
+                telemetry.Record(key, false, ConfigurationOrigins.Calculated);
+                return false;
             }
         }
 
@@ -1086,6 +1136,12 @@ namespace Datadog.Trace.Configuration
         public bool AzureEventGridBatchLinksEnabled { get; }
 
         /// <summary>
+        /// Gets a value indicating whether new Azure messaging receive traces inherit sampling decisions from linked producers.
+        /// </summary>
+        /// <seealso cref="ConfigurationKeys.AzureMessagingSamplingInheritanceEnabled"/>
+        internal bool AzureMessagingSamplingInheritanceEnabled { get; }
+
+        /// <summary>
         /// Gets a value indicating whether the agent discovery service is enabled.
         /// When disabled, the tracer will not query the agent for available endpoints.
         /// This is useful in environments where the discovery endpoint is not available (e.g., Azure Functions with Rust agent).
@@ -1245,7 +1301,8 @@ namespace Datadog.Trace.Configuration
         /// <summary>
         /// Gets a value indicating whether the active trace and span identifiers of each thread are published
         /// using the OpenTelemetry thread context protocol (OTEP 4947).
-        /// Only supported on Linux x64 and arm64. Default is <c>false</c>.
+        /// Only supported on Linux x64 and arm64. Defaults to <c>true</c> when <see cref="ConfigurationKeys.AppSec.Enabled"/>
+        /// is enabled on a supported platform outside serverless and Azure App Service, <c>false</c> otherwise.
         /// </summary>
         /// <seealso cref="ConfigurationKeys.OpenTelemetry.OtelThreadContextEnabled"/>
         internal bool OtelThreadContextEnabled { get; }
@@ -1351,6 +1408,11 @@ namespace Datadog.Trace.Configuration
         internal bool IsRunningInGCPFunctions { get; }
 
         /// <summary>
+        /// Gets a value indicating whether the tracer is running in AWS Lambda, Azure Functions or Google Cloud Functions.
+        /// </summary>
+        internal bool IsRunningInServerless => LambdaMetadata.IsRunningInLambda || IsRunningInAzureFunctions || IsRunningInGCPFunctions;
+
+        /// <summary>
         /// Gets the AWS Lambda settings, including whether we're currently running in Lambda
         /// </summary>
         internal LambdaMetadata LambdaMetadata { get; }
@@ -1424,6 +1486,13 @@ namespace Datadog.Trace.Configuration
         internal bool SpanPointersEnabled { get; }
 
         /// <summary>
+        /// Gets a value indicating whether the _datadog trace context injected into AWS Lambda
+        /// event payloads is removed before the customer handler reads them.
+        /// </summary>
+        /// <seealso cref="ConfigurationKeys.Aws.LambdaStripContextEnabled"/>
+        internal bool AwsLambdaStripContextEnabled { get; }
+
+        /// <summary>
         /// Gets the metadata schema version
         /// </summary>
         internal SchemaVersion MetadataSchemaVersion { get; }
@@ -1483,6 +1552,22 @@ namespace Datadog.Trace.Configuration
 
         internal static TracerSettings FromDefaultSourcesInternal()
             => new(GlobalConfigurationSource.Instance, TelemetryFactory.Config, new());
+
+        /// <summary>
+        /// Reads <see cref="ConfigurationKeys.OpenTelemetry.SdkDisabled"/>. Only "true" (case-insensitive) is valid:
+        /// "false", unset, empty and other values leave the DD_* settings in charge.
+        /// Every reader uses this, so they all resolve the same value across composite sources.
+        /// </summary>
+        internal static ConfigurationBuilder.StructConfigurationResultWithKey<bool> GetOtelSdkDisabled(in ConfigurationBuilder config)
+            => config
+              .WithKeys(ConfigurationKeys.OpenTelemetry.SdkDisabled)
+              .AsBoolResult(
+                   value => string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
+                                ? ParsingResult<bool>.Success(result: true)
+                                : ParsingResult<bool>.Failure());
+
+        internal static bool IsOtelSdkDisabled(in ConfigurationBuilder config)
+            => GetOtelSdkDisabled(in config).ConfigurationResult is { IsValid: true, Result: true };
 
         internal static ReadOnlyDictionary<string, string>? TrimConfigKeysValues(ConfigurationBuilder.HasKeys key)
         {

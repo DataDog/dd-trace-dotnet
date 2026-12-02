@@ -33,7 +33,7 @@ namespace Datadog.Trace.Activity.Handlers
         public bool ShouldListenTo(string sourceName, string? version)
         {
             // Listen to Quartz diagnostic source
-            return sourceName.StartsWith("Quartz");
+            return sourceName.StartsWithOrdinal("Quartz");
         }
 
         public bool ShouldListenToOperationName(string operationName)
@@ -74,9 +74,9 @@ namespace Datadog.Trace.Activity.Handlers
                 // Finish the span manually
                 EnhanceActivityMetadata(activity);
 
-                OtlpHelpers.UpdateSpanFromActivity(activity, span, Tracer.Instance.Settings.OtelSemanticsEnabled);
+                OtlpHelpers.UpdateSpanFromActivity(activity, span, span.OpenTelemetrySemanticsEnabled);
 
-                span.Finish(activity.StartTimeUtc.Add(activity.Duration));
+                span.Finish((DateTimeOffset)activity.StartTimeUtc.Add(activity.Duration));
                 activityMapping.Scope.Close();
             }
             else

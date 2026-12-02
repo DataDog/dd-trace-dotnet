@@ -35,9 +35,9 @@ workflow:
     on_new_commit: interruptible
 
 variables:
-  MACROBENCHMARKS_CI_IMAGE: 486234852809.dkr.ecr.us-east-1.amazonaws.com/ci/benchmarking-platform:dotnet-throughput-9
+  MACROBENCHMARKS_CI_IMAGE: 486234852809.dkr.ecr.us-east-1.amazonaws.com/ci/benchmarking-platform:dotnet-throughput-10
   # See https://datadoghq.atlassian.net/wiki/spaces/APMINT/pages/7223313012/Flaky+Benchmarks+Monitoring for more details.
-  FLAKY_BENCHMARKS_REGEX: ""
+  FLAKY_BENCHMARKS_REGEX: "^normal_operation--.*-arm64$"
 
 check-azure-pipeline:
   stage: check-azure-pipeline
@@ -72,7 +72,7 @@ check-azure-pipeline:
 build-dd-trace-dotnet-macrobenchmarks-ami:
   stage: build-win
   tags: ["arch:amd64"]
-  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:newest
+  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:7cfba0c4
   allow_failure: true
   when: manual
   timeout: 3h
@@ -542,7 +542,7 @@ profiler_cpu_timer_create-arm64:
   stage: benchmarks-win
   needs: ["check-azure-pipeline"]
   tags: ["arch:amd64"]
-  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:newest
+  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:7cfba0c4
   id_tokens:
     DDOCTOSTS_ID_TOKEN:
       aud: dd-octo-sts

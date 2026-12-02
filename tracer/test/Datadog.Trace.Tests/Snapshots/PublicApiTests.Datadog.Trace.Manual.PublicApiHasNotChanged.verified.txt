@@ -39,7 +39,7 @@ namespace Datadog.Trace
     }
     public static class HttpHeaderNames
     {
-        [System.Obsolete]
+        [System.Obsolete("This header is used internally by the tracer and should not be referenced.")]
         public const string DatadogTags = "x-datadog-tags";
         public const string Origin = "x-datadog-origin";
         public const string ParentId = "x-datadog-parent-id";
@@ -308,6 +308,16 @@ namespace Datadog.Trace.Ci
         void SetTag(string key, double? value);
         void SetTag(string key, string? value);
     }
+    [System.AttributeUsage(System.AttributeTargets.Method | System.AttributeTargets.All, AllowMultiple=false, Inherited=false)]
+    public sealed class NoAutoRetryAttribute : System.Attribute
+    {
+        public NoAutoRetryAttribute() { }
+    }
+    [System.AttributeUsage(System.AttributeTargets.Method | System.AttributeTargets.All, AllowMultiple=false, Inherited=false)]
+    public sealed class PreventFailureSuppressionAttribute : System.Attribute
+    {
+        public PreventFailureSuppressionAttribute() { }
+    }
     public static class TestExtensions
     {
         public static void AddBenchmarkData(this Datadog.Trace.Ci.ITest test, Datadog.Trace.Ci.BenchmarkMeasureType measureType, string info, in Datadog.Trace.Ci.BenchmarkDiscreteStats statistics) { }
@@ -343,10 +353,12 @@ namespace Datadog.Trace.Ci
 }
 namespace Datadog.Trace.Ci.Coverage.Attributes
 {
+    [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.All)]
     public sealed class AvoidCoverageAttribute : System.Attribute
     {
         public AvoidCoverageAttribute() { }
     }
+    [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.All)]
     public sealed class CoveredAssemblyAttribute : System.Attribute
     {
         public CoveredAssemblyAttribute() { }

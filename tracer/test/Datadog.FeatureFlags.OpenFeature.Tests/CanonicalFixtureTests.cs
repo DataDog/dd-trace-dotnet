@@ -42,8 +42,7 @@ public class CanonicalFixtureTests
 
         foreach (var resource in resources)
         {
-            using var reader = new Json.JsonTextReader(new StringReader(ReadResource(resource))) { DateParseHandling = Json.DateParseHandling.None };
-            var cases = JsonLinq.JArray.Load(reader);
+            var cases = (JsonLinq.JArray)ParseFixture(ReadResource(resource));
             Assert.NotEmpty(cases);
             for (var index = 0; index < cases.Count; index++)
             {
@@ -65,8 +64,7 @@ public class CanonicalFixtureTests
     public async Task PublicProviderMethodsMatchCanonicalFixtures(string description, string json, bool useAsync, bool immediate)
     {
         Assert.False(string.IsNullOrEmpty(description));
-        using var reader = new Json.JsonTextReader(new StringReader(json)) { DateParseHandling = Json.DateParseHandling.None };
-        var testCase = JsonLinq.JObject.Load(reader);
+        var testCase = (JsonLinq.JObject)ParseFixture(json);
         if (immediate)
         {
             testCase["result"] = testCase["capabilities"]!["experimentationOptOutImmediate"]!.DeepClone();
@@ -79,7 +77,7 @@ public class CanonicalFixtureTests
                 (TracerFlags.ValueType)type,
                 fallback,
                 new TracerFlags.EvaluationContext(targetingKey, attributes),
-                immediate)));
+                experimentationOptOutImmediate: immediate)));
 
         var builder = EvaluationContext.Builder();
         foreach (var attribute in ((JsonLinq.JObject)testCase["attributes"]!).Properties())
@@ -215,6 +213,13 @@ public class CanonicalFixtureTests
             ? "dd_experimentation_opt_out_at must be an RFC3339 timestamp string; supply a valid timestamp to opt out, or omit the attribute to permit experimentation"
             : errorCode;
         Assert.Equal(expectedMessage, actual.ErrorMessage);
+    }
+
+    // Timestamps in fixture attributes are strings, as the other SDKs read them, not dates.
+    private static JsonLinq.JToken ParseFixture(string json)
+    {
+        using var reader = new Json.JsonTextReader(new StringReader(json)) { DateParseHandling = Json.DateParseHandling.None };
+        return JsonLinq.JToken.Load(reader);
     }
 
     private static string ReadResource(string name)

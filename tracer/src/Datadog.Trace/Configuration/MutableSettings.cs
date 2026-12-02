@@ -9,7 +9,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -367,7 +366,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
             }
 
             // If statusConfiguration equals a single value i.e. `401` parse the value and save to the array
-            else if (int.TryParse(statusConfiguration, out startStatus))
+            else if (int.TryParseInvariant(statusConfiguration, out startStatus))
             {
                 TrySetValue(startStatus);
             }
@@ -375,13 +374,13 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
             {
                 string[] statusCodeLimitsRange = statusConfiguration.Split('-');
 
-                startStatus = int.Parse(statusCodeLimitsRange[0]);
-                int endStatus = int.Parse(statusCodeLimitsRange[1]);
+                startStatus = int.ParseInvariant(statusCodeLimitsRange[0]);
+                int endStatus = int.ParseInvariant(statusCodeLimitsRange[1]);
 
                 if (endStatus < startStatus)
                 {
                     startStatus = endStatus;
-                    endStatus = int.Parse(statusCodeLimitsRange[0]);
+                    endStatus = int.ParseInvariant(statusCodeLimitsRange[0]);
                 }
 
                 for (int statusCode = startStatus; statusCode <= endStatus; statusCode++)
@@ -394,7 +393,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
         return httpErrorCodesArray;
     }
 
-    public bool Equals(MutableSettings? other)
+    public bool Equals([NotNullWhen(true)] MutableSettings? other)
     {
         if (other is null)
         {
@@ -489,7 +488,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
         }
     }
 
-    public override bool Equals(object? obj)
+    public override bool Equals([NotNullWhen(true)] object? obj)
     {
         return ReferenceEquals(this, obj) || (obj is MutableSettings other && Equals(other));
     }
@@ -960,17 +959,27 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
         // DD_GIT_REPOSITORY_URL has precedence over DD_TAGS
         gitRepositoryUrl = GetExplicitSettingOrTag(gitRepositoryUrl, globalTags, Ci.Tags.CommonTags.GitRepository, ConfigurationKeys.CIVisibility.GitRepositoryUrl, telemetry);
 
-        var otelTraceEnabled = config
-                              .WithKeys(ConfigurationKeys.OpenTelemetry.TracesExporter)
-                              .AsBoolResult(value => string.Equals(value, "none", StringComparison.OrdinalIgnoreCase)
-                                                         ? ParsingResult<bool>.Success(result: false)
-                                                         : string.Equals(value, "otlp", StringComparison.OrdinalIgnoreCase)
-                                                           ? ParsingResult<bool>.Success(result: true)
-                                                           : ParsingResult<bool>.Failure());
-        var traceEnabled = config
-                          .WithKeys(ConfigurationKeys.TraceEnabled)
-                          .AsBoolResult()
-                          .OverrideWith(in otelTraceEnabled, errorLog, defaultValue: true);
+        var otelTracesExporterResult = config
+                                      .WithKeys(ConfigurationKeys.OpenTelemetry.TracesExporter)
+                                      .AsBoolResult(value => string.Equals(value, "none", StringComparison.OrdinalIgnoreCase)
+                                                                 ? ParsingResult<bool>.Success(result: false)
+                                                                 : string.Equals(value, "otlp", StringComparison.OrdinalIgnoreCase)
+                                                                   ? ParsingResult<bool>.Success(result: true)
+                                                                   : ParsingResult<bool>.Failure());
+        var traceEnabledResult = config
+                                .WithKeys(ConfigurationKeys.TraceEnabled)
+                                .AsBoolResult();
+        var traceEnabled = traceEnabledResult.OverrideWith(in otelTracesExporterResult, errorLog, defaultValue: true);
+
+        // Read OTEL_SDK_DISABLED from this snapshot's source rather than tracerSettings,
+        // so that settings created without default sources ignore it.
+        if (TracerSettings.IsOtelSdkDisabled(in config) && traceEnabledResult.ConfigurationResult is not { IsValid: true })
+        {
+            // OTEL_SDK_DISABLED=true maps to DD_TRACE_ENABLED=false and takes precedence over OTEL_TRACES_EXPORTER.
+            // A valid DD_TRACE_ENABLED value overrides it, but an empty or invalid one doesn't.
+            telemetry.Record(ConfigurationKeys.TraceEnabled, false, ConfigurationOrigins.Calculated);
+            traceEnabled = false;
+        }
 
         if (tracerSettings.AzureAppServiceMetadata?.IsUnsafeToTrace == true)
         {
@@ -1218,7 +1227,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
                 _ => ConfigurationResult<double>.ParseFailure(),
             };
 
-            if (openTelemetrySampleRateResult is { Result: { } sampleRateResult, IsValid: true })
+            if (openTelemetrySampleRateResult is { Result: var sampleRateResult, IsValid: true })
             {
                 return sampleRateResult;
             }

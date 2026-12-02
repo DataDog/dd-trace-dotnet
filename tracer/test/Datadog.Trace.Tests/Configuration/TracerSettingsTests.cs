@@ -128,6 +128,84 @@ namespace Datadog.Trace.Tests.Configuration
             settings.MetadataSchemaVersion.Should().Be((SchemaVersion)expected);
         }
 
+        [Theory]
+        [InlineData("false", "true", false)]
+        [InlineData("true", "false", true)]
+        [InlineData("true", null, true)]
+        public void OtelThreadContextEnabled_ExplicitValueWinsOverAppSec(string otelThreadContextEnabled, string appSecEnabled, bool expected)
+        {
+            var source = CreateConfigurationSource(
+                (ConfigurationKeys.OpenTelemetry.OtelThreadContextEnabled, otelThreadContextEnabled),
+                (ConfigurationKeys.AppSec.Enabled, appSecEnabled));
+            var settings = new TracerSettings(source);
+
+            settings.OtelThreadContextEnabled.Should().Be(expected);
+        }
+
+        [SkippableTheory]
+        [InlineData(null, false)]
+        [InlineData("false", false)]
+        [InlineData("true", true)]
+        [InlineData("invalid", false)]
+        public void OtelThreadContextEnabled_DefaultsToAppSecEnabledOnLinux(string appSecEnabled, bool expected)
+        {
+            SkipOn.AllExcept(SkipOn.PlatformValue.Linux);
+
+            var source = CreateConfigurationSource((ConfigurationKeys.AppSec.Enabled, appSecEnabled));
+            var settings = new TracerSettings(source);
+
+            settings.OtelThreadContextEnabled.Should().Be(expected);
+        }
+
+        [SkippableFact]
+        public void OtelThreadContextEnabled_IsNotEnabledByAppSecOnWindows()
+        {
+            SkipOn.AllExcept(SkipOn.PlatformValue.Windows);
+
+            var source = CreateConfigurationSource((ConfigurationKeys.AppSec.Enabled, "true"));
+            var settings = new TracerSettings(source);
+
+            settings.OtelThreadContextEnabled.Should().BeFalse();
+        }
+
+        [SkippableTheory]
+        [InlineData("azure-functions", null, false)]
+        [InlineData("azure-functions", "true", true)]
+        [InlineData("azure-app-service", null, false)]
+        [InlineData("azure-app-service", "true", true)]
+        [InlineData("gcp-functions", null, false)]
+        [InlineData("gcp-functions", "true", true)]
+        public void OtelThreadContextEnabled_IsNotEnabledByAppSecInServerlessOrAzureAppService(string environment, string otelThreadContextEnabled, bool expected)
+        {
+            SkipOn.AllExcept(SkipOn.PlatformValue.Linux);
+
+            (string Key, string Value)[] environmentKeys = environment switch
+            {
+                "azure-functions" =>
+                [
+                    (PlatformKeys.AzureAppService.SiteNameKey, "site"),
+                    (PlatformKeys.AzureFunctions.FunctionsWorkerRuntime, "dotnet-isolated"),
+                    (PlatformKeys.AzureFunctions.FunctionsExtensionVersion, "~4"),
+                ],
+                "azure-app-service" => [(PlatformKeys.AzureAppService.SiteNameKey, "site")],
+                "gcp-functions" =>
+                [
+                    (PlatformKeys.GcpFunction.FunctionNameKey, "function"),
+                    (PlatformKeys.GcpFunction.FunctionTargetKey, "target"),
+                ],
+                _ => throw new ArgumentOutOfRangeException(nameof(environment)),
+            };
+            var source = CreateConfigurationSource(
+            [
+                (ConfigurationKeys.OpenTelemetry.OtelThreadContextEnabled, otelThreadContextEnabled),
+                (ConfigurationKeys.AppSec.Enabled, "true"),
+                .. environmentKeys,
+            ]);
+            var settings = new TracerSettings(source);
+
+            settings.OtelThreadContextEnabled.Should().Be(expected);
+        }
+
 #if NET6_0_OR_GREATER
         [Theory]
         [InlineData(null, true, true)]
@@ -186,6 +264,16 @@ namespace Datadog.Trace.Tests.Configuration
             var settings = new TracerSettings(source);
 
             settings.StatsComputationEnabled.Should().Be(expected);
+        }
+
+        [Theory]
+        [MemberData(nameof(BooleanTestCases), false)]
+        public void AwsLambdaStripContextEnabled(string value, bool expected)
+        {
+            var source = CreateConfigurationSource((ConfigurationKeys.Aws.LambdaStripContextEnabled, value));
+            var settings = new TracerSettings(source);
+
+            settings.AwsLambdaStripContextEnabled.Should().Be(expected);
         }
 
         [Theory]
@@ -344,6 +432,31 @@ namespace Datadog.Trace.Tests.Configuration
             };
 
             errorLog.ShouldHaveExpectedOtelMetric(metric, ConfigurationKeys.OpenTelemetry.MetricsExporter.ToLowerInvariant(), ConfigurationKeys.RuntimeMetricsEnabled.ToLowerInvariant());
+        }
+
+        [Theory]
+        // OTEL_SDK_DISABLED=true disables runtime metrics, even when DD_RUNTIME_METRICS_ENABLED=true
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("invalid")]
+        [InlineData("true")]
+        [InlineData("1")]
+        [InlineData("false")]
+        public void RuntimeMetricsEnabledWithOtelSdkDisabled(string value)
+        {
+            var source = CreateConfigurationSource(
+                (ConfigurationKeys.OpenTelemetry.SdkDisabled, "true"),
+                (ConfigurationKeys.RuntimeMetricsEnabled, value),
+                (ConfigurationKeys.FeatureFlags.OpenTelemetryMetricsEnabled, "true"));
+            var telemetry = new ConfigurationTelemetry();
+            var settings = new TracerSettings(source, telemetry, new OverrideErrorLog());
+
+            using var scope = new AssertionScope();
+            settings.RuntimeMetricsEnabled.Should().BeFalse();
+            settings.OtlpRuntimeMetricsEnabled.Should().BeFalse();
+            telemetry.GetQueueForTesting()
+                     .Should()
+                     .Contain(e => e.Key == ConfigurationKeys.RuntimeMetricsEnabled && e.Origin == ConfigurationOrigins.Calculated && e.BoolValue == false);
         }
 
 #if NET6_0_OR_GREATER
@@ -622,6 +735,11 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData(null, null, "true", false)]
         [InlineData(null, null, "uses_default_value", false)]
         [InlineData("", "", null, false)]
+        // OTEL_SDK_DISABLED=true takes precedence over DD_TRACE_OTEL_ENABLED
+        [InlineData("1", "0", "true", false)]
+        [InlineData("true", null, "TRUE", false)]
+        [InlineData(null, "1", "True", false)]
+        [InlineData("1", null, "false", true)]
         public void IsActivityListenerEnabled(string value, string fallbackValue, string otelValue, bool expected)
         {
             const string fallbackKey = "DD_TRACE_ACTIVITY_LISTENER_ENABLED";
@@ -634,13 +752,92 @@ namespace Datadog.Trace.Tests.Configuration
             settings.IsActivityListenerEnabled.Should().Be(expected);
             Count? metric = (value ?? fallbackValue, otelValue?.ToLower()) switch
             {
-                (null, "true") => null,
+                (_, "true") => null,
                 (null, _) => Count.OpenTelemetryConfigInvalid,
                 (not null, not null) => Count.OpenTelemetryConfigHiddenByDatadogConfig,
                 _ => null,
             };
 
             errorLog.ShouldHaveExpectedOtelMetric(metric, ConfigurationKeys.OpenTelemetry.SdkDisabled.ToLowerInvariant(), ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled.ToLowerInvariant());
+        }
+
+        [Theory]
+        [InlineData("true", true)]
+        [InlineData("TRUE", true)]
+        [InlineData("True", true)]
+        [InlineData("false", false)]
+        [InlineData("", false)]
+        [InlineData(null, false)]
+        [InlineData("1", false)]
+        public void OtelSdkDisabled_DisablesOpenTelemetryMode(string otelSdkDisabled, bool expectedDisabled)
+        {
+            // Every signal is opted in through its own setting, as an operator auto-install would do
+            var source = CreateConfigurationSource(
+                (ConfigurationKeys.OpenTelemetry.SdkDisabled, otelSdkDisabled),
+                (ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled, "true"),
+                (ConfigurationKeys.FeatureFlags.OpenTelemetryMetricsEnabled, "true"),
+                (ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled, "true"),
+                (ConfigurationKeys.OpenTelemetry.TracesExporter, "otlp"),
+                (ConfigurationKeys.OpenTelemetry.ExporterOtlpTracesProtocol, "http/protobuf"));
+            var telemetry = new ConfigurationTelemetry();
+            var settings = new TracerSettings(source, telemetry, new OverrideErrorLog());
+
+            var expectedEnabled = !expectedDisabled;
+            using var scope = new AssertionScope();
+            settings.IsActivityListenerEnabled.Should().Be(expectedEnabled);
+            settings.OpenTelemetryMetricsEnabled.Should().Be(expectedEnabled);
+            settings.OpenTelemetryLogsEnabled.Should().Be(expectedEnabled);
+            settings.OtelTracesSpanMetricsEnabled.Should().Be(expectedEnabled);
+            // The exporter doesn't depend on OTEL_SDK_DISABLED: no OTLP traces are sent because tracing is disabled
+            settings.Manager.InitialExporterSettings.IsOtlpTraceExport.Should().BeTrue();
+            settings.Manager.InitialMutableSettings.TraceEnabled.Should().Be(expectedEnabled);
+#if NET6_0_OR_GREATER
+            settings.OtlpMetricsExportEnabled.Should().Be(expectedEnabled);
+            settings.RuntimeMetricsEnabled.Should().Be(expectedEnabled);
+#endif
+#if NETCOREAPP3_1_OR_GREATER
+            settings.OtlpLogsExportEnabled.Should().Be(expectedEnabled);
+#endif
+
+            // Telemetry reports the effective value of each setting turned off by OTEL_SDK_DISABLED
+            string[] disabledKeys =
+            [
+                ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled,
+                ConfigurationKeys.FeatureFlags.OpenTelemetryMetricsEnabled,
+                ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled,
+                ConfigurationKeys.OpenTelemetry.TracesSpanMetricsEnabled,
+                ConfigurationKeys.TraceEnabled,
+                ConfigurationKeys.RuntimeMetricsEnabled,
+            ];
+
+            var entries = telemetry.GetQueueForTesting().ToList();
+            foreach (var key in disabledKeys)
+            {
+                entries.Any(e => e.Key == key && e is { Origin: ConfigurationOrigins.Calculated, BoolValue: false })
+                       .Should()
+                       .Be(expectedDisabled, $"{key} should only be recorded as disabled when OTEL_SDK_DISABLED=true");
+            }
+        }
+
+        [Fact]
+        public void OtelSdkDisabled_ResolvesTheSameValueAcrossCompositeSources()
+        {
+            // The composite source skips the invalid OTEL_SDK_DISABLED in the first source and falls back to "true" in the second.
+            // It keeps the invalid DD_TRACE_ENABLED, which doesn't override OTEL_SDK_DISABLED.
+            var source = new CompositeConfigurationSource(
+            [
+                CreateConfigurationSource(
+                    (ConfigurationKeys.OpenTelemetry.SdkDisabled, "invalid"),
+                    (ConfigurationKeys.TraceEnabled, "invalid")),
+                CreateConfigurationSource((ConfigurationKeys.OpenTelemetry.SdkDisabled, "true")),
+            ]);
+
+            var settings = new TracerSettings(source);
+
+            // Both TracerSettings and MutableSettings resolve OTEL_SDK_DISABLED=true
+            using var scope = new AssertionScope();
+            settings.IsActivityListenerEnabled.Should().BeFalse();
+            settings.Manager.InitialMutableSettings.TraceEnabled.Should().BeFalse();
         }
 
         [Theory]

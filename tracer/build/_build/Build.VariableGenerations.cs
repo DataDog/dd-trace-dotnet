@@ -213,7 +213,7 @@ partial class Build : NukeBuild
 
                     foreach (var framework in frameworks)
                     {
-                        matrix.Add($"glibc_{framework}", new { framework = framework, baseImage = "debian", artifactSuffix = $"linux-{platform}"});
+                        matrix.Add($"glibc_{framework}", new { framework = framework, baseImage = "ubuntu", artifactSuffix = $"linux-{platform}"});
                         matrix.Add($"musl_{framework}", new { framework = framework, baseImage = "alpine", artifactSuffix = $"linux-musl-{platform}"});
                     }
 
@@ -393,7 +393,7 @@ partial class Build : NukeBuild
             {
                 var baseImages = new []
                 {
-                    (baseImage: "debian", artifactSuffix: "linux-x64"),
+                    (baseImage: "ubuntu", artifactSuffix: "linux-x64"),
                     (baseImage: "alpine", artifactSuffix: "linux-musl-x64"),
                 };
 
@@ -436,7 +436,7 @@ partial class Build : NukeBuild
             {
                 var baseImages = new []
                 {
-                    (baseImage: "debian", artifactSuffix: "linux-arm64"),
+                    (baseImage: "ubuntu", artifactSuffix: "linux-arm64"),
                     (baseImage: "alpine", artifactSuffix: "linux-musl-arm64"),
                 };
 
@@ -468,7 +468,7 @@ partial class Build : NukeBuild
                 var targetFrameworks = GetTestingFrameworks(PlatformFamily.Linux);
                 var baseImages = new []
                 {
-                    (baseImage: "debian", artifactSuffix: "linux-x64"),
+                    (baseImage: "ubuntu", artifactSuffix: "linux-x64"),
                     (baseImage: "alpine", artifactSuffix: "linux-musl-x64"),
                 };
                 var optimizations = new[] { "true", "false" };
@@ -556,7 +556,7 @@ partial class Build : NukeBuild
 
                 var baseImages = new []
                 {
-                    (baseImage: "debian", artifactSuffix: "linux-x64"),
+                    (baseImage: "ubuntu", artifactSuffix: "linux-x64"),
                     (baseImage: "alpine", artifactSuffix: "linux-musl-x64"),
                 };
 
@@ -597,7 +597,6 @@ partial class Build : NukeBuild
                     var scenarioDict = SmokeTests.SmokeTestScenarios.GetAllScenarios();
                     var allScenarios = scenarioDict
                         .SelectMany(pair => pair.Value.Select(kv => (category: pair.Key, scenario: kv.Key, details: kv.Value)))
-                        .Where(x => !IsPrerelease || !x.details.ExcludeWhenPrerelease)
                         .Select(x => (x.category, x.scenario, entry: (object)new
                         {
                             category = x.category.ToString(),
@@ -710,16 +709,11 @@ partial class Build : NukeBuild
                 {
                     var images = new (TargetFramework PublishFramework, string VmImage)[]
                     {
-                        // macos-11/12/13 environments are no longer available in Azure DevOps
-                        (TargetFramework.NETCOREAPP3_1, "macos-14"),
-                        (TargetFramework.NET5_0, "macos-14"),
-                        (TargetFramework.NET6_0, "macos-14"),
-                        (TargetFramework.NET7_0, "macos-14"),
-                        (TargetFramework.NET8_0, "macos-14"),
-                        (TargetFramework.NET9_0, "macos-14"),
-                        (TargetFramework.NET10_0, "macos-14"),
-                        (TargetFramework.NET11_0, "macos-14"),
+                        // Older macOS images are no longer available in Azure DevOps
+                        (TargetFramework.NETCOREAPP3_1, "macos-15"),
+                        (TargetFramework.NET5_0, "macos-15"),
                         (TargetFramework.NET6_0, "macos-15"),
+                        (TargetFramework.NET7_0, "macos-15"),
                         (TargetFramework.NET8_0, "macos-15"),
                         (TargetFramework.NET9_0, "macos-15"),
                         (TargetFramework.NET10_0, "macos-15"),
@@ -750,7 +744,7 @@ partial class Build : NukeBuild
                 var targetFrameworks = GetTestingFrameworks(PlatformFamily.Linux, isArm64: true);
                 var baseImages = new []
                 {
-                    (baseImage: "debian", artifactSuffix: "linux-arm64"),
+                    (baseImage: "ubuntu", artifactSuffix: "linux-arm64"),
                     (baseImage: "alpine", artifactSuffix: "linux-musl-arm64"),
                 };
                 var optimizations = new[] { "true", "false" };
