@@ -133,8 +133,7 @@ public class DependencyHookBatchTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [CombinatorialData]
     public void ReachedDependencyMetricsSurviveAfterFailure(bool failAfter)
     {
         var prefix = $"hook-failure-metric-{Guid.NewGuid():N}";
