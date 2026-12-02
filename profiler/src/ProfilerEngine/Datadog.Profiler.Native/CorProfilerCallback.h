@@ -249,6 +249,7 @@ private :
 
     std::atomic<ULONG> _refCount{0};
     ICorProfilerInfo5* _pCorProfilerInfo = nullptr;
+    ICorProfilerInfo9* _pCorProfilerInfoCodeCache = nullptr;
     ICorProfilerInfo12* _pCorProfilerInfoEvents = nullptr;
     ICorProfilerInfo13* _pCorProfilerInfoLiveHeap = nullptr;
 
