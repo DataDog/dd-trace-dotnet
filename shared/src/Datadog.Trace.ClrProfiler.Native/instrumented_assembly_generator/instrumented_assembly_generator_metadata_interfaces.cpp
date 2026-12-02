@@ -303,9 +303,10 @@ HRESULT MetadataInterfaces::DefineField(mdTypeDef td, LPCWSTR szName, DWORD dwFi
         const auto tempHr = MemberSignature::GetMemberFullName(
             td, szName, m_metadataInterfaces.As<IMetaDataImport>(IID_IMetaDataImport), fullName);
 
-        if (SUCCEEDED(tempHr))
+        // The field type follows the IMAGE_CEE_CS_CALLCONV_FIELD byte
+        if (SUCCEEDED(tempHr) && cbSigBlob > 1)
         {
-            const auto field = MemberSignature(pvSigBlob, cbSigBlob, 0);
+            const auto field = MemberSignature(pvSigBlob, cbSigBlob, 1);
             const auto fieldTypeSig =
                 field.TypeSigToString(m_metadataInterfaces.As<IMetaDataImport2>(IID_IMetaDataImport2));
             WriteMetadataChange(pmd, fullName + WStr("?") + fieldTypeSig + WStr("?") + IntToHex(dwFieldFlags));
