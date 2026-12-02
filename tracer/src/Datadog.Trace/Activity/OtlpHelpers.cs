@@ -54,7 +54,16 @@ namespace Datadog.Trace.Activity
             var w3cActivity = activity as IW3CActivity;
             var activity5 = activity as IActivity5;
             var activity6 = activity as IActivity6;
-            span.ResourceName = null; // Reset the resource name, it will be repopulated via the Datadog trace agent logic
+            var activityStore = span.ActivityBackingStore;
+            if (activityStore is not null && activity6 is not null)
+            {
+                activityStore.RetainStoppedActivity(activity6);
+            }
+            else
+            {
+                span.ResourceName = null; // Reset the resource name, it will be repopulated via the Datadog trace agent logic
+            }
+
             span.OperationName = null; // Reset the operation name, it will be repopulated
 
             // TODO: Add resources to spans
@@ -75,7 +84,14 @@ namespace Datadog.Trace.Activity
             // Starting with .NET 5, Activity can hold tags whose value have type object?
             // For runtimes older than .NET 5, Activity can only hold tags whose values have type string
             // We use the ActivityTagsHelper instead of enumerating the collections directly to avoid allocating
-            if (activity5 is not null)
+            if (activityStore is not null)
+            {
+                // Tags and events remain in the original Activity. Only Datadog
+                // metadata is converted below; copying would duplicate storage and
+                // miss mutations made by subsequent ActivityStopped callbacks.
+                tags.OtelStatusCode = activityStore.GetTag("otel.status_code");
+            }
+            else if (activity5 is not null)
             {
                 if (activity5.HasTagObjects())
                 {
@@ -251,7 +267,10 @@ namespace Datadog.Trace.Activity
             if (activity5 is not null)
             {
                 ExtractActivityLinks(span, activity5);
-                ExtractActivityEvents(span, activity5);
+                if (activityStore is null)
+                {
+                    ExtractActivityEvents(span, activity5);
+                }
             }
         }
 

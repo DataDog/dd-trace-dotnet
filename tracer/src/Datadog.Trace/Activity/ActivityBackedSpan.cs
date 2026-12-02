@@ -51,13 +51,13 @@ internal sealed class ActivityBackedSpan : TraceSpan
 
     internal override string ResourceName
     {
-        get => _activityBackingStore.Activity.DisplayName;
-        set => _activityBackingStore.Activity.DisplayName = value ?? OperationName;
+        get => _activityBackingStore.ResourceName;
+        set => _activityBackingStore.ResourceName = value ?? OperationName;
     }
 
-    internal override DateTimeOffset StartTime => new(_activityBackingStore.Activity.StartTimeUtc);
+    internal override DateTimeOffset StartTime => new(_activityBackingStore.StartTimeUtc);
 
-    internal override TimeSpan Duration => _activityBackingStore.Activity.Duration;
+    internal override TimeSpan Duration => _activityBackingStore.Duration;
 
     internal override bool IsFinished => Volatile.Read(ref _isFinished) != 0;
 
@@ -80,7 +80,7 @@ internal sealed class ActivityBackedSpan : TraceSpan
 
     internal override void SetStartTime(DateTimeOffset startTime) => _activityBackingStore.Activity.SetStartTime(startTime.UtcDateTime);
 
-    internal override void SetDuration(TimeSpan duration) => _activityBackingStore.Activity.Duration = duration;
+    internal override void SetDuration(TimeSpan duration) => _activityBackingStore.Duration = duration;
 
     internal override TraceSpan AddLink(SpanLink spanLink)
     {

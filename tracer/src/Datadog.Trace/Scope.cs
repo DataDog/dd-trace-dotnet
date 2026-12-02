@@ -70,7 +70,7 @@ namespace Datadog.Trace
             {
                 Span.Finish();
             }
-            else if (wasActive && Span.ActivityBackingStore is { } activityBackingStore && ReferenceEquals(activityBackingStore.Activity.Current, activityBackingStore.Activity.Instance))
+            else if (wasActive && Span.ActivityBackingStore is { OwnsActivity: true } activityBackingStore && ReferenceEquals(activityBackingStore.Activity.Current, activityBackingStore.Activity.Instance))
             {
                 activityBackingStore.Activity.Current = _previousActivity;
             }
@@ -83,7 +83,7 @@ namespace Datadog.Trace
 
         internal void OnActivated()
         {
-            if (Span.ActivityBackingStore is { } activityBackingStore)
+            if (Span.ActivityBackingStore is { OwnsActivity: true } activityBackingStore)
             {
                 _previousActivity = activityBackingStore.Activity.Current;
                 activityBackingStore.PreviousActivity = _previousActivity;

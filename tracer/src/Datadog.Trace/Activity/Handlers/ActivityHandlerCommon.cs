@@ -235,15 +235,18 @@ namespace Datadog.Trace.Activity.Handlers
 
             static Scope CreateScopeFromActivity(IntegrationId integrationId, T activity, OpenTelemetryTags? tags, SpanContext? parent, TraceId traceId, ulong spanId, string? rawTraceId, string? rawSpanId)
             {
-                var span = Tracer.Instance.StartSpan(
-                    activity.OperationName,
-                    tags: tags ?? new OpenTelemetryTags(),
-                    parent: parent,
-                    startTime: (DateTimeOffset)activity.StartTimeUtc,
-                    traceId: traceId,
-                    spanId: spanId,
-                    rawTraceId: rawTraceId,
-                    rawSpanId: rawSpanId);
+                var tracer = Tracer.Instance;
+                var span = integrationId == IntegrationId.OpenTelemetry && tags is null && tracer.Settings.ExperimentalFeaturesEnabled.Contains(ActivityBackingStore.FeatureName)
+                    ? tracer.StartSpanFromActivity(activity, parent, traceId, spanId, rawTraceId, rawSpanId)
+                    : tracer.StartSpan(
+                        activity.OperationName,
+                        tags: tags ?? new OpenTelemetryTags(),
+                        parent: parent,
+                        startTime: (DateTimeOffset)activity.StartTimeUtc,
+                        traceId: traceId,
+                        spanId: spanId,
+                        rawTraceId: rawTraceId,
+                        rawSpanId: rawSpanId);
 
                 Tracer.Instance.TracerManager.Telemetry.IntegrationGeneratedSpan(integrationId);
                 return Tracer.Instance.ActivateSpan(span, finishOnClose: false);

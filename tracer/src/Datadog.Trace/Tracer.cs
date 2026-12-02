@@ -9,6 +9,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Activity;
+using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Handlers;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
@@ -443,6 +444,13 @@ namespace Datadog.Trace
         {
             var spanContext = CreateSpanContext(parent, serviceName, traceId, spanId, rawTraceId, rawSpanId, serviceNameSource);
             return CreateSpan(operationName, spanContext, tags, startTime, addToTraceContext, links, activityBackingStore: null);
+        }
+
+        internal TraceSpan StartSpanFromActivity(IActivity activity, SpanContext parent, TraceId traceId, ulong spanId, string rawTraceId, string rawSpanId)
+        {
+            var context = CreateSpanContext(parent, traceId: traceId, spanId: spanId, rawTraceId: rawTraceId, rawSpanId: rawSpanId);
+            var store = ActivityBackingStore.TryAdopt(activity, context);
+            return CreateSpan(activity.OperationName, context, store ?? (ITags)new OpenTelemetryTags(), (DateTimeOffset)activity.StartTimeUtc, addToTraceContext: true, links: null, store);
         }
 
         private TraceSpan CreateSpan(string operationName, SpanContext spanContext, ITags tags, DateTimeOffset? startTime, bool addToTraceContext, IEnumerable<SpanLink> links, ActivityBackingStore activityBackingStore)
