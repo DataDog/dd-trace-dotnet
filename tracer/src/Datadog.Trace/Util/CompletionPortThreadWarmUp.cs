@@ -30,9 +30,9 @@ namespace Datadog.Trace.Util;
 internal static class CompletionPortThreadWarmUp
 {
     // Callbacks that must run at the same time. Must be at least the number of CP threads alive when the tracer
-    // starts: usually 1 to 3, as the tracer runs before most I/O starts. When it's higher, the CLR creates new CP
+    // starts: usually 1 to 4, as the tracer runs before most I/O starts. When it's higher, the CLR creates new CP
     // threads for the extra callbacks (immediately up to the minimum IO thread count, which defaults to the
-    // processor count) and they retire when idle. The cap bounds those threads on large machines.
+    // processor count, then throttled) and they retire when idle. The cap bounds those threads on large machines.
     private const int MinCallbackCount = 8;
     private const int MaxCallbackCount = 16;
 
@@ -70,7 +70,10 @@ internal static class CompletionPortThreadWarmUp
 
             EnvironmentHelpers.SetEnvironmentVariable(ConfigurationKeys.InternalCompletionPortThreadWarmupPid, processId);
 
-            var count = Math.Min(Math.Max(Environment.ProcessorCount, MinCallbackCount), MaxCallbackCount);
+            // The CLR creates CP threads without delay up to the minimum (which honors the process CPU affinity,
+            // unlike Environment.ProcessorCount), so staying within it lets all callbacks run at the same time quickly
+            ThreadPool.GetMinThreads(out _, out var minCompletionPortThreads);
+            var count = Math.Min(Math.Max(minCompletionPortThreads, MinCallbackCount), MaxCallbackCount);
             return QueueCallbacks(count, CallbackTimeoutMilliseconds, onCompleted: null);
         }
         catch (Exception ex)
