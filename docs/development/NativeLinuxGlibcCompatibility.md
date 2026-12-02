@@ -53,7 +53,8 @@ Linux artifacts do not all use the same libc build path.
   in the pipeline; they use neither the glibc 2.17 nor the musl sysroot.
   `universal.dockerfile` also sets `IsAlpine=true`, but not
   `UseHarvestedSysroot`, so it gets no sysroot toolchain.
-- **Alpine** also builds the musl `dd-dotnet` executables, without a sysroot.
+- **Alpine** also links the musl `dd-dotnet` NativeAOT executables with the
+  musl sysroot (see [NativeAOT `dd-dotnet`](#nativeaot-dd-dotnet)).
   [`alpine_debug.dockerfile`](../../tracer/build/_build/docker/alpine_debug.dockerfile),
   used by `tools/dumps/start_alpine-arm64.*`, has the same base as
   `alpine.dockerfile`, without the sysroot.
@@ -154,10 +155,11 @@ imported `libdatadog_profiling.so`.
 
 `dotnet publish` does not read the CMake toolchain files. When
 `UseHarvestedSysroot` is set outside Alpine and the RID is `linux-x64` or `linux-arm64`,
-`BuildDdDotnet` passes two MSBuild properties instead:
+`BuildDdDotnet` passes two MSBuild properties instead (the musl build uses the
+same properties, see below):
 
 - `SysRoot`, which NativeAOT forwards to clang as `--sysroot`;
-- `Glibc217ToolchainLibPath`, the Developer Toolset `lib` directory. The
+- `SysrootToolchainLibPath`, the Developer Toolset `lib` directory. The
   `dd-dotnet` project turns it into `-B`/`-L` linker arguments plus
   `-static-libgcc`. The sysroot has no GCC installation tree for clang to
   discover. `devtoolset*/lib/libgcc_s.so` is a linker script
@@ -172,8 +174,16 @@ The sysroot paths in `Build.cs` must match the defaults in
 removes its dynamic section. Running `nm` or `readelf` on the shipped file
 proves nothing. `BuildDdDotnet` therefore writes a `upx -d` copy of the
 published binary to `dd-dotnet-uncompressed/<rid>/dd-dotnet` under the artifacts
-directory. Only the glibc 2.17 build writes it. `ValidateDdDotnetGlibcCompatibility`
-checks that copy.
+directory. Only the sysroot builds write it. `ValidateDdDotnetGlibcCompatibility`
+and `ValidateDdDotnetMuslCompatibility` check that copy.
+
+On Alpine with `UseHarvestedSysroot`, `BuildDdDotnet` sets `SysRoot` to
+`/sysroot/<arch>-musl` and `SysrootToolchainLibPath` to the sysroot's gcc
+folder, `usr/lib/gcc/<arch>-alpine-linux-musl/12.2.1`. For `linux-musl-*` RIDs
+the project also adds `-B`/`-L` on `<sysroot>/usr/lib`, as `Musl.cmake.*` does.
+NativeAOT links with GNU `ld` (its default `LinkerFlavor` on Linux is `bfd`).
+The executable links no shared library that needs `libgcc_s.so.1`, so it needs
+no `--allow-shlib-undefined`.
 
 ## Refreshing the sysroot
 
@@ -461,6 +471,14 @@ non-musl `build_dd_dotnet_linux*` jobs. On the uncompressed copy it:
 - requires the program interpreter `/lib64/ld-linux-x86-64.so.2` (x64) or
   `/lib/ld-linux-aarch64.so.1` (arm64).
 
+`ValidateDdDotnetMuslCompatibility` runs in the Alpine legs of the same jobs.
+On the uncompressed copy it:
+
+- checks the undefined symbols against the Alpine 3.14 allowlist, without a
+  snapshot (the NativeAOT runtime's symbols change with the .NET SDK);
+- allows only `libc.musl-<arch>.so.1` as `DT_NEEDED` entry;
+- requires the program interpreter `/lib/ld-musl-<arch>.so.1`.
+
 ### Old-distribution runtime smoke tests
 
 [`SmokeTestScenarios.cs`](../../tracer/build/_build/SmokeTests/SmokeTestScenarios.cs)
@@ -593,9 +611,9 @@ with Universal/musl loader and wrapper artifacts. Validate both build paths
 when changing package assembly, CMake target selection, or native dependency
 layout.
 
-Non-musl `dd-dotnet` is built in its own Ubuntu job. It uses the same
-sysroot but a separate NativeAOT link path, so changes to the CMake toolchain
-files do not apply to it, and the reverse is also true.
+`dd-dotnet` is built in its own jobs. It uses the same sysroots but a
+separate NativeAOT link path, so changes to the CMake toolchain files do not
+apply to it, and the reverse is also true.
 
 ## Troubleshooting
 

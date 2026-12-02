@@ -139,7 +139,8 @@ public class NativeValidationHelper
         var libraryName = Path.GetFileNameWithoutExtension(libraryPath);
 
         var onlyHasValidAlpineSymbols = OnlyHasValidAlpineSymbols();
-        var hasValidSnapshot = HasValidSnapshot();
+        // A null prefix checks the allowlist only.
+        var hasValidSnapshot = snapshotNamePrefix is null || HasValidSnapshot();
 
         if (onlyHasValidAlpineSymbols && hasValidSnapshot)
         {
