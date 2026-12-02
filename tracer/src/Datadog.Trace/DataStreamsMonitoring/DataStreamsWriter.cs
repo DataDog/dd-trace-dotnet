@@ -6,6 +6,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.IO.Compression;
 using System.Threading;
@@ -336,22 +337,46 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
             return;
         }
 
+        List<ArraySegment<byte>>? servicePayloads;
         try
         {
-            await WriteToApiAsync().ConfigureAwait(false);
-            FlushComplete?.Invoke(this, EventArgs.Empty);
+            servicePayloads = await WriteToApiAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             Log.Error(ex, "An error occured while writing data streams");
+            return;
         }
         finally
         {
             _flushSemaphore.Release();
         }
+
+        // Payloads for override services are sent after releasing the semaphore, so the queue keeps draining
+        // into the aggregators while they upload.
+        if (servicePayloads is not null)
+        {
+            foreach (var payload in servicePayloads)
+            {
+                try
+                {
+                    await SendAsync(payload).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex, "An error occured while writing data streams");
+                }
+            }
+        }
+
+        FlushComplete?.Invoke(this, EventArgs.Empty);
     }
 
-    private async Task WriteToApiAsync()
+    /// <summary>
+    /// Sends the application's payload, and returns the payloads for override services, serialized into their own
+    /// buffers, for the caller to send once the flush semaphore is released.
+    /// </summary>
+    private async Task<List<ArraySegment<byte>>?> WriteToApiAsync()
     {
         // This method blocks ingestion of new stats points into the aggregator,
         // but they will continue to be added to the queue, and will be processed later
@@ -363,18 +388,27 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
                               ? long.MaxValue // flush all buckets
                               : DateTimeOffset.UtcNow.ToUnixTimeNanoseconds(); // don't flush current bucket
 
-        await SerializeAndSendAsync(_aggregator, flushTimeNs).ConfigureAwait(false);
+        if (TrySerialize(_aggregator, flushTimeNs))
+        {
+            // This flushes on the same thread as the processing loop
+            await SendAsync(new ArraySegment<byte>(_serializationBuffer.GetBuffer(), offset: 0, (int)_serializationBuffer.Length)).ConfigureAwait(false);
+        }
 
         // A payload carries a single service, so each override service is sent as its own payload.
         if (_serviceAggregators.Count == 0)
         {
-            return;
+            return null;
         }
 
+        List<ArraySegment<byte>>? servicePayloads = null;
         List<string>? drained = null;
         foreach (var serviceAggregator in _serviceAggregators)
         {
-            await SerializeAndSendAsync(serviceAggregator.Value, flushTimeNs).ConfigureAwait(false);
+            if (TrySerialize(serviceAggregator.Value, flushTimeNs))
+            {
+                (servicePayloads ??= []).Add(new ArraySegment<byte>(_serializationBuffer.ToArray()));
+            }
+
             if (!serviceAggregator.Value.HasPendingStats)
             {
                 (drained ??= []).Add(serviceAggregator.Key);
@@ -390,6 +424,8 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
                 _serviceAggregators.Remove(service);
             }
         }
+
+        return servicePayloads;
     }
 
     private DataStreamsAggregator AggregatorFor(string? serviceOverride)
@@ -408,7 +444,9 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
         return aggregator;
     }
 
-    private async Task SerializeAndSendAsync(DataStreamsAggregator aggregator, long flushTimeNs)
+    // Serializes the aggregator's ready buckets into _serializationBuffer. Returns whether there's a payload to send.
+    [MemberNotNull(nameof(_serializationBuffer))]
+    private bool TrySerialize(DataStreamsAggregator aggregator, long flushTimeNs)
     {
         _serializationBuffer ??= new MemoryStream(capacity: 512 * 1024);
         bool wasDataWritten;
@@ -418,22 +456,21 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
             wasDataWritten = aggregator.Serialize(gzip, flushTimeNs);
         }
 
-        if (wasDataWritten && (Volatile.Read(ref _isSupported) == SupportState.Supported))
+        return wasDataWritten && (Volatile.Read(ref _isSupported) == SupportState.Supported);
+    }
+
+    private async Task SendAsync(ArraySegment<byte> data)
+    {
+        var success = await _api.SendAsync(data).ConfigureAwait(false);
+
+        var dropCount = Interlocked.Exchange(ref _pointsDropped, 0);
+        if (success)
         {
-            // This flushes on the same thread as the processing loop
-            var data = new ArraySegment<byte>(_serializationBuffer.GetBuffer(), offset: 0, (int)_serializationBuffer.Length);
-
-            var success = await _api.SendAsync(data).ConfigureAwait(false);
-
-            var dropCount = Interlocked.Exchange(ref _pointsDropped, 0);
-            if (success)
-            {
-                Log.Debug("Flushed {Count}bytes to data streams intake. {Dropped} points were dropped since last flush", data.Count, dropCount);
-            }
-            else
-            {
-                Log.Warning("Error flushing {Count}bytes to data streams intake. {Dropped} points were dropped since last flush", data.Count, dropCount);
-            }
+            Log.Debug("Flushed {Count}bytes to data streams intake. {Dropped} points were dropped since last flush", data.Count, dropCount);
+        }
+        else
+        {
+            Log.Warning("Error flushing {Count}bytes to data streams intake. {Dropped} points were dropped since last flush", data.Count, dropCount);
         }
     }
 

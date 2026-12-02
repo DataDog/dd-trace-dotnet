@@ -436,7 +436,8 @@ internal sealed class DataStreamsManager
                 edgeLatencyNs: edgeLatencyNs,
                 payloadSizeBytes,
                 serviceOverride,
-                originTimestampNs: pathwayStartNs));
+                // Capped at the recording time: a source clock ahead of ours must not hold origin stats back.
+                originTimestampNs: Math.Min(pathwayStartNs, statsTimestampNs)));
 
         var pathway = new PathwayContext(
             hash: pathwayHash,

@@ -166,6 +166,20 @@ public class DataStreamsManualCheckpointOptionsTests
     }
 
     [Fact]
+    public void FutureTimestamp_OriginIsCappedAtTheRecordingTime()
+    {
+        var dsm = GetDataStreamManager(out var writer);
+        var beforeNs = DateTimeOffset.UtcNow.ToUnixTimeNanoseconds();
+
+        // e.g. a database clock an hour ahead of the application's
+        dsm.SetManualCheckpoint(null, CheckpointKind.Produce, new EdgeTags(["direction:out", "topic:replication", "type:sqlserver"]), beforeNs + (3600 * Second), sourceTimeNs: null, chainFromPrevious: false);
+
+        var point = writer.Points.Should().ContainSingle().Subject;
+        point.OriginTimestampNs.Should().BeLessOrEqualTo(point.TimestampNs);
+        point.TimestampNs.Should().BeGreaterOrEqualTo(beforeNs);
+    }
+
+    [Fact]
     public void WhenDisabled_ReturnsNull()
     {
         var dsm = new DataStreamsManager(CreateSettings(enabled: false), writer: null, Mock.Of<IDiscoveryService>());
