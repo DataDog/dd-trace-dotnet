@@ -470,7 +470,7 @@ namespace Datadog.Trace.Tests.Debugger
             var member = GetCapturedValue(new ValueHolder<Uri>(subclass));
 
             subclass.ToStringCallCount.Should().Be(0);
-            AssertRedactedType(member, "Uri");
+            AssertRedactedType(member, nameof(RedactedUri));
         }
 
         [Fact]
@@ -480,7 +480,15 @@ namespace Datadog.Trace.Tests.Debugger
 
             var member = GetCapturedValue(new ValueHolder<object>(new RedactedSecret()));
 
-            AssertRedactedType(member, "Object");
+            AssertRedactedType(member, nameof(RedactedSecret));
+        }
+
+        [Fact]
+        public void IsRedactedRuntimeValue_RuntimeTypeIsTheDeclaredType_ReturnsFalse()
+        {
+            Redaction.Instance.SetConfig([], [], [typeof(RedactedSecret).FullName]);
+
+            Redaction.IsRedactedRuntimeValue(new RedactedSecret(), typeof(RedactedSecret)).Should().BeFalse();
         }
 
         [Theory]
@@ -511,10 +519,10 @@ namespace Datadog.Trace.Tests.Debugger
             return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return.locals.local0.fields.Value");
         }
 
-        private static void AssertRedactedType(JToken member, string declaredTypeName)
+        private static void AssertRedactedType(JToken member, string typeName)
         {
             member.Should().NotBeNull();
-            member.Value<string>("type").Should().Be(declaredTypeName);
+            member.Value<string>("type").Should().Be(typeName);
             member.Value<string>("notCapturedReason").Should().Be("redactedType");
             member["value"].Should().BeNull();
             member["fields"].Should().BeNull();

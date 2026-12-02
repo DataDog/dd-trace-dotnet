@@ -87,11 +87,11 @@ namespace Datadog.Trace.Debugger.Snapshots
                     return true;
                 }
 
-                // A member declared as a base type or object can hold an instance of a redacted type.
-                var runtimeType = source?.GetType();
-                if (runtimeType is not null && runtimeType != type && Redaction.Instance.IsRedactedType(runtimeType))
+                // A member declared as a base type or object can hold an instance of a redacted type. The entry names
+                // the runtime type, the one that matched the redaction list.
+                if (Redaction.IsRedactedRuntimeValue(source, type))
                 {
-                    WriteRedactedValue(jsonWriter, type, variableName, RedactionReason.Type, ref incompleteReasons);
+                    WriteRedactedValue(jsonWriter, source.GetType(), variableName, RedactionReason.Type, ref incompleteReasons);
                     return true;
                 }
 
