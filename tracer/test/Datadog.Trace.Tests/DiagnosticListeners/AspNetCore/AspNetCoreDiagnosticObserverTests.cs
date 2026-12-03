@@ -129,6 +129,7 @@ namespace Datadog.Trace.Tests.DiagnosticListeners
             IObserver<KeyValuePair<string, object>> observer = new AspNetCoreDiagnosticObserver(tracer, security, iast, spanCodeOrigin);
 
             var httpContext = GetHttpContext();
+            httpContext.Request.Protocol = "HTTP/1.1";
             httpContext.Connection.RemoteIpAddress = IPAddress.Loopback;
             httpContext.Connection.RemotePort = 12345;
             if (hasForwardedHeader)
@@ -142,6 +143,7 @@ namespace Datadog.Trace.Tests.DiagnosticListeners
 
             var span = tracer.ActiveScope.Span;
 
+            Assert.Equal(otelSemanticsEnabled ? "1.1" : null, span.GetTag(Tags.NetworkProtocolVersion));
             Assert.Equal(ipHeaderEnabled ? (hasForwardedHeader ? "203.0.113.42" : "127.0.0.1") : null, span.GetTag(Tags.HttpClientIp));
             Assert.Equal(ipHeaderEnabled ? "127.0.0.1" : null, span.GetTag(Tags.NetworkClientIp));
             Assert.Equal(ipHeaderEnabled && otelSemanticsEnabled ? "12345" : null, span.GetTag(Tags.NetworkPeerPort));
