@@ -144,12 +144,26 @@ RUN curl -sSL https://github.com/dotnet/install-scripts/raw/2bdc7f2c6e00d60be57f
     && ./dotnet-install.sh --runtime aspnetcore --channel 10.0 --install-dir /usr/share/dotnet --no-path \
     && rm dotnet-install.sh
 
+# The .NET SDK ships its own NuGet signing trust bundles (sdk/*/trustedroots/*.pem) that still contain the
+# distrusted eMudhra / AAA Certificate Services roots (IR-62343): strip those certificates from them.
+# There is no openssl CLI in this image: match the subject in the DER, like smoke.dockerfile.
+RUN for f in /usr/share/dotnet/sdk/*/trustedroots/*.pem; do \
+        d=$(mktemp -d) \
+        && awk -v d="$d" '/-----BEGIN CERTIFICATE-----/ { n++; out = sprintf("%s/%05d.pem", d, n); incert = 1 } incert { print > out } /-----END CERTIFICATE-----/ { incert = 0; close(out) }' "$f" \
+        && : > "$f" \
+        && for c in "$d"/*.pem; do \
+            sed '/-----/d' "$c" | tr -d '\r' | base64 -d | grep -aqE 'emSign (ECC Root CA|Root TLS CA|Root CS CA) - G3|AAA Certificate Services' || cat "$c" >> "$f"; \
+        done \
+        && rm -rf "$d" || exit 1; \
+    done
+
 ENV PATH="$PATH:/root/.dotnet/tools"
 RUN dotnet tool install --global dotnet-counters
 RUN dotnet tool install --global dotnet-coverage
 RUN dotnet tool install --global dotnet-dump
 RUN dotnet tool install --global dotnet-gcdump
-RUN dotnet tool install --global dotnet-monitor
+# dotnet-monitor 10.x can't be installed with the .NET 9 SDK used by the dump launchers
+RUN dotnet tool install --global dotnet-monitor --version "9.*"
 RUN dotnet tool install --global dotnet-trace
 RUN dotnet tool install --global dotnet-stack
 RUN dotnet tool install --global dotnet-symbol
@@ -160,3 +174,14 @@ RUN dotnet sos install &&\
     dotnet debugger-extensions install --accept-license-agreement
 
 WORKDIR /project
+
+# .NET Core 3.1, .NET 5 and .NET 6 don't know Alpine 3.24 in their RID graph: they fall back to the
+# glibc linux-<arch> RID and don't select the linux-musl native assets. Same fix as the tester stage
+# of alpine.dockerfile. ENV cannot branch on the architecture: one stage per BuildKit TARGETARCH.
+FROM base AS debug-amd64
+ENV DOTNET_RUNTIME_ID=linux-musl-x64
+
+FROM base AS debug-arm64
+ENV DOTNET_RUNTIME_ID=linux-musl-arm64
+
+FROM debug-${TARGETARCH} AS debug

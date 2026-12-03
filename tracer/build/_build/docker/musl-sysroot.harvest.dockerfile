@@ -1,13 +1,16 @@
 # syntax=docker/dockerfile:1.6
 #
-# Harvests a musl sysroot from the Alpine images that set today's musl floor
+# Harvests a musl sysroot from the Alpine images of the previous musl build bases
 # (x86_64: alpine 3.17, musl 1.2.3; aarch64: alpine 3.18, musl 1.2.4). Never pushed to a registry.
+# The supported musl floor is lower (Alpine 3.14, musl 1.2.2): the undefined-symbol allowlist
+# checks it, not this sysroot (see docs/development/NativeLinuxGlibcCompatibility.md).
 #
 # Usage, x86_64:
 #   docker build --platform linux/amd64 --target harvest -o type=local,dest=./musl-sysroot-out \
 #       -f tracer/build/_build/docker/musl-sysroot.harvest.dockerfile \
 #       tracer/build/_build/docker
-#   tar -czf musl-sysroot-x86_64.tar.gz -C ./musl-sysroot-out .
+#   chmod 0755 ./musl-sysroot-out
+#   tar --owner=0 --group=0 --numeric-owner -czf musl-sysroot-x86_64.tar.gz -C ./musl-sysroot-out .
 #   sha512sum musl-sysroot-x86_64.tar.gz
 #   # upload tarball + hash to apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/
 #
@@ -15,7 +18,8 @@
 #   docker build --platform linux/arm64 --target harvest -o type=local,dest=./musl-sysroot-out-aarch64 \
 #       -f tracer/build/_build/docker/musl-sysroot.harvest.dockerfile \
 #       tracer/build/_build/docker
-#   tar -czf musl-sysroot-aarch64.tar.gz -C ./musl-sysroot-out-aarch64 .
+#   chmod 0755 ./musl-sysroot-out-aarch64
+#   tar --owner=0 --group=0 --numeric-owner -czf musl-sysroot-aarch64.tar.gz -C ./musl-sysroot-out-aarch64 .
 #   sha512sum musl-sysroot-aarch64.tar.gz
 #   # upload tarball + hash to apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/
 #

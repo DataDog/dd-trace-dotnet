@@ -87,6 +87,18 @@ if (USE_GLIBC217_SYSROOT)
     endif()
 endif()
 
+# Same guard for musl: Alpine's clang adds <sysroot>/usr/include/fortify to the include path, and
+# build-base installs fortify-headers on the Alpine 3.24 host, but the harvested sysroot has none.
+if (USE_MUSL_SYSROOT)
+    include(CheckIncludeFileCXX)
+    check_include_file_cxx("fortify-headers.h" MUSL_SYSROOT_HAS_FORTIFY_HEADERS)
+    if (MUSL_SYSROOT_HAS_FORTIFY_HEADERS)
+        message(FATAL_ERROR
+            "The musl build can see <fortify-headers.h>, which only exists on the Alpine 3.24 host. "
+            "CMAKE_SYSROOT must resolve C headers exclusively from the harvested musl sysroot.")
+    endif()
+endif()
+
 SET(OSX_ARCH ${CMAKE_OSX_ARCHITECTURES})
 
 # Detect architecture

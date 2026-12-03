@@ -309,6 +309,14 @@ root `CMakeLists.txt` contains a guard for the common stale-cache case.
 The musl artifacts will keep their musl floor with a frozen musl sysroot, the same
 way the glibc artifacts use the glibc 2.17 sysroot. `alpine.dockerfile` fetches it and `Musl.cmake.<arch>` uses it.
 
+The sysroot is not the floor. It comes from the previous musl build bases
+(musl 1.2.3 on x86_64, 1.2.4 on aarch64), while the supported musl floor is
+Alpine 3.14 (musl 1.2.2), checked by the undefined-symbol allowlist in
+`Symbols.cs` (see [Validation](#validation)). The sysroot declares a few
+functions that musl 1.2.2 does not have (for example `qsort_r` and
+`pthread_getname_np`): code or a configure probe that uses them compiles and
+links, and only the allowlist check fails.
+
 ### Inputs
 
 [`musl-sysroot.harvest.dockerfile`](../../tracer/build/_build/docker/musl-sysroot.harvest.dockerfile)
@@ -345,7 +353,8 @@ docker build \
   --file tracer/build/_build/docker/musl-sysroot.harvest.dockerfile \
   tracer/build/_build/docker
 
-tar -czf musl-sysroot-x86_64.tar.gz -C ./musl-sysroot-out .
+chmod 0755 ./musl-sysroot-out
+tar --owner=0 --group=0 --numeric-owner -czf musl-sysroot-x86_64.tar.gz -C ./musl-sysroot-out .
 sha512sum musl-sysroot-x86_64.tar.gz
 ```
 
@@ -359,11 +368,18 @@ docker build \
   --file tracer/build/_build/docker/musl-sysroot.harvest.dockerfile \
   tracer/build/_build/docker
 
-tar -czf musl-sysroot-aarch64.tar.gz -C ./musl-sysroot-out-aarch64 .
+chmod 0755 ./musl-sysroot-out-aarch64
+tar --owner=0 --group=0 --numeric-owner -czf musl-sysroot-aarch64.tar.gz -C ./musl-sysroot-out-aarch64 .
 sha512sum musl-sysroot-aarch64.tar.gz
 ```
 
 Check `sysroot-packages.txt` for the expected `musl-<version>` line.
+
+`docker build --output type=local` writes the files with the current user as
+owner and a 0700 top folder: the `chmod` and the `tar` options store a
+root-owned, readable archive without the harvesting user's IDs. The
+current archives were created without them, so `alpine.dockerfile` extracts
+with `--no-same-owner` and runs `chmod 0755` on the sysroot folder.
 
 ### Publish and pin
 
@@ -538,7 +554,8 @@ need. The native, unit, and integration tests run on the libc of the build or
 test image, not on the floor:
 
 - glibc: glibc 2.35 (Ubuntu 22.04), floor 2.17;
-- musl: musl 1.2.6 (Alpine 3.24), floor 1.2.3 on x86_64 and 1.2.4 on aarch64.
+- musl: musl 1.2.6 (Alpine 3.24), floor 1.2.2 (Alpine 3.14, the symbol
+  allowlist). The sysroot is musl 1.2.3 on x86_64 and 1.2.4 on aarch64.
 
 A behavior that differs only on the floor libc is not caught by these tests.
 Only the smoke tests on old distributions (CentOS 7, old Alpine images) and the
@@ -618,6 +635,15 @@ The OpenLDAP compatibility symlink and sanitizer runtime settings in
 from the glibc 2.17 contract. Diagnose them as build-image runtime issues unless
 the final ELF inspection shows that they changed a shipped dependency.
 
+### CMake reports that `fortify-headers.h` is visible
+
+The musl build compiles against the host's Alpine 3.24 headers instead of the
+musl sysroot. `build-base` installs `fortify-headers` on the host, and Alpine's
+clang adds `<sysroot>/usr/include/fortify` to its include path; the harvested
+sysroot has no fortify headers. Confirm that the musl toolchain was selected,
+that `CMAKE_SYSROOT` is `/sysroot/<arch>-musl`, and that the native CMake build
+directory was recreated.
+
 ## Review checklist
 
 For changes to the Ubuntu image, sysroot, toolchains, native dependencies, or
@@ -629,6 +655,8 @@ Linux package assembly:
 - [ ] Confirm C and kernel headers resolve from the harvested sysroot, not the
       Ubuntu host.
 - [ ] Confirm `<sys/single_threaded.h>` is not visible.
+- [ ] For musl changes (`alpine.dockerfile`, `Musl.cmake.*`), build the Alpine
+      image and confirm `<fortify-headers.h>` is not visible.
 - [ ] Run tracer/profiler native unit tests.
 - [ ] Run `ValidateNativeTracerGlibcCompatibility`.
 - [ ] Run `ValidateNativeProfilerGlibcCompatibility`.
