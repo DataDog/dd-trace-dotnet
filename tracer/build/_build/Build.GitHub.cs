@@ -1461,11 +1461,14 @@ partial class Build
 
     private async Task<int> GetConsolidatedPipelineBuildId(BuildHttpClient buildHttpClient, string targetBranch, string commitSha)
     {
-        // Get all the builds to TargetBranch that were triggered by a CI push
+        // Get all the builds to TargetBranch that were triggered by a CI push. The CI trigger is batched
+        // (`batch: true`), so a CI build can report either IndividualCI or BatchedCI. Commits that were
+        // batched into a later commit's build have no build at all: an explicit commitSha for one of
+        // them fails below, so release a commit that has a CI build (manual builds are not considered).
         var builds = await buildHttpClient.GetBuildsAsync(
                             project: AzureDevopsProjectId,
                             definitions: new[] { AzureDevopsConsolidatePipelineId },
-                            reasonFilter: BuildReason.IndividualCI,
+                            reasonFilter: BuildReason.IndividualCI | BuildReason.BatchedCI,
                             branchName: targetBranch,
                             queryOrder: BuildQueryOrder.QueueTimeDescending);
 
