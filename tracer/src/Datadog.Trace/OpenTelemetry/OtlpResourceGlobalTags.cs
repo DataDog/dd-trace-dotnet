@@ -82,6 +82,7 @@ internal sealed class OtlpResourceGlobalTags
         Tags.ClientAddress,
         Tags.NetworkClientIp,
         Tags.NetworkPeerAddress,
+        Tags.NetworkPeerPort,
         Tags.AwsQueueUrl,
         Tags.AwsSqsQueueUrl,
     };
