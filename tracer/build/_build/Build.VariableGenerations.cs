@@ -242,7 +242,8 @@ partial class Build : NukeBuild
 
                         var excludedPaths = CreatePrPathsExcludeMatcher();
                         // Include rename sources so that moving non-FFE code into an FFE folder is not FFE-only
-                        var changedFiles = GetGitChangedFiles(baseBranch, includeRenameSources: true)
+                        var allChangedFiles = GetGitChangedFiles(baseBranch, includeRenameSources: true);
+                        var changedFiles = allChangedFiles
                                           .Where(file => !excludedPaths.Match(file).HasMatches)
                                           .ToArray();
                         // FFE-owned build code, CallTarget instrumentation, and the FFE code that runs at startup in every
@@ -252,11 +253,12 @@ partial class Build : NukeBuild
                             "tracer/src/Datadog.Trace/FeatureFlags/FeatureFlagsModule.cs",
                             "tracer/src/Datadog.Trace/FeatureFlags/FeatureFlagsSettings.cs",
                         ];
-                        var nonFfeFile = changedFiles.FirstOrDefault(
-                            file => !IsFfeOwned(file, baseCodeOwners)
-                                 || file.StartsWith("tracer/build/", StringComparison.OrdinalIgnoreCase)
-                                 || file.StartsWith("tracer/src/Datadog.Trace/ClrProfiler/", StringComparison.OrdinalIgnoreCase)
-                                 || startupFiles.Contains(file, StringComparer.OrdinalIgnoreCase));
+                        // Build files are checked before pr.paths.exclude is applied, as it excludes some of them (e.g. version.props)
+                        var nonFfeFile = allChangedFiles.FirstOrDefault(file => file.StartsWith("tracer/build/", StringComparison.OrdinalIgnoreCase))
+                                      ?? changedFiles.FirstOrDefault(
+                                             file => !IsFfeOwned(file, baseCodeOwners)
+                                                  || file.StartsWith("tracer/src/Datadog.Trace/ClrProfiler/", StringComparison.OrdinalIgnoreCase)
+                                                  || startupFiles.Contains(file, StringComparer.OrdinalIgnoreCase));
 
                         if (changedFiles.Length == 0)
                         {
