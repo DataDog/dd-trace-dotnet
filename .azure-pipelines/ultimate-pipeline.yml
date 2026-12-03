@@ -5840,6 +5840,24 @@ stages:
       parameters:
         jobs: [test]
 
+    # TEMPORARY: fault injection for the auto-retry experiment. Revert this commit before merging.
+    # Fails on the first attempt with a transient-looking error and passes on later attempts, so the
+    # expected outcome is: tag auto-retry-transient, only this job is retried, the build ends green.
+    - job: fault_injection
+      timeoutInMinutes: 5
+      pool:
+        name: $(linuxTasksPool)
+      steps:
+        - checkout: none
+        - bash: |
+            echo "Job attempt: $SYSTEM_JOBATTEMPT"
+            if [[ "$SYSTEM_JOBATTEMPT" == "1" ]]; then
+              echo "##[error]The operation was canceled."
+              exit 1
+            fi
+            echo "Not the first attempt, passing"
+          displayName: Fault injection (transient on first attempt)
+
     - job: test
       timeoutInMinutes: 20
       strategy:
