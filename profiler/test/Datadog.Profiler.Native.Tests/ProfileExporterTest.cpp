@@ -18,6 +18,8 @@
 
 #include "shared/src/native-src/dd_filesystem.hpp"
 
+#include <optional>
+
 using ::testing::_;
 using ::testing::Return;
 using ::testing::ReturnRef;
@@ -32,7 +34,7 @@ std::string ComputeExpectedFilePrefix(const std::string& applicationName)
 
 TEST(ProfileExporterTest, CheckProfileIsWrittenToDisk)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
 #ifdef LINUX
     fs::path pprofTempDir = fs::temp_directory_path() / tmpnam(nullptr);
@@ -62,7 +64,7 @@ TEST(ProfileExporterTest, CheckProfileIsWrittenToDisk)
     std::vector<std::pair<std::string, std::string>> tags;
     EXPECT_CALL(mockConfiguration, GetUserTags()).Times(1).WillOnce(ReturnRef(tags));
 
-    auto applicationStore = MockApplicationStore();
+    testing::NiceMock<MockApplicationStore> applicationStore;
 
     std::string firstRid = "MyRid";
     ApplicationInfo firstApplicationInfo{"MyApp", "myenv", "1.0.2"};
@@ -76,7 +78,7 @@ TEST(ProfileExporterTest, CheckProfileIsWrittenToDisk)
 
     RuntimeInfoHelper helper(6, 0, false);
     IRuntimeInfo* runtimeInfo = helper.GetRuntimeInfo();
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
     std::vector<SampleValueType> sampleTypeDefinitions({{"exception", "count"}});
     MetricsRegistry metricsRegistry;
     IAllocationsRecorder* allocRecorder = nullptr;
@@ -149,7 +151,7 @@ TEST(ProfileExporterTest, EnsureOnlyProfileWithSamplesIsWrittenToDisk)
     // Export them to disk
     // Then delete them
     //
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
 #ifdef LINUX
     fs::path pprofTempDir = fs::temp_directory_path() / tmpnam(nullptr);
@@ -179,7 +181,7 @@ TEST(ProfileExporterTest, EnsureOnlyProfileWithSamplesIsWrittenToDisk)
     std::vector<std::pair<std::string, std::string>> tags;
     EXPECT_CALL(mockConfiguration, GetUserTags()).Times(1).WillOnce(ReturnRef(tags));
 
-    auto applicationStore = MockApplicationStore();
+    testing::NiceMock<MockApplicationStore> applicationStore;
 
     std::string firstRid = "MyRid";
     ApplicationInfo firstApplicationInfo{"MyApp", "myenv", "1.0.2"};
@@ -192,7 +194,7 @@ TEST(ProfileExporterTest, EnsureOnlyProfileWithSamplesIsWrittenToDisk)
 
     RuntimeInfoHelper helper(6, 0, false);
     IRuntimeInfo* runtimeInfo = helper.GetRuntimeInfo();
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
     std::vector<SampleValueType> sampleTypeDefinitions({{"exception", "count"}});
 
     MetricsRegistry metricsRegistry;
@@ -259,7 +261,7 @@ TEST(ProfileExporterTest, EnsureOnlyProfileWithSamplesIsWrittenToDisk)
 
 TEST(ProfileExporterTest, EnsureTwoPprofFilesAreWrittenToDiskForTwoApplications)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
 #ifdef LINUX
     fs::path pprofTempDir = fs::temp_directory_path() / tmpnam(nullptr);
@@ -289,7 +291,7 @@ TEST(ProfileExporterTest, EnsureTwoPprofFilesAreWrittenToDiskForTwoApplications)
     std::vector<std::pair<std::string, std::string>> tags;
     EXPECT_CALL(mockConfiguration, GetUserTags()).Times(1).WillOnce(ReturnRef(tags));
 
-    auto applicationStore = MockApplicationStore();
+    testing::NiceMock<MockApplicationStore> applicationStore;
 
     std::string firstRid = "MyRid";
     ApplicationInfo firstApplicationInfo{"MyApp", "myenv", "1.0.2"};
@@ -302,7 +304,7 @@ TEST(ProfileExporterTest, EnsureTwoPprofFilesAreWrittenToDiskForTwoApplications)
 
     RuntimeInfoHelper helper(6, 0, false);
     IRuntimeInfo* runtimeInfo = helper.GetRuntimeInfo();
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
     std::vector<SampleValueType> sampleTypeDefinitions({{"exception", "count"}});
 
     MetricsRegistry metricsRegistry;
@@ -371,7 +373,7 @@ TEST(ProfileExporterTest, EnsureTwoPprofFilesAreWrittenToDiskForTwoApplications)
 
 TEST(ProfileExporterTest, MustCreateAgentBasedExporterIfAgentUrlIsSet)
 {
-    auto [configuration, mockConfiguration] = CreateMockForUniquePtr<IConfiguration, MockConfiguration>();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     std::string agentUrl = "http://host::port";
     EXPECT_CALL(mockConfiguration, GetAgentUrl()).Times(1).WillOnce(ReturnRef(agentUrl));
@@ -392,11 +394,11 @@ TEST(ProfileExporterTest, MustCreateAgentBasedExporterIfAgentUrlIsSet)
     std::vector<std::pair<std::string, std::string>> tags;
     EXPECT_CALL(mockConfiguration, GetUserTags()).Times(1).WillOnce(ReturnRef(tags));
 
-    auto applicationStore = MockApplicationStore();
+    testing::NiceMock<MockApplicationStore> applicationStore;
 
     RuntimeInfoHelper helper(6, 0, false);
     IRuntimeInfo* runtimeInfo = helper.GetRuntimeInfo();
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
     std::vector<SampleValueType> sampleTypeDefinitions({{"exception", "count"}});
 
     MetricsRegistry metricsRegistry;
@@ -410,7 +412,7 @@ TEST(ProfileExporterTest, MustCreateAgentBasedExporterIfAgentUrlIsSet)
 
 TEST(ProfileExporterTest, MustCreateAgentBasedExporterIfAgentUrlIsNotSet)
 {
-    auto [configuration, mockConfiguration] = CreateMockForUniquePtr<IConfiguration, MockConfiguration>();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     std::string agentUrl = "";
     EXPECT_CALL(mockConfiguration, GetAgentUrl()).Times(1).WillOnce(ReturnRef(agentUrl));
@@ -439,11 +441,11 @@ TEST(ProfileExporterTest, MustCreateAgentBasedExporterIfAgentUrlIsNotSet)
     std::vector<std::pair<std::string, std::string>> tags;
     EXPECT_CALL(mockConfiguration, GetUserTags()).Times(1).WillOnce(ReturnRef(tags));
 
-    auto applicationStore = MockApplicationStore();
+    testing::NiceMock<MockApplicationStore> applicationStore;
 
     RuntimeInfoHelper helper(6, 0, false);
     IRuntimeInfo* runtimeInfo = helper.GetRuntimeInfo();
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
     std::vector<SampleValueType> sampleTypeDefinitions({{"exception", "count"}});
 
     MetricsRegistry metricsRegistry;
@@ -457,7 +459,7 @@ TEST(ProfileExporterTest, MustCreateAgentBasedExporterIfAgentUrlIsNotSet)
 
 TEST(ProfileExporterTest, MustCreateAgentLessExporterIfAgentless)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsAgentless()).Times(1).WillOnce(Return(true));
     std::string site = "test_site";
@@ -479,11 +481,11 @@ TEST(ProfileExporterTest, MustCreateAgentLessExporterIfAgentless)
     std::vector<std::pair<std::string, std::string>> tags;
     EXPECT_CALL(mockConfiguration, GetUserTags()).Times(1).WillOnce(ReturnRef(tags));
 
-    auto applicationStore = MockApplicationStore();
+    testing::NiceMock<MockApplicationStore> applicationStore;
 
     RuntimeInfoHelper helper(6, 0, false);
     IRuntimeInfo* runtimeInfo = helper.GetRuntimeInfo();
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
     std::vector<SampleValueType> sampleTypeDefinitions({{"exception", "count"}});
 
     MetricsRegistry metricsRegistry;
@@ -497,7 +499,7 @@ TEST(ProfileExporterTest, MustCreateAgentLessExporterIfAgentless)
 
 TEST(ProfileExporterTest, MustCollectSamplesFromProcessProvider)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsAgentless()).Times(1).WillOnce(Return(true));
     std::string site = "test_site";
@@ -519,16 +521,16 @@ TEST(ProfileExporterTest, MustCollectSamplesFromProcessProvider)
     std::vector<std::pair<std::string, std::string>> tags;
     EXPECT_CALL(mockConfiguration, GetUserTags()).Times(1).WillOnce(ReturnRef(tags));
 
-    auto applicationStore = MockApplicationStore();
+    testing::NiceMock<MockApplicationStore> applicationStore;
 
     RuntimeInfoHelper helper(6, 0, false);
     IRuntimeInfo* runtimeInfo = helper.GetRuntimeInfo();
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
     std::vector<SampleValueType> sampleTypeDefinitions({{"exception", "count"}});
 
     MetricsRegistry metricsRegistry;
     IAllocationsRecorder* allocRecorder = nullptr;
-    MockProcessSamplesProvider processSamplesProvider;
+    testing::NiceMock<MockSampleProvider> processSamplesProvider;
     IMetadataProvider* metadataProvider = nullptr;
     EXPECT_CALL(processSamplesProvider, GetSamples()).Times(1).WillOnce(Return(::testing::ByMove(std::make_unique<FakeSamples>())));
     ISsiManager* ssiManager = nullptr;  // TODO: could be mocked to test SSI heuristics
@@ -543,7 +545,7 @@ TEST(ProfileExporterTest, MustCollectSamplesFromProcessProvider)
 
 TEST(ProfileExporterTest, MakeSureNoCrashForReallyLongCallstack)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     fs::path pprofTempDir;
     EXPECT_CALL(mockConfiguration, GetProfilesOutputDirectory()).WillRepeatedly(ReturnRef(pprofTempDir));
@@ -567,10 +569,10 @@ TEST(ProfileExporterTest, MakeSureNoCrashForReallyLongCallstack)
     std::vector<std::pair<std::string, std::string>> tags;
     EXPECT_CALL(mockConfiguration, GetUserTags()).Times(1).WillOnce(ReturnRef(tags));
 
-    auto applicationStore = MockApplicationStore();
+    testing::NiceMock<MockApplicationStore> applicationStore;
     RuntimeInfoHelper helper(6, 0, false);
     IRuntimeInfo* runtimeInfo = helper.GetRuntimeInfo();
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
     std::vector<SampleValueType> sampleTypeDefinitions({{"exception", "count"}});
 
     MetricsRegistry metricsRegistry;
@@ -591,15 +593,15 @@ TEST(ProfileExporterTest, MakeSureNoCrashForReallyLongCallstack)
 
 TEST(ProfileExporterTest, CheckNoEnabledProfilers)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsContentionProfilingEnabled()).Times(0).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsGarbageCollectionProfilingEnabled()).Times(0).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsHeapProfilingEnabled()).Times(0).WillOnce(Return(false));
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0);
+    EXPECT_CALL(mockConfiguration, IsContentionProfilingEnabled()).Times(0);
+    EXPECT_CALL(mockConfiguration, IsGarbageCollectionProfilingEnabled()).Times(0);
+    EXPECT_CALL(mockConfiguration, IsHeapProfilingEnabled()).Times(0);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -608,14 +610,14 @@ TEST(ProfileExporterTest, CheckNoEnabledProfilers)
 
 TEST(ProfileExporterTest, CheckAllEnabledProfilers)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(true));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(true));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(true));
     EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(1).WillOnce(Return(true));
     EXPECT_CALL(mockConfiguration, IsContentionProfilingEnabled()).Times(1).WillOnce(Return(true));
     EXPECT_CALL(mockConfiguration, IsGarbageCollectionProfilingEnabled()).Times(1).WillOnce(Return(true));
-    EnabledProfilers enabledProfilers(configuration.get(), true, true);
+    EnabledProfilers enabledProfilers(&mockConfiguration, true, true);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -630,12 +632,12 @@ TEST(ProfileExporterTest, CheckAllEnabledProfilers)
 
 TEST(ProfileExporterTest, CheckCpuIsEnabled)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(true));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0).WillOnce(Return(false));
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -644,12 +646,12 @@ TEST(ProfileExporterTest, CheckCpuIsEnabled)
 
 TEST(ProfileExporterTest, CheckWalltimeIsEnabled)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(true));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0).WillOnce(Return(false));
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -658,12 +660,12 @@ TEST(ProfileExporterTest, CheckWalltimeIsEnabled)
 
 TEST(ProfileExporterTest, CheckExceptionIsEnabled)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(true));
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0).WillOnce(Return(false));
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -672,12 +674,12 @@ TEST(ProfileExporterTest, CheckExceptionIsEnabled)
 
 TEST(ProfileExporterTest, CheckAllocationIsEnabledWhenEvents)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(1).WillOnce(Return(true));
-    EnabledProfilers enabledProfilers(configuration.get(), true, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, true, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -686,12 +688,12 @@ TEST(ProfileExporterTest, CheckAllocationIsEnabledWhenEvents)
 
 TEST(ProfileExporterTest, CheckAllocationIsDisabledWhenNoEvents)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0).WillOnce(Return(true));
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -700,12 +702,12 @@ TEST(ProfileExporterTest, CheckAllocationIsDisabledWhenNoEvents)
 
 TEST(ProfileExporterTest, CheckLockContentionIsEnabledWhenEvents)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsContentionProfilingEnabled()).Times(1).WillOnce(Return(true));
-    EnabledProfilers enabledProfilers(configuration.get(), true, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, true, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -714,12 +716,12 @@ TEST(ProfileExporterTest, CheckLockContentionIsEnabledWhenEvents)
 
 TEST(ProfileExporterTest, CheckLockContentionIsDisabledWhenNoEvents)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsContentionProfilingEnabled()).Times(0).WillOnce(Return(true));
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EXPECT_CALL(mockConfiguration, IsContentionProfilingEnabled()).Times(0);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -728,12 +730,12 @@ TEST(ProfileExporterTest, CheckLockContentionIsDisabledWhenNoEvents)
 
 TEST(ProfileExporterTest, CheckGarbageCollectionIsEnabledWhenEvents)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsGarbageCollectionProfilingEnabled()).Times(1).WillOnce(Return(true));
-    EnabledProfilers enabledProfilers(configuration.get(), true, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, true, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -742,12 +744,12 @@ TEST(ProfileExporterTest, CheckGarbageCollectionIsEnabledWhenEvents)
 
 TEST(ProfileExporterTest, CheckGarbageCollectionIsDisabledWhenNoEvents)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsGarbageCollectionProfilingEnabled()).Times(0).WillOnce(Return(true));
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EXPECT_CALL(mockConfiguration, IsGarbageCollectionProfilingEnabled()).Times(0);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -756,11 +758,11 @@ TEST(ProfileExporterTest, CheckGarbageCollectionIsDisabledWhenNoEvents)
 
 TEST(ProfileExporterTest, CheckHeapIsEnabledWhenEvents)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EnabledProfilers enabledProfilers(configuration.get(), true, true);
+    EnabledProfilers enabledProfilers(&mockConfiguration, true, true);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -769,11 +771,11 @@ TEST(ProfileExporterTest, CheckHeapIsEnabledWhenEvents)
 
 TEST(ProfileExporterTest, CheckHeapIsDisabledWhenNoEvents)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EnabledProfilers enabledProfilers(configuration.get(), false, true); // this should never happen but test it anyway
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, true); // this should never happen but test it anyway
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -782,11 +784,11 @@ TEST(ProfileExporterTest, CheckHeapIsDisabledWhenNoEvents)
 
 TEST(ProfileExporterTest, CheckHeapIsDisabledWhenHeapIsNotEnabled)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EnabledProfilers enabledProfilers(configuration.get(), true, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, true, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -795,11 +797,11 @@ TEST(ProfileExporterTest, CheckHeapIsDisabledWhenHeapIsNotEnabled)
 
 TEST(ProfileExporterTest, CheckAllocationIsEnabledWhenHeapIsEnabled)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EnabledProfilers enabledProfilers(configuration.get(), true, true);
+    EnabledProfilers enabledProfilers(&mockConfiguration, true, true);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
 
@@ -809,7 +811,7 @@ TEST(ProfileExporterTest, CheckAllocationIsEnabledWhenHeapIsEnabled)
 
 TEST(ProfileExporterTest, CheckNoCrashWhenProfileCreationFails)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     fs::path pprofTempDir;
     EXPECT_CALL(mockConfiguration, GetProfilesOutputDirectory()).WillRepeatedly(ReturnRef(pprofTempDir));
@@ -833,7 +835,7 @@ TEST(ProfileExporterTest, CheckNoCrashWhenProfileCreationFails)
     std::vector<std::pair<std::string, std::string>> tags;
     EXPECT_CALL(mockConfiguration, GetUserTags()).Times(1).WillOnce(ReturnRef(tags));
 
-    auto applicationStore = MockApplicationStore();
+    testing::NiceMock<MockApplicationStore> applicationStore;
 
     std::string runtimeId = "MyRid";
     ApplicationInfo applicationInfo{"MyApp", "myenv", "1.0.2"};
@@ -841,7 +843,7 @@ TEST(ProfileExporterTest, CheckNoCrashWhenProfileCreationFails)
 
     RuntimeInfoHelper helper(6, 0, false);
     IRuntimeInfo* runtimeInfo = helper.GetRuntimeInfo();
-    EnabledProfilers enabledProfilers(configuration.get(), false, false);
+    EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     // Empty sample type definitions will cause Profile::Create to return nullptr
     std::vector<SampleValueType> sampleTypeDefinitions;
@@ -867,61 +869,50 @@ TEST(ProfileExporterTest, CheckNoCrashWhenProfileCreationFails)
 
 struct InfoJsonTestComponents
 {
-    std::unique_ptr<IConfiguration> configuration;
-    MockConfiguration* mockConfiguration = nullptr;
-    MockApplicationStore applicationStore;
-    std::unique_ptr<RuntimeInfoHelper> runtimeInfoHelper;
-    std::unique_ptr<EnabledProfilers> enabledProfilers;
-    MetricsRegistry metricsRegistry;
-    std::unique_ptr<IMetadataProvider> metadataProvider;
-    MockMetadataProvider* mockMetadataProvider = nullptr;
-    std::unique_ptr<ISsiManager> ssiManager;
-    MockSsiManager* mockSsiManager = nullptr;
-    MockGcSettingsProvider gcSettingsProvider;
-
     fs::path pprofDir;
     std::string agentUrl = "http://localhost:8126";
     std::string host = "localhost";
     std::vector<std::pair<std::string, std::string>> tags;
+
+    testing::NiceMock<MockConfiguration> mockConfiguration;
+    testing::NiceMock<MockApplicationStore> applicationStore;
+    std::unique_ptr<RuntimeInfoHelper> runtimeInfoHelper;
+    std::unique_ptr<EnabledProfilers> enabledProfilers;
+    MetricsRegistry metricsRegistry;
+    std::optional<testing::NiceMock<MockMetadataProvider>> mockMetadataProvider;
+    std::optional<testing::NiceMock<MockSsiManager>> mockSsiManager;
+    testing::NiceMock<MockGcSettingsProvider> gcSettingsProvider;
 };
 
 std::unique_ptr<InfoJsonTestComponents> CreateInfoJsonTestComponents(bool withSsiManager, bool withMetadataProvider)
 {
     auto c = std::make_unique<InfoJsonTestComponents>();
 
-    auto [config, mockConfig] = CreateConfiguration();
-    c->configuration = std::move(config);
-    c->mockConfiguration = &mockConfig;
+    EXPECT_CALL(c->mockConfiguration, GetProfilesOutputDirectory()).WillRepeatedly(ReturnRef(c->pprofDir));
+    EXPECT_CALL(c->mockConfiguration, GetAgentUrl()).WillRepeatedly(ReturnRef(c->agentUrl));
+    EXPECT_CALL(c->mockConfiguration, GetHostname()).WillRepeatedly(ReturnRef(c->host));
+    EXPECT_CALL(c->mockConfiguration, IsAgentless()).WillRepeatedly(Return(false));
+    EXPECT_CALL(c->mockConfiguration, GetUserTags()).WillRepeatedly(ReturnRef(c->tags));
 
-    EXPECT_CALL(mockConfig, GetProfilesOutputDirectory()).WillRepeatedly(ReturnRef(c->pprofDir));
-    EXPECT_CALL(mockConfig, GetAgentUrl()).WillRepeatedly(ReturnRef(c->agentUrl));
-    EXPECT_CALL(mockConfig, GetHostname()).WillRepeatedly(ReturnRef(c->host));
-    EXPECT_CALL(mockConfig, IsAgentless()).WillRepeatedly(Return(false));
-    EXPECT_CALL(mockConfig, GetUserTags()).WillRepeatedly(ReturnRef(c->tags));
-
-    EXPECT_CALL(mockConfig, IsWallTimeProfilingEnabled()).WillRepeatedly(Return(true));
-    EXPECT_CALL(mockConfig, IsCpuProfilingEnabled()).WillRepeatedly(Return(false));
-    EXPECT_CALL(mockConfig, IsExceptionProfilingEnabled()).WillRepeatedly(Return(false));
-    EXPECT_CALL(mockConfig, IsGcThreadsCpuTimeEnabled()).WillRepeatedly(Return(false));
-    EXPECT_CALL(mockConfig, IsThreadLifetimeEnabled()).WillRepeatedly(Return(false));
-    EXPECT_CALL(mockConfig, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Auto));
+    EXPECT_CALL(c->mockConfiguration, IsWallTimeProfilingEnabled()).WillRepeatedly(Return(true));
+    EXPECT_CALL(c->mockConfiguration, IsCpuProfilingEnabled()).WillRepeatedly(Return(false));
+    EXPECT_CALL(c->mockConfiguration, IsExceptionProfilingEnabled()).WillRepeatedly(Return(false));
+    EXPECT_CALL(c->mockConfiguration, IsGcThreadsCpuTimeEnabled()).WillRepeatedly(Return(false));
+    EXPECT_CALL(c->mockConfiguration, IsThreadLifetimeEnabled()).WillRepeatedly(Return(false));
+    EXPECT_CALL(c->mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Auto));
 
     c->runtimeInfoHelper = std::make_unique<RuntimeInfoHelper>(4, 8, true);
-    c->enabledProfilers = std::make_unique<EnabledProfilers>(c->configuration.get(), false, false);
-
-    if (withSsiManager)
-    {
-        auto [ssi, mockSsi] = CreateSsiManager();
-        c->ssiManager = std::move(ssi);
-        c->mockSsiManager = &mockSsi;
-        EXPECT_CALL(mockSsi, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    }
+    c->enabledProfilers = std::make_unique<EnabledProfilers>(&c->mockConfiguration, false, false);
 
     if (withMetadataProvider)
     {
-        auto [mp, mockMp] = CreateMetadataProvider();
-        c->metadataProvider = std::move(mp);
-        c->mockMetadataProvider = &mockMp;
+        c->mockMetadataProvider.emplace();
+    }
+
+    if (withSsiManager)
+    {
+        c->mockSsiManager.emplace();
+        EXPECT_CALL(*c->mockSsiManager, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
     }
 
     EXPECT_CALL(c->gcSettingsProvider, GetMode()).WillRepeatedly(Return(GCMode::Workstation));
@@ -934,13 +925,13 @@ std::unique_ptr<ProfileExporter> CreateExporterForInfoJsonTest(InfoJsonTestCompo
     std::vector<SampleValueType> sampleTypeDefinitions({{"walltime", "nanoseconds"}});
     auto exporter = std::make_unique<ProfileExporter>(
         std::move(sampleTypeDefinitions),
-        c.mockConfiguration,
+        &c.mockConfiguration,
         &c.applicationStore,
         c.runtimeInfoHelper->GetRuntimeInfo(),
         c.enabledProfilers.get(),
         c.metricsRegistry,
-        c.metadataProvider.get(),
-        c.ssiManager.get(),
+        c.mockMetadataProvider ? &*c.mockMetadataProvider : nullptr,
+        c.mockSsiManager ? &*c.mockSsiManager : nullptr,
         nullptr,
         nullptr);
     exporter->RegisterGcSettingsProvider(&c.gcSettingsProvider);

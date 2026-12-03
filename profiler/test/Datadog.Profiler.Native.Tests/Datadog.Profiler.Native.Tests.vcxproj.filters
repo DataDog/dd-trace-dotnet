@@ -140,6 +140,15 @@
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\WindowsThreadInfo.cpp">
       <Filter>External Sources</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\WindowsThreadsCpuManager.cpp">
+      <Filter>External Sources</Filter>
+    </ClCompile>
+    <ClCompile Include="FrameStoreTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="StackSamplerLoopManagerTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="EnabledProfilersTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>

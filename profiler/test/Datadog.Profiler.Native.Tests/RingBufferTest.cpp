@@ -195,6 +195,8 @@ TEST(RingBufferTest, CheckDiscard)
     }
 }
 
+namespace
+{
 struct MyStruct
 {
     std::uint8_t ProducerId;
@@ -254,6 +256,7 @@ void reader_fun(RingBuffer* rb, std::uint64_t nbElements, std::uint64_t nbProduc
         }
     }
 }
+} // namespace
 
 TEST(RingBufferTest, MultipleProducersSingleConsumer)
 {
