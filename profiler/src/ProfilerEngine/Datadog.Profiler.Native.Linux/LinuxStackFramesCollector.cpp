@@ -117,12 +117,6 @@ StackSnapshotResultBuffer* LinuxStackFramesCollector::CollectStackSampleImplemen
     }
     else
     {
-        if (pThreadInfo->IsSignalProfilingDisabled())
-        {
-            *pHR = E_ABORT;
-            return GetStackSnapshotResult();
-        }
-
         if (_signalManager == nullptr || !_signalManager->IsHandlerInPlace())
         {
             *pHR = E_FAIL;

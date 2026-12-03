@@ -802,7 +802,7 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckTheProfilerStopWorkingIfSignalHand
     }
 }
 
-TEST_F(LinuxStackFramesCollectorFixture, SkipCrossThreadSignalWhenSignalProfilingDisabledButAllowSelfCollect)
+TEST_F(LinuxStackFramesCollectorFixture, AllowSelfCollectWhenSignalProfilingDisabled)
 {
     auto* signalManager = GetSignalManager();
     testing::NiceMock<MockConfiguration> configuration;
@@ -813,21 +813,6 @@ TEST_F(LinuxStackFramesCollectorFixture, SkipCrossThreadSignalWhenSignalProfilin
 
     // Install a custom SIGUSR1 handler after collector setup so any SIGUSR1 sent would trigger WasCallbackCalled().
     InstallHandler(SA_SIGINFO);
-
-    auto* workerThreadInfo = GetWorkerThreadInfo();
-    workerThreadInfo->DisableSignalProfiling();
-
-    std::uint32_t hr = S_OK;
-    StackSnapshotResultBuffer* buffer = nullptr;
-
-    collector.PrepareForNextCollection();
-    ASSERT_DURATION_LE(100ms, buffer = collector.CollectStackSample(workerThreadInfo, &hr));
-    EXPECT_EQ(hr, static_cast<std::uint32_t>(E_ABORT));
-    EXPECT_EQ(buffer->GetFramesCount(), 0);
-    EXPECT_FALSE(WasCallbackCalled());
-
-    auto samplingRequests = metricsRegistry.GetOrRegister<CounterMetric>("dotnet_walltime_cpu_sampling_requests");
-    EXPECT_EQ(samplingRequests->GetMetrics().front().second, 0);
 
     // Self-collection (synchronous unwinding on the current thread, e.g. ExceptionsProvider) must still work.
     auto selfThreadInfo = ManagedThreadInfo::CreateForTest(OpSysTools::GetThreadId());
@@ -845,8 +830,9 @@ TEST_F(LinuxStackFramesCollectorFixture, SkipCrossThreadSignalWhenSignalProfilin
     }
     selfThreadInfo->DisableSignalProfiling();
 
+    std::uint32_t hr = E_FAIL;
     collector.PrepareForNextCollection();
-    buffer = collector.CollectStackSample(selfThreadInfo.get(), &hr);
+    auto* buffer = collector.CollectStackSample(selfThreadInfo.get(), &hr);
     EXPECT_EQ(hr, S_OK);
     EXPECT_GT(buffer->GetFramesCount(), 0);
     EXPECT_FALSE(WasCallbackCalled());
