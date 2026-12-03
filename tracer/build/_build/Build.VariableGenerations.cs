@@ -66,8 +66,30 @@ partial class Build : NukeBuild
                        GenerateIntegrationTestsDebuggerArm64Matrices();
                    });
 
+            // Only files that FFE owns alone count, so code co-owned with another team never qualifies.
+            // Without CODEOWNERS (null) nothing counts, so every test still runs.
             bool IsFfeOwned(string file, CodeOwnersParser codeOwners)
-                => codeOwners.Match("/" + file)?.Owners.Contains(FeatureFlaggingDotnet) is true;
+                => codeOwners?.Match("/" + file)?.Owners is [FeatureFlaggingDotnet];
+
+            // Ownership comes from the target branch, so a PR can't change what counts as FFE code by editing CODEOWNERS
+            CodeOwnersParser LoadCodeOwnersFromBranch(string branch)
+            {
+                var codeOwnersPath = Path.GetTempFileName();
+                try
+                {
+                    File.WriteAllLines(codeOwnersPath, GitTasks.Git($"show {branch}:.github/CODEOWNERS", logOutput: false).Select(x => x.Text));
+                    return new CodeOwnersParser(codeOwnersPath);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warning(ex, "Unable to read CODEOWNERS from {Branch}, so no files are treated as FFE-only", branch);
+                    return null;
+                }
+                finally
+                {
+                    File.Delete(codeOwnersPath);
+                }
+            }
 
             bool CommonTracerChanges(string[] changedFiles, CodeOwnersParser codeOwners)
             {
@@ -113,6 +135,8 @@ partial class Build : NukeBuild
             void GenerateConditionVariables()
             {
                 CodeOwnersParser codeOwners = new(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "CodeOwners", "CODEOWNERS"));
+                var targetBranchCodeOwners = new Lazy<CodeOwnersParser>(
+                    () => LoadCodeOwnersFromBranch(string.IsNullOrEmpty(TargetBranch) ? ReleaseBranchForCurrentVersion() : $"origin/{TargetBranch}"));
 
                 foreach(var changedTeamValue in _changedTeamValue)
                 {
@@ -161,7 +185,7 @@ partial class Build : NukeBuild
                                 // Tests owned by the FFE team only exercise FFE code, so they don't affect the tracer
                                 if ((changedTeamValue.TeamName == TracingDotnet &&
                                      changedFile.StartsWith("tracer/test/", StringComparison.OrdinalIgnoreCase) &&
-                                     !IsFfeOwned(changedFile, codeOwners)) ||
+                                     !IsFfeOwned(changedFile, targetBranchCodeOwners.Value)) ||
                                     codeOwners.Match("/" + changedFile)?.Owners.Contains(changedTeamValue.TeamName) == true)
                                 {
                                     Logger.Information($"File {changedFile} affects {changedTeamValue.VariableName}");
@@ -214,21 +238,25 @@ partial class Build : NukeBuild
                     }
                     else
                     {
-                        // Ownership comes from the target branch, so a PR can't make itself FFE-only by editing CODEOWNERS
-                        var codeOwnersPath = Path.GetTempFileName();
-                        File.WriteAllLines(codeOwnersPath, GitTasks.Git($"show {baseBranch}:.github/CODEOWNERS", logOutput: false).Select(x => x.Text));
-                        CodeOwnersParser baseCodeOwners = new(codeOwnersPath);
+                        var baseCodeOwners = targetBranchCodeOwners.Value;
 
                         var excludedPaths = CreatePrPathsExcludeMatcher();
                         // Include rename sources so that moving non-FFE code into an FFE folder is not FFE-only
                         var changedFiles = GetGitChangedFiles(baseBranch, includeRenameSources: true)
                                           .Where(file => !excludedPaths.Match(file).HasMatches)
                                           .ToArray();
-                        // FFE-owned build code and CallTarget instrumentation can affect every stage, platform, and runtime
+                        // FFE-owned build code, CallTarget instrumentation, and the FFE code that runs at startup in every
+                        // process (even with FFE disabled) can affect every stage, platform, and runtime
+                        string[] startupFiles =
+                        [
+                            "tracer/src/Datadog.Trace/FeatureFlags/FeatureFlagsModule.cs",
+                            "tracer/src/Datadog.Trace/FeatureFlags/FeatureFlagsSettings.cs",
+                        ];
                         var nonFfeFile = changedFiles.FirstOrDefault(
                             file => !IsFfeOwned(file, baseCodeOwners)
                                  || file.StartsWith("tracer/build/", StringComparison.OrdinalIgnoreCase)
-                                 || file.StartsWith("tracer/src/Datadog.Trace/ClrProfiler/", StringComparison.OrdinalIgnoreCase));
+                                 || file.StartsWith("tracer/src/Datadog.Trace/ClrProfiler/", StringComparison.OrdinalIgnoreCase)
+                                 || startupFiles.Contains(file, StringComparer.OrdinalIgnoreCase));
 
                         if (changedFiles.Length == 0)
                         {
