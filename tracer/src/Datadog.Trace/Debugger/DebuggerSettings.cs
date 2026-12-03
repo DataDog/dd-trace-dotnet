@@ -122,12 +122,21 @@ namespace Datadog.Trace.Debugger
                                        .WithKeys(ConfigurationKeys.Debugger.UploadIntervalSeconds)
                                        .AsDouble(seconds => seconds is >= 0 and <= MaxUploadIntervalSeconds);
 
-            UploadFlushIntervalMilliseconds = uploadIntervalSeconds is { } intervalSeconds
-                                                  ? ToFlushIntervalMilliseconds(intervalSeconds)
-                                                  : config
-                                                   .WithKeys(ConfigurationKeys.Debugger.UploadFlushInterval)
-                                                   .AsInt32(DefaultUploadFlushIntervalMilliseconds, flushInterval => flushInterval >= 0)
-                                                   .Value;
+            if (uploadIntervalSeconds is { } intervalSeconds)
+            {
+                // 0 keeps its "dynamic" meaning; any other value is at least 1 ms so a tiny interval is not read as dynamic
+                UploadFlushIntervalMilliseconds = intervalSeconds == 0
+                                                      ? 0
+                                                      : Math.Max(1, (int)Math.Round(intervalSeconds * 1000, MidpointRounding.AwayFromZero));
+                telemetry.Record(ConfigurationKeys.Debugger.UploadFlushInterval, UploadFlushIntervalMilliseconds, ConfigurationOrigins.Calculated);
+            }
+            else
+            {
+                UploadFlushIntervalMilliseconds = config
+                                                 .WithKeys(ConfigurationKeys.Debugger.UploadFlushInterval)
+                                                 .AsInt32(DefaultUploadFlushIntervalMilliseconds, flushInterval => flushInterval >= 0)
+                                                 .Value;
+            }
 
             var redactedIdentifiers = config
                                  .WithKeys(ConfigurationKeys.Debugger.RedactedIdentifiers)
@@ -230,9 +239,5 @@ namespace Datadog.Trace.Debugger
         {
             return FromSource(GlobalConfigurationSource.Instance, TelemetryFactory.Config);
         }
-
-        // 0 keeps its "dynamic" meaning; any other value is at least 1 ms so a tiny interval is not read as dynamic
-        private static int ToFlushIntervalMilliseconds(double seconds)
-            => seconds == 0 ? 0 : Math.Max(1, (int)Math.Round(seconds * 1000, MidpointRounding.AwayFromZero));
     }
 }
