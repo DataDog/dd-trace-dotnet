@@ -7,6 +7,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -302,6 +303,34 @@ namespace Datadog.Trace.Tests.Debugger
             Assert.Equal(0, source.GetterCallCount);
             Assert.Equal(42, localJson["fields"]?["BackingField"]?["value"]?.Value<int>());
             Assert.Null(localJson["fields"]?["Getter"]);
+        }
+
+        [Fact]
+        public void Policy_UriTypedField_DoesNotInvokeSubclassToString()
+        {
+            var subclass = new ToStringSpyUri();
+
+            var fields = GetLocalToken(new UriFieldsHolder(subclass))["fields"];
+
+            subclass.ToStringCallCount.Should().Be(0);
+            AssertCapturedByFields(fields?["Subclass"], "Uri");
+            var plainValue = fields?["Plain"]?.Value<string>("value");
+            plainValue.Should().Be("https://example.com/plain");
+        }
+
+        [Fact]
+        public void Policy_StackTraceTypedField_DoesNotInvokeSubclassToString()
+        {
+            var subclass = new ToStringSpyStackTrace();
+
+            var fields = GetLocalToken(new StackTraceFieldsHolder(subclass))["fields"];
+
+            subclass.ToStringCallCount.Should().Be(0);
+            AssertCapturedByFields(fields?["Subclass"], "StackTrace");
+            var plain = fields?["Plain"];
+            plain.Should().NotBeNull();
+            plain["value"].Should().NotBeNull();
+            plain["fields"].Should().BeNull();
         }
 
         [Fact]
@@ -830,6 +859,14 @@ namespace Datadog.Trace.Tests.Debugger
             return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return.locals.local0");
         }
 
+        private static void AssertCapturedByFields(JToken memberJson, string declaredTypeName)
+        {
+            memberJson.Should().NotBeNull();
+            memberJson.Value<string>("type").Should().Be(declaredTypeName);
+            memberJson["value"].Should().BeNull();
+            memberJson["fields"].Should().NotBeNull();
+        }
+
         private static void DummyMethod()
         {
         }
@@ -1141,6 +1178,42 @@ namespace Datadog.Trace.Tests.Debugger
                     return 123;
                 }
             }
+        }
+
+        private sealed class ToStringSpyUri() : Uri("https://example.com/subclass")
+        {
+            public int ToStringCallCount { get; private set; }
+
+            public override string ToString()
+            {
+                ToStringCallCount++;
+                return "customer-tostring";
+            }
+        }
+
+        private sealed class ToStringSpyStackTrace : StackTrace
+        {
+            public int ToStringCallCount { get; private set; }
+
+            public override string ToString()
+            {
+                ToStringCallCount++;
+                return "customer-tostring";
+            }
+        }
+
+        private sealed class UriFieldsHolder(Uri subclass)
+        {
+            public Uri Plain { get; } = new("https://example.com/plain");
+
+            public Uri Subclass { get; } = subclass;
+        }
+
+        private sealed class StackTraceFieldsHolder(StackTrace subclass)
+        {
+            public StackTrace Plain { get; } = new();
+
+            public StackTrace Subclass { get; } = subclass;
         }
 
         private sealed class SideEffectException : Exception
