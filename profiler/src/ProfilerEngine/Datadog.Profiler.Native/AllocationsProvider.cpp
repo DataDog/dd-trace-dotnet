@@ -19,6 +19,7 @@
 #include "RawSampleTransformer.h"
 #include "SampleValueTypeProvider.h"
 
+#include <atomic>
 #include <chrono>
 
 #include "shared/src/native-src/com_ptr.h"
@@ -132,12 +133,14 @@ void AllocationsProvider::OnAllocation(uint32_t allocationKind,
 
     uint32_t hrCollectStack = E_FAIL;
     const auto result = pStackFramesCollector->CollectStackSample(threadInfo.get(), &hrCollectStack);
-    static uint64_t failureCount = 0;
-    if ((result->GetFramesCount() == 0) && (failureCount % 100 == 0))
+    static std::atomic<uint64_t> failureCount{0};
+    if (result->GetFramesCount() == 0)
     {
         // log every 100 failures (every ~10 MB worse case)
-        failureCount++;
-        Log::Warn("Failed to walk ", failureCount, " stacks for sampled allocation: ", HResultConverter::ToStringWithCode(hrCollectStack));
+        if (failureCount.fetch_add(1) % 100 == 0)
+        {
+            Log::Warn("Failed to walk ", failureCount.load(), " stacks for sampled allocation: ", HResultConverter::ToStringWithCode(hrCollectStack));
+        }
         return;
     }
 
@@ -222,12 +225,14 @@ void AllocationsProvider::OnAllocationSampled(
 
     uint32_t hrCollectStack = E_FAIL;
     const auto result = pStackFramesCollector->CollectStackSample(threadInfo.get(), &hrCollectStack);
-    static uint64_t failureCount = 0;
-    if ((result->GetFramesCount() == 0) && (failureCount % 100 == 0))
+    static std::atomic<uint64_t> failureCount{0};
+    if (result->GetFramesCount() == 0)
     {
         // log every 100 failures (every ~10 MB worse case)
-        failureCount++;
-        Log::Warn("Failed to walk ", failureCount, " stacks for sampled allocation: ", HResultConverter::ToStringWithCode(hrCollectStack));
+        if (failureCount.fetch_add(1) % 100 == 0)
+        {
+            Log::Warn("Failed to walk ", failureCount.load(), " stacks for sampled allocation: ", HResultConverter::ToStringWithCode(hrCollectStack));
+        }
         return;
     }
 
@@ -285,12 +290,14 @@ void AllocationsProvider::OnAllocation(std::chrono::nanoseconds timestamp,
     _totalAllocationsSizeMetric->Add((double_t)allocationAmount);
 
     // avoid the case where the ClrStackWalk event has been missed for the AllocationTick
-    static uint64_t failureCount = 0;
-    if ((stack.size() == 0) && (failureCount % 1000 == 0))
+    static std::atomic<uint64_t> failureCount{0};
+    if (stack.size() == 0)
     {
         // log every 1000 failures
-        failureCount++;
-        Log::Info("Failed to get ", failureCount, " call stacks for sampled allocation");
+        if (failureCount.fetch_add(1) % 1000 == 0)
+        {
+            Log::Info("Failed to get ", failureCount.load(), " call stacks for sampled allocation");
+        }
         return;
     }
 

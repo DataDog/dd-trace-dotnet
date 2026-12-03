@@ -53,9 +53,9 @@ public:
     MOCK_METHOD(void, LogMemoryBreakdown, (), (const override));
 };
 
-// Replays one allocation (as for .NET Framework events) and returns the number of queued samples.
+// Replays allocations (as for .NET Framework events) and returns the number of queued samples.
 // With classId = 0 and an unknown thread, neither the frame store nor ICorProfilerInfo4 is used.
-std::size_t ReplayOneAllocation(bool shouldQueueSamples, ISampledAllocationsListener* pListener)
+std::size_t ReplayAllocations(bool shouldQueueSamples, ISampledAllocationsListener* pListener, std::vector<uintptr_t> const& stack = {1, 2, 3}, int count = 1)
 {
     auto [configuration, mockConfiguration] = CreateConfiguration();
     EXPECT_CALL(mockConfiguration, AllocationSampleLimit()).WillRepeatedly(Return(0));
@@ -81,8 +81,10 @@ std::size_t ReplayOneAllocation(bool shouldQueueSamples, ISampledAllocationsList
         CallstackProvider(MemoryResourceManager::GetDefault()),
         shared::pmr::get_default_resource());
 
-    std::vector<uintptr_t> stack{1, 2, 3};
-    provider.OnAllocation(1ns, 42, 0, 0, "System.String", 100 * 1024, stack);
+    for (int i = 0; i < count; i++)
+    {
+        provider.OnAllocation(1ns, 42, 0, 0, "System.String", 100 * 1024, stack);
+    }
 
     return provider.GetPendingSamplesCount();
 }
@@ -94,7 +96,7 @@ TEST(AllocationsProviderTest, CheckNoSampleQueuedWhenQueuingIsDisabled)
     MockSampledAllocationsListener listener;
     EXPECT_CALL(listener, OnAllocation(_)).Times(1);
 
-    ASSERT_EQ(0, ReplayOneAllocation(false, &listener));
+    ASSERT_EQ(0, ReplayAllocations(false, &listener));
 }
 
 TEST(AllocationsProviderTest, CheckSampleQueuedWhenQueuingIsEnabledWithListener)
@@ -102,12 +104,20 @@ TEST(AllocationsProviderTest, CheckSampleQueuedWhenQueuingIsEnabledWithListener)
     MockSampledAllocationsListener listener;
     EXPECT_CALL(listener, OnAllocation(_)).Times(1);
 
-    ASSERT_EQ(1, ReplayOneAllocation(true, &listener));
+    ASSERT_EQ(1, ReplayAllocations(true, &listener));
 }
 
 TEST(AllocationsProviderTest, CheckSampleQueuedWhenQueuingIsEnabledWithoutListener)
 {
-    ASSERT_EQ(1, ReplayOneAllocation(true, nullptr));
+    ASSERT_EQ(1, ReplayAllocations(true, nullptr));
+}
+
+TEST(AllocationsProviderTest, CheckEmptyStackSamplesAreDropped)
+{
+    MockSampledAllocationsListener listener;
+    EXPECT_CALL(listener, OnAllocation(_)).Times(0);
+
+    ASSERT_EQ(0, ReplayAllocations(true, &listener, {}, 3));
 }
 
 TEST(AllocationsProviderTest, AllocationSampledWithoutAddressIsNotCounted)
