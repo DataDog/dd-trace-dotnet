@@ -401,7 +401,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                 jsonWriter.WriteStartArray();
                 arrayOpened = true;
 
-                if (TryWritePrimitiveArrayElements(source, jsonWriter, cts, limitInfo, out var writtenCount, out var timedOut, ref incompleteReasons))
+                if (TryWritePrimitiveArrayElements(source, jsonWriter, cts, limitInfo, currentDepth, out var writtenCount, out var timedOut, ref incompleteReasons))
                 {
                     // finally closes the array and writes the reason.
                     notCapturedReason = GetCollectionNotCapturedReason(enumerableInfo, collectionCount, writtenCount, enumerationCompleted: writtenCount == collectionCount, timedOut, limitInfo);

@@ -36,6 +36,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             JsonWriter jsonWriter,
             CancellationTokenSource cts,
             CaptureLimitInfo limitInfo,
+            int currentDepth,
             out int enumeratedItemCount,
             out bool stoppedByTimeout,
             ref uint incompleteReasons)
@@ -43,81 +44,87 @@ namespace Datadog.Trace.Debugger.Snapshots
             enumeratedItemCount = 0;
             stoppedByTimeout = false;
 
+            // Most collections aren't arrays: skip the type checks below, which are slow on .NET Framework.
+            if (source is not Array)
+            {
+                return false;
+            }
+
             // Exact match: array covariance lets "is int[]" match a uint[] or an enum array.
             var runtimeType = source.GetType();
             if (runtimeType == typeof(byte[]))
             {
-                return TryWriteElements((byte[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((byte[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(int[]))
             {
-                return TryWriteElements((int[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((int[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(long[]))
             {
-                return TryWriteElements((long[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((long[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(double[]))
             {
-                return TryWriteElements((double[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((double[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(char[]))
             {
-                return TryWriteElements((char[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((char[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(bool[]))
             {
-                return TryWriteElements((bool[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((bool[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(float[]))
             {
-                return TryWriteElements((float[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((float[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(decimal[]))
             {
-                return TryWriteElements((decimal[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((decimal[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(short[]))
             {
-                return TryWriteElements((short[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((short[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(uint[]))
             {
-                return TryWriteElements((uint[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((uint[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(ulong[]))
             {
-                return TryWriteElements((ulong[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((ulong[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(ushort[]))
             {
-                return TryWriteElements((ushort[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((ushort[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(sbyte[]))
             {
-                return TryWriteElements((sbyte[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((sbyte[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(IntPtr[]))
             {
-                return TryWriteElements((IntPtr[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((IntPtr[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (runtimeType == typeof(UIntPtr[]))
             {
-                return TryWriteElements((UIntPtr[])source, jsonWriter, cts, limitInfo, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((UIntPtr[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             return false;
@@ -128,6 +135,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             JsonWriter jsonWriter,
             CancellationTokenSource cts,
             CaptureLimitInfo limitInfo,
+            int currentDepth,
             out int enumeratedItemCount,
             out bool stoppedByTimeout,
             ref uint incompleteReasons)
@@ -168,8 +176,8 @@ namespace Datadog.Trace.Debugger.Snapshots
             catch (Exception e)
             {
                 // Like a failed element in the generic loop: stop, and let the caller still write the reason.
-                // SerializeObject also marks Timeout for any OperationCanceledException.
-                Log.Error(e, "Error serializing a primitive array element");
+                // For an OperationCanceledException the generic path reports Timeout and RuntimeError and writes a null value.
+                Log.Error<string, int, int>(e, "Error serializing {ElementType} array element {Index} Depth={CurrentDepth}", elementTypeName, enumeratedItemCount - 1, currentDepth);
                 if (e is OperationCanceledException)
                 {
                     DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Timeout);
