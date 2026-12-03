@@ -292,7 +292,8 @@ stages:
           fi
           COUNT=$(echo "$CHANGES" | jq -r '.value | length' || echo 0)
           echo "Commits $LABEL: $COUNT. Only $(Build.SourceVersion) is built:"
-          echo "$CHANGES" | jq -r '.value[]? | "  \(.id[0:12]) \(.author.displayName // "unknown"): \((.message // "") | split("\n")[0])"' || true
+          # Author names and messages come from commits, so stop them from being parsed as logging commands
+          echo "$CHANGES" | jq -r 'def safe: gsub("[\u0000-\u001f\u007f]"; " ") | gsub("#+"; "#") | gsub("vso\\["; "vso("); .value[]? | "  \(.id[0:12] | safe) \(.author.displayName // "unknown" | safe): \((.message // "") | split("\n")[0] | safe)"' || true
           if [[ "$COUNT" =~ ^[0-9]+$ ]] && [[ "$COUNT" -gt 1 ]]; then
             echo "##vso[task.logissue type=warning]This build covers $COUNT commits $LABEL (see 'List commits covered by this CI build' in the merge_commit_id stage). If it fails, the culprit may be any of them."
           fi
