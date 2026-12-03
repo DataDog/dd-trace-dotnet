@@ -77,7 +77,7 @@ internal static class AspNetRouteTemplate
     /// <param name="appRelativePath">The app-relative path, for example "~/home/index"</param>
     /// <returns>The index of the relative path</returns>
     internal static int GetAppRelativePathStart(string? appRelativePath)
-        => appRelativePath?.StartsWith("~", StringComparison.Ordinal) == true ? 1 : 0;
+        => appRelativePath?.StartsWith('~') == true ? 1 : 0;
 
     /// <summary>
     /// Gets the length of the virtual path root at the start of the path, without its trailing slash.
