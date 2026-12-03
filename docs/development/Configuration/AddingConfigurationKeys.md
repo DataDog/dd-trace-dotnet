@@ -226,6 +226,7 @@ These analyzers help prevent typos and ensure consistency across the codebase by
 1. **Verify generation:** Check that your key appears in the generated files
 2. **Integration tests:** Test the configuration key in real scenarios where it's used
 3. **Documentation:** Verify the `documentation` field renders correctly in the generated XML docs
+4. **Overriding keys:** If the new key overrides an existing one, test with a real `ConfigurationTelemetry` (not `NullConfigurationTelemetry`) that the existing key's latest entry has the effective value and `ConfigurationOrigins.Calculated` (see CONV-1.6 in [Codebase-Conventions.md](../for-ai/Coding-Requirements/Codebase-Conventions.md))
 
 > **Note:** Configuration keys are reported in telemetry with their raw names; the Datadog backend handles normalization, so there is no local normalization rules file to update.
 
