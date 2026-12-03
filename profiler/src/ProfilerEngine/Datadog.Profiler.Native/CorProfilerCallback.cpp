@@ -427,15 +427,20 @@ void CorProfilerCallback::InitializeServices()
         // GC profiling is needed for both GC provider and heap snapshots
         if ((_pHeapSnapshotManager != nullptr) || _pConfiguration->IsGarbageCollectionProfilingEnabled())
         {
+            // registered in the SamplesCollector only with GC profiling: otherwise, queued samples would never be drained
+            bool const shouldQueueSamples = _pConfiguration->IsGarbageCollectionProfilingEnabled();
+
             _pStopTheWorldProvider = RegisterService<StopTheWorldGCProvider>(
                 valueTypeProvider,
                 _rawSampleTransformer.get(),
+                shouldQueueSamples,
                 MemoryResourceManager::GetDefault()
             );
             _pGarbageCollectionProvider = RegisterService<GarbageCollectionProvider>(
                 valueTypeProvider,
                 _rawSampleTransformer.get(),
                 _metricsRegistry,
+                shouldQueueSamples,
                 MemoryResourceManager::GetDefault()
             );
         }
@@ -541,12 +546,14 @@ void CorProfilerCallback::InitializeServices()
             _pStopTheWorldProvider = RegisterService<StopTheWorldGCProvider>(
                 valueTypeProvider,
                 _rawSampleTransformer.get(),
+                true, // queue samples
                 MemoryResourceManager::GetDefault());
 
             _pGarbageCollectionProvider = RegisterService<GarbageCollectionProvider>(
                 valueTypeProvider,
                 _rawSampleTransformer.get(),
                 _metricsRegistry,
+                true, // queue samples
                 MemoryResourceManager::GetDefault());
         }
         else
