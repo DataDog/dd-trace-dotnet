@@ -47,11 +47,12 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
             if (OTelBaggageHelper<TTarget>.UseSafeFlow
                 && exception is null
                 && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
-                && OTelBaggageHelper<TReturn>.TryCreateFromCurrentDatadogBaggage(out var synced))
+                && OTelBaggageHelper<TReturn>.CreateBaggage is { } createBaggage)
             {
                 // In isolated safe flow, return a fresh OpenTelemetry.Baggage created from Datadog.Trace.Baggage.CurrentOrDefault
                 // without mutating any shared BaggageHolder.
-                return new CallTargetReturn<TReturn>(synced);
+                var current = Baggage.CurrentOrDefault;
+                return new CallTargetReturn<TReturn>(createBaggage(current is { Count: > 0 } ? current.AsDictionary() : null));
             }
 
             return new CallTargetReturn<TReturn>(returnValue);

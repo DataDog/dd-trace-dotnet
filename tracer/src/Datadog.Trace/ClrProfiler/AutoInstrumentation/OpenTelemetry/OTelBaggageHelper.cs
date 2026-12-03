@@ -19,28 +19,20 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
     /// </summary>
     internal static class OTelBaggageHelper<TBaggage>
     {
-        private static readonly Func<Dictionary<string, string?>?, TBaggage>? CreateBaggage = CreateFactoryDelegate(typeof(TBaggage));
         private static ILegacyApiBaggage? _legacyDefaultProxy;
+
+        public static Func<Dictionary<string, string?>?, TBaggage>? CreateBaggage { get; } = CreateFactoryDelegate(typeof(TBaggage));
 
         public static bool UseSafeFlow { get; } = DetectUseSafeFlow(typeof(TBaggage));
 
-        public static bool TryCreateFromCurrentDatadogBaggage(out TBaggage result)
-        {
-            if (CreateBaggage is null)
-            {
-                result = default!;
-                return false;
-            }
-
-            var current = Baggage.CurrentOrDefault;
-            result = CreateBaggage(current is { Count: > 0 } ? current.AsDictionary() : null);
-            return true;
-        }
-
         public static void SyncFromOTelBaggage(IReadOnlyDictionary<string, string?>? baggage)
         {
+            // We treat Datadog.Trace.Baggage.Current as the single source of truth for baggage API interoperability.
+            // In isolated safe flow, SetBaggage and RemoveBaggage already update Current via set_Current.
+            // Their integrations only sync here in legacy shared flow, where OpenTelemetry mutates the backing holder directly.
             if (UseSafeFlow)
             {
+                // Replace Datadog.Trace.Baggage.Current so async child writes do not leak to parent/forked contexts.
                 Baggage.Current = baggage is { Count: > 0 } ? new Baggage(baggage) : new Baggage();
                 return;
             }
@@ -57,15 +49,17 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
 
         public static void SyncToLegacyBaggageHolder()
         {
-            var legacyApi = GetLegacyDefaultProxy();
-            if (legacyApi is not null)
+            var legacyApi = Volatile.Read(ref _legacyDefaultProxy);
+            if (legacyApi is null)
             {
-                SyncToLegacyBaggageHolder(legacyApi);
-            }
-        }
+                if (!default(TBaggage).TryDuckCast<ILegacyApiBaggage>(out var created))
+                {
+                    return;
+                }
 
-        public static void SyncToLegacyBaggageHolder(ILegacyApiBaggage legacyApi)
-        {
+                legacyApi = Interlocked.CompareExchange(ref _legacyDefaultProxy, created, null) ?? created;
+            }
+
             var baggageHolder = legacyApi.EnsureBaggageHolder();
             baggageHolder.Baggage = legacyApi.Create(Baggage.Current.AsDictionary());
         }
@@ -96,22 +90,6 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
 
             // 3. Future OpenTelemetry.Api with legacy switch removed -> isolated safe flow.
             return true;
-        }
-
-        private static ILegacyApiBaggage? GetLegacyDefaultProxy()
-        {
-            var proxy = Volatile.Read(ref _legacyDefaultProxy);
-            if (proxy is not null)
-            {
-                return proxy;
-            }
-
-            if (default(TBaggage).TryDuckCast<ILegacyApiBaggage>(out var created))
-            {
-                return Interlocked.CompareExchange(ref _legacyDefaultProxy, created, null) ?? created;
-            }
-
-            return null;
         }
 
         private static Func<Dictionary<string, string?>?, TBaggage>? CreateFactoryDelegate(Type baggageType)

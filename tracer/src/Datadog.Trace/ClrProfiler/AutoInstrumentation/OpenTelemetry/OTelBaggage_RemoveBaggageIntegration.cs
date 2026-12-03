@@ -40,22 +40,23 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
                 && apiBaggage.TryDuckCast<ILegacyApiBaggage>(out var legacyApiBaggage)
                 && legacyApiBaggage.Baggage is null)
             {
-                OTelBaggageHelper<TInstance>.SyncToLegacyBaggageHolder(legacyApiBaggage);
+                var baggageHolder = legacyApiBaggage.EnsureBaggageHolder();
+                baggageHolder.Baggage = legacyApiBaggage.Create(Baggage.Current.AsDictionary());
             }
 
             return CallTargetState.GetDefault();
         }
 
         internal static CallTargetReturn<TReturn> OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn returnValue, Exception? exception, in CallTargetState state)
+            where TReturn : IApiBaggage
         {
             // In isolated safe flow, upstream RemoveBaggage already updates Current via set_Current (handled by OTelBaggage_SetCurrentIntegration).
             // Only sync here in legacy shared flow, where OpenTelemetry mutates the backing holder directly.
             if (!OTelBaggageHelper<TTarget>.UseSafeFlow
                 && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
-                && exception is null
-                && returnValue.TryDuckCast<IApiBaggage>(out var apiBaggage))
+                && exception is null)
             {
-                OTelBaggageHelper<TTarget>.SyncFromOTelBaggage(apiBaggage.GetBaggage());
+                OTelBaggageHelper<TTarget>.SyncFromOTelBaggage(returnValue.GetBaggage());
             }
 
             return new CallTargetReturn<TReturn>(returnValue);
