@@ -1189,7 +1189,7 @@ partial class Build
         string branch,
         Func<Microsoft.TeamFoundation.Build.WebApi.Build, string> getArtifactName,
         AbsolutePath outputDirectory,
-        BuildReason? buildReason = BuildReason.IndividualCI,
+        BuildReason? buildReason = BuildReason.IndividualCI | BuildReason.BatchedCI,
         bool completedBuildsOnly = true)
     {
         var builds = await buildHttpClient.GetBuildsAsync(
