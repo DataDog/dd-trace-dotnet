@@ -51,10 +51,9 @@ public:
 
 // Replays one allocation (as for .NET Framework events) and returns the number of queued samples.
 // With classId = 0 and an unknown thread, neither the frame store nor ICorProfilerInfo4 is used.
-std::size_t ReplayOneAllocation(bool isAllocationProfilingEnabled, ISampledAllocationsListener* pListener)
+std::size_t ReplayOneAllocation(bool shouldQueueSamples, ISampledAllocationsListener* pListener)
 {
     auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).WillRepeatedly(Return(isAllocationProfilingEnabled));
     EXPECT_CALL(mockConfiguration, AllocationSampleLimit()).WillRepeatedly(Return(0));
     EXPECT_CALL(mockConfiguration, GetUploadInterval()).WillRepeatedly(Return(60s));
     EXPECT_CALL(mockConfiguration, IsAllocationRecorderEnabled()).WillRepeatedly(Return(false));
@@ -73,6 +72,7 @@ std::size_t ReplayOneAllocation(bool isAllocationProfilingEnabled, ISampledAlloc
         nullptr,
         configuration.get(),
         pListener,
+        shouldQueueSamples,
         metricsRegistry,
         CallstackProvider(MemoryResourceManager::GetDefault()),
         shared::pmr::get_default_resource());
@@ -85,7 +85,7 @@ std::size_t ReplayOneAllocation(bool isAllocationProfilingEnabled, ISampledAlloc
 
 } // namespace
 
-TEST(AllocationsProviderTest, CheckNoSampleQueuedWhenAllocationProfilingIsDisabled)
+TEST(AllocationsProviderTest, CheckNoSampleQueuedWhenQueuingIsDisabled)
 {
     MockSampledAllocationsListener listener;
     EXPECT_CALL(listener, OnAllocation(_)).Times(1);
@@ -93,7 +93,7 @@ TEST(AllocationsProviderTest, CheckNoSampleQueuedWhenAllocationProfilingIsDisabl
     ASSERT_EQ(0, ReplayOneAllocation(false, &listener));
 }
 
-TEST(AllocationsProviderTest, CheckSampleQueuedWhenAllocationProfilingIsEnabledWithListener)
+TEST(AllocationsProviderTest, CheckSampleQueuedWhenQueuingIsEnabledWithListener)
 {
     MockSampledAllocationsListener listener;
     EXPECT_CALL(listener, OnAllocation(_)).Times(1);
@@ -101,7 +101,7 @@ TEST(AllocationsProviderTest, CheckSampleQueuedWhenAllocationProfilingIsEnabledW
     ASSERT_EQ(1, ReplayOneAllocation(true, &listener));
 }
 
-TEST(AllocationsProviderTest, CheckSampleQueuedWhenAllocationProfilingIsEnabledWithoutListener)
+TEST(AllocationsProviderTest, CheckSampleQueuedWhenQueuingIsEnabledWithoutListener)
 {
     ASSERT_EQ(1, ReplayOneAllocation(true, nullptr));
 }

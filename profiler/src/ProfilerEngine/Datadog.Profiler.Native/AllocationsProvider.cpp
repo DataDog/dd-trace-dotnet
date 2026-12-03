@@ -46,6 +46,7 @@ AllocationsProvider::AllocationsProvider(
     RawSampleTransformer* rawSampleTransformer,
     IConfiguration* pConfiguration,
     ISampledAllocationsListener* pListener,
+    bool shouldQueueSamples,
     MetricsRegistry& metricsRegistry,
     CallstackProvider pool,
     shared::pmr::memory_resource* memoryResource)
@@ -58,6 +59,7 @@ AllocationsProvider::AllocationsProvider(
         rawSampleTransformer,
         pConfiguration,
         pListener,
+        shouldQueueSamples,
         metricsRegistry,
         std::move(pool),
         memoryResource)
@@ -72,6 +74,7 @@ AllocationsProvider::AllocationsProvider(
     RawSampleTransformer* rawSampleTransformer,
     IConfiguration* pConfiguration,
     ISampledAllocationsListener* pListener,
+    bool shouldQueueSamples,
     MetricsRegistry& metricsRegistry,
     CallstackProvider pool,
     shared::pmr::memory_resource* memoryResource) :
@@ -83,6 +86,7 @@ AllocationsProvider::AllocationsProvider(
     _sampler(pConfiguration->AllocationSampleLimit(), pConfiguration->GetUploadInterval()),
     _sampleLimit(pConfiguration->AllocationSampleLimit()),
     _pConfiguration(pConfiguration),
+    _shouldQueueSamples(shouldQueueSamples),
     _callstackProvider{std::move(pool)},
     _metricsRegistry{metricsRegistry}
 {
@@ -94,10 +98,6 @@ AllocationsProvider::AllocationsProvider(
 
     // disable sub sampling when recording allocations
     _shouldSubSample = !_pConfiguration->IsAllocationRecorderEnabled();
-
-    // when only live heap profiling is enabled, this provider is not registered in the SamplesCollector:
-    // the samples would never be drained
-    _isAllocationProfilingEnabled = _pConfiguration->IsAllocationProfilingEnabled();
 }
 
 void AllocationsProvider::OnAllocation(uint32_t allocationKind,
@@ -168,7 +168,7 @@ void AllocationsProvider::OnAllocation(uint32_t allocationKind,
         _pListener->OnAllocation(rawSample);
     }
 
-    if (_isAllocationProfilingEnabled)
+    if (_shouldQueueSamples)
     {
         Add(std::move(rawSample));
     }
@@ -254,7 +254,7 @@ void AllocationsProvider::OnAllocationSampled(
         _pListener->OnAllocation(rawSample);
     }
 
-    if (_isAllocationProfilingEnabled)
+    if (_shouldQueueSamples)
     {
         Add(std::move(rawSample));
     }
@@ -360,7 +360,7 @@ void AllocationsProvider::OnAllocation(std::chrono::nanoseconds timestamp,
         _pListener->OnAllocation(rawSample);
     }
 
-    if (_isAllocationProfilingEnabled)
+    if (_shouldQueueSamples)
     {
         Add(std::move(rawSample));
     }
