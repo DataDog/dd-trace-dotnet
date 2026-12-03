@@ -691,6 +691,8 @@ Linux package assembly:
 - [ ] Run `ValidateNativeTracerGlibcCompatibility`.
 - [ ] Run `ValidateNativeProfilerGlibcCompatibility`.
 - [ ] Run `BuildDdDotnet ValidateDdDotnetGlibcCompatibility` for x64 and arm64.
+- [ ] For musl changes, run `BuildDdDotnet ValidateDdDotnetMuslCompatibility` in
+      the Alpine image.
 - [ ] If native dependencies changed, inspect final `DT_NEEDED` and version
       requirements.
 - [ ] Confirm C++ archives and external projects did not fall back to host

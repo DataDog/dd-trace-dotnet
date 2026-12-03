@@ -82,7 +82,7 @@
     <LinkerArg Include="-L&quot;$(SysrootToolchainLibPath)&quot;" />
     <LinkerArg Include="-static-libgcc" />
   </ItemGroup>
-  <ItemGroup Condition="'$(SysrootToolchainLibPath)' != '' and $(RuntimeIdentifier.StartsWith('linux-musl'))">
+  <ItemGroup Condition="'$(SysrootToolchainLibPath)' != '' and '$(SysRoot)' != '' and $(RuntimeIdentifier.StartsWith('linux-musl'))">
     <LinkerArg Include="-B&quot;$(SysRoot)/usr/lib&quot;" />
     <LinkerArg Include="-L&quot;$(SysRoot)/usr/lib&quot;" />
   </ItemGroup>
