@@ -99,6 +99,12 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
             runner.Environment.SetVariable("DOTNET_TC_CallCountThreshold", "30");
             runner.Environment.SetVariable("COMPlus_TC_QuickJitForLoops", "1");
             runner.Environment.SetVariable("DOTNET_TC_QuickJitForLoops", "1");
+
+            // By default, call counting starts only after 100ms without new tier-0 JIT activity.
+            // Background code (for example the tracer) can keep resetting this delay, so the methods
+            // never reach Tier 1 during the warmup. Disable the delay so the promotion does not depend on that activity.
+            runner.Environment.SetVariable("COMPlus_TC_CallCountingDelayMs", "0");
+            runner.Environment.SetVariable("DOTNET_TC_CallCountingDelayMs", "0");
         }
 
         private static void AssertTier1StackResolved(ProfilerTestRun run)
