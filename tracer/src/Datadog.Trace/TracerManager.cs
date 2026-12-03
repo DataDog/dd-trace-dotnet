@@ -10,6 +10,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Datadog.Trace.Activity;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.AppSec;
@@ -82,6 +83,7 @@ namespace Datadog.Trace
             ISpanEventsManager spanEventsManager,
             FeatureFlagsModule featureFlagsModule,
             ServiceRemappingHash serviceRemappingHash,
+            ActivityLeakDetector activityLeakDetector,
             ITraceProcessor[] traceProcessors = null)
         {
             Settings = settings;
@@ -89,6 +91,7 @@ namespace Datadog.Trace
             ScopeManager = scopeManager;
             Statsd = statsd;
             RuntimeMetrics = runtimeMetricsWriter;
+            ActivityLeakDetector = activityLeakDetector;
             GitMetadataTagsProvider = gitMetadataTagsProvider;
             DataStreamsManager = dataStreamsManager;
             DirectLogSubmission = directLogSubmission;
@@ -186,6 +189,11 @@ namespace Datadog.Trace
 
         public RuntimeMetricsWriter RuntimeMetrics { get; }
 
+        /// <summary>
+        /// Gets the <see cref="Activity.ActivityLeakDetector"/>, if leak detection is enabled
+        /// </summary>
+        public ActivityLeakDetector ActivityLeakDetector { get; }
+
         public ISpanEventsManager SpanEventsManager { get; }
 
         public FeatureFlagsModule FeatureFlags { get; }
@@ -275,6 +283,11 @@ namespace Datadog.Trace
                 {
                     runtimeMetricsWriterReplaced = true;
                     oldManager.RuntimeMetrics?.Dispose();
+                }
+
+                if (oldManager.ActivityLeakDetector != newManager.ActivityLeakDetector)
+                {
+                    oldManager.ActivityLeakDetector?.Dispose();
                 }
 
                 var statsdReplaced = false;
@@ -923,6 +936,7 @@ namespace Datadog.Trace
 
                     Log.Debug("Disposing RuntimeMetrics");
                     instance.RuntimeMetrics?.Dispose();
+                    instance.ActivityLeakDetector?.Dispose();
 
                     if (instance.Statsd is { } statsd)
                     {
