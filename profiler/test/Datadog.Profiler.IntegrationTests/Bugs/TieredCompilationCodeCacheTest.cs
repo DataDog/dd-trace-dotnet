@@ -62,6 +62,7 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
         public void ShouldResolveReJittedTier1FramesWithManagedCodeCache(TestAppContext app)
         {
             var runner = app.CreateRunner(_output, commandLine: ScenarioTieredCompilation, enableTracer: true);
+            runner.TestDurationInSeconds = 20;
             ConfigureTieredCpuCodeCacheRun(runner);
 
             using var agent = MockDatadogAgent.CreateHttpAgent(runner.XUnitLogger);

@@ -40,17 +40,18 @@ namespace Samples.Computer01
 
             using (var listener = new TieredCompilationEventListener())
             {
-                var sw = Stopwatch.StartNew();
+                var totalSw = Stopwatch.StartNew();
 
                 for (var i = 0; i < WarmupCallCount; i++)
                 {
                     OuterTieredCaller();
                 }
 
-                // Wait for background Tier 1 compilation to finish for the call chain.
-                // Poking the chain periodically triggers call-count tiering after the runtime delay timer elapses.
-                var deadline = TimeSpan.FromSeconds(5);
-                while (!listener.AllPromoted && sw.Elapsed < deadline && !IsEventSet())
+                // Start the polling budget after the initial call loop so one-time tracer
+                // cold-start on the first [Trace] call does not consume the Tier-1 deadline.
+                var pollSw = Stopwatch.StartNew();
+                var deadline = TimeSpan.FromSeconds(10);
+                while (!listener.AllPromoted && pollSw.Elapsed < deadline && !IsEventSet())
                 {
                     Thread.Sleep(25);
                     for (var i = 0; i < 5; i++)
@@ -59,9 +60,13 @@ namespace Samples.Computer01
                     }
                 }
 
+                pollSw.Stop();
+                totalSw.Stop();
+
                 Console.WriteLine(
-                    $"TieredCompilation warmup finished in {sw.ElapsedMilliseconds}ms " +
-                    $"(OuterLoads={listener.OuterLoads} [{listener.OuterTier}], " +
+                    $"TieredCompilation warmup finished in {totalSw.ElapsedMilliseconds}ms " +
+                    $"(PollMs={pollSw.ElapsedMilliseconds}, " +
+                    $"OuterLoads={listener.OuterLoads} [{listener.OuterTier}], " +
                     $"MiddleLoads={listener.MiddleLoads} [{listener.MiddleTier}], " +
                     $"WorkerLoads={listener.WorkerLoads} [{listener.WorkerTier}], " +
                     $"AllPromoted={listener.AllPromoted})");
