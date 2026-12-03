@@ -273,6 +273,9 @@
     <ClInclude Include="RuntimeInfoHelper.h">
       <Filter>Helpers</Filter>
     </ClInclude>
+    <ClInclude Include="ScopedSampleValuesCount.h">
+      <Filter>Helpers</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\SecurityDescriptorHelpers.h" />
     <ClInclude Include="FakeSamples.h">
       <Filter>Helpers</Filter>
