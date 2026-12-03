@@ -5,6 +5,7 @@
 
 #include "Profile.h"
 #include "ProfilerMockedInterface.h"
+#include "ScopedSampleValuesCount.h"
 
 namespace libdatadog {
 
@@ -30,7 +31,7 @@ TEST(ProfileTest, AddSample)
     auto p = CreateProfile(&configuration);
     ASSERT_NE(p, nullptr);
 
-    Sample::ValuesCount = 1;
+    ScopedSampleValuesCount valuesCount(1);
     auto s = std::make_shared<Sample>(1ns, "1", 2);
     s->AddFrame({"", "", "", 1});
     s->AddFrame({"", "", "", 2});
@@ -75,7 +76,7 @@ TEST(ProfileTest, EnsureAddFailIfWrongNumberOfValues)
     ASSERT_NE(p, nullptr);
 
     // change number of values to fail the Add
-    Sample::ValuesCount = 2;
+    ScopedSampleValuesCount valuesCount(2);
     auto s = std::make_shared<Sample>(1ns, "1", 2);
     s->AddFrame({"", "", "", 1});
     s->AddFrame({"", "", "", 2});
@@ -101,6 +102,21 @@ TEST(ProfileTest, CreateProfileReturnsNullOnEmptyValueTypes)
     testing::NiceMock<MockConfiguration> configuration;
     auto p = Profile::Create(&configuration, {}, "RealTime", "Nanoseconds", "my app");
     ASSERT_EQ(p, nullptr);
+}
+
+TEST(ProfileTest, ScopedSampleValuesCountRestoresPreviousValue)
+{
+    auto const initialCount = Sample::ValuesCount;
+    {
+        ScopedSampleValuesCount outer(3);
+        ASSERT_EQ(Sample::ValuesCount, 3u);
+        {
+            ScopedSampleValuesCount inner(1);
+            ASSERT_EQ(Sample::ValuesCount, 1u);
+        }
+        ASSERT_EQ(Sample::ValuesCount, 3u);
+    }
+    ASSERT_EQ(Sample::ValuesCount, initialCount);
 }
 
 } // namespace libdatadog
