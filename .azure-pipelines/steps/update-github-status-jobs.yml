@@ -7,6 +7,10 @@ parameters:
     type: boolean
     default: false
 
+  - name: successDescription
+    type: string
+    default: 'Run succeeded'
+
 jobs:
   - job: set_pending
     timeoutInMinutes: 60 #default value
@@ -28,21 +32,22 @@ jobs:
     - set_pending
     - ${{ each job in parameters.jobs }}:
       - ${{ job }}
-    condition: >
-      or(
-        succeeded(),
+    # With allowSkipped, a skipped job counts as success, but a canceled or timed-out job never does
+    ${{ if parameters.allowSkipped }}:
+      condition: >
         and(
-          eq('${{ parameters.allowSkipped }}', true),
-          not(failed())
+          in(dependencies.set_pending.result, 'Succeeded', 'SucceededWithIssues'),
+          in(dependencies.${{ join('.result, ''Succeeded'', ''SucceededWithIssues'', ''Skipped''), in(dependencies.', parameters.jobs) }}.result, 'Succeeded', 'SucceededWithIssues', 'Skipped')
         )
-      )
+    ${{ else }}:
+      condition: succeeded()
     steps:
     - checkout: none
     - template: update-github-status.yml
       parameters:
         checkName: $(System.StageName)
         status: 'success'
-        description: 'Run succeeded'
+        description: ${{ parameters.successDescription }}
 
   - job: set_failed
     timeoutInMinutes: 60 #default value
@@ -52,14 +57,15 @@ jobs:
       - set_pending
       - ${{ each job in parameters.jobs }}:
           - ${{ job }}
-    condition: >
-      not(or(
-        succeeded(),
-        and(
-          eq('${{ parameters.allowSkipped }}', true),
-          not(failed())
-        )
-      ))
+    # Exact negation of the set_succeeded condition
+    ${{ if parameters.allowSkipped }}:
+      condition: >
+        not(and(
+          in(dependencies.set_pending.result, 'Succeeded', 'SucceededWithIssues'),
+          in(dependencies.${{ join('.result, ''Succeeded'', ''SucceededWithIssues'', ''Skipped''), in(dependencies.', parameters.jobs) }}.result, 'Succeeded', 'SucceededWithIssues', 'Skipped')
+        ))
+    ${{ else }}:
+      condition: not(succeeded())
     steps:
     - checkout: none
     - template: update-github-status.yml

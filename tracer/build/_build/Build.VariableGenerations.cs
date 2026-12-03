@@ -24,6 +24,10 @@ partial class Build : NukeBuild
     private const string DebuggerDotnet = "@DataDog/debugger-dotnet";
     private const string ProfilerDotnet = "@DataDog/profiling-dotnet";
     private const string CiAppLibrariesDotnet = "@DataDog/ci-app-libraries-dotnet";
+    private const string FeatureFlaggingDotnet = "@DataDog/feature-flagging-and-experimentation-sdk";
+    // The default RunIntegrationTests exclusions for each OS, restricted to the FFE integration tests
+    private const string FfeIntegrationTestFilterLinux = "(FullyQualifiedName~Datadog.Trace.ClrProfiler.IntegrationTests.FeatureFlags)&(Category!=LinuxUnsupported)&(Category!=Lambda)&(Category!=AzureFunctions)";
+    private const string FfeIntegrationTestFilterWindows = "(FullyQualifiedName~Datadog.Trace.ClrProfiler.IntegrationTests.FeatureFlags)&(RunOnWindows=True)&(LoadFromGAC!=True)&(IIS!=True)&(Category!=AzureFunctions)";
 
     class ChangedTeamValue
     {
@@ -41,6 +45,8 @@ partial class Build : NukeBuild
         new ChangedTeamValue { VariableName = "isCiVisibilityChanged", TeamName = CiAppLibrariesDotnet},
     };
 
+    static private bool _isFfeOnlyChange;
+
     Target GenerateVariables
         => _ =>
         {
@@ -48,6 +54,7 @@ partial class Build : NukeBuild
                   .Unlisted()
                   .Executes(() =>
                    {
+                       // Must run first: the matrix generators below read _changedTeamValue and _isFfeOnlyChange
                        GenerateConditionVariables();
                        GenerateSmokeTestInputsChanged();
                        GenerateUnitTestFrameworkMatrices();
@@ -58,6 +65,9 @@ partial class Build : NukeBuild
                        GenerateSmokeTestsMatrices();
                        GenerateIntegrationTestsDebuggerArm64Matrices();
                    });
+
+            bool IsFfeOwned(string file, CodeOwnersParser codeOwners)
+                => codeOwners.Match("/" + file)?.Owners.Contains(FeatureFlaggingDotnet) is true;
 
             bool CommonTracerChanges(string[] changedFiles, CodeOwnersParser codeOwners)
             {
@@ -109,6 +119,8 @@ partial class Build : NukeBuild
                     GenerateConditionVariableBasedOnGitChange(changedTeamValue, codeOwners);
                 }
 
+                GenerateFfeOnlyChangeVariable();
+
                 void GenerateConditionVariableBasedOnGitChange(ChangedTeamValue changedTeamValue, CodeOwnersParser codeOwners)
                 {
                     var baseBranch = string.IsNullOrEmpty(TargetBranch) ? ReleaseBranchForCurrentVersion() : $"origin/{TargetBranch}";
@@ -146,8 +158,10 @@ partial class Build : NukeBuild
                         {
                             foreach (var changedFile in changedFiles)
                             {
+                                // Tests owned by the FFE team only exercise FFE code, so they don't affect the tracer
                                 if ((changedTeamValue.TeamName == TracingDotnet &&
-                                     changedFile.StartsWith("tracer/test/", StringComparison.OrdinalIgnoreCase)) ||
+                                     changedFile.StartsWith("tracer/test/", StringComparison.OrdinalIgnoreCase) &&
+                                     !IsFfeOwned(changedFile, codeOwners)) ||
                                     codeOwners.Match("/" + changedFile)?.Owners.Contains(changedTeamValue.TeamName) == true)
                                 {
                                     Logger.Information($"File {changedFile} affects {changedTeamValue.VariableName}");
@@ -163,6 +177,83 @@ partial class Build : NukeBuild
                     EnvironmentInfo.SetVariable(changedTeamValue.VariableName, variableValue);
                     AzurePipelines.Instance.SetOutputVariable(changedTeamValue.VariableName, variableValue);
                     changedTeamValue.IsChanged = isChanged;
+                }
+
+                // True only for a pull request into master where every changed file (ignoring pr.paths.exclude) is FFE code.
+                // Stages read RunFullMatrix and the status descriptions to run a reduced set of tests.
+                void GenerateFfeOnlyChangeVariable()
+                {
+                    const string variableName = "IsFfeOnlyChange";
+                    var isFfeOnlyChange = false;
+                    string[] forceVariables =
+                    [
+                        "run_all_test_frameworks", "perform_comprehensive_testing", "run_all_installer_tests", "run_code_coverage",
+                        .. _changedTeamValue.Select(x => $"force_run_tests_with_{x.VariableName}"),
+                    ];
+                    // A queue-time test filter or sample name asks for specific tests, so don't replace it with the FFE filter
+                    string[] testSelectionVariables = ["TEST_FILTER", "TEST_SAMPLE_NAME"];
+                    var forcedBy = forceVariables.FirstOrDefault(x => string.Equals(GetVariable(x), "true", StringComparison.OrdinalIgnoreCase))
+                                ?? testSelectionVariables.FirstOrDefault(x => !string.IsNullOrWhiteSpace(GetVariable(x)));
+                    var baseBranch = $"origin/{TargetBranch}";
+
+                    if (Environment.GetEnvironmentVariable("BUILD_REASON") != "PullRequest")
+                    {
+                        Logger.Information("{Variable} - false: not a pull request build", variableName);
+                    }
+                    else if (forcedBy is not null)
+                    {
+                        Logger.Information("{Variable} - false: {ForceVariable} was set", variableName, forcedBy);
+                    }
+                    else if (TargetBranch != "master")
+                    {
+                        Logger.Information("{Variable} - false: the target branch is {TargetBranch}, not master", variableName, TargetBranch);
+                    }
+                    else if (IsGitBaseBranch(baseBranch))
+                    {
+                        Logger.Information("{Variable} - false: building the base branch", variableName);
+                    }
+                    else
+                    {
+                        // Ownership comes from the target branch, so a PR can't make itself FFE-only by editing CODEOWNERS
+                        var codeOwnersPath = Path.GetTempFileName();
+                        File.WriteAllLines(codeOwnersPath, GitTasks.Git($"show {baseBranch}:.github/CODEOWNERS", logOutput: false).Select(x => x.Text));
+                        CodeOwnersParser baseCodeOwners = new(codeOwnersPath);
+
+                        var excludedPaths = CreatePrPathsExcludeMatcher();
+                        // Include rename sources so that moving non-FFE code into an FFE folder is not FFE-only
+                        var changedFiles = GetGitChangedFiles(baseBranch, includeRenameSources: true)
+                                          .Where(file => !excludedPaths.Match(file).HasMatches)
+                                          .ToArray();
+                        // FFE-owned build code and CallTarget instrumentation can affect every stage, platform, and runtime
+                        var nonFfeFile = changedFiles.FirstOrDefault(
+                            file => !IsFfeOwned(file, baseCodeOwners)
+                                 || file.StartsWith("tracer/build/", StringComparison.OrdinalIgnoreCase)
+                                 || file.StartsWith("tracer/src/Datadog.Trace/ClrProfiler/", StringComparison.OrdinalIgnoreCase));
+
+                        if (changedFiles.Length == 0)
+                        {
+                            Logger.Information("{Variable} - false: no changed files outside pr.paths.exclude", variableName);
+                        }
+                        else if (nonFfeFile is not null)
+                        {
+                            Logger.Information("{Variable} - false: {File} is not FFE-only code ({Team})", variableName, nonFfeFile, FeatureFlaggingDotnet);
+                        }
+                        else
+                        {
+                            isFfeOnlyChange = true;
+                            Logger.Information("{Variable} - true: all {Count} changed files are owned by {Team}", variableName, changedFiles.Length, FeatureFlaggingDotnet);
+                        }
+                    }
+
+                    _isFfeOnlyChange = isFfeOnlyChange;
+                    AzurePipelines.Instance.SetOutputVariable(variableName, isFfeOnlyChange.ToString());
+                    AzurePipelines.Instance.SetOutputVariable("RunFullMatrix", (!isFfeOnlyChange).ToString());
+                    AzurePipelines.Instance.SetOutputVariable("SkippedStageStatus", isFfeOnlyChange ? "Skipped: FFE-only diff" : "Run succeeded");
+                    AzurePipelines.Instance.SetOutputVariable("FilteredStageStatus", isFfeOnlyChange ? "Run succeeded (FFE-only diff: FFE tests only)" : "Run succeeded");
+
+                    // Azure DevOps exposes variables upper-cased in the environment, and environment lookups are case-sensitive outside Windows
+                    static string GetVariable(string name)
+                        => Environment.GetEnvironmentVariable(name) ?? Environment.GetEnvironmentVariable(name.ToUpperInvariant());
                 }
             }
 
@@ -225,6 +316,12 @@ partial class Build : NukeBuild
             // We only call this method for the tracer, ASM, and CI Visibility areas
             bool ShouldBeIncluded(string area)
             {
+                if (_isFfeOnlyChange)
+                {
+                    // The FFE integration tests are all in the Tracer area
+                    return area == TracerArea;
+                }
+
                 if (area == AsmArea)
                 {
                     return _changedTeamValue.First(x => x.TeamName == ASMDotnet).IsChanged;
@@ -260,7 +357,17 @@ partial class Build : NukeBuild
                     {
                         foreach (var area in areas)
                         {
-                            if (ShouldBeIncluded(area))
+                            if (!ShouldBeIncluded(area))
+                            {
+                                continue;
+                            }
+
+                            if (_isFfeOnlyChange)
+                            {
+                                // Matrix variables override the pipeline-level IntegrationTestFilter
+                                matrix.Add($"{targetPlatform}_{framework}_{area}", new { framework = framework, targetPlatform = targetPlatform, area = area, IntegrationTestFilter = FfeIntegrationTestFilterWindows });
+                            }
+                            else
                             {
                                 matrix.Add($"{targetPlatform}_{framework}_{area}", new { framework = framework, targetPlatform = targetPlatform, area = area });
                             }
@@ -417,7 +524,17 @@ partial class Build : NukeBuild
                             var areas = new[] { TracerArea, AsmArea, CiVisibilityArea };
                             foreach (var area in areas)
                             {
-                                if (ShouldBeIncluded(area))
+                                if (!ShouldBeIncluded(area))
+                                {
+                                    continue;
+                                }
+
+                                if (_isFfeOnlyChange)
+                                {
+                                    // Matrix variables override the pipeline-level IntegrationTestFilter
+                                    matrix.Add($"{baseImage}_{framework}_{area}", new { publishTargetFramework = framework, baseImage = baseImage, artifactSuffix = artifactSuffix, area = area, IntegrationTestFilter = FfeIntegrationTestFilterLinux });
+                                }
+                                else
                                 {
                                     matrix.Add($"{baseImage}_{framework}_{area}", new { publishTargetFramework = framework, baseImage = baseImage, artifactSuffix = artifactSuffix, area = area });
                                 }
@@ -450,7 +567,17 @@ partial class Build : NukeBuild
                         var areas = new[] { TracerArea, AsmArea, CiVisibilityArea };
                         foreach (var area in areas)
                         {
-                            if (ShouldBeIncluded(area))
+                            if (!ShouldBeIncluded(area))
+                            {
+                                continue;
+                            }
+
+                            if (_isFfeOnlyChange)
+                            {
+                                // Matrix variables override the pipeline-level IntegrationTestFilter (RunIntegrationTests adds the arm64 exclusion)
+                                matrix.Add($"{baseImage}_{framework}_{area}", new { publishTargetFramework = framework, baseImage = baseImage, artifactSuffix = artifactSuffix, area = area, IntegrationTestFilter = FfeIntegrationTestFilterLinux });
+                            }
+                            else
                             {
                                 matrix.Add($"{baseImage}_{framework}_{area}", new { publishTargetFramework = framework, baseImage = baseImage, artifactSuffix = artifactSuffix, area = area });
                             }
@@ -806,24 +933,7 @@ partial class Build : NukeBuild
            static List<string> GetTracerStagesThatWillNotRun(string[] gitChanges)
            {
                var tracerConfig = PipelineParser.GetPipelineDefinition(RootDirectory);
-
-               var tracerExcludePaths = tracerConfig.Pr?.Paths?.Exclude ?? Array.Empty<string>();
-               Logger.Information($"Found {tracerExcludePaths.Length} exclude paths for the tracer");
-
-               // Use FileSystemGlobbing to match patterns like Azure DevOps does.
-               // Azure DevOps supports wildcards (*, **, ?) and is case-sensitive.
-               var matcher = new Matcher(StringComparison.Ordinal);
-
-               foreach (var excludePath in tracerExcludePaths)
-               {
-                   // Normalize the pattern for the matcher.
-                   // Azure DevOps treats trailing slashes as "match this directory and all descendants."
-                   var pattern = excludePath.EndsWith("/")
-                       ? excludePath + "**"  // Match directory and all descendants
-                       : excludePath;        // Match the exact file or use as-is for glob patterns
-
-                   matcher.AddInclude(pattern);
-               }
+               var matcher = CreatePrPathsExcludeMatcher(tracerConfig);
 
                // if all changed files are excluded, pipelines will not run
                var allFilesAreExcluded = gitChanges.All(changed => matcher.Match(changed).HasMatches);
@@ -903,6 +1013,31 @@ partial class Build : NukeBuild
            Logger.Information("Update template at {Path}", templatePath);
        });
 
+    static Matcher CreatePrPathsExcludeMatcher(PipelineDefinition tracerConfig = null)
+    {
+        tracerConfig ??= PipelineParser.GetPipelineDefinition(RootDirectory);
+
+        var tracerExcludePaths = tracerConfig.Pr?.Paths?.Exclude ?? Array.Empty<string>();
+        Logger.Information($"Found {tracerExcludePaths.Length} exclude paths for the tracer");
+
+        // Use FileSystemGlobbing to match patterns like Azure DevOps does.
+        // Azure DevOps supports wildcards (*, **, ?) and is case-sensitive.
+        var matcher = new Matcher(StringComparison.Ordinal);
+
+        foreach (var excludePath in tracerExcludePaths)
+        {
+            // Normalize the pattern for the matcher.
+            // Azure DevOps treats trailing slashes as "match this directory and all descendants."
+            var pattern = excludePath.EndsWith("/")
+                ? excludePath + "**"  // Match directory and all descendants
+                : excludePath;        // Match the exact file or use as-is for glob patterns
+
+            matcher.AddInclude(pattern);
+        }
+
+        return matcher;
+    }
+
     static bool IsGitBaseBranch(string baseBranch)
     {
         // *****
@@ -971,11 +1106,12 @@ partial class Build : NukeBuild
         }
     }
 
-    static string[] GetGitChangedFiles(string baseBranch)
+    static string[] GetGitChangedFiles(string baseBranch, bool includeRenameSources = false)
     {
         var baseCommit = GitTasks.Git($"merge-base {baseBranch} HEAD").First().Text;
+        var renameOption = includeRenameSources ? " --no-renames" : string.Empty;
         return GitTasks
-              .Git($"diff --name-only \"{baseCommit}\"")
+              .Git($"diff --name-only{renameOption} \"{baseCommit}\"")
               .Select(output => output.Text)
               .ToArray();
     }
