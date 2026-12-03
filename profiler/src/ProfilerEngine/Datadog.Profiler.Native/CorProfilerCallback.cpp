@@ -349,6 +349,8 @@ void CorProfilerCallback::InitializeServices()
                     _rawSampleTransformer.get(),
                     _pConfiguration.get(),
                     _pLiveObjectsProvider,
+                    // registered in the SamplesCollector only with allocation profiling: otherwise, queued samples would never be drained
+                    _pConfiguration->IsAllocationProfilingEnabled(),
                     _metricsRegistry,
                     CallstackProvider(_memoryResourceManager.GetDefault()),
                     MemoryResourceManager::GetDefault()
@@ -356,7 +358,7 @@ void CorProfilerCallback::InitializeServices()
 
                 if (!_pConfiguration->IsAllocationProfilingEnabled())
                 {
-                    Log::Warn("Allocations profiling is enabled due to activated live objects profiling.");
+                    Log::Warn("Allocations are sampled to feed live heap profiling; no allocation profile is exported.");
                 }
             }
             else
@@ -377,6 +379,7 @@ void CorProfilerCallback::InitializeServices()
                 _rawSampleTransformer.get(),
                 _pConfiguration.get(),
                 nullptr, // no listener
+                true,    // queue samples
                 _metricsRegistry,
                 CallstackProvider(_memoryResourceManager.GetDefault()),
                 MemoryResourceManager::GetDefault()
@@ -513,6 +516,7 @@ void CorProfilerCallback::InitializeServices()
                 _rawSampleTransformer.get(),
                 _pConfiguration.get(),
                 nullptr, // no listener
+                true,    // queue samples
                 _metricsRegistry,
                 CallstackProvider(_memoryResourceManager.GetDefault()),
                 MemoryResourceManager::GetDefault());

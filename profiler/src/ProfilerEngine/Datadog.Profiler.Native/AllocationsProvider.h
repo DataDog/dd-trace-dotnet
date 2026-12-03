@@ -47,6 +47,7 @@ public:
         RawSampleTransformer* rawSampleTransformer,
         IConfiguration* pConfiguration,
         ISampledAllocationsListener* pListener,
+        bool shouldQueueSamples,
         MetricsRegistry& metricsRegistry,
         CallstackProvider callstackProvider,
         shared::pmr::memory_resource* memoryResource);
@@ -59,6 +60,7 @@ public:
         RawSampleTransformer* rawSampleTransformer,
         IConfiguration* pConfiguration,
         ISampledAllocationsListener* pListener,
+        bool shouldQueueSamples,
         MetricsRegistry& metricsRegistry,
         CallstackProvider callstackProvider,
         shared::pmr::memory_resource* memoryResource);
@@ -104,7 +106,7 @@ private:
     int32_t _sampleLimit;
     IConfiguration const* const _pConfiguration;
     bool _shouldSubSample;
-    bool _isAllocationProfilingEnabled;
+    bool const _shouldQueueSamples;
     std::shared_ptr<CounterMetric> _allocationsCountMetric;
     std::shared_ptr<MeanMaxMetric> _allocationsSizeMetric;
     std::shared_ptr<CounterMetric> _sampledAllocationsCountMetric;
