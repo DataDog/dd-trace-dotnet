@@ -296,7 +296,7 @@ internal struct NormalizedRouteBuilder
         {
             _sb.Append('/');
         }
-        else if (template.EndsWith("/", StringComparison.Ordinal)
+        else if (template.EndsWith('/')
               || (_absentTrailingCatchAll && _requestEndsWithSlash))
         {
             // The trailing slash is kept only when the route declares it, or when the route ends with an empty
