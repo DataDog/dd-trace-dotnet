@@ -1,6 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <ApiVersion Condition="'$(ApiVersion)' == ''">3.3.3</ApiVersion>
+    <!-- Records put by stream ARN are tagged with the stream from AWSSDK v4 on -->
+    <DefineConstants Condition="$(ApiVersion) &gt;= 4.0.0">$(DefineConstants);KINESIS_4_0_0</DefineConstants>
     <RequiresDockerDependency>All</RequiresDockerDependency>
     <!-- Required to build multiple projects with the same Configuration|Platform -->
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>

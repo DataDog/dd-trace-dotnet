@@ -409,6 +409,10 @@ namespace Datadog.Trace.Configuration
                                              .WithKeys(ConfigurationKeys.AzureEventGridBatchLinksEnabled)
                                              .AsBool(defaultValue: true);
 
+            AzureMessagingSamplingInheritanceEnabled = config
+                                                       .WithKeys(ConfigurationKeys.AzureMessagingSamplingInheritanceEnabled)
+                                                       .AsBool(defaultValue: true);
+
             AgentFeaturePollingEnabled = config
                                         .WithKeys(ConfigurationKeys.AgentFeaturePollingEnabled)
                                         .AsBool(defaultValue: true);
@@ -1134,6 +1138,12 @@ namespace Datadog.Trace.Configuration
         /// </summary>
         /// <seealso cref="ConfigurationKeys.AzureEventGridBatchLinksEnabled"/>
         public bool AzureEventGridBatchLinksEnabled { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether new Azure messaging receive traces inherit sampling decisions from linked producers.
+        /// </summary>
+        /// <seealso cref="ConfigurationKeys.AzureMessagingSamplingInheritanceEnabled"/>
+        internal bool AzureMessagingSamplingInheritanceEnabled { get; }
 
         /// <summary>
         /// Gets a value indicating whether the agent discovery service is enabled.

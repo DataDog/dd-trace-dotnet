@@ -9,7 +9,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.Transports;
@@ -137,16 +136,7 @@ internal sealed partial class TestOptimizationClient
 
         // Sanitize object list (on some cases we get a "fatal: expected object ID, got garbage" error because the object list has invalid escape chars)
         var objectsOutput = getObjectsCommand!.Output;
-        var matches = ShaRegex.Matches(objectsOutput);
-        var lstObjectsSha = new List<string>(matches.Count);
-        foreach (Match? match in matches)
-        {
-            if (match is not null)
-            {
-                lstObjectsSha.Add(match.Value);
-            }
-        }
-
+        var lstObjectsSha = GetLowercaseHexRuns(objectsOutput);
         if (lstObjectsSha.Count == 0)
         {
             // If not objects has been returned we skip the pack + upload.
