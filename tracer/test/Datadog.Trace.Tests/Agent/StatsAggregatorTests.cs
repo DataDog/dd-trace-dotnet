@@ -17,6 +17,7 @@ using Datadog.Trace.DogStatsd;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.Processors;
 using Datadog.Trace.Sampling;
+using Datadog.Trace.Tagging;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.Stats;
 using Datadog.Trace.TestHelpers.TestTracer;
@@ -229,8 +230,7 @@ namespace Datadog.Trace.Tests.Agent
                     bucket.Hits.Should().Be(1);
                     bucket.Errors.Should().Be(0);
                     bucket.TopLevelHits.Should().Be(1);
-                    bucket.ErrorSummary.GetCount().Should().Be(0);
-                    bucket.ErrorSummary.GetSum().Should().Be(0);
+                    bucket.ErrorSummary.Should().BeNull();
                     bucket.OkSummary.GetCount().Should().Be(1.0);
                     bucket.OkSummary.GetSum().Should().BeApproximately(
                         duration, duration * bucket.OkSummary.IndexMapping.RelativeAccuracy);
@@ -303,8 +303,7 @@ namespace Datadog.Trace.Tests.Agent
                     bucket.Hits.Should().Be(1);
                     bucket.Errors.Should().Be(0);
                     bucket.TopLevelHits.Should().Be(topLevelHits);
-                    bucket.ErrorSummary.GetCount().Should().Be(0);
-                    bucket.ErrorSummary.GetSum().Should().Be(0);
+                    bucket.ErrorSummary.Should().BeNull();
                     bucket.OkSummary.GetCount().Should().Be(1.0);
                     bucket.OkSummary.GetSum().Should().BeApproximately(
                         expectedOkDuration, expectedOkDuration * bucket.OkSummary.IndexMapping.RelativeAccuracy);
@@ -363,8 +362,7 @@ namespace Datadog.Trace.Tests.Agent
                 serviceBucket.Hits.Should().Be(2);
                 serviceBucket.Errors.Should().Be(0);
                 serviceBucket.TopLevelHits.Should().Be(2);
-                serviceBucket.ErrorSummary.GetCount().Should().Be(0);
-                serviceBucket.ErrorSummary.GetSum().Should().Be(0);
+                serviceBucket.ErrorSummary.Should().BeNull();
                 serviceBucket.OkSummary.GetCount().Should().Be(2.0);
                 serviceBucket.OkSummary.GetSum().Should().BeApproximately(
                     expectedOkDuration, expectedOkDuration * serviceBucket.OkSummary.IndexMapping.RelativeAccuracy);
@@ -377,8 +375,7 @@ namespace Datadog.Trace.Tests.Agent
                 httpClientServiceBucket.Hits.Should().Be(1);
                 httpClientServiceBucket.Errors.Should().Be(0);
                 httpClientServiceBucket.TopLevelHits.Should().Be(1);
-                httpClientServiceBucket.ErrorSummary.GetCount().Should().Be(0);
-                httpClientServiceBucket.ErrorSummary.GetSum().Should().Be(0);
+                httpClientServiceBucket.ErrorSummary.Should().BeNull();
                 httpClientServiceBucket.OkSummary.GetCount().Should().Be(1.0);
                 httpClientServiceBucket.OkSummary.GetSum().Should().BeApproximately(
                     expectedHttpClientOkDuration, expectedHttpClientOkDuration * httpClientServiceBucket.OkSummary.IndexMapping.RelativeAccuracy);
@@ -1435,6 +1432,156 @@ namespace Datadog.Trace.Tests.Agent
             var key = aggregator.BuildKey(span, peerTagKeys, out _, out _);
 
             key.PeerTagsHash.Should().Be(0UL);
+        }
+
+        [Fact]
+        public async Task LazySketches_OkOnlyAndErrorOnlyBuckets_AllocateOnlyUsedSketch()
+        {
+            var start = DateTimeOffset.UtcNow;
+            await using var aggregator = new StatsAggregator(Mock.Of<IApi>(), GetSettings(), Mock.Of<IDiscoveryService>(), Mock.Of<IStatsdManager>(), isOtlp: false);
+
+            var okSpan = CreateTopLevelSpan(start, "svc");
+            okSpan.OperationName = "op.ok";
+            okSpan.SetDuration(TimeSpan.FromMilliseconds(25));
+
+            var errorSpan = CreateTopLevelSpan(start, "svc");
+            errorSpan.OperationName = "op.error";
+            errorSpan.Error = true;
+            errorSpan.SetDuration(TimeSpan.FromMilliseconds(40));
+
+            aggregator.Add(okSpan, errorSpan);
+
+            var okBucket = aggregator.CurrentBuffer.Buckets[aggregator.BuildKey(okSpan)];
+            okBucket.OkSummary.Should().NotBeNull();
+            okBucket.OkSummary.GetCount().Should().Be(1.0);
+            okBucket.ErrorSummary.Should().BeNull();
+
+            var errorBucket = aggregator.CurrentBuffer.Buckets[aggregator.BuildKey(errorSpan)];
+            errorBucket.ErrorSummary.Should().NotBeNull();
+            errorBucket.ErrorSummary.GetCount().Should().Be(1.0);
+            errorBucket.OkSummary.Should().BeNull();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task PeerTags_TypedHttpTagsWithOtelAliases_MatchBothDatadogAndOtelNames(bool otelSemantics)
+        {
+            var start = DateTimeOffset.UtcNow;
+            await using var aggregator = new StatsAggregator(Mock.Of<IApi>(), GetSettings(), Mock.Of<IDiscoveryService>(), Mock.Of<IStatsdManager>(), isOtlp: false);
+
+            var httpTags = new HttpTags
+            {
+                HttpMethod = "GET",
+                HttpUrl = "https://api.example.com/v1/items",
+                Host = "api.example.com",
+                HttpStatusCode = 200,
+            };
+            var span = new Span(new SpanContext(1, 2, null, "svc"), start, httpTags, openTelemetrySemanticsEnabled: otelSemantics);
+            span.Tags.SetTag("peer.service", "orders-api");
+
+            List<StatsAggregator.PeerTagKey> peerTagKeys =
+            [
+                new(Tags.HttpMethod),
+                new(Tags.HttpRequestMethod),
+                new(Tags.HttpResponseStatusCode),
+                new(Tags.HttpStatusCode),
+                new(Tags.HttpUrl),
+                new(Tags.OutHost),
+                new(Tags.PeerService),
+                new(Tags.ServerAddress),
+                new(Tags.UrlFull),
+            ];
+
+            var key = aggregator.BuildKey(span, peerTagKeys, out var peerTagResults, out _);
+            var encodedTags = StatsAggregator.GetEncodedPeerTags(span, peerTagKeys, in peerTagResults);
+
+            DecodeTags(encodedTags).Should().Equal(
+                "http.method:GET",
+                "http.request.method:GET",
+                "http.response.status_code:200",
+                "http.status_code:200",
+                "http.url:https://api.example.com/v1/items",
+                "out.host:api.example.com",
+                "peer.service:orders-api",
+                "server.address:api.example.com",
+                "url.full:https://api.example.com/v1/items");
+
+            var expectedHash = FnvHash64.GenerateHash(encodedTags[0], FnvHash64.Version.V1A);
+            for (var i = 1; i < encodedTags.Count; i++)
+            {
+                expectedHash = FnvHash64.GenerateHash(new byte[] { 0 }, FnvHash64.Version.V1A, expectedHash);
+                expectedHash = FnvHash64.GenerateHash(encodedTags[i], FnvHash64.Version.V1A, expectedHash);
+            }
+
+            key.PeerTagsHash.Should().Be(expectedHash);
+            key.HttpMethod.Should().Be("GET");
+            key.HttpStatusCode.Should().Be(200);
+        }
+
+        [Fact]
+        public async Task PeerTags_MoreThanEightMatchedTags_SpillsToOverflowInSortedOrder()
+        {
+            var start = DateTimeOffset.UtcNow;
+            await using var aggregator = new StatsAggregator(Mock.Of<IApi>(), GetSettings(), Mock.Of<IDiscoveryService>(), Mock.Of<IStatsdManager>(), isOtlp: false);
+
+            var span = CreateTopLevelSpan(start, "svc");
+            span.SetTag(Tags.SpanKind, SpanKinds.Client);
+
+            // Set 10 peer tags in reverse order to exercise inline insertion sorting and overflow spilling (> 8).
+            var tagNames = Enumerable.Range(0, 10).Select(i => $"peer.tag.{i:D2}").ToList();
+            for (var i = tagNames.Count - 1; i >= 0; i--)
+            {
+                span.Tags.SetTag(tagNames[i], $"val-{i:D2}");
+            }
+
+            var peerTagKeys = tagNames.Select(t => new StatsAggregator.PeerTagKey(t)).ToList();
+            var key = aggregator.BuildKey(span, peerTagKeys, out var peerTagResults, out _);
+            var encodedTags = StatsAggregator.GetEncodedPeerTags(span, peerTagKeys, in peerTagResults);
+
+            DecodeTags(encodedTags).Should().Equal(tagNames.Select((t, i) => $"{t}:val-{i:D2}"));
+
+            var expectedHash = FnvHash64.GenerateHash(encodedTags[0], FnvHash64.Version.V1A);
+            for (var i = 1; i < encodedTags.Count; i++)
+            {
+                expectedHash = FnvHash64.GenerateHash(new byte[] { 0 }, FnvHash64.Version.V1A, expectedHash);
+                expectedHash = FnvHash64.GenerateHash(encodedTags[i], FnvHash64.Version.V1A, expectedHash);
+            }
+
+            key.PeerTagsHash.Should().Be(expectedHash);
+        }
+
+        [Fact]
+        public async Task PeerTags_TraceLevelTags_ResolvedFromTraceContext()
+        {
+            var start = DateTimeOffset.UtcNow;
+            await using var aggregator = new StatsAggregator(Mock.Of<IApi>(), GetSettings(), Mock.Of<IDiscoveryService>(), Mock.Of<IStatsdManager>(), isOtlp: false);
+
+            var traceContext = new TraceContext(new StubDatadogTracer())
+            {
+                Environment = "prod",
+                Origin = "synthetics",
+            };
+            var span = new Span(new SpanContext(null, traceContext, "svc"), start);
+            span.SetTag(Tags.SpanKind, SpanKinds.Client);
+            // Shadowing tag on span.Tags should not override TraceContext (matches Span.GetTag semantics).
+            span.Tags.SetTag(Tags.Env, "shadowed");
+            span.Tags.SetTag("peer.service", "upstream");
+
+            List<StatsAggregator.PeerTagKey> peerTagKeys = [new(Tags.Origin), new(Tags.Env), new("peer.service")];
+            var key = aggregator.BuildKey(span, peerTagKeys, out var peerTagResults, out _);
+            var encodedTags = StatsAggregator.GetEncodedPeerTags(span, peerTagKeys, in peerTagResults);
+
+            DecodeTags(encodedTags).Should().Equal("_dd.origin:synthetics", "env:prod", "peer.service:upstream");
+
+            var expectedHash = FnvHash64.GenerateHash(encodedTags[0], FnvHash64.Version.V1A);
+            for (var i = 1; i < encodedTags.Count; i++)
+            {
+                expectedHash = FnvHash64.GenerateHash(new byte[] { 0 }, FnvHash64.Version.V1A, expectedHash);
+                expectedHash = FnvHash64.GenerateHash(encodedTags[i], FnvHash64.Version.V1A, expectedHash);
+            }
+
+            key.PeerTagsHash.Should().Be(expectedHash);
         }
 
         [Fact]

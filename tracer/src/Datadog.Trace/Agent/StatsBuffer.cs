@@ -14,6 +14,8 @@ namespace Datadog.Trace.Agent
 {
     internal abstract class StatsBuffer
     {
+        private static readonly byte[] EmptySerializedSketchMessagePack = CreateEmptySerializedSketchMessagePack();
+
         private readonly List<StatsAggregationKey> _keysToRemove;
 
         protected StatsBuffer(ClientStatsPayload header, StatsCardinalityLimiter cardinalityLimiter, StatsCardinalityReporter cardinalityReporter, long start)
@@ -311,8 +313,30 @@ namespace Datadog.Trace.Agent
             }
         }
 
+        private static byte[] CreateEmptySerializedSketchMessagePack()
+        {
+            var emptySketch = StatsBucket.CreateSketch();
+            var size = emptySketch.ComputeSerializedSize();
+            using var stream = new MemoryStream(5 + size);
+
+            stream.WriteByte(MessagePackCode.Bin32);
+            stream.WriteByte((byte)(size >> 24));
+            stream.WriteByte((byte)(size >> 16));
+            stream.WriteByte((byte)(size >> 8));
+            stream.WriteByte((byte)size);
+
+            emptySketch.Serialize(stream);
+            return stream.ToArray();
+        }
+
         private static void SerializeSketch(Stream stream, DDSketch sketch)
         {
+            if (sketch is null || sketch.IsEmpty())
+            {
+                stream.Write(EmptySerializedSketchMessagePack, 0, EmptySerializedSketchMessagePack.Length);
+                return;
+            }
+
             var size = sketch.ComputeSerializedSize();
             stream.WriteByte(MessagePackCode.Bin32);
 
