@@ -62,7 +62,8 @@ namespace Datadog.Trace.Activity.Handlers
         public static void ActivityStarted<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags)
             where T : IActivity5
         {
-            Tracer.Instance.TracerManager.Telemetry.IntegrationRunning(integrationId);
+            var tracer = Tracer.Instance;
+            tracer.TracerManager.Telemetry.IntegrationRunning(integrationId);
 
             try
             {
@@ -72,6 +73,7 @@ namespace Datadog.Trace.Activity.Handlers
                     return;
                 }
 
+                var activeScope = tracer.ActiveScope as Scope;
                 SpanContext? parent;
                 if (IsHierarchical(activity))
                 {
@@ -79,10 +81,10 @@ namespace Datadog.Trace.Activity.Handlers
                 }
                 else
                 {
-                    parent = GetW3CParent(activity);
+                    parent = GetW3CParent(tracer, activeScope, activity);
                 }
 
-                if (CreateScope(integrationId, sourceName, activity, tags, parent) is { } scope)
+                if (CreateScope(tracer, activeScope, integrationId, sourceName, activity, tags, parent) is { } scope)
                 {
                     ActivityScopeStore.Attach(activity, scope);
                 }
@@ -107,7 +109,8 @@ namespace Datadog.Trace.Activity.Handlers
         public static void LegacyActivityStarted<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags)
             where T : IActivity
         {
-            Tracer.Instance.TracerManager.Telemetry.IntegrationRunning(integrationId);
+            var tracer = Tracer.Instance;
+            tracer.TracerManager.Telemetry.IntegrationRunning(integrationId);
 
             try
             {
@@ -122,6 +125,7 @@ namespace Datadog.Trace.Activity.Handlers
                     return;
                 }
 
+                var activeScope = tracer.ActiveScope as Scope;
                 SpanContext? parent;
                 if (IsHierarchical(activity))
                 {
@@ -129,10 +133,10 @@ namespace Datadog.Trace.Activity.Handlers
                 }
                 else
                 {
-                    parent = GetW3CParent(activity);
+                    parent = GetW3CParent(tracer, activeScope, activity);
                 }
 
-                if (CreateScope(integrationId, sourceName, activity, tags, parent) is { } scope)
+                if (CreateScope(tracer, activeScope, integrationId, sourceName, activity, tags, parent) is { } scope)
                 {
                     ActivityScopeStore.AttachLegacy(instance, scope);
                 }
@@ -149,7 +153,7 @@ namespace Datadog.Trace.Activity.Handlers
             => StringUtil.IsNullOrEmpty(activity.TraceId);
 
         // Gets the explicit parent context of a W3C Activity, or null if it doesn't have one
-        private static SpanContext? GetW3CParent<T>(T activity)
+        private static SpanContext? GetW3CParent<T>(Tracer tracer, Scope? activeScope, T activity)
             where T : IActivity
         {
             // This will be true for activities using W3C IDs which were given an explicit parent context,
@@ -166,14 +170,36 @@ namespace Datadog.Trace.Activity.Handlers
             _ = HexString.TryParseUInt64(parentSpanId, out var parentSpanIdValue);
 
             // If the explicit parent is in the active trace segment, use the local span so that we stay in
-            // the same TraceContext. Otherwise, treat it as a remote parent.
-            return FindInActiveScopeChain(parentTraceId, parentSpanIdValue)
-                ?? Tracer.Instance.CreateSpanContext(
-                       SpanContext.None,
-                       traceId: parentTraceId,
-                       spanId: parentSpanIdValue,
-                       rawTraceId: activityTraceId,
-                       rawSpanId: parentSpanId);
+            // the same TraceContext. Otherwise, the span starts a new trace chunk.
+            return FindInActiveScopeChain(activeScope, parentTraceId, parentSpanIdValue)
+                ?? CreateDetachedParent(tracer, activeScope, parentTraceId, parentSpanIdValue, activityTraceId, parentSpanId);
+
+            // Creates a parent context without a TraceContext, so the span starts a new trace chunk, just as it would for an
+            // extracted parent. If the parent is in the same trace as the active span (e.g. an Activity in another async flow),
+            // the context carries that trace's state, so the new chunk makes the same sampling decision, and propagates the
+            // same tags and tracestate. We could add to the existing TraceContext here, but it's not clear what is the more
+            // correct approach, so we can always revisit that later if needs be.
+            static SpanContext CreateDetachedParent(Tracer tracer, Scope? activeScope, TraceId traceId, ulong spanId, string rawTraceId, string rawSpanId)
+            {
+                if (activeScope?.Span is { Context.TraceContext: { } activeContext } activeSpan
+                 && activeSpan.TraceId128 == traceId)
+                {
+                    // Make the sampling decision before copying the tags, as it adds the sampling tags (e.g. _dd.p.dm, _dd.p.ksr)
+                    var samplingPriority = activeContext.GetOrMakeSamplingDecision();
+
+                    // The new TraceContext takes ownership of the tags collection, so it must be a copy
+                    var propagatedTags = new TraceTagCollection(activeContext.Tags);
+
+                    return new SpanContext(traceId, spanId, samplingPriority, tracer.DefaultServiceName, activeContext.Origin, rawTraceId, rawSpanId)
+                    {
+                        PropagatedTags = propagatedTags,
+                        AdditionalW3CTraceState = activeContext.AdditionalW3CTraceState,
+                        OtelTraceState = activeContext.OtelTraceState,
+                    };
+                }
+
+                return new SpanContext(traceId, spanId, samplingPriority: null, tracer.DefaultServiceName, origin: null, rawTraceId, rawSpanId);
+            }
         }
 
         // Gets the context of the in-process Parent of a hierarchical Activity, or null if it doesn't have one.
@@ -225,7 +251,7 @@ namespace Datadog.Trace.Activity.Handlers
         }
 
         // Creates and activates the span for a newly started Activity, or returns null if the Activity should be ignored
-        private static Scope? CreateScope<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, SpanContext? parent)
+        private static Scope? CreateScope<T>(Tracer tracer, Scope? activeScope, IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, SpanContext? parent)
             where T : IActivity
         {
             TraceId traceId = default;
@@ -241,7 +267,7 @@ namespace Datadog.Trace.Activity.Handlers
             if (parent is null
              && activitySpanId is not null
              && activityTraceId is not null
-             && Tracer.Instance.ActiveScope?.Span is Span activeSpan
+             && activeScope?.Span is { } activeSpan
              && (activity.Parent is not { } activityParent || activityParent.DuckCast<ActivityParent>().StartTimeUtc <= activeSpan.StartTime.UtcDateTime + ParentReorderingClockSkewTolerance))
             {
                 // We ensure the activity follows the same TraceId as the span
@@ -294,7 +320,7 @@ namespace Datadog.Trace.Activity.Handlers
             // We check if we have to ignore the activity by the operation name value
             if (IgnoreActivityHandler.ShouldIgnoreByOperationName(activity.OperationName))
             {
-                IgnoreActivityHandler.IgnoreActivity(activity, Tracer.Instance.ActiveScope?.Span as Span);
+                IgnoreActivityHandler.IgnoreActivity(activity, activeScope?.Span);
                 return null;
             }
 
@@ -307,7 +333,7 @@ namespace Datadog.Trace.Activity.Handlers
                 return null;
             }
 
-            var span = Tracer.Instance.StartSpan(
+            var span = tracer.StartSpan(
                 activity.OperationName,
                 tags: tags ?? new OpenTelemetryTags(),
                 parent: parent,
@@ -317,8 +343,8 @@ namespace Datadog.Trace.Activity.Handlers
                 rawTraceId: rawTraceId,
                 rawSpanId: rawSpanId);
 
-            Tracer.Instance.TracerManager.Telemetry.IntegrationGeneratedSpan(integrationId);
-            return Tracer.Instance.ActivateSpan(span, finishOnClose: false);
+            tracer.TracerManager.Telemetry.IntegrationGeneratedSpan(integrationId);
+            return tracer.ActivateSpan(span, finishOnClose: false);
         }
 
         /// <summary>
@@ -326,14 +352,14 @@ namespace Datadog.Trace.Activity.Handlers
         /// This handles in-process activities created with an explicit parent context, e.g.
         /// <c>StartActivity(name, kind, Activity.Current.Context)</c>, which have no <c>Parent</c> object.
         /// </summary>
-        private static SpanContext? FindInActiveScopeChain(TraceId traceId, ulong spanId)
+        private static SpanContext? FindInActiveScopeChain(Scope? activeScope, TraceId traceId, ulong spanId)
         {
             if (traceId == TraceId.Zero || spanId == 0)
             {
                 return null;
             }
 
-            var scope = Tracer.Instance.ActiveScope as Scope;
+            var scope = activeScope;
             for (var depth = 0; scope is not null && depth < MaxParentSearchDepth; depth++, scope = scope.Parent)
             {
                 var span = scope.Span;
