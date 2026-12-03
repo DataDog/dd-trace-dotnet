@@ -189,6 +189,10 @@ namespace Datadog.Trace.Tagging
         }
 
         public virtual string? GetTag(string key)
+            => GetAdditionalTag(key);
+
+        // Distinguishes additional tags from generated integration properties.
+        internal string? GetAdditionalTag(string key)
         {
             var tags = Volatile.Read(ref _tags);
             if (tags is not null)

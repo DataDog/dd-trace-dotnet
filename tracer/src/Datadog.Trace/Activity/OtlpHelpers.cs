@@ -31,12 +31,15 @@ namespace Datadog.Trace.Activity
         internal const string OpenTelemetryErrorStack = "exception.stacktrace";
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(OtlpHelpers));
+        private static readonly string[] ReservedSpanAttributes = ["operation.name", "service.name", "resource.name", "span.type", "analytics.event"];
 
         internal static void UpdateSpanFromActivity<TInner>(TInner activity, TraceSpan span, bool openTelemetrySemanticsEnabled = false)
             where TInner : IActivity
         {
             AgentConvertSpan(activity, span, openTelemetrySemanticsEnabled);
         }
+
+        internal static bool IsReservedSpanAttribute(string key) => Array.IndexOf(ReservedSpanAttributes, key) >= 0;
 
         // See trace agent func convertSpan: https://github.com/DataDog/datadog-agent/blob/67c353cff1a6a275d7ce40059aad30fc6a3a0bc1/pkg/trace/api/otlp.go#L459
         private static void AgentConvertSpan<TInner>(TInner activity, TraceSpan span, bool openTelemetrySemanticsEnabled)
@@ -90,6 +93,18 @@ namespace Datadog.Trace.Activity
                 // metadata is converted below; copying would duplicate storage and
                 // miss mutations made by subsequent ActivityStopped callbacks.
                 tags.OtelStatusCode = activityStore.GetTag("otel.status_code");
+                if (!openTelemetrySemanticsEnabled && activity6 is not null)
+                {
+                    // These attributes control Datadog metadata, while ordinary
+                    // attributes remain exclusively in live Activity storage.
+                    foreach (var key in ReservedSpanAttributes)
+                    {
+                        if (activity6.GetTagItem(key) is { } value)
+                        {
+                            SetTagObject(span, key, value);
+                        }
+                    }
+                }
             }
             else if (activity5 is not null)
             {
@@ -135,7 +150,7 @@ namespace Datadog.Trace.Activity
             // Later: Support config 'span_name_remappings'
             if (string.IsNullOrEmpty(span.OperationName))
             {
-                span.OperationName = OperationNameMapper.GetOperationName(tags);
+                span.OperationName = OperationNameMapper.GetOperationName(activityStore ?? tags);
             }
 
             // TODO: Add container tags from attributes if the tag isn't already in the span

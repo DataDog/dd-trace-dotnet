@@ -307,22 +307,7 @@ namespace Datadog.Trace
         }
 
         private Scope StartActiveManual(string operationName, ISpanContext parent, DateTimeOffset? startTime, bool finishOnClose)
-        {
-            if (!Settings.ExperimentalFeaturesEnabled.Contains(ActivityBackingStore.FeatureName))
-            {
-                return StartActiveInternal(operationName, parent, startTime: startTime, finishOnClose: finishOnClose);
-            }
-
-            parent ??= DistributedTracer.Instance.GetSpanContext() ?? TracerManager.ScopeManager.Active?.Span?.Context;
-            var activityBackingStore = ActivityBackingStore.TryStart(this, operationName, parent, startTime);
-            if (activityBackingStore is null)
-            {
-                return StartActiveInternal(operationName, parent, startTime: startTime, finishOnClose: finishOnClose);
-            }
-
-            var span = CreateSpan(operationName, activityBackingStore.Context, tags: null, startTime, addToTraceContext: true, links: null, activityBackingStore);
-            return ActivateSpan(span, finishOnClose);
-        }
+            => StartActiveInternal(operationName, parent, startTime: startTime, finishOnClose: finishOnClose);
 
         internal SpanContext CreateSpanContext(ISpanContext parent = null, string serviceName = null, TraceId traceId = default, ulong spanId = 0, string rawTraceId = null, string rawSpanId = null, string serviceNameSource = null)
         {
@@ -442,22 +427,32 @@ namespace Datadog.Trace
         /// </remarks>
         internal TraceSpan StartSpan(string operationName, ITags tags = null, ISpanContext parent = null, string serviceName = null, string serviceNameSource = null, DateTimeOffset? startTime = null, TraceId traceId = default, ulong spanId = 0, string rawTraceId = null, string rawSpanId = null, bool addToTraceContext = true, IEnumerable<SpanLink> links = null)
         {
+            if (Settings.ExperimentalFeaturesEnabled.Contains(ActivityBackingStore.FeatureName))
+            {
+                parent ??= DistributedTracer.Instance.GetSpanContext() ?? TracerManager.ScopeManager.Active?.Span?.Context;
+                var store = ActivityBackingStore.TryStart(this, operationName, parent, startTime, tags, serviceName, serviceNameSource, traceId, spanId, rawTraceId, rawSpanId);
+                if (store is not null)
+                {
+                    return CreateSpan(operationName, store.Context, tags, startTime, addToTraceContext, links, store);
+                }
+            }
+
             var spanContext = CreateSpanContext(parent, serviceName, traceId, spanId, rawTraceId, rawSpanId, serviceNameSource);
             return CreateSpan(operationName, spanContext, tags, startTime, addToTraceContext, links, activityBackingStore: null);
         }
 
-        internal TraceSpan StartSpanFromActivity(IActivity activity, SpanContext parent, TraceId traceId, ulong spanId, string rawTraceId, string rawSpanId)
+        internal TraceSpan StartSpanFromActivity(IActivity activity, SpanContext parent, TraceId traceId, ulong spanId, string rawTraceId, string rawSpanId, ITags tags)
         {
             var context = CreateSpanContext(parent, traceId: traceId, spanId: spanId, rawTraceId: rawTraceId, rawSpanId: rawSpanId);
             var store = ActivityBackingStore.TryAdopt(activity, context);
-            return CreateSpan(activity.OperationName, context, store ?? (ITags)new OpenTelemetryTags(), (DateTimeOffset)activity.StartTimeUtc, addToTraceContext: true, links: null, store);
+            return CreateSpan(activity.OperationName, context, tags ?? (store is null ? new OpenTelemetryTags() : null), (DateTimeOffset)activity.StartTimeUtc, addToTraceContext: true, links: null, store);
         }
 
         private TraceSpan CreateSpan(string operationName, SpanContext spanContext, ITags tags, DateTimeOffset? startTime, bool addToTraceContext, IEnumerable<SpanLink> links, ActivityBackingStore activityBackingStore)
         {
             TraceSpan span = activityBackingStore is null
                                  ? new TraceSpan(spanContext, startTime, tags, links, Settings.OtelSemanticsEnabled)
-                                 : new ActivityBackedSpan(activityBackingStore, Settings.OtelSemanticsEnabled);
+                                 : new ActivityBackedSpan(activityBackingStore, Settings.OtelSemanticsEnabled, tags, links);
             span.OperationName = operationName;
 
             // Apply any global tags

@@ -322,7 +322,7 @@ internal static class OtlpMapper
 
         // Write span tags
         var tagWriter = new TagWriter<TState>(state, writeKeyValue, tagProcessors, count, limit, openTelemetrySemanticsEnabled, resourceGlobalTags);
-        spanModel.Span.Tags.EnumerateTags(ref tagWriter, openTelemetrySemanticsEnabled);
+        spanModel.Span.TagStorage.EnumerateTags(ref tagWriter, openTelemetrySemanticsEnabled);
         count = tagWriter.Count;
         droppedAttributesCount += tagWriter.DroppedCount;
         state = tagWriter.State;
@@ -330,7 +330,7 @@ internal static class OtlpMapper
         // Write span metrics
         // Note: I could have done this earlier but I wanted to simulate the same behavior as the MessagePack formatter.
         var metricsWriter = new TagWriter<TState>(state, writeKeyValue, tagProcessors, count, limit, openTelemetrySemanticsEnabled);
-        spanModel.Span.Tags.EnumerateMetrics(ref metricsWriter);
+        spanModel.Span.TagStorage.EnumerateMetrics(ref metricsWriter);
         count = metricsWriter.Count;
         droppedAttributesCount += metricsWriter.DroppedCount;
         state = metricsWriter.State;

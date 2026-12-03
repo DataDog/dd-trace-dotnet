@@ -174,7 +174,7 @@ namespace Datadog.Trace.Agent.MessagePack
                 len++;
             }
 
-            var hasMetaStruct = span.Tags.HasMetaStruct();
+            var hasMetaStruct = span.TagStorage.HasMetaStruct();
             if (hasMetaStruct)
             {
                 len++;
@@ -479,7 +479,7 @@ namespace Datadog.Trace.Agent.MessagePack
 
             var temporaryBytes = new byte[256];
             var tagWriter = new TagWriter(this, null, temporaryBytes, 0);
-            model.Span.Tags.EnumerateMetaStruct(ref tagWriter);
+            model.Span.TagStorage.EnumerateMetaStruct(ref tagWriter);
             temporaryBytes = tagWriter.Bytes;
             Array.Resize(ref temporaryBytes, tagWriter.Offset);
 
@@ -513,7 +513,7 @@ namespace Datadog.Trace.Agent.MessagePack
 
             // Write span tags
             var tagWriter = new TagWriter(this, tagProcessors, bytes, offset);
-            span.Tags.EnumerateTags(ref tagWriter, span.OpenTelemetrySemanticsEnabled);
+            span.TagStorage.EnumerateTags(ref tagWriter, span.OpenTelemetrySemanticsEnabled);
             bytes = tagWriter.Bytes;
             offset = tagWriter.Offset;
             count += tagWriter.Count;
@@ -867,7 +867,7 @@ namespace Datadog.Trace.Agent.MessagePack
 
             // Write span metrics
             var tagWriter = new TagWriter(this, tagProcessors, bytes, offset);
-            span.Tags.EnumerateMetrics(ref tagWriter);
+            span.TagStorage.EnumerateMetrics(ref tagWriter);
             bytes = tagWriter.Bytes;
             offset = tagWriter.Offset;
             count += tagWriter.Count;

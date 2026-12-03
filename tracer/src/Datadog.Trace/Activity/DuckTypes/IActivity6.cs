@@ -20,6 +20,8 @@ namespace Datadog.Trace.Activity.DuckTypes
         object? Current { get; set; }
 
         // Activity's duration setter is non-public; duck typing provides access to it.
+        // This depends on DiagnosticSource's implementation and must be checked on
+        // upgrades together with ActivityBackingStore.Finish's Stop/sentinel logic.
         new TimeSpan Duration { get; set; }
 
         object Start();

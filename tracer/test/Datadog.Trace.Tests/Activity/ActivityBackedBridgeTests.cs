@@ -17,6 +17,7 @@ using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DuckTyping;
+using Datadog.Trace.Tagging;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Tests.Agent;
@@ -70,6 +71,7 @@ public class ActivityBackedBridgeTests
         SD.ActivitySource.AddActivityListener(processor);
         using var source = new SD.ActivitySource(SourceName);
         var root = tracer.StartActiveInternal("root");
+        var ambient = SD.Activity.Current;
         var activity = source.StartActivity("work.compute");
         activity.Should().NotBeNull();
         var scope = tracer.InternalActiveScope;
@@ -78,6 +80,7 @@ public class ActivityBackedBridgeTests
         span.Context.RawSpanId.Should().Be(activity.SpanId.ToHexString());
         span.Context.ParentId.Should().Be(root.Span.SpanId);
         SD.Activity.Current.Should().BeSameAs(activity);
+        span.SetMetric("item", 1);
         activity.SetTag("shared", "from-activity");
         activity.SetTag("item", 42);
         activity.AddEvent(new SD.ActivityEvent("work.started"));
@@ -102,7 +105,7 @@ public class ActivityBackedBridgeTests
         activity.Stop();
 
         stopped.Should().Be(1);
-        SD.Activity.Current.Should().BeNull();
+        SD.Activity.Current.Should().BeSameAs(ambient);
         tracer.InternalActiveScope.Should().BeSameAs(root);
         span.IsFinished.Should().BeTrue();
         span.Duration.Should().Be(activity.Duration);
@@ -117,6 +120,71 @@ public class ActivityBackedBridgeTests
         var exported = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(bytes).Single(s => s.SpanId == span.SpanId);
         exported.GetTag("processor.end").Should().Be(enabled ? "late" : null);
         exported.Metrics["item"].Should().Be(42);
+    }
+
+    [Fact]
+    public async Task AdoptedActivityPreservesReservedMetadataAndLiveArrayConversion()
+    {
+        var settings = new TracerSettings();
+        settings.ExperimentalFeaturesEnabled.Add(ActivityBackingStore.FeatureName);
+        var writer = new Mock<IAgentWriter>();
+        await using var tracer = TracerHelper.Create(settings, writer.Object);
+        Tracer.UnsafeSetTracerInstance(tracer);
+        using var bridge = Listen();
+        using var root = tracer.StartActiveInternal("root");
+        using var source = new SD.ActivitySource(SourceName);
+        using var activity = source.StartActivity("original", SD.ActivityKind.Server);
+        var span = tracer.InternalActiveScope.Span;
+        activity.SetTag("operation.name", "Custom.Operation");
+        activity.SetTag("resource.name", "custom resource");
+        activity.SetTag("service.name", "custom-service");
+        activity.SetTag("span.type", "custom-type");
+        activity.SetTag("numbers", new[] { 1, 2 });
+        activity.SetTag("booleans", new[] { false, true });
+        activity.SetTag("empty", Array.Empty<string>());
+        span.ActivityBackingStore.SetResourceAttribute("service.name", "resource-service");
+        span.SetMetric("numbers.0", 99);
+        activity.Stop();
+
+        span.OperationName.Should().Be("custom.operation");
+        span.ResourceName.Should().Be("custom resource");
+        span.ServiceName.Should().Be("custom-service");
+        span.Type.Should().Be("custom-type");
+        activity.GetTagItem("service.name").Should().Be("custom-service");
+        activity.SetTag("numbers", new[] { 3, 4 });
+        span.GetMetric("numbers.0").Should().Be(3);
+        root.Close();
+
+        var trace = (SpanCollection)writer.Invocations.Single(i => i.Method.Name == nameof(IAgentWriter.WriteTrace)).Arguments[0];
+        var bytes = MessagePackSerializer.Serialize(new TraceChunkModel(trace), SpanFormatterResolver.Instance);
+        var exported = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(bytes).Single(s => s.SpanId == span.SpanId);
+        exported.Metrics["numbers.0"].Should().Be(3);
+        exported.Metrics["numbers.1"].Should().Be(4);
+        exported.GetTag("booleans.0").Should().Be("false");
+        exported.GetTag("booleans.1").Should().Be("true");
+        exported.GetTag("empty").Should().Be("[]");
+        exported.Tags.Should().NotContainKey("operation.name");
+        exported.GetTag("service.name").Should().Be("resource-service");
+    }
+
+    [Fact]
+    public async Task SpecializedBridgeReadsLiveActivityTagsForOperationMetadata()
+    {
+        var settings = new TracerSettings();
+        settings.ExperimentalFeaturesEnabled.Add(ActivityBackingStore.FeatureName);
+        await using var tracer = TracerHelper.CreateWithFakeAgent(settings);
+        Tracer.UnsafeSetTracerInstance(tracer);
+        using var bridge = Listen(new OpenTelemetryTags(), IntegrationId.Quartz);
+        using var source = new SD.ActivitySource(SourceName);
+        var activity = source.StartActivity("request", SD.ActivityKind.Server);
+        var span = tracer.InternalActiveScope.Span;
+        span.Should().BeOfType<ActivityBackedSpan>();
+        activity.SetTag("http.request.method", "GET");
+
+        activity.Stop();
+
+        span.OperationName.Should().Be("http.server.request");
+        span.GetTag("http.request.method").Should().Be("GET");
     }
 
     [Fact]
@@ -156,13 +224,13 @@ public class ActivityBackedBridgeTests
         return mapping;
     }
 
-    private static SD.ActivityListener Listen()
+    private static SD.ActivityListener Listen(OpenTelemetryTags tags = null, IntegrationId integrationId = IntegrationId.OpenTelemetry)
     {
         var listener = new SD.ActivityListener
         {
             ShouldListenTo = source => source.Name == SourceName,
             Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => SD.ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStarted = activity => ActivityHandlerCommon.ActivityStarted(IntegrationId.OpenTelemetry, SourceName, activity.DuckCast<IActivity6>(), tags: null, out _),
+            ActivityStarted = activity => ActivityHandlerCommon.ActivityStarted(integrationId, SourceName, activity.DuckCast<IActivity6>(), tags, out _),
             ActivityStopped = activity => ActivityHandlerCommon.ActivityStopped(SourceName, activity.DuckCast<IActivity6>()),
         };
         SD.ActivitySource.AddActivityListener(listener);

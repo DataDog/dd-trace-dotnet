@@ -236,8 +236,8 @@ namespace Datadog.Trace.Activity.Handlers
             static Scope CreateScopeFromActivity(IntegrationId integrationId, T activity, OpenTelemetryTags? tags, SpanContext? parent, TraceId traceId, ulong spanId, string? rawTraceId, string? rawSpanId)
             {
                 var tracer = Tracer.Instance;
-                var span = integrationId == IntegrationId.OpenTelemetry && tags is null && tracer.Settings.ExperimentalFeaturesEnabled.Contains(ActivityBackingStore.FeatureName)
-                    ? tracer.StartSpanFromActivity(activity, parent, traceId, spanId, rawTraceId, rawSpanId)
+                var span = tracer.Settings.ExperimentalFeaturesEnabled.Contains(ActivityBackingStore.FeatureName)
+                    ? tracer.StartSpanFromActivity(activity, parent, traceId, spanId, rawTraceId, rawSpanId, tags)
                     : tracer.StartSpan(
                         activity.OperationName,
                         tags: tags ?? new OpenTelemetryTags(),

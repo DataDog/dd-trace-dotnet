@@ -14,6 +14,9 @@ namespace Datadog.Trace.Activity.DuckTypes
         // Note that TraceId and SpanId will not be null when using W3C IDs, but they
         // _Can_ be nullable when using Hierarchical IDs. Also note that IW3CActivity
         // could be using _either_ type of ID
+        // Runtime dependency: these are private DiagnosticSource fields, not public
+        // writable ID properties. Field names/layout and formatted-ID caching can
+        // change; ActivityBackingStore's reserved-ID start path depends on them.
         [DuckField(Name = "_traceId")]
         string? TraceId { get; set; }
 

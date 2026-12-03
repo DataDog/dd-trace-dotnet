@@ -20,11 +20,12 @@ using Datadog.Trace.Logging;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Util;
+using Datadog.Trace.Util.Json;
 
 namespace Datadog.Trace.Activity;
 
 /// <summary>
-/// Provides live Activity storage for manual spans and adopted application Activities.
+/// Provides live Activity storage for Datadog spans and adopted application Activities.
 /// DiagnosticSource remains an optional dependency, including on .NET Framework.
 /// </summary>
 internal sealed class ActivityBackingStore : OpenTelemetryTags
@@ -39,6 +40,7 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
     private IActivity6? _activity;
     private string _resourceName;
     private TimeSpan _duration;
+    private int _durationWasClamped;
     private ActivityEventCollection? _events;
 
     private ActivityBackingStore(IActivity6 activity, SpanContext context, bool ownsActivity = true)
@@ -80,9 +82,15 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
 
     internal TimeSpan Duration
     {
-        get => TryGetActivity(out var activity) ? activity.Duration : _duration;
+        get
+        {
+            var duration = TryGetActivity(out var activity) ? activity.Duration : _duration;
+            return Volatile.Read(ref _durationWasClamped) != 0 && duration == TimeSpan.FromTicks(1) ? TimeSpan.Zero : duration;
+        }
+
         set
         {
+            Volatile.Write(ref _durationWasClamped, 0);
             _duration = value;
             if (TryGetActivity(out var activity))
             {
@@ -93,19 +101,28 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
 
     internal SpanContext Context { get; }
 
+    internal ITags? IntegrationTags { get; set; }
+
+    internal bool OpenTelemetrySemanticsEnabled { get; set; }
+
     internal object? PreviousActivity { get; set; }
 
     // The view reads Activity.Events on every enumeration, including after stop callbacks.
     // No second event list or completion-time snapshot is retained by Datadog.
     internal IReadOnlyCollection<SpanEvent>? Events => TryGetActivity(out var activity) && activity.HasEvents() ? _events ??= new ActivityEventCollection(this) : null;
 
-    public override string? GetTag(string key) => base.GetTag(key) ?? (TryGetActivity(out var activity) ? activity.GetTagItem(key) as string : null);
+    public override string? GetTag(string key)
+        => (TryGetActivity(out var activity) ? GetActivityTag(activity, key) : null) ?? IntegrationTags?.GetTag(key) ?? base.GetTag(key);
 
     public override void SetTag(string key, string? value)
     {
+        // Preserve generated-property setters used by typed integration tags.
+        // Those properties stay authoritative as integrations update them directly.
+        IntegrationTags?.SetTag(key, value);
         if (TryGetActivity(out var activity))
         {
-            activity.SetTag(key, value);
+            var additional = IntegrationTags is null || (IntegrationTags is TagsList tags && tags.GetAdditionalTag(key) is not null);
+            activity.SetTag(key, additional ? value : null);
         }
         else
         {
@@ -115,19 +132,21 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
 
     public override void EnumerateTags<TProcessor>(ref TProcessor processor, bool openTelemetrySemanticsEnabled)
     {
-        base.EnumerateTags(ref processor, openTelemetrySemanticsEnabled);
         if (!TryGetActivity(out var activity))
         {
+            IntegrationTags?.EnumerateTags(ref processor, openTelemetrySemanticsEnabled);
+            base.EnumerateTags(ref processor, openTelemetrySemanticsEnabled);
             return;
         }
 
-        foreach (var tag in activity.TagObjects)
-        {
-            if (base.GetTag(tag.Key) is not null)
-            {
-                continue;
-            }
+        var filter = new TagFilter<TProcessor>(processor, activity, IntegrationTags, filterIntegration: true, remapReservedKeys: !OwnsActivity && !OpenTelemetrySemanticsEnabled);
+        base.EnumerateTags(ref filter, openTelemetrySemanticsEnabled);
+        filter.FilterIntegration = false;
+        IntegrationTags?.EnumerateTags(ref filter, openTelemetrySemanticsEnabled);
+        processor = filter.Processor;
 
+        foreach (var tag in OwnsActivity ? activity.TagObjects : ConvertedTags(activity))
+        {
             if (tag.Value is string value)
             {
                 processor.Process(new TagItem<string>(tag.Key, value, default));
@@ -136,27 +155,67 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
             {
                 processor.Process(new TagItem<int>(tag.Key, intValue, default));
             }
-            else if (!OwnsActivity && tag.Value is bool boolean)
-            {
-                processor.Process(new TagItem<string>(tag.Key, boolean ? "true" : "false", default));
-            }
         }
     }
 
     public override double? GetMetric(string key)
-        => base.GetMetric(key) ?? (!OwnsActivity && TryGetActivity(out var activity) ? GetNumber(activity.GetTagItem(key)) : null);
+        => (!OwnsActivity && TryGetActivity(out var activity) ? GetActivityMetric(activity, key) : null) ?? IntegrationTags?.GetMetric(key) ?? base.GetMetric(key);
+
+    public override void SetMetric(string key, double? value)
+    {
+        if (IntegrationTags is { } tags)
+        {
+            tags.SetMetric(key, value);
+        }
+        else
+        {
+            base.SetMetric(key, value);
+        }
+    }
+
+    public override void SetMetaStruct(string key, byte[]? value)
+    {
+        if (IntegrationTags is { } tags)
+        {
+            tags.SetMetaStruct(key, value);
+        }
+        else
+        {
+            base.SetMetaStruct(key, value);
+        }
+    }
+
+    public override bool HasMetaStruct() => IntegrationTags?.HasMetaStruct() ?? base.HasMetaStruct();
+
+    public override void EnumerateMetaStruct<TProcessor>(ref TProcessor processor)
+    {
+        if (IntegrationTags is { } tags)
+        {
+            tags.EnumerateMetaStruct(ref processor);
+        }
+        else
+        {
+            base.EnumerateMetaStruct(ref processor);
+        }
+    }
 
     public override void EnumerateMetrics<TProcessor>(ref TProcessor processor)
     {
-        base.EnumerateMetrics(ref processor);
         if (OwnsActivity || !TryGetActivity(out var activity))
         {
+            base.EnumerateMetrics(ref processor);
+            IntegrationTags?.EnumerateMetrics(ref processor);
             return;
         }
 
-        foreach (var tag in activity.TagObjects)
+        var filter = new MetricFilter<TProcessor>(processor, this, activity);
+        base.EnumerateMetrics(ref filter);
+        IntegrationTags?.EnumerateMetrics(ref filter);
+        processor = filter.Processor;
+
+        foreach (var tag in ConvertedTags(activity))
         {
-            if (base.GetMetric(tag.Key) is null && GetNumber(tag.Value) is { } number)
+            if (GetNumber(tag.Value) is { } number)
             {
                 processor.Process(new TagItem<double>(tag.Key, number, default));
             }
@@ -185,6 +244,10 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
 
     internal void RetainStoppedActivity(IActivity6 activity) => Volatile.Write(ref _activity, activity);
 
+    // SDK resources are fallback Datadog metadata, not Activity attributes. In
+    // particular, service.name must not overwrite a span's explicit override.
+    internal void SetResourceAttribute(string key, string? value) => base.SetTag(key, value);
+
     private static double? GetNumber(object? value) => value switch
     {
         byte number => number,
@@ -199,6 +262,125 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
         double number => number,
         _ => null,
     };
+
+    private static IEnumerable<KeyValuePair<string, object?>> ConvertTag(string key, object? value, bool unroll)
+    {
+        switch (value)
+        {
+            case null:
+                yield break;
+            case string text:
+                yield return new(key, text);
+                break;
+            case bool boolean:
+                yield return new(key, boolean ? "true" : "false");
+                break;
+            case IEnumerable items when unroll:
+                var index = 0;
+                foreach (var item in items)
+                {
+                    foreach (var converted in ConvertTag(key + "." + IntStringCache.ToInvariantString(index++), item, unroll: false))
+                    {
+                        yield return converted;
+                    }
+                }
+
+                if (index == 0)
+                {
+                    yield return new(key, "[]");
+                }
+
+                break;
+            case IEnumerable:
+                yield return new(key, JsonHelper.SerializeObject(value));
+                break;
+            default:
+                yield return new(key, GetNumber(value) is { } number ? number : value.ToString());
+                break;
+        }
+    }
+
+    private double? GetActivityMetric(IActivity6 activity, string key)
+    {
+        foreach (var tag in ConvertedTags(activity))
+        {
+            if (tag.Key == key && tag.Value is double number)
+            {
+                return number;
+            }
+        }
+
+        return null;
+    }
+
+    private string? GetActivityTag(IActivity6 activity, string key)
+    {
+        if (OwnsActivity)
+        {
+            return activity.GetTagItem(key) as string;
+        }
+
+        foreach (var tag in ConvertedTags(activity))
+        {
+            if (tag.Key == key && tag.Value is string text)
+            {
+                return text;
+            }
+        }
+
+        return null;
+    }
+
+    // Convert at enumeration time without copying the Activity's tags into another
+    // collection. This preserves the bridge's legacy scalar/array conversion.
+    private IEnumerable<KeyValuePair<string, object?>> ConvertedTags(IActivity6 activity)
+    {
+        foreach (var tag in activity.TagObjects)
+        {
+            var key = tag.Key;
+            var value = tag.Value;
+            if (!OpenTelemetrySemanticsEnabled)
+            {
+                if (OtlpHelpers.IsReservedSpanAttribute(key))
+                {
+                    continue;
+                }
+
+                if (key == "http.response.status_code")
+                {
+                    key = Trace.Tags.HttpStatusCode;
+                    if (activity.GetTagItem(key) is not null)
+                    {
+                        continue;
+                    }
+                }
+
+                if (key == Trace.Tags.HttpStatusCode && value is int statusCode)
+                {
+                    value = IntStringCache.ToInvariantString(statusCode);
+                }
+
+                if (key == "otel.status_code")
+                {
+                    value = value switch
+                    {
+                        "OK" => "STATUS_CODE_OK",
+                        "ERROR" => "STATUS_CODE_ERROR",
+                        "UNSET" => "STATUS_CODE_UNSET",
+                        _ => value,
+                    };
+                }
+            }
+
+            foreach (var converted in ConvertTag(key, value, unroll: true))
+            {
+                if (converted.Key == tag.Key || activity.GetTagItem(converted.Key) is null)
+                {
+                    yield return converted;
+                }
+            }
+        }
+    }
 
     private bool TryGetActivity([NotNullWhen(true)] out IActivity6? activity)
     {
@@ -218,15 +400,15 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
         return false;
     }
 
-    internal static ActivityBackingStore? TryStart(Tracer tracer, string operationName, ISpanContext? parent, DateTimeOffset? startTime)
+    internal static ActivityBackingStore? TryStart(Tracer tracer, string operationName, ISpanContext? parent, DateTimeOffset? startTime, ITags? tags = null, string? serviceName = null, string? serviceNameSource = null, TraceId traceId = default, ulong spanId = 0, string? rawTraceId = null, string? rawSpanId = null)
     {
         try
         {
-            return ActivityFactory.Value?.Start(tracer, operationName, parent, startTime);
+            return ActivityFactory.Value?.Start(tracer, operationName, parent, startTime, tags, serviceName, serviceNameSource, traceId, spanId, rawTraceId, rawSpanId);
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "Unable to create Activity-backed manual span; using Datadog span storage");
+            Log.Error(ex, "Unable to create Activity-backed span; using Datadog span storage");
             return null;
         }
     }
@@ -260,13 +442,19 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
             }
 
             // Activity reserves zero duration for an operation without an end time.
+            // Preserve Datadog's zero-duration contract while stopping the Activity
+            // with its required nonzero sentinel. Later callback edits stay live.
+            // Runtime dependency: the non-public Duration setter and Stop's behavior
+            // of preserving a nonzero duration are implementation details, not an
+            // Activity API contract. Revalidate both when upgrading DiagnosticSource.
+            Volatile.Write(ref _durationWasClamped, duration <= TimeSpan.Zero ? 1 : 0);
             Activity.Duration = duration > TimeSpan.Zero ? duration : TimeSpan.FromTicks(1);
             Activity.Stop();
         }
         catch (Exception ex)
         {
             // A consumer's stop callback must not prevent Datadog from exporting the span.
-            Log.Warning(ex, "Error stopping Activity-backed manual span");
+            Log.Warning(ex, "Error stopping Activity-backed span");
         }
         finally
         {
@@ -288,6 +476,68 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
         }
 
         return new Factory(sourceType);
+    }
+
+    private struct TagFilter<TProcessor> : IItemProcessor<string>, IItemProcessor<int>
+        where TProcessor : struct, IItemProcessor<string>, IItemProcessor<int>
+    {
+        private readonly IActivity6 _activity;
+        private readonly ITags? _integrationTags;
+        private readonly bool _remapReservedKeys;
+        internal TProcessor Processor;
+        internal bool FilterIntegration;
+
+        internal TagFilter(TProcessor processor, IActivity6 activity, ITags? integrationTags, bool filterIntegration, bool remapReservedKeys)
+        {
+            Processor = processor;
+            _activity = activity;
+            _integrationTags = integrationTags;
+            _remapReservedKeys = remapReservedKeys;
+            FilterIntegration = filterIntegration;
+        }
+
+        public void Process(TagItem<string> item)
+        {
+            if (ShouldInclude(item.Key))
+            {
+                Processor.Process(item);
+            }
+        }
+
+        public void Process(TagItem<int> item)
+        {
+            if (ShouldInclude(item.Key))
+            {
+                Processor.Process(item);
+            }
+        }
+
+        private readonly bool ShouldInclude(string key)
+            => (_activity.GetTagItem(key) is null || (_remapReservedKeys && OtlpHelpers.IsReservedSpanAttribute(key)))
+            && (!FilterIntegration || _integrationTags?.GetTag(key) is null);
+    }
+
+    private struct MetricFilter<TProcessor> : IItemProcessor<double>
+        where TProcessor : struct, IItemProcessor<double>
+    {
+        private readonly IActivity6 _activity;
+        private readonly ActivityBackingStore _store;
+        internal TProcessor Processor;
+
+        internal MetricFilter(TProcessor processor, ActivityBackingStore store, IActivity6 activity)
+        {
+            Processor = processor;
+            _activity = activity;
+            _store = store;
+        }
+
+        public void Process(TagItem<double> item)
+        {
+            if (_store.GetActivityMetric(_activity, item.Key) is null)
+            {
+                Processor.Process(item);
+            }
+        }
     }
 
     private sealed class ActivityEventCollection : IReadOnlyCollection<SpanEvent>
@@ -347,6 +597,7 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
     private sealed class Factory
     {
         private readonly object _source;
+        private readonly IActivitySourceStart _sourceStart;
         private readonly MethodInfo _createActivity;
         private readonly MethodInfo _parseContext;
         private readonly ConstructorInfo _createContext;
@@ -355,7 +606,7 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
         private readonly MethodInfo _addEvent;
         private readonly PropertyInfo _current;
         private readonly object _emptyContext;
-        private readonly object _kind;
+        private readonly object[] _kinds;
         private readonly object _idFormat;
 
         internal Factory(Type sourceType)
@@ -379,7 +630,8 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
             _addEvent = activityType.GetMethod("AddEvent", [eventType])!;
             _current = activityType.GetProperty("Current")!;
             _emptyContext = Activator.CreateInstance(activityContextType)!;
-            _kind = Enum.ToObject(assembly.GetType("System.Diagnostics.ActivityKind", throwOnError: true)!, 0);
+            var kindType = assembly.GetType("System.Diagnostics.ActivityKind", throwOnError: true)!;
+            _kinds = Enumerable.Range(0, 5).Select(kind => Enum.ToObject(kindType, kind)).ToArray();
             _idFormat = Enum.ToObject(assembly.GetType("System.Diagnostics.ActivityIdFormat", throwOnError: true)!, (int)ActivityIdFormat.W3C);
 
             // This listener guarantees storage even when no external consumer subscribes.
@@ -394,6 +646,7 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
             {
                 sourceType.GetMethod("AddActivityListener")!.Invoke(null, [listener]);
                 _source = Activator.CreateInstance(sourceType, [SourceName, null])!;
+                _sourceStart = _source.DuckCast<IActivitySourceStart>();
             }
             catch
             {
@@ -404,7 +657,7 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
             // Source and listener intentionally live for the process lifetime in this POC.
         }
 
-        internal ActivityBackingStore Start(Tracer tracer, string operationName, ISpanContext? parent, DateTimeOffset? startTime)
+        internal ActivityBackingStore Start(Tracer tracer, string operationName, ISpanContext? parent, DateTimeOffset? startTime, ITags? tags, string? serviceName, string? serviceNameSource, TraceId explicitTraceId, ulong explicitSpanId, string? rawTraceId, string? rawSpanId)
         {
             // Read Current directly: the existing Activity-to-span bridge is optional.
             var previous = _current.GetValue(null);
@@ -434,12 +687,54 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
                     _current.SetValue(null, null);
                 }
 
-                var parentContext = CreateParentContext(parent, currentTraceId, currentSpanId);
-                var instance = _createActivity.Invoke(_source, [operationName, _kind, parentContext, null, null, _idFormat])!;
+                var parentContext = CreateParentContext(parent, explicitSpanId == 0 ? currentTraceId : null, explicitSpanId == 0 ? currentSpanId : null);
+                if (ReferenceEquals(parent, SpanContext.None) && explicitTraceId != Trace.TraceId.Zero)
+                {
+                    // A context with a trace ID and zero parent span ID seeds root
+                    // sampling without inventing an actual parent operation.
+                    // Runtime dependency: ActivityCreationOptions retains the trace
+                    // ID even though this is not a valid propagation parent context.
+                    // Changing that behavior would change the ID seen by samplers.
+                    var parsed = _parseContext.Invoke(null, ["00-" + (rawTraceId ?? HexString.ToHexString(explicitTraceId)) + "-0000000000000001-00", null])!.DuckCast<IActivityContext>();
+                    parentContext = _createContext.Invoke([parsed.TraceId.Instance, Activator.CreateInstance(parsed.SpanId.Type), Enum.ToObject(_createContext.GetParameters()[2].ParameterType, 0), null, false]);
+                }
+
+                var kind = tags?.GetTag(Trace.Tags.SpanKind) switch
+                {
+                    SpanKinds.Server => 1,
+                    SpanKinds.Client => 2,
+                    SpanKinds.Producer => 3,
+                    SpanKinds.Consumer => 4,
+                    _ => 0,
+                };
+                // Ordering dependency: CreateActivity runs listener sampling before
+                // returning an unstarted Activity. The supplied trace ID is already
+                // visible to samplers; the reserved span ID is installed below.
+                var instance = _createActivity.Invoke(_source, [operationName, _kinds[kind], parentContext, null, null, _idFormat])!;
                 activity = instance.DuckCast<IActivity6>();
                 var start = startTime ?? ((parent as SpanContext)?.TraceContext?.Clock ?? TraceClock.Instance).UtcNow;
                 activity.SetStartTime(start.UtcDateTime);
-                activity.Start();
+                if (explicitSpanId == 0)
+                {
+                    activity.Start();
+                }
+                else
+                {
+                    // Activity.Start rejects an already assigned span ID. Follow its
+                    // W3C start sequence for reserved IDs so every start observer sees
+                    // the final ID, including legacy integrations resuming a context.
+                    // Runtime dependency: this reproduces the private Start sequence
+                    // rather than calling the public API. GenerateW3CId must leave
+                    // the formatted Id uncached until we replace _spanId, and
+                    // NotifyActivityStart must only notify observers, without sampling
+                    // again. Keep this sequence aligned with Activity.Start's implementation.
+                    var activityStart = instance.DuckCast<IActivityStart>();
+                    activityStart.PreviousActiveActivity = _current.GetValue(null);
+                    activityStart.GenerateW3CId();
+                    activity.SpanId = rawSpanId ?? HexString.ToHexString(explicitSpanId);
+                    activity.Current = instance;
+                    _sourceStart.NotifyActivityStart(instance);
+                }
 
                 if (activity.TraceId is not { } activityTraceId || activity.SpanId is not { } activitySpanId ||
                     !HexString.TryParseTraceId(activityTraceId, out var traceId) || traceId == Trace.TraceId.Zero ||
@@ -448,7 +743,7 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
                     throw new InvalidOperationException("Activity did not generate valid span identifiers.");
                 }
 
-                var context = tracer.CreateSpanContext(parent, traceId: traceId, spanId: spanId, rawTraceId: activityTraceId, rawSpanId: activitySpanId);
+                var context = tracer.CreateSpanContext(parent, serviceName, traceId, spanId, rawTraceId ?? activityTraceId, rawSpanId ?? activitySpanId, serviceNameSource);
                 return new ActivityBackingStore(activity, context);
             }
             catch
@@ -488,6 +783,8 @@ internal sealed class ActivityBackingStore : OpenTelemetryTags
             if (datadogParent?.IsRemote != true && rawTraceId == currentTraceId && rawSpanId == currentSpanId)
             {
                 // Inherit Current's parent object, flags, and tracestate.
+                // This relies on CreateActivity resolving a default context from
+                // Activity.Current before sampling and retaining that parent object.
                 return _emptyContext;
             }
 

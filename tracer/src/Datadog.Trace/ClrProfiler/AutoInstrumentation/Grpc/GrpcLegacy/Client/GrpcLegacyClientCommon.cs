@@ -107,7 +107,8 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc.GrpcLegacy.Client
 
             try
             {
-                var span = CreateInactiveSpan(tracer, method.FullName);
+                var reservedContext = CreateInactiveContext(tracer);
+                var startTime = reservedContext.TraceContext.Clock.UtcNow;
 
                 IMetadata proxy;
                 var callOptions = callOptionsInstance.DuckCast<ICallOptions>();
@@ -142,16 +143,16 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc.GrpcLegacy.Client
                     grpcType: method.GrpcType,
                     methodName: method.Name,
                     serviceName: method.ServiceName,
-                    startTime: span.StartTime,
-                    parentContext: span.Context.Parent);
+                    startTime: startTime,
+                    parentContext: reservedContext.Parent);
 
                 // Add the propagation headers
-                var context = new PropagationContext(span.Context, Baggage.Current);
+                var context = new PropagationContext(reservedContext, Baggage.Current);
                 tracer.TracerManager.SpanContextPropagator.Inject(context, collection);
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "Error creating inactive client span for GRPC call");
+                Log.Error(ex, "Error creating propagation context for GRPC call");
             }
         }
 
@@ -242,20 +243,11 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc.GrpcLegacy.Client
             }
         }
 
-        private static TraceSpan CreateInactiveSpan(Tracer tracer, string? methodFullName)
+        private static SpanContext CreateInactiveContext(Tracer tracer)
         {
             var perTraceSettings = tracer.CurrentTraceSettings;
-            var operationName = perTraceSettings.Schema.Client.GetOperationNameForProtocol(ClientSchema.Protocol.Grpc);
             var (serviceName, serviceNameSource) = perTraceSettings.Schema.Client.GetServiceNameMetadata(ClientSchema.Component.Grpc);
-            var tags = perTraceSettings.Schema.Client.CreateGrpcClientTags();
-            tags.SetAnalyticsSampleRate(IntegrationId.Grpc, perTraceSettings.Settings, enabledWithGlobalSetting: false);
-            perTraceSettings.Schema.RemapPeerService(tags);
-
-            var span = tracer.StartSpan(operationName, tags, serviceName: serviceName, serviceNameSource: serviceNameSource, addToTraceContext: false);
-            span.Type = SpanTypes.Grpc;
-            span.ResourceName = methodFullName;
-
-            return span;
+            return tracer.CreateSpanContext(serviceName: serviceName, serviceNameSource: serviceNameSource);
         }
     }
 }

@@ -85,8 +85,10 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 settings.AddRegexScrubber(traceIdRegexHigh, "TraceIdHigh: LinkIdHigh");
                 settings.AddRegexScrubber(traceIdRegexLow, "TraceIdLow: LinkIdLow");
                 settings.AddRegexScrubber(_timeUnixNanoRegex, @"time_unix_nano"":<DateTimeOffset.Now>");
+                // Shared storage observes MiscSpan's start-time edit to year 2000,
+                // so chronological snapshot ordering differs from copied storage.
                 await VerifyHelper.VerifySpans(spans, settings)
-                                  .UseFileName(nameof(NetActivitySdkTests))
+                                  .UseFileName(nameof(NetActivitySdkTests) + (activityBackedSpansEnabled ? ".ActivityBacked" : string.Empty))
                                   .DisableRequireUniquePrefix();
 
                 await telemetry.AssertIntegrationEnabledAsync(IntegrationId.OpenTelemetry);

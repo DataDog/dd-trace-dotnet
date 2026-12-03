@@ -90,9 +90,7 @@ namespace Datadog.Trace.ClrProfiler
         {
             tags = null;
 
-            if (!tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(integrationId) ||
-                PlatformHelpers.PlatformStrategy.ShouldSkipClientSpan(tracer.InternalActiveScope) ||
-                HttpBypassHelper.UriContainsAnyOf(requestUri, tracer.Settings.HttpClientExcludedUrlSubstrings))
+            if (!ShouldTraceOutboundHttpRequest(tracer, requestUri, integrationId))
             {
                 // integration disabled, don't create a scope, skip this trace
                 return null;
@@ -149,5 +147,23 @@ namespace Datadog.Trace.ClrProfiler
             // or we couldn't populate it completely (some tags is better than no tags)
             return span;
         }
+
+        // Legacy HTTP instrumentation reserves IDs before it knows whether a
+        // request will execute. A reservation has no span/Activity lifetime.
+        internal static SpanContext CreateOutboundHttpContext(Tracer tracer, Uri requestUri, IntegrationId integrationId)
+        {
+            if (!ShouldTraceOutboundHttpRequest(tracer, requestUri, integrationId) || GetActiveHttpScope(tracer) is not null)
+            {
+                return null;
+            }
+
+            var (serviceName, serviceNameSource) = tracer.CurrentTraceSettings.Schema.Client.GetServiceNameMetadata(ClientSchema.Component.Http);
+            return tracer.CreateSpanContext(serviceName: serviceName, serviceNameSource: serviceNameSource);
+        }
+
+        private static bool ShouldTraceOutboundHttpRequest(Tracer tracer, Uri requestUri, IntegrationId integrationId)
+            => tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(integrationId)
+            && !PlatformHelpers.PlatformStrategy.ShouldSkipClientSpan(tracer.InternalActiveScope)
+            && !HttpBypassHelper.UriContainsAnyOf(requestUri, tracer.Settings.HttpClientExcludedUrlSubstrings);
     }
 }

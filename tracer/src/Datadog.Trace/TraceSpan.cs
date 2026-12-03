@@ -70,6 +70,10 @@ internal partial class TraceSpan : ISpan
 
     internal virtual ITags Tags { get => _span.Tags; set => _span.Tags = value; }
 
+    // Integration code must retain its concrete tag type. Storage may additionally
+    // expose live Activity attributes to span APIs, sampling, and serializers.
+    internal virtual ITags TagStorage => Tags;
+
     internal virtual SpanContext Context => _span.Context;
 
     internal virtual ActivityBackingStore ActivityBackingStore => null;
@@ -323,11 +327,11 @@ internal partial class TraceSpan : ISpan
 
                 break;
             case Trace.Tags.PeerService:
-                Tags.SetTag(key, value);
-                Context.TraceContext.CurrentTraceSettings.Schema.RemapPeerService(Tags);
+                TagStorage.SetTag(key, value);
+                Context.TraceContext.CurrentTraceSettings.Schema.RemapPeerService(TagStorage);
                 break;
             default:
-                Tags.SetTag(key, value);
+                TagStorage.SetTag(key, value);
                 break;
         }
 
@@ -400,21 +404,21 @@ internal partial class TraceSpan : ISpan
             Trace.Tags.Version => Context.TraceContext?.ServiceVersion,
             Trace.Tags.Origin => Context.TraceContext?.Origin,
             Trace.Tags.TraceId => Context.RawTraceId,
-            _ => Tags.GetTag(key)
+            _ => TagStorage.GetTag(key)
         };
     }
 
-    internal double? GetMetric(string key) => Tags.GetMetric(key);
+    internal double? GetMetric(string key) => TagStorage.GetMetric(key);
 
     internal TraceSpan SetMetric(string key, double? value)
     {
-        Tags.SetMetric(key, value);
+        TagStorage.SetMetric(key, value);
         return this;
     }
 
     internal TraceSpan SetMetaStruct(string key, byte[] value)
     {
-        Tags.SetMetaStruct(key, value);
+        TagStorage.SetMetaStruct(key, value);
         return this;
     }
 

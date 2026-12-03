@@ -424,13 +424,49 @@ public class ActivityBackedSpanTests
         SD.Activity.Current.Should().BeSameAs(external);
     }
 
-    [Fact]
-    public async Task InternalSpanCreationStillUsesDatadogStorageWhenExperimentIsEnabled()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(SD.ActivitySamplingResult.AllData)]
+    [InlineData(SD.ActivitySamplingResult.AllDataAndRecorded)]
+    public async Task InternalSpanCreationStartsActivityAndRestoresAmbientContext(SD.ActivitySamplingResult? externalSampling)
     {
         await using var tracer = TracerHelper.Create(CreateSettings());
-        var previous = SD.Activity.Current;
-        using var span = tracer.StartSpan("internal");
-        span.ActivityBackingStore.Should().BeNull();
+        using var previous = new SD.Activity("ambient").SetIdFormat(SD.ActivityIdFormat.W3C).Start();
+        var previousScope = tracer.InternalActiveScope;
+        var started = new List<SD.Activity>();
+        var stopped = new List<SD.Activity>();
+        Action<SD.Activity> onStarted = startedActivity =>
+        {
+            SD.Activity.Current.Should().BeSameAs(startedActivity);
+            startedActivity.SetTag("on-start", "observed");
+            started.Add(startedActivity);
+        };
+        using var listener = externalSampling is { } sampling
+                                 ? Listen(started: onStarted, stopped: stopped.Add, samplingResult: sampling)
+                                 : null;
+        using var span = tracer.StartSpan("internal", parent: SpanContext.None);
+        span.Should().BeOfType<ActivityBackedSpan>();
+        span.ActivityBackingStore.Should().NotBeNull();
+        var activity = (SD.Activity)span.ActivityBackingStore.Activity.Instance;
+        activity.Source.Name.Should().Be(ActivityBackingStore.SourceName);
+        activity.Id.Should().NotBeNull();
+        activity.StartTimeUtc.Should().NotBe(default(DateTime));
+        activity.IsAllDataRequested.Should().BeTrue();
+        activity.Recorded.Should().Be(externalSampling == SD.ActivitySamplingResult.AllDataAndRecorded);
+        SD.Activity.Current.Should().BeSameAs(previous);
+        tracer.InternalActiveScope.Should().BeSameAs(previousScope);
+        if (externalSampling is not null)
+        {
+            started.Should().ContainSingle().Which.Should().BeSameAs(activity);
+            span.GetTag("on-start").Should().Be("observed");
+        }
+
+        span.Finish();
+        if (externalSampling is not null)
+        {
+            stopped.Should().ContainSingle().Which.Should().BeSameAs(activity);
+        }
+
         SD.Activity.Current.Should().BeSameAs(previous);
     }
 
@@ -481,13 +517,13 @@ public class ActivityBackedSpanTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TraceCanMixNativeAndActivityBackedSpans(bool activityRoot)
+    public async Task TraceCanMixInternalAndManualActivityBackedSpans(bool activityRoot)
     {
         var writer = new Mock<IAgentWriter>();
         await using var tracer = TracerHelper.Create(CreateSettings(), writer.Object);
         var root = activityRoot ? (Scope)tracer.StartActive("root") : tracer.StartActiveInternal("root");
         var child = activityRoot ? tracer.StartActiveInternal("child") : (Scope)tracer.StartActive("child");
-        var backingActivity = SD.Activity.Current;
+        var backingActivity = (activityRoot ? root : child).Span.ActivityBackingStore.Activity.Instance.Should().BeOfType<SD.Activity>().Subject;
         root.Span.IsRootSpan.Should().BeTrue();
         child.Span.IsRootSpan.Should().BeFalse();
         child.Span.RootSpanId.Should().Be(root.Span.SpanId);
@@ -513,7 +549,7 @@ public class ActivityBackedSpanTests
         return settings;
     }
 
-    private static SD.ActivityListener Listen(List<(SD.ActivityContext Parent, SD.ActivityTraceId TraceId)> samples = null, Action<SD.Activity> started = null, Action<SD.Activity> stopped = null)
+    private static SD.ActivityListener Listen(List<(SD.ActivityContext Parent, SD.ActivityTraceId TraceId)> samples = null, Action<SD.Activity> started = null, Action<SD.Activity> stopped = null, SD.ActivitySamplingResult samplingResult = SD.ActivitySamplingResult.AllDataAndRecorded)
     {
         var listener = new SD.ActivityListener
         {
@@ -521,7 +557,7 @@ public class ActivityBackedSpanTests
             Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> options) =>
             {
                 samples?.Add((options.Parent, options.TraceId));
-                return SD.ActivitySamplingResult.AllDataAndRecorded;
+                return samplingResult;
             },
             ActivityStarted = started,
             ActivityStopped = stopped,

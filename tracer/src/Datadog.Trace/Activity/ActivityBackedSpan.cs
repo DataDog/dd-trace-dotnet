@@ -23,12 +23,18 @@ internal sealed class ActivityBackedSpan : TraceSpan
     private readonly ActivityBackingStore _activityBackingStore;
     private int _isFinished;
     private List<SpanLink> _spanLinks;
+    private ITags _tags;
 
-    internal ActivityBackedSpan(ActivityBackingStore activityBackingStore, bool openTelemetrySemanticsEnabled)
+    internal ActivityBackedSpan(ActivityBackingStore activityBackingStore, bool openTelemetrySemanticsEnabled, ITags tags = null, IEnumerable<SpanLink> links = null)
     {
         _activityBackingStore = activityBackingStore;
-        Tags = activityBackingStore;
+        activityBackingStore.OpenTelemetrySemanticsEnabled = openTelemetrySemanticsEnabled;
+        Tags = tags ?? activityBackingStore;
         OpenTelemetrySemanticsEnabled = openTelemetrySemanticsEnabled;
+        if (links is not null)
+        {
+            _spanLinks = [..links];
+        }
     }
 
     internal override string OperationName { get; set; }
@@ -39,7 +45,17 @@ internal sealed class ActivityBackedSpan : TraceSpan
 
     internal override bool OpenTelemetrySemanticsEnabled { get; }
 
-    internal override ITags Tags { get; set; }
+    internal override ITags Tags
+    {
+        get => _tags;
+        set
+        {
+            _tags = value;
+            _activityBackingStore.IntegrationTags = ReferenceEquals(value, _activityBackingStore) ? null : value;
+        }
+    }
+
+    internal override ITags TagStorage => _activityBackingStore;
 
     internal override SpanContext Context => _activityBackingStore.Context;
 
