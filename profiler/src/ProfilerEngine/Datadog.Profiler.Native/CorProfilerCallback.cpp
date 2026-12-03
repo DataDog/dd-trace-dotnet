@@ -719,7 +719,8 @@ void CorProfilerCallback::InitializeServices()
         _pExporter->RegisterUpscaleProvider(_pExceptionsProvider);
     }
 
-    if (_pAllocationsProvider != nullptr)
+    // with only live heap profiling, no allocation sample is exported: nothing to upscale
+    if ((_pAllocationsProvider != nullptr) && _pConfiguration->IsAllocationProfilingEnabled())
     {
         // use Poisson upscaling for .NET 10+ based on AllocationSampled events
         if (_pRuntimeInfo->GetMajorVersion() >= 10)
@@ -739,8 +740,23 @@ void CorProfilerCallback::InitializeServices()
 
     // Raw samples waiting in the providers. Must stay close to zero: a growing value means samples are
     // created but never drained by the SamplesCollector, i.e. unbounded memory growth (SCP-1413).
-    _pendingSamplesMetric = _metricsRegistry.GetOrRegister<ProxyMetric>("dotnet_pending_raw_samples", [this]() {
-        return static_cast<double>(_pSamplesCollector->GetPendingSamplesCount());
+    // Count every provider, also the ones that are not registered in the SamplesCollector.
+    std::vector<ISamplesProvider const*> samplesProviders;
+    for (auto const& service : _services)
+    {
+        auto const* samplesProvider = dynamic_cast<ISamplesProvider const*>(service.get());
+        if (samplesProvider != nullptr)
+        {
+            samplesProviders.push_back(samplesProvider);
+        }
+    }
+    _pendingSamplesMetric = _metricsRegistry.GetOrRegister<ProxyMetric>("dotnet_pending_raw_samples", [samplesProviders = std::move(samplesProviders)]() {
+        std::size_t pending = 0;
+        for (auto const* samplesProvider : samplesProviders)
+        {
+            pending += samplesProvider->GetPendingSamplesCount();
+        }
+        return static_cast<double>(pending);
     });
 
     if (_pConfiguration->IsThreadLifetimeEnabled())
