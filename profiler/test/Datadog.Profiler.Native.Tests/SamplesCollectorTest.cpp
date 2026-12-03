@@ -28,6 +28,8 @@ using ::testing::Throw;
 
 using namespace std::chrono_literals;
 
+namespace
+{
 std::unique_ptr<IExporter> CreateTransparentExporter(std::list<std::shared_ptr<Sample>>& pendingSamples, std::list<std::shared_ptr<Sample>>& exportedSamples)
 {
     auto exporter = std::make_unique<testing::NiceMock<MockExporter>>();
@@ -101,6 +103,7 @@ private:
     int _nbSamples;
     int _calls;
 };
+} // namespace
 
 TEST(SamplesCollectorTest, MustCollectSamplesFromTwoProviders)
 {
@@ -279,6 +282,8 @@ TEST(SamplesCollectorTest, MustNotFailWhenSendingProfileThrows)
     FakeSamplesProvider<ISamplesProvider> samplesProvider(runtimeId, 1);
 
     auto metricsSender = MockMetricsSender();
+    ASSERT_FALSE(metricsSender.WasCounterCalled());
+    ASSERT_EQ(metricsSender.GetCounterCallCount(), 0u);
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
 
     auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
@@ -316,6 +321,10 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
         }));
 
     auto metricsSender = MockMetricsSender();
+    ASSERT_FALSE(metricsSender.WasCounterCalled());
+    ASSERT_EQ(metricsSender.GetCounterCallCount(), 0u);
+    ASSERT_FALSE(metricsSender.WasGaugeCalled());
+    ASSERT_EQ(metricsSender.GetGaugeCallCount(), 0u);
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
 
     const std::string runtimeId = "MyRid";
@@ -328,11 +337,16 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
     collector.Start();
 
     std::this_thread::sleep_for(100ms);
+    ASSERT_FALSE(metricsSender.WasCounterCalled());
+    ASSERT_EQ(metricsSender.GetCounterCallCount(), 0u);
 
     collector.Stop();
 
     ASSERT_EQ(exportCount, 1);
     ASSERT_TRUE(metricsSender.WasCounterCalled());
+    ASSERT_EQ(metricsSender.GetCounterCallCount(), 1u);
+    ASSERT_FALSE(metricsSender.WasGaugeCalled());
+    ASSERT_EQ(metricsSender.GetGaugeCallCount(), 0u);
 
     auto addCountAfterStop = addCount;
     auto exportCountAfterStop = exportCount;

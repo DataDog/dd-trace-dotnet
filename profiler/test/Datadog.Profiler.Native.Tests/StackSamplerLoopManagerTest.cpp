@@ -12,6 +12,7 @@
 #include "StackSamplerLoopManager.h"
 #include "ThreadsCpuManager.h"
 
+using namespace std::chrono_literals;
 using ::testing::Return;
 
 // These tests cover the fix for a shutdown-time SEGV in StackSamplerLoop::CodeHotspotIteration():

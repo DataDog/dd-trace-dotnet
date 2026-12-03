@@ -1,5 +1,39 @@
 #include "ProfilerMockedInterface.h"
 
+namespace
+{
+// Provide safe empty default values for const-reference return types on NiceMock<MockConfiguration>
+// and NiceMock<MockMetadataProvider> without registering per-instance ON_CALL actions (which would
+// enroll mock instances in GMock's leak detector and break death tests).
+class MockDefaultValuesEnvironment : public testing::Environment
+{
+public:
+    void SetUp() override
+    {
+        static const std::string emptyString;
+        static const fs::path emptyPath;
+        static const tags emptyTags;
+        static const IMetadataProvider::metadata_t emptyMetadata;
+
+        testing::DefaultValue<const std::string&>::Set(emptyString);
+        testing::DefaultValue<const fs::path&>::Set(emptyPath);
+        testing::DefaultValue<const tags&>::Set(emptyTags);
+        testing::DefaultValue<const IMetadataProvider::metadata_t&>::Set(emptyMetadata);
+    }
+
+    void TearDown() override
+    {
+        testing::DefaultValue<const IMetadataProvider::metadata_t&>::Clear();
+        testing::DefaultValue<const tags&>::Clear();
+        testing::DefaultValue<const fs::path&>::Clear();
+        testing::DefaultValue<const std::string&>::Clear();
+    }
+};
+
+const testing::Environment* const kMockDefaultValuesEnv =
+    testing::AddGlobalTestEnvironment(new MockDefaultValuesEnvironment());
+} // namespace
+
 std::vector<std::pair<std::string, std::string>> CreateCallstack(int depth)
 {
     std::vector<std::pair<std::string, std::string>> result;

@@ -32,6 +32,7 @@
 #include <signal.h>
 #include <sys/syscall.h>
 #include <thread>
+#include <unistd.h>
 #define _GNU_SOURCE
 #include <dlfcn.h>
 
@@ -166,8 +167,8 @@ public:
         _workerThread = std::make_unique<WorkerThread>(_stopWorker);
 
 #ifdef ARM64
-        _pMockProfilerInfo = new testing::NiceMock<MockProfilerInfo>();
-        _pManagedCodeCache = std::make_unique<ManagedCodeCache>(_pMockProfilerInfo, _metricsRegistry);
+        _pMockProfilerInfo = std::make_unique<testing::NiceMock<MockProfilerInfo>>();
+        _pManagedCodeCache = std::make_unique<ManagedCodeCache>(_pMockProfilerInfo.get(), _metricsRegistry);
         ASSERT_TRUE(_pManagedCodeCache->Initialize());
         _pUnwinder = std::make_unique<HybridUnwinder>(_pManagedCodeCache.get());
 #else
@@ -180,8 +181,7 @@ public:
         SignalHandlerForTest::_instance = std::make_unique<SignalHandlerForTest>();
         inside_wrapped_functions = 0;
 
-        _configuration = std::make_unique<testing::NiceMock<MockConfiguration>>();
-        _librariesInfoCache = std::make_unique<LibrariesInfoCache>(_configuration.get(), MemoryResourceManager::GetDefault(), _metricsRegistry);
+        _librariesInfoCache = std::make_unique<LibrariesInfoCache>(&_configuration, MemoryResourceManager::GetDefault(), _metricsRegistry);
         _librariesInfoCache->Start();
     }
 
@@ -196,14 +196,11 @@ public:
         sigaction(SIGUSR1, &_oldAction, nullptr);
         inside_wrapped_functions = 0;
         _librariesInfoCache->Stop();
+        _librariesInfoCache.reset();
         _pUnwinder.reset();
 #ifdef ARM64
         _pManagedCodeCache.reset();
-        if (_pMockProfilerInfo != nullptr)
-        {
-            _pMockProfilerInfo->Release();
-            _pMockProfilerInfo = nullptr;
-        }
+        _pMockProfilerInfo.reset();
 #endif
     }
 
@@ -375,11 +372,11 @@ private:
     std::promise<void> _callbackCalledPromise;
     std::future<void> _callbackCalledFuture;
     std::unique_ptr<WorkerThread> _workerThread;
-    std::unique_ptr<LibrariesInfoCache> _librariesInfoCache;
-    std::unique_ptr<IConfiguration> _configuration;
+    testing::NiceMock<MockConfiguration> _configuration;
     MetricsRegistry _metricsRegistry;
+    std::unique_ptr<LibrariesInfoCache> _librariesInfoCache;
 #ifdef ARM64
-    MockProfilerInfo* _pMockProfilerInfo = nullptr;
+    std::unique_ptr<testing::NiceMock<MockProfilerInfo>> _pMockProfilerInfo;
     std::unique_ptr<ManagedCodeCache> _pManagedCodeCache;
 #endif
     std::unique_ptr<IUnwinder> _pUnwinder;
@@ -684,9 +681,8 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckNoCrashIfPreviousHandlerWasMarkedA
     EXPECT_NE(currentAction.sa_handler, SIG_IGN);
 
     SendSignal();
-    // safe to release the pointer on the configuration
-    // This prevents the GTest leak detector to fail the test
-    EXPECT_EXIT(exit(WasCallbackCalled() ? 1 : 0), testing::ExitedWithCode(0), "");
+    // Use _exit so the death-test child skips parent GMock atexit leak verification
+    EXPECT_EXIT(_exit(WasCallbackCalled() ? 1 : 0), testing::ExitedWithCode(0), "");
 }
 
 TEST_F(LinuxStackFramesCollectorFixture, CheckThatProfilerHandlerAndOtherHandlerStopCallingEachOther)
@@ -745,9 +741,8 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckNoCrashIfNoPreviousHandlerInstalle
     EXPECT_NE(currentAction.sa_handler, SIG_IGN);
 
     SendSignal();
-    // safe to release the pointer on the configuration
-    // This prevents the GTest leak detector to fail the test
-    EXPECT_EXIT(exit(WasCallbackCalled() ? 1 : 0), testing::ExitedWithCode(0), "");
+    // Use _exit so the death-test child skips parent GMock atexit leak verification
+    EXPECT_EXIT(_exit(WasCallbackCalled() ? 1 : 0), testing::ExitedWithCode(0), "");
 }
 
 TEST_F(LinuxStackFramesCollectorFixture, CheckTheProfilerStopWorkingIfSignalHandlerKeepsChanging)

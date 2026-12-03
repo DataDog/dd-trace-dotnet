@@ -164,7 +164,7 @@ TEST(FrameStoreTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolvedAndDropp
 // profiles.
 TEST(FrameStoreTest, GetFrame_FakeIps_ShortCircuitToResolvedPlaceholders)
 {
-    testing::NiceMock<MockProfilerInfo> mockProfiler;
+    testing::StrictMock<MockProfilerInfo> mockProfiler;
 
     // No call to GetFunctionFromIP is expected: the fake-IP branch short-circuits
     // before reaching the resolver. Setting a strict mock verifies this contract.

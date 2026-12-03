@@ -10,7 +10,6 @@
 #include "gtest/gtest.h"
 
 using ::testing::ReturnRef;
-using ::testing::Return;
 
 TEST(ApplicationStoreTest, GetDefaultName)
 {
@@ -28,8 +27,6 @@ TEST(ApplicationStoreTest, GetDefaultName)
     EXPECT_CALL(mockConfiguration, GetGitRepositoryUrl()).WillRepeatedly(ReturnRef(expectedGitRepository));
     EXPECT_CALL(mockConfiguration, GetGitCommitSha()).WillRepeatedly(ReturnRef(expectedGitCommitSha));
 
-    testing::NiceMock<MockSsiManager> mockSsiManager;
-    EXPECT_CALL(mockSsiManager, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::Manual));
     RuntimeInfoHelper helper(6, 0, false);
 
     ApplicationStore applicationStore(&mockConfiguration, helper.GetRuntimeInfo());
@@ -52,8 +49,6 @@ TEST(ApplicationStoreTest, CheckGitMetadataIfSetGitMetadataIsNotCalled)
     EXPECT_CALL(mockConfiguration, GetGitRepositoryUrl()).WillRepeatedly(ReturnRef(expectedGitRepositoryUrl));
     EXPECT_CALL(mockConfiguration, GetGitCommitSha()).WillRepeatedly(ReturnRef(expectedGitCommitSha));
 
-    testing::NiceMock<MockSsiManager> mockSsiManager;
-    EXPECT_CALL(mockSsiManager, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::Manual));
     RuntimeInfoHelper helper(6, 0, false);
 
     ApplicationStore applicationStore(&mockConfiguration, helper.GetRuntimeInfo());
@@ -93,8 +88,6 @@ TEST(ApplicationStoreTest, MakeSureCallToSetGitMetadataOverrideThePreviousValue)
     EXPECT_CALL(mockConfiguration, GetGitRepositoryUrl()).WillRepeatedly(ReturnRef(randomRepoUrl));
     EXPECT_CALL(mockConfiguration, GetGitCommitSha()).WillRepeatedly(ReturnRef(randomCommitSha));
 
-    testing::NiceMock<MockSsiManager> mockSsiManager;
-    EXPECT_CALL(mockSsiManager, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::Manual));
     RuntimeInfoHelper helper(6, 0, false);
 
     ApplicationStore applicationStore(&mockConfiguration, helper.GetRuntimeInfo());
@@ -150,8 +143,6 @@ TEST(ApplicationStoreTest, SetApplicationInfoWithProcessTags)
     EXPECT_CALL(mockConfiguration, GetGitRepositoryUrl()).WillRepeatedly(ReturnRef(randomRepoUrl));
     EXPECT_CALL(mockConfiguration, GetGitCommitSha()).WillRepeatedly(ReturnRef(randomCommitSha));
 
-    testing::NiceMock<MockSsiManager> mockSsiManager;
-    EXPECT_CALL(mockSsiManager, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::Manual));
     RuntimeInfoHelper helper(6, 0, false);
 
     ApplicationStore applicationStore(&mockConfiguration, helper.GetRuntimeInfo());
@@ -186,8 +177,6 @@ TEST(ApplicationStoreTest, SetApplicationInfoPreservesExistingProcessTags)
     EXPECT_CALL(mockConfiguration, GetGitRepositoryUrl()).WillRepeatedly(ReturnRef(randomRepoUrl));
     EXPECT_CALL(mockConfiguration, GetGitCommitSha()).WillRepeatedly(ReturnRef(randomCommitSha));
 
-    testing::NiceMock<MockSsiManager> mockSsiManager;
-    EXPECT_CALL(mockSsiManager, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::Manual));
     RuntimeInfoHelper helper(6, 0, false);
 
     ApplicationStore applicationStore(&mockConfiguration, helper.GetRuntimeInfo());

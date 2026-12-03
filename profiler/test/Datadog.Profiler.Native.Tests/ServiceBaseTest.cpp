@@ -9,6 +9,8 @@
 #include <future>
 #include <thread>
 
+namespace
+{
 class DummyService : public ServiceBase
 {
 public:
@@ -32,7 +34,7 @@ public:
     std::atomic<int> _stopCallsCount = 0;
 };
 
-static void process(std::shared_future<void> startSync, std::promise<void>& ready, DummyService& service)
+void process(std::shared_future<void> startSync, std::promise<void>& ready, DummyService& service)
 {
     ready.set_value();
     startSync.wait();
@@ -45,6 +47,7 @@ void WaitAll(T&... args)
 {
     (args.wait(), ...);
 }
+} // namespace
 
 TEST(ServiceBaseTest, CheckThatStartAndStopCanBeCalledOnce)
 {

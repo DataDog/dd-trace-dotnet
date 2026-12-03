@@ -1562,6 +1562,8 @@ TEST(TypeReferenceTreeJsonSerializerTest, AllUnresolvableTypesStillProduceRoots)
 // Binary varint reader helper for test validation
 // ============================================================================
 
+namespace
+{
 class BinReader
 {
 public:
@@ -1604,6 +1606,7 @@ private:
     const std::vector<uint8_t>& _data;
     size_t _pos;
 };
+} // namespace
 
 // ============================================================================
 // TypeReferenceTreeBinarySerializer Tests

@@ -1613,7 +1613,7 @@ static_assert(offsetof(FakeR2RModuleImage, textSection) ==
 //   Band 3 [300000..399998] (even, isDynamic=false): Tier0 + Tier1 hot/cold across growing pages
 //   Band 4 [400000..499998] (even, isDynamic=false): R2R module functions (even sub-slots have code
 //                                                    ranges; odd sub-slots simulate P/Invoke stubs)
-class LockFreeConcurrentProfilerInfo final : public MockProfilerInfo {
+class LockFreeConcurrentProfilerInfo : public MockProfilerInfo {
 public:
     static constexpr size_t NumModules = 32;
     static constexpr size_t NumGrowingFunctions = 64;
@@ -1777,10 +1777,10 @@ TEST(ManagedCodeCacheConcurrencyTest, ConcurrentReadersWritersAndModules_NoDataR
     const uintptr_t page2Ip = jitPage0 + 0x20100;
 
     std::vector<FakeR2RModuleImage> modules(LockFreeConcurrentProfilerInfo::NumModules);
-    auto* profilerInfo = new LockFreeConcurrentProfilerInfo(jitPage0, modules);
-    const uintptr_t growingBase = profilerInfo->GrowingBase();
+    testing::NiceMock<LockFreeConcurrentProfilerInfo> profilerInfo(jitPage0, modules);
+    const uintptr_t growingBase = profilerInfo.GrowingBase();
     MetricsRegistry metricsRegistry;
-    ManagedCodeCache concurrentCache(profilerInfo, metricsRegistry);
+    ManagedCodeCache concurrentCache(&profilerInfo, metricsRegistry);
     ASSERT_TRUE(concurrentCache.Initialize());
 
     std::atomic<bool> go{false};
@@ -1945,6 +1945,4 @@ TEST(ManagedCodeCacheConcurrencyTest, ConcurrentReadersWritersAndModules_NoDataR
             EXPECT_EQ(ManagedCodeCache::InvalidFunctionId, info->FunctionId);
         }
     }
-
-    profilerInfo->Release();
 }

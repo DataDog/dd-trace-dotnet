@@ -4,6 +4,7 @@
 #include "gtest/gtest.h"
 
 #include "DebugInfoStore.h"
+#include "MockProfilerInfo.h"
 #include "ProfilerMockedInterface.h"
 
 #include "shared/src/native-src/dd_filesystem.hpp"
@@ -17,7 +18,6 @@
 #endif
 
 using ::testing::Return;
-using ::testing::ReturnRef;
 
 namespace
 {
@@ -86,10 +86,6 @@ TEST(DebugInfoStoreTest, ParseModuleDebugInfo_SymPdbParser)
         GTEST_SKIP() << "Samples.Computer01.pdb (net48) not found. Build the Samples.Computer01 project for net48 first.";
         return;
     }
-
-    // Create a minimal mock configuration
-    testing::NiceMock<MockConfiguration> mockConfiguration;
-    EXPECT_CALL(mockConfiguration, IsDebugInfoEnabled()).WillRepeatedly(Return(true));
 
     // Initialize COM
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -281,4 +277,18 @@ TEST(DebugInfoStoreTest, ParseModuleDebugInfo_NetCorePortable)
     // Portable PDBs use RID-based lookup
     ASSERT_FALSE(moduleInfo.RidToDebugInfo.empty()) << "Expected RID to debug info mapping for Portable PDB";
     ASSERT_FALSE(moduleInfo.Files.empty()) << "Expected source files in debug info";
+}
+
+TEST(DebugInfoStoreTest, GetReturnsNoDebugInfoWhenDisabled)
+{
+    testing::StrictMock<MockProfilerInfo> mockProfiler;
+    testing::NiceMock<MockConfiguration> mockConfiguration;
+    EXPECT_CALL(mockConfiguration, IsDebugInfoEnabled()).WillOnce(Return(false));
+
+    DebugInfoStore debugInfoStore(&mockProfiler, &mockConfiguration);
+
+    auto debugInfo = debugInfoStore.Get(1, 0x06000001);
+
+    ASSERT_EQ(debugInfo.File, DebugInfoStore::NoFileFound);
+    ASSERT_EQ(debugInfo.StartLine, DebugInfoStore::NoStartLine);
 }

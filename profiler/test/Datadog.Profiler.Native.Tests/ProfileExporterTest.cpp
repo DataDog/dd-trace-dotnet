@@ -18,6 +18,8 @@
 
 #include "shared/src/native-src/dd_filesystem.hpp"
 
+#include <optional>
+
 using ::testing::_;
 using ::testing::Return;
 using ::testing::ReturnRef;
@@ -528,7 +530,7 @@ TEST(ProfileExporterTest, MustCollectSamplesFromProcessProvider)
 
     MetricsRegistry metricsRegistry;
     IAllocationsRecorder* allocRecorder = nullptr;
-    testing::NiceMock<MockProcessSamplesProvider> processSamplesProvider;
+    testing::NiceMock<MockSampleProvider> processSamplesProvider;
     IMetadataProvider* metadataProvider = nullptr;
     EXPECT_CALL(processSamplesProvider, GetSamples()).Times(1).WillOnce(Return(::testing::ByMove(std::make_unique<FakeSamples>())));
     ISsiManager* ssiManager = nullptr;  // TODO: could be mocked to test SSI heuristics
@@ -595,10 +597,10 @@ TEST(ProfileExporterTest, CheckNoEnabledProfilers)
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsContentionProfilingEnabled()).Times(0).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsGarbageCollectionProfilingEnabled()).Times(0).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsHeapProfilingEnabled()).Times(0).WillOnce(Return(false));
+    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0);
+    EXPECT_CALL(mockConfiguration, IsContentionProfilingEnabled()).Times(0);
+    EXPECT_CALL(mockConfiguration, IsGarbageCollectionProfilingEnabled()).Times(0);
+    EXPECT_CALL(mockConfiguration, IsHeapProfilingEnabled()).Times(0);
     EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
@@ -634,7 +636,7 @@ TEST(ProfileExporterTest, CheckCpuIsEnabled)
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(true));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0).WillOnce(Return(false));
+    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0);
     EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
@@ -648,7 +650,7 @@ TEST(ProfileExporterTest, CheckWalltimeIsEnabled)
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(true));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0).WillOnce(Return(false));
+    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0);
     EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
@@ -662,7 +664,7 @@ TEST(ProfileExporterTest, CheckExceptionIsEnabled)
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(true));
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0).WillOnce(Return(false));
+    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0);
     EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
@@ -690,7 +692,7 @@ TEST(ProfileExporterTest, CheckAllocationIsDisabledWhenNoEvents)
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0).WillOnce(Return(true));
+    EXPECT_CALL(mockConfiguration, IsAllocationProfilingEnabled()).Times(0);
     EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
@@ -718,7 +720,7 @@ TEST(ProfileExporterTest, CheckLockContentionIsDisabledWhenNoEvents)
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsContentionProfilingEnabled()).Times(0).WillOnce(Return(true));
+    EXPECT_CALL(mockConfiguration, IsContentionProfilingEnabled()).Times(0);
     EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
@@ -746,7 +748,7 @@ TEST(ProfileExporterTest, CheckGarbageCollectionIsDisabledWhenNoEvents)
     EXPECT_CALL(mockConfiguration, IsWallTimeProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsCpuProfilingEnabled()).Times(1).WillOnce(Return(false));
     EXPECT_CALL(mockConfiguration, IsExceptionProfilingEnabled()).Times(1).WillOnce(Return(false));
-    EXPECT_CALL(mockConfiguration, IsGarbageCollectionProfilingEnabled()).Times(0).WillOnce(Return(true));
+    EXPECT_CALL(mockConfiguration, IsGarbageCollectionProfilingEnabled()).Times(0);
     EnabledProfilers enabledProfilers(&mockConfiguration, false, false);
 
     std::string tag = ProfileExporter::GetEnabledProfilers(&enabledProfilers);
@@ -867,29 +869,24 @@ TEST(ProfileExporterTest, CheckNoCrashWhenProfileCreationFails)
 
 struct InfoJsonTestComponents
 {
+    fs::path pprofDir;
+    std::string agentUrl = "http://localhost:8126";
+    std::string host = "localhost";
+    std::vector<std::pair<std::string, std::string>> tags;
+
     testing::NiceMock<MockConfiguration> mockConfiguration;
     testing::NiceMock<MockApplicationStore> applicationStore;
     std::unique_ptr<RuntimeInfoHelper> runtimeInfoHelper;
     std::unique_ptr<EnabledProfilers> enabledProfilers;
     MetricsRegistry metricsRegistry;
-    testing::NiceMock<MockMetadataProvider> mockMetadataProvider;
-    testing::NiceMock<MockSsiManager> mockSsiManager;
+    std::optional<testing::NiceMock<MockMetadataProvider>> mockMetadataProvider;
+    std::optional<testing::NiceMock<MockSsiManager>> mockSsiManager;
     testing::NiceMock<MockGcSettingsProvider> gcSettingsProvider;
-
-    bool hasSsiManager = false;
-    bool hasMetadataProvider = false;
-
-    fs::path pprofDir;
-    std::string agentUrl = "http://localhost:8126";
-    std::string host = "localhost";
-    std::vector<std::pair<std::string, std::string>> tags;
 };
 
 std::unique_ptr<InfoJsonTestComponents> CreateInfoJsonTestComponents(bool withSsiManager, bool withMetadataProvider)
 {
     auto c = std::make_unique<InfoJsonTestComponents>();
-    c->hasSsiManager = withSsiManager;
-    c->hasMetadataProvider = withMetadataProvider;
 
     EXPECT_CALL(c->mockConfiguration, GetProfilesOutputDirectory()).WillRepeatedly(ReturnRef(c->pprofDir));
     EXPECT_CALL(c->mockConfiguration, GetAgentUrl()).WillRepeatedly(ReturnRef(c->agentUrl));
@@ -907,9 +904,15 @@ std::unique_ptr<InfoJsonTestComponents> CreateInfoJsonTestComponents(bool withSs
     c->runtimeInfoHelper = std::make_unique<RuntimeInfoHelper>(4, 8, true);
     c->enabledProfilers = std::make_unique<EnabledProfilers>(&c->mockConfiguration, false, false);
 
+    if (withMetadataProvider)
+    {
+        c->mockMetadataProvider.emplace();
+    }
+
     if (withSsiManager)
     {
-        EXPECT_CALL(c->mockSsiManager, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
+        c->mockSsiManager.emplace();
+        EXPECT_CALL(*c->mockSsiManager, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
     }
 
     EXPECT_CALL(c->gcSettingsProvider, GetMode()).WillRepeatedly(Return(GCMode::Workstation));
@@ -927,8 +930,8 @@ std::unique_ptr<ProfileExporter> CreateExporterForInfoJsonTest(InfoJsonTestCompo
         c.runtimeInfoHelper->GetRuntimeInfo(),
         c.enabledProfilers.get(),
         c.metricsRegistry,
-        c.hasMetadataProvider ? &c.mockMetadataProvider : nullptr,
-        c.hasSsiManager ? &c.mockSsiManager : nullptr,
+        c.mockMetadataProvider ? &*c.mockMetadataProvider : nullptr,
+        c.mockSsiManager ? &*c.mockSsiManager : nullptr,
         nullptr,
         nullptr);
     exporter->RegisterGcSettingsProvider(&c.gcSettingsProvider);
@@ -962,7 +965,7 @@ TEST(ProfileExporterTest, InfoJsonIsEmptyWhenMetadataIsEmpty)
     auto c = CreateInfoJsonTestComponents(true, true);
 
     IMetadataProvider::metadata_t emptyMetadata;
-    EXPECT_CALL(c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(emptyMetadata));
+    EXPECT_CALL(*c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(emptyMetadata));
 
     auto exporter = CreateExporterForInfoJsonTest(*c);
 
@@ -979,7 +982,7 @@ TEST(ProfileExporterTest, InfoJsonHasNoTrailingCommaWhenNoEnvVarsSection)
     IMetadataProvider::metadata_t metadata = {
         {"Unknown Section", {{"key1", "value1"}}}
     };
-    EXPECT_CALL(c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
+    EXPECT_CALL(*c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
 
     auto exporter = CreateExporterForInfoJsonTest(*c);
 
@@ -998,7 +1001,7 @@ TEST(ProfileExporterTest, InfoJsonHasNoTrailingCommaWhenOnlyRuntimeSettings)
     IMetadataProvider::metadata_t metadata = {
         {MetadataProvider::SectionRuntimeSettings, {{"Start Time", "2026-05-05T17:18:21Z"}}}
     };
-    EXPECT_CALL(c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
+    EXPECT_CALL(*c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
 
     auto exporter = CreateExporterForInfoJsonTest(*c);
 
@@ -1018,7 +1021,7 @@ TEST(ProfileExporterTest, InfoJsonContainsSystemPropertiesWhenEnvVarsExist)
     IMetadataProvider::metadata_t metadata = {
         {MetadataProvider::SectionEnvVars, {{"DD_TRACE_DEBUG", "1"}}}
     };
-    EXPECT_CALL(c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
+    EXPECT_CALL(*c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
 
     auto exporter = CreateExporterForInfoJsonTest(*c);
 
@@ -1037,7 +1040,7 @@ TEST(ProfileExporterTest, InfoJsonContainsSystemOverridesWhenOverridesExist)
     IMetadataProvider::metadata_t metadata = {
         {MetadataProvider::SectionOverrides, {{"DD_PROFILING_ENABLED", "true"}}}
     };
-    EXPECT_CALL(c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
+    EXPECT_CALL(*c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
 
     auto exporter = CreateExporterForInfoJsonTest(*c);
 
@@ -1057,7 +1060,7 @@ TEST(ProfileExporterTest, InfoJsonContainsBothSectionsWhenBothExist)
         {MetadataProvider::SectionEnvVars, {{"DD_TRACE_DEBUG", "1"}}},
         {MetadataProvider::SectionOverrides, {{"DD_PROFILING_ENABLED", "true"}}}
     };
-    EXPECT_CALL(c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
+    EXPECT_CALL(*c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
 
     auto exporter = CreateExporterForInfoJsonTest(*c);
 
@@ -1080,7 +1083,7 @@ TEST(ProfileExporterTest, InfoJsonHandlesEmptyKeyValueList)
     IMetadataProvider::metadata_t metadata = {
         {MetadataProvider::SectionEnvVars, {}}
     };
-    EXPECT_CALL(c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
+    EXPECT_CALL(*c->mockMetadataProvider, Get()).WillRepeatedly(ReturnRef(metadata));
 
     auto exporter = CreateExporterForInfoJsonTest(*c);
 
