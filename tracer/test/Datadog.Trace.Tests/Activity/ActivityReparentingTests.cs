@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Datadog.Trace.Activity.Handlers;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Sampling;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using FluentAssertions;
@@ -132,9 +133,10 @@ public class ActivityReparentingTests
     }
 
     [Fact]
-    public async Task ExplicitContext_OfALiveActivityOutsideTheActiveScopeChain_IsTreatedAsRemote()
+    public async Task ExplicitContext_OfALiveActivityOutsideTheActiveScopeChain_StartsAChunkWithTheTracesState()
     {
-        await using var tracer = CreateTracer();
+        // A configured sampling rate, so the sampling decision adds both the decision maker and the Knuth sampling rate tags
+        await using var tracer = CreateTracer(TracerSettings.Create(new() { [ConfigurationKeys.GlobalSamplingRate] = 1.0 }));
         var handler = new DefaultActivityHandler();
         var activities = new ActivityStack(handler);
         SD.Activity? otherFlow = null;
@@ -155,13 +157,26 @@ public class ActivityReparentingTests
                 });
 
             var otherFlowSpan = GetSpan(otherFlow);
-            otherFlowSpan.Context.TraceContext.Should().BeSameAs(GetSpan(current).Context.TraceContext, "the other flow inherited the active trace");
+            var activeTrace = GetSpan(current).Context.TraceContext;
+            otherFlowSpan.Context.TraceContext.Should().BeSameAs(activeTrace, "the other flow inherited the active trace");
+
+            activeTrace.AdditionalW3CTraceState = "foo=bar";
+            activeTrace.SamplingPriority.Should().BeNull("the decision should be made when the child chunk is created");
 
             var child = activities.Start(SD.ActivityIdFormat.W3C, a => a.SetParentId(otherFlow.TraceId, otherFlow.SpanId));
 
             var childSpan = GetSpan(child);
+            var childTrace = childSpan.Context.TraceContext;
             childSpan.Context.ParentId.Should().Be(otherFlowSpan.SpanId);
-            childSpan.Context.TraceContext.Should().NotBeSameAs(otherFlowSpan.Context.TraceContext, "only parents in the active scope chain are resolved locally");
+            childTrace.Should().NotBeSameAs(activeTrace, "only parents in the active scope chain are resolved locally");
+
+            // The new chunk carries the trace's state, so it has the same sampling decision and metadata, and propagates the same tracestate
+            activeTrace.SamplingPriority.Should().NotBeNull();
+            childTrace.SamplingPriority.Should().Be(activeTrace.SamplingPriority);
+            childTrace.Tags.GetTag(Tags.Propagated.DecisionMaker).Should().Be(SamplingMechanism.LocalTraceSamplingRule);
+            childTrace.Tags.GetTag(Tags.Propagated.KnuthSamplingRate).Should().Be("1");
+            childTrace.Tags.Should().NotBeSameAs(activeTrace.Tags);
+            childTrace.AdditionalW3CTraceState.Should().Be("foo=bar");
         }
         finally
         {
@@ -281,9 +296,9 @@ public class ActivityReparentingTests
         activity.TryGetStoredScope(out _).Should().BeFalse("a stopped Activity must not keep its trace alive");
     }
 
-    private static ScopedTracer CreateTracer()
+    private static ScopedTracer CreateTracer(TracerSettings? settings = null)
     {
-        var tracer = TracerHelper.Create(new TracerSettings(), agentWriter: Mock.Of<IAgentWriter>());
+        var tracer = TracerHelper.Create(settings ?? new TracerSettings(), agentWriter: Mock.Of<IAgentWriter>());
         TracerRestorerAttribute.SetTracer(tracer);
         return tracer;
     }
