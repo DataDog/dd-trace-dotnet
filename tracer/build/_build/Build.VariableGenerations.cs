@@ -834,6 +834,26 @@ partial class Build : NukeBuild
            }
        });
 
+    // The proposed "fast tier" of ultimate-pipeline.yml. GenerateUpdateGitHubPipelineStep emits stages that post the
+    // informational (non-required) azure_pipeline_fast_complete GitHub status as soon as all of these stages finish,
+    // so we can measure when a fast/full split would give a mergeable signal. Edit this list to tune the fast tier.
+    // Every stage that a fast tier stage depends on must also be in the list: otherwise an upstream failure would
+    // surface as 'Skipped' and be reported as a success.
+    static readonly string[] FastTierStages =
+    [
+        "merge_commit_id",
+        "generate_variables",
+        "build_linux_tracer",
+        "build_linux_profiler",
+        "build_linux_universal",
+        "build_windows_tracer",
+        "build_samples",
+        "static_analysis_checks_tracer",
+        "unit_tests_linux",
+        "unit_tests_windows",
+        "integration_tests_linux",
+    ];
+
     Target GenerateUpdateGitHubPipelineStep
         => _ => _
        .Unlisted()
@@ -841,17 +861,38 @@ partial class Build : NukeBuild
        {
            var tracerConfig = PipelineParser.GetPipelineDefinition(RootDirectory);
 
-           var dependsOnStages = tracerConfig
-                                .Stages
-                                .Where(x => !string.IsNullOrEmpty(x.Stage))
-                                .Select(x => $"      - {x.Stage}");
-           var dependsOn = string.Join(Environment.NewLine, dependsOnStages);
+           var pipelineStages = tracerConfig
+                               .Stages
+                               .Where(x => !string.IsNullOrEmpty(x.Stage))
+                               .ToList();
 
-           var conditionStages = tracerConfig
-                                .Stages
-                                .Where(x => !string.IsNullOrEmpty(x.Stage))
-                                .Select(x => $"         in(dependencies.{x.Stage}.result, 'Succeeded','SucceededWithIssues','Skipped')");
-           var conditions = string.Join($",{Environment.NewLine}", conditionStages);
+           var allStageNames = pipelineStages.Select(x => x.Stage).ToList();
+           var dependsOn = FormatDependsOn(allStageNames);
+           var conditions = FormatConditions(allStageNames);
+
+           var missingFastTierStages = FastTierStages
+                                      .Where(x => !allStageNames.Contains(x))
+                                      .ToList();
+           if (missingFastTierStages.Count > 0)
+           {
+               throw new InvalidOperationException(
+                   "The following fast tier stages were not found in ultimate-pipeline.yml: " + string.Join(", ", missingFastTierStages));
+           }
+
+           var missingFastTierDependencies = pipelineStages
+                                            .Where(x => FastTierStages.Contains(x.Stage))
+                                            .SelectMany(x => x.DependsOn ?? Array.Empty<string>())
+                                            .Where(x => !FastTierStages.Contains(x))
+                                            .Distinct()
+                                            .ToList();
+           if (missingFastTierDependencies.Count > 0)
+           {
+               throw new InvalidOperationException(
+                   "The following stages are dependencies of fast tier stages, so must be added to FastTierStages: " + string.Join(", ", missingFastTierDependencies));
+           }
+
+           var fastTierDependsOn = FormatDependsOn(FastTierStages);
+           var fastTierConditions = FormatConditions(FastTierStages);
 
            var template =
                $"""
@@ -893,6 +934,44 @@ partial class Build : NukeBuild
                              checkName: 'azure_pipeline_complete'
                              status: 'failure'
                              description: 'One or more stages failed. See associated failed Azure DevOps jobs'
+                 # Informational only: azure_pipeline_fast_complete is not a required check. These stages are not
+                 # dependencies of any other stage, so they don't change when azure_pipeline_complete is reported.
+                 - stage: azure_pipeline_fast_succeeded
+                   dependsOn:
+               {fastTierDependsOn}
+                   condition: |
+                     and(
+               {fastTierConditions})
+                   jobs:
+                     - job: report_fast_success
+                       timeoutInMinutes: 60 #default value
+                       pool:
+                         name: azure-managed-linux-tasks
+                       steps:
+                         - checkout: none
+                         - template: update-github-status.yml
+                           parameters:
+                             checkName: 'azure_pipeline_fast_complete'
+                             status: 'success'
+                             description: 'Fast tier stages succeeded (informational, not required)'
+                 - stage: azure_pipeline_fast_failed
+                   dependsOn:
+               {fastTierDependsOn}
+                   condition: |
+                     not(and(
+               {fastTierConditions}))
+                   jobs:
+                     - job: report_fast_failure
+                       timeoutInMinutes: 60 #default value
+                       pool:
+                         name: azure-managed-linux-tasks
+                       steps:
+                         - checkout: none
+                         - template: update-github-status.yml
+                           parameters:
+                             checkName: 'azure_pipeline_fast_complete'
+                             status: 'failure'
+                             description: 'One or more fast tier stages failed (informational, not required)'
 
                """;
 
@@ -901,6 +980,14 @@ partial class Build : NukeBuild
            var templatePath = RootDirectory / ".azure-pipelines" / "steps" / "update-github-pipeline-status.yml";
            File.WriteAllText(templatePath, template);
            Logger.Information("Update template at {Path}", templatePath);
+
+           static string FormatDependsOn(IEnumerable<string> stages)
+               => string.Join(Environment.NewLine, stages.Select(x => $"      - {x}"));
+
+           static string FormatConditions(IEnumerable<string> stages)
+               => string.Join(
+                   $",{Environment.NewLine}",
+                   stages.Select(x => $"         in(dependencies.{x}.result, 'Succeeded','SucceededWithIssues','Skipped')"));
        });
 
     static bool IsGitBaseBranch(string baseBranch)
