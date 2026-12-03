@@ -64,7 +64,18 @@ internal sealed class FfeProduct
                         ffeConfig.Version,
                         ffeConfig.Length);
                     // Keep date-like strings as text, as the agentless parser does.
-                    var serverConfigFile = new NamedRawFile(ffeConfig.Path, ffeConfig.Contents).Deserialize<ServerConfiguration>(DateParseHandling.None);
+                    NamedTypedFile<ServerConfiguration?> serverConfigFile;
+                    try
+                    {
+                        serverConfigFile = new NamedRawFile(ffeConfig.Path, ffeConfig.Contents).Deserialize<ServerConfiguration>(DateParseHandling.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        res.Add(ApplyDetails.FromError(ffeConfig.Path.Path, ex.Message));
+                        _log.Error<string>(ex, "Error while updating FFE RCM config: remote_config configuration file {Path} could not be deserialized", ffeConfig.Path.Path);
+                        continue;
+                    }
+
                     if (serverConfigFile.TypedFile is null)
                     {
                         // Not acknowledged either, so the file is not reported as applied anywhere.

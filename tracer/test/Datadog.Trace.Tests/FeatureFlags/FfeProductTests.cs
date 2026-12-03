@@ -96,6 +96,33 @@ public class FfeProductTests
         deliveries[2].Should().BeEmpty();
     }
 
+    [Fact]
+    public void UpdateFromRcm_MalformedReplacementDoesNotDivergeFromDeliveredState()
+    {
+        var deliveries = new List<List<KeyValuePair<string, ServerConfiguration>>>();
+        var product = new FfeProduct(configurations => deliveries.Add([.. configurations]));
+        var firstPath = RemoteConfigurationPath.FromPath($"datadog/2/{RcmProducts.FfeFlags}/first/config");
+        var secondPath = RemoteConfigurationPath.FromPath($"datadog/2/{RcmProducts.FfeFlags}/second/config");
+
+        product.UpdateFromRcm(ConfigUpdate(firstPath, 1), null);
+        var details = product.UpdateFromRcm(
+            ConfigUpdate(secondPath, 1, "{"),
+            new Dictionary<string, List<RemoteConfigurationPath>> { [RcmProducts.FfeFlags] = [firstPath] });
+
+        // If the failed transition did not notify withdrawal, the product must still
+        // remember the configuration that its consumer is serving.
+        product.UpdateFromRcm(
+            [],
+            new Dictionary<string, List<RemoteConfigurationPath>> { [RcmProducts.FfeFlags] = [firstPath] });
+
+        deliveries.Should().HaveCount(2);
+        deliveries[1].Should().BeEmpty();
+        details.Should().ContainSingle().Which.Should().Match<ApplyDetails>(
+            detail => detail.Filename == secondPath.Path
+                   && detail.ApplyState == ApplyStates.ERROR
+                   && !string.IsNullOrWhiteSpace(detail.Error));
+    }
+
     [Theory]
     [InlineData("2026-11-02T00:00:00+05:00")]
     [InlineData("2026-11-02T00:00:00Z")]
