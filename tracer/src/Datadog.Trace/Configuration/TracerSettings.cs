@@ -121,6 +121,10 @@ namespace Datadog.Trace.Configuration
                                             ? DisableIfOtelSdkDisabled(activityListenerEnabled.ConfigurationResult is { IsValid: true, Result: true }, ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled)
                                             : activityListenerEnabled.OverrideWith(in otelSdkDisabledResult, ErrorLog, defaultValue: false);
 
+            IsActivityLeakDetectionEnabled = config
+                                            .WithKeys(ConfigurationKeys.ActivityLeakDetectionEnabled)
+                                            .AsBool(defaultValue: false);
+
             PeerServiceTagsEnabled = config
                .WithKeys(ConfigurationKeys.PeerServiceDefaultsEnabled)
                .AsBool(defaultValue: false);
@@ -1353,6 +1357,13 @@ namespace Datadog.Trace.Configuration
         /// Gets a value indicating whether the activity listener is enabled or not.
         /// </summary>
         internal bool IsActivityListenerEnabled { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether Activities that are never stopped, or whose stop event is missed,
+        /// are detected and their spans closed. This is a diagnostic mode, which impacts performance.
+        /// </summary>
+        /// <seealso cref="ConfigurationKeys.ActivityLeakDetectionEnabled"/>
+        internal bool IsActivityLeakDetectionEnabled { get; }
 
         /// <summary>
         /// Gets a value indicating whether data streams monitoring is enabled or not.
