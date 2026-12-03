@@ -138,6 +138,13 @@ public class NativeValidationHelper
 
         var libraryName = Path.GetFileNameWithoutExtension(libraryPath);
 
+        // Every library and executable we ship imports libc functions: no undefined symbol means nm
+        // printed nothing usable, and the checks below would pass without checking anything.
+        if (symbols.Count == 0)
+        {
+            throw new InvalidOperationException($"nm found no undefined symbols in {libraryName}: the symbol checks cannot run.");
+        }
+
         var onlyHasValidAlpineSymbols = OnlyHasValidAlpineSymbols();
         // A null prefix checks the allowlist only.
         var hasValidSnapshot = snapshotNamePrefix is null || HasValidSnapshot();
