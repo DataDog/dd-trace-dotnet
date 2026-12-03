@@ -62,8 +62,12 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
         public void ShouldResolveReJittedTier1FramesWithManagedCodeCache(TestAppContext app)
         {
             var runner = app.CreateRunner(_output, commandLine: ScenarioTieredCompilation, enableTracer: true);
-            runner.TestDurationInSeconds = 20;
+            runner.TestDurationInSeconds = 30;
             ConfigureTieredCpuCodeCacheRun(runner);
+
+            // Disable per-span Serilog debug logging so warmup [Trace] calls do not flood CoreCLR's
+            // background tiering queue with logging/IO methods; ReJIT spans are verified via MockDatadogAgent.
+            runner.Environment.SetVariable("DD_TRACE_DEBUG", "0");
 
             using var agent = MockDatadogAgent.CreateHttpAgent(runner.XUnitLogger);
             var spanResources = new ConcurrentBag<string>();

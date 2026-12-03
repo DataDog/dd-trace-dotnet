@@ -49,12 +49,25 @@ namespace Samples.Computer01
 
                 // Start the polling budget after the initial call loop so one-time tracer
                 // cold-start on the first [Trace] call does not consume the Tier-1 deadline.
+                // Burst 35 calls only when observed method loads advance (so a newly activated
+                // InstrumentedTier CallCountingStub reaches threshold immediately) and otherwise
+                // poke lightly so [Trace] spans do not starve the background Tiered JIT thread.
                 var pollSw = Stopwatch.StartNew();
-                var deadline = TimeSpan.FromSeconds(10);
+                var deadline = TimeSpan.FromSeconds(20);
+                var lastObservedLoads = listener.OuterLoads + listener.MiddleLoads + listener.WorkerLoads;
                 while (!listener.AllPromoted && pollSw.Elapsed < deadline && !IsEventSet())
                 {
-                    Thread.Sleep(25);
-                    for (var i = 0; i < 5; i++)
+                    Thread.Sleep(50);
+
+                    var currentLoads = listener.OuterLoads + listener.MiddleLoads + listener.WorkerLoads;
+                    var callBatch = 2;
+                    if (currentLoads != lastObservedLoads)
+                    {
+                        lastObservedLoads = currentLoads;
+                        callBatch = 35;
+                    }
+
+                    for (var i = 0; i < callBatch && !listener.AllPromoted; i++)
                     {
                         OuterTieredCaller();
                     }
