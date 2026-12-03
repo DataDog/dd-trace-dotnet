@@ -51,8 +51,6 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
         internal static CallTargetReturn<TReturn> OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn returnValue, Exception? exception, in CallTargetState state)
             where TReturn : IApiBaggage
         {
-            // In isolated safe flow, upstream SetBaggage already updates Current via set_Current (handled by OTelBaggage_SetCurrentIntegration).
-            // Only sync here in legacy shared flow, where OpenTelemetry mutates the backing holder directly.
             if (!OTelBaggageHelper<TTarget>.UseSafeFlow
                 && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
                 && exception is null)

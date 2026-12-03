@@ -47,9 +47,6 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
             if (state.State is IReadOnlyDictionary<string, string?> baggage
                 && exception is null)
             {
-                // We treat Datadog.Trace.Baggage.Current as the single source of truth for baggage API interoperability.
-                // In isolated safe flow, replace Datadog.Trace.Baggage.Current so async child writes do not leak to parent/forked contexts.
-                // In legacy shared flow, clear and merge into Datadog.Trace.Baggage.Current in place.
                 OTelBaggageHelper<TTarget>.SyncFromOTelBaggage(baggage);
             }
 
