@@ -90,4 +90,4 @@ Expressions: (
 
     return $dd_el_result;
 }
-Result: The result of the expression is: ObjectString=System.Object, ObjectTimeSpan=System.Object, ObjectUri=System.Object, NullObject=System.Object, ComparableInt=System.IComparable
+Result: The result of the expression is: ObjectString=hello, ObjectTimeSpan=00:01:30, ObjectUri=https://example.com/object, NullObject=System.Object, ComparableInt=42

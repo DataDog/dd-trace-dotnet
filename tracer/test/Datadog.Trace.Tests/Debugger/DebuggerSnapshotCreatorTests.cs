@@ -233,7 +233,7 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void Policy_UriTypedField_DoesNotInvokeSubclassToString()
+        public void Policy_UriSubclass_DoesNotInvokeToString()
         {
             var subclass = new ToStringSpyUri();
 
@@ -241,12 +241,13 @@ namespace Datadog.Trace.Tests.Debugger
 
             subclass.ToStringCallCount.Should().Be(0);
             AssertCapturedByFields(fields?["Subclass"], "Uri");
+            AssertCapturedAsTypeOnly(fields?["SubclassAsObject"], "Object");
             var plainValue = fields?["Plain"]?.Value<string>("value");
             plainValue.Should().Be("https://example.com/plain");
         }
 
         [Fact]
-        public void Policy_StackTraceTypedField_DoesNotInvokeSubclassToString()
+        public void Policy_StackTraceSubclass_DoesNotInvokeToString()
         {
             var subclass = new ToStringSpyStackTrace();
 
@@ -254,6 +255,7 @@ namespace Datadog.Trace.Tests.Debugger
 
             subclass.ToStringCallCount.Should().Be(0);
             AssertCapturedByFields(fields?["Subclass"], "StackTrace");
+            AssertCapturedAsTypeOnly(fields?["SubclassAsObject"], "Object");
             var plain = fields?["Plain"];
             plain.Should().NotBeNull();
             plain["value"].Should().NotBeNull();
@@ -810,6 +812,14 @@ namespace Datadog.Trace.Tests.Debugger
             memberJson["fields"].Should().NotBeNull();
         }
 
+        private static void AssertCapturedAsTypeOnly(JToken memberJson, string declaredTypeName)
+        {
+            memberJson.Should().NotBeNull();
+            memberJson.Value<string>("type").Should().Be(declaredTypeName);
+            memberJson["value"].Should().BeNull();
+            memberJson["fields"].Should().BeNull();
+        }
+
         private static void DummyMethod()
         {
         }
@@ -1112,6 +1122,8 @@ namespace Datadog.Trace.Tests.Debugger
             public Uri Plain { get; } = new("https://example.com/plain");
 
             public Uri Subclass { get; } = subclass;
+
+            public object SubclassAsObject { get; } = subclass;
         }
 
         private sealed class StackTraceFieldsHolder(StackTrace subclass)
@@ -1119,6 +1131,8 @@ namespace Datadog.Trace.Tests.Debugger
             public StackTrace Plain { get; } = new();
 
             public StackTrace Subclass { get; } = subclass;
+
+            public object SubclassAsObject { get; } = subclass;
         }
 
         private sealed class AllowedValuesBehindObjectAndInterface

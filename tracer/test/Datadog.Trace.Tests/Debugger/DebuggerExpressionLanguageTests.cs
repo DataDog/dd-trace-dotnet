@@ -3295,6 +3295,8 @@ namespace Datadog.Trace.Tests.Debugger
 
         [Theory]
         [InlineData(@"{""ref"":""HolderLocal""}", "_uri=System.Uri, _stackTrace=System.Diagnostics.StackTrace")]
+        [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri=System.Object, _stackTrace=System.Object")]
+        [InlineData(@"{""ref"":""ObjectListLocal""}", "[System.Object, System.Object]")]
         [InlineData(@"{""ref"":""UriListLocal""}", "[System.Uri]")]
         [InlineData(@"{""ref"":""StackTraceListLocal""}", "[System.Diagnostics.StackTrace]")]
         [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "System.Uri")]
@@ -3316,6 +3318,8 @@ namespace Datadog.Trace.Tests.Debugger
 
         [Theory]
         [InlineData(@"{""ref"":""HolderLocal""}", "_uri={0}, _stackTrace={1}")]
+        [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri={0}, _stackTrace={1}")]
+        [InlineData(@"{""ref"":""ObjectListLocal""}", "[{0}, {1}]")]
         [InlineData(@"{""ref"":""UriListLocal""}", "[{0}]")]
         [InlineData(@"{""ref"":""StackTraceListLocal""}", "[{1}]")]
         [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "{0}")]
@@ -3334,15 +3338,18 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Theory]
-        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}")]
-        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}")]
-        [InlineData(@"{""index"":[{""ref"":""UriListLocal""},0]}")]
-        [InlineData(@"{""index"":[{""ref"":""StackTraceListLocal""},0]}")]
-        public void ProbeExpressionEvaluator_TemplateDump_DumpsNullForNullAllowedNonSealedType(string json)
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "null")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}", "null")]
+        [InlineData(@"{""index"":[{""ref"":""UriListLocal""},0]}", "null")]
+        [InlineData(@"{""index"":[{""ref"":""StackTraceListLocal""},0]}", "null")]
+        [InlineData(@"{""ref"":""HolderLocal""}", "_uri=System.Uri, _stackTrace=System.Diagnostics.StackTrace")]
+        [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri=System.Object, _stackTrace=System.Object")]
+        [InlineData(@"{""ref"":""ObjectListLocal""}", "[System.Object, System.Object]")]
+        public void ProbeExpressionEvaluator_TemplateDump_NullAllowedTypeValue_DumpsNullOrDeclaredTypeName(string json, string expectedTemplate)
         {
             var result = EvaluateAllowedToStringTypesTemplate(json, uri: null, stackTrace: null);
 
-            result.Template.Should().Be("null");
+            result.Template.Should().Be(expectedTemplate);
             result.Errors.Should().BeNullOrEmpty();
         }
 
@@ -3699,6 +3706,8 @@ namespace Datadog.Trace.Tests.Debugger
         {
             var scopeMembers = CreateScopeMembers();
             scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(AllowedToStringTypesHolder), new AllowedToStringTypesHolder(uri, stackTrace), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("ObjectHolderLocal", typeof(AllowedToStringTypesAsObjectHolder), new AllowedToStringTypesAsObjectHolder(uri, stackTrace), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("ObjectListLocal", typeof(List<object>), new List<object> { uri, stackTrace }, ScopeMemberKind.Local));
             scopeMembers.AddMember(new ScopeMember("UriListLocal", typeof(List<Uri>), new List<Uri> { uri }, ScopeMemberKind.Local));
             scopeMembers.AddMember(new ScopeMember("StackTraceListLocal", typeof(List<StackTrace>), new List<StackTrace> { stackTrace }, ScopeMemberKind.Local));
 
@@ -4281,6 +4290,19 @@ namespace Datadog.Trace.Tests.Debugger
             private readonly StackTrace _stackTrace;
 
             public AllowedToStringTypesHolder(Uri uri, StackTrace stackTrace)
+            {
+                _uri = uri;
+                _stackTrace = stackTrace;
+            }
+        }
+
+        private class AllowedToStringTypesAsObjectHolder
+        {
+            private readonly object _uri;
+
+            private readonly object _stackTrace;
+
+            public AllowedToStringTypesAsObjectHolder(object uri, object stackTrace)
             {
                 _uri = uri;
                 _stackTrace = stackTrace;

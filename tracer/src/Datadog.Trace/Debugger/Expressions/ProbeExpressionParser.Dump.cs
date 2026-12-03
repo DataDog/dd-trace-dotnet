@@ -296,7 +296,7 @@ internal partial class ProbeExpressionParser<T>
     private string DumpObject(object value, Type type, string name, int depth = 0)
     {
         var hasName = !StringUtil.IsNullOrEmpty(name);
-        if (ShouldRedactDumpValue(name, type))
+        if (ShouldRedactDumpValue(name, type) || Redaction.IsRedactedRuntimeValue(value, type))
         {
             return hasName ? $"{name}={RedactedValueDump}" : RedactedValueDump;
         }
@@ -329,10 +329,9 @@ internal partial class ProbeExpressionParser<T>
                        : $"{name}{ex.GetType().FullName}, {ex.Message}, {ex.StackTrace}";
         }
 
-        // type can be a declared base type, such as Uri, of a subclass that overrides ToString.
-        return Redaction.IsSafeToCallToString(type) && (value is null || Redaction.IsSafeToCallToString(value.GetType())) ?
-                   $"{name}{value?.ToString() ?? type.FullName}" :
-                   $"{name}{type?.FullName}";
+        return Redaction.IsValueSafeToCallToString(value) ?
+                   $"{name}{value.ToString()}" :
+                   $"{name}{type.FullName}";
     }
 
     private string DumpCollection(object value, Type assignableFrom)
