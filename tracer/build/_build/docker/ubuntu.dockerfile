@@ -161,7 +161,7 @@ ENV \
     DOTNET_ROLL_FORWARD_TO_PRERELEASE=1 \
     CXX=clang++ \
     CC=clang \
-    UseGlibc217Sysroot=true
+    UseHarvestedSysroot=true
 
 FROM base AS builder
 

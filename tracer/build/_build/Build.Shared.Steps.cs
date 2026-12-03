@@ -326,7 +326,7 @@ partial class Build
     Target ValidateDdDotnetGlibcCompatibility => _ => _
         .Unlisted()
         .Description("Validates the glibc requirements of the uncompressed dd-dotnet NativeAOT executable")
-        .OnlyWhenStatic(() => UseGlibc217Sysroot && IsLinux && !IsAlpine)
+        .OnlyWhenStatic(() => UseHarvestedSysroot && IsLinux && !IsAlpine)
         .After(BuildDdDotnet)
         .Executes(() =>
         {
