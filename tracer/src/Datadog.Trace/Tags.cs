@@ -900,6 +900,12 @@ namespace Datadog.Trace
         internal const string TagPropagationError = "_dd.propagation_error";
 
         /// <summary>
+        /// Marks a span whose sampling priority was inherited from one of its span links.
+        /// Set to "true" only when inheritance happens, whether the inherited decision is keep or reject.
+        /// </summary>
+        internal const string SpanLinkSamplingPriorityInherited = "_dd.span_link.sampling_priority_inherited";
+
+        /// <summary>
         /// Marks a span as injected when DBM comment has the traceParent on it
         /// </summary>
         internal const string DbmTraceInjected = "_dd.dbm_trace_injected";

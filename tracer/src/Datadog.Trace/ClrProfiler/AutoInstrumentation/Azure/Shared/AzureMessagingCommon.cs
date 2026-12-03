@@ -35,7 +35,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared
                 (context.Parent is null || ReferenceEquals(context.Parent, SpanContext.None)) &&
                 context.TraceContext.SamplingPriority is null)
             {
-                InheritSamplingDecision(context.TraceContext, producerLinks);
+                InheritSamplingDecision(span, producerLinks);
             }
 
             return tracer.ActivateSpan(span);
@@ -97,7 +97,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared
             }
         }
 
-        private static void InheritSamplingDecision(TraceContext traceContext, List<SpanLink> producerLinks)
+        private static void InheritSamplingDecision(Span span, List<SpanLink> producerLinks)
         {
             SpanContext? decisionSource = null;
             int? samplingPriority = null;
@@ -119,6 +119,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared
                 return;
             }
 
+            var traceContext = span.Context.TraceContext;
             if (decisionSource.PropagatedTags is { } sourceTags)
             {
                 CopyTag(sourceTags, traceContext.Tags, Tags.Propagated.TraceSource);
@@ -130,6 +131,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared
             }
 
             traceContext.SetSamplingPriority(selectedPriority, notifyDistributedTracer: false);
+            span.SetTag(Tags.SpanLinkSamplingPriorityInherited, "true");
         }
 
         private static void CopyTag(TraceTagCollection source, TraceTagCollection destination, string name)

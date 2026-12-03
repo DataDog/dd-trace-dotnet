@@ -24,6 +24,7 @@
       runtime-id: Guid_2,
       span.kind: consumer,
       _dd.base_service: AzureFunctionsMessagingTriggerTests,
+      _dd.span_link.sampling_priority_inherited: true,
       _dd.svc_src: azureeventgrid
     },
     Metrics: {

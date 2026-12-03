@@ -45,6 +45,7 @@ public class AzureMessagingCommonTests
         context.TraceContext.SamplingPriority.Should().Be(producerPriority);
         context.TraceContext.Tags.GetTag(Tags.Propagated.DecisionMaker).Should().Be(expectedDecisionMaker);
         context.TraceContext.Tags.GetTag(Tags.Propagated.KnuthSamplingRate).Should().BeNull();
+        scope.Span.GetTag(Tags.SpanLinkSamplingPriorityInherited).Should().Be(producerPriority.HasValue ? "true" : null);
     }
 
     [Fact]
@@ -84,6 +85,7 @@ public class AzureMessagingCommonTests
 
         scope.Span.Context.TraceContext.GetOrMakeSamplingDecision().Should().Be(SamplingPriorityValues.UserReject);
         scope.Span.SpanLinks.Should().ContainSingle().Which.Should().BeSameAs(link);
+        scope.Span.GetTag(Tags.SpanLinkSamplingPriorityInherited).Should().BeNull();
     }
 
     [Theory]
@@ -116,6 +118,7 @@ public class AzureMessagingCommonTests
 
         scope.Span.Context.TraceId128.Should().Be(parent.TraceId128);
         scope.Span.Context.TraceContext.SamplingPriority.Should().BeNull();
+        scope.Span.GetTag(Tags.SpanLinkSamplingPriorityInherited).Should().BeNull();
     }
 
     private static SpanLink CreateLink(int traceId, ulong spanId, int? samplingPriority)
