@@ -120,6 +120,10 @@ variables:
   NUGET_EXPERIMENTAL_CHAIN_BUILD_RETRY_POLICY: 3,1000
   # Retry parameters for network operations to improve CI resilency
   CURL_RETRY_FLAGS: '--retry 5 --retry-delay 2 --retry-connrefused --connect-timeout 30 --max-time 120'
+  # Compiler/SDK/restore errors that fail the same way on every attempt (grep -E). Shared by
+  # steps/run-in-docker.yml (fail fast instead of retrying) and steps/auto-retry-transient-failures.yml
+  # (never auto-retry). MSB is left out on purpose: MSB3073 also reports SDK crashes such as exit code 139.
+  DETERMINISTIC_BUILD_ERROR_REGEX: 'error (CS|NETSDK|FS|BC|LNK|C)[0-9]{4}|error NU1(1|2|6)[0-9]{2}|\.(c|cc|cpp|h|hpp):[0-9]+:[0-9]+: (fatal )?error:'
   GIT_HTTP_MAX_RETRIES: 5
   GIT_HTTP_RETRY_AFTER: 2
   GIT_RETRY_CONFIG: '-c http.maxRetries=$(GIT_HTTP_MAX_RETRIES) -c http.retryAfter=$(GIT_HTTP_RETRY_AFTER)'
@@ -1366,7 +1370,7 @@ stages:
       - script: tracer\build.cmd BuildManagedUnitTests --framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
         displayName: Build unit tests
         timeoutInMinutes: 15
-        retryCountOnTaskFailure: 3
+        retryCountOnTaskFailure: 1
         env:
           DD_LOGGER_DD_API_KEY: $(ddApiKey)
 
@@ -1423,7 +1427,7 @@ stages:
       - script: ./tracer/build.sh BuildManagedUnitTests --framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
         displayName: Build unit tests
         timeoutInMinutes: 35
-        retryCountOnTaskFailure: 3
+        retryCountOnTaskFailure: 1
         env:
           DD_LOGGER_DD_API_KEY: $(ddApiKey)
 
@@ -1479,7 +1483,7 @@ stages:
         baseImage: $(baseImage)
         command: "BuildManagedUnitTests --framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)"
         apiKey: $(DD_LOGGER_DD_API_KEY)
-        retryCountForRunCommand: 3
+        retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 15
 
     - template: steps/run-in-docker.yml
@@ -1537,7 +1541,7 @@ stages:
             baseImage: $(baseImage)
             command: "BuildManagedUnitTests --framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)"
             apiKey: $(DD_LOGGER_DD_API_KEY)
-            retryCountForRunCommand: 3
+            retryCountForRunCommand: 1
             timeoutInMinutesForRunCommand: 15
 
         - template: steps/run-in-docker.yml
@@ -1743,7 +1747,7 @@ stages:
     - script: tracer\build.cmd CompileTrimmingSamples BuildIntegrationTests BuildWindowsRegressionTests -Framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
       displayName: Build integration tests
       timeoutInMinutes: 10
-      retryCountOnTaskFailure: 3
+      retryCountOnTaskFailure: 1
       env:
         DD_LOGGER_DD_API_KEY: $(ddApiKey)
         enable_crash_dumps: true
@@ -1831,7 +1835,7 @@ stages:
     - script: tracer\build.cmd BuildDebuggerIntegrationTests -Framework $(framework) --TargetPlatform $(targetPlatform) --DebugType $(debugType) --Optimize $(optimize) --code-coverage-enabled $(CodeCoverageEnabled)
       displayName: Build integration tests
       timeoutInMinutes: 10
-      retryCountOnTaskFailure: 3
+      retryCountOnTaskFailure: 1
       env:
         DD_LOGGER_DD_API_KEY: $(ddApiKey)
         Filter: $(IntegrationTestFilter)
@@ -1896,7 +1900,7 @@ stages:
     - script: tracer\build.cmd BuildAspNetIntegrationTests -Framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
       displayName: Build Integration Tests
       timeoutInMinutes: 10
-      retryCountOnTaskFailure: 3
+      retryCountOnTaskFailure: 1
       env:
         DD_LOGGER_DD_API_KEY: $(ddApiKey)
         Filter: $(IntegrationTestFilter)
@@ -2049,7 +2053,6 @@ stages:
         target: builder
         baseImage: $(baseImage)
         command: "CppCheckNativeSrc CppCheckNativeLoader"
-        retryCountForRunCommand: 1
 
   - job: macos
     timeoutInMinutes: 60 #default value
@@ -2068,7 +2071,6 @@ stages:
 
     - script: ./tracer/build.sh CppCheckNativeSrc CppCheckNativeLoader
       displayName: Run cpp check
-      retryCountOnTaskFailure: 1
 
 - stage: static_analysis_tests_profiler
   condition: >
@@ -2182,7 +2184,7 @@ stages:
     - script: tracer\build.cmd BuildAspNetIntegrationTests -Framework $(framework)
       displayName: BuildAspNetIntegrationTests
       timeoutInMinutes: 10
-      retryCountOnTaskFailure: 3
+      retryCountOnTaskFailure: 1
 
     - template: steps/ensure-docker-ready.yml
 
@@ -2259,7 +2261,7 @@ stages:
     - script: tracer\build.cmd BuildIntegrationTests  -Framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
       displayName: BuildIntegrationTests
       timeoutInMinutes: 10
-      retryCountOnTaskFailure: 3
+      retryCountOnTaskFailure: 1
 
     - script: tracer\build.cmd RunIntegrationTests -filter FleetInstaller=True -Framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
       displayName: RunWindowsIisIntegrationTests
@@ -2331,7 +2333,7 @@ stages:
         baseImage: $(baseImage)
         command: "BuildIntegrationTests CompileTrimmingSamples CompilePlatformSpecificSamples --framework $(publishTargetFramework) --IncludeTestsRequiringDocker false --Filter \"$(IntegrationTestFilter)\" --SampleName \"$(IntegrationTestSampleName)\""
         apikey: $(DD_LOGGER_DD_API_KEY)
-        retryCountForRunCommand: 3
+        retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 15
 
     - script: |
@@ -2436,7 +2438,7 @@ stages:
         baseImage: $(baseImage)
         command: "BuildIntegrationTests CompileTrimmingSamples --framework $(publishTargetFramework) --IncludeTestsRequiringDocker true --Filter \"$(IntegrationTestFilter)\" --SampleName \"$(IntegrationTestSampleName)\""
         apiKey: $(DD_LOGGER_DD_API_KEY)
-        retryCountForRunCommand: 3
+        retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 15
 
     - script: |
@@ -2562,7 +2564,7 @@ stages:
         baseImage: $(baseImage)
         command: "BuildIntegrationTests --framework $(publishTargetFramework) --SampleName Samples.Aws.Lambda"
         apiKey: $(DD_LOGGER_DD_API_KEY)
-        retryCountForRunCommand: 3
+        retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 15
 
     - template: steps/run-in-docker.yml
@@ -2571,7 +2573,7 @@ stages:
         baseImage: $(baseImage)
         command: "BuildIntegrationTests --framework $(publishTargetFramework) --SampleName Samples.Amazon.Lambda.RuntimeSupport"
         apiKey: $(DD_LOGGER_DD_API_KEY)
-        retryCountForRunCommand: 3
+        retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 15
 
     - script: |
@@ -2744,7 +2746,7 @@ stages:
         baseImage: $(baseImage)
         command: "BuildDebuggerIntegrationTests --framework $(publishTargetFramework) --targetplatform x64 --debugtype portable --optimize $(optimize)"
         apikey: $(DD_LOGGER_DD_API_KEY)
-        retryCountForRunCommand: 3
+        retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 15
 
     - script: |
@@ -2915,7 +2917,7 @@ stages:
         baseImage: $(baseImage)
         command: "BuildProfilerSamples"
         apiKey: $(DD_LOGGER_DD_API_KEY)
-        retryCountForRunCommand: 3
+        retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
 
     - template: steps/run-in-docker.yml
@@ -3037,7 +3039,7 @@ stages:
         baseImage: $(baseImage)
         command: "BuildProfilerSamples"
         apiKey: $(DD_LOGGER_DD_API_KEY)
-        retryCountForRunCommand: 3
+        retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
 
     - template: steps/run-in-docker.yml
@@ -3447,7 +3449,7 @@ stages:
             baseImage: $(baseImage)
             command: "BuildIntegrationTests CompileTrimmingSamples CompilePlatformSpecificSamples --framework $(publishTargetFramework) --IncludeTestsRequiringDocker false --Filter \"$(IntegrationTestFilter)\" --SampleName \"$(IntegrationTestSampleName)\""
             apiKey: $(DD_LOGGER_DD_API_KEY)
-            retryCountForRunCommand: 3
+            retryCountForRunCommand: 1
             timeoutInMinutesForRunCommand: 15
 
         - script: |
@@ -3521,7 +3523,7 @@ stages:
             baseImage: $(baseImage)
             command: "BuildIntegrationTests --framework $(publishTargetFramework) --IncludeTestsRequiringDocker true --Filter \"$(IntegrationTestFilter)\" --SampleName \"$(IntegrationTestSampleName)\""
             apiKey: $(DD_LOGGER_DD_API_KEY)
-            retryCountForRunCommand: 3
+            retryCountForRunCommand: 1
             timeoutInMinutesForRunCommand: 15
 
         - script: |
@@ -3792,7 +3794,7 @@ stages:
         build: true
         baseImage: $(baseImage)
         command: "CleanObjFiles"
-        retryCountForRunCommand: 3
+        retryCountForRunCommand: 1
 
     - template: steps/restore-working-directory.yml
       parameters:

@@ -58,6 +58,16 @@ variables:
 build-windows-ci-image:
   stage: build
   timeout: 2h
+  # Retry once on infrastructure failures only (runner lost, GitLab API/scheduler errors). Neither
+  # script_failure (any non-zero exit, e.g. a failed docker build or an artifact poll timeout) nor
+  # stuck_or_timeout_failure (the job timeout) is retried, so job timeouts stay hard caps.
+  retry: &infra_retry
+    max: 1
+    when:
+      - runner_system_failure
+      - api_failure
+      - scheduler_failure
+      - data_integrity_failure
   tags: ["windows-v2:2022"]
   when: manual
   hooks:
@@ -299,6 +309,7 @@ download-nuget-packages-to-sign:
   # Overall job cap across all artifact polls, downloads, and build retries; never resets.
   # Each artifact poll allows up to 2h. A polling timeout exits the job without retrying.
   timeout: 2h15m
+  retry: *infra_retry
   tags: [ "arch:amd64" ]
   needs:
     - job: build
@@ -382,6 +393,7 @@ download-single-step-artifacts:
   # Overall job cap across all artifact polls, downloads, and build retries; never resets.
   # Each artifact poll allows up to 2h. A polling timeout exits the job without retrying.
   timeout: 2h15m
+  retry: *infra_retry
   tags: [ "arch:amd64" ]
   needs:
     - job: build
@@ -431,6 +443,7 @@ download-serverless-artifacts:
   # Overall job cap across all artifact polls, downloads, and build retries; never resets.
   # Each artifact poll allows up to 2h. A polling timeout exits the job without retrying.
   timeout: 2h15m
+  retry: *infra_retry
   tags: [ "arch:amd64" ]
   needs: []
   rules:
