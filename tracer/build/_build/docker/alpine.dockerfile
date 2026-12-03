@@ -1,5 +1,4 @@
 ﻿FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS base
-ARG DOTNETSDK_VERSION
 
 ENV \
     # Unset ASPNETCORE_URLS from aspnet base image
@@ -16,8 +15,6 @@ ENV \
     DOTNET_MULTILEVEL_LOOKUP=0 \
     # Set CLI language to English for consistent logs
     DOTNET_CLI_UI_LANGUAGE="en" \
-    # SDK version
-    DOTNET_SDK_VERSION=$DOTNETSDK_VERSION \
     # Disable the invariant mode (set in base image)
     DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
     # Enable correct mode for dotnet watch (only mode supported in a container)
@@ -68,7 +65,7 @@ RUN apk update \
         cppcheck \
         build-base \
         libldap \
-        # were in the andrewlockdd/alpine-clang base image
+        # kernel headers and python3, needed by the native build
         linux-headers \
         python3 \
     && ln -s /usr/lib/llvm16/bin/clang /usr/bin/clang \
@@ -113,6 +110,10 @@ RUN set -eux; \
         rm musl-sysroot.tar.gz; \
     fi
 
+# Declared here, not at the top: changing the SDK version only invalidates the layers below.
+ARG DOTNETSDK_VERSION
+ENV DOTNET_SDK_VERSION=$DOTNETSDK_VERSION
+
 # Install the .NET SDK
 RUN curl -sSL https://github.com/dotnet/install-scripts/raw/2bdc7f2c6e00d60be57f552b8a8aab71512dbcb2/src/dotnet-install.sh --output dotnet-install.sh \
     && chmod +x ./dotnet-install.sh \
@@ -126,7 +127,7 @@ ENV IsAlpine=true \
     DOTNET_ROLL_FORWARD_TO_PRERELEASE=1 \
     CXX=clang++ \
     CC=clang \
-    UseMuslSysroot=true
+    UseHarvestedSysroot=true
 
 FROM base AS builder
 

@@ -35,10 +35,11 @@ Linux artifacts do not all use the same libc build path.
   is based on `alpine:3.24` with Alpine's `clang16` package and GNU `ld`. It
   extracts a musl sysroot harvested from `alpine:3.17` (x86_64, musl 1.2.3) or
   `alpine:3.18` (aarch64, musl 1.2.4) to `/sysroot/<arch>-musl`, and sets
-  `UseMuslSysroot=true`. The Nuke build then passes
+  `UseHarvestedSysroot=true`. On Alpine, the Nuke build then passes
   [`Musl.cmake.x86_64`](../../build/cmake/Musl.cmake.x86_64) or
   [`Musl.cmake.aarch64`](../../build/cmake/Musl.cmake.aarch64) as
-  `CMAKE_TOOLCHAIN_FILE`. C headers, musl, the C++ headers, `libstdc++.a` and
+  `CMAKE_TOOLCHAIN_FILE`. Both include
+  [`Musl.cmake.common`](../../build/cmake/Musl.cmake.common). C headers, musl, the C++ headers, `libstdc++.a` and
   `libgcc.a` come from the sysroot; `libstdc++` and `libgcc` are linked
   statically. The toolchain adds `-U_FORTIFY_SOURCE`: the packaged `clang16`
   enables fortify by default, and our code does not build with it. Native
@@ -50,9 +51,12 @@ Linux artifacts do not all use the same libc build path.
 - **Universal** builds the shipped native loader and Linux API wrapper as
   musl-based binaries. These artifacts are merged into the glibc package later
   in the pipeline; they use neither the glibc 2.17 nor the musl sysroot.
-  `universal.dockerfile` also sets `IsAlpine=true`: the musl sysroot is
-  selected only by `UseMuslSysroot` (Nuke) and `USE_MUSL_SYSROOT` (CMake).
+  `universal.dockerfile` also sets `IsAlpine=true`, but not
+  `UseHarvestedSysroot`, so it gets no sysroot toolchain.
 - **Alpine** also builds the musl `dd-dotnet` executables, without a sysroot.
+  [`alpine_debug.dockerfile`](../../tracer/build/_build/docker/alpine_debug.dockerfile),
+  used by `tools/dumps/start_alpine-arm64.*`, has the same base as
+  `alpine.dockerfile`, without the sysroot.
 - **Ubuntu in the generated test matrices** (unit, integration, debugger
   integration, and exploration tests) uses the same image, but those jobs run
   tests and do not produce the shipped native artifacts. Do not assume those
@@ -74,9 +78,9 @@ The glibc build follows this path:
 3. [`ubuntu.dockerfile`](../../tracer/build/_build/docker/ubuntu.dockerfile)
    downloads the archive, verifies its SHA-512 digest, and extracts it below
    `/sysroot`.
-4. The Ubuntu image sets `UseGlibc217Sysroot=true`.
-5. The Nuke build converts that setting into the appropriate
-   `CMAKE_TOOLCHAIN_FILE` argument.
+4. The Ubuntu image sets `UseHarvestedSysroot=true`.
+5. Outside Alpine, the Nuke build converts that setting into the appropriate
+   `Glibc217.cmake.*` `CMAKE_TOOLCHAIN_FILE` argument.
 6. CMake configures the shared native build directory with
    [`Glibc217.cmake.x86_64`](../../build/cmake/Glibc217.cmake.x86_64) or
    [`Glibc217.cmake.aarch64`](../../build/cmake/Glibc217.cmake.aarch64).
@@ -93,8 +97,8 @@ The architecture-specific settings are:
 
 Selecting the toolchain file is the CMake opt-in. The toolchain sets
 `USE_GLIBC217_SYSROOT` (`Musl.cmake.*` sets `USE_MUSL_SYSROOT`). The root
-`CMakeLists.txt` rejects any two of `UNIVERSAL`, `USE_GLIBC217_SYSROOT` and
-`USE_MUSL_SYSROOT` together.
+`CMakeLists.txt` sets `USE_HARVESTED_SYSROOT` for either one, and rejects any two
+of `UNIVERSAL`, `USE_GLIBC217_SYSROOT` and `USE_MUSL_SYSROOT` together.
 
 ## What is in the sysroot
 
@@ -122,7 +126,7 @@ reference indicates that host C headers leaked into the target build.
 
 The re2 and libunwind dependencies use CMake `ExternalProject` builds, which
 do not inherit the parent toolchain automatically. When
-`USE_GLIBC217_SYSROOT` is enabled, their build commands explicitly receive the
+`USE_HARVESTED_SYSROOT` is enabled, their build commands explicitly receive the
 selected compiler target, compiler-level sysroot, C/C++ flags, and executable
 linker flags. This keeps re2 compilation and libunwind configure probes on the
 harvested C and C++ headers as well as the glibc 2.17 libraries.
@@ -130,7 +134,8 @@ harvested C and C++ headers as well as the glibc 2.17 libraries.
 Libunwind links its shared libraries through libtool. Libtool does not forward
 `-B` from `LDFLAGS`, so Clang looks up `crtbeginS.o` without the Developer
 Toolset directory and passes the bare filename to lld. `CC` and `CXX` for that
-build therefore include `-B` pointing at `GLIBC217_TOOLCHAIN_LIB`.
+build therefore include `-B` pointing at `SYSROOT_TOOLCHAIN_LIB`, which each
+toolchain file sets.
 
 Developer Toolset 10 and 11 include C++17 filesystem support directly in
 `libstdc++.a`. Sysroot builds therefore do not link the legacy
@@ -148,7 +153,7 @@ imported `libdatadog_profiling.so`.
 ## NativeAOT `dd-dotnet`
 
 `dotnet publish` does not read the CMake toolchain files. When
-`UseGlibc217Sysroot` is set and the RID is `linux-x64` or `linux-arm64`,
+`UseHarvestedSysroot` is set outside Alpine and the RID is `linux-x64` or `linux-arm64`,
 `BuildDdDotnet` passes two MSBuild properties instead:
 
 - `SysRoot`, which NativeAOT forwards to clang as `--sysroot`;

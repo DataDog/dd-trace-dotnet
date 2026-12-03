@@ -26,8 +26,16 @@ project("Datadog.APM.Native" VERSION ${DD_VERSION})
 option(UNIVERSAL "Build as Universal binary" ON)
 message(STATUS "Building Native Loader and Wrapper as Universal binary: " ${UNIVERSAL})
 
-# UNIVERSAL, USE_GLIBC217_SYSROOT, and USE_MUSL_SYSROOT are mutually exclusive.
-if ((UNIVERSAL AND USE_GLIBC217_SYSROOT) OR (UNIVERSAL AND USE_MUSL_SYSROOT) OR (USE_GLIBC217_SYSROOT AND USE_MUSL_SYSROOT))
+# The sysroot toolchain files set their own flag: Glibc217.cmake.* sets USE_GLIBC217_SYSROOT,
+# Musl.cmake.* sets USE_MUSL_SYSROOT. USE_HARVESTED_SYSROOT covers both; the code below that
+# does not depend on the libc only checks it.
+if (USE_GLIBC217_SYSROOT OR USE_MUSL_SYSROOT)
+    set(USE_HARVESTED_SYSROOT ON)
+endif()
+
+# A single toolchain file sets at most one sysroot flag, and the Universal build uses its own
+# musl toolchain: reject any other combination.
+if ((USE_GLIBC217_SYSROOT AND USE_MUSL_SYSROOT) OR (UNIVERSAL AND USE_HARVESTED_SYSROOT))
     message(FATAL_ERROR "UNIVERSAL, USE_GLIBC217_SYSROOT, and USE_MUSL_SYSROOT are mutually "
                         "exclusive: the Universal build uses its own musl toolchain, the "
                         "Glibc217.cmake.* toolchain targets glibc 2.17, and the Musl.cmake.* "
@@ -35,10 +43,9 @@ if ((UNIVERSAL AND USE_GLIBC217_SYSROOT) OR (UNIVERSAL AND USE_MUSL_SYSROOT) OR 
                         "or use a single -DCMAKE_TOOLCHAIN_FILE.")
 endif()
 
-# Centralized C++ stdlib flag. Empty under USE_GLIBC217_SYSROOT and USE_MUSL_SYSROOT (the
-# toolchain files already control header search and linking; -stdlib=libstdc++ on top
-# triggers warnings).
-if (USE_GLIBC217_SYSROOT OR USE_MUSL_SYSROOT)
+# Centralized C++ stdlib flag. Empty under USE_HARVESTED_SYSROOT (the toolchain files already
+# control header search and linking; -stdlib=libstdc++ on top triggers warnings).
+if (USE_HARVESTED_SYSROOT)
     set(DD_CXX_STDLIB_COMPILE_OPTIONS "")
     # Developer Toolset 10/11 and gcc 12 provide std::filesystem in libstdc++.a. Do not
     # request the legacy libstdc++fs.a: it is not harvested and the linker could
