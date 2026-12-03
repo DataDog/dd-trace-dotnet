@@ -277,6 +277,16 @@ namespace Datadog.Trace.Tests.Configuration
         }
 
         [Theory]
+        [MemberData(nameof(BooleanTestCases), false)]
+        public void IsActivityLeakDetectionEnabled(string value, bool expected)
+        {
+            var source = CreateConfigurationSource((ConfigurationKeys.ActivityLeakDetectionEnabled, value));
+            var settings = new TracerSettings(source);
+
+            settings.IsActivityLeakDetectionEnabled.Should().Be(expected);
+        }
+
+        [Theory]
         [MemberData(nameof(Int32TestCases), 10)]
         public void StatsComputationInterval(string value, int expected)
         {

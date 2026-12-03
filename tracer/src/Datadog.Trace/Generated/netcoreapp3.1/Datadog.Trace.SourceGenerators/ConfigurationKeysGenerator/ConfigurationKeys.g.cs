@@ -325,6 +325,19 @@ internal static partial class ConfigurationKeys
     public const string GlobalTags = "DD_TAGS";
 
     /// <summary>
+    /// When true, the tracer tracks every Activity it creates a span for, and closes the spans of Activities that are
+    /// garbage collected without being stopped, or whose stop event is missed, so that their traces are still sent.
+    /// Spans closed this way are tagged with <c>closed_reason:garbage_collected</c> or <c>closed_reason:missed_stop</c>, so you can
+    /// find the Activities that are never stopped in Datadog, and each one is logged when debug logging is enabled.
+    /// Intended for diagnosing missing or incomplete traces only; it adds overhead to every Activity, impacting performance,
+    /// and should not be left enabled in production.
+    /// Has no effect unless the Activity listener is enabled, with <see cref="ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled"/>.
+    /// Default is false.
+    /// </summary>
+    /// <seealso cref="Datadog.Trace.Configuration.TracerSettings.IsActivityLeakDetectionEnabled"/>
+    public const string ActivityLeakDetectionEnabled = "DD_TRACE_ACTIVITY_LEAK_DETECTION_ENABLED";
+
+    /// <summary>
     /// Configuration key for arguments to pass to the Trace Agent process.
     /// </summary>
     public const string TraceAgentArgs = "DD_TRACE_AGENT_ARGS";
