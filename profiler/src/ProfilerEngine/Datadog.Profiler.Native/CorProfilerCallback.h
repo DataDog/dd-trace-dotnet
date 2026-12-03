@@ -242,6 +242,15 @@ public:
     // Not interchangeable with !IsProfilerStarted() - see ISsiManager::IsProfilingPermanentlyDisabled().
     bool IsProfilingPermanentlyDisabled() const { return _pSsiManager->IsProfilingPermanentlyDisabled(); }
 
+    static bool ShouldDisableSignalProfiling(const IRuntimeInfo* runtimeInfo, const shared::WSTRING& nativeThreadName, bool isLinuxArm64)
+    {
+        return isLinuxArm64
+            && runtimeInfo != nullptr
+            && !runtimeInfo->IsDotnetFramework()
+            && runtimeInfo->GetMajorVersion() == 8
+            && nativeThreadName == WStr(".NET Finalizer");
+    }
+
 private :
     static CorProfilerCallback* _this;
     std::string _runtimeDescription;

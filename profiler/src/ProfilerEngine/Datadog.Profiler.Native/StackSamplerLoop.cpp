@@ -329,6 +329,13 @@ void StackSamplerLoop::CpuProfilingIteration()
         _targetThread = _pManagedThreadList->LoopNext(_iteratorCpuTime);
         if (_targetThread != nullptr)
         {
+#ifdef LINUX
+            if (!_targetThread->CanBeInterrupted())
+            {
+                _targetThread.reset();
+                continue;
+            }
+#endif
             // sample only if the thread is currently running on a core
             auto lastConsumption = _targetThread->GetCpuConsumption();
             auto [isRunning, currentConsumption, failure] = OsSpecificApi::IsRunning(_targetThread.get());

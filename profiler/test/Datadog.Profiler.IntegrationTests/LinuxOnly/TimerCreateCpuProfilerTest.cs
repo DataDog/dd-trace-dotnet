@@ -3,6 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
 // </copyright>
 
+using System.Runtime.InteropServices;
 using Datadog.Profiler.IntegrationTests.Helpers;
 using Datadog.Profiler.IntegrationTests.Helpers.Logs;
 using Datadog.Profiler.IntegrationTests.Helpers.Profiles;
@@ -38,6 +39,17 @@ namespace Datadog.Profiler.IntegrationTests.LinuxOnly
             run.Logs.NativeProfiler.Should()
                 .ContainLine("timer_create Cpu profiler is enabled")
                 .And.NotContainLine("Manual Cpu profiler is enabled");
+
+            if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && app.Framework == TestFramework.Net8)
+            {
+                run.Logs.NativeProfiler.Should()
+                    .ContainLine("Disabling signal-based profiling for .NET Finalizer thread");
+            }
+            else
+            {
+                run.Logs.NativeProfiler.Should()
+                    .NotContainLine("Disabling signal-based profiling for .NET Finalizer thread");
+            }
 
             run.Profiles.Samples.Should().NotBeEmpty("No samples were found");
         }
