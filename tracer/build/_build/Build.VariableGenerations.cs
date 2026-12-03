@@ -100,10 +100,6 @@ partial class Build : NukeBuild
                 return false;
             }
 
-            // Azure DevOps upper-cases variable names in the environment, and Linux lookups are case-sensitive
-            static string GetPipelineVariable(string name)
-                => Environment.GetEnvironmentVariable(name) ?? Environment.GetEnvironmentVariable(name.ToUpperInvariant());
-
             void GenerateConditionVariables()
             {
                 CodeOwnersParser codeOwners = new(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "CodeOwners", "CODEOWNERS"));
@@ -119,12 +115,13 @@ partial class Build : NukeBuild
                     bool isChanged = false;
                     var forceExplorationTestsWithVariableName = $"force_run_tests_with_{changedTeamValue.VariableName}";
 
-                    if (Environment.GetEnvironmentVariable("BUILD_REASON") == "Schedule" && bool.Parse(GetPipelineVariable("isMainBranch") ?? "false"))
+                    // Azure DevOps upper-cases pipeline variable names, so read them through Nuke, which matches names case-insensitively on Linux too
+                    if (Environment.GetEnvironmentVariable("BUILD_REASON") == "Schedule" && bool.Parse(EnvironmentInfo.GetVariable<string>("isMainBranch") ?? "false"))
                     {
                         Logger.Information("Running scheduled build on master, forcing all tests to run regardless of whether there has been a change.");
                         isChanged = true;
                     }
-                    else if (bool.Parse(GetPipelineVariable(forceExplorationTestsWithVariableName) ?? "false"))
+                    else if (bool.Parse(EnvironmentInfo.GetVariable<string>(forceExplorationTestsWithVariableName) ?? "false"))
                     {
                         Logger.Information($"{forceExplorationTestsWithVariableName} was set - forcing exploration tests");
                         isChanged = true;
