@@ -93,6 +93,8 @@ RUN apk update \
 #       -v $(pwd):/project -w /project alpine-musl-local bash
 ARG SkipMuslSysrootFetch=false
 
+# The archives keep the harvest's file owner and a 0700 top folder: extract them as root-owned,
+# readable by any user (for example docker run -u).
 RUN set -eux; \
     ARCH="$(uname -m)"; \
     mkdir -p /sysroot/${ARCH}-musl; \
@@ -104,9 +106,10 @@ RUN set -eux; \
             aarch64) SYSROOT_SHA512='a9590b597b85eafb9e829c2a4012b0a9e3b6c5f6019eeeed6b5accbc672da531debab1cea49e3b42a2eee982f2969be9bd66f06a77a2eb3b848fde93b48c47ba' ;; \
             *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;; \
         esac; \
-        curl -sSL https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/musl-sysroot-${ARCH}.tar.gz --output musl-sysroot.tar.gz; \
+        curl -fsSL --retry 5 --retry-delay 2 --retry-connrefused https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/musl-sysroot-${ARCH}.tar.gz --output musl-sysroot.tar.gz; \
         echo "${SYSROOT_SHA512}  musl-sysroot.tar.gz" | sha512sum -c; \
-        tar -xzf musl-sysroot.tar.gz -C /sysroot/${ARCH}-musl; \
+        tar -xzf musl-sysroot.tar.gz --no-same-owner -C /sysroot/${ARCH}-musl; \
+        chmod 0755 /sysroot/${ARCH}-musl; \
         rm musl-sysroot.tar.gz; \
     fi
 
@@ -121,6 +124,19 @@ RUN curl -sSL https://github.com/dotnet/install-scripts/raw/2bdc7f2c6e00d60be57f
     && rm dotnet-install.sh \
     && ln -s /usr/share/dotnet/dotnet /usr/bin/dotnet \
     && dotnet help
+
+# The .NET SDK ships its own NuGet signing trust bundles (sdk/*/trustedroots/*.pem) that still contain the
+# distrusted eMudhra / AAA Certificate Services roots (IR-62343): strip those certificates from them.
+# There is no openssl CLI in this image: match the subject in the DER, like smoke.dockerfile.
+RUN for f in /usr/share/dotnet/sdk/*/trustedroots/*.pem; do \
+        d=$(mktemp -d) \
+        && awk -v d="$d" '/-----BEGIN CERTIFICATE-----/ { n++; out = sprintf("%s/%05d.pem", d, n); incert = 1 } incert { print > out } /-----END CERTIFICATE-----/ { incert = 0; close(out) }' "$f" \
+        && : > "$f" \
+        && for c in "$d"/*.pem; do \
+            sed '/-----/d' "$c" | tr -d '\r' | base64 -d | grep -aqE 'emSign (ECC Root CA|Root TLS CA|Root CS CA) - G3|AAA Certificate Services' || cat "$c" >> "$f"; \
+        done \
+        && rm -rf "$d" || exit 1; \
+    done
 
 ENV IsAlpine=true \
     DOTNET_ROOT=/usr/share/dotnet \
