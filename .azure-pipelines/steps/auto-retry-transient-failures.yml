@@ -133,6 +133,8 @@ steps:
 
       failedSteps=""
       stepsRetryableOnTimeout=1
+      # A step whose log can't be read may hide a deterministic failure, so its job is never retried
+      logsComplete=1
       : > "$WORK/logs.txt"
       : > "$WORK/tails.txt"
       while IFS=$'\t' read -r taskId taskName logUrl; do
@@ -143,7 +145,11 @@ steps:
           if azdo "$logUrl" -o "$WORK/task.log" 2> /dev/null; then
             cat "$WORK/task.log" >> "$WORK/logs.txt"
             tail -n "$LOG_TAIL_LINES" "$WORK/task.log" >> "$WORK/tails.txt"
+          else
+            logsComplete=0
           fi
+        else
+          logsComplete=0
         fi
         lowerName="${taskName,,}"
         strippedName=$(sed -E "s/${COMPILE_ONLY_TEST_STEPS}//g" <<< "$lowerName")
@@ -173,6 +179,9 @@ steps:
 
       if [[ ! "$stageRef" =~ ^[A-Za-z0-9_]+$ ]]; then
         verdict="unknown"; evidence="could not resolve the stage of this job"; stageRef="?"
+      fi
+      if [[ "$verdict" == "transient" ]] && (( logsComplete == 0 )); then
+        verdict="unknown"; evidence="could not read the log of a failed step (${evidence})"
       fi
 
       echo "$stageRef / $jobName: $verdict ($evidence)"
