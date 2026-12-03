@@ -33,10 +33,12 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
         internal static CallTargetState OnMethodBegin<TTarget>(TTarget instance)
         {
             if (!OTelBaggageHelper<TTarget>.UseSafeFlow
-                && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId))
+                && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
+                && OTelBaggageHelper<TTarget>.LegacyApiBaggage is { } legacyApiBaggage)
             {
                 // In legacy shared flow, update the underlying OpenTelemetry.Baggage holder before get_Current reads it.
-                OTelBaggageHelper<TTarget>.SyncToLegacyBaggageHolder();
+                var baggageHolder = legacyApiBaggage.EnsureBaggageHolder();
+                baggageHolder.Baggage = legacyApiBaggage.Create(Baggage.Current.AsDictionary());
             }
 
             return CallTargetState.GetDefault();

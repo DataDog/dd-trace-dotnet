@@ -8,7 +8,6 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System.Threading;
 using Datadog.Trace.DuckTyping;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
@@ -19,11 +18,12 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
     /// </summary>
     internal static class OTelBaggageHelper<TBaggage>
     {
-        private static ILegacyApiBaggage? _legacyDefaultProxy;
-
         public static Func<Dictionary<string, string?>?, TBaggage>? CreateBaggage { get; } = CreateFactoryDelegate(typeof(TBaggage));
 
         public static bool UseSafeFlow { get; } = DetectUseSafeFlow(typeof(TBaggage));
+
+        public static ILegacyApiBaggage? LegacyApiBaggage { get; } =
+            !UseSafeFlow && default(TBaggage).TryDuckCast<ILegacyApiBaggage>(out var legacyApiBaggage) ? legacyApiBaggage : null;
 
         public static void SyncFromOTelBaggage(IReadOnlyDictionary<string, string?>? baggage)
         {
@@ -45,23 +45,6 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
                 var newBaggage = new Baggage(baggage);
                 newBaggage.MergeInto(current);
             }
-        }
-
-        public static void SyncToLegacyBaggageHolder()
-        {
-            var legacyApi = Volatile.Read(ref _legacyDefaultProxy);
-            if (legacyApi is null)
-            {
-                if (!default(TBaggage).TryDuckCast<ILegacyApiBaggage>(out var created))
-                {
-                    return;
-                }
-
-                legacyApi = Interlocked.CompareExchange(ref _legacyDefaultProxy, created, null) ?? created;
-            }
-
-            var baggageHolder = legacyApi.EnsureBaggageHolder();
-            baggageHolder.Baggage = legacyApi.Create(Baggage.Current.AsDictionary());
         }
 
         internal static bool DetectUseSafeFlow(Type baggageType)
