@@ -131,7 +131,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared
             }
 
             traceContext.SetSamplingPriority(selectedPriority, notifyDistributedTracer: false);
-            span.SetTag(Tags.SpanLinkSamplingPriorityInherited, "true");
+            span.SetTag(Tags.SamplingPrioritySource, "span_link");
         }
 
         private static void CopyTag(TraceTagCollection source, TraceTagCollection destination, string name)
