@@ -8,6 +8,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -301,6 +302,22 @@ namespace Datadog.Trace.Tests.Debugger
         public async Task ObjectStructure_EmptyList()
         {
             await ValidateSingleValue(new List<int>());
+        }
+
+        [Fact]
+        public async Task ObjectStructure_AllowedValuesBehindObjectAndInterfaceMembers()
+        {
+            // DateTime.ToString uses the current culture.
+            var culture = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            try
+            {
+                await ValidateSingleValue(new AllowedValuesBehindObjectAndInterface());
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = culture;
+            }
         }
 
         [Fact]
@@ -1102,6 +1119,25 @@ namespace Datadog.Trace.Tests.Debugger
             public StackTrace Plain { get; } = new();
 
             public StackTrace Subclass { get; } = subclass;
+        }
+
+        private sealed class AllowedValuesBehindObjectAndInterface
+        {
+            public object ObjectInt { get; } = 42;
+
+            public object ObjectString { get; } = "hello";
+
+            public object ObjectDateTime { get; } = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+            public object ObjectUri { get; } = new Uri("https://example.com/object");
+
+            public object ObjectUriSubclass { get; } = new ToStringSpyUri();
+
+            public object NullObject { get; }
+
+            public IComparable ComparableInt { get; } = 42;
+
+            public IComparable ComparableDateTime { get; } = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         }
 
         private sealed class SideEffectException : Exception

@@ -75,7 +75,8 @@ namespace Datadog.Trace.Tests.Debugger
                 NullableNotNullValue = new Guid("{00000000-0000-0000-0000-000000000000}"),
                 Nested = new TestStruct.NestedObject { NestedString = "Hello from nested object", Nested = new TestStruct.NestedObject { NestedString = "Hello from another nested object" } },
                 ChildNested = new TestStruct.ChildNestedObject(),
-                ParentAsChildNested = new TestStruct.ChildNestedObject()
+                ParentAsChildNested = new TestStruct.ChildNestedObject(),
+                AllowedValues = new TestStruct.AllowedValuesBehindObjectAndInterface()
             };
 
             TestObject.Nested.CreateCircleRef();
@@ -3908,7 +3909,26 @@ namespace Datadog.Trace.Tests.Debugger
 
             public Guid? NullableNotNullValue;
 
+            public AllowedValuesBehindObjectAndInterface AllowedValues;
+
             public string EmptyString { get; set; }
+
+            // A dump shows only the first few fields (see DumpFieldsExpression), so keep this type within that limit.
+            internal class AllowedValuesBehindObjectAndInterface
+            {
+#pragma warning disable SA1401 // Fields should be private
+                public object ObjectString = "hello";
+
+                // TimeSpan.ToString doesn't depend on the culture, unlike DateTime.ToString.
+                public object ObjectTimeSpan = TimeSpan.FromSeconds(90);
+
+                public object ObjectUri = new Uri("https://example.com/object");
+
+                public object NullObject = null;
+
+                public IComparable ComparableInt = 42;
+#pragma warning restore SA1401
+            }
 
             internal class NestedObject
             {
