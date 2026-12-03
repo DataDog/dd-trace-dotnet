@@ -38,6 +38,64 @@ public class FfeProductTests
         delivered.Should().ContainSingle().Which.Key.Should().Be(path.Path);
     }
 
+    [Fact]
+    public void UpdateFromRcm_SelectedDocumentReplacesThePreviousDocumentWhole()
+    {
+        var delivered = new List<KeyValuePair<string, ServerConfiguration>>();
+        var product = new FfeProduct(configurations => delivered = configurations);
+        var firstPath = RemoteConfigurationPath.FromPath($"datadog/2/{RcmProducts.FfeFlags}/first/config");
+        var secondPath = RemoteConfigurationPath.FromPath($"datadog/2/{RcmProducts.FfeFlags}/second/config");
+        var first = new ServerConfiguration
+        {
+            CreatedAt = "first-created-at",
+            Format = "first-format",
+            Environment = new Datadog.Trace.FeatureFlags.Rcm.Model.Environment { Name = "first-environment" },
+            Flags = new FlagCollection { ["first-flag"] = new Flag { Key = "first-flag", Enabled = true, VariationType = FeatureFlagsValueType.Boolean } },
+        };
+        var second = new ServerConfiguration
+        {
+            ObserveFullEvaluationData = true,
+            CreatedAt = "second-created-at",
+            Flags = new FlagCollection { ["second-flag"] = new Flag { Key = "second-flag", Enabled = true, VariationType = FeatureFlagsValueType.Boolean } },
+        };
+
+        product.UpdateFromRcm(ConfigUpdate(firstPath, 1, JsonConvert.SerializeObject(first)), null);
+        product.UpdateFromRcm(ConfigUpdate(secondPath, 1, JsonConvert.SerializeObject(second)), null);
+
+        var selected = delivered.Should().ContainSingle().Subject;
+        selected.Key.Should().Be(secondPath.Path);
+        selected.Value.ObserveFullEvaluationData.Should().BeTrue();
+        selected.Value.CreatedAt.Should().Be("second-created-at");
+        selected.Value.Format.Should().BeNull();
+        selected.Value.Environment.Should().BeNull();
+        selected.Value.Flags.Should().ContainKey("second-flag").And.NotContainKey("first-flag");
+    }
+
+    [Fact]
+    public void UpdateFromRcm_TransitionsBetweenSelectedDocumentsWithoutAnEmptyState()
+    {
+        var deliveries = new List<List<KeyValuePair<string, ServerConfiguration>>>();
+        var product = new FfeProduct(configurations => deliveries.Add([.. configurations]));
+        var firstPath = RemoteConfigurationPath.FromPath($"datadog/2/{RcmProducts.FfeFlags}/first/config");
+        var secondPath = RemoteConfigurationPath.FromPath($"datadog/2/{RcmProducts.FfeFlags}/second/config");
+
+        product.UpdateFromRcm(ConfigUpdate(firstPath, 1), null);
+        product.UpdateFromRcm(
+            ConfigUpdate(secondPath, 1),
+            new Dictionary<string, List<RemoteConfigurationPath>> { [RcmProducts.FfeFlags] = [firstPath] });
+
+        deliveries.Should().HaveCount(2);
+        deliveries[1].Should().ContainSingle().Which.Key.Should().Be(secondPath.Path);
+
+        // A stale removal for an unselected path must not withdraw the current document.
+        product.UpdateFromRcm([], new Dictionary<string, List<RemoteConfigurationPath>> { [RcmProducts.FfeFlags] = [firstPath] });
+        deliveries.Should().HaveCount(2);
+
+        product.UpdateFromRcm([], new Dictionary<string, List<RemoteConfigurationPath>> { [RcmProducts.FfeFlags] = [secondPath] });
+        deliveries.Should().HaveCount(3);
+        deliveries[2].Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData("2026-11-02T00:00:00+05:00")]
     [InlineData("2026-11-02T00:00:00Z")]

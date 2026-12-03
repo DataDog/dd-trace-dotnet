@@ -275,7 +275,7 @@ public class FeatureFlagsModuleTests
     }
 
     [Fact]
-    public void UpdateRemoteConfig_RecomputesConsentFromActiveFilesAfterUpdatesAndRemovals()
+    public void UpdateRemoteConfig_SelectedFileReplacesThePreviousFileWithoutMerging()
     {
         var rcmManager = new MockRcmSubscriptionManager();
         using var module = CreateModule(CreateSettings(), rcmManager);
@@ -284,42 +284,37 @@ public class FeatureFlagsModuleTests
         var firstPath = RemoteConfigurationPath.FromPath($"datadog/2/{RcmProducts.FfeFlags}/first/config");
         var secondPath = RemoteConfigurationPath.FromPath($"datadog/2/{RcmProducts.FfeFlags}/second/config");
 
-        AssertConsent("false");
-        Update(firstPath, false);
-        Update(secondPath, true);
-        AssertConsent("false");
+        Update(firstPath, false, "first-flag");
+        AssertFlag("first-flag", "false");
 
-        // Refreshing either path must not change consent just by changing merge order.
-        Update(firstPath, false);
-        AssertConsent("false");
-        Update(secondPath, true);
-        AssertConsent("false");
+        Update(secondPath, true, "second-flag");
+        AssertFlag("second-flag", "true");
+        module.Evaluate("first-flag", FeatureFlagsValueType.String, "fallback", "user", null)
+              .Error.Should().Be("FLAG_NOT_FOUND", "the selected UFC replaces the previous document wholesale");
 
-        // Replacing the nonconsenting file must discard its old consent, not latch false.
-        Update(firstPath, true);
-        AssertConsent("true");
-
-        Update(firstPath, false);
-        AssertConsent("false");
+        // Removing an unselected path must not withdraw the selected document.
         Remove(firstPath);
-        AssertConsent("true");
+        AssertFlag("second-flag", "true");
+
         Remove(secondPath);
-        AssertConsent("false");
-        module.Evaluate("flag", FeatureFlagsValueType.String, "fallback", "user", null)
+        module.Evaluate("second-flag", FeatureFlagsValueType.String, "fallback", "user", null)
               .Error.Should().Be("PROVIDER_NOT_READY");
 
-        void AssertConsent(string expected)
-            => module.Evaluate("flag", FeatureFlagsValueType.String, "fallback", "user", null)
-                     .FlagMetadata![FeatureFlagMetadataKeys.ObserveFullEvaluationData].Should().Be(expected);
+        void AssertFlag(string key, string expectedConsent)
+        {
+            var result = module.Evaluate(key, FeatureFlagsValueType.String, "fallback", "user", null);
+            result.Value.Should().Be("tracked-value");
+            result.FlagMetadata![FeatureFlagMetadataKeys.ObserveFullEvaluationData].Should().Be(expectedConsent);
+        }
 
-        void Update(RemoteConfigurationPath path, bool consent)
+        void Update(RemoteConfigurationPath path, bool consent, string key)
         {
             var flag = FeatureFlagsHelpers.CreateExposureFlag();
             flag.Allocations![0].DoLog = false;
             var json = JsonConvert.SerializeObject(new ServerConfiguration
             {
                 ObserveFullEvaluationData = consent,
-                Flags = new FlagCollection { ["flag"] = flag },
+                Flags = new FlagCollection { [key] = flag },
             });
             subscription.Invoke(
                 new Dictionary<string, List<RemoteConfiguration>>
@@ -327,7 +322,7 @@ public class FeatureFlagsModuleTests
                     [RcmProducts.FfeFlags] = [new RemoteConfiguration(path, System.Text.Encoding.UTF8.GetBytes(json), json.Length, new Dictionary<string, string> { { "sha256", "dummy" } }, 1)],
                 },
                 null);
-            module.Evaluate("flag", FeatureFlagsValueType.String, "fallback", "user", null)
+            module.Evaluate(key, FeatureFlagsValueType.String, "fallback", "user", null)
                   .Value.Should().Be("tracked-value");
         }
 

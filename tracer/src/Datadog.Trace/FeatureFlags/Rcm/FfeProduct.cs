@@ -6,7 +6,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Datadog.Trace.AppSec.Rcm.Models.AsmDd;
 using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.FeatureFlags.Rcm.Model;
@@ -21,7 +20,7 @@ internal sealed class FfeProduct
 {
     private readonly Action<List<KeyValuePair<string, ServerConfiguration>>> _onNewConfig;
     private readonly IDatadogLogger _log;
-    private List<KeyValuePair<string, ServerConfiguration>> _serverConfigurations = new List<KeyValuePair<string, ServerConfiguration>>();
+    private KeyValuePair<string, ServerConfiguration>? _serverConfiguration;
 
     public FfeProduct(Action<List<KeyValuePair<string, ServerConfiguration>>> onNewConfig, IDatadogLogger? logger = null)
     {
@@ -41,7 +40,12 @@ internal sealed class FfeProduct
             {
                 foreach (var removedConfig in removedConfigs)
                 {
-                    var removed = _serverConfigurations.RemoveAll((x) => x.Key == removedConfig.Path) > 0;
+                    var removed = _serverConfiguration is { } current && current.Key == removedConfig.Path;
+                    if (removed)
+                    {
+                        _serverConfiguration = null;
+                    }
+
                     apply |= removed;
                     if (removed)
                     {
@@ -68,11 +72,10 @@ internal sealed class FfeProduct
                     }
                     else
                     {
-                        // A modified file arrives under the path it already has, and never in the
-                        // removed set. The configurations are merged, and a merge cannot delete a
-                        // flag, so a stale version left here keeps serving flags the new one dropped.
-                        _serverConfigurations.RemoveAll(x => x.Key == ffeConfig.Path.Path);
-                        _serverConfigurations.Add(new KeyValuePair<string, ServerConfiguration>(ffeConfig.Path.Path, serverConfigFile.TypedFile));
+                        // Remote Configuration selects the document for the tracer's capabilities.
+                        // Treat it as a complete UFC: a newly selected document replaces the
+                        // previous one instead of combining fields or flags across documents.
+                        _serverConfiguration = new KeyValuePair<string, ServerConfiguration>(ffeConfig.Path.Path, serverConfigFile.TypedFile);
                         res.Add(ApplyDetails.FromOk(ffeConfig.Path.Path));
                         apply = true;
                     }
@@ -81,7 +84,7 @@ internal sealed class FfeProduct
 
             if (apply)
             {
-                _onNewConfig?.Invoke(_serverConfigurations);
+                _onNewConfig?.Invoke(_serverConfiguration is { } current ? [current] : []);
             }
         }
         catch (Exception ex)
