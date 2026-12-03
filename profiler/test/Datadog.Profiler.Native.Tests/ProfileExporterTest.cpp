@@ -1094,3 +1094,14 @@ TEST(ProfileExporterTest, InfoJsonHandlesEmptyKeyValueList)
     ASSERT_NE(result.find("\"System Properties\": {}"), std::string::npos)
         << "Expected empty System Properties object in: " << result;
 }
+
+TEST(ProfileExporterTest, InfoJsonIsEmptyWhenNoMetadataProvider)
+{
+    auto c = CreateInfoJsonTestComponents(true, false);
+    auto exporter = CreateExporterForInfoJsonTest(*c);
+
+    std::string runtimeId = "test-rid";
+    auto result = exporter->GetInfoJson(runtimeId);
+
+    ASSERT_TRUE(result.empty());
+}
