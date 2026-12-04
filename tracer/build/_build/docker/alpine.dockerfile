@@ -71,6 +71,7 @@ RUN apk update \
     && ln -s /usr/lib/llvm16/bin/clang /usr/bin/clang \
     && ln -s /usr/lib/llvm16/bin/clang++ /usr/bin/clang++ \
     && ln -s /usr/lib/llvm16/bin/clang-tidy /usr/bin/clang-tidy \
+    && ln -s /usr/lib/llvm16/bin/run-clang-tidy /usr/bin/run-clang-tidy \
     && ln -s /usr/lib/llvm16/bin/clang-format /usr/bin/clang-format \
         # Download and install nfpm
     && apkArch="$(apk --print-arch)" \

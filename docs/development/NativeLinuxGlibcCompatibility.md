@@ -229,13 +229,17 @@ Upload both archives to:
 https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/
 ```
 
-Keep the names expected by `ubuntu.dockerfile`:
+The current archives are:
 
 - `glibc217-sysroot-x86_64.tar.gz`
 - `glibc217-sysroot-aarch64.tar.gz`
 
-Update the architecture-specific `SYSROOT_SHA512` values in
-`ubuntu.dockerfile`. A sysroot change is incomplete until the uploaded
+Upload a new archive under a new name (for example with the date,
+`glibc217-sysroot-x86_64-<yyyymmdd>.tar.gz`), never over an existing one:
+older commits pin the SHA-512 of the archive they download, and a build of
+such a commit (a release branch, a bisect) fails the check if the bytes behind
+its URL change. Update the file names and the architecture-specific
+`SYSROOT_SHA512` values in `ubuntu.dockerfile`. A sysroot change is incomplete until the uploaded
 archives, hashes, Docker image build, native validation, and old-distribution
 runtime smoke test all agree.
 
@@ -309,13 +313,19 @@ root `CMakeLists.txt` contains a guard for the common stale-cache case.
 The musl artifacts will keep their musl floor with a frozen musl sysroot, the same
 way the glibc artifacts use the glibc 2.17 sysroot. `alpine.dockerfile` fetches it and `Musl.cmake.<arch>` uses it.
 
-The sysroot is not the floor. It comes from the previous musl build bases
-(musl 1.2.3 on x86_64, 1.2.4 on aarch64), while the supported musl floor is
-Alpine 3.14 (musl 1.2.2), checked by the undefined-symbol allowlist in
-`Symbols.cs` (see [Validation](#validation)). The sysroot declares a few
-functions that musl 1.2.2 does not have (for example `qsort_r` and
-`pthread_getname_np`): code or a configure probe that uses them compiles and
-links, and only the allowlist check fails.
+The sysroot comes from the previous musl build bases. It is not always the
+supported floor (`tracer/build/artifacts/requirements.json`):
+
+| Architecture | Supported floor | Sysroot |
+|---|---|---|
+| x86_64 | Alpine 3.14 (musl 1.2.2) | Alpine 3.17 (musl 1.2.3) |
+| aarch64 | Alpine 3.18 (musl 1.2.4) | Alpine 3.18 (musl 1.2.4) |
+
+Both architectures are checked with the same undefined-symbol allowlist, the
+Alpine 3.14 list in `Symbols.cs` (see [Validation](#validation)). On x86_64
+the sysroot declares a few functions that musl 1.2.2 does not have (for example
+`qsort_r` and `pthread_getname_np`): code or a configure probe that uses them
+compiles and links, and only the allowlist check fails.
 
 ### Inputs
 
@@ -390,7 +400,9 @@ https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/
 ```
 
 Record each archive's SHA-512 and pin it in the build image that extracts the
-sysroot.
+sysroot. As for the glibc sysroot, a refresh uploads under a new name (for
+example `musl-sysroot-x86_64-<yyyymmdd>.tar.gz`) and never overwrites an
+existing archive: older commits pin the hash of the archive at their URL.
 
 ## Validation
 
@@ -554,8 +566,8 @@ need. The native, unit, and integration tests run on the libc of the build or
 test image, not on the floor:
 
 - glibc: glibc 2.35 (Ubuntu 22.04), floor 2.17;
-- musl: musl 1.2.6 (Alpine 3.24), floor 1.2.2 (Alpine 3.14, the symbol
-  allowlist). The sysroot is musl 1.2.3 on x86_64 and 1.2.4 on aarch64.
+- musl: musl 1.2.6 (Alpine 3.24), floor 1.2.2 (Alpine 3.14) on x86_64 and
+  1.2.4 (Alpine 3.18) on aarch64 (see [musl sysroot](#musl-sysroot)).
 
 A behavior that differs only on the floor libc is not caught by these tests.
 Only the smoke tests on old distributions (CentOS 7, old Alpine images) and the
