@@ -56,10 +56,10 @@ namespace Datadog.Profiler.IntegrationTests.LiveObjects
             // 64 MB: smaller than the scenario's buffer, so each allocation fails with an OutOfMemoryException
             runner.Environment.SetVariable("DOTNET_GCHeapHardLimit", "0x4000000");
 
-            // the run fails if the application does not exit normally
+            // the run fails if the process does not exit with 0
             using var run = runner.Run();
 
-            run.Profiles.WithNonZeroValue(ProfileValue.AllocationCount).Should().Contain(sample => IsFailedAllocation(sample));
+            run.Profiles.WithNonZeroValue(ProfileValue.AllocationCount).Should().NotBeEmpty().And.NotContain(sample => IsFailedAllocation(sample));
             run.Profiles.WithNonZeroValue(ProfileValue.LiveObjectCount).Should().NotContain(sample => IsFailedAllocation(sample));
         }
 
