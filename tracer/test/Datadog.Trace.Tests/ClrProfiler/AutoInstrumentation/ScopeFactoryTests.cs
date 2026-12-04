@@ -9,6 +9,7 @@ using System.Collections.Specialized;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
+using Datadog.Trace.Agent;
 using Datadog.Trace.ClrProfiler;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Processors;
@@ -149,6 +150,63 @@ public class ScopeFactoryTests
         tags.GetTag(Tags.PeerServiceSource).Should().BeNull();
     }
 
+    [Fact]
+    public async Task CreateOutboundHttpContext_ReservesContextWithoutAddingSpanToTraceContext()
+    {
+        var writer = new RecordingAgentWriter();
+        await using var tracer = CreateTracer(otelSemanticsEnabled: false, serviceName: "my-service", agentWriter: writer);
+        Span parentSpan;
+
+        using (var parent = StartParentScope(tracer))
+        {
+            parentSpan = parent.Span;
+            var context = ScopeFactory.CreateOutboundHttpContext(tracer, RequestUri, IntegrationId.WebRequest);
+
+            context.Should().NotBeNull();
+            context.TraceId128.Should().Be(parentSpan.Context.TraceId128);
+            context.SpanId.Should().NotBe(0UL).And.NotBe(parentSpan.SpanId);
+            context.ParentId.Should().Be(parentSpan.SpanId);
+            context.ServiceName.Should().Be("my-service-http-client");
+            tracer.InternalActiveScope.Should().BeSameAs(parent);
+        }
+
+        writer.Traces.Should().ContainSingle();
+        writer.Traces[0].Should().ContainSingle().Which.Should().BeSameAs(parentSpan);
+    }
+
+    [Fact]
+    public async Task CreateOutboundHttpContext_WhenIntegrationDisabled_ReturnsNull()
+    {
+        await using var tracer = CreateTracer(
+            otelSemanticsEnabled: false,
+            disabledIntegrations: nameof(IntegrationId.WebRequest));
+        using var parent = StartParentScope(tracer);
+
+        ScopeFactory.CreateOutboundHttpContext(tracer, RequestUri, IntegrationId.WebRequest).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CreateOutboundHttpContext_WhenUrlExcluded_ReturnsNull()
+    {
+        await using var tracer = CreateTracer(
+            otelSemanticsEnabled: false,
+            httpClientExcludedUrlSubstrings: "/api/users");
+        using var parent = StartParentScope(tracer);
+
+        ScopeFactory.CreateOutboundHttpContext(tracer, RequestUri, IntegrationId.WebRequest).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CreateOutboundHttpContext_WhenActiveHttpScopeExists_ReturnsNull()
+    {
+        await using var tracer = CreateTracer(otelSemanticsEnabled: false);
+        using var parent = StartParentScope(tracer);
+        using var httpScope = ScopeFactory.CreateOutboundHttpScope(tracer, "GET", RequestUri, IntegrationId.HttpMessageHandler, out _);
+
+        httpScope.Should().NotBeNull();
+        ScopeFactory.CreateOutboundHttpContext(tracer, RequestUri, IntegrationId.WebRequest).Should().BeNull();
+    }
+
     private static Scope StartParentScope(Tracer tracer)
     {
         // Azure Functions support installs a PlatformStrategy.ShouldSkipClientSpan callback that
@@ -157,7 +215,14 @@ public class ScopeFactoryTests
         return tracer.StartActiveInternal("parent");
     }
 
-    private static ScopedTracer CreateTracer(bool otelSemanticsEnabled, string schemaVersion = null, bool? peerServiceDefaultsEnabled = null)
+    private static ScopedTracer CreateTracer(
+        bool otelSemanticsEnabled,
+        string schemaVersion = null,
+        bool? peerServiceDefaultsEnabled = null,
+        string serviceName = null,
+        string disabledIntegrations = null,
+        string httpClientExcludedUrlSubstrings = null,
+        IAgentWriter agentWriter = null)
     {
         var collection = new NameValueCollection
         {
@@ -174,8 +239,25 @@ public class ScopeFactoryTests
             collection.Add(ConfigurationKeys.PeerServiceDefaultsEnabled, peerServiceDefaultsEnabled.Value ? "true" : "false");
         }
 
+        if (serviceName is not null)
+        {
+            collection.Add(ConfigurationKeys.ServiceName, serviceName);
+        }
+
+        if (disabledIntegrations is not null)
+        {
+            collection.Add(ConfigurationKeys.DisabledIntegrations, disabledIntegrations);
+        }
+
+        if (httpClientExcludedUrlSubstrings is not null)
+        {
+            collection.Add(ConfigurationKeys.HttpClientExcludedUrlSubstrings, httpClientExcludedUrlSubstrings);
+        }
+
         var settings = new TracerSettings(new NameValueConfigurationSource(collection));
-        return TracerHelper.CreateWithFakeAgent(settings);
+        return agentWriter is null
+                   ? TracerHelper.CreateWithFakeAgent(settings)
+                   : TracerHelper.Create(settings, agentWriter: agentWriter);
     }
 
     private static Dictionary<string, string> GetSerializedTags(Span span)
@@ -204,5 +286,27 @@ public class ScopeFactoryTests
         {
             _items[item.Key] = item.Value.ToString(CultureInfo.InvariantCulture);
         }
+    }
+
+    private sealed class RecordingAgentWriter : IAgentWriter
+    {
+        public List<Span[]> Traces { get; } = [];
+
+        public void WriteTrace(in SpanCollection trace)
+        {
+            var spans = new Span[trace.Count];
+            for (var i = 0; i < trace.Count; i++)
+            {
+                spans[i] = trace[i];
+            }
+
+            Traces.Add(spans);
+        }
+
+        public Task<bool> Ping() => Task.FromResult(true);
+
+        public Task FlushTracesAsync() => Task.CompletedTask;
+
+        public Task FlushAndCloseAsync() => Task.CompletedTask;
     }
 }
