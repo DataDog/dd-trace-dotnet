@@ -236,11 +236,36 @@ std::pair<ddog_crasht_SignalNames, ddog_crasht_SiCodes> GetSignalInfo(int32_t si
 }
 
 
-int32_t CrashReporting::SetSignalInfo(int32_t signal, int32_t code)
+// Only these signals set si_addr to the address of the fault (see man 2 sigaction).
+// For the other signals (for example SIGABRT raised by abort()), si_addr holds other fields of the siginfo.
+static bool HasFaultAddress(int32_t signal)
+{
+    switch (signal)
+    {
+        case 4:  /* SIGILL */
+        case 5:  /* SIGTRAP */
+        case 7:  /* SIGBUS */
+        case 8:  /* SIGFPE */
+        case 11: /* SIGSEGV */
+            return true;
+        default:
+            return false;
+    }
+}
+
+int32_t CrashReporting::SetSignalInfo(int32_t signal, int32_t code, const uint64_t* address)
 {
     auto [signo_human_readable, code_human_readable] = GetSignalInfo(signal, code);
+
+    std::string faultAddress;
+    if (address != nullptr && HasFaultAddress(signal))
+    {
+        // Same format as the libdatadog crashtracker: 0x and 16 hex digits
+        faultAddress = "0x" + shared::HexStr(*address);
+    }
+
     auto siginfo = ddog_crasht_SigInfo {
-        .addr = {nullptr, 0},
+        .addr = libdatadog::to_char_slice(faultAddress),
         .code = code,
         .code_human_readable = code_human_readable,
         .signo = signal,
@@ -393,7 +418,9 @@ int32_t CrashReporting::ExportImpl(ddog_Endpoint* endpoint)
         return 1;
     }
 
-    CHECK_RESULT(ddog_crasht_CrashInfo_upload_to_endpoint(&crashInfo, endpoint));
+    auto uploadResult = ddog_crasht_CrashInfo_upload_to_endpoint(&crashInfo, endpoint);
+    ddog_crasht_CrashInfo_drop(&crashInfo);
+    CHECK_RESULT(uploadResult);
 
     return 0;
 }

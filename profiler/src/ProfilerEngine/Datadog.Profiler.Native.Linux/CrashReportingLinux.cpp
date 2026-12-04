@@ -61,7 +61,26 @@ int32_t CrashReportingLinux::Initialize()
             return 999;
         }
 
-        _modules = GetModules();
+        auto mappings = GetMappings();
+        _modules = GetModules(mappings);
+
+        // Attach all the mappings, to find which one contains the fault address. Same file name and content as in
+        // the libdatadog crashtracker reports: the backend crash diagnosis reads this file (libdatadog RFC 0014).
+        // Best effort: the report is still sent without the mappings (for example if a path is not valid UTF-8).
+        std::vector<ddog_CharSlice> lines;
+        lines.reserve(mappings.size());
+        for (auto const& mapping : mappings)
+        {
+            lines.push_back(libdatadog::to_char_slice(mapping));
+        }
+
+        auto attachResult = ddog_crasht_CrashInfoBuilder_with_file_and_contents(
+            &_builder, libdatadog::to_char_slice("/proc/self/maps"), {lines.data(), lines.size()});
+
+        if (attachResult.tag != DDOG_VOID_RESULT_OK)
+        {
+            ddog_Error_drop(&attachResult.err);
+        }
     }
 
     return result;
@@ -80,14 +99,27 @@ const ModuleInfo* CrashReportingLinux::FindModule(uintptr_t ip)
     return nullptr;
 }
 
-std::vector<ModuleInfo> CrashReportingLinux::GetModules()
+// The lines of /proc/<pid>/maps
+std::vector<std::string> CrashReportingLinux::GetMappings()
 {
-    std::vector<ModuleInfo> modules;
-    std::map<std::string, uintptr_t> moduleBaseAddresses;
+    std::vector<std::string> mappings;
     std::ifstream mapsFile("/proc/" + std::to_string(_pid) + "/maps", std::ifstream::in);
     std::string line;
 
     while (std::getline(mapsFile, line))
+    {
+        mappings.push_back(std::move(line));
+    }
+
+    return mappings;
+}
+
+std::vector<ModuleInfo> CrashReportingLinux::GetModules(std::vector<std::string> const& mappings)
+{
+    std::vector<ModuleInfo> modules;
+    std::map<std::string, uintptr_t> moduleBaseAddresses;
+
+    for (auto const& line : mappings)
     {
         std::istringstream iss(line);
         std::string addressRange, permissions, offset, dev, inode;

@@ -86,10 +86,10 @@ internal unsafe class ICrashReport : Datadog.Trace.Tools.dd_dotnet.ICrashReport
             throw new System.ComponentModel.Win32Exception(result);
         }
     }
-    public int SetSignalInfo(int a0, int a1)
+    public int SetSignalInfo(int a0, int a1, ulong* a2)
     {
-        var func = (delegate* unmanaged[Stdcall]<IntPtr, int, int, out int, int>)*(VTable + 6);
-        var result = func(_implementation, a0, a1, out var returnvalue);
+        var func = (delegate* unmanaged[Stdcall]<IntPtr, int, int, ulong*, out int, int>)*(VTable + 6);
+        var result = func(_implementation, a0, a1, a2, out var returnvalue);
         if (result != 0)
         {
             throw new System.ComponentModel.Win32Exception(result);

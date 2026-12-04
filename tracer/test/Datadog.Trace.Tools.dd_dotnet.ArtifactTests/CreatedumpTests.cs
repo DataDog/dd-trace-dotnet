@@ -243,6 +243,7 @@ public class CreatedumpTests : ConsoleTestHelper
             // siginfo is null in unhandled exceptions cases.
             // This value represents the guard we use.
             report["sig_info"]!["si_code"]!.Value<string>().Should().Be("2147483647");
+            report["sig_info"]["si_addr"].Should().BeNull();
         }
 
         report["error"]!["message"].Value<string>().Should().Be("Process was terminated due to an unhandled exception of type 'System.BadImageFormatException'. Message: Expected.");
@@ -341,6 +342,20 @@ public class CreatedumpTests : ConsoleTestHelper
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
             report["error"]!["message"].Value<string>().Should().Be("Process was terminated with SEGV_MAPERR (SIGSEGV)");
+
+            // The CLR passes the fault address since .NET 6.0.16, 7.0.5 and 8.0
+            var version = Environment.Version;
+            if (version >= new Version(7, 0, 5) || (version.Major == 6 && version >= new Version(6, 0, 16)))
+            {
+                report["sig_info"]["si_addr"].Value<string>().Should().MatchRegex("^0x[0-9a-f]{16}$");
+            }
+
+            // All the mappings of the crashed process, anonymous ones (no path) included.
+            // dd-dotnet is a NativeAOT app: libcoreclr.so shows that they are the mappings of the crashed process.
+            var mappings = report["files"]["/proc/self/maps"].Values<string>().ToList();
+            mappings.Should().Contain(line => line.EndsWith("/libcoreclr.so"));
+            mappings.Should().Contain(line => line.EndsWith("/Datadog.Profiler.Native.so"));
+            mappings.Should().Contain(line => line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length == 5);
         }
         else
         {
