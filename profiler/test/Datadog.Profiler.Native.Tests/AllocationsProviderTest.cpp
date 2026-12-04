@@ -57,7 +57,7 @@ public:
 // With classId = 0 and an unknown thread, neither the frame store nor ICorProfilerInfo4 is used.
 std::size_t ReplayAllocations(bool shouldQueueSamples, ISampledAllocationsListener* pListener, std::vector<uintptr_t> const& stack = {1, 2, 3}, int count = 1)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, AllocationSampleLimit()).WillRepeatedly(Return(0));
     EXPECT_CALL(mockConfiguration, GetUploadInterval()).WillRepeatedly(Return(60s));
     EXPECT_CALL(mockConfiguration, IsAllocationRecorderEnabled()).WillRepeatedly(Return(false));
@@ -74,7 +74,7 @@ std::size_t ReplayAllocations(bool shouldQueueSamples, ISampledAllocationsListen
         &threadList,
         nullptr,
         nullptr,
-        configuration.get(),
+        &mockConfiguration,
         pListener,
         shouldQueueSamples,
         metricsRegistry,
