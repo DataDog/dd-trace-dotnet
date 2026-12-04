@@ -61,22 +61,21 @@ int32_t CrashReportingLinux::Initialize()
             return 999;
         }
 
-        _modules = GetModules();
+        auto mappings = GetMappings();
+        _modules = GetModules(mappings);
 
-        // Attach the mappings that have a path (the loaded modules), to find which module contains the fault address.
-        // Anonymous mappings are not kept, to keep the report small.
-        std::vector<ddog_CharSlice> mappings;
-        mappings.reserve(_modules.size());
-        for (auto const& module : _modules)
+        // Attach all the mappings, to find which one contains the fault address. Same file name and content as in
+        // the libdatadog crashtracker reports: the backend crash diagnosis reads this file (libdatadog RFC 0014).
+        // Best effort: the report is still sent without the mappings (for example if a path is not valid UTF-8).
+        std::vector<ddog_CharSlice> lines;
+        lines.reserve(mappings.size());
+        for (auto const& mapping : mappings)
         {
-            mappings.push_back(libdatadog::to_char_slice(module.mapping));
+            lines.push_back(libdatadog::to_char_slice(mapping));
         }
 
-        // Not named /proc/self/maps: in libdatadog crash reports, that file has all the mappings,
-        // and the backend may rely on it (libdatadog RFC 0014, crash pre-diagnosis).
-        // Best effort: the report is still sent without the mappings (for example if a path is not valid UTF-8).
         auto attachResult = ddog_crasht_CrashInfoBuilder_with_file_and_contents(
-            &_builder, libdatadog::to_char_slice("/proc/self/maps (lines with a path)"), {mappings.data(), mappings.size()});
+            &_builder, libdatadog::to_char_slice("/proc/self/maps"), {lines.data(), lines.size()});
 
         if (attachResult.tag != DDOG_VOID_RESULT_OK)
         {
@@ -100,14 +99,27 @@ const ModuleInfo* CrashReportingLinux::FindModule(uintptr_t ip)
     return nullptr;
 }
 
-std::vector<ModuleInfo> CrashReportingLinux::GetModules()
+// The lines of /proc/<pid>/maps
+std::vector<std::string> CrashReportingLinux::GetMappings()
 {
-    std::vector<ModuleInfo> modules;
-    std::map<std::string, uintptr_t> moduleBaseAddresses;
+    std::vector<std::string> mappings;
     std::ifstream mapsFile("/proc/" + std::to_string(_pid) + "/maps", std::ifstream::in);
     std::string line;
 
     while (std::getline(mapsFile, line))
+    {
+        mappings.push_back(std::move(line));
+    }
+
+    return mappings;
+}
+
+std::vector<ModuleInfo> CrashReportingLinux::GetModules(std::vector<std::string> const& mappings)
+{
+    std::vector<ModuleInfo> modules;
+    std::map<std::string, uintptr_t> moduleBaseAddresses;
+
+    for (auto const& line : mappings)
     {
         std::istringstream iss(line);
         std::string addressRange, permissions, offset, dev, inode;
@@ -153,7 +165,7 @@ std::vector<ModuleInfo> CrashReportingLinux::GetModules()
         }
 
         auto buildId = BuildId::From(path.data());
-        modules.push_back(ModuleInfo{ start, end, baseAddress, std::move(path), std::move(buildId), std::move(line) });
+        modules.push_back(ModuleInfo{ start, end, baseAddress, std::move(path), std::move(buildId) });
     }
 
     return modules;

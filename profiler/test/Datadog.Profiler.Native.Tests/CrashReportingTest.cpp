@@ -307,17 +307,18 @@ TEST(CrashReportingTest, SetSignalInfoIgnoresAddressOfSignalWithoutFault)
     ASSERT_EQ(report.find("si_addr"), std::string::npos) << report;
 }
 
-TEST(CrashReportingTest, ReportHasFileBackedMappings)
+TEST(CrashReportingTest, ReportHasAllMappings)
 {
     std::unique_ptr<CrashReporting> crashReporting(CrashReporting::Create(getpid()));
     ASSERT_EQ(crashReporting->Initialize(), 0);
 
     auto report = WriteCrashReport(*crashReporting);
-    ASSERT_NE(report.find("\"/proc/self/maps (lines with a path)\": ["), std::string::npos) << report;
+    ASSERT_NE(report.find("\"/proc/self/maps\": ["), std::string::npos) << report;
 
-    // The report has the mappings of the test executable, and no anonymous mapping
+    // The report has the mappings of the test executable, and anonymous mappings
     auto executable = fs::read_symlink("/proc/self/exe").string();
     auto executableMappings = 0;
+    auto anonymousMappings = 0;
 
     std::ifstream maps("/proc/self/maps");
     std::string line;
@@ -330,12 +331,14 @@ TEST(CrashReportingTest, ReportHasFileBackedMappings)
             ASSERT_TRUE(isInReport) << line;
             executableMappings++;
         }
-        else if (line.find_first_of("/[") == std::string::npos)
+        else if (isInReport && line.find_first_of("/[") == std::string::npos)
         {
-            ASSERT_FALSE(isInReport) << line;
+            // Some anonymous mappings may have changed since the report was created: count the ones in the report
+            anonymousMappings++;
         }
     }
 
     ASSERT_GT(executableMappings, 0);
+    ASSERT_GT(anonymousMappings, 0) << report;
 }
 #endif
