@@ -7,6 +7,7 @@
 
 using System.Collections.Generic;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Util;
 
 namespace Datadog.Trace.FeatureFlags;
 
@@ -19,8 +20,8 @@ internal static class FeatureFlagEvaluationContext
         return new Dictionary<string, string>
         {
             ["service"] = settings.DefaultServiceName,
-            ["env"] = string.IsNullOrEmpty(environment) ? "unknown" : environment!,
-            ["version"] = string.IsNullOrEmpty(serviceVersion) ? "unknown" : serviceVersion!,
+            ["env"] = StringUtil.IsNullOrEmpty(environment) ? "unknown" : environment,
+            ["version"] = StringUtil.IsNullOrEmpty(serviceVersion) ? "unknown" : serviceVersion,
         };
     }
 }

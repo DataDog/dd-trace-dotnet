@@ -358,7 +358,8 @@ public class FlagEvaluationModuleTests(ITestOutputHelper output)
             {
                 writer.TryEnqueue(Observation()).Should().BeTrue();
                 _ = writer.FlushAsync();
-                await entered.Task;
+                (await Task.WhenAny(entered.Task, Task.Delay(TimeSpan.FromSeconds(30))))
+                   .Should().BeSameAs(entered.Task);
                 writer.TryEnqueue(Observation()).Should().BeTrue("the second observation must fill the bounded queue");
             }
 
