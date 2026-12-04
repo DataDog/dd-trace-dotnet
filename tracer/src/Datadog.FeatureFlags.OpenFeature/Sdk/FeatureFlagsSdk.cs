@@ -250,15 +250,6 @@ internal static class FeatureFlagsSdk
         return result;
     }
 
-    private sealed class ObjectReferenceComparer : IEqualityComparer<object>
-    {
-        internal static readonly ObjectReferenceComparer Instance = new();
-
-        public new bool Equals(object? x, object? y) => ReferenceEquals(x, y);
-
-        public int GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
-    }
-
     /// <summary>
     /// The selected split's HOOK-destination features associated with a result's metadata, for
     /// <see cref="ExposureHook"/>. OpenFeature metadata has no enumeration API, so the provider
@@ -518,6 +509,15 @@ internal static class FeatureFlagsSdk
     private static Value ConvertArray(object?[] array)
     {
         return new Value(array.Select(ConvertObject).ToList());
+    }
+
+    private sealed class ObjectReferenceComparer : IEqualityComparer<object>
+    {
+        internal static readonly ObjectReferenceComparer Instance = new();
+
+        public new bool Equals(object? x, object? y) => ReferenceEquals(x, y);
+
+        public int GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
     }
 
     internal sealed class ResultState(IReadOnlyDictionary<string, object>? hookFeatures, IReadOnlyDictionary<string, object?>? evaluationFeatures, IDictionary<string, string>? pendingExposure)
