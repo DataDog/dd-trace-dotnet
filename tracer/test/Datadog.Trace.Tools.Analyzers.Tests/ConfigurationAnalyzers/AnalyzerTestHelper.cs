@@ -4,9 +4,7 @@
 // </copyright>
 
 using System.Threading.Tasks;
-using Datadog.Trace.Tools.Analyzers.ConfigurationAnalyzers;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Testing;
+using Datadog.Trace.Tools.Analyzers.Tests.Verifiers;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
 
@@ -53,7 +51,7 @@ internal static class AnalyzerTestHelper
     public static async Task VerifyDatadogAnalyzerAsync<TAnalyzer>(string source, params DiagnosticResult[] expected)
         where TAnalyzer : DiagnosticAnalyzer, new()
     {
-        var test = new CSharpAnalyzerTest<TAnalyzer, DefaultVerifier>
+        var test = new LocalCSharpAnalyzerTest<TAnalyzer>
         {
             TestState =
             {

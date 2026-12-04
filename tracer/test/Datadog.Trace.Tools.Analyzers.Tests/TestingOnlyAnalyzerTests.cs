@@ -11,9 +11,8 @@ using FluentAssertions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Xunit;
-using Verifier = Microsoft.CodeAnalysis.CSharp.Testing.CSharpAnalyzerVerifier<
-    Datadog.Trace.Tools.Analyzers.TestingOnlyAnalyzer.TestingOnlyAnalyzer,
-    Microsoft.CodeAnalysis.Testing.DefaultVerifier>;
+using Verifier = Datadog.Trace.Tools.Analyzers.Tests.Verifiers.LocalCSharpAnalyzerVerifier<
+    Datadog.Trace.Tools.Analyzers.TestingOnlyAnalyzer.TestingOnlyAnalyzer>;
 
 namespace Datadog.Trace.Tools.Analyzers.Tests
 {

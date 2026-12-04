@@ -9,10 +9,9 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Xunit;
-using Test = Microsoft.CodeAnalysis.CSharp.Testing.CSharpCodeFixTest<
+using Test = Datadog.Trace.Tools.Analyzers.Tests.Verifiers.LocalCSharpCodeFixTest<
     Datadog.Trace.Tools.Analyzers.ConfigurationAnalyzers.ConfigurationBuilderWithKeysAnalyzer,
-    AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.ConfigurationAnalyzers.ConfigurationBuilderWithKeysCodeFixProvider,
-    Microsoft.CodeAnalysis.Testing.DefaultVerifier>;
+    AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.ConfigurationAnalyzers.ConfigurationBuilderWithKeysCodeFixProvider>;
 
 namespace Datadog.Trace.Tools.Analyzers.Tests.ConfigurationAnalyzers;
 

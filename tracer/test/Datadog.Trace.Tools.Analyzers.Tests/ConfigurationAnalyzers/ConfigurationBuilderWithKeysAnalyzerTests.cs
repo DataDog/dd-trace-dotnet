@@ -5,12 +5,10 @@
 
 using System.Threading.Tasks;
 using Datadog.Trace.Tools.Analyzers.ConfigurationAnalyzers;
+using Datadog.Trace.Tools.Analyzers.Tests.Verifiers;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Xunit;
-using Verifier = Microsoft.CodeAnalysis.CSharp.Testing.CSharpAnalyzerVerifier<
-    Datadog.Trace.Tools.Analyzers.ConfigurationAnalyzers.ConfigurationBuilderWithKeysAnalyzer,
-    Microsoft.CodeAnalysis.Testing.DefaultVerifier>;
 
 namespace Datadog.Trace.Tools.Analyzers.Tests.ConfigurationAnalyzers;
 
@@ -359,7 +357,7 @@ public class ConfigurationBuilderWithKeysAnalyzerTests
     [Fact]
     public async Task ValidWithKeysUsingConfigurationKeys_ShouldHaveNoDiagnostics()
     {
-        var test = new Microsoft.CodeAnalysis.CSharp.Testing.CSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer, DefaultVerifier>
+        var test = new LocalCSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer>
         {
             TestState =
             {
@@ -416,7 +414,7 @@ public class ConfigurationBuilderWithKeysAnalyzerTests
     [Fact]
     public async Task ValidWithKeysUsingPlatformKeys_ShouldHaveNoDiagnostics()
     {
-        var test = new Microsoft.CodeAnalysis.CSharp.Testing.CSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer, DefaultVerifier>
+        var test = new LocalCSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer>
         {
             TestState =
             {
@@ -473,7 +471,7 @@ public class ConfigurationBuilderWithKeysAnalyzerTests
     [Fact]
     public async Task ValidWithKeysUsingNestedClasses_ShouldHaveNoDiagnostics()
     {
-        var test = new Microsoft.CodeAnalysis.CSharp.Testing.CSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer, DefaultVerifier>
+        var test = new LocalCSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer>
         {
             TestState =
             {
@@ -643,7 +641,7 @@ public class ConfigurationBuilderWithKeysAnalyzerTests
     [Fact]
     public async Task WithKeysUsingConstantFromWrongClass_ShouldReportDD0008()
     {
-        var test = new Microsoft.CodeAnalysis.CSharp.Testing.CSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer, DefaultVerifier>
+        var test = new LocalCSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer>
         {
             TestState =
             {
@@ -704,7 +702,7 @@ public class ConfigurationBuilderWithKeysAnalyzerTests
     [Fact]
     public async Task MultipleViolations_ShouldReportMultipleDiagnostics()
     {
-        var test = new Microsoft.CodeAnalysis.CSharp.Testing.CSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer, DefaultVerifier>
+        var test = new LocalCSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer>
         {
             TestState =
             {
@@ -834,7 +832,7 @@ public class ConfigurationBuilderWithKeysAnalyzerTests
 
     private static async Task VerifyAnalyzerAsync(string source, string supportedConfigurationsYaml, params DiagnosticResult[] expected)
     {
-        var test = new Microsoft.CodeAnalysis.CSharp.Testing.CSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer, DefaultVerifier>
+        var test = new LocalCSharpAnalyzerTest<ConfigurationBuilderWithKeysAnalyzer>
         {
             TestState =
             {

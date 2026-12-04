@@ -10,10 +10,9 @@ using Datadog.Trace.Tools.Analyzers.AspectAnalyzers;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Xunit;
-using Verifier = Microsoft.CodeAnalysis.CSharp.Testing.CSharpCodeFixVerifier<
+using Verifier = Datadog.Trace.Tools.Analyzers.Tests.Verifiers.LocalCSharpCodeFixVerifier<
     Datadog.Trace.Tools.Analyzers.AspectAnalyzers.ReplaceAspectAnalyzer,
-    AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.AspectAnalyzers.ReplaceAspectCodeFixProvider,
-    Microsoft.CodeAnalysis.Testing.DefaultVerifier>;
+    AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.AspectAnalyzers.ReplaceAspectCodeFixProvider>;
 
 namespace Datadog.Trace.Tools.Analyzers.Tests.AspectAnalyzers;
 

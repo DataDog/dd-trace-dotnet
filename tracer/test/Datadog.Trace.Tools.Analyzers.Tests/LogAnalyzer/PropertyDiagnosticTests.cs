@@ -12,10 +12,9 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Xunit;
 using ExceptionPositionCodeFixProvider = AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.LogAnalyzer.ExceptionPositionCodeFixProvider;
-using Verifier = Microsoft.CodeAnalysis.CSharp.Testing.CSharpCodeFixVerifier<
+using Verifier = Datadog.Trace.Tools.Analyzers.Tests.Verifiers.LocalCSharpCodeFixVerifier<
     Datadog.Trace.Tools.Analyzers.LogAnalyzer.LogAnalyzer,
-    AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.LogAnalyzer.ExceptionPositionCodeFixProvider,
-    Microsoft.CodeAnalysis.Testing.DefaultVerifier>;
+    AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.LogAnalyzer.ExceptionPositionCodeFixProvider>;
 
 namespace Datadog.Trace.Tools.Analyzers.Tests.LogAnalyzer;
 

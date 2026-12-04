@@ -10,14 +10,12 @@ using Datadog.Trace.Tools.Analyzers.SealedAnalyzer;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Xunit;
-using Test = Microsoft.CodeAnalysis.CSharp.Testing.CSharpCodeFixTest<
+using Test = Datadog.Trace.Tools.Analyzers.Tests.Verifiers.LocalCSharpCodeFixTest<
     Datadog.Trace.Tools.Analyzers.SealedAnalyzer.SealedAnalyzer,
-    AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.SealedAnalyzer.SealedAnalyzerCodeFixProvider,
-    Microsoft.CodeAnalysis.Testing.DefaultVerifier>;
-using Verifier = Microsoft.CodeAnalysis.CSharp.Testing.CSharpCodeFixVerifier<
+    AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.SealedAnalyzer.SealedAnalyzerCodeFixProvider>;
+using Verifier = Datadog.Trace.Tools.Analyzers.Tests.Verifiers.LocalCSharpCodeFixVerifier<
     Datadog.Trace.Tools.Analyzers.SealedAnalyzer.SealedAnalyzer,
-    AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.SealedAnalyzer.SealedAnalyzerCodeFixProvider,
-    Microsoft.CodeAnalysis.Testing.DefaultVerifier>;
+    AnalyzerCodeFixes::Datadog.Trace.Tools.Analyzers.SealedAnalyzer.SealedAnalyzerCodeFixProvider>;
 
 namespace Datadog.Trace.Tools.Analyzers.Tests.SealedAnalyzer;
 
