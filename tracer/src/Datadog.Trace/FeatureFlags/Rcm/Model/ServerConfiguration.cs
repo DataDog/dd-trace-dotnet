@@ -33,6 +33,12 @@ internal sealed class ServerConfiguration
     [TestingAndPrivateOnly]
     internal OptionalField<JToken> EvaluatorParamsField => _evaluatorParams;
 
+    internal bool TryGetEvaluatorParams(out JToken? evaluatorParams)
+    {
+        evaluatorParams = _evaluatorParams.Value;
+        return _evaluatorParams.IsPresent;
+    }
+
     [JsonConverter(typeof(FlagCollectionJsonConverter))]
     public FlagCollection? Flags { get; set; }
 
