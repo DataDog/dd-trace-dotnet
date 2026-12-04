@@ -46,6 +46,7 @@ namespace Samples.Computer01
         private SigSegvHandlerExecution _sigsegvHandler;
 #if NETCOREAPP3_0_OR_GREATER
         private LinuxDlIteratePhdrDeadlock _linuxDlIteratePhdrDeadlock;
+        private CollectibleAssemblyUnload _collectibleAssemblyUnload;
 #endif
 
 #if NET5_0_OR_GREATER
@@ -218,6 +219,13 @@ namespace Samples.Computer01
                     _tieredCompilation.Start();
                     break;
 
+#if NETCOREAPP3_0_OR_GREATER
+                case Scenario.CollectibleAssemblyUnload:
+                    _collectibleAssemblyUnload = new CollectibleAssemblyUnload(nbThreads);
+                    _collectibleAssemblyUnload.Start();
+                    break;
+#endif
+
                 default:
                     throw new ArgumentOutOfRangeException(nameof(scenario), $"Unsupported scenario #{_scenario}");
             }
@@ -369,6 +377,12 @@ namespace Samples.Computer01
                 case Scenario.TieredCompilation:
                     _tieredCompilation.Stop();
                     break;
+
+#if NETCOREAPP3_0_OR_GREATER
+                case Scenario.CollectibleAssemblyUnload:
+                    _collectibleAssemblyUnload.Stop();
+                    break;
+#endif
             }
         }
 
@@ -520,6 +534,12 @@ namespace Samples.Computer01
                     case Scenario.TieredCompilation:
                         RunTieredCompilation();
                         break;
+
+#if NETCOREAPP3_0_OR_GREATER
+                    case Scenario.CollectibleAssemblyUnload:
+                        RunCollectibleAssemblyUnload(nbThreads);
+                        break;
+#endif
 
                     default:
                         throw new ArgumentOutOfRangeException(nameof(scenario), $"Unsupported scenario #{_scenario}");
@@ -1069,6 +1089,14 @@ namespace Samples.Computer01
             var test = new TieredCompilation();
             test.Run();
         }
+
+#if NETCOREAPP3_0_OR_GREATER
+        private void RunCollectibleAssemblyUnload(int nbThreads)
+        {
+            var test = new CollectibleAssemblyUnload(nbThreads);
+            test.Run();
+        }
+#endif
 
         public class MySpecialClassA
         {
