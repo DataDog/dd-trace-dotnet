@@ -33,7 +33,8 @@ public class NativeValidationHelper
         AbsolutePath libraryPath,
         Version maximumAllowedGlibcVersion,
         string snapshotPrefix,
-        IEnumerable<string> allowedSymbols = null)
+        IEnumerable<string> allowedSymbols = null,
+        bool muslOnly = false)
     {
         var symbols = ReadDynamicSymbols(libraryPath, includeSymbolVersions: true);
         ValidateNoForbiddenDynamicSymbols(symbols, libraryPath);
@@ -41,7 +42,7 @@ public class NativeValidationHelper
 
         if (IsAlpine)
         {
-            ValidateNativeSymbolsCore(symbols, libraryPath, snapshotPrefix);
+            ValidateNativeSymbolsCore(symbols, libraryPath, snapshotPrefix, muslOnly);
         }
     }
 
@@ -68,7 +69,7 @@ public class NativeValidationHelper
     {
         var symbols = ReadDynamicSymbols(libraryPath, includeSymbolVersions: false);
         ValidateNoForbiddenDynamicSymbols(symbols, libraryPath);
-        ValidateNativeSymbolsCore(symbols, libraryPath, snapshotNamePrefix);
+        ValidateNativeSymbolsCore(symbols, libraryPath, snapshotNamePrefix, muslOnly: false);
     }
 
     IReadOnlyList<NmSymbol> ReadDynamicSymbols(AbsolutePath libraryPath, bool includeSymbolVersions)
@@ -100,7 +101,8 @@ public class NativeValidationHelper
     void ValidateNativeSymbolsCore(
         IReadOnlyList<NmSymbol> dynamicSymbols,
         AbsolutePath libraryPath,
-        string snapshotNamePrefix)
+        string snapshotNamePrefix,
+        bool muslOnly)
     {
         // Gives output similar to this:
         // 0000000000006bc8 D DdDotnetFolder
@@ -158,13 +160,13 @@ public class NativeValidationHelper
 
         bool OnlyHasValidAlpineSymbols()
         {
-            var allowedSymbols = Symbols.Alpine3_14;
+            // muslOnly: the binary depends on libc alone (dd-dotnet), so neither libgcc nor libdatadog provides symbols.
+            var allowedSymbols = muslOnly ? Symbols.Alpine3_14Musl : Symbols.Alpine3_14;
 
-            // We assume all the ddog_ and blaze_ symbols are provided by libdatadog and leave it at that
+            // Otherwise, we assume all the ddog_ and blaze_ symbols are provided by libdatadog and leave it at that
             var missingSymbols = symbols
                                 .Where(x => !(
-                                                 x.StartsWith("ddog_")
-                                              || x.StartsWith("blaze_")
+                                                 (!muslOnly && (x.StartsWith("ddog_") || x.StartsWith("blaze_")))
                                               || allowedSymbols.Contains(x)))
                                 .ToList();
 
@@ -175,7 +177,8 @@ public class NativeValidationHelper
             }
 
             var symbolList = string.Join(Environment.NewLine, missingSymbols);
-            Logger.Error("Found Undefined symbols in {LibraryName} which are not provided by musl or libgcc{Break}:{Symbols}", libraryName, Environment.NewLine, symbolList);
+            var providers = muslOnly ? "musl" : "musl or libgcc";
+            Logger.Error("Found Undefined symbols in {LibraryName} which are not provided by {Providers}{Break}:{Symbols}", libraryName, providers, Environment.NewLine, symbolList);
             return false;
         }
 
