@@ -120,14 +120,14 @@ internal sealed class FlagEvalMetricsHook : Hook, IDisposable
     private static string ToTelemetryReason(string? reason) => reason switch
     {
         null or "" => "unknown",
-        Reason.TargetingMatch => "targeting_match",
-        Reason.Split => "split",
-        Reason.Disabled => "disabled",
-        Reason.Default => "default",
-        Reason.Static => "static",
-        Reason.Cached => "cached",
-        Reason.Unknown => "unknown",
-        Reason.Error => "error",
+        Reason.TargetingMatch or "targeting_match" => "targeting_match",
+        Reason.Split or "split" => "split",
+        Reason.Disabled or "disabled" => "disabled",
+        Reason.Default or "default" => "default",
+        Reason.Static or "static" => "static",
+        Reason.Cached or "cached" => "cached",
+        Reason.Unknown or "unknown" => "unknown",
+        Reason.Error or "error" => "error",
         _ => reason.ToLower(CultureInfo.InvariantCulture)
     };
 }
