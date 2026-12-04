@@ -748,7 +748,11 @@ static constexpr auto DefaultCpuProfilerType = CpuProfilerType::ManualCpuTime;
 #else
 static constexpr auto DefaultCpuProfilerType = CpuProfilerType::TimerCreate;
 #endif
-static constexpr auto TimerCreateRequestedCpuProfilerType = IsLinux ? CpuProfilerType::TimerCreate : CpuProfilerType::ManualCpuTime;
+#ifdef LINUX
+static constexpr auto TimerCreateRequestedCpuProfilerType = CpuProfilerType::TimerCreate;
+#else
+static constexpr auto TimerCreateRequestedCpuProfilerType = CpuProfilerType::ManualCpuTime;
+#endif
 
 TEST_F(ConfigurationTest, CheckDefaultCpuProfilerType)
 {
