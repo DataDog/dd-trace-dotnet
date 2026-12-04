@@ -12,7 +12,8 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
 {
     /// <summary>
     /// OpenTelemetry.Baggage public contract interface for duck-typing.
-    /// https://github.com/open-telemetry/opentelemetry-dotnet/blob/main/src/OpenTelemetry.Api/Baggage.cs
+    /// Verified against OpenTelemetry.Api 1.0.0 through 1.22.0-rc.1.
+    /// https://github.com/open-telemetry/opentelemetry-dotnet/blob/db429bf642c1a2c2f71b49f88d63e0a661018298/src/OpenTelemetry.Api/Baggage.cs#L16
     /// </summary>
     internal interface IApiBaggage
     {
@@ -20,7 +21,19 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
     }
 
     /// <summary>
-    /// OpenTelemetry.Baggage legacy-only interface for duck-typing (pre-#8042 or AllowUnsafeLegacyFlow=true).
+    /// OpenTelemetry.Baggage isolated safe flow switch for duck-typing. This field was added by
+    /// open-telemetry/opentelemetry-dotnet#8042 and first shipped in OpenTelemetry.Api 1.22.0-rc.1;
+    /// its absence is how we detect an earlier, legacy-shared-flow-only version.
+    /// </summary>
+    internal interface IBaggageSafeFlowSwitch
+    {
+        [DuckField(Name = "UseSafeFlow")]
+        bool UseSafeFlow { get; }
+    }
+
+    /// <summary>
+    /// OpenTelemetry.Baggage legacy-only interface for duck-typing (OpenTelemetry.Api before 1.22.0-rc.1,
+    /// or 1.22.0-rc.1 and later with the OpenTelemetry.Baggage.AllowUnsafeLegacyFlow AppContext switch enabled).
     /// https://github.com/open-telemetry/opentelemetry-dotnet/blob/db429bf642c1a2c2f71b49f88d63e0a661018298/src/OpenTelemetry.Api/Baggage.cs#L16
     /// </summary>
     internal interface ILegacyApiBaggage : IApiBaggage

@@ -162,6 +162,28 @@ internal sealed class Baggage : IDictionary<string, string?>
         }
     }
 
+    /// <summary>
+    /// Sets the baggage values associated with the specified names, taking the lock only once.
+    /// </summary>
+    /// <param name="values">The baggage items to add or replace.</param>
+    public void AddOrReplaceRange(IReadOnlyDictionary<string, string?> values)
+    {
+        if (values.Count == 0)
+        {
+            return;
+        }
+
+        var items = EnsureListInitialized();
+
+        lock (items)
+        {
+            foreach (var value in values)
+            {
+                AddOrReplaceInternal(items, value.Key, value.Value);
+            }
+        }
+    }
+
     private static void AddOrReplaceInternal(List<KeyValuePair<string, string?>> items, string key, string? value)
     {
         for (int i = 0; i < items.Count; i++)

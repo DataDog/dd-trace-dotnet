@@ -18,6 +18,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 1.22.0-rc.1 is the first version with Baggage.UseSafeFlow, which this sample exercises.
+         TODO: move to 1.22.0 once it ships; the other samples stay on 1.10.0 to cover legacy shared flow. -->
     <PackageReference Include="OpenTelemetry.Api" Version="1.22.0-rc.1" />
   </ItemGroup>
 </Project>

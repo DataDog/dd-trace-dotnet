@@ -21,7 +21,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AspNetCore
     public class AspNetCoreMinimalApisBaggageSafeFlowTests : AspNetCoreMinimalApisBaggageTests
     {
         public AspNetCoreMinimalApisBaggageSafeFlowTests(AspNetCoreTestFixture fixture, ITestOutputHelper output)
-            : base(fixture, output, legacyFlow: false, AspNetCoreFeatureFlags.None)
+            : base(fixture, output, legacyFlow: false)
         {
         }
     }
@@ -29,7 +29,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AspNetCore
     public class AspNetCoreMinimalApisBaggageLegacyFlowTests : AspNetCoreMinimalApisBaggageTests
     {
         public AspNetCoreMinimalApisBaggageLegacyFlowTests(AspNetCoreTestFixture fixture, ITestOutputHelper output)
-            : base(fixture, output, legacyFlow: true, AspNetCoreFeatureFlags.None)
+            : base(fixture, output, legacyFlow: true)
         {
         }
     }
@@ -38,8 +38,8 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AspNetCore
     {
         private readonly bool _legacyFlow;
 
-        protected AspNetCoreMinimalApisBaggageTests(AspNetCoreTestFixture fixture, ITestOutputHelper output, bool legacyFlow, AspNetCoreFeatureFlags flags)
-            : base("AspNetCoreMinimalApis", fixture, output, flags)
+        protected AspNetCoreMinimalApisBaggageTests(AspNetCoreTestFixture fixture, ITestOutputHelper output, bool legacyFlow)
+            : base("AspNetCoreMinimalApis", fixture, output, AspNetCoreFeatureFlags.None)
         {
             _legacyFlow = legacyFlow;
             SetEnvironmentVariable(ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled, "true");
@@ -62,9 +62,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AspNetCore
             var span = spans.Should().ContainSingle().Which;
             span.GetTag("baggage.same-reference").Should().Be(_legacyFlow.ToString());
 
-            // These test results are strongly tied to the series of baggage operations in OtelBaggageFlowController.
-            // These assertions must remain in sync with the controller updates, but the output is deterministic and should
-            // require few updates, if any.
+            // Expected values are produced by the step sequence in OtelBaggageFlowController and must be kept in sync.
             var expectedBaggage = new Dictionary<string, string>
             {
                 ["initial"] = "parent=1",

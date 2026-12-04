@@ -33,28 +33,24 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
 
         internal static CallTargetState OnMethodBegin<TInstance, TBaggage>(TInstance instance, string key, TBaggage apiBaggage)
         {
-            // In isolated safe flow, upstream RemoveBaggage already routes through get_Current / set_Current.
-            // In legacy shared flow, when the default baggage instance is passed, update the underlying holder before OpenTelemetry reads it.
-            if (!OTelBaggageHelper<TInstance>.UseSafeFlow
-                && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
-                && apiBaggage.TryDuckCast<ILegacyApiBaggage>(out var legacyApiBaggage)
-                && legacyApiBaggage.Baggage is null)
+            if (Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId))
             {
-                var baggageHolder = legacyApiBaggage.EnsureBaggageHolder();
-                baggageHolder.Baggage = legacyApiBaggage.Create(Baggage.Current.AsDictionary());
+                OTelBaggageHelper<TBaggage>.SyncToOTelBaggageHolder(apiBaggage);
             }
 
             return CallTargetState.GetDefault();
         }
 
         internal static CallTargetReturn<TReturn> OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn returnValue, Exception? exception, in CallTargetState state)
-            where TReturn : IApiBaggage
         {
+            // Note: Duck cast only as the last step, so we don't pay the cost of creating a proxy
+            // in the safe flow where it is not used.
             if (!OTelBaggageHelper<TTarget>.UseSafeFlow
                 && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
-                && exception is null)
+                && exception is null
+                && returnValue.TryDuckCast<IApiBaggage>(out var apiBaggage))
             {
-                OTelBaggageHelper<TTarget>.SyncFromOTelBaggage(returnValue.GetBaggage());
+                OTelBaggageHelper<TTarget>.SyncFromOTelBaggage(apiBaggage.GetBaggage());
             }
 
             return new CallTargetReturn<TReturn>(returnValue);

@@ -20,10 +20,42 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
     {
         public static Func<Dictionary<string, string?>?, TBaggage>? CreateBaggage { get; } = CreateFactoryDelegate(typeof(TBaggage));
 
-        public static bool UseSafeFlow { get; } = DetectUseSafeFlow(typeof(TBaggage));
+        public static bool UseSafeFlow { get; } = DetectUseSafeFlow();
 
-        public static ILegacyApiBaggage? LegacyApiBaggage { get; } =
+        private static ILegacyApiBaggage? LegacyApiBaggage { get; } =
             !UseSafeFlow && default(TBaggage).TryDuckCast<ILegacyApiBaggage>(out var legacyApiBaggage) ? legacyApiBaggage : null;
+
+        /// <summary>
+        /// Copies Datadog.Trace.Baggage.Current into the OpenTelemetry BaggageHolder, which is the baggage source
+        /// OpenTelemetry reads when the caller does not supply an explicit baggage instance.
+        /// </summary>
+        /// <remarks>
+        /// No-op in isolated safe flow, where OpenTelemetry routes reads through get_Current instead of a shared holder.
+        /// </remarks>
+        public static void SyncToOTelBaggageHolder()
+        {
+            if (LegacyApiBaggage is { } legacyApiBaggage)
+            {
+                UpdateBaggageHolder(legacyApiBaggage);
+            }
+        }
+
+        /// <summary>
+        /// Same as <see cref="SyncToOTelBaggageHolder()"/>, but only when <paramref name="apiBaggage"/> is the default
+        /// baggage instance (its backing dictionary is null), which is when OpenTelemetry falls back to the shared holder.
+        /// </summary>
+        public static void SyncToOTelBaggageHolder(TBaggage apiBaggage)
+        {
+            if (UseSafeFlow)
+            {
+                return;
+            }
+
+            if (apiBaggage.TryDuckCast<ILegacyApiBaggage>(out var legacyApiBaggage) && legacyApiBaggage.Baggage is null)
+            {
+                UpdateBaggageHolder(legacyApiBaggage);
+            }
+        }
 
         public static void SyncFromOTelBaggage(IReadOnlyDictionary<string, string?>? baggage)
         {
@@ -42,26 +74,31 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
             current.Clear();
             if (baggage is { Count: > 0 })
             {
-                var newBaggage = new Baggage(baggage);
-                newBaggage.MergeInto(current);
+                current.AddOrReplaceRange(baggage);
             }
         }
 
-        internal static bool DetectUseSafeFlow(Type baggageType)
+        private static void UpdateBaggageHolder<TApiBaggage>(TApiBaggage legacyApiBaggage)
+            where TApiBaggage : ILegacyApiBaggage
         {
-            const BindingFlags StaticFlags = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+            var baggageHolder = legacyApiBaggage.EnsureBaggageHolder();
+            baggageHolder.Baggage = legacyApiBaggage.Create(Baggage.Current.AsDictionary());
+        }
 
-            // 1. Post-#8042 OpenTelemetry.Api: explicit UseSafeFlow static bool field.
-            var useSafeFlowField = baggageType.GetField("UseSafeFlow", StaticFlags);
-            if (useSafeFlowField is not null && useSafeFlowField.FieldType == typeof(bool))
+        private static bool DetectUseSafeFlow()
+        {
+            // 1. OpenTelemetry.Api 1.22.0-rc.1 and later (open-telemetry/opentelemetry-dotnet#8042):
+            //    an explicit static bool tells us which flow the installed version is using.
+            //    Note that EnsureBaggageHolder still exists in these versions, so this must be checked first.
+            if (default(TBaggage).TryDuckCast<IBaggageSafeFlowSwitch>(out var safeFlowSwitch))
             {
-                return useSafeFlowField.GetValue(null) is true;
+                return safeFlowSwitch.UseSafeFlow;
             }
 
             // 2. Pre-#8042 OpenTelemetry.Api: EnsureBaggageHolder exists without UseSafeFlow -> legacy shared flow.
-            var ensureBaggageHolderMethod = baggageType.GetMethod(
+            var ensureBaggageHolderMethod = typeof(TBaggage).GetMethod(
                 "EnsureBaggageHolder",
-                StaticFlags,
+                BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public,
                 binder: null,
                 types: Type.EmptyTypes,
                 modifiers: null);
