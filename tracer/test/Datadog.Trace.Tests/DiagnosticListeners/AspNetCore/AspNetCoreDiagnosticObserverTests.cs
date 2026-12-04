@@ -114,7 +114,34 @@ namespace Datadog.Trace.Tests.DiagnosticListeners
 
         [Theory]
         [CombinatorialData]
-        public async Task HttpRequestIn_CollectsIpOnlyWhenEnabled(bool otelSemanticsEnabled, bool ipHeaderEnabled, bool hasForwardedHeader)
+        public async Task HttpRequestIn_SetsNetworkProtocolVersionOnlyWithOtelSemantics(bool otelSemanticsEnabled)
+        {
+            var settings = TracerSettings.Create(new()
+            {
+                { ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled, otelSemanticsEnabled ? "1" : "0" },
+            });
+
+            await using var tracer = TracerHelper.CreateWithFakeAgent(settings);
+            var (security, iast) = GetSecurity();
+            var spanCodeOrigin = GetSpanCodeOrigin();
+
+            IObserver<KeyValuePair<string, object>> observer = new AspNetCoreDiagnosticObserver(tracer, security, iast, spanCodeOrigin);
+
+            var httpContext = GetHttpContext();
+            httpContext.Request.Protocol = "HTTP/1.1";
+
+            var context = new HostingApplication.Context { HttpContext = httpContext };
+
+            observer.OnNext(new KeyValuePair<string, object>("Microsoft.AspNetCore.Hosting.HttpRequestIn.Start", context));
+
+            tracer.ActiveScope.Span.GetTag(Tags.NetworkProtocolVersion).Should().Be(otelSemanticsEnabled ? "1.1" : null);
+
+            observer.OnNext(new KeyValuePair<string, object>("Microsoft.AspNetCore.Hosting.HttpRequestIn.Stop", context));
+        }
+
+        [Theory]
+        [CombinatorialData]
+        public async Task HttpRequestIn_SetsClientIpAndPeerPortTagsBasedOnSettings(bool otelSemanticsEnabled, bool ipHeaderEnabled, bool hasForwardedHeader, bool hasRemoteIp)
         {
             var settings = TracerSettings.Create(new()
             {
@@ -129,9 +156,12 @@ namespace Datadog.Trace.Tests.DiagnosticListeners
             IObserver<KeyValuePair<string, object>> observer = new AspNetCoreDiagnosticObserver(tracer, security, iast, spanCodeOrigin);
 
             var httpContext = GetHttpContext();
-            httpContext.Request.Protocol = "HTTP/1.1";
-            httpContext.Connection.RemoteIpAddress = IPAddress.Loopback;
-            httpContext.Connection.RemotePort = 12345;
+            if (hasRemoteIp)
+            {
+                httpContext.Connection.RemoteIpAddress = IPAddress.Loopback;
+                httpContext.Connection.RemotePort = 12345;
+            }
+
             if (hasForwardedHeader)
             {
                 httpContext.Request.Headers.Add("x-forwarded-for", "203.0.113.42");
@@ -142,11 +172,12 @@ namespace Datadog.Trace.Tests.DiagnosticListeners
             observer.OnNext(new KeyValuePair<string, object>("Microsoft.AspNetCore.Hosting.HttpRequestIn.Start", context));
 
             var span = tracer.ActiveScope.Span;
+            var expectedPeerIp = ipHeaderEnabled && hasRemoteIp ? "127.0.0.1" : null;
+            var expectedClientIp = ipHeaderEnabled && hasForwardedHeader ? "203.0.113.42" : expectedPeerIp;
 
-            Assert.Equal(otelSemanticsEnabled ? "1.1" : null, span.GetTag(Tags.NetworkProtocolVersion));
-            Assert.Equal(ipHeaderEnabled ? (hasForwardedHeader ? "203.0.113.42" : "127.0.0.1") : null, span.GetTag(Tags.HttpClientIp));
-            Assert.Equal(ipHeaderEnabled ? "127.0.0.1" : null, span.GetTag(Tags.NetworkClientIp));
-            Assert.Equal(ipHeaderEnabled && otelSemanticsEnabled ? "12345" : null, span.GetTag(Tags.NetworkPeerPort));
+            span.GetTag(Tags.HttpClientIp).Should().Be(expectedClientIp);
+            span.GetTag(Tags.NetworkClientIp).Should().Be(expectedPeerIp);
+            span.GetTag(Tags.NetworkPeerPort).Should().Be(ipHeaderEnabled && otelSemanticsEnabled && hasRemoteIp ? "12345" : null);
 
             observer.OnNext(new KeyValuePair<string, object>("Microsoft.AspNetCore.Hosting.HttpRequestIn.Stop", context));
         }
