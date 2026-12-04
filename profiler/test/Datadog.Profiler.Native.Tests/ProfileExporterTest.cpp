@@ -1105,3 +1105,16 @@ TEST(ProfileExporterTest, InfoJsonIsEmptyWhenNoMetadataProvider)
 
     ASSERT_TRUE(result.empty());
 }
+
+TEST(ProfileExporterTest, InfoJsonIsEmptyWhenNoSsiManagerButMetadataProvider)
+{
+    auto c = CreateInfoJsonTestComponents(false, true);
+    auto exporter = CreateExporterForInfoJsonTest(*c);
+
+    IMetadataProvider::metadata_t emptyMetadata;
+    ON_CALL(*c->mockMetadataProvider, Get()).WillByDefault(ReturnRef(emptyMetadata));
+    EXPECT_CALL(*c->mockMetadataProvider, Get()).Times(0);
+
+    std::string runtimeId = "test-rid";
+    ASSERT_TRUE(exporter->GetInfoJson(runtimeId).empty());
+}
