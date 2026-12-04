@@ -22,8 +22,7 @@ internal sealed class MetricState
 {
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(MetricState));
 
-    // TODO: store the overflow attribute value as a real bool (true) once OtlpMetricsSerializer
-    // supports non-string AnyValue types; today it serializes every attribute via ToString().
+    // TODO: emit the overflow attribute as a bool instead of the legacy string value.
     private static readonly Dictionary<string, object?> OverflowTags = new(1) { ["otel.metric.overflow"] = "true" };
 
     private readonly MetricStreamIdentity _identity;
