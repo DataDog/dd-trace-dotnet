@@ -134,12 +134,15 @@ namespace Datadog.Trace.Sampling
                 if (timeSinceWindowStart >= _intervalMilliseconds)
                 {
                     // statistical window has passed, shift the counts
-                    _previousWindowAllowed = _windowAllowed;
-                    _previousWindowChecks = _windowChecks;
+                    var windowAllowed = _windowAllowed;
+                    var windowChecks = _windowChecks;
+                    var previousWindowIsAdjacent = timeSinceWindowStart < 2.0 * _intervalMilliseconds;
+                    _previousWindowAllowed = previousWindowIsAdjacent ? windowAllowed : 0;
+                    _previousWindowChecks = previousWindowIsAdjacent ? windowChecks : 0;
                     _windowAllowed = 0;
                     _windowChecks = 0;
                     _windowBegin = now;
-                    OnRefresh(_intervalMilliseconds, _previousWindowChecks, _previousWindowAllowed);
+                    OnRefresh(_intervalMilliseconds, windowChecks, windowAllowed);
                 }
 
                 while (_intervalQueue.TryPeek(out var time) && now.Subtract(time) > _interval)
