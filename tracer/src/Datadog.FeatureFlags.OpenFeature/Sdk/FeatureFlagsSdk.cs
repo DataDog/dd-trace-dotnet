@@ -209,6 +209,8 @@ internal static class FeatureFlagsSdk
         { IsBoolean: true } => value.AsBoolean,
         { IsString: true } => value.AsString,
         { IsNumber: true } => value.AsDouble,
+        { IsStructure: true } => value.AsStructure!.AsDictionary().ToDictionary(p => p.Key, p => ToObject(p.Value)),
+        { IsList: true } => value.AsList!.Select(ToObject).ToArray(),
         _ => value.AsObject,
     };
 

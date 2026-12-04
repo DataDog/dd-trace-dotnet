@@ -10,12 +10,47 @@ using System.Collections.Generic;
 using Datadog.Trace.FeatureFlags;
 using FluentAssertions;
 using OpenFeature.Constant;
+using OpenFeature.Model;
 using Xunit;
 
 namespace Datadog.FeatureFlags.OpenFeature.Tests;
 
 public class FeatureFlagsSdkTests
 {
+    [Fact]
+    public void ResolveNormalizesNestedOpenFeatureContextForTracerEvaluation()
+    {
+        IDictionary<string, object?>? received = null;
+        var context = EvaluationContext.Builder()
+                                       .SetTargetingKey("subject")
+                                       .Set("profile", new Value(new Structure(new Dictionary<string, Value>
+                                       {
+                                           ["country"] = new("US"),
+                                           ["roles"] = new(new List<Value> { new("admin"), new("reader") }),
+                                       })))
+                                       .Build();
+
+        FeatureFlagsSdk.Resolve(
+            "flag",
+            Trace.FeatureFlags.ValueType.Boolean,
+            false,
+            context,
+            (_, _, _, _, attributes) =>
+            {
+                received = attributes;
+                return new TestEvaluation(null);
+            },
+            evaluationEventsHook: null,
+            deferredExposure: false);
+
+        received.Should().NotBeNull();
+        received!["profile"].Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            ["country"] = "US",
+            ["roles"] = new object?[] { "admin", "reader" },
+        });
+    }
+
     [Fact]
     public void PrivatePendingMarkerRetainsDependencyOnlyExposureBatch()
     {
