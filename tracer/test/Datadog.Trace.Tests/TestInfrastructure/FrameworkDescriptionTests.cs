@@ -47,13 +47,8 @@ public class FrameworkDescriptionTests
         SkipOn.Platform(Windows);
         SkipOn.Platform(MacOs);
 
-        // The glibc images are not all the same distro, so expect the OS this test runs on
-        var expectedOs = (EnvironmentHelper.IsAlpine(), RuntimeInformation.OSArchitecture) switch
-        {
-            (true, Architecture.Arm64) => "Alpine Linux v3.18",
-            (true, Architecture.X64) => "Alpine Linux v3.17",
-            _ => GetPrettyOsName(),
-        };
+        // The test images are not all the same distro, so expect the OS this test runs on
+        var expectedOs = GetPrettyOsName();
 
         var description = FrameworkDescription.Create();
         var arch = RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64";

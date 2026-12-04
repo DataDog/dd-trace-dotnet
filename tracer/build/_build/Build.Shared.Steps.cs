@@ -104,7 +104,7 @@ partial class Build
             else
             {
                 // Must match the toolchain passed everywhere else (shared build dir).
-                additionalArgs += Glibc217SysrootCMakeArgs;
+                additionalArgs += SysrootCMakeArgs;
             }
 
             CMake.Value(
@@ -123,7 +123,7 @@ partial class Build
 
             // Must match the toolchain passed everywhere else (shared build dir).
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DUNIVERSAL=OFF{Glibc217SysrootCMakeArgs}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DUNIVERSAL=OFF{SysrootCMakeArgs}");
             CMake.Value(
                 arguments: $"--build . --parallel {Environment.ProcessorCount} --target {FileNames.NativeLoaderTests}",
                 workingDirectory: NativeBuildDirectory);
@@ -326,7 +326,7 @@ partial class Build
     Target ValidateDdDotnetGlibcCompatibility => _ => _
         .Unlisted()
         .Description("Validates the glibc requirements of the uncompressed dd-dotnet NativeAOT executable")
-        .OnlyWhenStatic(() => UseGlibc217Sysroot && IsLinux && !IsAlpine)
+        .OnlyWhenStatic(() => UseHarvestedSysroot && IsLinux && !IsAlpine)
         .After(BuildDdDotnet)
         .Executes(() =>
         {

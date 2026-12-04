@@ -118,15 +118,18 @@ partial class Build : NukeBuild
     [Parameter("Should we build native binaries as Universal. Default to false, so we can still build native libs outside of docker.")]
     readonly bool AsUniversal = false;
 
-    [Parameter("Link against a frozen glibc 2.17 sysroot. Set by ubuntu.dockerfile's ENV var.")]
-    readonly bool UseGlibc217Sysroot = false;
+    [Parameter("Link against the harvested sysroot: musl on Alpine, glibc 2.17 elsewhere. Set by the ENV var of alpine.dockerfile and ubuntu.dockerfile.")]
+    readonly bool UseHarvestedSysroot = false;
 
     // Mirrors how CompileNativeWrapper threads -DCMAKE_TOOLCHAIN_FILE= for AsUniversal.
     // Uses an absolute path (CMake resolves relative paths against its own cwd, not RootDirectory).
-    // No -DUSE_GLIBC217_SYSROOT needed — the toolchain file defines it itself.
-    // Arm64 uses Glibc217.cmake.aarch64 (devtoolset-10); x64 uses Glibc217.cmake.x86_64.
-    string Glibc217SysrootCMakeArgs =>
-        UseGlibc217Sysroot ? $" -DCMAKE_TOOLCHAIN_FILE={RootDirectory / "build" / "cmake" / $"Glibc217.cmake.{(IsArm64 ? "aarch64" : "x86_64")}"}" : "";
+    // No -DUSE_GLIBC217_SYSROOT / -DUSE_MUSL_SYSROOT needed — the toolchain file defines it itself.
+    // Alpine uses Musl.cmake.<arch>, others Glibc217.cmake.<arch> (aarch64: devtoolset-10, x86_64: devtoolset-11).
+    // universal.dockerfile sets IsAlpine but not UseHarvestedSysroot, so the Universal build gets no toolchain here.
+    string SysrootCMakeArgs =>
+        UseHarvestedSysroot
+            ? $" -DCMAKE_TOOLCHAIN_FILE={RootDirectory / "build" / "cmake" / $"{(IsAlpine ? "Musl" : "Glibc217")}.cmake.{(IsArm64 ? "aarch64" : "x86_64")}"}"
+            : "";
 
     AbsolutePath GetUncompressedDdDotnetPath(string rid) => ArtifactsDirectory / "dd-dotnet-uncompressed" / rid / "dd-dotnet";
 
@@ -472,7 +475,7 @@ partial class Build : NukeBuild
             // So we publish to a different folder than copy only the executable
             var publishFolder = ArtifactsDirectory / "dd-dotnet" / rid;
 
-            var useGlibc217Sysroot = UseGlibc217Sysroot && IsLinux && !IsAlpine;
+            var useGlibc217Sysroot = UseHarvestedSysroot && IsLinux && !IsAlpine;
 
             // Must match the defaults in build/cmake/Glibc217.cmake.*, which NativeAOT publishing doesn't read.
             AbsolutePath sysrootDirectory = (AbsolutePath)$"/sysroot/{(IsArm64 ? "aarch64" : "x86_64")}-glibc217";
