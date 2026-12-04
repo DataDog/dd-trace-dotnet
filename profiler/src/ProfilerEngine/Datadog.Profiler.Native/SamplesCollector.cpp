@@ -143,7 +143,6 @@ void SamplesCollector::Export(bool lastCall)
     }
     catch (std::exception const& ex)
     {
-        SendHeartBeatMetric(false);
         Log::Error("An exception occurred during export: ", ex.what());
     }
 

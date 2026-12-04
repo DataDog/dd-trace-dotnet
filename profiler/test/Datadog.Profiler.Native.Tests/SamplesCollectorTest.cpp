@@ -421,3 +421,50 @@ TEST(SamplesCollectorTest, MustdNotAddSampleInExporterIfEmptyCallstack)
     std::this_thread::sleep_for(100ms);
     collector.Stop();
 }
+
+namespace {
+class SpyMetricsSender : public IMetricsSender
+{
+public:
+    struct CounterCall
+    {
+        std::string Name;
+        std::uint64_t Value;
+        Tags AdditionalTags;
+    };
+
+    bool Gauge(const std::string& /*name*/, double /*value*/) override
+    {
+        return true;
+    }
+
+    bool Counter(const std::string& name, std::uint64_t value, const Tags& additionalTags = {}) override
+    {
+        CounterCalls.push_back({name, value, additionalTags});
+        return true;
+    }
+
+    std::vector<CounterCall> CounterCalls;
+};
+} // namespace
+
+TEST(SamplesCollectorTest, ExportSendsSingleFailureHeartbeatMetricWhenExporterThrows)
+{
+    testing::NiceMock<MockConfiguration> mockConfiguration;
+    EXPECT_CALL(mockConfiguration, GetUploadInterval()).Times(1).WillOnce(Return(1s));
+
+    testing::NiceMock<MockExporter> mockExporter;
+    EXPECT_CALL(mockExporter, Export(false)).Times(1).WillOnce(Throw(std::exception()));
+
+    SpyMetricsSender metricsSender;
+    ThreadsCpuManagerHelper threadsCpuManagerHelper;
+
+    SamplesCollector collector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    collector.Export();
+
+    ASSERT_EQ(metricsSender.CounterCalls.size(), 1u);
+    EXPECT_EQ(metricsSender.CounterCalls[0].Name, "datadog.profiling.dotnet.operational.exports");
+    EXPECT_EQ(metricsSender.CounterCalls[0].Value, 1u);
+    IMetricsSender::Tags expectedTags = {{"success", "0"}};
+    EXPECT_EQ(metricsSender.CounterCalls[0].AdditionalTags, expectedTags);
+}
