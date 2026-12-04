@@ -200,19 +200,64 @@ internal static class FeatureFlagsSdk
             return null;
         }
 
-        return context.AsDictionary().Select(p => new KeyValuePair<string, object?>(p.Key, ToObject(p.Value))).ToDictionary(p => p.Key, p => p.Value);
+        var convertedContainers = new Dictionary<object, object?>(ObjectReferenceComparer.Instance);
+        return context.AsDictionary().Select(p => new KeyValuePair<string, object?>(p.Key, ToObject(p.Value, convertedContainers))).ToDictionary(p => p.Key, p => p.Value);
     }
 
-    private static object? ToObject(Value value) => value switch
+    private static object? ToObject(Value value, Dictionary<object, object?> convertedContainers) => value switch
     {
         null => null,
         { IsBoolean: true } => value.AsBoolean,
         { IsString: true } => value.AsString,
         { IsNumber: true } => value.AsDouble,
-        { IsStructure: true } => value.AsStructure!.AsDictionary().ToDictionary(p => p.Key, p => ToObject(p.Value)),
-        { IsList: true } => value.AsList!.Select(ToObject).ToArray(),
+        { IsStructure: true } => ConvertStructure(value.AsStructure!, convertedContainers),
+        { IsList: true } => ConvertList(value.AsList!, convertedContainers),
         _ => value.AsObject,
     };
+
+    private static Dictionary<string, object?> ConvertStructure(Structure structure, Dictionary<object, object?> convertedContainers)
+    {
+        if (convertedContainers.TryGetValue(structure, out var existing))
+        {
+            return (Dictionary<string, object?>)existing!;
+        }
+
+        var source = structure.AsDictionary();
+        var result = new Dictionary<string, object?>(source.Count);
+        convertedContainers.Add(structure, result);
+        foreach (var pair in source)
+        {
+            result[pair.Key] = ToObject(pair.Value, convertedContainers);
+        }
+
+        return result;
+    }
+
+    private static object?[] ConvertList(IReadOnlyList<Value> list, Dictionary<object, object?> convertedContainers)
+    {
+        if (convertedContainers.TryGetValue(list, out var existing))
+        {
+            return (object?[])existing!;
+        }
+
+        var result = new object?[list.Count];
+        convertedContainers.Add(list, result);
+        for (var i = 0; i < list.Count; i++)
+        {
+            result[i] = ToObject(list[i], convertedContainers);
+        }
+
+        return result;
+    }
+
+    private sealed class ObjectReferenceComparer : IEqualityComparer<object>
+    {
+        internal static readonly ObjectReferenceComparer Instance = new();
+
+        public new bool Equals(object? x, object? y) => ReferenceEquals(x, y);
+
+        public int GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
+    }
 
     /// <summary>
     /// The selected split's HOOK-destination features associated with a result's metadata, for

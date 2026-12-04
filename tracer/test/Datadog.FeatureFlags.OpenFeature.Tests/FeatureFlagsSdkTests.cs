@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Datadog.Trace.FeatureFlags;
 using FluentAssertions;
 using OpenFeature.Constant;
@@ -49,6 +50,36 @@ public class FeatureFlagsSdkTests
             ["country"] = "US",
             ["roles"] = new object?[] { "admin", "reader" },
         });
+    }
+
+    [Fact]
+    public void ResolveReusesSharedNestedOpenFeatureContainers()
+    {
+        IDictionary<string, object?>? received = null;
+        var leaves = Enumerable.Repeat(new Value("leaf"), 256).ToList();
+        var sharedLeaves = new Value(leaves);
+        var branches = Enumerable.Repeat(sharedLeaves, 256).ToList();
+        var sharedBranches = new Value(branches);
+        var roots = Enumerable.Repeat(sharedBranches, 256).ToList();
+        var context = EvaluationContext.Builder().Set("shared", new Value(roots)).Build();
+
+        FeatureFlagsSdk.Resolve(
+            "flag",
+            Trace.FeatureFlags.ValueType.Boolean,
+            false,
+            context,
+            evaluate: (_, _, _, _, attributes) =>
+            {
+                received = attributes;
+                return new TestEvaluation(null);
+            },
+            evaluationEventsHook: null,
+            deferredExposure: false);
+
+        var normalizedRoots = (object?[])received!["shared"]!;
+        normalizedRoots[1].Should().BeSameAs(normalizedRoots[0]);
+        var normalizedBranches = (object?[])normalizedRoots[0]!;
+        normalizedBranches[1].Should().BeSameAs(normalizedBranches[0]);
     }
 
     [Fact]
