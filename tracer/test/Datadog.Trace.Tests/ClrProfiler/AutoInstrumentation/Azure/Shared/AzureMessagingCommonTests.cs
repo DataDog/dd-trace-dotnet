@@ -35,9 +35,10 @@ public class AzureMessagingCommonTests
         var scopeManager = new AsyncLocalScopeManager(publisher.Object);
         await using var tracer = TracerHelper.Create(agentWriter: Mock.Of<IAgentWriter>(), scopeManager: scopeManager);
         var link = CreateLink(traceId: 1, spanId: 1, producerPriority);
+        var tags = new AzureEventGridV1Tags(SpanKinds.Consumer);
 
         using var scope = AzureMessagingCommon.StartReceiveScope(
-            tracer, "azure_eventgrid.receive", [link], new TagsList(), "test-service", serviceNameSource: null, parent: SpanContext.None);
+            tracer, "azure_eventgrid.receive", [link], tags, "test-service", serviceNameSource: null, parent: SpanContext.None);
 
         var context = scope.Span.Context;
         context.TraceId128.Should().NotBe(link.Context.TraceId128);
@@ -45,7 +46,7 @@ public class AzureMessagingCommonTests
         context.TraceContext.SamplingPriority.Should().Be(producerPriority);
         context.TraceContext.Tags.GetTag(Tags.Propagated.DecisionMaker).Should().Be(expectedDecisionMaker);
         context.TraceContext.Tags.GetTag(Tags.Propagated.KnuthSamplingRate).Should().BeNull();
-        scope.Span.GetTag(Tags.SamplingPrioritySource).Should().Be(producerPriority.HasValue ? "span_link" : null);
+        tags.SamplingPrioritySource.Should().Be(producerPriority.HasValue ? "span_link" : null);
     }
 
     [Fact]
@@ -97,15 +98,16 @@ public class AzureMessagingCommonTests
         await using var tracer = TracerHelper.CreateWithFakeAgent();
         var firstLink = CreateLink(traceId: firstTraceId, spanId: 1, firstPriority);
         var secondLink = CreateLink(traceId: 1, spanId: 2, SamplingPriorityValues.AutoKeep);
+        var tags = new AzureEventHubsV1Tags(SpanKinds.Consumer);
 
         using var scope = AzureMessagingCommon.StartReceiveScope(
-            tracer, "azure_eventhubs.receive", [firstLink, secondLink], new TagsList(), "test-service", serviceNameSource: null);
+            tracer, "azure_eventhubs.receive", [firstLink, secondLink], tags, "test-service", serviceNameSource: null);
 
         var traceContext = scope.Span.Context.TraceContext;
         traceContext.SamplingPriority.Should().Be(SamplingPriorityValues.AutoKeep);
         traceContext.Tags.GetTag(Tags.Propagated.DecisionMaker).Should().Be(SamplingMechanism.AgentRate);
         traceContext.Tags.GetTag(Tags.Propagated.KnuthSamplingRate).Should().BeNull();
-        scope.Span.GetTag(Tags.SamplingPrioritySource).Should().Be("span_link");
+        tags.SamplingPrioritySource.Should().Be("span_link");
     }
 
     [Fact]
