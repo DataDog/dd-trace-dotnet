@@ -36,9 +36,9 @@ internal sealed class IastSettings
     /// Default values redaction regex if none specified via env DD_IAST_REDACTION_VALUE_PATTERN
     /// </summary>
     internal const string DefaultRedactionValuesRegex =
-        @"(?:bearer\s+[a-z0-9\._\-]+|glpat-[\w\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|"
-        + EvidenceRedactor.JwtRedactionRegex
-        + @"|(?:[\-]{5}BEGIN[a-z\s]+PRIVATE\sKEY[\-]{5}[^\-]+[\-]{5}END[a-z\s]+PRIVATE\sKEY[\-]{5}|ssh-rsa\s*[a-z0-9/\.+]{100,})|(?<![\w\.-])[\w\.-]+@[a-zA-Z\d\.-]+\.[a-zA-Z]{2,})";
+        @"(?:"
+        + EvidenceRedactor.DefaultRedactionValuesCoreRegex
+        + @"|(?<![\w\.-])[\w\.-]+@[a-zA-Z\d\.-]+\.[a-zA-Z]{2,})";
 
     /// <summary>
     /// Default values readaction regex if none specified via env DD_IAST_REDACTION_VALUES_REGEXP

@@ -74,7 +74,7 @@ internal static partial class ConfigurationKeys
 
         /// <summary>
         /// Configuration key for specifying a timeout in milliseconds to the execution of regexes in IAST.
-        /// Default value is 200ms. Set to 0 to disable the timeout.
+        /// Default value is 200ms. Set to 0 to disable the timeout in evidence redaction and cookie analysis.
         /// </summary>
         public const string RegexTimeout = "DD_IAST_REGEXP_TIMEOUT";
 

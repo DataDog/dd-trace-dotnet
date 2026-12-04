@@ -20,10 +20,7 @@ namespace Datadog.Trace.Iast.SensitiveData;
 internal sealed class HeaderInjectionTokenizer : ITokenizer
 {
     [TestingAndPrivateOnly]
-    internal const string ValuePattern =
-        @"(?i)(?:bearer\s+[a-z0-9\._\-]+|glpat-[\w\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|"
-        + EvidenceRedactor.JwtRedactionRegex
-        + @"|(?:[\-]{5}BEGIN[a-z\s]+PRIVATE\sKEY[\-]{5}[^\-]+[\-]{5}END[a-z\s]+PRIVATE\sKEY[\-]{5}|ssh-rsa\s*[a-z0-9/\.+]{100,}))";
+    internal const string ValuePattern = @"(?:" + EvidenceRedactor.DefaultRedactionValuesCoreRegex + @")";
 
     private const string _keyPattern = @"(?i)(?:p(?:ass)?w(?:or)?d|pass(?:_?phrase)?|secret|(?:api_?|private_?|public_?|access_?|secret_?)key(?:_?id)?|token|consumer_?(?:id|key|secret)|sign(?:ed|ature)?|auth(?:entication|orization)?)";
     private Regex _keyRegex;

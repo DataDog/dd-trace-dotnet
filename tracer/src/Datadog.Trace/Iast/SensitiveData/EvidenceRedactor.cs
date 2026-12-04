@@ -18,6 +18,11 @@ internal sealed class EvidenceRedactor
 
     internal const string JwtRedactionRegex = @"ey[I-L](?:(?!ey[I-L][\w=\-])[\w=\-])+\.ey[I-L][\w=\-]+(?:\.[\w.+/=\-]+)?";
 
+    internal const string DefaultRedactionValuesCoreRegex =
+        @"bearer\s+[a-z0-9\._\-]+|glpat-[\w\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|"
+        + JwtRedactionRegex
+        + @"|(?:[\-]{5}BEGIN[a-z\s]+PRIVATE\sKEY[\-]{5}[^\-]+[\-]{5}END[a-z\s]+PRIVATE\sKEY[\-]{5}|ssh-rsa\s*[a-z0-9/\.+]{100,})";
+
     private readonly Regex _keysRegex;
     private readonly Regex _valuesRegex;
     private readonly IDatadogLogger? _logger;

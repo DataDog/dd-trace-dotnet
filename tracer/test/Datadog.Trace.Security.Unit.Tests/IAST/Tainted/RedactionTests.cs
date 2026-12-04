@@ -186,7 +186,7 @@ public class RedactionTests
     [Theory]
     [InlineData(null)]
     [InlineData(0.0)]
-    public void GivenCrafted32KbInput_WhenProcessedAsValue_ItIsNotSensitiveAndDoesNotTimeout(double? timeoutMs)
+    public void GivenLongRepeatedInput_WhenProcessedAsValue_ItIsNotSensitiveAndDoesNotTimeout(double? timeoutMs)
     {
         var redactor = Utils.GetDefaultRedactor(timeoutMs);
         var repeatedJwtPrefix = RepeatToLength("eyJ", 32_768);
@@ -196,11 +196,10 @@ public class RedactionTests
         redactor.IsValueSensitive(repeatedEmailChars).Should().BeFalse();
     }
 
-    [Theory]
-    [InlineData(32_768)]
-    [InlineData(131_072)]
-    public void GivenCraftedLargeInput_WhenMatchingRedactionPatternsDirectly_DoesNotMatchOrTimeout(int size)
+    [Fact]
+    public void GivenLongRepeatedInput_WhenMatchingRedactionPatternsDirectly_DoesNotMatchOrTimeout()
     {
+        const int size = 131_072;
         var repeatedJwtPrefix = RepeatToLength("eyJ", size);
         var singleJwtPrefix = "eyJ" + new string('a', size - 3);
         var repeatedEmailChars = new string('a', size);
@@ -251,14 +250,14 @@ public class RedactionTests
     }
 
     [Fact]
-    public void GivenCraftedAndOversizedHeaderValues_WhenTokenizedByHeaderInjectionTokenizer_RedactsOversizedOnly()
+    public void GivenLongAndOversizedHeaderValues_WhenTokenizedByHeaderInjectionTokenizer_RedactsOversizedOnly()
     {
         var tokenizer = new HeaderInjectionTokenizer(TimeSpan.FromMilliseconds(200));
-        var crafted32Kb = RepeatToLength("eyJ", 32_768);
+        var long32Kb = RepeatToLength("eyJ", 32_768);
         var oversized = new string('a', 32_769);
 
-        var craftedRanges = tokenizer.GetTokens(new Evidence($"X-Custom{IastModule.HeaderInjectionEvidenceSeparator}{crafted32Kb}"));
-        craftedRanges.Should().BeEmpty();
+        var longRanges = tokenizer.GetTokens(new Evidence($"X-Custom{IastModule.HeaderInjectionEvidenceSeparator}{long32Kb}"));
+        longRanges.Should().BeEmpty();
 
         var oversizedRanges = tokenizer.GetTokens(new Evidence($"X-Custom{IastModule.HeaderInjectionEvidenceSeparator}{oversized}"));
         oversizedRanges.Should().ContainSingle();
@@ -279,17 +278,28 @@ public class RedactionTests
     }
 
     [Fact]
-    public void GivenCraftedAndOversizedJsonKeys_WhenTokenizedByJsonTokenizer_RedactsOversizedOnly()
+    public void GivenLongAndOversizedJsonKeys_WhenTokenizedByJsonTokenizer_RedactsOversizedOnly()
     {
         var tokenizer = new JsonTokenizer(TimeSpan.FromMilliseconds(200));
-        var crafted32Kb = RepeatToLength("eyJ", 32_768);
+        var long32Kb = RepeatToLength("eyJ", 32_768);
         var oversized = new string('a', 32_769);
 
-        var craftedRanges = tokenizer.GetTokens(new Evidence($"{{\"{crafted32Kb}\":\"val\"}}"));
-        craftedRanges.Should().NotContain(r => r.Start == 2 && r.Length == crafted32Kb.Length);
+        var longRanges = tokenizer.GetTokens(new Evidence($"{{\"{long32Kb}\":\"val\"}}"));
+        longRanges.Should().NotContain(r => r.Start < 2 + long32Kb.Length && r.Start + r.Length > 2);
 
         var oversizedRanges = tokenizer.GetTokens(new Evidence($"{{\"{oversized}\":\"val\"}}"));
         oversizedRanges.Should().Contain(r => r.Start == 2 && r.Length == oversized.Length);
+    }
+
+    [Fact]
+    public void GivenOversizedEscapedJsonKey_WhenTokenizedByJsonTokenizer_RedactsFullRawKey()
+    {
+        var tokenizer = new JsonTokenizer(TimeSpan.FromMilliseconds(200));
+        var rawKey = "marker\\u0041\\\"prefix" + new string('a', 32_760);
+        var json = $"{{\"{rawKey}\":\"val\"}}";
+
+        var ranges = tokenizer.GetTokens(new Evidence(json));
+        ranges.Should().Contain(r => r.Start == 2 && r.Length == rawKey.Length);
     }
 
     private static string RepeatToLength(string chunk, int length)
