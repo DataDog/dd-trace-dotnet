@@ -88,13 +88,13 @@ public class IntegrationActivityHandlerTests
 
         var startHandler = ActivityListenerHandler.ResolveHandler(sourceName, duckActivity.OperationName, registeredHandler);
         startHandler.Should().BeOfType<QuartzActivityHandler>();
-        startHandler.ActivityStarted(sourceName, duckActivity);
+        startHandler.StartActivity(sourceName, activity);
 
         var span = (Span)tracer.ActiveScope!.Span;
 
         var stopHandler = ActivityListenerHandler.ResolveHandler(sourceName, duckActivity.OperationName, registeredHandler);
         stopHandler.Should().BeOfType<QuartzActivityHandler>();
-        stopHandler.ActivityStopped(sourceName, duckActivity);
+        stopHandler.StopActivity(sourceName, activity);
 
         activity.Stop();
 
@@ -119,9 +119,8 @@ public class IntegrationActivityHandlerTests
 
         var activity = new System.Diagnostics.Activity("Azure.Messaging.ServiceBus");
         activity.Start();
-        var duckActivity = activity.DuckCast<IActivity>();
 
-        handler.ActivityStarted("Azure.Messaging.ServiceBus", duckActivity);
+        handler.StartActivity("Azure.Messaging.ServiceBus", activity);
         var span = (Span)tracer.ActiveScope!.Span;
         if (enabled)
         {
@@ -133,7 +132,7 @@ public class IntegrationActivityHandlerTests
         }
 
         activity.Stop();
-        handler.ActivityStopped("Azure.Messaging.ServiceBus", duckActivity);
+        handler.StopActivity("Azure.Messaging.ServiceBus", activity);
 
         AssertGeneratedSpanTelemetry(telemetry, IntegrationId.AzureServiceBus, enabled);
     }
