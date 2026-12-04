@@ -291,17 +291,6 @@ public class RedactionTests
         oversizedRanges.Should().Contain(r => r.Start == 2 && r.Length == oversized.Length);
     }
 
-    [Fact]
-    public void GivenOversizedEscapedJsonKey_WhenTokenizedByJsonTokenizer_RedactsFullRawKey()
-    {
-        var tokenizer = new JsonTokenizer(TimeSpan.FromMilliseconds(200));
-        var rawKey = "marker\\u0041\\\"prefix" + new string('a', 32_760);
-        var json = $"{{\"{rawKey}\":\"val\"}}";
-
-        var ranges = tokenizer.GetTokens(new Evidence(json));
-        ranges.Should().Contain(r => r.Start == 2 && r.Length == rawKey.Length);
-    }
-
     private static string RepeatToLength(string chunk, int length)
     {
         var sb = new StringBuilder(length);

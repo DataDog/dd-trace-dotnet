@@ -1353,8 +1353,8 @@ supportedConfigurations:
     product: Iast
     const_name: RegexTimeout
     documentation: |-
-      Configuration key for specifying a timeout in milliseconds to the execution of regexes in IAST.
-      Default value is 200ms. Set to 0 to disable the timeout in evidence redaction and cookie analysis.
+      Configuration key for specifying a timeout in milliseconds to the execution of regexes in IAST
+      Default value is 200ms
   DD_IAST_REQUEST_SAMPLING:
   - implementation: A
     scope: managed

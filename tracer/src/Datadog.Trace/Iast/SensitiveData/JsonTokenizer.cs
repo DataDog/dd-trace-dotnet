@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.SourceGenerators;
@@ -57,11 +58,7 @@ internal sealed class JsonTokenizer : ITokenizer
                     break;
 
                 case JsonToken.PropertyName:
-                    if (!RedactKey(value, reader, redactedRanges))
-                    {
-                        return [new Range(0, value.Length)];
-                    }
-
+                    RedactKey(value, reader, redactedRanges);
                     break;
             }
         }
@@ -83,59 +80,35 @@ internal sealed class JsonTokenizer : ITokenizer
         ranges.Add(new Range(start, length));
     }
 
-    private bool RedactKey(string value, JsonTextReader reader, List<Range> ranges)
+    private void RedactKey(string value, JsonTextReader reader, List<Range> ranges)
     {
         var readerValue = reader.Value?.ToString();
         if (readerValue is null ||
             (readerValue.Length <= EvidenceRedactor.MaxRedactionValueLength && !_sourceValueRegex.IsMatch(readerValue)))
         {
-            return true;
+            return;
         }
 
         // Guards to not iterate over the previous ranges in case of a malformed JSON
-        var minPosition = ranges.Count > 0 ? ranges[ranges.Count - 1].Start + ranges[ranges.Count - 1].Length : -1;
+        var length = readerValue.Length;
+        Range? lastRange = ranges.LastOrDefault();
+        var maxLastPosition = lastRange?.Start + lastRange?.Length;
 
         // The current position is at the end of the property name, on the ':' character
-        // We need to go back to the closing quote of the property name
-        var end = Math.Min(reader.LinePosition - 1, value.Length - 1);
-        while (end > minPosition && value[end] != '"' && value[end] != '\'')
+        // We need to go back to the end of the property name, on the last double quote
+        var end = reader.LinePosition - 1;
+        while (end > maxLastPosition && value[end] != '"')
         {
             end--;
         }
 
-        if (end <= minPosition || (value[end] != '"' && value[end] != '\''))
+        if (end <= maxLastPosition || value[end] != '"')
         {
-            return false;
+            // We didn't find the end of the property name, so we can't redact it
+            return;
         }
 
-        var quoteChar = value[end];
-        var openQuote = end - 1;
-        while (openQuote > minPosition)
-        {
-            if (value[openQuote] == quoteChar)
-            {
-                var backslashCount = 0;
-                for (var j = openQuote - 1; j > minPosition && value[j] == '\\'; j--)
-                {
-                    backslashCount++;
-                }
-
-                if ((backslashCount & 1) == 0)
-                {
-                    break;
-                }
-            }
-
-            openQuote--;
-        }
-
-        if (openQuote <= minPosition || value[openQuote] != quoteChar)
-        {
-            return false;
-        }
-
-        var start = openQuote + 1;
-        ranges.Add(new Range(start, end - start));
-        return true;
+        var start = end - length;
+        ranges.Add(new Range(start, length));
     }
 }
