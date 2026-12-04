@@ -893,6 +893,8 @@ partial class Build : NukeBuild
                              checkName: 'azure_pipeline_complete'
                              status: 'failure'
                              description: 'One or more stages failed. See associated failed Azure DevOps jobs'
+                         # Runs after the failure status is posted, so a retried build that turns green is re-reported by azure_pipeline_succeeded
+                         - template: auto-retry-transient-failures.yml
 
                """;
 
