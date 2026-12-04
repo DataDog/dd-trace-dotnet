@@ -207,7 +207,7 @@ public class UfcConfigurationParserTests
             new ServerConfiguration { EvaluatorParams = new JObject { ["maxDependencyDepth"] = JValue.CreateNull() } },
             isPresent: true,
             expected: new JObject { ["maxDependencyDepth"] = JValue.CreateNull() });
-        AssertRoundTrip(new ServerConfiguration { EvaluatorParams = null }, isPresent: true, expected: null);
+        AssertRoundTrip(new ServerConfiguration { EvaluatorParams = null }, isPresent: true, expected: JValue.CreateNull());
         AssertRoundTrip(
             new ServerConfiguration
             {
