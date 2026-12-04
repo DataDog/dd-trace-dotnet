@@ -1186,7 +1186,7 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        command: "Clean BuildDdDotnet ValidateDdDotnetGlibcCompatibility --framework net10.0"
+        command: "Clean BuildDdDotnet ValidateDdDotnetGlibcCompatibility ValidateDdDotnetMuslCompatibility --framework net10.0"
         retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
 
@@ -1234,7 +1234,7 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        command: "Clean BuildDdDotnet ValidateDdDotnetGlibcCompatibility --framework $(targetFramework)"
+        command: "Clean BuildDdDotnet ValidateDdDotnetGlibcCompatibility ValidateDdDotnetMuslCompatibility --framework $(targetFramework)"
         retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
 
