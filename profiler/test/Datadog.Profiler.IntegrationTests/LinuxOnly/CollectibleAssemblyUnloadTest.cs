@@ -19,6 +19,15 @@ namespace Datadog.Profiler.IntegrationTests.LinuxOnly
     {
         // CollectibleAssemblyUnload: load, run and unload an assembly in a collectible AssemblyLoadContext, in a loop
         private const string Scenario = "--scenario 34 --threads 4";
+
+        // With the managed code cache, the frame of the code that was unloaded before its samples were resolved
+        private static readonly StackTrace UnloadedFrame = new(
+            StackFrame.Build()
+                .Module("Unknown-Assembly")
+                .Type("Unknown-Type")
+                .Function("UnloadedFrame")
+                .Signature("(?)"));
+
         private readonly ITestOutputHelper _output;
 
         public CollectibleAssemblyUnloadTest(ITestOutputHelper output)
@@ -65,6 +74,11 @@ namespace Datadog.Profiler.IntegrationTests.LinuxOnly
             unloadCount.Should().BePositive();
 
             run.Profiles.Samples.Should().NotBeEmpty();
+
+            if (useManagedCodeCache)
+            {
+                run.Profiles.CallStacks.Should().Contain(stack => stack.ContainsSequence(UnloadedFrame));
+            }
         }
     }
 }

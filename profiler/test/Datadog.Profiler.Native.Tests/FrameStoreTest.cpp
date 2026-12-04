@@ -27,6 +27,8 @@ constexpr const char* FakeAllocationFrameText =
     "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:allocation |fg: |sg:(?)";
 constexpr const char* UnknownManagedFrameText =
     "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:Unknown-Method |fg: |sg:(?)";
+constexpr const char* UnloadedFrameText =
+    "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:UnloadedFrame |fg: |sg:(?)";
 
 } // namespace
 
@@ -153,6 +155,60 @@ TEST(FrameStoreTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolvedAndDropp
     EXPECT_FALSE(isResolved) << "Dynamic-method frames must be dropped, not resolved "
                                  "into a placeholder that implies a resolution failure.";
     EXPECT_EQ(std::string(frameInfo.Frame), std::string(NotResolvedFrameText));
+
+    cache.reset();
+}
+
+// Test: an IP in the JIT code of an unloaded module (collectible AssemblyLoadContext) is kept with a
+// fixed frame. The runtime frees the FunctionID of that code, so FrameStore must not pass it to the
+// runtime: the strict mock fails the test on any call made by GetFrame.
+TEST(FrameStoreTest, GetFrame_WithCache_UnloadedCode_ReturnsUnloadedFrameWithoutClrCall)
+{
+    testing::StrictMock<MockProfilerInfo> mockProfiler;
+
+    const FunctionID funcId = 0xF1;
+    const ModuleID moduleId = 0x1000;
+    const uintptr_t codeStart = 0x30000;
+    const ULONG32 codeSize = 0x100;
+
+    EXPECT_CALL(mockProfiler, GetNativeCodeStartAddresses(funcId, 0, _, _, _))
+        .WillOnce([codeStart](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStartAddresses, UINT_PTR codeStartAddresses[]) {
+            *pcCodeStartAddresses = 1;
+            codeStartAddresses[0] = codeStart;
+            return S_OK;
+        });
+    EXPECT_CALL(mockProfiler, GetCodeInfo4(codeStart, _, _, _))
+        .WillOnce([codeStart, codeSize](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 1;
+            codeInfos[0].startAddress = codeStart;
+            codeInfos[0].size = codeSize;
+            return S_OK;
+        });
+    EXPECT_CALL(mockProfiler, GetFunctionInfo(funcId, _, _, _))
+        .WillOnce(DoAll(SetArgPointee<2>(moduleId), Return(S_OK)));
+    // the module has no R2R code
+    EXPECT_CALL(mockProfiler, GetModuleInfo2(moduleId, _, _, _, _, _, _))
+        .WillOnce(Return(E_FAIL));
+
+    MetricsRegistry metricsRegistry;
+    auto cache = std::make_unique<ManagedCodeCache>(&mockProfiler, metricsRegistry);
+    cache->Initialize();
+    cache->AddFunction(funcId, /*isDynamic*/ false);
+    cache->RemoveModule(moduleId);
+
+    FrameStore frameStore(
+        /*pCorProfilerInfo*/ &mockProfiler,
+        /*pConfiguration  */ nullptr,
+        /*pDebugInfoStore */ nullptr,
+        /*pManagedCodeCache*/ cache.get());
+
+    // From here, any call to the runtime fails the test
+    Mock::VerifyAndClearExpectations(&mockProfiler);
+
+    auto [isResolved, frameInfo] = frameStore.GetFrame(codeStart + 0x10);
+
+    EXPECT_TRUE(isResolved) << "Frames of unloaded code must be kept, with a fixed frame.";
+    EXPECT_EQ(std::string(frameInfo.Frame), std::string(UnloadedFrameText));
 
     cache.reset();
 }

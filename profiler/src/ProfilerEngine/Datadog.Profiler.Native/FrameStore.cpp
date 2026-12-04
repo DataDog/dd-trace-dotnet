@@ -79,6 +79,7 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
     static const std::string NotResolvedModuleName("NotResolvedModule");
     static const std::string NotResolvedFrame("|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:NotResolvedFrame |fg: |sg:(?)");
     static const std::string UnloadedModuleName("UnloadedModule");
+    static const std::string UnloadedFrame("|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:UnloadedFrame |fg: |sg:(?)");
     static const std::string FakeModuleName("FakeModule");
 
     static const std::string FakeContentionFrame("|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:lock-contention |fg: |sg:(?)");
@@ -158,6 +159,12 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
             // Return isResolved=false to drop the frame instead of showing a
             // misleading "unknown method" placeholder.
             return {false, {NotResolvedModuleName, NotResolvedFrame, "", 0}};
+        }
+
+        if (functionInfo->IsUnloaded)
+        {
+            // See FunctionInfo::IsUnloaded: keep the frame, with a fixed name
+            return {true, {UnloadedModuleName, UnloadedFrame, "", 0}};
         }
 
         functionId = functionInfo->FunctionId;

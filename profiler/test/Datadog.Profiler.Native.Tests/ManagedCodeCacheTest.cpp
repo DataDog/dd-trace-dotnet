@@ -124,6 +124,19 @@ protected:
         SetupMockCodeInfoV9(funcId, /*rejitId*/ 0, {{start, size}});
     }
 
+    // Helper: the module of a function (GetFunctionInfo, called when its code is added)
+    void SetupMockModule(FunctionID funcId, ModuleID moduleId) {
+        EXPECT_CALL(*mockProfiler, GetFunctionInfo(funcId, _, _, _))
+            .WillRepeatedly(DoAll(SetArgPointee<2>(moduleId), Return(S_OK)));
+    }
+
+    // Helper: unload a module that has no R2R code
+    void UnloadModuleWithoutR2RCode(ModuleID moduleId) {
+        EXPECT_CALL(*mockProfiler, GetModuleInfo2(moduleId, _, _, _, _, _, _))
+            .WillOnce(Return(E_FAIL));
+        cache->RemoveModule(moduleId);
+    }
+
     // Helper: Setup ICorProfilerInfo9 for a single native code version made of `infos` code ranges.
     // The first GetCodeInfo4 call (stack buffer) is too small and the second one gets a buffer sized by the runtime.
     void SetupMockCodeInfoV9WithManyCodeInfos(FunctionID funcId, uintptr_t start, const std::vector<COR_PRF_CODE_INFO>& infos, bool insufficientBufferHr) {
@@ -715,6 +728,68 @@ TEST_F(ManagedCodeCacheTest, AddFunction_RegularMethod_IsDynamicFalse) {
     ASSERT_TRUE(info.has_value());
     EXPECT_EQ(testFuncId, info->FunctionId);
     EXPECT_FALSE(info->IsDynamic);
+}
+
+// Test: when a module unloads, its JIT ranges stay in the cache, marked as unloaded (the runtime frees
+// their FunctionID). IsManaged still reports them: the unwinder needs them. A range stored in two pages
+// is marked in both, and the ranges of other modules are not marked.
+TEST_F(ManagedCodeCacheTest, RemoveModule_MarksJitRangesOfTheModuleAsUnloaded) {
+    const ModuleID unloadedModule = 0x1000;
+    const ModuleID otherModule = 0x2000;
+    const FunctionID unloadedFuncId = 0x51;
+    const FunctionID otherFuncId = 0x52;
+    const ULONG32 codeSize = 0x200;
+    // [0x5FF00, 0x600FF] is on pages 5 and 6, [0x60200, 0x603FF] on page 6
+    const uintptr_t unloadedCodeStart = 0x5FF00;
+    const uintptr_t otherCodeStart = 0x60200;
+
+    SetupMockModule(unloadedFuncId, unloadedModule);
+    SetupMockModule(otherFuncId, otherModule);
+    SetupMockCodeInfo(unloadedFuncId, unloadedCodeStart, codeSize);
+    SetupMockCodeInfo(otherFuncId, otherCodeStart, codeSize);
+    cache->AddFunction(unloadedFuncId, /*isDynamic*/ false);
+    cache->AddFunction(otherFuncId, /*isDynamic*/ false);
+
+    UnloadModuleWithoutR2RCode(unloadedModule);
+
+    for (const uintptr_t ip : {unloadedCodeStart, unloadedCodeStart + codeSize - 1}) {
+        auto info = cache->GetFunctionInfo(ip);
+        ASSERT_TRUE(info.has_value());
+        EXPECT_TRUE(info->IsUnloaded);
+        EXPECT_TRUE(cache->IsManaged(ip).value_or(false));
+    }
+
+    auto other = cache->GetFunctionInfo(otherCodeStart + 0x10);
+    ASSERT_TRUE(other.has_value());
+    EXPECT_EQ(otherFuncId, other->FunctionId);
+    EXPECT_FALSE(other->IsUnloaded);
+}
+
+// Test: the runtime reuses the memory of an unloaded module. New code at the address of an unloaded
+// range, even with the same FunctionID and ModuleID, replaces that range and is not unloaded.
+TEST_F(ManagedCodeCacheTest, AddFunction_AddressReusedAfterModuleUnload_NewCodeIsNotUnloaded) {
+    const ModuleID moduleId = 0x1000;
+    const FunctionID funcId = 0x61;
+    const uintptr_t codeStart = 0x70000;
+    const ULONG32 codeSize = 0x100;
+
+    SetupMockModule(funcId, moduleId);
+    SetupMockCodeInfo(funcId, codeStart, codeSize);
+    cache->AddFunction(funcId, /*isDynamic*/ false);
+    UnloadModuleWithoutR2RCode(moduleId);
+
+    auto unloaded = cache->GetFunctionInfo(codeStart);
+    ASSERT_TRUE(unloaded.has_value());
+    ASSERT_TRUE(unloaded->IsUnloaded);
+
+    SetupMockCodeInfo(funcId, codeStart, codeSize);
+    cache->AddFunction(funcId, /*isDynamic*/ false);
+
+    auto info = cache->GetFunctionInfo(codeStart);
+    ASSERT_TRUE(info.has_value());
+    EXPECT_EQ(funcId, info->FunctionId);
+    EXPECT_FALSE(info->IsUnloaded);
+    EXPECT_EQ(1u, cache->GetPageRangeCountForTest(codeStart));
 }
 
 // Test: the R2R fallback path (GetFunctionFromIP_Original) uses GetCodeInfo2 (never Info9)
@@ -1612,7 +1687,8 @@ static_assert(offsetof(FakeR2RModuleImage, textSection) ==
 //   Band 2 [200001..299999] (odd,  isDynamic=true ): middle-page range [jitPage0 + 0x10050, jitPage0 + 0x10080]
 //   Band 3 [300000..399998] (even, isDynamic=false): Tier0 + Tier1 hot/cold across growing pages
 //   Band 4 [400000..499998] (even, isDynamic=false): R2R module functions (even sub-slots have code
-//                                                    ranges; odd sub-slots simulate P/Invoke stubs)
+//                                                    ranges; odd sub-slots simulate P/Invoke stubs),
+//                                                    marked as unloaded when their module is removed
 class LockFreeConcurrentProfilerInfo : public MockProfilerInfo {
 public:
     static constexpr size_t NumModules = 32;
@@ -1734,6 +1810,17 @@ public:
         return E_FAIL;
     }
 
+    STDMETHOD(GetFunctionInfo)(FunctionID functionId, ClassID*, ModuleID* pModuleId, mdToken*) override {
+        if (functionId >= 400000 && functionId < 500000) {
+            const size_t moduleIdx = static_cast<size_t>(functionId - 400000) / 32;
+            if (moduleIdx < _modules.size()) {
+                *pModuleId = BaseModuleId + moduleIdx;
+                return S_OK;
+            }
+        }
+        return E_NOTIMPL;
+    }
+
     STDMETHOD(GetModuleInfo2)(ModuleID moduleId, LPCBYTE* ppBaseLoadAddress, ULONG,
                               ULONG*, WCHAR[], AssemblyID*, DWORD* pdwModuleFlags) override {
         if (moduleId < BaseModuleId || moduleId >= BaseModuleId + _modules.size()) {
@@ -1759,7 +1846,7 @@ private:
 // Concurrent stress test designed for TSAN: simultaneously exercises
 //   - multi-page overlapping writes + ascending re-lock loop (3 contiguous pages),
 //   - _pagesMap growth/rehashing + multi-version hot/cold insertions,
-//   - AddModule / RemoveModule mutating _modulesCodeRanges,
+//   - AddModule / RemoveModule mutating _modulesCodeRanges, and RemoveModule marking page ranges as unloaded,
 //   - signal-handler IsManaged reads (JIT pages, R2R fallback, unmapped IPs),
 //   - symbolizer GetFunctionInfo reads + concurrent R2R lazy backfill (normal + P/Invoke point ranges).
 TEST(ManagedCodeCacheConcurrencyTest, ConcurrentReadersWritersAndModules_NoDataRaceOrTornState) {
@@ -1835,7 +1922,7 @@ TEST(ManagedCodeCacheConcurrencyTest, ConcurrentReadersWritersAndModules_NoDataR
         }
     });
 
-    // Writer 4: R2R module loads (vector growth/sorted insert) and unloads (isRemoved = true)
+    // Writer 4: R2R module loads (vector growth/sorted insert) and unloads (isRemoved = true, backfilled ranges marked as unloaded)
     threads.emplace_back([&]() {
         waitForStart();
         for (size_t m = 0; m < LockFreeConcurrentProfilerInfo::NumModules; ++m) {

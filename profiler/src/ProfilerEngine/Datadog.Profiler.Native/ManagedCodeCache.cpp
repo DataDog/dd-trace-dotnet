@@ -179,7 +179,7 @@ std::optional<ManagedCodeCache::FunctionInfo> ManagedCodeCache::GetFunctionInfo(
     if (!isR2r.has_value() || !isR2r.value())
     {
         // if it has value `false`, just return InvalidFunctionId
-        return FunctionInfo{InvalidFunctionId, false};
+        return FunctionInfo{InvalidFunctionId, false, false};
     }
 
     auto functionId = GetFunctionFromIP_Original(ip);
@@ -196,8 +196,9 @@ std::optional<ManagedCodeCache::FunctionInfo> ManagedCodeCache::GetFunctionInfo(
             const auto exactIp = static_cast<UINT_PTR>(ip);
             ranges.emplace_back(exactIp, exactIp, functionId.value(), /*isDynamic*/ false);
         }
+        SetModuleId(ranges, functionId.value());
         AddFunctionRangesToCache(std::move(ranges));
-        return FunctionInfo{functionId.value(), false};
+        return FunctionInfo{functionId.value(), false, false};
     }
     // If we arrive here, it means that the call to GetFunctionFromIP_Original possibly crashed.
     // Possible reason: race against the CLR unloading the module containing the function.
@@ -208,7 +209,7 @@ std::optional<ManagedCodeCache::FunctionInfo> ManagedCodeCache::GetFunctionInfo(
     {
         return std::nullopt;
     }
-    return FunctionInfo{functionId.value(), false};
+    return FunctionInfo{functionId.value(), false, false};
 }
 
 std::optional<FunctionID> ManagedCodeCache::GetFunctionFromIP_Original(std::uintptr_t ip) noexcept
@@ -270,7 +271,7 @@ std::optional<ManagedCodeCache::FunctionInfo> ManagedCodeCache::GetFunctionInfoI
 
     if (range.has_value())
     {
-        return FunctionInfo{range->functionId, range->isDynamic};
+        return FunctionInfo{range->functionId, range->isDynamic, range->isUnloaded};
     }
 
     return std::nullopt;
@@ -334,6 +335,12 @@ void ManagedCodeCache::AddFunction(FunctionID functionId, ReJITID rejitId, bool 
         return;
     }
 
+    // Dynamic methods are never marked: FrameStore drops their frames (IsDynamic) before any runtime call
+    if (!isDynamic)
+    {
+        SetModuleId(ranges, functionId);
+    }
+
     // The write is performed synchronously. AddFunctionRangesToCache blocks the
     // profiler signals while it holds the writer locks, so the calling (managed)
     // thread cannot be interrupted into a signal handler that would try to take a
@@ -344,6 +351,25 @@ void ManagedCodeCache::AddFunction(FunctionID functionId, ReJITID rejitId, bool 
 void ManagedCodeCache::AddFunction(FunctionID functionId, bool isDynamic)
 {
     AddFunction(functionId, /*rejitId*/ 0, isDynamic);
+}
+
+void ManagedCodeCache::SetModuleId(std::vector<CodeRange>& ranges, FunctionID functionId)
+{
+    // The module that defines the method. A method of another module (for example List<T> of CoreLib)
+    // instantiated over a value type of an unloading module is freed with it, but is not marked.
+    ModuleID moduleId = 0;
+    HRESULT hr = _profilerInfo->GetFunctionInfo(functionId, nullptr, &moduleId, nullptr);
+    if (FAILED(hr))
+    {
+        LogOnce(Warn, "ManagedCodeCache: GetFunctionInfo failed for function id ", functionId, ": ", HResultConverter::ToStringWithCode(hr),
+                ". Its code will not be marked as unloaded if its module unloads (first failure only).");
+        return;
+    }
+
+    for (auto& range : ranges)
+    {
+        range.moduleId = moduleId;
+    }
 }
 
 // Maybe rename this into OnModuleLoaded
@@ -376,15 +402,50 @@ void ManagedCodeCache::AddModule(ModuleID moduleId)
 
 void ManagedCodeCache::RemoveModule(ModuleID moduleId)
 {
+    // Called before taking the locks: it calls the runtime
     auto moduleCodeRanges = GetModuleCodeRanges(moduleId);
+
+    // Block profiler signals while holding the writer locks so this thread cannot
+    // be interrupted into a signal handler that would deadlock on the same mutex.
+    ScopedProfilerSignalBlocker signalBlocker;
+
+    // Mark the ranges of the module in every page (a range is stored in every page it touches).
+    // _pagesMutex is taken again for each page: a writer waiting for it during a walk of the whole
+    // cache would make the signal-handler readers back off until the end of the walk.
+    std::vector<uint64_t> pages;
+    {
+        std::shared_lock<CodeCacheMutex> mapLock(_pagesMutex);
+        pages.reserve(_pagesMap.size());
+        for (const auto& pageEntry : _pagesMap)
+        {
+            pages.push_back(pageEntry.first);
+        }
+    }
+
+    for (const uint64_t page : pages)
+    {
+        std::shared_lock<CodeCacheMutex> mapLock(_pagesMutex);
+        auto pageIt = _pagesMap.find(page);
+        if (pageIt == _pagesMap.end())
+        {
+            continue;
+        }
+
+        std::unique_lock<CodeCacheMutex> pageLock(pageIt->second.lock);
+        for (auto& range : pageIt->second.ranges)
+        {
+            if (range.moduleId == moduleId)
+            {
+                range.isUnloaded = true;
+            }
+        }
+    }
+
     if (moduleCodeRanges.empty())
     {
         return;
     }
 
-    // Block profiler signals while holding the writer lock so this thread cannot
-    // be interrupted into a signal handler that would deadlock on the same mutex.
-    ScopedProfilerSignalBlocker signalBlocker;
     std::unique_lock<CodeCacheMutex> moduleLock(_modulesMutex);
     for (auto const& range : moduleCodeRanges)
     {
