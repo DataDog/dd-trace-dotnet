@@ -66,6 +66,7 @@ public class AzureMessagingCommonTests
             tracer, "azure_eventgrid.receive", [new SpanLink(propagationContext.SpanContext!)], new TagsList(), "test-service", serviceNameSource: null, parent: SpanContext.None);
 
         scope.Span.Context.TraceContext.GetOrMakeSamplingDecision().Should().Be(SamplingPriorityValues.AutoReject);
+        scope.Span.GetTag(Tags.SamplingPrioritySource).Should().Be("span_link");
         sampler.Verify(s => s.MakeSamplingDecision(It.IsAny<Span>()), Times.Never);
     }
 
@@ -104,6 +105,7 @@ public class AzureMessagingCommonTests
         traceContext.SamplingPriority.Should().Be(SamplingPriorityValues.AutoKeep);
         traceContext.Tags.GetTag(Tags.Propagated.DecisionMaker).Should().Be(SamplingMechanism.AgentRate);
         traceContext.Tags.GetTag(Tags.Propagated.KnuthSamplingRate).Should().BeNull();
+        scope.Span.GetTag(Tags.SamplingPrioritySource).Should().Be("span_link");
     }
 
     [Fact]
