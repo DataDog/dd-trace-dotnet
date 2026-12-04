@@ -3,6 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
+#nullable enable
+
 using System;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Schema;
@@ -21,16 +23,16 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Aerospike
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(AerospikeCommon));
 
-        public static Scope CreateScope<TTarget>(Tracer tracer, TTarget target)
+        public static Scope? CreateScope<TTarget>(Tracer tracer, TTarget target)
         {
             var perTraceSettings = tracer.CurrentTraceSettings;
-            if (!perTraceSettings.Settings.IsIntegrationEnabled(IntegrationId))
+            if (!perTraceSettings.Settings.IsIntegrationEnabled(IntegrationId) || target is null)
             {
                 // integration disabled, don't create a scope, skip this trace
                 return null;
             }
 
-            Scope scope = null;
+            Scope? scope = null;
 
             try
             {

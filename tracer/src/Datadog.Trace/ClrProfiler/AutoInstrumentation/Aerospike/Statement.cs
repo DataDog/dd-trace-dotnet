@@ -3,6 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
+#nullable enable
+
 using Datadog.Trace.DuckTyping;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Aerospike
@@ -11,9 +13,9 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Aerospike
     internal struct Statement
     {
         [DuckField(Name = "setName")]
-        public string SetName;
+        public string? SetName;
 
         [DuckField(Name = "ns")]
-        public string Ns;
+        public string? Ns;
     }
 }
