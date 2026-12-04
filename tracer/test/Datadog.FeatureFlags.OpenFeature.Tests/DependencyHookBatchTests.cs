@@ -44,6 +44,19 @@ public class DependencyHookBatchTests
     }
 
     [Fact]
+    public void DependencyTelemetryPreservesLeafErrorDetails()
+    {
+        var record = Dependency("missing", exposureEligible: false, errorCode: "FLAG_NOT_FOUND");
+        record["errorMessage"] = "prerequisite flag is missing";
+
+        var resolution = Resolution("root", error: "GENERAL", [record]);
+        var dependency = FeatureFlagsSdk.GetResult(resolution.FlagMetadata)!.DependencyEvaluations!.Single();
+
+        dependency.ErrorCode.Should().Be("FLAG_NOT_FOUND");
+        dependency.ErrorMessage.Should().Be("prerequisite flag is missing");
+    }
+
+    [Fact]
     public async Task CommittedDependencyExposuresRunOnceAndCallbackFailureIsIsolated()
     {
         var records = new List<IDictionary<string, object?>>
@@ -182,13 +195,22 @@ public class DependencyHookBatchTests
         var prefix = $"parallel-dependency-metric-{Guid.NewGuid():N}";
         using var metrics = new MetricCapture(prefix);
         using var hook = new FlagEvalMetricsHook();
-        var tasks = Enumerable.Range(0, 16).Select(async index =>
-        {
-            var root = $"{prefix}-root-{index}";
-            var resolution = Resolution(root, null, [Dependency($"{prefix}-dependency-{index}", exposureEligible: false)]);
-            await hook.FinallyAsync(Context(root), Details(resolution));
-        });
+        using var ready = new CountdownEvent(16);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = Enumerable.Range(0, 16)
+                              .Select(index => Task.Run(
+                                   async () =>
+                                   {
+                                       ready.Signal();
+                                       await release.Task;
+                                       var root = $"{prefix}-root-{index}";
+                                       var resolution = Resolution(root, null, [Dependency($"{prefix}-dependency-{index}", exposureEligible: false)]);
+                                       await hook.FinallyAsync(Context(root), Details(resolution));
+                                   }))
+                              .ToArray();
 
+        ready.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue("every worker must be waiting before the shared release");
+        release.SetResult(true);
         await Task.WhenAll(tasks);
 
         metrics.Measurements.Should().HaveCount(32);

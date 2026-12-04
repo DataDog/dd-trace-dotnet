@@ -590,6 +590,7 @@ internal static class FeatureFlagsSdk
                 var allocationKey = Value<string>(record, "allocationKey");
                 var reason = Value<int>(record, "reason");
                 var errorCode = Value<string>(record, "errorCode");
+                var errorMessage = Value<string>(record, "errorMessage");
                 var evaluationTimeMs = Value<long>(record, "evaluationTimeMs");
                 var consent = Value<bool>(record, "observeFullEvaluationData");
                 var targetingKey = Value<string>(record, "targetingKey");
@@ -616,6 +617,7 @@ internal static class FeatureFlagsSdk
                     allocationKey,
                     reason,
                     errorCode,
+                    errorMessage,
                     evaluationTimeMs,
                     consent,
                     targetingKey,
@@ -805,6 +807,7 @@ internal static class FeatureFlagsSdk
         string? allocationKey,
         int reason,
         string? errorCode,
+        string? errorMessage,
         long evaluationTimeMs,
         bool observeFullEvaluationData,
         string? targetingKey,
@@ -822,6 +825,8 @@ internal static class FeatureFlagsSdk
         internal int Reason { get; } = reason;
 
         internal string? ErrorCode { get; } = errorCode;
+
+        internal string? ErrorMessage { get; } = errorMessage;
 
         internal long EvaluationTimeMs { get; } = evaluationTimeMs;
 
