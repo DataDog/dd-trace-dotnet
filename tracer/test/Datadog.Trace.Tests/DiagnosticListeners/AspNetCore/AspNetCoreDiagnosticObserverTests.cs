@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Net;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
@@ -109,6 +110,45 @@ namespace Datadog.Trace.Tests.DiagnosticListeners
             }
 
             Assert.Equal("GET /home/?/action", span.ResourceName);
+        }
+
+        [Theory]
+        [CombinatorialData]
+        public async Task HttpRequestIn_CollectsIpOnlyWhenEnabled(bool otelSemanticsEnabled, bool ipHeaderEnabled, bool hasForwardedHeader)
+        {
+            var settings = TracerSettings.Create(new()
+            {
+                { ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled, otelSemanticsEnabled ? "1" : "0" },
+                { ConfigurationKeys.IpHeaderEnabled, ipHeaderEnabled ? "1" : "0" },
+            });
+
+            await using var tracer = TracerHelper.CreateWithFakeAgent(settings);
+            var (security, iast) = GetSecurity();
+            var spanCodeOrigin = GetSpanCodeOrigin();
+
+            IObserver<KeyValuePair<string, object>> observer = new AspNetCoreDiagnosticObserver(tracer, security, iast, spanCodeOrigin);
+
+            var httpContext = GetHttpContext();
+            httpContext.Request.Protocol = "HTTP/1.1";
+            httpContext.Connection.RemoteIpAddress = IPAddress.Loopback;
+            httpContext.Connection.RemotePort = 12345;
+            if (hasForwardedHeader)
+            {
+                httpContext.Request.Headers.Add("x-forwarded-for", "203.0.113.42");
+            }
+
+            var context = new HostingApplication.Context { HttpContext = httpContext };
+
+            observer.OnNext(new KeyValuePair<string, object>("Microsoft.AspNetCore.Hosting.HttpRequestIn.Start", context));
+
+            var span = tracer.ActiveScope.Span;
+
+            Assert.Equal(otelSemanticsEnabled ? "1.1" : null, span.GetTag(Tags.NetworkProtocolVersion));
+            Assert.Equal(ipHeaderEnabled ? (hasForwardedHeader ? "203.0.113.42" : "127.0.0.1") : null, span.GetTag(Tags.HttpClientIp));
+            Assert.Equal(ipHeaderEnabled ? "127.0.0.1" : null, span.GetTag(Tags.NetworkClientIp));
+            Assert.Equal(ipHeaderEnabled && otelSemanticsEnabled ? "12345" : null, span.GetTag(Tags.NetworkPeerPort));
+
+            observer.OnNext(new KeyValuePair<string, object>("Microsoft.AspNetCore.Hosting.HttpRequestIn.Stop", context));
         }
 
         [Fact]
