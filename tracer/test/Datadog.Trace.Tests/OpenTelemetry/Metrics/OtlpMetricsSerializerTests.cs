@@ -6,13 +6,16 @@
 #if NET6_0_OR_GREATER
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.OpenTelemetry.Metrics;
 using FluentAssertions;
 using Xunit;
+using AnyValue = OpenTelemetry.Proto.Common.V1.AnyValue;
 using MetricsData = OpenTelemetry.Proto.Metrics.V1.MetricsData;
 using NumberDataPoint = OpenTelemetry.Proto.Metrics.V1.NumberDataPoint;
 using OtlpMetric = OpenTelemetry.Proto.Metrics.V1.Metric;
@@ -86,6 +89,224 @@ public class OtlpMetricsSerializerTests
             exported[name].Value.Should().Be(temporality == AggregationTemporality.Delta ? deltaValue : cumulativeValue, name);
         }
     }
+
+    [Theory]
+    [InlineData((byte)255, 255L)]
+    [InlineData((sbyte)-128, -128L)]
+    [InlineData((short)-32768, -32768L)]
+    [InlineData((ushort)65535, 65535L)]
+    [InlineData(200, 200L)]
+    [InlineData(443, 443L)]
+    [InlineData(0, 0L)]
+    [InlineData(-1, -1L)]
+    [InlineData(int.MinValue, (long)int.MinValue)]
+    [InlineData(uint.MaxValue, (long)uint.MaxValue)]
+    [InlineData(long.MinValue, long.MinValue)]
+    [InlineData(long.MaxValue, long.MaxValue)]
+    public void IntegerAttributesPreserveTheirTypeAndValue(object value, long expected)
+    {
+        SerializeAttributes(value).Should().AllSatisfy(attribute =>
+        {
+            attribute.ValueCase.Should().Be(AnyValue.ValueOneofCase.IntValue);
+            attribute.IntValue.Should().Be(expected);
+        });
+    }
+
+    [Theory]
+    [CombinatorialData]
+    public void BooleanAttributesPreserveTheirTypeAndValue(bool value)
+    {
+        SerializeAttributes(value).Should().AllSatisfy(attribute =>
+        {
+            attribute.ValueCase.Should().Be(AnyValue.ValueOneofCase.BoolValue);
+            attribute.BoolValue.Should().Be(value);
+        });
+    }
+
+    [Theory]
+    [InlineData(1.5f, 1.5d)]
+    [InlineData(-2.5d, -2.5d)]
+    public void FloatingPointAttributesPreserveTheirTypeAndValue(object value, double expected)
+    {
+        SerializeAttributes(value).Should().AllSatisfy(attribute =>
+        {
+            attribute.ValueCase.Should().Be(AnyValue.ValueOneofCase.DoubleValue);
+            attribute.DoubleValue.Should().Be(expected);
+        });
+    }
+
+    [Theory]
+    [InlineData("200", "200")]
+    [InlineData("", "")]
+    [InlineData('A', "A")]
+    [InlineData('\0', "\0")]
+    [InlineData('\u00e9', "\u00e9")]
+    [InlineData(0UL, "0")]
+    [InlineData(9223372036854775808UL, "9223372036854775808")]
+    [InlineData(ulong.MaxValue, "18446744073709551615")]
+    public void StringAttributesMatchOpenTelemetryEncoding(object value, string expected)
+    {
+        SerializeAttributes(value).Should().AllSatisfy(attribute =>
+        {
+            attribute.ValueCase.Should().Be(AnyValue.ValueOneofCase.StringValue);
+            attribute.StringValue.Should().Be(expected);
+        });
+    }
+
+    [Fact]
+    public void NullAttributesRetainEmptyAnyValue()
+    {
+        SerializeAttributes(null).Should().AllSatisfy(attribute =>
+            attribute.ValueCase.Should().Be(AnyValue.ValueOneofCase.None));
+    }
+
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("fr-FR")]
+    public void StringifiedPrimitivesUseInvariantCulture(string cultureName)
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            var culture = (CultureInfo)new CultureInfo(cultureName).Clone();
+            culture.NumberFormat.NegativeSign = "NEG";
+            CultureInfo.CurrentCulture = culture;
+
+            AssertStringValue(-1234.50m, "-1234.50");
+            AssertStringValue(decimal.MinValue, "-79228162514264337593543950335");
+            AssertStringValue(decimal.MaxValue, "79228162514264337593543950335");
+            AssertStringValue(new IntPtr(-123), "-123");
+            AssertStringValue(new UIntPtr(123), "123");
+            AssertStringValue(ulong.MaxValue, "18446744073709551615");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+
+        static void AssertStringValue(object value, string expected)
+        {
+            SerializeAttributes(value).Should().AllSatisfy(attribute =>
+            {
+                attribute.ValueCase.Should().Be(AnyValue.ValueOneofCase.StringValue);
+                attribute.StringValue.Should().Be(expected);
+            });
+        }
+    }
+
+    [Fact]
+    public void ByteArrayAttributesUseBytesValue()
+    {
+        SerializeAttributes(new byte[] { 1, 2, 3 }).Should().AllSatisfy(attribute =>
+        {
+            attribute.ValueCase.Should().Be(AnyValue.ValueOneofCase.BytesValue);
+            attribute.BytesValue.ToByteArray().Should().Equal(1, 2, 3);
+        });
+    }
+
+    [Fact]
+    public void ArrayAttributesUseArrayValue()
+    {
+        SerializeAttributes(new object[] { 1, "two", 3.5, true, null }).Should().AllSatisfy(attribute =>
+        {
+            attribute.ValueCase.Should().Be(AnyValue.ValueOneofCase.ArrayValue);
+            attribute.ArrayValue.Values.Select(v => v.ValueCase).Should().Equal(
+                AnyValue.ValueOneofCase.IntValue,
+                AnyValue.ValueOneofCase.StringValue,
+                AnyValue.ValueOneofCase.DoubleValue,
+                AnyValue.ValueOneofCase.BoolValue,
+                AnyValue.ValueOneofCase.None);
+            attribute.ArrayValue.Values[0].IntValue.Should().Be(1);
+            attribute.ArrayValue.Values[1].StringValue.Should().Be("two");
+            attribute.ArrayValue.Values[2].DoubleValue.Should().Be(3.5);
+            attribute.ArrayValue.Values[3].BoolValue.Should().BeTrue();
+        });
+    }
+
+    [Fact]
+    public void NestedArrayAttributesStringifyInsteadOfRecursing()
+    {
+        // Matches OpenTelemetry's TagWriter, which caps array expansion at a single level.
+        SerializeAttributes(new object[] { new[] { 1, 2 } }).Should().AllSatisfy(attribute =>
+        {
+            var element = attribute.ArrayValue.Values.Single();
+            element.ValueCase.Should().Be(AnyValue.ValueOneofCase.StringValue);
+            element.StringValue.Should().Be("System.Int32[]");
+        });
+    }
+
+    [Fact]
+    public void HttpHistogramAttributesUseIntegerAnyValues()
+    {
+        var settings = TracerSettings.Create(new());
+        var histogram = CreatePoint(InstrumentType.Histogram, new()
+        {
+            ["http.response.status_code"] = 200,
+            ["server.port"] = 443,
+        });
+        var exported = MetricsData.Parser.ParseFrom(new OtlpMetricsSerializer(settings).SerializeMetrics([histogram]));
+        var attributes = exported.ResourceMetrics.Single().ScopeMetrics.Single().Metrics.Single()
+                                 .Histogram.DataPoints.Single().Attributes.ToDictionary(a => a.Key, a => a.Value);
+
+        attributes["http.response.status_code"].ValueCase.Should().Be(AnyValue.ValueOneofCase.IntValue);
+        attributes["http.response.status_code"].IntValue.Should().Be(200);
+        attributes["server.port"].ValueCase.Should().Be(AnyValue.ValueOneofCase.IntValue);
+        attributes["server.port"].IntValue.Should().Be(443);
+    }
+
+    [Fact]
+    public void MeterScopesWithDifferentAttributeTypesAreNotMerged()
+    {
+        var settings = TracerSettings.Create(new());
+        var points = new[]
+        {
+            CreatePoint(InstrumentType.Counter, new(), [new("attribute", 1)]),
+            CreatePoint(InstrumentType.Counter, new(), [new("attribute", "1")]),
+        };
+        var exported = MetricsData.Parser.ParseFrom(new OtlpMetricsSerializer(settings).SerializeMetrics(points));
+        var scopes = exported.ResourceMetrics.Single().ScopeMetrics;
+
+        scopes.Should().HaveCount(2);
+        scopes.Select(s => s.Scope.Attributes.Single().Value.ValueCase).Should().BeEquivalentTo(
+            [AnyValue.ValueOneofCase.IntValue, AnyValue.ValueOneofCase.StringValue]);
+        scopes.Single(s => s.Scope.Attributes.Single().Value.ValueCase == AnyValue.ValueOneofCase.IntValue)
+              .Scope.Attributes.Single().Value.IntValue.Should().Be(1);
+        scopes.Single(s => s.Scope.Attributes.Single().Value.ValueCase == AnyValue.ValueOneofCase.StringValue)
+              .Scope.Attributes.Single().Value.StringValue.Should().Be("1");
+    }
+
+    private static List<AnyValue> SerializeAttributes(object value)
+    {
+        var settings = TracerSettings.Create(new());
+        KeyValuePair<string, object>[] meterTags = [new("attribute", value)];
+        var points = new[] { InstrumentType.Counter, InstrumentType.Gauge, InstrumentType.Histogram }
+                    .Select(type => CreatePoint(type, new() { ["attribute"] = value }, meterTags)).ToArray();
+        var exported = MetricsData.Parser.ParseFrom(new OtlpMetricsSerializer(settings).SerializeMetrics(points));
+        var scope = exported.ResourceMetrics.Single().ScopeMetrics.Single();
+        var attributes = new List<AnyValue> { scope.Scope.Attributes.Single().Value };
+        foreach (var metric in scope.Metrics)
+        {
+            attributes.Add(metric.DataCase switch
+            {
+                OtlpMetric.DataOneofCase.Sum => metric.Sum.DataPoints.Single().Attributes.Single().Value,
+                OtlpMetric.DataOneofCase.Gauge => metric.Gauge.DataPoints.Single().Attributes.Single().Value,
+                OtlpMetric.DataOneofCase.Histogram => metric.Histogram.DataPoints.Single().Attributes.Single().Value,
+                _ => throw new InvalidOperationException("Unexpected metric type"),
+            });
+        }
+
+        // The meter scope attribute plus one per counter, gauge and histogram data point.
+        attributes.Should().HaveCount(4);
+        return attributes;
+    }
+
+    private static MetricPoint CreatePoint(InstrumentType type, Dictionary<string, object> tags, KeyValuePair<string, object>[] meterTags = null)
+        => new($"test.{type}", "TestMeter", "1.0", meterTags ?? [], type, AggregationTemporality.Cumulative, tags)
+        {
+            SnapshotCount = 1,
+            SnapshotSum = 1,
+            SnapshotGaugeValue = 1,
+        };
 
     private static (AggregationTemporality? Temporality, double Value) ReadTemporalityAndValue(OtlpMetric metric)
     {
