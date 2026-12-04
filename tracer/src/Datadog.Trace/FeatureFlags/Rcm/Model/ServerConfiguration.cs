@@ -5,6 +5,7 @@
 
 #nullable enable
 
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 
@@ -29,6 +30,7 @@ internal sealed class ServerConfiguration
         set => _evaluatorParams = new OptionalField<JToken>(value);
     }
 
+    [TestingAndPrivateOnly]
     internal OptionalField<JToken> EvaluatorParamsField => _evaluatorParams;
 
     [JsonConverter(typeof(FlagCollectionJsonConverter))]
