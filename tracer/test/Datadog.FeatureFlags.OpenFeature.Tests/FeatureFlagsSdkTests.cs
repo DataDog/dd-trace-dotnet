@@ -85,6 +85,54 @@ public class FeatureFlagsSdkTests
         normalizedBranches[1].Should().BeSameAs(normalizedBranches[0]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ResolveCachesSharedContainersByTraversalDepth(bool shallowFirst)
+    {
+        IDictionary<string, object?>? received = null;
+        var shared = new Structure(new Dictionary<string, Value> { ["country"] = new("US") });
+        var deep = new Value(shared);
+        for (var i = 0; i < 3; i++)
+        {
+            deep = new Value(new Structure(new Dictionary<string, Value> { ["child"] = deep }));
+        }
+
+        var builder = EvaluationContext.Builder();
+        if (shallowFirst)
+        {
+            builder.Set("shallow", new Value(shared)).Set("deep", deep);
+        }
+        else
+        {
+            builder.Set("deep", deep).Set("shallow", new Value(shared));
+        }
+
+        FeatureFlagsSdk.Resolve(
+            "flag",
+            Trace.FeatureFlags.ValueType.Boolean,
+            false,
+            builder.Build(),
+            evaluate: (_, _, _, _, attributes) =>
+            {
+                received = attributes;
+                return new TestEvaluation(null);
+            },
+            evaluationEventsHook: null,
+            deferredExposure: false);
+
+        var shallow = (Dictionary<string, object?>)received!["shallow"]!;
+        shallow["country"].Should().Be("US");
+
+        var deepResult = (Dictionary<string, object?>)received["deep"]!;
+        for (var i = 0; i < 3; i++)
+        {
+            deepResult = (Dictionary<string, object?>)deepResult["child"]!;
+        }
+
+        deepResult["country"].Should().BeNull();
+    }
+
     [Fact]
     public void PrivatePendingMarkerRetainsDependencyOnlyExposureBatch()
     {
