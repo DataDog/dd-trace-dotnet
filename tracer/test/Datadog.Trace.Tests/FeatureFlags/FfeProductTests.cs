@@ -12,6 +12,7 @@ using Datadog.Trace.FeatureFlags.Rcm;
 using Datadog.Trace.FeatureFlags.Rcm.Model;
 using Datadog.Trace.RemoteConfigurationManagement;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
+using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using FluentAssertions;
 using Xunit;
 
@@ -50,6 +51,7 @@ public class FfeProductTests
             CreatedAt = "first-created-at",
             Format = "first-format",
             Environment = new Datadog.Trace.FeatureFlags.Rcm.Model.Environment { Name = "first-environment" },
+            EvaluatorParams = new JObject { ["maxDependencyDepth"] = 1 },
             Flags = new FlagCollection { ["first-flag"] = new Flag { Key = "first-flag", Enabled = true, VariationType = FeatureFlagsValueType.Boolean } },
         };
         var second = new ServerConfiguration
@@ -68,6 +70,7 @@ public class FfeProductTests
         selected.Value.CreatedAt.Should().Be("second-created-at");
         selected.Value.Format.Should().BeNull();
         selected.Value.Environment.Should().BeNull();
+        selected.Value.EvaluatorParamsField.IsPresent.Should().BeFalse();
         selected.Value.Flags.Should().ContainKey("second-flag").And.NotContainKey("first-flag");
     }
 
