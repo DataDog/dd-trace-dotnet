@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Headers;
 using Datadog.Trace.Logging;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.SourceGenerators;
@@ -168,11 +169,11 @@ namespace Datadog.Trace.ExtensionMethods
             // Check the customers http statuses that should be marked as errors
             if (tracerSettings.IsErrorStatusCode(statusCode, isServer))
             {
-                span.Error = true;
-
                 if (span.OpenTelemetrySemanticsEnabled)
                 {
-                    if (string.IsNullOrEmpty(span.GetTag(Tags.ErrorType)))
+                    span.SetStatus(Status.Error, span.Status.Description);
+
+                    if (StringUtil.IsNullOrEmpty(span.GetTag(Tags.ErrorType)))
                     {
                         span.SetTag(Tags.ErrorType, IntStringCache.ToInvariantString(statusCode));
                     }
@@ -180,10 +181,11 @@ namespace Datadog.Trace.ExtensionMethods
                 else
                 {
                     // if an error message already exists (e.g. from a previous exception), don't replace it
-                    if (string.IsNullOrEmpty(span.GetTag(Tags.ErrorMsg)))
-                    {
-                        span.SetTag(Tags.ErrorMsg, $"The HTTP response has status code {IntStringCache.ToInvariantString(statusCode)}.");
-                    }
+                    var existingErrorMsg = span.GetTag(Tags.ErrorMsg);
+                    var errorMsg = StringUtil.IsNullOrEmpty(existingErrorMsg)
+                                       ? $"The HTTP response has status code {IntStringCache.ToInvariantString(statusCode)}."
+                                       : existingErrorMsg;
+                    span.SetStatus(Status.Error, errorMsg);
                 }
             }
         }

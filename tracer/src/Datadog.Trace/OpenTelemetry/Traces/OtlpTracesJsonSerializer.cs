@@ -132,22 +132,22 @@ internal sealed class OtlpTracesJsonSerializer : ISpanBufferSerializer
         writer.WriteEndObject();
     }
 
-    internal static void WriteSpanStatus(JsonTextWriter writer, StatusCode statusCode, string? errorMsg)
+    internal static void WriteSpanStatus(JsonTextWriter writer, Status status)
     {
         writer.WriteStartObject();
 
         // message (optional)
-        if (!string.IsNullOrEmpty(errorMsg))
+        if (!StringUtil.IsNullOrEmpty(status.Description))
         {
             writer.WritePropertyName("message");
-            writer.WriteValue(errorMsg);
+            writer.WriteValue(status.Description);
         }
 
         // code (optional, default is STATUS_CODE_UNSET)
-        if (statusCode != StatusCode.Unset)
+        if (status.StatusCode != StatusCode.Unset)
         {
             writer.WritePropertyName("code");
-            writer.WriteValue((int)statusCode);
+            writer.WriteValue((int)status.StatusCode);
         }
 
         writer.WriteEndObject();
@@ -618,16 +618,11 @@ internal sealed class OtlpTracesJsonSerializer : ISpanBufferSerializer
         }
 
         // status (optional)
-        StatusCode? statusCode = spanModel.Span.GetTag("otel.status_code") switch
-        {
-            "STATUS_CODE_OK" => StatusCode.Ok,
-            "STATUS_CODE_ERROR" => StatusCode.Error,
-            _ => spanModel.Span.Error ? StatusCode.Error : null,
-        };
-        if (statusCode is not null)
+        var status = spanModel.Span.Status;
+        if (status.StatusCode != StatusCode.Unset)
         {
             writer.WritePropertyName("status");
-            WriteSpanStatus(writer, statusCode.Value, spanModel.Span.GetTag(Tags.ErrorMsg));
+            WriteSpanStatus(writer, status);
         }
 
         writer.WriteEndObject();

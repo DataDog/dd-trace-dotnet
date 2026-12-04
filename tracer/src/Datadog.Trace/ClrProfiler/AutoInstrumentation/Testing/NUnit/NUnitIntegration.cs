@@ -16,6 +16,7 @@ using Datadog.Trace.Ci.Tags;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
+using Datadog.Trace.OpenTelemetry.Traces;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Testing.NUnit;
 
@@ -95,9 +96,8 @@ internal static class NUnitIntegration
             return;
         }
 
-        span.Error = false;
+        span.SetStatus(Status.Unset);
         span.SetTag(Tags.ErrorType, null);
-        span.SetTag(Tags.ErrorMsg, null);
         span.SetTag(Tags.ErrorStack, null);
     }
 

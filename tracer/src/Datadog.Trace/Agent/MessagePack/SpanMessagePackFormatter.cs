@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Datadog.Trace.AppSec;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Processors;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Sampling;
@@ -67,6 +68,7 @@ namespace Datadog.Trace.Agent.MessagePack
 
         // string tags
         private static ReadOnlySpan<byte> MetaBytes => "meta"u8;
+        private static ReadOnlySpan<byte> ErrorMsgNameBytes => "error.msg"u8; // Tags.ErrorMsg
 
         private static ReadOnlySpan<byte> LanguageNameBytes => "language"u8; // Tags.Language
         private static ReadOnlySpan<byte> LanguageValueBytes => "dotnet"u8; // TracerConstants.Language
@@ -169,7 +171,8 @@ namespace Datadog.Trace.Agent.MessagePack
                 len++;
             }
 
-            if (span.Error)
+            var isError = span.Status.StatusCode == StatusCode.Error;
+            if (isError)
             {
                 len++;
             }
@@ -233,7 +236,7 @@ namespace Datadog.Trace.Agent.MessagePack
                 offset += MessagePackBinary.WriteUInt64(ref bytes, offset, (ulong)span.Context.ParentId);
             }
 
-            if (span.Error)
+            if (isError)
             {
                 offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, ErrorBytes);
                 offset += MessagePackBinary.WriteByte(ref bytes, offset, 1);
@@ -517,6 +520,22 @@ namespace Datadog.Trace.Agent.MessagePack
             bytes = tagWriter.Bytes;
             offset = tagWriter.Offset;
             count += tagWriter.Count;
+
+            if (span.Status.Description is { } errorMessage)
+            {
+                if (tagProcessors is not null)
+                {
+                    string key = null;
+                    for (var i = 0; i < tagProcessors.Length; i++)
+                    {
+                        tagProcessors[i]?.ProcessMeta(ref key, ref errorMessage);
+                    }
+                }
+
+                count++;
+                offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, ErrorMsgNameBytes);
+                offset += MessagePackBinary.WriteString(ref bytes, offset, errorMessage);
+            }
 
             if (hasMetaSpanEvents)
             {

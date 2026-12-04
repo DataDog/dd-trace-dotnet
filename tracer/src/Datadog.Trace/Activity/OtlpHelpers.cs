@@ -13,6 +13,7 @@ using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Helpers;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Util;
@@ -186,8 +187,7 @@ namespace Datadog.Trace.Activity
             {
                 if (openTelemetrySemanticsEnabled)
                 {
-                    span.Error = true;
-                    span.SetTag(Tags.ErrorMsg, activity6?.StatusDescription);
+                    span.SetStatus(Status.Error, activity6.StatusDescription);
                 }
                 else
                 {
@@ -198,8 +198,7 @@ namespace Datadog.Trace.Activity
             {
                 if (openTelemetrySemanticsEnabled)
                 {
-                    span.Error = true;
-                    span.SetTag(Tags.ErrorMsg, span.GetTag("otel.status_description") as string);
+                    span.SetStatus(Status.Error, span.GetTag("otel.status_description"));
                 }
                 else if (activity5 is not null)
                 {
@@ -209,6 +208,10 @@ namespace Datadog.Trace.Activity
                 {
                     AgentStatus2ErrorBasic(activity, span);
                 }
+            }
+            else if (string.Equals(tags.OtelStatusCode, "STATUS_CODE_OK", StringComparison.Ordinal))
+            {
+                span.SetStatus(Status.Ok);
             }
 
             // Update Service with a reasonable default
@@ -555,14 +558,14 @@ namespace Datadog.Trace.Activity
         private static void AgentStatus2ErrorActivity6<TInner>(TInner activity, Span span, OpenTelemetryTags tags)
             where TInner : IActivity6
         {
-            span.Error = true;
+            span.SetStatus(Status.Error);
 
             // First iterate through Activity events first and set error.msg, error.type, and error.stack
             ExtractExceptionAttributes(activity, span);
 
-            if (span.GetTag(Tags.ErrorMsg) is null)
+            if (span.Status.Description is null && activity.StatusDescription is not null)
             {
-                span.SetTag(Tags.ErrorMsg, activity.StatusDescription);
+                span.SetStatus(Status.Error, activity.StatusDescription);
             }
         }
 
@@ -576,25 +579,30 @@ namespace Datadog.Trace.Activity
         private static void AgentStatus2ErrorBasic<TInner>(TInner activity, Span span)
             where TInner : IActivity
         {
-            span.Error = true;
-
-            if (span.GetTag(Tags.ErrorMsg) is null)
+            if (span.Status.Description is { } existingDescription)
             {
-                if (span.GetTag("otel.status_description") is string statusDescription)
+                span.SetStatus(Status.Error, existingDescription);
+                return;
+            }
+
+            if (span.GetTag("otel.status_description") is string statusDescription)
+            {
+                span.SetStatus(Status.Error, statusDescription);
+            }
+            else if (span.GetTag("http.status_code") is string statusCodeString)
+            {
+                if (span.GetTag("http.status_text") is string httpTextString)
                 {
-                    span.SetTag(Tags.ErrorMsg, statusDescription);
+                    span.SetStatus(Status.Error, $"{statusCodeString} {httpTextString}");
                 }
-                else if (span.GetTag("http.status_code") is string statusCodeString)
+                else
                 {
-                    if (span.GetTag("http.status_text") is string httpTextString)
-                    {
-                        span.SetTag(Tags.ErrorMsg, $"{statusCodeString} {httpTextString}");
-                    }
-                    else
-                    {
-                        span.SetTag(Tags.ErrorMsg, statusCodeString);
-                    }
+                    span.SetStatus(Status.Error, statusCodeString);
                 }
+            }
+            else
+            {
+                span.SetStatus(Status.Error);
             }
         }
 
@@ -655,7 +663,7 @@ namespace Datadog.Trace.Activity
 
                 // Ensure that all of the error tracking tags are updated (even null values) from the same exception attribute
                 SetTagObject(span, Tags.ErrorType, errorType);
-                SetTagObject(span, Tags.ErrorMsg, errorMsg);
+                span.SetStatus(Status.Error, errorMsg);
                 SetTagObject(span, Tags.ErrorStack, errorStack);
             }
         }

@@ -6,6 +6,7 @@
 using System;
 using System.ComponentModel;
 using Datadog.Trace.ClrProfiler.CallTarget;
+using Datadog.Trace.OpenTelemetry.Traces;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Couchbase
 {
@@ -91,8 +92,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Couchbase
                 // Success has value 0 - there are _many_ other values
                 if ((int)(object)returnValue != 0)
                 {
-                    span.Error = true;
-                    span.SetTag(Trace.Tags.ErrorMsg, returnValue.ToString());
+                    span.SetStatus(Status.Error, returnValue.ToString());
                 }
             }
 
