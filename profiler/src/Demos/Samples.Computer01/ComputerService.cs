@@ -61,6 +61,7 @@ namespace Samples.Computer01
 #endif
         private ReferenceChainScenarios _referenceChainScenarios;
         private TieredCompilation _tieredCompilation;
+        private FailedAllocations _failedAllocations;
 
         public void StartService(Scenario scenario, int nbThreads, int parameter)
         {
@@ -218,6 +219,11 @@ namespace Samples.Computer01
                     _tieredCompilation.Start();
                     break;
 
+                case Scenario.FailedAllocations:
+                    _failedAllocations = new FailedAllocations();
+                    _failedAllocations.Start();
+                    break;
+
                 default:
                     throw new ArgumentOutOfRangeException(nameof(scenario), $"Unsupported scenario #{_scenario}");
             }
@@ -369,6 +375,10 @@ namespace Samples.Computer01
                 case Scenario.TieredCompilation:
                     _tieredCompilation.Stop();
                     break;
+
+                case Scenario.FailedAllocations:
+                    _failedAllocations.Stop();
+                    break;
             }
         }
 
@@ -519,6 +529,10 @@ namespace Samples.Computer01
 
                     case Scenario.TieredCompilation:
                         RunTieredCompilation();
+                        break;
+
+                    case Scenario.FailedAllocations:
+                        RunFailedAllocations();
                         break;
 
                     default:
@@ -1067,6 +1081,12 @@ namespace Samples.Computer01
         private void RunTieredCompilation()
         {
             var test = new TieredCompilation();
+            test.Run();
+        }
+
+        private void RunFailedAllocations()
+        {
+            var test = new FailedAllocations();
             test.Run();
         }
 
