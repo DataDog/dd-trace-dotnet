@@ -2791,6 +2791,22 @@ supportedConfigurations:
       Note: This configuration can be set independently of the <see cref="ConfigurationKeys.FeatureFlags.TraceId128BitGenerationEnabled"/> configuration,
       so it's possible to inject 128-bit trace ids into logs even if the application is only generating 64-bit trace ids, since distributed traces from upstream
       services may contain 128-bit trace ids.
+  DD_TRACE_ACTIVITY_LEAK_DETECTION_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'false'
+    const_name: ActivityLeakDetectionEnabled
+    documentation: |-
+      When true, the tracer tracks every Activity it creates a span for, and closes the spans of Activities that are
+      garbage collected without being stopped, or whose stop event is missed, so that their traces are still sent.
+      Spans closed this way are tagged with <c>closed_reason:garbage_collected</c> or <c>closed_reason:missed_stop</c>, so you can
+      find the Activities that are never stopped in Datadog, and each one is logged when debug logging is enabled.
+      Intended for diagnosing missing or incomplete traces only; it adds overhead to every Activity, impacting performance,
+      and should not be left enabled in production.
+      Has no effect unless the Activity listener is enabled, with <see cref="ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled"/>.
+      Default is false.
+      <seealso cref="Datadog.Trace.Configuration.TracerSettings.IsActivityLeakDetectionEnabled"/>
   DD_TRACE_ACTIVITY_LISTENER_ENABLED:
   - implementation: A
     scope: managed

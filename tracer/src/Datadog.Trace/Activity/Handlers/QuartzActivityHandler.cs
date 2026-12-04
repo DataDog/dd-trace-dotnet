@@ -116,14 +116,14 @@ namespace Datadog.Trace.Activity.Handlers
         // Find the scope and remove it before the common handler processes it
         private static bool TryTakeQuartzScope<T>(T activity, [NotNullWhen(true)] out Scope? scope)
             where T : IActivity5
-            => LogTakeResult(activity, ActivityScopeStore.TryTake(activity, out scope));
+            => LogTakeResult(activity, ActivityHandlerCommon.TryTakeScope(activity, out scope));
 
         private static bool TryTakeLegacyQuartzScope<T>(T activity, [NotNullWhen(true)] out Scope? scope)
             where T : IActivity
         {
             if (activity.Instance is { } activityInstance)
             {
-                return LogTakeResult(activity, ActivityScopeStore.TryTakeLegacy(activityInstance, out scope));
+                return LogTakeResult(activity, ActivityHandlerCommon.TryTakeLegacyScope(activityInstance, out scope));
             }
 
             scope = null;
