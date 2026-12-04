@@ -47,6 +47,10 @@ struct CodeRange {
     // true when the range was registered from DynamicMethodJITCompilationFinished
     // (IL stubs, DynamicMethod/LCG)
     bool isDynamic = false;
+    // set by RemoveModule, see FunctionInfo::IsUnloaded
+    bool isUnloaded = false;
+    // module of the method, to mark the range when the module unloads (0 for dynamic methods or if unknown)
+    ModuleID moduleId = 0;
 
     // For binary search
     bool operator<(const CodeRange& other) const {
@@ -118,7 +122,7 @@ class IConfiguration;
 // skipped, while overlapping ranges are replaced on insert when an address is
 // reused by a later JIT compilation. Unloaded JIT and dynamic-method ranges
 // are not evicted on unload; they remain cached until overwritten on address
-// reuse.
+// reuse (the ranges of an unloading module are marked, see RemoveModule).
 class ManagedCodeCache {
 public:
     static constexpr FunctionID InvalidFunctionId = -1;
@@ -126,6 +130,9 @@ public:
     struct FunctionInfo {
         FunctionID FunctionId;
         bool IsDynamic;
+        // The module of the code started to unload: the runtime frees FunctionId, so it must not be
+        // passed to the runtime. Never set for dynamic methods.
+        bool IsUnloaded;
     };
 
     ManagedCodeCache(ICorProfilerInfo9* pProfilerInfo, MetricsRegistry& metricsRegistry);
@@ -148,6 +155,9 @@ public:
     void AddFunction(FunctionID functionId, ReJITID rejitId, bool isDynamic);
     void AddFunction(FunctionID functionId, bool isDynamic);
     void AddModule(ModuleID moduleId);
+    // Called when the module starts to unload, before the runtime frees its code. Its R2R module ranges
+    // are removed (IsCodeInR2RModule returns false). The code ranges of its methods (JIT, and R2R ranges
+    // already cached by GetFunctionInfo) stay for the unwinder, and GetFunctionInfo reports them as unloaded.
     void RemoveModule(ModuleID moduleId);
 
     bool Initialize();
@@ -189,6 +199,9 @@ private:
     std::vector<CodeRange> GetCodeRanges(FunctionID functionId, ReJITID rejitId, bool isDynamic);
     std::vector<CodeRange> GetCodeRangesFromCodeInfo4(FunctionID functionId, ReJITID rejitId);
     std::vector<CodeRange> GetCodeRangesFromCodeInfo2(FunctionID functionId, bool isDynamic);
+
+    // Records the module of the method in its ranges (GetFunctionInfo), to mark them when it unloads
+    void SetModuleId(std::vector<CodeRange>& ranges, FunctionID functionId);
     
     // Append new ranges to the cache, skipping exact duplicates and replacing
     // stale overlapping ranges on address reuse.

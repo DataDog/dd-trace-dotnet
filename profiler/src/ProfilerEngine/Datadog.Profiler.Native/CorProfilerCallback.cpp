@@ -2283,11 +2283,6 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadStarted(ModuleID modu
         _pHeapSnapshotManager->OnModuleUnloaded();
     }
 
-    return S_OK;
-}
-
-HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadFinished(ModuleID moduleId, HRESULT hrStatus)
-{
     EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
     if (!engineGuard.IsActive())
     {
@@ -2296,8 +2291,16 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadFinished(ModuleID mod
 
     if (_managedCodeCache != nullptr)
     {
+        // Here rather than from ModuleUnloadFinished: the runtime frees the methods of the module after
+        // the unload started.
         _managedCodeCache->RemoveModule(moduleId);
     }
+
+    return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadFinished(ModuleID moduleId, HRESULT hrStatus)
+{
     return S_OK;
 }
 
