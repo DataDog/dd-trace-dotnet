@@ -94,6 +94,36 @@ namespace Datadog.Profiler.IntegrationTests.Helpers.Tests
         }
 
         [Fact]
+        public void AssertSignalProfilerBehavior_LinuxArm64Net8_AllowsPrefixCollidingTimerTidAndRejectsExactTid()
+        {
+            const string disabledLineForTid42 =
+                "[2026-12-04 | info | PId: 10 | TId: 42] Disabling signal-based profiling for .NET Finalizer thread (osThreadId=42) on .NET 8 Linux ARM64.";
+
+            var prefixLogs = CreateNativeLogs(
+                disabledLineForTid42,
+                "[2026-12-04 | debug | PId: 10 | TId: 420] Creating timer for thread 420");
+            var samples = CreateSamplesWithThreadIds("420");
+
+            var passAct = () => FinalizerSignalProfilingHelper.AssertSignalProfilerBehavior(
+                isLinuxArm64Net8: true,
+                prefixLogs,
+                samples,
+                checkTimerNotCreated: true);
+            passAct.Should().NotThrow();
+
+            var exactLogs = CreateNativeLogs(
+                disabledLineForTid42,
+                "[2026-12-04 | debug | PId: 10 | TId: 42] Creating timer for thread 42");
+            var failAct = () => FinalizerSignalProfilingHelper.AssertSignalProfilerBehavior(
+                isLinuxArm64Net8: true,
+                exactLogs,
+                samples,
+                checkTimerNotCreated: true);
+            failAct.Should().ThrowExactly<XunitException>()
+                .Which.Message.Should().Contain("Creating timer for thread 42");
+        }
+
+        [Fact]
         public void AssertSignalProfilerBehavior_OtherPlatformOrRuntime_PassesWhenAbsentAndFailsWhenPresent()
         {
             var logsWithoutDisable = CreateNativeLogs("[2026-12-04 | info | PId: 100 | TId: 1001] timer_create Cpu profiler is enabled");

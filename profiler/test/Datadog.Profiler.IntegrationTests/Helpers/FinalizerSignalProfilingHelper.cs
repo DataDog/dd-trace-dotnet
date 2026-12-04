@@ -73,7 +73,10 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
                     if (checkTimerNotCreated)
                     {
-                        nativeLogs.Should().NotContainLine($"Creating timer for thread {tid}");
+                        var timerMatches = nativeLogs.LinesMatching(
+                            new Regex($@"Creating timer for thread {Regex.Escape(tid)}(?!\d)", RegexOptions.CultureInvariant));
+                        timerMatches.Should().BeEmpty(
+                            $"no timer should be created for the finalizer: Creating timer for thread {tid}{ProfilerLogGroup.FormatMatches(timerMatches)}");
                     }
                 }
             }
