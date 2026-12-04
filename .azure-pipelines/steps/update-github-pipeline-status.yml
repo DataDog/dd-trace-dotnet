@@ -356,3 +356,81 @@ stages:
               checkName: 'azure_pipeline_complete'
               status: 'failure'
               description: 'One or more stages failed. See associated failed Azure DevOps jobs'
+  # Informational only: azure_pipeline_fast_complete is not a required check. These stages are not
+  # dependencies of any other stage, so they don't change when azure_pipeline_complete is reported.
+  - stage: azure_pipeline_fast_succeeded
+    dependsOn:
+      - merge_commit_id
+      - generate_variables
+      - build_linux_tracer
+      - build_linux_profiler
+      - build_linux_universal
+      - build_windows_tracer
+      - build_samples
+      - static_analysis_checks_tracer
+      - unit_tests_linux
+      - unit_tests_windows
+      - integration_tests_linux
+    condition: |
+      and(
+         in(dependencies.merge_commit_id.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.generate_variables.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.build_linux_tracer.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.build_linux_profiler.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.build_linux_universal.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.build_windows_tracer.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.build_samples.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.static_analysis_checks_tracer.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.unit_tests_linux.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.unit_tests_windows.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.integration_tests_linux.result, 'Succeeded','SucceededWithIssues','Skipped'))
+    jobs:
+      - job: report_fast_success
+        timeoutInMinutes: 60 #default value
+        pool:
+          name: azure-managed-linux-tasks
+        steps:
+          - checkout: none
+          - template: update-github-status.yml
+            parameters:
+              checkName: 'azure_pipeline_fast_complete'
+              status: 'success'
+              description: 'Fast tier stages succeeded (informational, not required)'
+  - stage: azure_pipeline_fast_failed
+    dependsOn:
+      - merge_commit_id
+      - generate_variables
+      - build_linux_tracer
+      - build_linux_profiler
+      - build_linux_universal
+      - build_windows_tracer
+      - build_samples
+      - static_analysis_checks_tracer
+      - unit_tests_linux
+      - unit_tests_windows
+      - integration_tests_linux
+    condition: |
+      not(and(
+         in(dependencies.merge_commit_id.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.generate_variables.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.build_linux_tracer.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.build_linux_profiler.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.build_linux_universal.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.build_windows_tracer.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.build_samples.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.static_analysis_checks_tracer.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.unit_tests_linux.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.unit_tests_windows.result, 'Succeeded','SucceededWithIssues','Skipped'),
+         in(dependencies.integration_tests_linux.result, 'Succeeded','SucceededWithIssues','Skipped')))
+    jobs:
+      - job: report_fast_failure
+        timeoutInMinutes: 60 #default value
+        pool:
+          name: azure-managed-linux-tasks
+        steps:
+          - checkout: none
+          - template: update-github-status.yml
+            parameters:
+              checkName: 'azure_pipeline_fast_complete'
+              status: 'failure'
+              description: 'One or more fast tier stages failed (informational, not required)'
