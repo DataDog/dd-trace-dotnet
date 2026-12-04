@@ -123,6 +123,29 @@ private:
     std::mutex _mutex;
     std::condition_variable _cv;
 };
+
+class ScopedCollectorStop
+{
+public:
+    explicit ScopedCollectorStop(SamplesCollector& collector) :
+        _collector{collector}
+    {
+    }
+
+    ~ScopedCollectorStop()
+    {
+        if (_collector.IsStarted())
+        {
+            _collector.Stop();
+        }
+    }
+
+    ScopedCollectorStop(const ScopedCollectorStop&) = delete;
+    ScopedCollectorStop& operator=(const ScopedCollectorStop&) = delete;
+
+private:
+    SamplesCollector& _collector;
+};
 } // namespace
 
 TEST(SamplesCollectorTest, MustCollectSamplesFromTwoProviders)
@@ -151,6 +174,7 @@ TEST(SamplesCollectorTest, MustCollectSamplesFromTwoProviders)
     collector.Register(&samplesProvider2);
 
     collector.Start();
+    ScopedCollectorStop stopCollector(collector);
     ASSERT_TRUE(samplesProvider.WaitForCalls(1));
     ASSERT_TRUE(samplesProvider2.WaitForCalls(1));
 
@@ -217,6 +241,7 @@ TEST(SamplesCollectorTest, MustCollectSamplesFromProviderAndBatchedProvider)
     collector.RegisterBatchedProvider(&batchedSamplesProvider);
 
     collector.Start();
+    ScopedCollectorStop stopCollector(collector);
     ASSERT_TRUE(samplesProvider.WaitForCalls(1));
 
     collector.Stop();
@@ -275,6 +300,7 @@ TEST(SamplesCollectorTest, MustStopCollectingSamples)
     collector.Register(&samplesProvider);
 
     collector.Start();
+    ScopedCollectorStop stopCollector(collector);
     ASSERT_TRUE(samplesProvider.WaitForCalls(1));
 
     ASSERT_TRUE(collector.Stop());
@@ -311,6 +337,7 @@ TEST(SamplesCollectorTest, MustNotFailWhenSendingProfileThrows)
     collector.Register(&samplesProvider);
 
     collector.Start();
+    ScopedCollectorStop stopCollector(collector);
     collector.Export();
     collector.Stop();
 
@@ -362,6 +389,7 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
     collector.Register(&samplesProvider);
 
     collector.Start();
+    ScopedCollectorStop stopCollector(collector);
 
     {
         std::unique_lock<std::mutex> lock(mutex);
@@ -427,6 +455,7 @@ TEST(SamplesCollectorTest, MustNotFailWhenAddingSampleThrows)
     collector.Register(&samplesProvider);
 
     collector.Start();
+    ScopedCollectorStop stopCollector(collector);
     {
         std::unique_lock<std::mutex> lock(mutex);
         ASSERT_TRUE(cv.wait_for(lock, DefaultWaitTimeout, [&addAttempts] { return addAttempts >= 3; }));
@@ -481,11 +510,39 @@ TEST(SamplesCollectorTest, MustdNotAddSampleInExporterIfEmptyCallstack)
     collector.Register(&mockSamplesProvider);
 
     collector.Start();
+    ScopedCollectorStop stopCollector(collector);
     {
         std::unique_lock<std::mutex> lock(mutex);
         ASSERT_TRUE(cv.wait_for(lock, DefaultWaitTimeout, [&getSamplesCalls] { return getSamplesCalls >= 1; }));
     }
     collector.Stop();
+}
+
+TEST(SamplesCollectorTest, MustStopStartedCollectorOnScopeExit)
+{
+    ScopedSampleValuesCount valuesCount(1);
+
+    const std::string runtimeId = "MyRid";
+    FakeSamplesProvider<ISamplesProvider> samplesProvider(runtimeId, 1);
+
+    auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
+
+    testing::NiceMock<MockConfiguration> mockConfiguration;
+    EXPECT_CALL(mockConfiguration, GetUploadInterval()).Times(1).WillOnce(Return(1000s));
+
+    testing::NiceMock<MockExporter> mockExporter;
+    auto metricsSender = MockMetricsSender();
+
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    collector.Register(&samplesProvider);
+
+    {
+        collector.Start();
+        ScopedCollectorStop stopCollector(collector);
+        ASSERT_TRUE(samplesProvider.WaitForCalls(1));
+    }
+
+    ASSERT_FALSE(collector.IsStarted());
 }
 
 namespace {
