@@ -14,6 +14,10 @@ namespace Datadog.Trace.Iast.SensitiveData;
 
 internal sealed class EvidenceRedactor
 {
+    internal const int MaxRedactionValueLength = 32_768;
+
+    internal const string JwtRedactionRegex = @"ey[I-L](?:(?!ey[I-L][\w=\-])[\w=\-])+\.ey[I-L][\w=\-]+(?:\.[\w.+/=\-]+)?";
+
     private readonly Regex _keysRegex;
     private readonly Regex _valuesRegex;
     private readonly IDatadogLogger? _logger;
@@ -68,6 +72,11 @@ internal sealed class EvidenceRedactor
         if (value == null)
         {
             return false;
+        }
+
+        if (value.Length > MaxRedactionValueLength)
+        {
+            return true;
         }
 
         try

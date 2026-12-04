@@ -4,7 +4,12 @@
 // </copyright>
 
 using System;
+using System.Text;
+using System.Text.RegularExpressions;
 using Datadog.Trace.Iast;
+using Datadog.Trace.Iast.SensitiveData;
+using Datadog.Trace.Iast.Settings;
+using FluentAssertions;
 using Xunit;
 using Range = Datadog.Trace.Iast.Range;
 
@@ -13,6 +18,15 @@ namespace Datadog.Trace.Security.Unit.Tests.IAST.Tainted;
 public class RedactionTests
 {
     private const double _regexTimeout = 0;
+
+    private const string SampleJwt =
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" +
+        ".eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ" +
+        ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+
+    private const string SampleJwtTwoSegments =
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" +
+        ".eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ";
 
     [Theory]
     [InlineData("password")]
@@ -137,9 +151,156 @@ public class RedactionTests
         -----END OPENSSH PRIVATE KEY-----
         """)]
     [InlineData("ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCRUM4Ax6c9yVDvPlTeLdBjDiVC6KMTLGcSBNeSTzwvbSagUFTi8mRKC69ResbM2If5YxZZZMBcFMN204cClAlJ1TQ/iVj7Q/cvDdZ5lp60+bnzdpwOVoKT0Nqo9CeOln/0MuqbHWvklgBlsKK5dYwDSXMlQ46eLC33gFYKfPf7QtusLuM2yJoLtxFzWSaP82a7zJ0Dh6inji0kyVpdv2edQjGCVSbTIvU0M5POiRM/TcVrsla3jqAyjpyjvnWdibjczA5v9xjRSHr6Ln1zNe4KzSEWlbISRAkONxA1eDL1y0jRH8mcFtDKRIkbwLRwH2ex/Bu25EhBWuCiPrl6uVdr")]
+    [InlineData(SampleJwt)]
+    [InlineData(SampleJwtTwoSegments)]
+    [InlineData(SampleJwtTwoSegments + ".")]
+    [InlineData("EYJA.EYLB")]
+    [InlineData("a=1&jwt=" + SampleJwt + "&b=2")]
+    [InlineData("{\"id_token\":\"" + SampleJwt + "\"}")]
+    [InlineData("line1\n" + SampleJwt + "\nline3")]
+    [InlineData("x" + SampleJwt)]
+    [InlineData("eyJaeyJb.eyJc")]
+    [InlineData("eyJZLeyj.EYLay")]
+    [InlineData("mail@to.net")]
+    [InlineData("contact: john_doe@example.com.")]
+    [InlineData("a@b@c.io")]
+    [InlineData("USER.NAME-1@EXAMPLE.COM")]
     public void GivenASensitiveValue_WhenProcessedAsValue_ItIsRedacted(string value)
     {
         var redactor = Utils.GetDefaultRedactor(_regexTimeout);
-        Assert.True(redactor.IsValueSensitive(value));
+        redactor.IsValueSensitive(value).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9")]
+    [InlineData("eyJabc.notjwt")]
+    [InlineData("hello world")]
+    [InlineData("a@b")]
+    [InlineData("user@example.c")]
+    public void GivenANonSensitiveValue_WhenProcessedAsValue_ItIsNotRedacted(string value)
+    {
+        var redactor = Utils.GetDefaultRedactor(_regexTimeout);
+        redactor.IsValueSensitive(value).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0.0)]
+    public void GivenCrafted32KbInput_WhenProcessedAsValue_ItIsNotSensitiveAndDoesNotTimeout(double? timeoutMs)
+    {
+        var redactor = Utils.GetDefaultRedactor(timeoutMs);
+        var repeatedJwtPrefix = RepeatToLength("eyJ", 32_768);
+        var repeatedEmailChars = new string('a', 32_768);
+
+        redactor.IsValueSensitive(repeatedJwtPrefix).Should().BeFalse();
+        redactor.IsValueSensitive(repeatedEmailChars).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(32_768)]
+    [InlineData(131_072)]
+    public void GivenCraftedLargeInput_WhenMatchingRedactionPatternsDirectly_DoesNotMatchOrTimeout(int size)
+    {
+        var repeatedJwtPrefix = RepeatToLength("eyJ", size);
+        var singleJwtPrefix = "eyJ" + new string('a', size - 3);
+        var repeatedEmailChars = new string('a', size);
+        var timeout = TimeSpan.FromMilliseconds(200);
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.Compiled;
+
+        var defaultValuesRegex = new Regex(IastSettings.DefaultRedactionValuesRegex, options, timeout);
+        var headerValueRegex = new Regex(HeaderInjectionTokenizer.ValuePattern, options, timeout);
+        var jsonValueRegex = new Regex(JsonTokenizer.SourceValueRegexString, options, timeout);
+
+        defaultValuesRegex.IsMatch(repeatedJwtPrefix).Should().BeFalse();
+        defaultValuesRegex.IsMatch(singleJwtPrefix).Should().BeFalse();
+        defaultValuesRegex.IsMatch(repeatedEmailChars).Should().BeFalse();
+        headerValueRegex.IsMatch(repeatedJwtPrefix).Should().BeFalse();
+        headerValueRegex.IsMatch(singleJwtPrefix).Should().BeFalse();
+        jsonValueRegex.IsMatch(repeatedJwtPrefix).Should().BeFalse();
+        jsonValueRegex.IsMatch(singleJwtPrefix).Should().BeFalse();
+    }
+
+    [Fact]
+    public void GivenValueAtOrOverMaxRedactionLength_WhenProcessedAsValue_RedactsOverLimitOnly()
+    {
+        var redactor = new EvidenceRedactor("^never-matches$", "^never-matches$", TimeSpan.FromMilliseconds(200));
+        var atLimit = new string('a', 32_768);
+        var overLimit = new string('a', 32_769);
+
+        redactor.IsValueSensitive(atLimit).Should().BeFalse();
+        redactor.IsValueSensitive(overLimit).Should().BeTrue();
+
+        var source = new Source(SourceType.RequestParameterValue, "param", overLimit);
+        redactor.Process(source);
+        source.IsRedacted.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(SampleJwt)]
+    [InlineData("eyJaeyJb.eyJc")]
+    [InlineData("eyJZLeyj.EYLay")]
+    public void GivenSensitiveJwtHeaderValue_WhenTokenizedByHeaderInjectionTokenizer_ValueIsRedacted(string jwt)
+    {
+        var tokenizer = new HeaderInjectionTokenizer(TimeSpan.FromMilliseconds(200));
+        var evidenceValue = $"X-Custom{IastModule.HeaderInjectionEvidenceSeparator}{jwt}";
+        var ranges = tokenizer.GetTokens(new Evidence(evidenceValue));
+
+        ranges.Should().ContainSingle();
+        ranges[0].Start.Should().Be("X-Custom".Length + IastModule.HeaderInjectionEvidenceSeparator.Length);
+        ranges[0].Length.Should().Be(jwt.Length);
+    }
+
+    [Fact]
+    public void GivenCraftedAndOversizedHeaderValues_WhenTokenizedByHeaderInjectionTokenizer_RedactsOversizedOnly()
+    {
+        var tokenizer = new HeaderInjectionTokenizer(TimeSpan.FromMilliseconds(200));
+        var crafted32Kb = RepeatToLength("eyJ", 32_768);
+        var oversized = new string('a', 32_769);
+
+        var craftedRanges = tokenizer.GetTokens(new Evidence($"X-Custom{IastModule.HeaderInjectionEvidenceSeparator}{crafted32Kb}"));
+        craftedRanges.Should().BeEmpty();
+
+        var oversizedRanges = tokenizer.GetTokens(new Evidence($"X-Custom{IastModule.HeaderInjectionEvidenceSeparator}{oversized}"));
+        oversizedRanges.Should().ContainSingle();
+        oversizedRanges[0].Length.Should().Be(oversized.Length);
+    }
+
+    [Theory]
+    [InlineData(SampleJwt)]
+    [InlineData("eyJaeyJb.eyJc")]
+    [InlineData("eyJZLeyj.EYLay")]
+    public void GivenSensitiveJwtJsonKey_WhenTokenizedByJsonTokenizer_KeyIsRedacted(string jwt)
+    {
+        var tokenizer = new JsonTokenizer(TimeSpan.FromMilliseconds(200));
+        var json = $"{{\"{jwt}\":\"val\"}}";
+        var ranges = tokenizer.GetTokens(new Evidence(json));
+
+        ranges.Should().Contain(r => r.Start == 2 && r.Length == jwt.Length);
+    }
+
+    [Fact]
+    public void GivenCraftedAndOversizedJsonKeys_WhenTokenizedByJsonTokenizer_RedactsOversizedOnly()
+    {
+        var tokenizer = new JsonTokenizer(TimeSpan.FromMilliseconds(200));
+        var crafted32Kb = RepeatToLength("eyJ", 32_768);
+        var oversized = new string('a', 32_769);
+
+        var craftedRanges = tokenizer.GetTokens(new Evidence($"{{\"{crafted32Kb}\":\"val\"}}"));
+        craftedRanges.Should().NotContain(r => r.Start == 2 && r.Length == crafted32Kb.Length);
+
+        var oversizedRanges = tokenizer.GetTokens(new Evidence($"{{\"{oversized}\":\"val\"}}"));
+        oversizedRanges.Should().Contain(r => r.Start == 2 && r.Length == oversized.Length);
+    }
+
+    private static string RepeatToLength(string chunk, int length)
+    {
+        var sb = new StringBuilder(length);
+        while (sb.Length < length)
+        {
+            var remaining = length - sb.Length;
+            sb.Append(remaining >= chunk.Length ? chunk : chunk.Substring(0, remaining));
+        }
+
+        return sb.ToString();
     }
 }

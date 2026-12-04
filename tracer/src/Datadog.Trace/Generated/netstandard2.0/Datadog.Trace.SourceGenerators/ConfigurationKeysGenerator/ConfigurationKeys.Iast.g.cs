@@ -73,8 +73,8 @@ internal static partial class ConfigurationKeys
         public const string RedactionValuesRegex = "DD_IAST_REDACTION_VALUE_PATTERN";
 
         /// <summary>
-        /// Configuration key for specifying a timeout in milliseconds to the execution of regexes in IAST
-        /// Default value is 200ms
+        /// Configuration key for specifying a timeout in milliseconds to the execution of regexes in IAST.
+        /// Default value is 200ms. Set to 0 to disable the timeout.
         /// </summary>
         public const string RegexTimeout = "DD_IAST_REGEXP_TIMEOUT";
 
