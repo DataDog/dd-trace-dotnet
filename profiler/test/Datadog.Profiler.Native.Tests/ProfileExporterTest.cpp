@@ -104,7 +104,7 @@ protected:
     const fs::path& UseTempOutputDirectory()
     {
         tempDir.emplace();
-        pprofDir = tempDir->Path();
+        pprofDir = tempDir->Path() / "pprof"; // The exporter must create this directory.
         return pprofDir;
     }
 
