@@ -91,7 +91,7 @@ internal sealed class ConditionConfiguration
 
         foreach (var value in values)
         {
-            if (value is not string && value is not JValue { Type: JTokenType.String })
+            if (value is not (string or JValue { Type: JTokenType.String }))
             {
                 return false;
             }
