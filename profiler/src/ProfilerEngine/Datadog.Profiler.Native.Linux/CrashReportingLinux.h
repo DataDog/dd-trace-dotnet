@@ -18,6 +18,8 @@ struct ModuleInfo
     std::string path;
     // defined in CrashReporting.h
     BuildId build_id;
+    // the line of /proc/<pid>/maps
+    std::string mapping;
 };
 
 class CrashReportingLinux : public CrashReporting

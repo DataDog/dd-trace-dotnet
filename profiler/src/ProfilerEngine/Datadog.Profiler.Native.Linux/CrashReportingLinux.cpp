@@ -62,6 +62,26 @@ int32_t CrashReportingLinux::Initialize()
         }
 
         _modules = GetModules();
+
+        // Attach the mappings that have a path (the loaded modules), to find which module contains the fault address.
+        // Anonymous mappings are not kept, to keep the report small.
+        std::vector<ddog_CharSlice> mappings;
+        mappings.reserve(_modules.size());
+        for (auto const& module : _modules)
+        {
+            mappings.push_back(libdatadog::to_char_slice(module.mapping));
+        }
+
+        // Not named /proc/self/maps: in libdatadog crash reports, that file has all the mappings,
+        // and the backend may rely on it (libdatadog RFC 0014, crash pre-diagnosis).
+        // Best effort: the report is still sent without the mappings (for example if a path is not valid UTF-8).
+        auto attachResult = ddog_crasht_CrashInfoBuilder_with_file_and_contents(
+            &_builder, libdatadog::to_char_slice("/proc/self/maps (lines with a path)"), {mappings.data(), mappings.size()});
+
+        if (attachResult.tag != DDOG_VOID_RESULT_OK)
+        {
+            ddog_Error_drop(&attachResult.err);
+        }
     }
 
     return result;
@@ -133,7 +153,7 @@ std::vector<ModuleInfo> CrashReportingLinux::GetModules()
         }
 
         auto buildId = BuildId::From(path.data());
-        modules.push_back(ModuleInfo{ start, end, baseAddress, std::move(path), std::move(buildId) });
+        modules.push_back(ModuleInfo{ start, end, baseAddress, std::move(path), std::move(buildId), std::move(line) });
     }
 
     return modules;

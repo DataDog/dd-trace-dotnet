@@ -23,7 +23,8 @@ internal unsafe interface ICrashReport : IUnknown
 
     void Panic();
 
-    int SetSignalInfo(int signal, int code);
+    // address: the fault address (si_addr), or null when it is unknown
+    int SetSignalInfo(int signal, int code, ulong* address);
 
     int ResolveStacks(int crashingThreadId, IntPtr resolveCallback, IntPtr context, out bool isSuspicious);
 

@@ -244,3 +244,98 @@ TEST(CrashReportingTest, CheckMergedCallstackButNoFusionBetweenNativeAndManaged)
         ASSERT_EQ(mergedFrames[i].method, expectedFunctions[i]);
     }
 }
+
+#ifdef LINUX
+
+#include "shared/src/native-src/dd_filesystem.hpp"
+
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <unistd.h>
+
+// Writes the crash report to a file and returns the file content (JSON)
+static std::string WriteCrashReport(CrashReporting& crashReporting)
+{
+    auto* testInfo = ::testing::UnitTest::GetInstance()->current_test_info();
+    auto outputFolder = fs::temp_directory_path() / testInfo->test_suite_name() / testInfo->name();
+    fs::remove_all(outputFolder);
+    fs::create_directories(outputFolder);
+    auto reportPath = outputFolder / "report.json";
+
+    EXPECT_EQ(crashReporting.WriteToFile(("file://" + reportPath.string()).c_str()), 0);
+
+    std::stringstream report;
+    report << std::ifstream(reportPath.string()).rdbuf();
+
+    fs::remove_all(outputFolder);
+    return report.str();
+}
+
+static std::string GetReportWithSignalInfo(int32_t signal, int32_t code, const uint64_t* address)
+{
+    std::unique_ptr<CrashReporting> crashReporting(CrashReporting::Create(getpid()));
+    EXPECT_EQ(crashReporting->Initialize(), 0);
+    EXPECT_EQ(crashReporting->SetSignalInfo(signal, code, address), 0);
+    return WriteCrashReport(*crashReporting);
+}
+
+TEST(CrashReportingTest, SetSignalInfoWithFaultAddress)
+{
+    uint64_t address = 0x1234;
+    auto report = GetReportWithSignalInfo(11 /* SIGSEGV */, 1 /* SEGV_MAPERR */, &address);
+
+    ASSERT_NE(report.find("\"si_addr\": \"0x0000000000001234\""), std::string::npos) << report;
+}
+
+TEST(CrashReportingTest, SetSignalInfoWithoutFaultAddress)
+{
+    // The CLR does not pass the address before .NET 6.0.16 and 7.0.5
+    auto report = GetReportWithSignalInfo(11 /* SIGSEGV */, 1 /* SEGV_MAPERR */, nullptr);
+
+    ASSERT_NE(report.find("\"si_signo\": 11"), std::string::npos) << report;
+    ASSERT_EQ(report.find("si_addr"), std::string::npos) << report;
+}
+
+TEST(CrashReportingTest, SetSignalInfoIgnoresAddressOfSignalWithoutFault)
+{
+    // For SIGABRT, si_addr is not the address of a fault
+    uint64_t address = 0x1234;
+    auto report = GetReportWithSignalInfo(6 /* SIGABRT */, -6 /* SI_TKILL */, &address);
+
+    ASSERT_NE(report.find("\"si_signo\": 6"), std::string::npos) << report;
+    ASSERT_EQ(report.find("si_addr"), std::string::npos) << report;
+}
+
+TEST(CrashReportingTest, ReportHasFileBackedMappings)
+{
+    std::unique_ptr<CrashReporting> crashReporting(CrashReporting::Create(getpid()));
+    ASSERT_EQ(crashReporting->Initialize(), 0);
+
+    auto report = WriteCrashReport(*crashReporting);
+    ASSERT_NE(report.find("\"/proc/self/maps (lines with a path)\": ["), std::string::npos) << report;
+
+    // The report has the mappings of the test executable, and no anonymous mapping
+    auto executable = fs::read_symlink("/proc/self/exe").string();
+    auto executableMappings = 0;
+
+    std::ifstream maps("/proc/self/maps");
+    std::string line;
+    while (std::getline(maps, line))
+    {
+        auto isInReport = report.find("\"" + line + "\"") != std::string::npos;
+
+        if (line.find(executable) != std::string::npos)
+        {
+            ASSERT_TRUE(isInReport) << line;
+            executableMappings++;
+        }
+        else if (line.find_first_of("/[") == std::string::npos)
+        {
+            ASSERT_FALSE(isInReport) << line;
+        }
+    }
+
+    ASSERT_GT(executableMappings, 0);
+}
+#endif

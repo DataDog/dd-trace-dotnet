@@ -105,7 +105,8 @@ public:
     virtual int32_t STDMETHODCALLTYPE GetLastError(const char** message, int32_t* length) = 0;
     // only for tests
     virtual int32_t STDMETHODCALLTYPE Panic() = 0;
-    virtual int32_t STDMETHODCALLTYPE SetSignalInfo(int32_t signal, int32_t code) = 0;
+    // address: the fault address (si_addr), or nullptr when it is unknown
+    virtual int32_t STDMETHODCALLTYPE SetSignalInfo(int32_t signal, int32_t code, const uint64_t* address) = 0;
     virtual int32_t STDMETHODCALLTYPE ResolveStacks(int32_t crashingThreadId, ResolveManagedCallstack resolveCallback, void* context, bool* isSuspicious) = 0;
     virtual int32_t STDMETHODCALLTYPE SetMetadata(const char* libraryName, const char* libraryVersion, const char* family, Tag* tags, int32_t tagCount) = 0;
     virtual int32_t STDMETHODCALLTYPE Send() = 0;
@@ -128,7 +129,7 @@ public:
     int32_t STDMETHODCALLTYPE GetLastError(const char** message, int32_t* length) override;
     int32_t STDMETHODCALLTYPE Initialize() override;
     int32_t STDMETHODCALLTYPE Panic() override;
-    int32_t STDMETHODCALLTYPE SetSignalInfo(int32_t signal, int32_t code) override;
+    int32_t STDMETHODCALLTYPE SetSignalInfo(int32_t signal, int32_t code, const uint64_t* address) override;
     int32_t STDMETHODCALLTYPE ResolveStacks(int32_t crashingThreadId, ResolveManagedCallstack resolveCallback, void* context, bool* isSuspicious) override;
     int32_t STDMETHODCALLTYPE SetMetadata(const char* libraryName, const char* libraryVersion, const char* family, Tag* tags, int32_t tagCount) override;
     int32_t STDMETHODCALLTYPE Send() override;
