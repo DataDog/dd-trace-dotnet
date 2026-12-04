@@ -719,6 +719,17 @@ supportedConfigurations:
     documentation: |-
       Enables data streams monitoring support
       <see cref="Datadog.Trace.Configuration.TracerSettings.IsDataStreamsMonitoringEnabled"/>
+  DD_DATA_STREAMS_LEGACY_ENCODING_BEHAVIOR_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'false'
+    product: DataStreamsMonitoring
+    const_name: LegacyEncodingBehaviorEnabled
+    documentation: |-
+      Configuration key for restoring the legacy double Base64 encoding of the Data Streams pathway context in SQS and SNS messages.
+      Enable while consumers still run a tracer version older than 3.55.0.
+      <see cref="Datadog.Trace.Configuration.TracerSettings.IsDataStreamsLegacyEncodingBehaviorEnabled"/>
   DD_DATA_STREAMS_LEGACY_HEADERS:
   - implementation: A
     scope: managed
@@ -1336,10 +1347,10 @@ supportedConfigurations:
       Configuration key for specifying a custom regex to obfuscate source keys.
       Default value is in TracerSettings
   DD_IAST_REDACTION_VALUE_PATTERN:
-  - implementation: C
+  - implementation: J
     scope: managed
     type: string
-    default: (?i)(?:bearer\\s+[a-z0-9\\._\\-]+|glpat-[\\w\\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|ey[I-L][\\w=\\-]+\\.ey[I-L][\\w=\\-]+(?:\\.[\\w.+/=\\-]+)?|(?:[\\-]{5}BEGIN[a-z\\s]+PRIVATE\\sKEY[\\-]{5}[^\\-]+[\\-]{5}END[a-z\\s]+PRIVATE\\sKEY[\\-]{5}|ssh-rsa\\s*[a-z0-9/\\.+]{100,})|[\\w\\.-]+@[a-zA-Z\\d\\.-]+\\.[a-zA-Z]{2,})
+    default: (?:bearer\s+[a-z0-9\._\-]+|glpat-[\w\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|ey[I-L](?:(?!ey[I-L][\w=\-])[\w=\-])+\.ey[I-L][\w=\-]+(?:\.[\w.+/=\-]+)?|(?:[\-]{5}BEGIN[a-z\s]+PRIVATE\sKEY[\-]{5}[^\-]+[\-]{5}END[a-z\s]+PRIVATE\sKEY[\-]{5}|ssh-rsa\s*[a-z0-9/\.+]{100,})|(?<![\w\.-])[\w\.-]+@[a-zA-Z\d\.-]+\.[a-zA-Z]{2,})
     product: Iast
     const_name: RedactionValuesRegex
     documentation: |-
