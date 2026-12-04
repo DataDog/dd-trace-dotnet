@@ -61,7 +61,7 @@ internal static class AwsMessageAttributesHeadersAdapters
 
         private string ToJsonSafeString(string key, byte[] value)
             => key == DataStreamsPropagationHeaders.PropagationKeyBase64 && !_legacyEncodingBehaviorEnabled
-                   ? Encoding.UTF8.GetString(value)
+                   ? Encoding.ASCII.GetString(value)
                    : Convert.ToBase64String(value);
     }
 

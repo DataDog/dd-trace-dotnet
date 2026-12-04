@@ -148,7 +148,7 @@ public class ContextPropagationTests
 
         extractedTraceContext["x-datadog-parent-id"].Should().Be(scope?.Span.SpanId.ToString());
         extractedTraceContext["x-datadog-trace-id"].Should().Be(scope?.Span.TraceId.ToString());
-        extractedTraceContext["dd-pathway-ctx-base64"].As<Newtonsoft.Json.Linq.JArray>().Should().HaveCount(1);
+        extractedTraceContext["dd-pathway-ctx-base64"].Should().BeOfType<string>();
     }
 
     [Fact]
@@ -202,12 +202,33 @@ public class ContextPropagationTests
 
         extractedTraceContext["x-datadog-parent-id"].Should().Be(scope?.Span.SpanId.ToString());
         extractedTraceContext["x-datadog-trace-id"].Should().Be(scope?.Span.TraceId.ToString());
-        extractedTraceContext["dd-pathway-ctx-base64"].As<Newtonsoft.Json.Linq.JArray>().Should().HaveCount(1);
-
-        var pathway = extractedTraceContext["dd-pathway-ctx-base64"].As<Newtonsoft.Json.Linq.JArray>()[0].ToString();
+        var pathway = extractedTraceContext["dd-pathway-ctx-base64"].Should().BeOfType<string>().Subject;
         var decoded = PathwayContextEncoder.Decode(Convert.FromBase64String(pathway));
         decoded.Should().NotBeNull();
         decoded!.Value.Hash.Should().Be(scope!.Span.Context.PathwayContext!.Value.Hash);
+    }
+
+    [Fact]
+    public async Task InjectTraceIntoData_WithLegacyHeadersEnabled_DoesNotAddLegacyPathwayHeader()
+    {
+        var request = new PutRecordRequest
+        {
+            StreamName = StreamName,
+            Data = ContextPropagation.DictionaryToMemoryStream(PersonDictionary)
+        };
+
+        var proxy = request.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetLegacyHeadersEnabledTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out var tags);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        var jsonString = Encoding.UTF8.GetString(proxy.Data.ToArray());
+        var dataDictionary = JsonConvert.DeserializeObject<Dictionary<string, object>>(jsonString);
+        var extractedTraceContext = JsonConvert.DeserializeObject<Dictionary<string, object>>(dataDictionary[DatadogKey].ToString());
+
+        extractedTraceContext.Should().ContainKey("dd-pathway-ctx-base64");
+        extractedTraceContext.Should().NotContainKey("dd-pathway-ctx");
     }
 
     [Fact]
@@ -275,6 +296,18 @@ public class ContextPropagationTests
     private static ScopedTracer GetTracer(string schemaVersion = "v1")
     {
         var settings = TracerSettings.Create(new() { { ConfigurationKeys.MetadataSchemaVersion, schemaVersion } });
+        var writerMock = new Mock<IAgentWriter>();
+        var samplerMock = new Mock<ITraceSampler>();
+        return TracerHelper.Create(settings, writerMock.Object, samplerMock.Object);
+    }
+
+    private static ScopedTracer GetLegacyHeadersEnabledTracer()
+    {
+        var settings = TracerSettings.Create(new()
+        {
+            { ConfigurationKeys.DataStreamsMonitoring.Enabled, true },
+            { ConfigurationKeys.DataStreamsMonitoring.LegacyHeadersEnabled, true },
+        });
         var writerMock = new Mock<IAgentWriter>();
         var samplerMock = new Mock<ITraceSampler>();
         return TracerHelper.Create(settings, writerMock.Object, samplerMock.Object);
