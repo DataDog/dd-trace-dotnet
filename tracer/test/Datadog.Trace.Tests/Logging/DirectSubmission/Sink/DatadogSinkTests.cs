@@ -6,10 +6,13 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Datadog.Trace.ClrProfiler.AutoInstrumentation.Logging.Serilog.DirectSubmission;
+using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging.DirectSubmission;
 using Datadog.Trace.Logging.DirectSubmission.Formatting;
 using Datadog.Trace.Logging.DirectSubmission.Sink;
@@ -18,6 +21,9 @@ using Datadog.Trace.TestHelpers;
 using FluentAssertions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
+using Newtonsoft.Json.Linq;
+using Serilog.Events;
+using Serilog.Parsing;
 using Xunit;
 
 namespace Datadog.Trace.Tests.Logging.DirectSubmission.Sink
@@ -95,6 +101,22 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission.Sink
         }
 
         [Fact]
+        public async Task SinkSendsSerilogEventWithCustomCollectionProperty()
+        {
+            const string message = "Received payload";
+            var entry = new KeyValuePair<ScalarValue, LogEventPropertyValue>(new ScalarValue(1), new ScalarValue(42));
+
+            var log = await SubmitSerilogLog(
+                message,
+                new LogEventProperty("Payload", new CustomCollectionValue()),
+                new LogEventProperty("Details", new DictionaryValue([entry])));
+
+            log.Value<string>("@m").Should().Be(message);
+            log.Value<string>("Payload").Should().Be("custom collection");
+            log["Details"].Value<int>("1").Should().Be(42);
+        }
+
+        [Fact]
         public async Task SinkSendsMultipleBatches()
         {
             var logsApi = new TestLogsApi();
@@ -162,6 +184,29 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission.Sink
             await sink.RunOneIterationAsync(noDelay: true);
 
             logsApi.Logs.Should().HaveCount(FailuresBeforeCircuitBreak);
+        }
+
+        private static async Task<JToken> SubmitSerilogLog(string message, params LogEventProperty[] properties)
+        {
+            // Use a literal message so the payload is first formatted by RenderProperties.
+            var logEvent = new LogEvent(
+                DateTimeOffset.UtcNow,
+                LogEventLevel.Information,
+                exception: null,
+                new MessageTemplateParser().Parse(message),
+                properties);
+            var submission = new SerilogDirectSubmissionLogEvent(logEvent.DuckCast<ILogEvent>());
+
+            var logsApi = new TestLogsApi();
+            var options = new BatchingSinkOptions(batchSizeLimit: 2, queueLimit: DefaultQueueLimit, period: TinyWait);
+            using var formatter = LogSettingsHelper.GetFormatter();
+            await using var sink = new DirectSubmissionLogSink(logsApi, formatter, options, oversizeLogCallback: null, sinkDisabledCallback: null, startBackgroundLoop: false);
+
+            // Go through the sink's batch serializer so the test catches the whole event being dropped.
+            await sink.EmitBatchForTesting(new Queue<DirectSubmissionLogEvent>([submission]));
+
+            var batch = logsApi.Logs.Should().ContainSingle().Subject;
+            return JArray.Parse(Encoding.UTF8.GetString(batch.Logs.Array)).Should().ContainSingle().Subject;
         }
 
         internal class TestLogEvent : DirectSubmissionLogEvent
@@ -235,6 +280,15 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission.Sink
             }
 
             public void Start() => _sink.Start();
+        }
+
+        private sealed class CustomCollectionValue : LogEventPropertyValue
+        {
+            // The dictionary duck type matches Elements, but serialization also needs a Key on each entry.
+            public IReadOnlyList<LogEventPropertyValue> Elements { get; } = [new ScalarValue(42)];
+
+            public override void Render(TextWriter output, string format = null, IFormatProvider formatProvider = null)
+                => output.Write("custom collection");
         }
     }
 }

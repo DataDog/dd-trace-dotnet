@@ -103,7 +103,8 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Logging.Serilog.DirectSu
                 return;
             }
 
-            if (value.TryDuckCast<DictionaryValueDuck>(out var dictionary))
+            // Custom property values can also expose Elements, so check the collection before reading key/value entries.
+            if (value.TryDuckCast<DictionaryValueDuck>(out var dictionary) && dictionary.Elements is IDictionary)
             {
                 FormatDictionary(writer, dictionary.Elements);
                 return;
