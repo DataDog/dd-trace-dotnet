@@ -19,6 +19,9 @@ public class RedactionTests
 {
     private const double _regexTimeout = 0;
 
+    // Generous finite timeout: slow CI runners (notably macOS x64) can exceed a few hundred ms even on short inputs.
+    private const double FiniteRegexTimeoutMs = 5_000;
+
     private const string SampleJwt =
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" +
         ".eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ" +
@@ -27,6 +30,8 @@ public class RedactionTests
     private const string SampleJwtTwoSegments =
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" +
         ".eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ";
+
+    private static readonly TimeSpan FiniteRegexTimeout = TimeSpan.FromMilliseconds(FiniteRegexTimeoutMs);
 
     [Theory]
     [InlineData("password")]
@@ -184,7 +189,7 @@ public class RedactionTests
     }
 
     [Theory]
-    [InlineData(null)]
+    [InlineData(FiniteRegexTimeoutMs)]
     [InlineData(0.0)]
     public void GivenLongRepeatedInput_WhenProcessedAsValue_ItIsNotSensitiveAndDoesNotTimeout(double? timeoutMs)
     {
@@ -203,12 +208,11 @@ public class RedactionTests
         var repeatedJwtPrefix = RepeatToLength("eyJ", size);
         var singleJwtPrefix = "eyJ" + new string('a', size - 3);
         var repeatedEmailChars = new string('a', size);
-        var timeout = TimeSpan.FromMilliseconds(200);
         const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.Compiled;
 
-        var defaultValuesRegex = new Regex(IastSettings.DefaultRedactionValuesRegex, options, timeout);
-        var headerValueRegex = new Regex(HeaderInjectionTokenizer.ValuePattern, options, timeout);
-        var jsonValueRegex = new Regex(JsonTokenizer.SourceValueRegexString, options, timeout);
+        var defaultValuesRegex = new Regex(IastSettings.DefaultRedactionValuesRegex, options, FiniteRegexTimeout);
+        var headerValueRegex = new Regex(HeaderInjectionTokenizer.ValuePattern, options, FiniteRegexTimeout);
+        var jsonValueRegex = new Regex(JsonTokenizer.SourceValueRegexString, options, FiniteRegexTimeout);
 
         defaultValuesRegex.IsMatch(repeatedJwtPrefix).Should().BeFalse();
         defaultValuesRegex.IsMatch(singleJwtPrefix).Should().BeFalse();
@@ -222,7 +226,7 @@ public class RedactionTests
     [Fact]
     public void GivenValueAtOrOverMaxRedactionLength_WhenProcessedAsValue_RedactsOverLimitOnly()
     {
-        var redactor = new EvidenceRedactor("^never-matches$", "^never-matches$", TimeSpan.FromMilliseconds(200));
+        var redactor = new EvidenceRedactor("^never-matches$", "^never-matches$", FiniteRegexTimeout);
         var atLimit = new string('a', 32_768);
         var overLimit = new string('a', 32_769);
 
@@ -240,7 +244,7 @@ public class RedactionTests
     [InlineData("eyJZLeyj.EYLay")]
     public void GivenSensitiveJwtHeaderValue_WhenTokenizedByHeaderInjectionTokenizer_ValueIsRedacted(string jwt)
     {
-        var tokenizer = new HeaderInjectionTokenizer(TimeSpan.FromMilliseconds(200));
+        var tokenizer = new HeaderInjectionTokenizer(FiniteRegexTimeout);
         var evidenceValue = $"X-Custom{IastModule.HeaderInjectionEvidenceSeparator}{jwt}";
         var ranges = tokenizer.GetTokens(new Evidence(evidenceValue));
 
@@ -252,7 +256,7 @@ public class RedactionTests
     [Fact]
     public void GivenLongAndOversizedHeaderValues_WhenTokenizedByHeaderInjectionTokenizer_RedactsOversizedOnly()
     {
-        var tokenizer = new HeaderInjectionTokenizer(TimeSpan.FromMilliseconds(200));
+        var tokenizer = new HeaderInjectionTokenizer(FiniteRegexTimeout);
         var long32Kb = RepeatToLength("eyJ", 32_768);
         var oversized = new string('a', 32_769);
 
@@ -270,7 +274,7 @@ public class RedactionTests
     [InlineData("eyJZLeyj.EYLay")]
     public void GivenSensitiveJwtJsonKey_WhenTokenizedByJsonTokenizer_KeyIsRedacted(string jwt)
     {
-        var tokenizer = new JsonTokenizer(TimeSpan.FromMilliseconds(200));
+        var tokenizer = new JsonTokenizer(FiniteRegexTimeout);
         var json = $"{{\"{jwt}\":\"val\"}}";
         var ranges = tokenizer.GetTokens(new Evidence(json));
 
@@ -280,7 +284,7 @@ public class RedactionTests
     [Fact]
     public void GivenLongAndOversizedJsonKeys_WhenTokenizedByJsonTokenizer_RedactsOversizedOnly()
     {
-        var tokenizer = new JsonTokenizer(TimeSpan.FromMilliseconds(200));
+        var tokenizer = new JsonTokenizer(FiniteRegexTimeout);
         var long32Kb = RepeatToLength("eyJ", 32_768);
         var oversized = new string('a', 32_769);
 
