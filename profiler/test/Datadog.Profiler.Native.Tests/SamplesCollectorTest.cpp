@@ -21,6 +21,7 @@
 #include <condition_variable>
 #include <list>
 #include <mutex>
+#include <thread>
 
 using ::testing::_;
 using ::testing::AtLeast;
@@ -69,6 +70,7 @@ public:
         auto samples = std::make_unique<FakeSamples>(CreateSamples(_runtimeId, _nbSamples));
         {
             std::lock_guard<std::mutex> lock(_mutex);
+            _lastCallerThreadId = std::this_thread::get_id();
             _calls.fetch_add(1, std::memory_order_release);
         }
         _cv.notify_all();
@@ -81,7 +83,13 @@ public:
         return _calls.load(std::memory_order_acquire);
     }
 
-    bool WaitForCalls(int minCalls, std::chrono::milliseconds timeout = DefaultWaitTimeout)
+    std::thread::id GetLastCallerThreadId() const
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        return _lastCallerThreadId;
+    }
+
+    bool WaitForCalls(int minCalls, std::chrono::nanoseconds timeout = DefaultWaitTimeout)
     {
         std::unique_lock<std::mutex> lock(_mutex);
         return _cv.wait_for(lock, timeout, [this, minCalls] {
@@ -120,8 +128,9 @@ private:
     std::string_view _runtimeId;
     int _nbSamples;
     std::atomic<int> _calls{0};
-    std::mutex _mutex;
+    mutable std::mutex _mutex;
     std::condition_variable _cv;
+    std::thread::id _lastCallerThreadId{};
 };
 
 class ScopedCollectorStop
@@ -182,8 +191,10 @@ TEST(SamplesCollectorTest, MustCollectSamplesFromTwoProviders)
 
     auto exportsCount = samplesProvider.GetNbCalls();
     ASSERT_GE(exportsCount, 2);
+    ASSERT_EQ(samplesProvider.GetLastCallerThreadId(), std::this_thread::get_id());
     auto exportsCount2 = samplesProvider2.GetNbCalls();
     ASSERT_GE(exportsCount2, 2);
+    ASSERT_EQ(samplesProvider2.GetLastCallerThreadId(), std::this_thread::get_id());
 
     uint32_t samplesCount1 = 0;
     uint32_t samplesCount2 = 0;
@@ -248,8 +259,10 @@ TEST(SamplesCollectorTest, MustCollectSamplesFromProviderAndBatchedProvider)
 
     auto exportsCount = samplesProvider.GetNbCalls();
     ASSERT_GE(exportsCount, 2); // at least 1 at work time + 1 at stop time
+    ASSERT_EQ(samplesProvider.GetLastCallerThreadId(), std::this_thread::get_id());
     auto exportsCount2 = batchedSamplesProvider.GetNbCalls();
     ASSERT_EQ(exportsCount2, 1); // 1 at export time
+    ASSERT_EQ(batchedSamplesProvider.GetLastCallerThreadId(), std::this_thread::get_id());
 
     uint32_t samplesCount1 = 0;
     uint32_t samplesCount2 = 0;
@@ -307,9 +320,12 @@ TEST(SamplesCollectorTest, MustStopCollectingSamples)
 
     auto exportsCount = samplesProvider.GetNbCalls();
     ASSERT_GE(exportsCount, 2);
+    ASSERT_EQ(samplesProvider.GetLastCallerThreadId(), std::this_thread::get_id());
 
-    // Stop() joins both background threads synchronously; calling Stop() again is a no-op.
+    // Stop() joins both background threads synchronously; calling Stop() again is a no-op,
+    // and waiting past several collection periods confirms no background worker is still polling.
     ASSERT_FALSE(collector.Stop());
+    ASSERT_FALSE(samplesProvider.WaitForCalls(exportsCount + 1, 3 * SamplesCollector::CollectingPeriod));
     ASSERT_EQ(samplesProvider.GetNbCalls(), exportsCount);
 }
 
@@ -369,8 +385,12 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
     // The exporter thread waits out the upload interval, so only Stop exports.
     EXPECT_CALL(mockExporter, Export(false)).Times(0);
     EXPECT_CALL(mockExporter, Export(true))
-        .WillRepeatedly(Invoke([&exportCount](bool) {
-            ++exportCount;
+        .WillRepeatedly(Invoke([&mutex, &cv, &exportCount](bool) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                ++exportCount;
+            }
+            cv.notify_one();
             return true;
         }));
 
@@ -400,20 +420,35 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
 
     ASSERT_TRUE(collector.Stop());
 
-    ASSERT_EQ(exportCount, 1);
+    int addCountAfterStop = 0;
+    int exportCountAfterStop = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        addCountAfterStop = addCount;
+        exportCountAfterStop = exportCount;
+    }
+
+    ASSERT_EQ(exportCountAfterStop, 1);
     ASSERT_TRUE(metricsSender.WasCounterCalled());
     ASSERT_EQ(metricsSender.GetCounterCallCount(), 1u);
     ASSERT_FALSE(metricsSender.WasGaugeCalled());
     ASSERT_EQ(metricsSender.GetGaugeCallCount(), 0u);
 
-    auto addCountAfterStop = addCount;
-    auto exportCountAfterStop = exportCount;
-
-    // Stop() joins both background threads synchronously; calling Stop() again is a no-op.
+    // Stop() joins both background threads synchronously; calling Stop() again is a no-op,
+    // and waiting past several collection periods confirms no further Add/Export calls occur.
     ASSERT_FALSE(collector.Stop());
 
-    ASSERT_EQ(addCount, addCountAfterStop);
-    ASSERT_EQ(exportCount, exportCountAfterStop);
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        ASSERT_FALSE(cv.wait_for(
+            lock,
+            3 * SamplesCollector::CollectingPeriod,
+            [&addCount, &exportCount, addCountAfterStop, exportCountAfterStop] {
+                return addCount > addCountAfterStop || exportCount > exportCountAfterStop;
+            }));
+        ASSERT_EQ(addCount, addCountAfterStop);
+        ASSERT_EQ(exportCount, exportCountAfterStop);
+    }
 }
 
 TEST(SamplesCollectorTest, MustNotFailWhenAddingSampleThrows)

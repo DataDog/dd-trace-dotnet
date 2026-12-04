@@ -107,6 +107,7 @@ TEST(ProfileTest, CreateProfileReturnsNullOnEmptyValueTypes)
 TEST(ProfileTest, ScopedSampleValuesCountRestoresPreviousValue)
 {
     auto const initialCount = Sample::ValuesCount;
+    ASSERT_EQ(initialCount, 16u);
     {
         ScopedSampleValuesCount outer(3);
         ASSERT_EQ(Sample::ValuesCount, 3u);
@@ -116,6 +117,10 @@ TEST(ProfileTest, ScopedSampleValuesCountRestoresPreviousValue)
         }
         ASSERT_EQ(Sample::ValuesCount, 3u);
     }
+    ASSERT_EQ(Sample::ValuesCount, initialCount);
+
+    auto sample = ::CreateSample("rid", {{"module", "frame"}}, {{"label", "value"}}, 42);
+    ASSERT_EQ(sample->GetValues().size(), 1u);
     ASSERT_EQ(Sample::ValuesCount, initialCount);
 }
 
