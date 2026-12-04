@@ -484,17 +484,16 @@ partial class Build : NukeBuild
             AbsolutePath sysrootDirectory = useMuslSysroot
                                                 ? (AbsolutePath)$"/sysroot/{arch}-musl"
                                                 : (AbsolutePath)$"/sysroot/{arch}-glibc217";
-            AbsolutePath toolchainLibDirectory = useMuslSysroot
-                                                     ? sysrootDirectory / "usr" / "lib" / "gcc" / $"{arch}-alpine-linux-musl" / "12.2.1"
-                                                     : sysrootDirectory / (IsArm64 ? "devtoolset10" : "devtoolset11") / "lib";
+            // glibc only: the Developer Toolset folder is outside clang's GCC search path. The musl sysroot keeps Alpine's layout.
+            AbsolutePath glibc217ToolchainLibDirectory = sysrootDirectory / (IsArm64 ? "devtoolset10" : "devtoolset11") / "lib";
             if (useGlibc217Sysroot)
             {
-                Assert.DirectoryExists(toolchainLibDirectory, "The harvested glibc 2.17 sysroot is missing. It is provided by ubuntu.dockerfile.");
+                Assert.DirectoryExists(glibc217ToolchainLibDirectory, "The harvested glibc 2.17 sysroot is missing. It is provided by ubuntu.dockerfile.");
             }
 
             if (useMuslSysroot)
             {
-                Assert.DirectoryExists(toolchainLibDirectory, "The harvested musl sysroot, or its gcc 12.2.1 folder, is missing. It is provided by alpine.dockerfile.");
+                Assert.DirectoryExists(sysrootDirectory, "The harvested musl sysroot is missing. It is provided by alpine.dockerfile.");
             }
 
             DotNetPublish(x => x
@@ -506,9 +505,10 @@ partial class Build : NukeBuild
                 .SetOutput(publishFolder)
                 .When(useSysroot, o => o
                     .SetProperty("SysRoot", sysrootDirectory)
-                    .SetProperty("SysrootToolchainLibPath", toolchainLibDirectory)
                     // Only the sysroot validations need the decompressed copy; ordinary publishes must not run upx -d.
-                    .SetProperty("UncompressedNativeBinaryPath", GetUncompressedDdDotnetPath(rid))));
+                    .SetProperty("UncompressedNativeBinaryPath", GetUncompressedDdDotnetPath(rid)))
+                .When(useGlibc217Sysroot, o => o
+                    .SetProperty("Glibc217ToolchainLibPath", glibc217ToolchainLibDirectory)));
 
             var file = IsWin ? "dd-dotnet.exe" : "dd-dotnet";
             CopyFileToDirectory(publishFolder / file, MonitoringHomeDirectory / rid, FileExistsPolicy.Overwrite);
