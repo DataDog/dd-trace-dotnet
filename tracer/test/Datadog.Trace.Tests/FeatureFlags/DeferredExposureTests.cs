@@ -280,7 +280,7 @@ public class DeferredExposureTests
     {
         var flags = Flags(doLog: true);
         var root = DependentRoot(doLog: true);
-        var conditions = root.Allocations![0].Rules![0].Conditions!;
+        var conditions = root.Allocations![0].Rules![0]!.Conditions!;
         conditions.Add(conditions[0]);
         flags["root"] = root;
         using var module = Module(flags);
@@ -368,7 +368,31 @@ public class DeferredExposureTests
         var dependency = metadata.DependencyTelemetry.Should().ContainSingle().Subject;
         dependency["flagKey"].Should().Be("flag");
         dependency["errorCode"].Should().Be("FLAG_NOT_FOUND");
+        dependency["errorMessage"].Should().Be("prerequisite flag is missing");
         dependency.Keys.Should().NotContain("exposureEligible");
+    }
+
+    [Fact]
+    public void FailedIntermediateDependencyCarriesItsPropagatedDiagnostic()
+    {
+        var middle = DependentRoot(doLog: false);
+        middle.Key = "middle";
+        var root = DependentRoot(doLog: false);
+        root.Allocations![0].Rules![0]!.Conditions![0].FlagEvaluation!.Key = "middle";
+        var flags = new FlagCollection { ["middle"] = middle, ["root"] = root };
+        using var module = Module(flags);
+
+        var evaluation = module.Evaluate("root", FeatureFlagsValueType.String, "default", "user", null, deferExposure: true);
+
+        evaluation.Error.Should().Be("GENERAL");
+        var dependencies = evaluation.FlagMetadata.Should().BeOfType<DeferredExposureMetadata>().Subject.DependencyTelemetry!;
+        dependencies.Select(dependency => dependency["flagKey"]).Should().BeEquivalentTo(new object?[] { "middle", "flag" });
+        var propagated = dependencies.Single(dependency => Equals(dependency["flagKey"], "middle"));
+        propagated["errorCode"].Should().Be("GENERAL");
+        propagated["errorMessage"].Should().Be("prerequisite flag is missing");
+        var missing = dependencies.Single(dependency => Equals(dependency["flagKey"], "flag"));
+        missing["errorCode"].Should().Be("FLAG_NOT_FOUND");
+        missing["errorMessage"].Should().Be("prerequisite flag is missing");
     }
 
     [Fact]

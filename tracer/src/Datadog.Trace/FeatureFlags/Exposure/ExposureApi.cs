@@ -232,8 +232,9 @@ internal sealed class ExposureApi : IDisposable
     /// <summary>
     /// Records the subject and returns whether this exposure repeats one already recorded: the same
     /// flag, allocation, variant and serial id. The exposure is queued for Datadog only when it is
-    /// new and Datadog logging is enabled; the cache records either way, so customers recording
-    /// exposures themselves see the same verdicts with logging off.
+    /// new and Datadog logging is enabled; an exposure rejected by the bounded queue is not recorded,
+    /// so it can be retried. With Datadog logging off the cache still records exposures, so customers
+    /// recording them themselves receive the same deduplication verdicts.
     /// </summary>
     public ExposureRecordResult SendExposure(in ExposureEvent exposure)
     {
@@ -246,8 +247,16 @@ internal sealed class ExposureApi : IDisposable
             stopped = _disposed;
             if (!stopped)
             {
-                isNew = _exposureCache.Add(exposure);
-                if (isNew && _datadogLoggingEnabled)
+                if (!_datadogLoggingEnabled)
+                {
+                    isNew = _exposureCache.Add(exposure);
+                }
+                else if (_exposureCache.Contains(exposure))
+                {
+                    // Preserve the cache's LRU behavior for repeats without admitting another event.
+                    _exposureCache.Add(exposure);
+                }
+                else
                 {
                     _queueAdmissionCallback?.Invoke();
                     lock (_exposures)
@@ -256,6 +265,7 @@ internal sealed class ExposureApi : IDisposable
                         if (!full)
                         {
                             _exposures.Enqueue(exposure);
+                            isNew = _exposureCache.Add(exposure);
                         }
                     }
                 }
@@ -303,7 +313,7 @@ internal sealed class ExposureApi : IDisposable
                 exposure.Subject.Id);
         }
 
-        return stopped ? ExposureRecordResult.NotRecorded : isNew ? ExposureRecordResult.New : ExposureRecordResult.Repeat;
+        return stopped || full ? ExposureRecordResult.NotRecorded : isNew ? ExposureRecordResult.New : ExposureRecordResult.Repeat;
     }
 
     private sealed class ExposuresRequest(Dictionary<string, string> context, List<ExposureEvent> exposures)

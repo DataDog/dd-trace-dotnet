@@ -5,11 +5,13 @@
 
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using Datadog.Trace.FeatureFlags.Exposure;
 using Datadog.Trace.FeatureFlags.Exposure.Model;
+using Datadog.Trace.SourceGenerators;
 
 namespace Datadog.Trace.FeatureFlags
 {
@@ -28,6 +30,7 @@ namespace Datadog.Trace.FeatureFlags
         private Dictionary<string, IDictionary<string, object?>>? _eligibleDependencyTelemetry;
         private int _state; // 0 until an exposure is pending
 
+        [TestingOnly]
         internal DeferredExposureMetadata()
         {
         }
@@ -53,7 +56,7 @@ namespace Datadog.Trace.FeatureFlags
                  && record.TryGetValue("exposureEligible", out var isEligible)
                  && isEligible is true)
                 {
-                    eligible ??= new Dictionary<string, IDictionary<string, object?>>(System.StringComparer.Ordinal);
+                    eligible ??= new Dictionary<string, IDictionary<string, object?>>(StringComparer.Ordinal);
                     // Memoized prerequisites normally produce one record. Keep the first record
                     // if a malformed batch contains a duplicate, matching the previous scan.
 #if NETCOREAPP3_1_OR_GREATER
