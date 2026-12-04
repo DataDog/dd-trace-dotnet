@@ -53,7 +53,7 @@ namespace Samples.Computer01
                 // InstrumentedTier CallCountingStub reaches threshold immediately) and otherwise
                 // poke lightly so [Trace] spans do not starve the background Tiered JIT thread.
                 var pollSw = Stopwatch.StartNew();
-                var deadline = TimeSpan.FromSeconds(20);
+                var deadline = TimeSpan.FromSeconds(5);
                 var lastObservedLoads = listener.OuterLoads + listener.MiddleLoads + listener.WorkerLoads;
                 while (!listener.AllPromoted && pollSw.Elapsed < deadline && !IsEventSet())
                 {
