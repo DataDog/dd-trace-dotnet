@@ -6,7 +6,6 @@
 #nullable enable
 
 using System;
-using System.Linq;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 
@@ -159,7 +158,7 @@ internal sealed class FlagCollectionJsonConverter : JsonConverter<FlagCollection
 
         if (condition.Operator is ConditionOperator.ONE_OF or ConditionOperator.NOT_ONE_OF)
         {
-            return condition.Value is JArray values && values.All(value => value.Type == JTokenType.String);
+            return condition.Value is JArray;
         }
 
         if (condition.Operator is ConditionOperator.SEMVER_EQ
