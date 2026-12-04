@@ -10,14 +10,12 @@ using System.Collections.Generic;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.OpenTelemetry.Metrics;
 using FluentAssertions;
 using Xunit;
 using AnyValue = OpenTelemetry.Proto.Common.V1.AnyValue;
-using KeyValue = OpenTelemetry.Proto.Common.V1.KeyValue;
 using MetricsData = OpenTelemetry.Proto.Metrics.V1.MetricsData;
 using NumberDataPoint = OpenTelemetry.Proto.Metrics.V1.NumberDataPoint;
 using OtlpMetric = OpenTelemetry.Proto.Metrics.V1.Metric;
@@ -115,8 +113,7 @@ public class OtlpMetricsSerializerTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [CombinatorialData]
     public void BooleanAttributesPreserveTheirTypeAndValue(bool value)
     {
         SerializeAttributes(value).Should().AllSatisfy(attribute =>
@@ -197,49 +194,45 @@ public class OtlpMetricsSerializerTests
         }
     }
 
-    [Theory]
-    [InlineData("en-US")]
-    [InlineData("fr-FR")]
-    public void PrimitiveOverloadsMatchBoxedAttributeEncoding(string cultureName)
+    [Fact]
+    public void ByteArrayAttributesUseBytesValue()
     {
-        var originalCulture = CultureInfo.CurrentCulture;
-        try
+        SerializeAttributes(new byte[] { 1, 2, 3 }).Should().AllSatisfy(attribute =>
         {
-            CultureInfo.CurrentCulture = new CultureInfo(cultureName);
+            attribute.ValueCase.Should().Be(AnyValue.ValueOneofCase.BytesValue);
+            attribute.BytesValue.ToByteArray().Should().Equal(1, 2, 3);
+        });
+    }
 
-            AssertSameEncoding(long.MinValue);
-            AssertSameEncoding(long.MaxValue);
-            AssertSameEncoding(0L);
-            AssertSameEncoding(1.5d);
-            AssertSameEncoding(true);
-            AssertSameEncoding(false);
-            AssertSameEncoding("value");
-            AssertSameEncoding(string.Empty);
-            AssertSameEncoding<string>(null);
-            AssertSameEncoding(0UL);
-            AssertSameEncoding(ulong.MaxValue);
-            AssertSameEncoding('A');
-            AssertSameEncoding('\0');
-            AssertSameEncoding(-1234.50m);
-            AssertSameEncoding(new IntPtr(-123));
-            AssertSameEncoding(new UIntPtr(123));
-        }
-        finally
+    [Fact]
+    public void ArrayAttributesUseArrayValue()
+    {
+        SerializeAttributes(new object[] { 1, "two", 3.5, true, null }).Should().AllSatisfy(attribute =>
         {
-            CultureInfo.CurrentCulture = originalCulture;
-        }
+            attribute.ValueCase.Should().Be(AnyValue.ValueOneofCase.ArrayValue);
+            attribute.ArrayValue.Values.Select(v => v.ValueCase).Should().Equal(
+                AnyValue.ValueOneofCase.IntValue,
+                AnyValue.ValueOneofCase.StringValue,
+                AnyValue.ValueOneofCase.DoubleValue,
+                AnyValue.ValueOneofCase.BoolValue,
+                AnyValue.ValueOneofCase.None);
+            attribute.ArrayValue.Values[0].IntValue.Should().Be(1);
+            attribute.ArrayValue.Values[1].StringValue.Should().Be("two");
+            attribute.ArrayValue.Values[2].DoubleValue.Should().Be(3.5);
+            attribute.ArrayValue.Values[3].BoolValue.Should().BeTrue();
+        });
+    }
 
-        static void AssertSameEncoding<T>(T value)
+    [Fact]
+    public void NestedArrayAttributesStringifyInsteadOfRecursing()
+    {
+        // Matches OpenTelemetry's TagWriter, which caps array expansion at a single level.
+        SerializeAttributes(new object[] { new[] { 1, 2 } }).Should().AllSatisfy(attribute =>
         {
-            var serializer = new OtlpMetricsSerializer(TracerSettings.Create(new()));
-            var method = typeof(OtlpMetricsSerializer).GetMethod(
-                "SerializeKeyValue", BindingFlags.Instance | BindingFlags.NonPublic, null, [typeof(string), typeof(T)], null);
-            // A typed delegate exercises each primitive overload without boxing the call argument.
-            var serialize = method.CreateDelegate<Func<string, T, byte[]>>(serializer);
-            var actual = KeyValue.Parser.ParseFrom(serialize("attribute", value)).Value;
-
-            SerializeAttributes(value).Should().AllSatisfy(attribute => attribute.Should().Be(actual));
-        }
+            var element = attribute.ArrayValue.Values.Single();
+            element.ValueCase.Should().Be(AnyValue.ValueOneofCase.StringValue);
+            element.StringValue.Should().Be("System.Int32[]");
+        });
     }
 
     [Fact]
@@ -275,7 +268,7 @@ public class OtlpMetricsSerializerTests
 
         scopes.Should().HaveCount(2);
         scopes.Select(s => s.Scope.Attributes.Single().Value.ValueCase).Should().BeEquivalentTo(
-            new[] { AnyValue.ValueOneofCase.IntValue, AnyValue.ValueOneofCase.StringValue });
+            [AnyValue.ValueOneofCase.IntValue, AnyValue.ValueOneofCase.StringValue]);
         scopes.Single(s => s.Scope.Attributes.Single().Value.ValueCase == AnyValue.ValueOneofCase.IntValue)
               .Scope.Attributes.Single().Value.IntValue.Should().Be(1);
         scopes.Single(s => s.Scope.Attributes.Single().Value.ValueCase == AnyValue.ValueOneofCase.StringValue)
@@ -302,7 +295,8 @@ public class OtlpMetricsSerializerTests
             });
         }
 
-        attributes.Should().HaveCount(4, "meter, counter, gauge and histogram attributes all need the same encoding");
+        // The meter scope attribute plus one per counter, gauge and histogram data point.
+        attributes.Should().HaveCount(4);
         return attributes;
     }
 

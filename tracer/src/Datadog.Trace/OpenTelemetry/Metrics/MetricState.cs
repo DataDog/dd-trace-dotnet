@@ -22,8 +22,9 @@ internal sealed class MetricState
 {
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(MetricState));
 
-    // TODO: emit the overflow attribute as a bool instead of the legacy string value.
-    private static readonly Dictionary<string, object?> OverflowTags = new(1) { ["otel.metric.overflow"] = "true" };
+    // The OTel metrics cardinality-limit spec defines this attribute as the boolean true, which is
+    // what the other Datadog SDKs emit. OtlpMetricsSerializer maps it to AnyValue.bool_value.
+    private static readonly Dictionary<string, object?> OverflowTags = new(1) { ["otel.metric.overflow"] = true };
 
     private readonly MetricStreamIdentity _identity;
     private readonly AggregationTemporality? _temporality;
