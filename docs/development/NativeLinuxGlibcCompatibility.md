@@ -477,8 +477,10 @@ non-musl `build_dd_dotnet_linux*` jobs. On the uncompressed copy it:
 `ValidateDdDotnetMuslCompatibility` runs in the Alpine legs of the same jobs.
 On the uncompressed copy it:
 
-- checks the undefined symbols against the Alpine 3.14 allowlist, without a
-  snapshot (the NativeAOT runtime's symbols change with the .NET SDK);
+- checks the undefined symbols against the musl part of the Alpine 3.14
+  allowlist only (no libgcc symbol, no `ddog_`/`blaze_` exemption: dd-dotnet
+  only depends on libc), without a snapshot (the NativeAOT runtime's symbols
+  change with the .NET SDK);
 - allows only `libc.musl-<arch>.so.1` as `DT_NEEDED` entry;
 - requires the program interpreter `/lib/ld-musl-<arch>.so.1`.
 

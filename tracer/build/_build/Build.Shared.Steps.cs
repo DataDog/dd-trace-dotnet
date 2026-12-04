@@ -374,10 +374,11 @@ partial class Build
             var binary = GetUncompressedDdDotnetPath(DdDotnetRuntimeIdentifier);
             Assert.FileExists(binary, "BuildDdDotnet writes the uncompressed copy of dd-dotnet that is validated here.");
 
-            // Undefined symbols must be in the Alpine 3.14 allowlist. No snapshot (null prefix):
-            // the symbols come from the NativeAOT runtime and change with the .NET SDK.
+            // Undefined symbols must be in the Alpine 3.14 musl list: dd-dotnet only needs libc (checked below), so
+            // libgcc and libdatadog symbols are not allowed. No snapshot (null prefix): the symbols come from the
+            // NativeAOT runtime and change with the .NET SDK.
             var helper = new NativeValidationHelper(Nm, IsAlpine, BuildProjectDirectory);
-            helper.ValidateNativeLibraryCompatibility(binary, new Version(2, 17), snapshotPrefix: null);
+            helper.ValidateNativeLibraryCompatibility(binary, new Version(2, 17), snapshotPrefix: null, muslOnly: true);
 
             var arch = IsArm64 ? "aarch64" : "x86_64";
             var dynamicSection = ReadElf.Value($"--wide --dynamic \"{binary}\"", logOutput: false)
