@@ -1454,10 +1454,10 @@
         "name": "System.Data.SQLite",
         "minVersionAvailableInclusive": "1.0.66.1",
         "minVersionSupportedInclusive": "1.0.66.1",
-        "minVersionTestedInclusive": null,
+        "minVersionTestedInclusive": "1.0.117",
         "maxVersionSupportedInclusive": "2.0.4",
         "maxVersionAvailableInclusive": "2.0.4",
-        "maxVersionTestedInclusive": null
+        "maxVersionTestedInclusive": "2.0.4"
       }
     ]
   },
