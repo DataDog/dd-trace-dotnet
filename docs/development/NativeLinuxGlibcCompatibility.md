@@ -155,11 +155,11 @@ imported `libdatadog_profiling.so`.
 
 `dotnet publish` does not read the CMake toolchain files. When
 `UseHarvestedSysroot` is set outside Alpine and the RID is `linux-x64` or `linux-arm64`,
-`BuildDdDotnet` passes two MSBuild properties instead (the musl build uses the
-same properties, see below):
+`BuildDdDotnet` passes two MSBuild properties instead (the musl build only
+uses `SysRoot`, see below):
 
 - `SysRoot`, which NativeAOT forwards to clang as `--sysroot`;
-- `SysrootToolchainLibPath`, the Developer Toolset `lib` directory. The
+- `Glibc217ToolchainLibPath`, the Developer Toolset `lib` directory. The
   `dd-dotnet` project turns it into `-B`/`-L` linker arguments plus
   `-static-libgcc`. The sysroot has no GCC installation tree for clang to
   discover. `devtoolset*/lib/libgcc_s.so` is a linker script
@@ -178,9 +178,12 @@ directory. Only the sysroot builds write it. `ValidateDdDotnetGlibcCompatibility
 and `ValidateDdDotnetMuslCompatibility` check that copy.
 
 On Alpine with `UseHarvestedSysroot`, `BuildDdDotnet` sets `SysRoot` to
-`/sysroot/<arch>-musl` and `SysrootToolchainLibPath` to the sysroot's gcc
-folder, `usr/lib/gcc/<arch>-alpine-linux-musl/12.2.1`. For `linux-musl-*` RIDs
-the project also adds `-B`/`-L` on `<sysroot>/usr/lib`, as `Musl.cmake.*` does.
+`/sysroot/<arch>-musl`, and the project adds only `-static-libgcc` (the
+sysroot has no `libgcc_s.so.1`). Unlike the glibc sysroot, the musl sysroot
+keeps Alpine's layout: with `--sysroot`, clang finds the musl start files in
+`usr/lib` and the gcc folder `usr/lib/gcc/<arch>-alpine-linux-musl/12.2.1` by
+itself, so no `-B`/`-L` is needed. The linker map of the x86_64 build lists only
+sysroot files for the start files, `libc` and `libgcc`.
 NativeAOT links with GNU `ld` (its default `LinkerFlavor` on Linux is `bfd`).
 The executable links no shared library that needs `libgcc_s.so.1`, so it needs
 no `--allow-shlib-undefined`.

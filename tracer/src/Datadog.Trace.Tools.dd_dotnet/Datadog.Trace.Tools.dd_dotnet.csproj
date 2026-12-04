@@ -75,16 +75,17 @@
   <!-- Set by BuildDdDotnet together with SysRoot when targeting glibc 2.17. NativeAOT forwards SysRoot to clang,
        but the harvested Developer Toolset crtbegin*.o and libgcc.a are outside clang's GCC search path.
        devtoolset*/lib/libgcc_s.so is a linker script (GROUP ( /lib64/libgcc_s.so.1 libgcc.a )), and the harvest
-       does not include libgcc_s.so.1, so -lgcc_s cannot be resolved from the sysroot.
-       On Alpine, BuildDdDotnet sets them to the musl sysroot and its gcc folder (see build/cmake/Musl.cmake.*). -->
-  <ItemGroup Condition="'$(SysrootToolchainLibPath)' != ''">
-    <LinkerArg Include="-B&quot;$(SysrootToolchainLibPath)&quot;" />
-    <LinkerArg Include="-L&quot;$(SysrootToolchainLibPath)&quot;" />
+       does not include libgcc_s.so.1, so -lgcc_s cannot be resolved from the sysroot. -->
+  <ItemGroup Condition="'$(Glibc217ToolchainLibPath)' != ''">
+    <LinkerArg Include="-B&quot;$(Glibc217ToolchainLibPath)&quot;" />
+    <LinkerArg Include="-L&quot;$(Glibc217ToolchainLibPath)&quot;" />
     <LinkerArg Include="-static-libgcc" />
   </ItemGroup>
-  <ItemGroup Condition="'$(SysrootToolchainLibPath)' != '' and '$(SysRoot)' != '' and $(RuntimeIdentifier.StartsWith('linux-musl'))">
-    <LinkerArg Include="-B&quot;$(SysRoot)/usr/lib&quot;" />
-    <LinkerArg Include="-L&quot;$(SysRoot)/usr/lib&quot;" />
+  <!-- On Alpine, BuildDdDotnet sets SysRoot to the musl sysroot. It keeps Alpine's layout: from SysRoot alone, clang
+       finds the musl start files (usr/lib) and the gcc folder (usr/lib/gcc/<triple>/<version>), so no -B/-L.
+       The sysroot has no libgcc_s.so.1 either: link libgcc statically. -->
+  <ItemGroup Condition="'$(SysRoot)' != '' and $(RuntimeIdentifier.StartsWith('linux-musl'))">
+    <LinkerArg Include="-static-libgcc" />
   </ItemGroup>
 
   <ItemGroup>
