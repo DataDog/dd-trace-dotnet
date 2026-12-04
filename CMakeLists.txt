@@ -43,6 +43,20 @@ if ((USE_GLIBC217_SYSROOT AND USE_MUSL_SYSROOT) OR (UNIVERSAL AND USE_HARVESTED_
                         "or use a single -DCMAKE_TOOLCHAIN_FILE.")
 endif()
 
+# libdatadog, the profiler and the Linux API wrapper choose musl or glibc from the IsAlpine
+# environment variable (set by alpine.dockerfile and universal.dockerfile): it must match the
+# sysroot toolchain, or a musl build would link the glibc libdatadog (and the reverse).
+if (DEFINED ENV{IsAlpine} AND "$ENV{IsAlpine}" MATCHES "true")
+    set(_dd_is_alpine_env ON)
+else()
+    set(_dd_is_alpine_env OFF)
+endif()
+if ((USE_MUSL_SYSROOT AND NOT _dd_is_alpine_env) OR (USE_GLIBC217_SYSROOT AND _dd_is_alpine_env))
+    message(FATAL_ERROR "The sysroot toolchain does not match the IsAlpine environment variable "
+                        "(IsAlpine='$ENV{IsAlpine}'): set IsAlpine=true with Musl.cmake.*, and "
+                        "unset it with Glibc217.cmake.*.")
+endif()
+
 # Centralized C++ stdlib flag. Empty under USE_HARVESTED_SYSROOT (the toolchain files already
 # control header search and linking; -stdlib=libstdc++ on top triggers warnings).
 if (USE_HARVESTED_SYSROOT)
