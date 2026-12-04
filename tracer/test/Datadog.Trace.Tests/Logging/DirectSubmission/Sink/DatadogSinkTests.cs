@@ -26,6 +26,10 @@ using Serilog.Events;
 using Serilog.Parsing;
 using Xunit;
 
+#if NETCOREAPP3_1_OR_GREATER
+using JsonDocument = System.Text.Json.JsonDocument;
+#endif
+
 namespace Datadog.Trace.Tests.Logging.DirectSubmission.Sink
 {
     public class DatadogSinkTests
@@ -115,6 +119,25 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission.Sink
             log.Value<string>("Payload").Should().Be("custom collection");
             log["Details"].Value<int>("1").Should().Be(42);
         }
+
+#if NETCOREAPP3_1_OR_GREATER
+        [Fact]
+        public async Task SinkSendsSerilogEventWithDisposedJsonProperty()
+        {
+            const string message = "Received payload";
+
+            // A queued log can outlive the document that owns its JsonElement. Disposing the document
+            // makes JsonElement.ToString() throw when the sink tries to serialize the property.
+            var document = JsonDocument.Parse("{}");
+            var payload = document.RootElement;
+            document.Dispose();
+
+            var log = await SubmitSerilogLog(message, new LogEventProperty("Payload", new ScalarValue(payload)));
+
+            log.Value<string>("@m").Should().Be(message);
+            log["Payload"].Type.Should().Be(JTokenType.Null);
+        }
+#endif
 
         [Fact]
         public async Task SinkSendsMultipleBatches()
