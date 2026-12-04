@@ -2531,10 +2531,10 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ThreadAssignedToOSThread(ThreadID
 #ifdef ARM64
     // Set before SetThreadOsInfo publishes osThreadId/osThreadHandle under ManagedThreadList's lock,
     // so StackSamplerLoop and TimerCreateCpuProfiler never observe this thread as interruptible.
-    if (_pRuntimeInfo != nullptr && !_pRuntimeInfo->IsDotnetFramework() && _pRuntimeInfo->GetMajorVersion() == 8)
+    if (_pConfiguration != nullptr && (_pConfiguration->IsCpuProfilingEnabled() || _pConfiguration->IsWallTimeProfilingEnabled()) && _pRuntimeInfo != nullptr && !_pRuntimeInfo->IsDotnetFramework() && _pRuntimeInfo->GetMajorVersion() == 8)
     {
         auto nativeThreadName = OpSysTools::GetNativeThreadName(static_cast<pid_t>(osThreadId));
-        if (ShouldDisableSignalProfiling(_pRuntimeInfo.get(), nativeThreadName, true))
+        if (ShouldDisableSignalProfiling(_pConfiguration.get(), _pRuntimeInfo.get(), nativeThreadName, true))
         {
             Log::Info("Disabling signal-based profiling for .NET Finalizer thread (osThreadId=", osThreadId, ") on .NET 8 Linux ARM64.");
             threadInfo->DisableSignalProfiling();

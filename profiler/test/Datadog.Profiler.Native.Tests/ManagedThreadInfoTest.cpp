@@ -9,6 +9,7 @@
 
 #include "CorProfilerCallback.h"
 #include "ManagedThreadInfo.h"
+#include "ProfilerMockedInterface.h"
 #include "RuntimeInfoHelper.h"
 #include "shared/src/native-src/string.h"
 
@@ -18,7 +19,6 @@
 #include "ManagedThreadList.h"
 #include "MetricsRegistry.h"
 #include "OpSysTools.h"
-#include "ProfilerMockedInterface.h"
 #include "ScopeFinalizer.h"
 #include "profiler/src/ProfilerEngine/Datadog.Profiler.Native.Linux/ProfilerSignalManager.h"
 #include "profiler/src/ProfilerEngine/Datadog.Profiler.Native.Linux/TimerCreateCpuProfiler.h"
@@ -52,6 +52,20 @@ TEST(ManagedThreadInfoTest, CheckGetProfileThreadNameWithSetThreadName)
 
 TEST(ManagedThreadInfoTest, ShouldDisableSignalProfilingOnlyForNet8FinalizerOnLinuxArm64)
 {
+    using ::testing::Return;
+
+    testing::NiceMock<MockConfiguration> cpuOnlyConfig;
+    EXPECT_CALL(cpuOnlyConfig, IsCpuProfilingEnabled()).WillRepeatedly(Return(true));
+    EXPECT_CALL(cpuOnlyConfig, IsWallTimeProfilingEnabled()).WillRepeatedly(Return(false));
+
+    testing::NiceMock<MockConfiguration> wallTimeOnlyConfig;
+    EXPECT_CALL(wallTimeOnlyConfig, IsCpuProfilingEnabled()).WillRepeatedly(Return(false));
+    EXPECT_CALL(wallTimeOnlyConfig, IsWallTimeProfilingEnabled()).WillRepeatedly(Return(true));
+
+    testing::NiceMock<MockConfiguration> nonSignalConfig;
+    EXPECT_CALL(nonSignalConfig, IsCpuProfilingEnabled()).WillRepeatedly(Return(false));
+    EXPECT_CALL(nonSignalConfig, IsWallTimeProfilingEnabled()).WillRepeatedly(Return(false));
+
     RuntimeInfoHelper net6(6, 0, false);
     RuntimeInfoHelper net7(7, 0, false);
     RuntimeInfoHelper net8(8, 0, false);
@@ -63,22 +77,25 @@ TEST(ManagedThreadInfoTest, ShouldDisableSignalProfilingOnlyForNet8FinalizerOnLi
 
     const auto finalizerName = WStr(".NET Finalizer");
 
-    EXPECT_TRUE(CorProfilerCallback::ShouldDisableSignalProfiling(net8.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_TRUE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net8.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_TRUE(CorProfilerCallback::ShouldDisableSignalProfiling(&wallTimeOnlyConfig, net8.GetRuntimeInfo(), finalizerName, true));
 
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(nullptr, finalizerName, true));
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(net8.GetRuntimeInfo(), finalizerName, false));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&nonSignalConfig, net8.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(nullptr, net8.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, nullptr, finalizerName, true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net8.GetRuntimeInfo(), finalizerName, false));
 
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(net6.GetRuntimeInfo(), finalizerName, true));
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(net7.GetRuntimeInfo(), finalizerName, true));
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(net9.GetRuntimeInfo(), finalizerName, true));
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(net10.GetRuntimeInfo(), finalizerName, true));
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(net11.GetRuntimeInfo(), finalizerName, true));
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(net48.GetRuntimeInfo(), finalizerName, true));
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(fakeFramework8.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net6.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net7.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net9.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net10.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net11.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net48.GetRuntimeInfo(), finalizerName, true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, fakeFramework8.GetRuntimeInfo(), finalizerName, true));
 
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(net8.GetRuntimeInfo(), WStr(".NET TP Worker"), true));
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(net8.GetRuntimeInfo(), WStr(""), true));
-    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(net8.GetRuntimeInfo(), WStr("Finalizer"), true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net8.GetRuntimeInfo(), WStr(".NET TP Worker"), true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net8.GetRuntimeInfo(), WStr(""), true));
+    EXPECT_FALSE(CorProfilerCallback::ShouldDisableSignalProfiling(&cpuOnlyConfig, net8.GetRuntimeInfo(), WStr("Finalizer"), true));
 }
 
 #ifdef LINUX
@@ -121,7 +138,7 @@ TEST(ManagedThreadInfoTest, TimerCreateCpuProfilerSkipsSignalDisabledThread)
     };
 
     testing::NiceMock<MockConfiguration> mockConfiguration;
-    ON_CALL(mockConfiguration, GetCpuProfilingInterval()).WillByDefault(Return(10ms));
+    EXPECT_CALL(mockConfiguration, GetCpuProfilingInterval()).WillRepeatedly(Return(10ms));
 
     ManagedThreadList managedThreadList(nullptr);
     auto preExistingDisabledThread = managedThreadList.GetOrCreate(1);
