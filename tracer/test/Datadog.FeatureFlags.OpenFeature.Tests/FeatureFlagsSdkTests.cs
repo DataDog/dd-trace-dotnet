@@ -264,7 +264,7 @@ public class FeatureFlagsSdkTests
         captured!["user"].Should().BeEquivalentTo(new Dictionary<string, object?>
         {
             ["country"] = "US",
-            ["tags"] = ["paid", false],
+            ["tags"] = new object?[] { "paid", false },
         });
     }
 
