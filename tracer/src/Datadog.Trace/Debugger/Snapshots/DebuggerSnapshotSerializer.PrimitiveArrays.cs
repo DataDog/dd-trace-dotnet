@@ -16,6 +16,24 @@ namespace Datadog.Trace.Debugger.Snapshots
 {
     internal static partial class DebuggerSnapshotSerializer
     {
+        // Cached so each check in TryWritePrimitiveArrayElements is a reference compare; on .NET Framework,
+        // "runtimeType == typeof(X[])" is a type lookup and a call. GetType() returns one Type instance per type.
+        private static readonly Type ByteArrayType = typeof(byte[]);
+        private static readonly Type Int32ArrayType = typeof(int[]);
+        private static readonly Type Int64ArrayType = typeof(long[]);
+        private static readonly Type DoubleArrayType = typeof(double[]);
+        private static readonly Type CharArrayType = typeof(char[]);
+        private static readonly Type BooleanArrayType = typeof(bool[]);
+        private static readonly Type SingleArrayType = typeof(float[]);
+        private static readonly Type DecimalArrayType = typeof(decimal[]);
+        private static readonly Type Int16ArrayType = typeof(short[]);
+        private static readonly Type UInt32ArrayType = typeof(uint[]);
+        private static readonly Type UInt64ArrayType = typeof(ulong[]);
+        private static readonly Type UInt16ArrayType = typeof(ushort[]);
+        private static readonly Type SByteArrayType = typeof(sbyte[]);
+        private static readonly Type IntPtrArrayType = typeof(IntPtr[]);
+        private static readonly Type UIntPtrArrayType = typeof(UIntPtr[]);
+
         [ThreadStatic]
         private static bool _primitiveArrayFastPathDisabled;
 
@@ -46,7 +64,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             enumeratedItemCount = 0;
             stoppedByTimeout = false;
 
-            // Most collections aren't arrays: skip the type checks below, which are slow on .NET Framework.
+            // Most collections aren't arrays: skip the type checks below.
             if (source is not Array)
             {
                 return false;
@@ -54,77 +72,77 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             // Exact match: array covariance lets "is int[]" match a uint[] or an enum array.
             var runtimeType = source.GetType();
-            if (runtimeType == typeof(byte[]))
+            if (ReferenceEquals(runtimeType, ByteArrayType))
             {
                 return TryWriteElements((byte[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(int[]))
+            if (ReferenceEquals(runtimeType, Int32ArrayType))
             {
                 return TryWriteElements((int[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(long[]))
+            if (ReferenceEquals(runtimeType, Int64ArrayType))
             {
                 return TryWriteElements((long[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(double[]))
+            if (ReferenceEquals(runtimeType, DoubleArrayType))
             {
                 return TryWriteElements((double[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(char[]))
+            if (ReferenceEquals(runtimeType, CharArrayType))
             {
                 return TryWriteElements((char[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(bool[]))
+            if (ReferenceEquals(runtimeType, BooleanArrayType))
             {
                 return TryWriteElements((bool[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(float[]))
+            if (ReferenceEquals(runtimeType, SingleArrayType))
             {
                 return TryWriteElements((float[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(decimal[]))
+            if (ReferenceEquals(runtimeType, DecimalArrayType))
             {
                 return TryWriteElements((decimal[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(short[]))
+            if (ReferenceEquals(runtimeType, Int16ArrayType))
             {
                 return TryWriteElements((short[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(uint[]))
+            if (ReferenceEquals(runtimeType, UInt32ArrayType))
             {
                 return TryWriteElements((uint[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(ulong[]))
+            if (ReferenceEquals(runtimeType, UInt64ArrayType))
             {
                 return TryWriteElements((ulong[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(ushort[]))
+            if (ReferenceEquals(runtimeType, UInt16ArrayType))
             {
                 return TryWriteElements((ushort[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(sbyte[]))
+            if (ReferenceEquals(runtimeType, SByteArrayType))
             {
                 return TryWriteElements((sbyte[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(IntPtr[]))
+            if (ReferenceEquals(runtimeType, IntPtrArrayType))
             {
                 return TryWriteElements((IntPtr[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
-            if (runtimeType == typeof(UIntPtr[]))
+            if (ReferenceEquals(runtimeType, UIntPtrArrayType))
             {
                 return TryWriteElements((UIntPtr[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
