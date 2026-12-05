@@ -347,74 +347,94 @@ namespace Datadog.Trace.Agent.MessagePack
         private int WriteSpanEvent(ref byte[] bytes, int offset, in SpanModel spanModel)
         {
             int originalOffset = offset;
+            var spanEvents = spanModel.Span.SpanEvents;
 
             offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, SpanEventBytes);
-            offset += MessagePackBinary.WriteArrayHeader(ref bytes, offset, spanModel.Span.SpanEvents.Count);
+            offset += MessagePackBinary.WriteArrayHeader(ref bytes, offset, spanEvents.Count);
 
-            foreach (var spanEvent in spanModel.Span.SpanEvents)
+            if (spanEvents is List<SpanEvent> eventList)
             {
-                offset += MessagePackBinary.WriteMapHeader(ref bytes, offset, spanEvent.Attributes?.Count > 0 ? 3 : 2);
-
-                // time_unix_nano
-                offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, TimeUnixNanoBytes);
-                offset += MessagePackBinary.WriteInt64(ref bytes, offset, spanEvent.Timestamp.ToUnixTimeNanoseconds());
-
-                // name
-                offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, NameBytes);
-                offset += MessagePackBinary.WriteString(ref bytes, offset, spanEvent.Name);
-
-                // attributes (strings only)
-                if (spanEvent.Attributes?.Count > 0)
+                for (int i = 0; i < eventList.Count; i++)
                 {
-                    // Reserve space to patch the correct map header count later
-                    offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, AttributesBytes);
-                    int attributeCountOffset = offset;
-                    offset += MessagePackBinary.WriteMapHeaderForceMap32Block(ref bytes, offset, 0); // placeholder
+                    offset += WriteSpanEvent(ref bytes, offset, eventList[i]);
+                }
+            }
+            else
+            {
+                foreach (var spanEvent in spanEvents)
+                {
+                    offset += WriteSpanEvent(ref bytes, offset, spanEvent);
+                }
+            }
 
-                    int attrCount = 0;
-                    foreach (var attribute in spanEvent.Attributes)
+            return offset - originalOffset;
+        }
+
+        private int WriteSpanEvent(ref byte[] bytes, int offset, SpanEvent spanEvent)
+        {
+            int originalOffset = offset;
+
+            offset += MessagePackBinary.WriteMapHeader(ref bytes, offset, spanEvent.Attributes?.Count > 0 ? 3 : 2);
+
+            // time_unix_nano
+            offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, TimeUnixNanoBytes);
+            offset += MessagePackBinary.WriteInt64(ref bytes, offset, spanEvent.Timestamp.ToUnixTimeNanoseconds());
+
+            // name
+            offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, NameBytes);
+            offset += MessagePackBinary.WriteString(ref bytes, offset, spanEvent.Name);
+
+            // attributes (strings only)
+            if (spanEvent.Attributes?.Count > 0)
+            {
+                // Reserve space to patch the correct map header count later
+                offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, AttributesBytes);
+                int attributeCountOffset = offset;
+                offset += MessagePackBinary.WriteMapHeaderForceMap32Block(ref bytes, offset, 0); // placeholder
+
+                int attrCount = 0;
+                foreach (var attribute in spanEvent.Attributes)
+                {
+                    if (string.IsNullOrEmpty(attribute.Key) || !SpanEventConverter.IsAllowedType(attribute.Value))
                     {
-                        if (string.IsNullOrEmpty(attribute.Key) || !SpanEventConverter.IsAllowedType(attribute.Value))
-                        {
-                            continue;
-                        }
-
-                        offset += MessagePackBinary.WriteString(ref bytes, offset, attribute.Key);
-                        offset += MessagePackBinary.WriteMapHeader(ref bytes, offset, 2);
-                        offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, TypeFieldBytes);
-
-                        if (attribute.Value is not Array)
-                        {
-                            offset += WriteEventAttribute(ref bytes, offset, attribute.Value);
-                            attrCount++;
-                        }
-                        else if (attribute.Value is Array arrayVal)
-                        {
-                            offset += MessagePackBinary.WriteInt32(ref bytes, offset, 4);
-                            offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, ArrayValueFieldBytes);
-                            offset += MessagePackBinary.WriteMapHeader(ref bytes, offset, 1);
-                            offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, ValuesFieldBytes);
-                            offset += MessagePackBinary.WriteArrayHeader(ref bytes, offset, arrayVal.Length);
-
-                            foreach (var item in arrayVal)
-                            {
-                                offset += MessagePackBinary.WriteMapHeader(ref bytes, offset, 2);
-                                offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, TypeFieldBytes);
-                                offset += WriteEventAttribute(ref bytes, offset, item);
-                            }
-
-                            attrCount++;
-                        }
+                        continue;
                     }
 
-                    if (attrCount > 0)
+                    offset += MessagePackBinary.WriteString(ref bytes, offset, attribute.Key);
+                    offset += MessagePackBinary.WriteMapHeader(ref bytes, offset, 2);
+                    offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, TypeFieldBytes);
+
+                    if (attribute.Value is not Array)
                     {
-                        MessagePackBinary.WriteMapHeaderForceMap32Block(ref bytes, attributeCountOffset, (uint)attrCount);
+                        offset += WriteEventAttribute(ref bytes, offset, attribute.Value);
+                        attrCount++;
                     }
-                    else
+                    else if (attribute.Value is Array arrayVal)
                     {
-                        offset = attributeCountOffset - AttributesBytes.Length;
+                        offset += MessagePackBinary.WriteInt32(ref bytes, offset, 4);
+                        offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, ArrayValueFieldBytes);
+                        offset += MessagePackBinary.WriteMapHeader(ref bytes, offset, 1);
+                        offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, ValuesFieldBytes);
+                        offset += MessagePackBinary.WriteArrayHeader(ref bytes, offset, arrayVal.Length);
+
+                        foreach (var item in arrayVal)
+                        {
+                            offset += MessagePackBinary.WriteMapHeader(ref bytes, offset, 2);
+                            offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, TypeFieldBytes);
+                            offset += WriteEventAttribute(ref bytes, offset, item);
+                        }
+
+                        attrCount++;
                     }
+                }
+
+                if (attrCount > 0)
+                {
+                    MessagePackBinary.WriteMapHeaderForceMap32Block(ref bytes, attributeCountOffset, (uint)attrCount);
+                }
+                else
+                {
+                    offset = attributeCountOffset - AttributesBytes.Length;
                 }
             }
 
