@@ -33,8 +33,8 @@ namespace Datadog.Trace.Activity
 #endif
 
         private readonly IActivity6 _activity;
-        private object? _previousActivity;
         private int _durationWasClamped;
+        private object? _detachedRestoreActivity;
 
         internal ActivityBackingStore(IActivity6 activity)
         {
@@ -72,12 +72,6 @@ namespace Datadog.Trace.Activity
         }
 
         internal object ActivityObject => _activity.Instance!;
-
-        internal object? PreviousActivity
-        {
-            get => Volatile.Read(ref _previousActivity);
-            set => Volatile.Write(ref _previousActivity, value);
-        }
 
         internal string ResourceName
         {
@@ -186,7 +180,17 @@ namespace Datadog.Trace.Activity
             TagObjectEnumerator<TProcessor>.Enumerate(_activity.TagObjects, ref processor);
         }
 
-        internal void Finish(TimeSpan duration)
+        internal void SetDetachedRestoreActivity(object? activity)
+        {
+            Volatile.Write(ref _detachedRestoreActivity, activity);
+        }
+
+        internal object? TakeDetachedRestoreActivity()
+        {
+            return Interlocked.Exchange(ref _detachedRestoreActivity, null);
+        }
+
+        internal void Finish(TimeSpan duration, object? restoreCandidate = null)
         {
             if (duration < TimeSpan.Zero)
             {
@@ -195,7 +199,8 @@ namespace Datadog.Trace.Activity
 
             var currentBeforeStop = ActivityBackedFactory.GetCurrentActivity();
             var wasCurrent = ReferenceEquals(currentBeforeStop, ActivityObject);
-            var restoreActivity = wasCurrent ? PreviousActivity : currentBeforeStop;
+            var restoreActivity = ActivityBackedFactory.FindRunningActivityOrNull(
+                wasCurrent ? restoreCandidate : currentBeforeStop);
 
             try
             {
@@ -211,9 +216,11 @@ namespace Datadog.Trace.Activity
             }
             finally
             {
-                if (!ReferenceEquals(ActivityBackedFactory.GetCurrentActivity(), restoreActivity))
+                // Re-validate in case restoreActivity was stopped during Activity.Stop() callbacks.
+                var safeRestore = ActivityBackedFactory.FindRunningActivityOrNull(restoreActivity);
+                if (!ReferenceEquals(ActivityBackedFactory.GetCurrentActivity(), safeRestore))
                 {
-                    ActivityBackedFactory.SetCurrentActivity(restoreActivity);
+                    ActivityBackedFactory.SetCurrentActivity(safeRestore);
                 }
             }
         }

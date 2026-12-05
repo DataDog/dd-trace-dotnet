@@ -442,6 +442,7 @@ namespace Datadog.Trace
         {
             ActivityBackingStore activityBackingStore = null;
             if (spanId == 0
+                && tags is null
                 && Settings.ExperimentalFeaturesEnabled.Count > 0
                 && Settings.ExperimentalFeaturesEnabled.Contains(ActivityBackingStore.FeatureName))
             {
@@ -455,6 +456,7 @@ namespace Datadog.Trace
                         activeParent,
                         startTime,
                         traceId,
+                        Settings.TraceId128BitGenerationEnabled,
                         out var startedStore,
                         out var resolvedParent,
                         out var activityTraceId,

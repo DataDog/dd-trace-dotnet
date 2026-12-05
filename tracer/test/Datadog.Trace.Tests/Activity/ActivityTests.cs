@@ -4,13 +4,18 @@
 // </copyright>
 
 using System;
+using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Threading.Tasks;
+using Datadog.Trace.Activity;
+using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Util;
 using FluentAssertions;
+using Moq;
 using Xunit;
 using SD = System.Diagnostics;
 
@@ -199,6 +204,47 @@ namespace Datadog.Trace.Tests
 
             Tracer.Instance.ActiveScope.Should().BeNull();
         }
+
+#if NET6_0_OR_GREATER
+        [Fact]
+        public async Task ActivityBackedSpansDoNotReenterActivityListenerBridge()
+        {
+            ActivityListener.IsRunning.Should().BeTrue();
+
+            var collection = new NameValueCollection
+            {
+                { ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName },
+            };
+            var settings = new TracerSettings(new NameValueConfigurationSource(collection));
+            var writtenSpans = new List<Span>();
+            var writer = new Mock<IAgentWriter>();
+            writer
+                .Setup(w => w.WriteTrace(in It.Ref<SpanCollection>.IsAny))
+                .Callback((in SpanCollection trace) =>
+                {
+                    for (var i = 0; i < trace.Count; i++)
+                    {
+                        writtenSpans.Add(trace[i]);
+                    }
+                });
+
+            await using var tracer = TracerHelper.Create(settings, writer.Object);
+            Tracer.UnsafeSetTracerInstance(tracer);
+
+            Tracer.Instance.ActiveScope.Should().BeNull();
+
+            using (var scope = tracer.StartActiveInternal("activity.backed.bridge.exclusion"))
+            {
+                scope.Span.ActivityBackingStore.Should().NotBeNull();
+                Tracer.Instance.ActiveScope.Should().BeSameAs(scope);
+                SD.Activity.Current.Should().BeSameAs(scope.Span.ActivityBackingStore!.ActivityObject);
+            }
+
+            Tracer.Instance.ActiveScope.Should().BeNull();
+            writtenSpans.Should().ContainSingle();
+            writtenSpans[0].OperationName.Should().Be("activity.backed.bridge.exclusion");
+        }
+#endif
 
         public class ActivityFixture : IDisposable
         {

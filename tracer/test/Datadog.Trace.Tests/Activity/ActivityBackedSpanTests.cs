@@ -16,6 +16,9 @@ using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.ExtensionMethods;
+using Datadog.Trace.Headers;
+using Datadog.Trace.Propagators;
+using Datadog.Trace.Tagging;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Util;
@@ -477,22 +480,36 @@ namespace Datadog.Trace.Tests.Activity
                     ambientChild.Finish();
                 }
 
-                // 2. Active Datadog parent takes precedence over ambient Activity
-                using (var activeParentScope = tracer.StartActiveInternal("active.dd.parent"))
+                // 2. Active standard (non-Activity-backed) Datadog parent takes precedence over unrelated ambient Activity.Current
+                var standardParent = tracer.StartSpan("standard.dd.parent", parent: SpanContext.None, spanId: 0x2222333344445555UL);
+                standardParent.ActivityBackingStore.Should().BeNull();
+                using (tracer.ActivateSpan(standardParent, finishOnClose: true))
                 {
-                    var activeParent = activeParentScope.Span;
-                    var childOfActive = tracer.StartSpan("child.of.active");
+                    // Ambient Activity.Current is still the unrelated W3C Activity
+                    SD.Activity.Current.Should().BeSameAs(ambient);
+
+                    var childOfStandardActive = tracer.StartSpan("child.of.standard.active");
                     try
                     {
-                        var childActivity = (SD.Activity)childOfActive.ActivityBackingStore!.ActivityObject;
-                        childActivity.TraceId.ToString().Should().Be(activeParent.Context.RawTraceId);
-                        childActivity.ParentSpanId.ToString().Should().Be(activeParent.Context.RawSpanId);
-                        childOfActive.Context.ParentId.Should().Be(activeParent.SpanId);
+                        childOfStandardActive.ActivityBackingStore.Should().NotBeNull();
+                        var childActivity = (SD.Activity)childOfStandardActive.ActivityBackingStore!.ActivityObject;
+                        childActivity.TraceId.ToString().Should().Be(standardParent.Context.RawTraceId);
+                        childActivity.TraceId.Should().NotBe(ambient.TraceId);
+                        childActivity.ParentSpanId.ToString().Should().Be(standardParent.Context.RawSpanId);
+                        childActivity.ParentSpanId.Should().NotBe(ambient.SpanId);
+                        childOfStandardActive.Context.ParentId.Should().Be(standardParent.SpanId);
+                        SD.Activity.Current.Should().BeSameAs(ambient);
                     }
                     finally
                     {
-                        childOfActive.Finish();
+                        childOfStandardActive.Finish();
                     }
+                }
+
+                // 3. Explicit parent and SpanContext.None override active Activity-backed scope and ambient Activity
+                using (var activeParentScope = tracer.StartActiveInternal("active.dd.parent"))
+                {
+                    var activeParent = activeParentScope.Span;
 
                     // 3. Explicit parent overrides both active Datadog scope and ambient Activity
                     var explicitParentTraceId = new TraceId(0xAAAABBBBCCCCDDDDUL, 0x1111222233334444UL);
@@ -546,6 +563,285 @@ namespace Datadog.Trace.Tests.Activity
 
                     // Active scope's owned Activity is still current
                     SD.Activity.Current.Should().BeSameAs(activeParent.ActivityBackingStore!.ActivityObject);
+                }
+            }
+            finally
+            {
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_CallerSuppliedTypedTags_FallsBackToStandardStorageAndSerializesIntact()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+
+            var httpTags = new HttpTags
+            {
+                HttpMethod = "POST",
+                HttpUrl = "https://example.test/orders",
+                HttpStatusCode = 201,
+            };
+
+            var span = tracer.StartSpan("http.request", tags: httpTags);
+            span.SetMetric("http.custom.metric", 4.5);
+            span.Finish(TimeSpan.FromMilliseconds(15));
+
+            span.ActivityBackingStore.Should().BeNull();
+            span.Tags.Should().BeSameAs(httpTags);
+            span.TagStorage.Should().BeSameAs(httpTags);
+
+            var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
+            var traceChunk = new TraceChunkModel(new SpanCollection([span]));
+            byte[] bytes = [];
+            var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
+            var deserialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
+
+            deserialized.Should().ContainSingle();
+            var wireSpan = deserialized[0];
+            wireSpan.Tags["http.method"].Should().Be("POST");
+            wireSpan.Tags["http.url"].Should().Be("https://example.test/orders");
+            wireSpan.Tags["http.status_code"].Should().Be("201");
+            wireSpan.Metrics["http.custom.metric"].Should().Be(4.5);
+        }
+
+        [Fact]
+        public async Task FlagOn_ConcurrentAsyncActivationsOfDetachedSpan_RestorePerActivationActivityCurrent()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var previousCurrent = SD.Activity.Current;
+            try
+            {
+                SD.Activity.Current = null;
+
+                var detachedSpan = tracer.StartSpan("detached.shared");
+                detachedSpan.ActivityBackingStore.Should().NotBeNull();
+                var detachedActivity = (SD.Activity)detachedSpan.ActivityBackingStore!.ActivityObject;
+
+                var branchAActivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var branchBActivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var branchAClosed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                var branchA = Task.Run(async () =>
+                {
+                    using var ambientA = new SD.Activity("ambient.branch.a");
+                    ambientA.Start();
+
+                    using (tracer.ActivateSpan(detachedSpan, finishOnClose: false))
+                    {
+                        SD.Activity.Current.Should().BeSameAs(detachedActivity);
+                        branchAActivated.TrySetResult(true);
+                        await branchBActivated.Task;
+                    }
+
+                    SD.Activity.Current.Should().BeSameAs(ambientA);
+                    branchAClosed.TrySetResult(true);
+                });
+
+                var branchB = Task.Run(async () =>
+                {
+                    await branchAActivated.Task;
+
+                    using var ambientB = new SD.Activity("ambient.branch.b");
+                    ambientB.Start();
+
+                    using (tracer.ActivateSpan(detachedSpan, finishOnClose: false))
+                    {
+                        SD.Activity.Current.Should().BeSameAs(detachedActivity);
+                        branchBActivated.TrySetResult(true);
+                        await branchAClosed.Task;
+                    }
+
+                    SD.Activity.Current.Should().BeSameAs(ambientB);
+                });
+
+                await Task.WhenAll(branchA, branchB);
+
+                detachedSpan.IsFinished.Should().BeFalse();
+                detachedSpan.Finish();
+                detachedSpan.IsFinished.Should().BeTrue();
+            }
+            finally
+            {
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Theory]
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        public async Task FlagOn_OuterSpanFinishesBeforeInnerSpan_RestoresRunningAncestorSafely(
+            bool hasExternalAncestor,
+            bool innerFinishOnClose)
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var previousCurrent = SD.Activity.Current;
+            SD.Activity? external = null;
+            try
+            {
+                SD.Activity.Current = null;
+                if (hasExternalAncestor)
+                {
+                    external = new SD.Activity("external.ancestor");
+                    external.Start();
+                }
+
+                Span innerSpan;
+                using (var outerScope = tracer.StartActiveInternal("outer.span", finishOnClose: true))
+                {
+                    var outerActivity = (SD.Activity)outerScope.Span.ActivityBackingStore!.ActivityObject;
+                    SD.Activity.Current.Should().BeSameAs(outerActivity);
+
+                    using (var innerScope = tracer.StartActiveInternal("inner.span", finishOnClose: innerFinishOnClose))
+                    {
+                        innerSpan = innerScope.Span;
+                        var innerActivity = (SD.Activity)innerSpan.ActivityBackingStore!.ActivityObject;
+                        SD.Activity.Current.Should().BeSameAs(innerActivity);
+
+                        // Outer span finishes while inner span is still active
+                        outerScope.Span.Finish();
+                        outerActivity.Duration.Should().BeGreaterThan(TimeSpan.Zero);
+                        SD.Activity.Current.Should().BeSameAs(innerActivity);
+                    }
+
+                    // Inner scope closed after outer span already stopped: must restore running external ancestor (or null), never stopped outerActivity or innerActivity
+                    if (hasExternalAncestor)
+                    {
+                        SD.Activity.Current.Should().BeSameAs(external);
+                    }
+                    else
+                    {
+                        SD.Activity.Current.Should().BeNull();
+                    }
+
+                    if (!innerFinishOnClose)
+                    {
+                        innerSpan.IsFinished.Should().BeFalse();
+                        innerSpan.Finish();
+                    }
+                }
+
+                if (hasExternalAncestor)
+                {
+                    SD.Activity.Current.Should().BeSameAs(external);
+                }
+                else
+                {
+                    SD.Activity.Current.Should().BeNull();
+                }
+            }
+            finally
+            {
+                external?.Dispose();
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_B364BitParent_FormatsW3CTraceParentAndMatchesSpanAndActivity()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+
+            var headers = new NameValueHeadersCollection(new NameValueCollection
+            {
+                { "b3", "0123456789abcdef-fedcba9876543210-1" },
+            });
+
+            var propagator = new SpanContextPropagator([B3SingleHeaderContextPropagator.Instance], [B3SingleHeaderContextPropagator.Instance], propagationExtractFirstValue: false);
+            var extracted = propagator.Extract(headers);
+            extracted.SpanContext.Should().NotBeNull();
+            var b3Parent = extracted.SpanContext!;
+            b3Parent.RawTraceId.Should().Be("0123456789abcdef");
+
+            var child = tracer.StartSpan("b3.64bit.child", parent: b3Parent);
+            try
+            {
+                child.ActivityBackingStore.Should().NotBeNull();
+                var childActivity = (SD.Activity)child.ActivityBackingStore!.ActivityObject;
+
+                child.TraceId128.Should().Be(new TraceId(0, 0x0123456789abcdefUL));
+                child.Context.ParentId.Should().Be(0xfedcba9876543210UL);
+
+                childActivity.TraceId.ToString().Should().Be("00000000000000000123456789abcdef");
+                childActivity.ParentSpanId.ToString().Should().Be("fedcba9876543210");
+                childActivity.SpanId.ToString().Should().Be(child.Context.RawSpanId);
+            }
+            finally
+            {
+                child.Finish();
+            }
+
+            // Invalid parent context (zero span ID) falls back cleanly instead of creating a split-trace root Activity
+            var invalidParent = new ReadOnlySpanContext(new TraceId(0, 0x1111UL), spanId: 0, serviceName: null);
+            var fallbackChild = tracer.StartSpan("invalid.parent.child", parent: invalidParent);
+            try
+            {
+                fallbackChild.ActivityBackingStore.Should().BeNull();
+            }
+            finally
+            {
+                fallbackChild.Finish();
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_DoesNotMutateDefaultIdFormat_AndFallsBackWhenHierarchical()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var previousFormat = SD.Activity.DefaultIdFormat;
+            var previousCurrent = SD.Activity.Current;
+            try
+            {
+                SD.Activity.Current = null;
+                SD.Activity.DefaultIdFormat = SD.ActivityIdFormat.Hierarchical;
+
+                var rootSpan = tracer.StartSpan("hierarchical.root");
+                try
+                {
+                    SD.Activity.DefaultIdFormat.Should().Be(SD.ActivityIdFormat.Hierarchical);
+                    rootSpan.ActivityBackingStore.Should().BeNull();
+                    SD.Activity.Current.Should().BeNull();
+                }
+                finally
+                {
+                    rootSpan.Finish();
+                }
+            }
+            finally
+            {
+                SD.Activity.DefaultIdFormat = previousFormat;
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_When128BitTraceIdGenerationDisabled_RootSpanFallsBackTo64BitStandardStorage()
+        {
+            var collection = new NameValueCollection
+            {
+                { ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName },
+                { ConfigurationKeys.FeatureFlags.TraceId128BitGenerationEnabled, "false" },
+            };
+            var settings = new TracerSettings(new NameValueConfigurationSource(collection));
+            await using var tracer = TracerHelper.CreateWithFakeAgent(settings);
+
+            var previousCurrent = SD.Activity.Current;
+            try
+            {
+                SD.Activity.Current = null;
+
+                var rootSpan = tracer.StartSpan("root.64bit");
+                try
+                {
+                    rootSpan.ActivityBackingStore.Should().BeNull();
+                    rootSpan.TraceId128.Upper.Should().Be(0UL);
+                    rootSpan.TraceId.Should().NotBe(0UL);
+                }
+                finally
+                {
+                    rootSpan.Finish();
                 }
             }
             finally

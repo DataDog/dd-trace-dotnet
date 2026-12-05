@@ -499,7 +499,19 @@ namespace Datadog.Trace
 
                 if (_activityBackingStore is not null)
                 {
-                    _activityBackingStore.Finish(duration);
+                    object restoreActivity;
+                    if (Context.TraceContext?.Tracer is Tracer tracer
+                        && tracer.TracerManager.ScopeManager.Active is { } activeScope
+                        && ReferenceEquals(activeScope.Span, this))
+                    {
+                        restoreActivity = activeScope.ResolveRestoreActivity();
+                    }
+                    else
+                    {
+                        restoreActivity = _activityBackingStore.TakeDetachedRestoreActivity();
+                    }
+
+                    _activityBackingStore.Finish(duration, restoreActivity);
                 }
                 else
                 {

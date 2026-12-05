@@ -65,6 +65,15 @@ namespace Datadog.Trace
         internal void Close()
         {
             var wasActive = ReferenceEquals(_scopeManager.Active, this);
+            var backingStore = wasActive ? Span.ActivityBackingStore : null;
+            var wasOwnedCurrent = backingStore is not null
+                                  && ReferenceEquals(ActivityBackedFactory.GetCurrentActivity(), backingStore.ActivityObject);
+
+            if (backingStore is not null && !wasOwnedCurrent && !_finishOnClose)
+            {
+                backingStore.SetDetachedRestoreActivity(ResolveRestoreActivity());
+            }
+
             _scopeManager.Close(this);
 
             if (_finishOnClose)
@@ -72,11 +81,17 @@ namespace Datadog.Trace
                 Span.Finish();
             }
 
-            if (wasActive
-                && Span.ActivityBackingStore is { } backingStore
-                && ReferenceEquals(ActivityBackedFactory.GetCurrentActivity(), backingStore.ActivityObject))
+            if (wasOwnedCurrent)
             {
-                ActivityBackedFactory.SetCurrentActivity(_previousActivity);
+                var currentAfter = ActivityBackedFactory.GetCurrentActivity();
+                if (ReferenceEquals(currentAfter, backingStore!.ActivityObject) || (_finishOnClose && currentAfter is null))
+                {
+                    var safeRestore = ResolveRestoreActivity();
+                    if (!ReferenceEquals(currentAfter, safeRestore))
+                    {
+                        ActivityBackedFactory.SetCurrentActivity(safeRestore);
+                    }
+                }
             }
         }
 
@@ -87,10 +102,38 @@ namespace Datadog.Trace
                 _previousActivity = ActivityBackedFactory.GetCurrentActivity();
                 if (!ReferenceEquals(_previousActivity, backingStore.ActivityObject))
                 {
-                    backingStore.PreviousActivity = _previousActivity;
                     ActivityBackedFactory.SetCurrentActivity(backingStore.ActivityObject);
                 }
             }
+        }
+
+        internal object? ResolveRestoreActivity()
+        {
+            var scope = this;
+            while (scope is not null)
+            {
+                var candidate = scope._previousActivity;
+                if (candidate is null)
+                {
+                    return null;
+                }
+
+                if (!ActivityBackedFactory.IsActivityStopped(candidate))
+                {
+                    return candidate;
+                }
+
+                if (scope.Parent is { } parentScope
+                    && ReferenceEquals(candidate, parentScope.Span.ActivityBackingStore?.ActivityObject))
+                {
+                    scope = parentScope;
+                    continue;
+                }
+
+                return ActivityBackedFactory.FindRunningActivityOrNull(candidate);
+            }
+
+            return null;
         }
 
         internal void SetFinishOnClose(bool finishOnClose)
