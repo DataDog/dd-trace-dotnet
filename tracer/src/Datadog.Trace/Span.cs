@@ -35,6 +35,7 @@ namespace Datadog.Trace
         private static readonly bool IsLogLevelDebugEnabled = Log.IsEnabled(LogEventLevel.Debug);
 
         private int _isFinished;
+        private SpinLock _statusLock; // mutable struct; default disables thread-owner tracking for zero-allocation sync
         private bool _hasErrorMsgTag;
 
         internal Span(SpanContext context, DateTimeOffset? start)
@@ -93,17 +94,29 @@ namespace Datadog.Trace
             get => Status.StatusCode == StatusCode.Error;
             private set
             {
-                if (value)
+                var lockTaken = false;
+                try
                 {
-                    if (Status.StatusCode != StatusCode.Error)
+                    _statusLock.Enter(ref lockTaken);
+                    if (value)
                     {
-                        var errorMsg = _hasErrorMsgTag ? Tags.GetTag(Trace.Tags.ErrorMsg) : null;
-                        SetStatus(Status.Error, errorMsg);
+                        if (Status.StatusCode != StatusCode.Error)
+                        {
+                            var errorMsg = _hasErrorMsgTag ? Tags.GetTag(Trace.Tags.ErrorMsg) : null;
+                            SetStatusNoLock(Status.Error, errorMsg);
+                        }
+                    }
+                    else if (Status.StatusCode == StatusCode.Error)
+                    {
+                        SetStatusNoLock(Status.Unset, null);
                     }
                 }
-                else if (Status.StatusCode == StatusCode.Error)
+                finally
                 {
-                    SetStatus(Status.Unset);
+                    if (lockTaken)
+                    {
+                        _statusLock.Exit();
+                    }
                 }
             }
         }
@@ -196,12 +209,18 @@ namespace Datadog.Trace
         /// <param name="description">Optional error description (only applied when status is <see cref="StatusCode.Error"/>).</param>
         internal void SetStatus(Status status, string description = null)
         {
-            Status = description is not null ? status.WithDescription(description) : status;
-
-            if (_hasErrorMsgTag)
+            var lockTaken = false;
+            try
             {
-                Tags.SetTag(Trace.Tags.ErrorMsg, null);
-                _hasErrorMsgTag = false;
+                _statusLock.Enter(ref lockTaken);
+                SetStatusNoLock(status, description);
+            }
+            finally
+            {
+                if (lockTaken)
+                {
+                    _statusLock.Exit();
+                }
             }
         }
 
@@ -432,21 +451,7 @@ namespace Datadog.Trace
                     Context.TraceContext.CurrentTraceSettings.Schema.RemapPeerService(Tags);
                     break;
                 case Trace.Tags.ErrorMsg:
-                    if (Status.StatusCode == StatusCode.Error)
-                    {
-                        Status = Status.WithDescription(value);
-                        if (_hasErrorMsgTag)
-                        {
-                            Tags.SetTag(key, null);
-                            _hasErrorMsgTag = false;
-                        }
-                    }
-                    else
-                    {
-                        Tags.SetTag(key, value);
-                        _hasErrorMsgTag = value is not null;
-                    }
-
+                    SetErrorMsgTag(value);
                     break;
                 default:
                     Tags.SetTag(key, value);
@@ -629,6 +634,47 @@ namespace Datadog.Trace
         internal void MarkSpanForExceptionReplay()
         {
             DebuggerManager.Instance.ExceptionReplay?.BeginRequest();
+        }
+
+        private void SetStatusNoLock(Status status, string description)
+        {
+            Status = description is not null ? status.WithDescription(description) : status;
+
+            if (_hasErrorMsgTag)
+            {
+                Tags.SetTag(Trace.Tags.ErrorMsg, null);
+                _hasErrorMsgTag = false;
+            }
+        }
+
+        private void SetErrorMsgTag(string value)
+        {
+            var lockTaken = false;
+            try
+            {
+                _statusLock.Enter(ref lockTaken);
+                if (Status.StatusCode == StatusCode.Error)
+                {
+                    Status = Status.WithDescription(value);
+                    if (_hasErrorMsgTag)
+                    {
+                        Tags.SetTag(Trace.Tags.ErrorMsg, null);
+                        _hasErrorMsgTag = false;
+                    }
+                }
+                else
+                {
+                    Tags.SetTag(Trace.Tags.ErrorMsg, value);
+                    _hasErrorMsgTag = value is not null;
+                }
+            }
+            finally
+            {
+                if (lockTaken)
+                {
+                    _statusLock.Exit();
+                }
+            }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

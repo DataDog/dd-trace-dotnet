@@ -34,7 +34,7 @@ internal readonly struct Status : IEquatable<Status>
     internal Status(StatusCode statusCode, string? description = null)
     {
         StatusCode = statusCode;
-        Description = statusCode == StatusCode.Error ? description : null;
+        Description = description;
     }
 
     /// <summary>
@@ -99,12 +99,8 @@ internal readonly struct Status : IEquatable<Status>
         unchecked
         {
             int hash = 17;
-            hash = (hash * 31) + StatusCode.GetHashCode();
-            if (Description is not null)
-            {
-                hash = (hash * 31) + Description.GetHashCode();
-            }
-
+            hash = (31 * hash) + StatusCode.GetHashCode();
+            hash = (31 * hash) + (Description?.GetHashCode() ?? 0);
             return hash;
         }
 #endif

@@ -57,7 +57,6 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
     private static ReadOnlySpan<byte> TestModuleIdBytes => "test_module_id"u8; // TestSuiteVisibilityTags.TestModuleId
     private static ReadOnlySpan<byte> TestSessionIdBytes => "test_session_id"u8; // TestSuiteVisibilityTags.TestSessionId
     private static ReadOnlySpan<byte> MetaBytes => "meta"u8;
-    private static ReadOnlySpan<byte> ErrorMsgNameBytes => "error.msg"u8; // Tags.ErrorMsg
     private static ReadOnlySpan<byte> LanguageNameBytes => "language"u8; // Tags.Language
     private static ReadOnlySpan<byte> LanguageValueBytes => "dotnet"u8; // TracerConstants.Language
     private static ReadOnlySpan<byte> EnvironmentNameBytes => "env"u8; // Tags.Env
@@ -223,25 +222,14 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
         // Write span tags
         var tagWriter = new TagWriter(this, tagProcessors, bytes, offset);
         tags.EnumerateTags(ref tagWriter, span.OpenTelemetrySemanticsEnabled);
+        if (span.Status.Description is { } errorMessage)
+        {
+            tagWriter.Process(new TagItem<string>(Trace.Tags.ErrorMsg, errorMessage, default));
+        }
+
         bytes = tagWriter.Bytes;
         offset = tagWriter.Offset;
         count += tagWriter.Count;
-
-        if (span.Status.Description is { } errorMessage)
-        {
-            if (tagProcessors is not null)
-            {
-                string? key = null;
-                for (var i = 0; i < tagProcessors.Length; i++)
-                {
-                    tagProcessors[i]?.ProcessMeta(ref key, ref errorMessage);
-                }
-            }
-
-            count++;
-            offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, ErrorMsgNameBytes);
-            offset += MessagePackBinary.WriteString(ref bytes, offset, errorMessage);
-        }
 
         // Write trace tags
         // NOTE: this formatter for CI Visibility doesn't know if the span is "first in chunk" or "chunk orphan",

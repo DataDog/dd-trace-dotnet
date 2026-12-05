@@ -60,11 +60,19 @@ public class StatusTests
         result.StatusCode.Should().Be(statusCode);
         result.Description.Should().BeNull();
         result.Should().Be(status);
+    }
 
-        var constructed = new Status(statusCode, "also ignored");
+    [Theory]
+    [InlineData((int)StatusCode.Unset)]
+    [InlineData((int)StatusCode.Ok)]
+    [InlineData((int)StatusCode.Error)]
+    public void InternalConstructor_StoresStatusCodeAndDescriptionVerbatim(int rawStatusCode)
+    {
+        var statusCode = (StatusCode)rawStatusCode;
+        var constructed = new Status(statusCode, "explicit description");
+
         constructed.StatusCode.Should().Be(statusCode);
-        constructed.Description.Should().BeNull();
-        constructed.Should().Be(status);
+        constructed.Description.Should().Be("explicit description");
     }
 
     [Fact]
@@ -88,6 +96,13 @@ public class StatusTests
         (Status.Ok != Status.Error).Should().BeTrue();
         Status.Ok.Equals(null).Should().BeFalse();
         Status.Ok.Equals("Ok").Should().BeFalse();
+
+        // Hash codes for statuses with null descriptions match newly constructed instances
+        Status.Unset.GetHashCode().Should().Be(new Status(StatusCode.Unset).GetHashCode());
+        Status.Ok.GetHashCode().Should().Be(new Status(StatusCode.Ok).GetHashCode());
+        Status.Error.GetHashCode().Should().Be(new Status(StatusCode.Error).GetHashCode());
+        Status.Unset.GetHashCode().Should().NotBe(Status.Ok.GetHashCode());
+        Status.Ok.GetHashCode().Should().NotBe(Status.Error.GetHashCode());
     }
 
     [Fact]

@@ -9,11 +9,13 @@ using System.Threading.Tasks;
 using Datadog.Trace.Activity;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Agent;
+using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.Tagging;
+using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using FluentAssertions;
 using Moq;
@@ -373,6 +375,111 @@ namespace Datadog.Trace.Tests
             OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span, openTelemetrySemanticsEnabled: false);
 
             span.Status.Should().Be(Status.Error.WithDescription("503 Service Unavailable"));
+        }
+
+        [Fact]
+        public void UpdateSpanFromActivity_CopiedErrorMsgTagWithErrorStatus_PreservesErrorMsgOnWire()
+        {
+            const string expectedMsg = "Quartz job execution failed";
+
+            // Activity6 path (e.g., Quartz v3 on .NET 6+): copied error.msg + STATUS_CODE_ERROR, no exception event or StatusDescription
+            var activity6Mock = new Mock<IActivity6>();
+            activity6Mock.Setup(x => x.Kind).Returns(ActivityKind.Internal);
+            activity6Mock.Setup(x => x.Status).Returns(ActivityStatusCode.Error);
+            activity6Mock.Setup(x => x.StatusDescription).Returns((string)null);
+            activity6Mock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>
+            {
+                { Tags.ErrorMsg, expectedMsg },
+                { "otel.status_code", "STATUS_CODE_ERROR" },
+            });
+
+            var span6 = CreateOpenTelemetrySpan();
+            using (new Scope(parent: null, span6, new AsyncLocalScopeManager(), finishOnClose: true))
+            {
+                OtlpHelpers.UpdateSpanFromActivity(activity6Mock.Object, span6, openTelemetrySemanticsEnabled: false);
+            }
+
+            AssertErrorMsgSerializedOnWire(span6, expectedMsg);
+
+            // Activity5 path: copied error.msg + STATUS_CODE_ERROR, no exception event or otel.status_description
+            var activity5Mock = new Mock<IActivity5>();
+            activity5Mock.Setup(x => x.Kind).Returns(ActivityKind.Internal);
+            activity5Mock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>
+            {
+                { Tags.ErrorMsg, expectedMsg },
+                { "otel.status_code", "STATUS_CODE_ERROR" },
+            });
+
+            var span5 = CreateOpenTelemetrySpan();
+            using (new Scope(parent: null, span5, new AsyncLocalScopeManager(), finishOnClose: true))
+            {
+                OtlpHelpers.UpdateSpanFromActivity(activity5Mock.Object, span5, openTelemetrySemanticsEnabled: false);
+            }
+
+            AssertErrorMsgSerializedOnWire(span5, expectedMsg);
+
+            // Basic IActivity path: copied error.msg + STATUS_CODE_ERROR
+            var basicActivityMock = new Mock<IActivity>();
+            basicActivityMock.Setup(x => x.Tags).Returns(new[]
+            {
+                new KeyValuePair<string, string>(Tags.ErrorMsg, expectedMsg),
+                new KeyValuePair<string, string>("otel.status_code", "STATUS_CODE_ERROR"),
+            });
+
+            var basicSpan = CreateOpenTelemetrySpan();
+            using (new Scope(parent: null, basicSpan, new AsyncLocalScopeManager(), finishOnClose: true))
+            {
+                OtlpHelpers.UpdateSpanFromActivity(basicActivityMock.Object, basicSpan, openTelemetrySemanticsEnabled: false);
+            }
+
+            AssertErrorMsgSerializedOnWire(basicSpan, expectedMsg);
+
+            // Exception event still overrides a pre-existing copied error.msg tag
+            activity6Mock.Setup(x => x.Events).Returns(new object[]
+            {
+                new FakeActivityEvent
+                {
+                    Name = OtlpHelpers.OpenTelemetryException,
+                    Tags = new Dictionary<string, object>
+                    {
+                        { OtlpHelpers.OpenTelemetryErrorType, "System.Exception" },
+                        { OtlpHelpers.OpenTelemetryErrorMsg, "exception event message" },
+                        { OtlpHelpers.OpenTelemetryErrorStack, "stack" },
+                    },
+                    Timestamp = DateTimeOffset.UtcNow,
+                }
+            });
+
+            var overrideSpan = CreateOpenTelemetrySpan();
+            using (new Scope(parent: null, overrideSpan, new AsyncLocalScopeManager(), finishOnClose: true))
+            {
+                OtlpHelpers.UpdateSpanFromActivity(activity6Mock.Object, overrideSpan, openTelemetrySemanticsEnabled: false);
+            }
+
+            AssertErrorMsgSerializedOnWire(overrideSpan, "exception event message");
+        }
+
+        private static void AssertErrorMsgSerializedOnWire(Span span, string expectedErrorMsg)
+        {
+            span.Status.Should().Be(Status.Error.WithDescription(expectedErrorMsg));
+            span.GetTag(Tags.ErrorMsg).Should().Be(expectedErrorMsg);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+
+            var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
+            var traceChunk = new TraceChunkModel(new SpanCollection([span]));
+            byte[] bytes = [];
+            var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
+            var serialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
+
+            serialized.Should().ContainSingle();
+            serialized[0].Error.Should().Be(1);
+            serialized[0].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(expectedErrorMsg);
+        }
+
+        private Span CreateOpenTelemetrySpan()
+        {
+            var spanContext = _tracer.CreateSpanContext(parent: null, serviceName: "svc", traceId: new TraceId(0, 1), spanId: 1);
+            return new Span(spanContext, DateTimeOffset.UtcNow, new OpenTelemetryTags());
         }
 
         private sealed class FakeActivityEvent

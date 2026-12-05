@@ -558,7 +558,9 @@ namespace Datadog.Trace.Activity
         private static void AgentStatus2ErrorActivity6<TInner>(TInner activity, Span span, OpenTelemetryTags tags)
             where TInner : IActivity6
         {
-            span.SetStatus(Status.Error);
+            // Promote any error.msg tag already copied from Activity tags before setting Error status
+            var existingErrorMsg = span.GetTag(Tags.ErrorMsg);
+            span.SetStatus(Status.Error, existingErrorMsg);
 
             // First iterate through Activity events first and set error.msg, error.type, and error.stack
             ExtractExceptionAttributes(activity, span);
@@ -572,6 +574,10 @@ namespace Datadog.Trace.Activity
         private static void AgentStatus2ErrorActivity5<TInner>(TInner activity, Span span)
             where TInner : IActivity5
         {
+            // Promote any error.msg tag already copied from Activity tags before checking events/fallbacks
+            var existingErrorMsg = span.GetTag(Tags.ErrorMsg);
+            span.SetStatus(Status.Error, existingErrorMsg);
+
             ExtractExceptionAttributes(activity, span);
             AgentStatus2ErrorBasic(activity, span);
         }
@@ -579,7 +585,8 @@ namespace Datadog.Trace.Activity
         private static void AgentStatus2ErrorBasic<TInner>(TInner activity, Span span)
             where TInner : IActivity
         {
-            if (span.Status.Description is { } existingDescription)
+            // Preserve any description already set (from copied error.msg tag or exception events)
+            if (span.GetTag(Tags.ErrorMsg) is { } existingDescription)
             {
                 span.SetStatus(Status.Error, existingDescription);
                 return;
