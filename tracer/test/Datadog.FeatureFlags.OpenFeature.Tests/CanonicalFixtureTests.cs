@@ -274,6 +274,35 @@ public class CanonicalFixtureTests
     public void PlatformFiltersUseSharedCorpusMetadata(string json, bool expected)
         => RunsOnDotnet((JsonLinq.JObject)ParseFixture(json.Replace('\'', '"'))).Should().Be(expected);
 
+    [Fact]
+    public void EventMatchersHonorPlatformControlsAndNullableFields()
+    {
+        var expected = new JsonLinq.JArray
+        {
+            new JsonLinq.JObject
+            {
+                ["flag"] = "included",
+                ["optional"] = JsonLinq.JValue.CreateNull(),
+                ["_count"] = 1,
+                ["_include"] = new JsonLinq.JArray(new JsonLinq.JObject { ["platform"] = "dotnet" }),
+            },
+            new JsonLinq.JObject
+            {
+                ["flag"] = "skipped",
+                ["_skip"] = new JsonLinq.JArray(new JsonLinq.JObject { ["platform"] = "dotnet" }),
+            },
+            new JsonLinq.JObject
+            {
+                ["flag"] = "another-platform",
+                ["_include"] = new JsonLinq.JArray(new JsonLinq.JObject { ["platform"] = "java" }),
+            },
+        };
+
+        Action assertion = () => AssertExpectedEvents(expected, [new JsonLinq.JObject { ["flag"] = "included" }], noUnmatchedEvents: true);
+
+        assertion.Should().NotThrow();
+    }
+
     [Theory]
     [InlineData("exposures")]
     [InlineData("evaluationEvents")]
@@ -322,15 +351,16 @@ public class CanonicalFixtureTests
         }
 
         var remaining = actualEvents.ToList();
-        foreach (var expectedToken in expectedEvents ?? new JsonLinq.JArray())
+        foreach (var expected in (expectedEvents ?? new JsonLinq.JArray()).OfType<JsonLinq.JObject>().Where(RunsOnDotnet))
         {
-            var expected = (JsonLinq.JObject)expectedToken;
             var count = expected["_count"]?.Value<int>() ?? 1;
             for (var occurrence = 0; occurrence < count; occurrence++)
             {
                 var index = remaining.FindIndex(actual => expected.Properties()
-                    .Where(property => property.Name != "_count")
-                    .All(property => JsonLinq.JToken.DeepEquals(actual[property.Name], property.Value)));
+                    .Where(property => property.Name is not ("_count" or "_skip" or "_include"))
+                    .All(property => property.Value.Type == JsonLinq.JTokenType.Null
+                                         ? actual[property.Name] is null || actual[property.Name]!.Type == JsonLinq.JTokenType.Null
+                                         : JsonLinq.JToken.DeepEquals(actual[property.Name], property.Value)));
                 index.Should().BeGreaterThanOrEqualTo(0);
                 remaining.RemoveAt(index);
             }
