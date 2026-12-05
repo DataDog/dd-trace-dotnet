@@ -5,6 +5,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
@@ -265,6 +268,53 @@ public class OtlpTracesProtobufSerializerTests
 
         span.Status.Code.Should().Be(OtlpStatusCode.Ok);
         span.Status.Message.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SerializeSpans_ConcurrentStatusMutations_StatusMessageMatchesErrorMsgAttribute()
+    {
+        const int iterations = 100;
+        for (var i = 0; i < iterations; i++)
+        {
+            var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: false);
+            ddSpan.SetStatus(Status.Error, "msg-a");
+            using var barrier = new Barrier(2);
+
+            var writer = Task.Run(() =>
+            {
+                barrier.SignalAndWait();
+                for (var j = 0; j < 40; j++)
+                {
+                    ddSpan.SetStatus(Status.Error, (j & 1) == 0 ? "msg-b" : "msg-a");
+                    if ((j % 5) == 0)
+                    {
+                        ddSpan.SetStatus(Status.Unset);
+                    }
+                }
+            });
+
+            var reader = Task.Run(() =>
+            {
+                barrier.SignalAndWait();
+                for (var j = 0; j < 40; j++)
+                {
+                    var span = SerializeAndParse(CreateChunk(ddSpan), openTelemetrySemanticsEnabled: false);
+                    var errorMsgAttr = span.Attributes.FirstOrDefault(kv => kv.Key == Tags.ErrorMsg)?.Value?.StringValue;
+
+                    if (span.Status is { Code: OtlpStatusCode.Error })
+                    {
+                        span.Status.Message.Should().NotBeEmpty();
+                        errorMsgAttr.Should().Be(span.Status.Message);
+                    }
+                    else
+                    {
+                        errorMsgAttr.Should().BeNull();
+                    }
+                }
+            });
+
+            await Task.WhenAll(writer, reader);
+        }
     }
 
     // Under OTel semantics SetHttpStatusCode sets error.type instead of error.msg, and per the

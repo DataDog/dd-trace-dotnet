@@ -16,6 +16,7 @@ using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Telemetry.Metrics;
+using Datadog.Trace.Util;
 
 namespace Datadog.Trace.Ci;
 
@@ -258,5 +259,6 @@ public sealed class TestSuite
         return new Test(this, name, startDate, traceId, spanId);
     }
 
+    [TestingOnly]
     internal Span GetInternalSpan() => _span;
 }
