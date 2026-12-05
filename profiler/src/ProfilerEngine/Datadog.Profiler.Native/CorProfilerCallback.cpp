@@ -349,6 +349,8 @@ void CorProfilerCallback::InitializeServices()
                     _rawSampleTransformer.get(),
                     _pConfiguration.get(),
                     _pLiveObjectsProvider,
+                    // registered in the SamplesCollector only with allocation profiling: otherwise, queued samples would never be drained
+                    _pConfiguration->IsAllocationProfilingEnabled(),
                     _metricsRegistry,
                     CallstackProvider(_memoryResourceManager.GetDefault()),
                     MemoryResourceManager::GetDefault()
@@ -356,7 +358,7 @@ void CorProfilerCallback::InitializeServices()
 
                 if (!_pConfiguration->IsAllocationProfilingEnabled())
                 {
-                    Log::Warn("Allocations profiling is enabled due to activated live objects profiling.");
+                    Log::Warn("Allocations are sampled to feed live heap profiling; no allocation profile is exported.");
                 }
             }
             else
@@ -377,6 +379,7 @@ void CorProfilerCallback::InitializeServices()
                 _rawSampleTransformer.get(),
                 _pConfiguration.get(),
                 nullptr, // no listener
+                true,    // queue samples
                 _metricsRegistry,
                 CallstackProvider(_memoryResourceManager.GetDefault()),
                 MemoryResourceManager::GetDefault()
@@ -424,15 +427,20 @@ void CorProfilerCallback::InitializeServices()
         // GC profiling is needed for both GC provider and heap snapshots
         if ((_pHeapSnapshotManager != nullptr) || _pConfiguration->IsGarbageCollectionProfilingEnabled())
         {
+            // registered in the SamplesCollector only with GC profiling: otherwise, queued samples would never be drained
+            bool const shouldQueueSamples = _pConfiguration->IsGarbageCollectionProfilingEnabled();
+
             _pStopTheWorldProvider = RegisterService<StopTheWorldGCProvider>(
                 valueTypeProvider,
                 _rawSampleTransformer.get(),
+                shouldQueueSamples,
                 MemoryResourceManager::GetDefault()
             );
             _pGarbageCollectionProvider = RegisterService<GarbageCollectionProvider>(
                 valueTypeProvider,
                 _rawSampleTransformer.get(),
                 _metricsRegistry,
+                shouldQueueSamples,
                 MemoryResourceManager::GetDefault()
             );
         }
@@ -513,6 +521,7 @@ void CorProfilerCallback::InitializeServices()
                 _rawSampleTransformer.get(),
                 _pConfiguration.get(),
                 nullptr, // no listener
+                true,    // queue samples
                 _metricsRegistry,
                 CallstackProvider(_memoryResourceManager.GetDefault()),
                 MemoryResourceManager::GetDefault());
@@ -537,12 +546,14 @@ void CorProfilerCallback::InitializeServices()
             _pStopTheWorldProvider = RegisterService<StopTheWorldGCProvider>(
                 valueTypeProvider,
                 _rawSampleTransformer.get(),
+                true, // queue samples
                 MemoryResourceManager::GetDefault());
 
             _pGarbageCollectionProvider = RegisterService<GarbageCollectionProvider>(
                 valueTypeProvider,
                 _rawSampleTransformer.get(),
                 _metricsRegistry,
+                true, // queue samples
                 MemoryResourceManager::GetDefault());
         }
         else
@@ -715,7 +726,8 @@ void CorProfilerCallback::InitializeServices()
         _pExporter->RegisterUpscaleProvider(_pExceptionsProvider);
     }
 
-    if (_pAllocationsProvider != nullptr)
+    // with only live heap profiling, no allocation sample is exported: nothing to upscale
+    if ((_pAllocationsProvider != nullptr) && _pConfiguration->IsAllocationProfilingEnabled())
     {
         // use Poisson upscaling for .NET 10+ based on AllocationSampled events
         if (_pRuntimeInfo->GetMajorVersion() >= 10)
@@ -735,8 +747,23 @@ void CorProfilerCallback::InitializeServices()
 
     // Raw samples waiting in the providers. Must stay close to zero: a growing value means samples are
     // created but never drained by the SamplesCollector, i.e. unbounded memory growth (SCP-1413).
-    _pendingSamplesMetric = _metricsRegistry.GetOrRegister<ProxyMetric>("dotnet_pending_raw_samples", [this]() {
-        return static_cast<double>(_pSamplesCollector->GetPendingSamplesCount());
+    // Count every provider, also the ones that are not registered in the SamplesCollector.
+    std::vector<ISamplesProvider const*> samplesProviders;
+    for (auto const& service : _services)
+    {
+        auto const* samplesProvider = dynamic_cast<ISamplesProvider const*>(service.get());
+        if (samplesProvider != nullptr)
+        {
+            samplesProviders.push_back(samplesProvider);
+        }
+    }
+    _pendingSamplesMetric = _metricsRegistry.GetOrRegister<ProxyMetric>("dotnet_pending_raw_samples", [samplesProviders = std::move(samplesProviders)]() {
+        std::size_t pending = 0;
+        for (auto const* samplesProvider : samplesProviders)
+        {
+            pending += samplesProvider->GetPendingSamplesCount();
+        }
+        return static_cast<double>(pending);
     });
 
     if (_pConfiguration->IsThreadLifetimeEnabled())
