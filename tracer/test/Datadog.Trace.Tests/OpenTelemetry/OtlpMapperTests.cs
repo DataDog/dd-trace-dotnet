@@ -15,6 +15,7 @@ using Datadog.Trace.Configuration;
 using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.OpenTelemetry;
 using Datadog.Trace.OpenTelemetry.Common;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Tests.Util;
@@ -699,6 +700,46 @@ public class OtlpMapperTests
         attributes.Should().HaveCount(3);
         attributes.Should().ContainSingle(kv => kv.Key == Trace.Metrics.SamplingPriority).Which.Value.Should().Be(SamplingPriorityValues.UserKeep);
         dropped.Should().BeGreaterOrEqualTo(8);
+    }
+
+    [Fact]
+    public void EmitAttributesFromSpan_DatadogSemantics_EmitsErrorMsgFromStatusDescription()
+    {
+        var span = CreateSpan(openTelemetrySemanticsEnabled: false);
+        span.SetStatus(Status.Error, "boom");
+        var spanModel = CreateSpanModel(span);
+
+        var attributes = new List<KeyValue>();
+        OtlpMapper.EmitAttributesFromSpan(kv => attributes.Add(kv), spanModel, limit: 128);
+
+        attributes.Should().ContainSingle(kv => kv.Key == Trace.Tags.ErrorMsg)
+                  .Which.Value.Should().Be("boom");
+    }
+
+    [Fact]
+    public void EmitAttributesFromSpan_OtelSemantics_OmitsErrorMsgFromStatusDescription()
+    {
+        var span = CreateSpan(openTelemetrySemanticsEnabled: true);
+        span.SetStatus(Status.Error, "boom");
+        var spanModel = CreateSpanModel(span);
+
+        var attributes = new List<KeyValue>();
+        OtlpMapper.EmitAttributesFromSpan(kv => attributes.Add(kv), spanModel, limit: 128);
+
+        attributes.Should().NotContain(kv => kv.Key == Trace.Tags.ErrorMsg);
+    }
+
+    [Fact]
+    public void EmitAttributesFromSpan_StatusWithoutDescription_OmitsErrorMsg()
+    {
+        var span = CreateSpan(openTelemetrySemanticsEnabled: false);
+        span.SetStatus(Status.Error);
+        var spanModel = CreateSpanModel(span);
+
+        var attributes = new List<KeyValue>();
+        OtlpMapper.EmitAttributesFromSpan(kv => attributes.Add(kv), spanModel, limit: 128);
+
+        attributes.Should().NotContain(kv => kv.Key == Trace.Tags.ErrorMsg);
     }
 
     private static Span CreateSpan(string? origin = null, bool openTelemetrySemanticsEnabled = false)

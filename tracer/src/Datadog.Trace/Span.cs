@@ -14,6 +14,7 @@ using Datadog.Trace.Debugger;
 using Datadog.Trace.Debugger.ExceptionAutoInstrumentation;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.Logging;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Telemetry;
@@ -34,6 +35,9 @@ namespace Datadog.Trace
         private static readonly bool IsLogLevelDebugEnabled = Log.IsEnabled(LogEventLevel.Debug);
 
         private int _isFinished;
+        private Status _status;
+        private string _fallbackErrorMsg;
+        private SpinLock _statusLock = new(enableThreadOwnerTracking: false);
 
         internal Span(SpanContext context, DateTimeOffset? start)
             : this(context, start, null)
@@ -77,9 +81,65 @@ namespace Datadog.Trace
         internal string Type { get; set; }
 
         /// <summary>
-        /// Gets or sets a value indicating whether this span represents an error
+        /// Gets the status of this span.
         /// </summary>
-        internal bool Error { get; set; }
+        internal Status Status
+        {
+            get
+            {
+                var lockTaken = false;
+                try
+                {
+                    _statusLock.Enter(ref lockTaken);
+                    return _status;
+                }
+                finally
+                {
+                    if (lockTaken)
+                    {
+                        _statusLock.Exit(useMemoryBarrier: false);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets a value indicating whether this span represents an error.
+        /// The private setter exists as the backing entry point for <see cref="ISpan.Error"/>
+        /// and Datadog.Trace.Manual duck-typing. Internal code should call <see cref="SetStatus"/> instead.
+        /// </summary>
+        internal bool Error
+        {
+            get => Status.StatusCode == StatusCode.Error;
+            private set
+            {
+                var lockTaken = false;
+                try
+                {
+                    _statusLock.Enter(ref lockTaken);
+                    if (value)
+                    {
+                        if (_status.StatusCode != StatusCode.Error)
+                        {
+                            _status = Status.Error.WithDescription(_fallbackErrorMsg);
+                            _fallbackErrorMsg = null;
+                        }
+                    }
+                    else if (_status.StatusCode == StatusCode.Error)
+                    {
+                        _status = Status.Unset;
+                        _fallbackErrorMsg = null;
+                    }
+                }
+                finally
+                {
+                    if (lockTaken)
+                    {
+                        _statusLock.Exit();
+                    }
+                }
+            }
+        }
 
         /// <summary>
         /// Gets a value indicating whether OpenTelemetry trace semantics are enabled for this span.
@@ -160,6 +220,48 @@ namespace Datadog.Trace
         public void Dispose()
         {
             Finish();
+        }
+
+        /// <summary>
+        /// Sets the status of this span.
+        /// </summary>
+        /// <param name="status">The status to assign to this span.</param>
+        /// <param name="description">Optional error description (only applied when status is <see cref="StatusCode.Error"/>).</param>
+        internal void SetStatus(Status status, string description = null)
+        {
+            var nextStatus = description is not null ? status.WithDescription(description) : status;
+            var lockTaken = false;
+            try
+            {
+                _statusLock.Enter(ref lockTaken);
+                _status = nextStatus;
+                _fallbackErrorMsg = null;
+            }
+            finally
+            {
+                if (lockTaken)
+                {
+                    _statusLock.Exit();
+                }
+            }
+        }
+
+        internal void GetStatusSnapshot(out Status status, out string errorMessage)
+        {
+            var lockTaken = false;
+            try
+            {
+                _statusLock.Enter(ref lockTaken);
+                status = _status;
+                errorMessage = _status.Description ?? _fallbackErrorMsg;
+            }
+            finally
+            {
+                if (lockTaken)
+                {
+                    _statusLock.Exit(useMemoryBarrier: false);
+                }
+            }
         }
 
         /// <summary>
@@ -388,6 +490,9 @@ namespace Datadog.Trace
                     Tags.SetTag(key, value);
                     Context.TraceContext.CurrentTraceSettings.Schema.RemapPeerService(Tags);
                     break;
+                case Trace.Tags.ErrorMsg:
+                    SetErrorMsgTag(value);
+                    break;
                 default:
                     Tags.SetTag(key, value);
                     break;
@@ -431,11 +536,11 @@ namespace Datadog.Trace
         /// <param name="markAsError">Whether to mark the span as an error. BlockExceptions are never marked as errors.</param>
         internal void SetException(Exception exception, bool markAsError)
         {
-            if (exception != null && exception is not AppSec.BlockException)
+            if (exception is not null and not AppSec.BlockException)
             {
                 if (markAsError)
                 {
-                    Error = true;
+                    SetStatus(Status.Error);
                 }
 
                 try
@@ -461,7 +566,15 @@ namespace Datadog.Trace
                     }
                     else
                     {
-                        SetTag(Trace.Tags.ErrorMsg, exception.Message);
+                        if (markAsError)
+                        {
+                            SetStatus(Status.Error, exception.Message);
+                        }
+                        else
+                        {
+                            SetTag(Trace.Tags.ErrorMsg, exception.Message);
+                        }
+
                         SetTag(Trace.Tags.ErrorType, exception.GetType().ToString());
                         SetTag(Trace.Tags.ErrorStack, exception.ToString());
                     }
@@ -492,6 +605,7 @@ namespace Datadog.Trace
                 Trace.Tags.Version => Context.TraceContext?.ServiceVersion,
                 Trace.Tags.Origin => Context.TraceContext?.Origin,
                 Trace.Tags.TraceId => Context.RawTraceId,
+                Trace.Tags.ErrorMsg => GetErrorMsgTag(),
                 _ => Tags.GetTag(key)
             };
         }
@@ -560,6 +674,37 @@ namespace Datadog.Trace
         internal void MarkSpanForExceptionReplay()
         {
             DebuggerManager.Instance.ExceptionReplay?.BeginRequest();
+        }
+
+        private string GetErrorMsgTag()
+        {
+            GetStatusSnapshot(out _, out var errorMessage);
+            return errorMessage;
+        }
+
+        private void SetErrorMsgTag(string value)
+        {
+            var lockTaken = false;
+            try
+            {
+                _statusLock.Enter(ref lockTaken);
+                if (_status.StatusCode == StatusCode.Error)
+                {
+                    _status = _status.WithDescription(value);
+                    _fallbackErrorMsg = null;
+                }
+                else
+                {
+                    _fallbackErrorMsg = value;
+                }
+            }
+            finally
+            {
+                if (lockTaken)
+                {
+                    _statusLock.Exit();
+                }
+            }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

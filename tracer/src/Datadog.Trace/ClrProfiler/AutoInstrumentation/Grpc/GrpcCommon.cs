@@ -7,6 +7,7 @@
 
 using System;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Tagging;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc
@@ -75,10 +76,9 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc
             {
                 if (ex is null)
                 {
-                    span.Error = true;
                     // Message can be null if the user throws an RpcException without a message
                     // e.g. new RpcException(Cancelled).
-                    span.SetTag(Tags.ErrorMsg, string.IsNullOrEmpty(errorMessage) ? GetErrorDescription(grpcStatusCode) : errorMessage);
+                    span.SetStatus(Status.Error, StringUtil.IsNullOrEmpty(errorMessage) ? GetErrorDescription(grpcStatusCode) : errorMessage);
                 }
                 else
                 {

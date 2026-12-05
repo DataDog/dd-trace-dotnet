@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Datadog.Trace.AppSec;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Processors;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Sampling;
@@ -169,7 +170,9 @@ namespace Datadog.Trace.Agent.MessagePack
                 len++;
             }
 
-            if (span.Error)
+            span.GetStatusSnapshot(out var status, out var errorMessage);
+            var isError = status.StatusCode == StatusCode.Error;
+            if (isError)
             {
                 len++;
             }
@@ -233,7 +236,7 @@ namespace Datadog.Trace.Agent.MessagePack
                 offset += MessagePackBinary.WriteUInt64(ref bytes, offset, (ulong)span.Context.ParentId);
             }
 
-            if (span.Error)
+            if (isError)
             {
                 offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, ErrorBytes);
                 offset += MessagePackBinary.WriteByte(ref bytes, offset, 1);
@@ -245,7 +248,7 @@ namespace Datadog.Trace.Agent.MessagePack
                 tagProcessors = tracer.TracerManager?.TagProcessors;
             }
 
-            offset += WriteTags(ref bytes, offset, in spanModel, tagProcessors, hasMetaSpanEvents);
+            offset += WriteTags(ref bytes, offset, in spanModel, errorMessage, tagProcessors, hasMetaSpanEvents);
             offset += WriteMetrics(ref bytes, offset, in spanModel, tagProcessors);
 
             if (hasMetaStruct)
@@ -497,7 +500,7 @@ namespace Datadog.Trace.Agent.MessagePack
 
         // TAGS
 
-        private int WriteTags(ref byte[] bytes, int offset, in SpanModel model, ITagProcessor[] tagProcessors, bool hasMetaSpanEvents)
+        private int WriteTags(ref byte[] bytes, int offset, in SpanModel model, string errorMessage, ITagProcessor[] tagProcessors, bool hasMetaSpanEvents)
         {
             var span = model.Span;
             int originalOffset = offset;
@@ -514,6 +517,11 @@ namespace Datadog.Trace.Agent.MessagePack
             // Write span tags
             var tagWriter = new TagWriter(this, tagProcessors, bytes, offset);
             span.Tags.EnumerateTags(ref tagWriter, span.OpenTelemetrySemanticsEnabled);
+            if (errorMessage is not null)
+            {
+                tagWriter.Process(new TagItem<string>(Trace.Tags.ErrorMsg, errorMessage, default));
+            }
+
             bytes = tagWriter.Bytes;
             offset = tagWriter.Offset;
             count += tagWriter.Count;

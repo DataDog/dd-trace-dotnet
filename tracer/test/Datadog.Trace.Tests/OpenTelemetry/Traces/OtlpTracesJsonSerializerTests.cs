@@ -6,15 +6,20 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Datadog.Trace.Agent;
+using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.OpenTelemetry.Traces;
+using Datadog.Trace.Processors;
 using Datadog.Trace.Sampling;
+using Datadog.Trace.Telemetry;
 using Datadog.Trace.Tests.Util;
 using FluentAssertions;
+using Moq;
 using Newtonsoft.Json.Linq;
 using Xunit;
 using VendorJsonTextWriter = Datadog.Trace.Vendors.Newtonsoft.Json.JsonTextWriter;
@@ -142,39 +147,49 @@ public class OtlpTracesJsonSerializerTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void WriteSpan_ErrorSpanWithoutOtelStatusCodeTag_EmitsErrorStatus(bool openTelemetrySemanticsEnabled)
+    public void WriteSpan_ErrorStatus_EmitsErrorStatusWithoutMessage(bool openTelemetrySemanticsEnabled)
     {
-        // Our own instrumentation marks spans as errors via span.Error and never sets "otel.status_code"
         var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
-        ddSpan.Error = true;
-        ddSpan.GetTag("otel.status_code").Should().BeNull();
+        ddSpan.SetStatus(Status.Error);
 
         var json = WriteSpan(ddSpan);
 
-        var actualStatusCode = json["status"]?["code"]?.Value<int>();
-        actualStatusCode.Should().Be((int)StatusCode.Error);
+        json["status"]!["code"]!.Value<int>().Should().Be((int)StatusCode.Error);
+        json["status"]!["message"].Should().BeNull();
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void WriteSpan_NonErrorSpanWithoutOtelStatusCodeTag_OmitsStatus(bool openTelemetrySemanticsEnabled)
+    public void WriteSpan_UnsetStatus_OmitsStatus(bool openTelemetrySemanticsEnabled)
     {
         var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
-        ddSpan.Error.Should().BeFalse();
-        ddSpan.GetTag("otel.status_code").Should().BeNull();
+        ddSpan.Status.Should().Be(Status.Unset);
 
         var json = WriteSpan(ddSpan);
 
         json["status"].Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WriteSpan_OkStatus_EmitsOkStatusWithoutMessage(bool openTelemetrySemanticsEnabled)
+    {
+        var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+        ddSpan.SetStatus(Status.Ok, "ignored");
+
+        var json = WriteSpan(ddSpan);
+
+        json["status"]!["code"]!.Value<int>().Should().Be((int)StatusCode.Ok);
+        json["status"]!["message"].Should().BeNull();
+    }
+
     [Fact]
-    public void WriteSpan_ErrorSpanWithoutOtelStatusCodeTag_UsesErrorMsgAsStatusMessage()
+    public void WriteSpan_ErrorStatusWithDescription_EmitsStatusCodeAndMessage()
     {
         var ddSpan = CreateSpan();
-        ddSpan.Error = true;
-        ddSpan.SetTag(Tags.ErrorMsg, "oops");
+        ddSpan.SetStatus(Status.Error.WithDescription("oops"));
 
         var json = WriteSpan(ddSpan);
 
@@ -182,19 +197,49 @@ public class OtlpTracesJsonSerializerTests
         json["status"]!["message"]!.Value<string>().Should().Be("oops");
     }
 
-    [Theory]
-    [InlineData("STATUS_CODE_OK", 1)]
-    [InlineData("STATUS_CODE_ERROR", 2)]
-    public void WriteSpan_ErrorSpanWithExplicitOtelStatusCodeTag_KeepsTheTagValue(string otelStatusCode, int expectedStatusCode)
+    [Fact]
+    public void WriteSpan_ReassignedStatus_EmitsLatestStatus()
     {
-        // A status set through the OTel API wins over span.Error
         var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: true);
-        ddSpan.Error = true;
-        ddSpan.SetTag("otel.status_code", otelStatusCode);
+        ddSpan.SetStatus(Status.Error, "transient failure");
+        ddSpan.SetStatus(Status.Ok);
 
         var json = WriteSpan(ddSpan);
 
-        json["status"]!["code"]!.Value<int>().Should().Be(expectedStatusCode);
+        json["status"]!["code"]!.Value<int>().Should().Be((int)StatusCode.Ok);
+        json["status"]!["message"].Should().BeNull();
+    }
+
+    [Fact]
+    public void WriteSpan_StatusMutatedDuringAttributeEmission_UsesSingleSnapshot()
+    {
+        Span? targetSpan = null;
+        var mutated = false;
+        var tracer = CreateTracerWithTagProcessor(new CallbackTagProcessor((key, value) =>
+        {
+            if (key == Tags.ErrorMsg && !mutated)
+            {
+                mutated = true;
+                targetSpan!.SetStatus(Status.Error, "second");
+            }
+
+            return value;
+        }));
+
+        targetSpan = CreateSpan(openTelemetrySemanticsEnabled: false, tracer: tracer);
+        targetSpan.SetStatus(Status.Error, "first");
+
+        var json = WriteSpan(targetSpan);
+
+        mutated.Should().BeTrue();
+        targetSpan.Status.Should().Be(Status.Error.WithDescription("second"));
+
+        var errorMsgAttr = json["attributes"]!
+            .Children<JObject>()
+            .FirstOrDefault(a => a["key"]?.Value<string>() == Tags.ErrorMsg)?["value"]?["stringValue"]?.Value<string>();
+        errorMsgAttr.Should().Be("first");
+        json["status"]!["code"]!.Value<int>().Should().Be((int)StatusCode.Error);
+        json["status"]!["message"]!.Value<string>().Should().Be("first");
     }
 
     // Under OTel semantics SetHttpStatusCode sets error.type instead of error.msg, and per the
@@ -271,9 +316,9 @@ public class OtlpTracesJsonSerializerTests
         json["flags"].Should().BeNull();
     }
 
-    private static Span CreateSpan(bool openTelemetrySemanticsEnabled = false)
+    private static Span CreateSpan(bool openTelemetrySemanticsEnabled = false, IDatadogTracer? tracer = null)
     {
-        var context = new SpanContext(parent: null, new TraceContext(new StubDatadogTracer()), serviceName: "service_name");
+        var context = new SpanContext(parent: null, new TraceContext(tracer ?? new StubDatadogTracer()), serviceName: "service_name");
         var span = new Span(context, DateTimeOffset.UtcNow, tags: null, links: null, openTelemetrySemanticsEnabled)
         {
             OperationName = "operation_name",
@@ -309,5 +354,62 @@ public class OtlpTracesJsonSerializerTests
         }
 
         return JObject.Parse(stringWriter.ToString());
+    }
+
+    private static Tracer CreateTracerWithTagProcessor(ITagProcessor tagProcessor)
+    {
+        var settings = TracerSettings.Create(new());
+        var manager = new TracerManager(
+            settings,
+            agentWriter: Mock.Of<IAgentWriter>(),
+            scopeManager: new AsyncLocalScopeManager(),
+            statsd: null,
+            runtimeMetricsWriter: null,
+            directLogSubmission: null,
+            telemetry: NullTelemetryController.Instance,
+            discoveryService: NullDiscoveryService.Instance,
+            dataStreamsManager: null,
+            gitMetadataTagsProvider: null,
+            traceSampler: null,
+            spanSampler: null,
+            remoteConfigurationManager: null,
+            dynamicConfigurationManager: null,
+            tracerFlareManager: null,
+            spanEventsManager: null,
+            featureFlagsModule: null,
+            serviceRemappingHash: null,
+            traceProcessors: [new TagProcessorTraceProcessor(tagProcessor)]);
+        return new TracerWithCustomManager(manager);
+    }
+
+    private sealed class TracerWithCustomManager : Tracer
+    {
+        public TracerWithCustomManager(TracerManager tracerManager)
+            : base(tracerManager)
+        {
+        }
+    }
+
+    private sealed class TagProcessorTraceProcessor(ITagProcessor tagProcessor) : ITraceProcessor
+    {
+        public SpanCollection Process(in SpanCollection trace) => trace;
+
+        public Span Process(Span span) => span;
+
+        public ITagProcessor GetTagProcessor() => tagProcessor;
+    }
+
+    private sealed class CallbackTagProcessor(Func<string, string, string> onProcessMeta) : ITagProcessor
+    {
+        public void ProcessMeta(ref string key, ref string value)
+            => value = onProcessMeta(key, value);
+
+        public void ProcessMeta(ref string key, ref int value)
+        {
+        }
+
+        public void ProcessMetric(ref string key, ref double value)
+        {
+        }
     }
 }

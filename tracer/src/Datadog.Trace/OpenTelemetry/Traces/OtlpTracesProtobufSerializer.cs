@@ -294,18 +294,18 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
         return writePosition;
     }
 
-    private static int WriteSpanStatus(byte[] bytes, int writePosition, int statusCode, string? message)
+    private static int WriteSpanStatus(byte[] bytes, int writePosition, Status status)
     {
         writePosition = ProtobufSerializer.WriteTag(bytes, writePosition, Span_Status, ProtobufWireType.LEN);
         int lengthPos = writePosition;
         writePosition += ReserveSizeForLength;
 
-        if (!StringUtil.IsNullOrEmpty(message))
+        if (!StringUtil.IsNullOrEmpty(status.Description))
         {
-            writePosition = ProtobufSerializer.WriteStringWithTag(bytes, writePosition, Status_Message, message);
+            writePosition = ProtobufSerializer.WriteStringWithTag(bytes, writePosition, Status_Message, status.Description);
         }
 
-        writePosition = ProtobufSerializer.WriteEnumWithTag(bytes, writePosition, Status_Code, statusCode);
+        writePosition = ProtobufSerializer.WriteEnumWithTag(bytes, writePosition, Status_Code, (int)status.StatusCode);
 
         ProtobufSerializer.WriteReservedLength(bytes, lengthPos, writePosition - (lengthPos + ReserveSizeForLength));
         return writePosition;
@@ -477,6 +477,8 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
         var endNs = (ulong)(spanModel.Span.StartTime + spanModel.Span.Duration).ToUnixTimeNanoseconds();
         writePosition = ProtobufSerializer.WriteFixed64WithTag(bytes, writePosition, Span_End_Time_Unix_Nano, endNs);
 
+        spanModel.Span.GetStatusSnapshot(out var status, out var errorMessage);
+
         // attributes (field 9, repeated KeyValue)
         var attributesState = new WriteAttributesState(bytes, writePosition);
         int droppedAttributes = OtlpMapper.EmitAttributesFromSpan(
@@ -485,7 +487,8 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
             ref attributesState,
             static (ref WriteAttributesState s, KeyValue kv) =>
                 s.Position = WriteKeyValueAttribute(s.Bytes, s.Position, Span_Attributes, kv),
-            resourceGlobalTags);
+            resourceGlobalTags,
+            errorMessage);
         writePosition = attributesState.Position;
 
         if (droppedAttributes > 0)
@@ -542,15 +545,9 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
         }
 
         // status (field 15)
-        int? statusCode = spanModel.Span.GetTag("otel.status_code") switch
+        if (status.StatusCode != StatusCode.Unset)
         {
-            "STATUS_CODE_OK" => StatusCode_Ok,
-            "STATUS_CODE_ERROR" => StatusCode_Error,
-            _ => spanModel.Span.Error ? StatusCode_Error : null,
-        };
-        if (statusCode is not null)
-        {
-            writePosition = WriteSpanStatus(bytes, writePosition, statusCode.Value, spanModel.Span.GetTag(Tags.ErrorMsg));
+            writePosition = WriteSpanStatus(bytes, writePosition, status);
         }
 
         // flags (field 16, fixed32) — only when sampling priority is known.

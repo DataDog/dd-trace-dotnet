@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Datadog.Trace.Ci.Tagging;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Processors;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Util;
@@ -178,8 +179,10 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
             offset += MessagePackBinary.WriteString(ref bytes, offset, correlationId);
         }
 
+        value.GetStatusSnapshot(out var status, out var errorMessage);
+
         offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, ErrorBytes);
-        offset += MessagePackBinary.WriteByte(ref bytes, offset, (byte)(value.Error ? 1 : 0));
+        offset += MessagePackBinary.WriteByte(ref bytes, offset, (byte)(status.StatusCode == StatusCode.Error ? 1 : 0));
 
         ITagProcessor[]? tagProcessors = null;
         if (context.TraceContext?.Tracer is Tracer tracer)
@@ -187,16 +190,16 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
             tagProcessors = tracer.TracerManager.TagProcessors;
         }
 
-        offset += SerializeTags(ref bytes, offset, value, value.Tags, tagProcessors);
+        offset += SerializeTags(ref bytes, offset, value, value.Tags, errorMessage, tagProcessors);
 
         return offset - originalOffset;
     }
 
-    private int SerializeTags(ref byte[] bytes, int offset, Span span, ITags tags, ITagProcessor[]? tagProcessors)
+    private int SerializeTags(ref byte[] bytes, int offset, Span span, ITags tags, string? errorMessage, ITagProcessor[]? tagProcessors)
     {
         int originalOffset = offset;
 
-        offset += WriteTags(ref bytes, offset, span, tags, tagProcessors);
+        offset += WriteTags(ref bytes, offset, span, tags, errorMessage, tagProcessors);
         offset += WriteMetrics(ref bytes, offset, span, tags, tagProcessors);
 
         return offset - originalOffset;
@@ -204,7 +207,7 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
 
     // TAGS
 
-    private int WriteTags(ref byte[] bytes, int offset, Span span, ITags tags, ITagProcessor[]? tagProcessors)
+    private int WriteTags(ref byte[] bytes, int offset, Span span, ITags tags, string? errorMessage, ITagProcessor[]? tagProcessors)
     {
         int originalOffset = offset;
         var traceContext = span.Context.TraceContext;
@@ -221,6 +224,11 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
         // Write span tags
         var tagWriter = new TagWriter(this, tagProcessors, bytes, offset);
         tags.EnumerateTags(ref tagWriter, span.OpenTelemetrySemanticsEnabled);
+        if (errorMessage is not null)
+        {
+            tagWriter.Process(new TagItem<string>(Trace.Tags.ErrorMsg, errorMessage, default));
+        }
+
         bytes = tagWriter.Bytes;
         offset = tagWriter.Offset;
         count += tagWriter.Count;

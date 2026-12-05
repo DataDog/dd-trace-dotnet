@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Agent.TraceSamplers;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.Tests.Util;
 using FluentAssertions;
@@ -122,6 +123,59 @@ public class TraceFilterTests
         span.ResourceName = "GET /healthcheck";
         span.SetTag("env", "prod");
         filter.ShouldKeepTrace(span).Should().BeFalse();
+    }
+
+    [Fact]
+    public void FilterTagsRegexReject_ErrorMsg_MatchesStatusDescriptionAndFallbackTag()
+    {
+        var valueFilter = new TraceFilter(new AgentTraceFilterConfig(null, null, null, [@"error.msg:.*timeout.*"], null));
+        var keyOnlyFilter = new TraceFilter(new AgentTraceFilterConfig(null, null, null, [@"^error.msg$"], null));
+
+        var errorMatchSpan = CreateRootSpan();
+        errorMatchSpan.SetStatus(Status.Error, "downstream timeout");
+        valueFilter.ShouldKeepTrace(errorMatchSpan).Should().BeFalse();
+        keyOnlyFilter.ShouldKeepTrace(errorMatchSpan).Should().BeFalse();
+
+        var errorNonMatchSpan = CreateRootSpan();
+        errorNonMatchSpan.SetStatus(Status.Error, "bad request");
+        valueFilter.ShouldKeepTrace(errorNonMatchSpan).Should().BeTrue();
+        keyOnlyFilter.ShouldKeepTrace(errorNonMatchSpan).Should().BeFalse();
+
+        var fallbackMatchSpan = CreateRootSpan();
+        fallbackMatchSpan.SetTag(Tags.ErrorMsg, "downstream timeout");
+        valueFilter.ShouldKeepTrace(fallbackMatchSpan).Should().BeFalse();
+        keyOnlyFilter.ShouldKeepTrace(fallbackMatchSpan).Should().BeFalse();
+
+        var fallbackNonMatchSpan = CreateRootSpan();
+        fallbackNonMatchSpan.SetTag(Tags.ErrorMsg, "bad request");
+        valueFilter.ShouldKeepTrace(fallbackNonMatchSpan).Should().BeTrue();
+        keyOnlyFilter.ShouldKeepTrace(fallbackNonMatchSpan).Should().BeFalse();
+
+        var okSpan = CreateRootSpan();
+        okSpan.SetStatus(Status.Ok);
+        valueFilter.ShouldKeepTrace(okSpan).Should().BeTrue();
+        keyOnlyFilter.ShouldKeepTrace(okSpan).Should().BeTrue();
+    }
+
+    [Fact]
+    public void FilterTagsRegexRequire_ErrorMsg_MatchesStatusDescriptionAndFallbackTag()
+    {
+        var filter = new TraceFilter(new AgentTraceFilterConfig(null, null, [@"error.msg:^fatal:.*"], null, null));
+
+        var errorMatchSpan = CreateRootSpan();
+        errorMatchSpan.SetStatus(Status.Error, "fatal: disk full");
+        filter.ShouldKeepTrace(errorMatchSpan).Should().BeTrue();
+
+        var errorNonMatchSpan = CreateRootSpan();
+        errorNonMatchSpan.SetStatus(Status.Error, "warning: slow");
+        filter.ShouldKeepTrace(errorNonMatchSpan).Should().BeFalse();
+
+        var fallbackMatchSpan = CreateRootSpan();
+        fallbackMatchSpan.SetTag(Tags.ErrorMsg, "fatal: disk full");
+        filter.ShouldKeepTrace(fallbackMatchSpan).Should().BeTrue();
+
+        var unsetSpan = CreateRootSpan();
+        filter.ShouldKeepTrace(unsetSpan).Should().BeFalse();
     }
 
     private static Span CreateRootSpan()
