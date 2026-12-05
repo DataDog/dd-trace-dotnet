@@ -121,12 +121,6 @@ internal static class OtlpMapper
             errorMessage);
     }
 
-    public static int EmitAttributesFromSpan<TState>(in SpanModel spanModel, int limit, ref TState state, KeyValueWriter<TState> writeKeyValue, OtlpResourceGlobalTags? resourceGlobalTags = null)
-    {
-        spanModel.Span.GetStatusSnapshot(out _, out var errorMessage);
-        return EmitAttributesFromSpan(in spanModel, limit, ref state, writeKeyValue, resourceGlobalTags, errorMessage);
-    }
-
     public static int EmitAttributesFromSpan<TState>(in SpanModel spanModel, int limit, ref TState state, KeyValueWriter<TState> writeKeyValue, OtlpResourceGlobalTags? resourceGlobalTags, string? errorMessage)
     {
         int count = 0;
