@@ -101,6 +101,75 @@ HRESULT GetTypeName(const ComPtr<IMetaDataImport>& metadataImport, const mdToken
     }
 }
 
+// Same as GetTypeName, but a nested TypeDef or TypeRef is written with its enclosing types, the way dnlib writes
+// TypeDef.FullName ("Namespace.Outer/Nested"), so the managed side can tell apart two nested types with the same name.
+// Type names inside signatures stay as GetTypeName writes them.
+HRESULT GetQualifiedTypeName(const ComPtr<IMetaDataImport>& metadataImport, const mdToken& token,
+                             shared::WSTRING& name)
+{
+    HRESULT hr;
+    WCHAR szName[name_length_limit]{};
+    ULONG cchName;
+    mdToken current = token;
+
+    // For a method, the name we want is the name of the type that owns it.
+    if (TypeFromToken(current) == mdtMemberRef)
+    {
+        IfFailRet(metadataImport->GetMemberRefProps(current, &current, szName, name_length_limit, &cchName, nullptr,
+                                                    nullptr));
+    }
+
+    // The parent of a vararg call site's MemberRef is the MethodDef it calls
+    if (TypeFromToken(current) == mdtMethodDef)
+    {
+        IfFailRet(metadataImport->GetMethodProps(current, &current, szName, name_length_limit, &cchName, nullptr,
+                                                 nullptr, nullptr, nullptr, nullptr));
+    }
+
+    if (TypeFromToken(current) != mdtTypeDef && TypeFromToken(current) != mdtTypeRef)
+    {
+        return GetTypeName(metadataImport, current, name);
+    }
+
+    // Valid metadata can't nest in a cycle; the limit only guards against a corrupted module.
+    constexpr int maxNestingDepth = 64;
+    shared::WSTRING qualifiedName;
+    for (int depth = 0; depth < maxNestingDepth; depth++)
+    {
+        mdToken enclosing = mdTokenNil;
+        if (TypeFromToken(current) == mdtTypeDef)
+        {
+            DWORD flags = 0;
+            IfFailRet(metadataImport->GetTypeDefProps(current, szName, name_length_limit, &cchName, &flags, nullptr));
+            if (IsTdNested(flags) && FAILED(metadataImport->GetNestedClassProps(current, &enclosing)))
+            {
+                enclosing = mdTokenNil;
+            }
+        }
+        else
+        {
+            mdToken resolutionScope = mdTokenNil;
+            IfFailRet(metadataImport->GetTypeRefProps(current, &resolutionScope, szName, name_length_limit, &cchName));
+            // A nested TypeRef has the TypeRef of its enclosing type as resolution scope
+            if (TypeFromToken(resolutionScope) == mdtTypeRef)
+            {
+                enclosing = resolutionScope;
+            }
+        }
+
+        qualifiedName = qualifiedName.empty() ? shared::WSTRING(szName)
+                                              : shared::WSTRING(szName) + WStr("/") + qualifiedName;
+        if (IsNilToken(enclosing))
+        {
+            name = qualifiedName;
+            return hr;
+        }
+        current = enclosing;
+    }
+
+    return E_FAIL;
+}
+
 shared::WSTRING MemberSignature::GetTypeSigName(PCCOR_SIGNATURE& pSig, const ComPtr<IMetaDataImport>& metadataImport)
 {
     shared::WSTRING tokenName;
@@ -234,7 +303,7 @@ HRESULT MemberSignature::GetMemberFullName(mdToken token, LPCWSTR memberName,
 {
     shared::WSTRING typeName;
     HRESULT hr;
-    IfFailRet(GetTypeName(metadataImport, token, typeName));
+    IfFailRet(GetQualifiedTypeName(metadataImport, token, typeName));
 
     const auto methodName = shared::WSTRING(memberName);
     fullName = typeName + WStr(".") + methodName;
