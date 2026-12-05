@@ -35,8 +35,9 @@ namespace Datadog.Trace
         private static readonly bool IsLogLevelDebugEnabled = Log.IsEnabled(LogEventLevel.Debug);
 
         private int _isFinished;
-        private SpinLock _statusLock; // mutable struct; default disables thread-owner tracking for zero-allocation sync
-        private bool _hasErrorMsgTag;
+        private Status _status;
+        private string _fallbackErrorMsg;
+        private SpinLock _statusLock = new(enableThreadOwnerTracking: false);
 
         internal Span(SpanContext context, DateTimeOffset? start)
             : this(context, start, null)
@@ -82,7 +83,25 @@ namespace Datadog.Trace
         /// <summary>
         /// Gets the status of this span.
         /// </summary>
-        internal Status Status { get; private set; }
+        internal Status Status
+        {
+            get
+            {
+                var lockTaken = false;
+                try
+                {
+                    _statusLock.Enter(ref lockTaken);
+                    return _status;
+                }
+                finally
+                {
+                    if (lockTaken)
+                    {
+                        _statusLock.Exit(useMemoryBarrier: false);
+                    }
+                }
+            }
+        }
 
         /// <summary>
         /// Gets a value indicating whether this span represents an error.
@@ -100,15 +119,16 @@ namespace Datadog.Trace
                     _statusLock.Enter(ref lockTaken);
                     if (value)
                     {
-                        if (Status.StatusCode != StatusCode.Error)
+                        if (_status.StatusCode != StatusCode.Error)
                         {
-                            var errorMsg = _hasErrorMsgTag ? Tags.GetTag(Trace.Tags.ErrorMsg) : null;
-                            SetStatusNoLock(Status.Error, errorMsg);
+                            _status = Status.Error.WithDescription(_fallbackErrorMsg);
+                            _fallbackErrorMsg = null;
                         }
                     }
-                    else if (Status.StatusCode == StatusCode.Error)
+                    else if (_status.StatusCode == StatusCode.Error)
                     {
-                        SetStatusNoLock(Status.Unset, null);
+                        _status = Status.Unset;
+                        _fallbackErrorMsg = null;
                     }
                 }
                 finally
@@ -209,17 +229,37 @@ namespace Datadog.Trace
         /// <param name="description">Optional error description (only applied when status is <see cref="StatusCode.Error"/>).</param>
         internal void SetStatus(Status status, string description = null)
         {
+            var nextStatus = description is not null ? status.WithDescription(description) : status;
             var lockTaken = false;
             try
             {
                 _statusLock.Enter(ref lockTaken);
-                SetStatusNoLock(status, description);
+                _status = nextStatus;
+                _fallbackErrorMsg = null;
             }
             finally
             {
                 if (lockTaken)
                 {
                     _statusLock.Exit();
+                }
+            }
+        }
+
+        internal void GetStatusSnapshot(out Status status, out string errorMessage)
+        {
+            var lockTaken = false;
+            try
+            {
+                _statusLock.Enter(ref lockTaken);
+                status = _status;
+                errorMessage = _status.Description ?? _fallbackErrorMsg;
+            }
+            finally
+            {
+                if (lockTaken)
+                {
+                    _statusLock.Exit(useMemoryBarrier: false);
                 }
             }
         }
@@ -565,7 +605,7 @@ namespace Datadog.Trace
                 Trace.Tags.Version => Context.TraceContext?.ServiceVersion,
                 Trace.Tags.Origin => Context.TraceContext?.Origin,
                 Trace.Tags.TraceId => Context.RawTraceId,
-                Trace.Tags.ErrorMsg => Status.Description ?? Tags.GetTag(key),
+                Trace.Tags.ErrorMsg => GetErrorMsgTag(),
                 _ => Tags.GetTag(key)
             };
         }
@@ -636,15 +676,10 @@ namespace Datadog.Trace
             DebuggerManager.Instance.ExceptionReplay?.BeginRequest();
         }
 
-        private void SetStatusNoLock(Status status, string description)
+        private string GetErrorMsgTag()
         {
-            Status = description is not null ? status.WithDescription(description) : status;
-
-            if (_hasErrorMsgTag)
-            {
-                Tags.SetTag(Trace.Tags.ErrorMsg, null);
-                _hasErrorMsgTag = false;
-            }
+            GetStatusSnapshot(out _, out var errorMessage);
+            return errorMessage;
         }
 
         private void SetErrorMsgTag(string value)
@@ -653,19 +688,14 @@ namespace Datadog.Trace
             try
             {
                 _statusLock.Enter(ref lockTaken);
-                if (Status.StatusCode == StatusCode.Error)
+                if (_status.StatusCode == StatusCode.Error)
                 {
-                    Status = Status.WithDescription(value);
-                    if (_hasErrorMsgTag)
-                    {
-                        Tags.SetTag(Trace.Tags.ErrorMsg, null);
-                        _hasErrorMsgTag = false;
-                    }
+                    _status = _status.WithDescription(value);
+                    _fallbackErrorMsg = null;
                 }
                 else
                 {
-                    Tags.SetTag(Trace.Tags.ErrorMsg, value);
-                    _hasErrorMsgTag = value is not null;
+                    _fallbackErrorMsg = value;
                 }
             }
             finally

@@ -923,11 +923,11 @@ public class SpanMessagePackFormatterTests
         var traceContext = new TraceContext(_stubTracer);
         var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
 
-        const int iterations = 200;
+        const int iterations = 150;
         for (var i = 0; i < iterations; i++)
         {
             var span = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
-            using var barrier = new Barrier(2);
+            using var barrier = new Barrier(3);
 
             var t1 = Task.Run(() =>
             {
@@ -951,10 +951,29 @@ public class SpanMessagePackFormatterTests
                 }
             });
 
-            await Task.WhenAll(t1, t2);
+            var reader = Task.Run(() =>
+            {
+                barrier.SignalAndWait();
+                for (var j = 0; j < 20; j++)
+                {
+                    byte[] liveBytes = [];
+                    var liveLength = formatter.Serialize(ref liveBytes, 0, new TraceChunkModel(new([span])), SpanFormatterResolver.Instance);
+                    CountMetaKeyOccurrences(liveBytes, liveLength, Tags.ErrorMsg).Should().BeLessThanOrEqualTo(1);
 
-            // Invariant: Status.Description and fallback Tags[error.msg] must never coexist
-            (span.Status.Description is not null && span.Tags.GetTag(Tags.ErrorMsg) is not null).Should().BeFalse();
+                    var liveSpan = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(liveBytes, 0, liveLength)).Should().ContainSingle().Subject;
+                    if (liveSpan.Error == 1)
+                    {
+                        // Every error state set by writers in this loop carries a non-null description,
+                        // so a coherent snapshot must never serialize Error == 1 without error.msg.
+                        liveSpan.Tags.Should().ContainKey(Tags.ErrorMsg);
+                    }
+                }
+            });
+
+            await Task.WhenAll(t1, t2, reader);
+
+            // Invariant: error.msg is never stored in Span.Tags
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
 
             byte[] bytes = [];
             var length = formatter.Serialize(ref bytes, 0, new TraceChunkModel(new([span])), SpanFormatterResolver.Instance);

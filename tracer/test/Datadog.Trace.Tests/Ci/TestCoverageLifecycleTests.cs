@@ -20,6 +20,7 @@ using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Logging;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.TestHelpers;
 using FluentAssertions;
 using Moq;
@@ -63,7 +64,8 @@ public class TestCoverageLifecycleTests : SettingsTestsBase
             harness.Suite.IsClosed.Should().BeTrue();
             harness.Suite.Tags.Status.Should().Be("fail");
             harness.Module.Tags.Status.Should().Be("fail");
-            harness.Suite.Tags.GetTag(Tags.ErrorMsg).Should().Be("Class cleanup failed.");
+            harness.Suite.GetInternalSpan().GetTag(Tags.ErrorMsg).Should().Be("Class cleanup failed.");
+            harness.Suite.GetInternalSpan().Status.Should().Be(Status.Error.WithDescription("Class cleanup failed."));
         }
 
         exception.VerifyGet(error => error.Message, Times.Once);

@@ -444,14 +444,7 @@ namespace Datadog.Trace.Tests
             span.Error.Should().Be(markAsError);
             span.Status.Should().Be(markAsError ? Status.Error.WithDescription(exception.Message) : Status.Unset);
             span.GetTag(Tags.ErrorMsg).Should().Be(exception.Message);
-            if (markAsError)
-            {
-                span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
-            }
-            else
-            {
-                span.Tags.GetTag(Tags.ErrorMsg).Should().Be(exception.Message);
-            }
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
 
             span.GetTag(Tags.ErrorType).Should().Be(exception.GetType().ToString());
             span.GetTag(Tags.ErrorStack).Should().Be(exception.ToString());
@@ -532,7 +525,7 @@ namespace Datadog.Trace.Tests
             // Pre-existing error.msg tag on non-error span gets promoted into Status.Description
             ispan.SetTag(Tags.ErrorMsg, "prior message");
             span.Status.Should().Be(Status.Unset);
-            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("prior message");
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
             span.GetTag(Tags.ErrorMsg).Should().Be("prior message");
 
             ispan.Error = true;
@@ -603,12 +596,63 @@ namespace Datadog.Trace.Tests
                 var promotedSpan = CreateSpan(openTelemetrySemanticsEnabled: false);
                 promotedSpan.SetException(new InvalidOperationException("bad request"), markAsError: false);
                 promotedSpan.Status.Should().Be(Status.Unset);
-                promotedSpan.Tags.GetTag(Tags.ErrorMsg).Should().Be("bad request");
+                promotedSpan.GetTag(Tags.ErrorMsg).Should().Be("bad request");
+                promotedSpan.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
 
                 promotedSpan.SetHttpStatusCode(400, isServer: false, settings);
                 promotedSpan.Status.Should().Be(Status.Error.WithDescription("bad request"));
                 promotedSpan.GetTag(Tags.ErrorMsg).Should().Be("bad request");
                 promotedSpan.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+            }
+        }
+
+        [Fact]
+        public async Task ConcurrentErrorMsgPromotionAndReaders_NeverObservesSpuriousNull()
+        {
+            const int iterations = 250;
+            for (var i = 0; i < iterations; i++)
+            {
+                var span = CreateSpan();
+                ISpan ispan = span;
+                ispan.SetTag(Tags.ErrorMsg, "prior");
+
+                using var barrier = new Barrier(2);
+                var observedSpuriousNull = false;
+                var observedInconsistentSnapshot = false;
+
+                var writer = Task.Run(() =>
+                {
+                    barrier.SignalAndWait();
+                    ispan.Error = true;
+                    span.SetStatus(Status.Error, "promoted");
+                    span.SetTag(Tags.ErrorMsg, "updated");
+                });
+
+                var reader = Task.Run(() =>
+                {
+                    barrier.SignalAndWait();
+                    for (var j = 0; j < 200; j++)
+                    {
+                        var tagValue = span.GetTag(Tags.ErrorMsg);
+                        if (tagValue is null)
+                        {
+                            observedSpuriousNull = true;
+                        }
+
+                        span.GetStatusSnapshot(out var status, out var errorMessage);
+                        if (errorMessage is null || (status.StatusCode == StatusCode.Error && status.Description != errorMessage))
+                        {
+                            observedInconsistentSnapshot = true;
+                        }
+                    }
+                });
+
+                await Task.WhenAll(writer, reader);
+
+                observedSpuriousNull.Should().BeFalse();
+                observedInconsistentSnapshot.Should().BeFalse();
+                span.Status.Should().Be(Status.Error.WithDescription("updated"));
+                span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
             }
         }
 

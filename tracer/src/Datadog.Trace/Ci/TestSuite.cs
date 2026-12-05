@@ -257,4 +257,6 @@ public sealed class TestSuite
     {
         return new Test(this, name, startDate, traceId, spanId);
     }
+
+    internal Span GetInternalSpan() => _span;
 }

@@ -103,6 +103,12 @@ public class StatusTests
         Status.Error.GetHashCode().Should().Be(new Status(StatusCode.Error).GetHashCode());
         Status.Unset.GetHashCode().Should().NotBe(Status.Ok.GetHashCode());
         Status.Ok.GetHashCode().Should().NotBe(Status.Error.GetHashCode());
+#if !NETCOREAPP3_1_OR_GREATER
+        // Pin upstream OpenTelemetry .NET legacy hash formula: (((17 * 31) + (int)StatusCode) * 31) + 0
+        Status.Unset.GetHashCode().Should().Be(16337);
+        Status.Ok.GetHashCode().Should().Be(16368);
+        Status.Error.GetHashCode().Should().Be(16399);
+#endif
     }
 
     [Fact]
