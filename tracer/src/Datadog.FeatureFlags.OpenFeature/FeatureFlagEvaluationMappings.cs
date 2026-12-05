@@ -43,7 +43,7 @@ internal static class FeatureFlagEvaluationMappings
                    ? ToReason(value)
                    : string.IsNullOrEmpty(reason) || reason == Reason.Unknown || reason == "unknown"
                        ? "unknown"
-                       : reason.ToLower(CultureInfo.InvariantCulture);
+                       : reason?.ToLower(CultureInfo.InvariantCulture) ?? "unknown";
     }
 
     internal static ErrorType ToErrorType(string? errorCode) => errorCode switch
