@@ -34,7 +34,6 @@ namespace Datadog.Trace.Activity
 
         private readonly IActivity6 _activity;
         private int _durationWasClamped;
-        private object? _detachedRestoreActivity;
 
         internal ActivityBackingStore(IActivity6 activity)
         {
@@ -178,16 +177,6 @@ namespace Datadog.Trace.Activity
             }
 
             TagObjectEnumerator<TProcessor>.Enumerate(_activity.TagObjects, ref processor);
-        }
-
-        internal void SetDetachedRestoreActivity(object? activity)
-        {
-            Volatile.Write(ref _detachedRestoreActivity, activity);
-        }
-
-        internal object? TakeDetachedRestoreActivity()
-        {
-            return Interlocked.Exchange(ref _detachedRestoreActivity, null);
         }
 
         internal void Finish(TimeSpan duration, object? restoreCandidate = null)

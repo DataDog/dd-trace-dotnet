@@ -610,56 +610,179 @@ namespace Datadog.Trace.Tests.Activity
         {
             await using var tracer = CreateActivityBackedTracer();
             var previousCurrent = SD.Activity.Current;
+            var gateTimeout = TimeSpan.FromSeconds(10);
             try
             {
                 SD.Activity.Current = null;
 
-                var detachedSpan = tracer.StartSpan("detached.shared");
+                // 1. Competing interleaving: branch B closes a non-finishing activation while a newer Activity
+                // is current, then branch A closes a finishing activation of the same detached span.
+                // Branch A must restore A's ambient Activity (never B's).
+                var detachedSpan = tracer.StartSpan("detached.shared.competing");
                 detachedSpan.ActivityBackingStore.Should().NotBeNull();
                 var detachedActivity = (SD.Activity)detachedSpan.ActivityBackingStore!.ActivityObject;
 
                 var branchAActivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var branchBActivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var branchAClosed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var branchBClosedUnderNewer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var branchAFinished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
                 var branchA = Task.Run(async () =>
                 {
-                    using var ambientA = new SD.Activity("ambient.branch.a");
-                    ambientA.Start();
-
-                    using (tracer.ActivateSpan(detachedSpan, finishOnClose: false))
+                    using var ambientA = new SD.Activity("ambient.branch.a").Start();
+                    try
                     {
-                        SD.Activity.Current.Should().BeSameAs(detachedActivity);
-                        branchAActivated.TrySetResult(true);
-                        await branchBActivated.Task;
-                    }
+                        using (tracer.ActivateSpan(detachedSpan, finishOnClose: true))
+                        {
+                            SD.Activity.Current.Should().BeSameAs(detachedActivity);
+                            branchAActivated.TrySetResult(true);
+                            await branchBClosedUnderNewer.Task.WaitAsync(gateTimeout);
+                        }
 
-                    SD.Activity.Current.Should().BeSameAs(ambientA);
-                    branchAClosed.TrySetResult(true);
+                        SD.Activity.Current.Should().BeSameAs(ambientA);
+                        detachedSpan.IsFinished.Should().BeTrue();
+                    }
+                    finally
+                    {
+                        branchAActivated.TrySetResult(false);
+                        branchAFinished.TrySetResult(true);
+                    }
                 });
 
                 var branchB = Task.Run(async () =>
                 {
-                    await branchAActivated.Task;
-
-                    using var ambientB = new SD.Activity("ambient.branch.b");
-                    ambientB.Start();
-
-                    using (tracer.ActivateSpan(detachedSpan, finishOnClose: false))
+                    using var ambientB = new SD.Activity("ambient.branch.b").Start();
+                    SD.Activity? newerB = null;
+                    try
                     {
-                        SD.Activity.Current.Should().BeSameAs(detachedActivity);
-                        branchBActivated.TrySetResult(true);
-                        await branchAClosed.Task;
-                    }
+                        await branchAActivated.Task.WaitAsync(gateTimeout);
 
-                    SD.Activity.Current.Should().BeSameAs(ambientB);
+                        using (tracer.ActivateSpan(detachedSpan, finishOnClose: false))
+                        {
+                            SD.Activity.Current.Should().BeSameAs(detachedActivity);
+                            newerB = new SD.Activity("newer.branch.b").Start();
+                            SD.Activity.Current.Should().BeSameAs(newerB);
+                        }
+
+                        // Non-finishing close under newerB left newerB current and recorded B's detached restore locally
+                        SD.Activity.Current.Should().BeSameAs(newerB);
+                        branchBClosedUnderNewer.TrySetResult(true);
+
+                        await branchAFinished.Task.WaitAsync(gateTimeout);
+                    }
+                    finally
+                    {
+                        branchBClosedUnderNewer.TrySetResult(false);
+                        newerB?.Stop();
+                    }
                 });
 
-                await Task.WhenAll(branchA, branchB);
+                await Task.WhenAll(branchA, branchB).WaitAsync(gateTimeout);
 
-                detachedSpan.IsFinished.Should().BeFalse();
-                detachedSpan.Finish();
-                detachedSpan.IsFinished.Should().BeTrue();
+                // 2. Concurrent non-finishing activations restore each branch's own ambient Activity independently
+                var sharedNonFinishing = tracer.StartSpan("detached.shared.nonfinishing");
+                sharedNonFinishing.ActivityBackingStore.Should().NotBeNull();
+                var sharedActivity = (SD.Activity)sharedNonFinishing.ActivityBackingStore!.ActivityObject;
+
+                var nonFinishAActivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var nonFinishBActivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var nonFinishAClosed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                var nfA = Task.Run(async () =>
+                {
+                    using var ambientA = new SD.Activity("nf.ambient.a").Start();
+                    try
+                    {
+                        using (tracer.ActivateSpan(sharedNonFinishing, finishOnClose: false))
+                        {
+                            SD.Activity.Current.Should().BeSameAs(sharedActivity);
+                            nonFinishAActivated.TrySetResult(true);
+                            await nonFinishBActivated.Task.WaitAsync(gateTimeout);
+                        }
+
+                        SD.Activity.Current.Should().BeSameAs(ambientA);
+                    }
+                    finally
+                    {
+                        nonFinishAActivated.TrySetResult(false);
+                        nonFinishAClosed.TrySetResult(true);
+                    }
+                });
+
+                var nfB = Task.Run(async () =>
+                {
+                    using var ambientB = new SD.Activity("nf.ambient.b").Start();
+                    try
+                    {
+                        await nonFinishAActivated.Task.WaitAsync(gateTimeout);
+
+                        using (tracer.ActivateSpan(sharedNonFinishing, finishOnClose: false))
+                        {
+                            SD.Activity.Current.Should().BeSameAs(sharedActivity);
+                            nonFinishBActivated.TrySetResult(true);
+                            await nonFinishAClosed.Task.WaitAsync(gateTimeout);
+                        }
+
+                        SD.Activity.Current.Should().BeSameAs(ambientB);
+                    }
+                    finally
+                    {
+                        nonFinishBActivated.TrySetResult(false);
+                    }
+                });
+
+                await Task.WhenAll(nfA, nfB).WaitAsync(gateTimeout);
+
+                sharedNonFinishing.IsFinished.Should().BeFalse();
+                sharedNonFinishing.Finish();
+                sharedNonFinishing.IsFinished.Should().BeTrue();
+            }
+            finally
+            {
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_OuterSpanFinishesBeforeInnerSpan_AcrossInterveningStandardScope_RestoresExternalAncestor()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var previousCurrent = SD.Activity.Current;
+            try
+            {
+                SD.Activity.Current = null;
+                using var external = new SD.Activity("external.ancestor.mixed").Start();
+
+                using (var outerScope = tracer.StartActiveInternal("backed.outer", finishOnClose: true))
+                {
+                    var outerActivity = (SD.Activity)outerScope.Span.ActivityBackingStore!.ActivityObject;
+                    SD.Activity.Current.Should().BeSameAs(outerActivity);
+
+                    // Intervening standard (non-Activity-backed) scope via reserved span ID
+                    var middleStandardSpan = tracer.StartSpan("standard.middle", spanId: 0x3333444455556666UL);
+                    middleStandardSpan.ActivityBackingStore.Should().BeNull();
+                    using (tracer.ActivateSpan(middleStandardSpan, finishOnClose: true))
+                    {
+                        SD.Activity.Current.Should().BeSameAs(outerActivity);
+
+                        using (var innerScope = tracer.StartActiveInternal("backed.inner", finishOnClose: true))
+                        {
+                            var innerActivity = (SD.Activity)innerScope.Span.ActivityBackingStore!.ActivityObject;
+                            SD.Activity.Current.Should().BeSameAs(innerActivity);
+
+                            // Backed outer finishes early while standard middle and backed inner are still active
+                            outerScope.Span.Finish();
+                            outerActivity.Duration.Should().BeGreaterThan(TimeSpan.Zero);
+                            SD.Activity.Current.Should().BeSameAs(innerActivity);
+                        }
+
+                        // Closing backed inner must walk across standard middle and stopped backed outer to restore external
+                        SD.Activity.Current.Should().BeSameAs(external);
+                    }
+
+                    SD.Activity.Current.Should().BeSameAs(external);
+                }
+
+                SD.Activity.Current.Should().BeSameAs(external);
             }
             finally
             {

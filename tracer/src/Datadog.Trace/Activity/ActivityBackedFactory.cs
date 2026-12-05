@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Threading;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Handlers;
 using Datadog.Trace.DuckTyping;
@@ -20,10 +21,11 @@ namespace Datadog.Trace.Activity
 {
     internal static class ActivityBackedFactory
     {
-        private const int MaxParentWalkDepth = 64;
+        internal const int MaxParentWalkDepth = 64;
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ActivityBackedFactory));
         private static readonly Lazy<ActivityRuntime?> Runtime = new(InitializeRuntime);
+        private static readonly AsyncLocal<DetachedRestoreEntry?> DetachedRestoreStack = new();
 
         private delegate object? StartActivityDelegate(
             object source,
@@ -41,8 +43,36 @@ namespace Datadog.Trace.Activity
 
         internal static void SetCurrentActivity(object? activity) => Runtime.Value?.SetCurrentActivity(activity);
 
+        internal static object? GetParentActivity(object activity)
+            => Runtime.Value?.GetParentActivity(activity);
+
         internal static bool IsActivityStopped(object activity)
             => Runtime.Value is { } runtime && runtime.IsActivityStopped(activity);
+
+        internal static void PushDetachedRestore(ActivityBackingStore store, object? restoreActivity)
+        {
+            var head = PruneDetachedRestoreEntries(DetachedRestoreStack.Value, removeStore: store, depth: 0);
+            DetachedRestoreStack.Value = new DetachedRestoreEntry(store, restoreActivity, head);
+        }
+
+        internal static object? TakeDetachedRestore(ActivityBackingStore store)
+        {
+            var current = DetachedRestoreStack.Value;
+            if (current is null)
+            {
+                return null;
+            }
+
+            object? found = null;
+            var matched = false;
+            var updated = RemoveAndPruneDetachedRestoreEntries(current, store, depth: 0, ref matched, ref found);
+            if (matched || !ReferenceEquals(updated, current))
+            {
+                DetachedRestoreStack.Value = updated;
+            }
+
+            return found;
+        }
 
         internal static object? FindRunningActivityOrNull(object? activity)
         {
@@ -692,6 +722,57 @@ namespace Datadog.Trace.Activity
             return (StartActivityDelegate)dynMethod.CreateDelegate(typeof(StartActivityDelegate));
         }
 
+        private static DetachedRestoreEntry? PruneDetachedRestoreEntries(
+            DetachedRestoreEntry? node,
+            ActivityBackingStore removeStore,
+            int depth)
+        {
+            if (node is null || depth >= MaxParentWalkDepth)
+            {
+                return null;
+            }
+
+            var next = PruneDetachedRestoreEntries(node.Next, removeStore, depth + 1);
+            if (ReferenceEquals(node.Store, removeStore) || IsActivityStopped(node.Store.ActivityObject))
+            {
+                return next;
+            }
+
+            return ReferenceEquals(next, node.Next)
+                ? node
+                : new DetachedRestoreEntry(node.Store, node.RestoreActivity, next);
+        }
+
+        private static DetachedRestoreEntry? RemoveAndPruneDetachedRestoreEntries(
+            DetachedRestoreEntry? node,
+            ActivityBackingStore targetStore,
+            int depth,
+            ref bool matched,
+            ref object? found)
+        {
+            if (node is null || depth >= MaxParentWalkDepth)
+            {
+                return null;
+            }
+
+            if (!matched && ReferenceEquals(node.Store, targetStore))
+            {
+                matched = true;
+                found = node.RestoreActivity;
+                return PruneDetachedRestoreEntries(node.Next, targetStore, depth + 1);
+            }
+
+            var next = RemoveAndPruneDetachedRestoreEntries(node.Next, targetStore, depth + 1, ref matched, ref found);
+            if (IsActivityStopped(node.Store.ActivityObject))
+            {
+                return next;
+            }
+
+            return ReferenceEquals(next, node.Next)
+                ? node
+                : new DetachedRestoreEntry(node.Store, node.RestoreActivity, next);
+        }
+
         private sealed class ActivityRuntime
         {
             internal ActivityRuntime(
@@ -725,6 +806,22 @@ namespace Datadog.Trace.Activity
             internal Func<object, bool> IsActivityStopped { get; }
 
             internal StartActivityDelegate StartActivity { get; }
+        }
+
+        private sealed class DetachedRestoreEntry
+        {
+            public DetachedRestoreEntry(ActivityBackingStore store, object? restoreActivity, DetachedRestoreEntry? next)
+            {
+                Store = store;
+                RestoreActivity = restoreActivity;
+                Next = next;
+            }
+
+            public ActivityBackingStore Store { get; }
+
+            public object? RestoreActivity { get; }
+
+            public DetachedRestoreEntry? Next { get; }
         }
     }
 }

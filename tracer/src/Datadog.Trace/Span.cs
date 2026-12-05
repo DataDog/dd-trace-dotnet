@@ -489,6 +489,11 @@ namespace Datadog.Trace
 
         internal void Finish(TimeSpan duration)
         {
+            Finish(duration, restoreActivityOverride: null, hasRestoreOverride: false);
+        }
+
+        internal void Finish(TimeSpan duration, object restoreActivityOverride, bool hasRestoreOverride)
+        {
             ResourceName ??= OperationName;
             if (Interlocked.CompareExchange(ref _isFinished, 1, 0) == 0)
             {
@@ -500,15 +505,19 @@ namespace Datadog.Trace
                 if (_activityBackingStore is not null)
                 {
                     object restoreActivity;
-                    if (Context.TraceContext?.Tracer is Tracer tracer
-                        && tracer.TracerManager.ScopeManager.Active is { } activeScope
-                        && ReferenceEquals(activeScope.Span, this))
+                    if (hasRestoreOverride)
+                    {
+                        restoreActivity = restoreActivityOverride;
+                    }
+                    else if (Context.TraceContext?.Tracer is Tracer tracer
+                             && tracer.TracerManager.ScopeManager.Active is { } activeScope
+                             && ReferenceEquals(activeScope.Span, this))
                     {
                         restoreActivity = activeScope.ResolveRestoreActivity();
                     }
                     else
                     {
-                        restoreActivity = _activityBackingStore.TakeDetachedRestoreActivity();
+                        restoreActivity = ActivityBackedFactory.TakeDetachedRestore(_activityBackingStore);
                     }
 
                     _activityBackingStore.Finish(duration, restoreActivity);
