@@ -562,36 +562,32 @@ internal sealed class OtlpTracesJsonSerializer : ISpanBufferSerializer
             writer.WritePropertyName("events");
             writer.WriteStartArray();
 
+            int eventCount = 0;
             if (events is List<SpanEvent> eventList)
             {
-                int eventCount = 0;
                 foreach (var evt in eventList)
                 {
-                    if (eventCount < EventCountLimit)
-                    {
-                        WriteSpanEvent(writer, evt);
-                        eventCount++;
-                    }
-                    else
-                    {
-                        droppedEventCount++;
-                    }
+                    WriteEventOrDrop(writer, evt, ref eventCount, ref droppedEventCount);
                 }
             }
             else
             {
-                int eventCount = 0;
                 foreach (var evt in events)
                 {
-                    if (eventCount < EventCountLimit)
-                    {
-                        WriteSpanEvent(writer, evt);
-                        eventCount++;
-                    }
-                    else
-                    {
-                        droppedEventCount++;
-                    }
+                    WriteEventOrDrop(writer, evt, ref eventCount, ref droppedEventCount);
+                }
+            }
+
+            static void WriteEventOrDrop(JsonTextWriter writer, SpanEvent evt, ref int eventCount, ref int droppedEventCount)
+            {
+                if (eventCount < EventCountLimit)
+                {
+                    WriteSpanEvent(writer, evt);
+                    eventCount++;
+                }
+                else
+                {
+                    droppedEventCount++;
                 }
             }
 

@@ -498,36 +498,32 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
         int droppedEvents = 0;
         if (spanModel.Span.SpanEvents is { Count: > 0 } events)
         {
+            int written = 0;
             if (events is List<SpanEvent> eventList)
             {
-                int written = 0;
                 foreach (var evt in eventList)
                 {
-                    if (written < EventCountLimit)
-                    {
-                        writePosition = WriteSpanEvent(bytes, writePosition, evt);
-                        written++;
-                    }
-                    else
-                    {
-                        droppedEvents++;
-                    }
+                    WriteEventOrDrop(bytes, evt, ref writePosition, ref written, ref droppedEvents);
                 }
             }
             else
             {
-                int written = 0;
                 foreach (var evt in events)
                 {
-                    if (written < EventCountLimit)
-                    {
-                        writePosition = WriteSpanEvent(bytes, writePosition, evt);
-                        written++;
-                    }
-                    else
-                    {
-                        droppedEvents++;
-                    }
+                    WriteEventOrDrop(bytes, evt, ref writePosition, ref written, ref droppedEvents);
+                }
+            }
+
+            static void WriteEventOrDrop(byte[] bytes, SpanEvent evt, ref int writePosition, ref int written, ref int droppedEvents)
+            {
+                if (written < EventCountLimit)
+                {
+                    writePosition = WriteSpanEvent(bytes, writePosition, evt);
+                    written++;
+                }
+                else
+                {
+                    droppedEvents++;
                 }
             }
 
