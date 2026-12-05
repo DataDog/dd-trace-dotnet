@@ -31,6 +31,11 @@ namespace Datadog.FeatureFlags.OpenFeature;
 /// <c>DD_FEATURE_FLAGS_EXPOSURES_DATADOG_LOGGING_ENABLED</c> is on, and the same decision with it
 /// off. Inside <c>MultiProvider</c>, the exposure is recorded before the client's <c>after</c> hooks,
 /// so an evaluation that one of them fails can still be sent.
+/// When a successful requested flag depends on other flags, the callback first receives each dependency
+/// that selected an exposure-eligible allocation, followed by the requested flag. Dependency callbacks
+/// identify the dependency's flag, allocation, and features, but carry the context used to evaluate the
+/// requested flag. Failed dependencies and dependencies without an exposure candidate do not produce a
+/// callback, and a failed requested graph produces no dependency callbacks.
 /// </para>
 /// </summary>
 public sealed class ExposureHook : Hook
@@ -59,20 +64,42 @@ public sealed class ExposureHook : Hook
         IReadOnlyDictionary<string, object>? hints = null,
         CancellationToken cancellationToken = default)
     {
+        var result = FeatureFlagsSdk.GetResult(details.FlagMetadata);
+        var evaluationContext = result?.EvaluatedContext ?? context.EvaluationContext;
+        if (details.ErrorType == ErrorType.None
+         && result is not null
+         && Volatile.Read(ref result.ExposureCommitCompleted) != 0
+         && result.DependencyEvaluations is { } dependencies)
+        {
+            for (var i = 0; i < dependencies.Count; i++)
+            {
+                if (dependencies[i].Exposure is { } exposure)
+                {
+                    Invoke(new ExposureEvaluation(exposure, evaluationContext));
+                }
+            }
+        }
+
+        // Report the requested flag as well as any committed dependency candidates.
+        Invoke(
+            new ExposureEvaluation(
+                details.ErrorType == ErrorType.None,
+                details.FlagKey,
+                details.Variant,
+                details.FlagMetadata?.GetString(FeatureFlagMetadataKeys.AllocationKey),
+                evaluationContext?.TargetingKey,
+                evaluationContext,
+                details.FlagMetadata,
+                result));
+
+        return default;
+    }
+
+    private void Invoke(ExposureEvaluation evaluation)
+    {
         try
         {
-            var result = FeatureFlagsSdk.GetResult(details.FlagMetadata);
-            var evaluationContext = result?.EvaluatedContext ?? context.EvaluationContext;
-            _onEvaluation(
-                new ExposureEvaluation(
-                    details.ErrorType == ErrorType.None,
-                    details.FlagKey,
-                    details.Variant,
-                    details.FlagMetadata?.GetString(FeatureFlagMetadataKeys.AllocationKey),
-                    evaluationContext?.TargetingKey,
-                    evaluationContext,
-                    details.FlagMetadata,
-                    result));
+            _onEvaluation(evaluation);
         }
         catch (Exception ex)
         {
@@ -94,7 +121,5 @@ public sealed class ExposureHook : Hook
                 _logger?.LogDebug(ex, "Exposure callback failed");
             }
         }
-
-        return default;
     }
 }

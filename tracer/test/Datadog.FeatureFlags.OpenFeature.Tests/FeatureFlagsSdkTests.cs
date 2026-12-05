@@ -5,10 +5,13 @@
 
 #nullable enable
 
+extern alias Tracer;
+
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using Datadog.Trace.FeatureFlags;
+using Datadog.Trace.FeatureFlags.FlagEvaluation;
 using FluentAssertions;
 using OpenFeature.Constant;
 using OpenFeature.Model;
@@ -36,7 +39,7 @@ public class FeatureFlagsSdkTests
             Trace.FeatureFlags.ValueType.Boolean,
             false,
             context,
-            (_, _, _, _, attributes) =>
+            evaluate: (_, _, _, _, attributes) =>
             {
                 received = attributes;
                 return new TestEvaluation(null);
@@ -82,6 +85,53 @@ public class FeatureFlagsSdkTests
         normalizedBranches[1].Should().BeSameAs(normalizedBranches[0]);
     }
 
+    [Theory]
+    [CombinatorialData]
+    public void ResolveCachesSharedContainersByTraversalDepth(bool shallowFirst)
+    {
+        IDictionary<string, object?>? received = null;
+        var shared = new Structure(new Dictionary<string, Value> { ["country"] = new("US") });
+        var deep = new Value(shared);
+        for (var i = 0; i < 3; i++)
+        {
+            deep = new Value(new Structure(new Dictionary<string, Value> { ["child"] = deep }));
+        }
+
+        var builder = EvaluationContext.Builder();
+        if (shallowFirst)
+        {
+            builder.Set("shallow", new Value(shared)).Set("deep", deep);
+        }
+        else
+        {
+            builder.Set("deep", deep).Set("shallow", new Value(shared));
+        }
+
+        FeatureFlagsSdk.Resolve(
+            "flag",
+            Trace.FeatureFlags.ValueType.Boolean,
+            false,
+            builder.Build(),
+            evaluate: (_, _, _, _, attributes) =>
+            {
+                received = attributes;
+                return new TestEvaluation(null);
+            },
+            evaluationEventsHook: null,
+            deferredExposure: false);
+
+        var shallow = (Dictionary<string, object?>)received!["shallow"]!;
+        shallow["country"].Should().Be("US");
+
+        var deepResult = (Dictionary<string, object?>)received["deep"]!;
+        for (var i = 0; i < 3; i++)
+        {
+            deepResult = (Dictionary<string, object?>)deepResult["child"]!;
+        }
+
+        deepResult["country"].Should().BeNull();
+    }
+
     [Fact]
     public void PrivatePendingMarkerRetainsDependencyOnlyExposureBatch()
     {
@@ -101,6 +151,51 @@ public class FeatureFlagsSdkTests
 
         commits.Should().Be(1);
         result.FlagMetadata!.GetString(FeatureFlagMetadataKeys.PendingExposure).Should().BeNull();
+    }
+
+    [Fact]
+    public void DependencyTelemetryBridgeRunsOnlyWhenPrivateMarkerIsPresent()
+    {
+        var calls = 0;
+        IReadOnlyList<IDictionary<string, object?>>? Bridge(IDictionary<string, string> metadata)
+        {
+            calls++;
+            return null;
+        }
+
+        FeatureFlagsSdk.GetResolutionDetails("root", false, new TestEvaluation(new Dictionary<string, string>()), null, deferredExposure: true, getDependencyTelemetry: Bridge);
+        calls.Should().Be(0);
+
+        var metadata = new Dictionary<string, string> { [FeatureFlagMetadataKeys.DependencyTelemetryAvailable] = "true" };
+        var result = FeatureFlagsSdk.GetResolutionDetails("root", false, new TestEvaluation(metadata), null, deferredExposure: true, getDependencyTelemetry: Bridge);
+
+        calls.Should().Be(1);
+        result.FlagMetadata!.GetString(FeatureFlagMetadataKeys.DependencyTelemetryAvailable).Should().BeNull();
+    }
+
+    [Fact]
+    public void TracerDetectsEvaluationEventBridgeFromSdkTargetAssembly()
+    {
+        Tracer::Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.OpenFeature.OpenFeatureSdkEvaluateIntegration
+              .HasEvaluationEventBridge(typeof(DatadogProvider)).Should().BeTrue();
+        Tracer::Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.OpenFeature.OpenFeatureSdkEvaluateIntegration
+              .HasEvaluationEventBridge(typeof(FeatureFlagsSdkTests)).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData((int)EvaluationReason.Static, "static")]
+    [InlineData((int)EvaluationReason.Default, "default")]
+    [InlineData((int)EvaluationReason.TargetingMatch, "targeting_match")]
+    [InlineData((int)EvaluationReason.Split, "split")]
+    [InlineData((int)EvaluationReason.Disabled, "disabled")]
+    [InlineData((int)EvaluationReason.Cached, "cached")]
+    [InlineData((int)EvaluationReason.Unknown, "unknown")]
+    [InlineData((int)EvaluationReason.Error, "error")]
+    public void ResolutionPreservesEstablishedLowercaseReason(int evaluationReason, string expected)
+    {
+        var result = FeatureFlagsSdk.GetResolutionDetails("flag", false, new TestEvaluation(null, reason: (EvaluationReason)evaluationReason), null, deferredExposure: false);
+
+        result.Reason.Should().Be(expected);
     }
 
     [Theory]
@@ -141,7 +236,7 @@ public class FeatureFlagsSdkTests
     [Fact]
     public void ResolutionWithoutEventHookPreservesDefaultAndOmitsPrivateMetadata()
     {
-        var result = FeatureFlagsSdk.Resolve("flag", Trace.FeatureFlags.ValueType.Boolean, false, null, evaluate: null, evaluationEventsHook: null, deferredExposure: false);
+        var result = FeatureFlagsSdk.Resolve("flag", Trace.FeatureFlags.ValueType.Boolean, false, null, deferredExposure: false, evaluate: null, evaluationEventsHook: null);
 
         result.Value.Should().BeFalse();
         result.ErrorType.Should().Be(ErrorType.ProviderNotReady);
@@ -203,6 +298,200 @@ public class FeatureFlagsSdkTests
 
         result.Value.Should().BeTrue();
         result.FlagMetadata.Should().BeNull();
+    }
+
+    [Fact]
+    public void NestedContextValuesAreNormalizedBeforeTracerEvaluation()
+    {
+        IDictionary<string, object?>? captured = null;
+        var createdAt = new DateTime(2026, 11, 4, 1, 2, 3, DateTimeKind.Utc);
+        var context = global::OpenFeature.Model.EvaluationContext.Builder()
+                                       .Set("createdAt", new Value(createdAt))
+                                       .Set("user", new Value(new Structure(new Dictionary<string, Value>
+                                       {
+                                           ["country"] = new("US"),
+                                           ["tags"] = new(new List<Value> { new("paid"), new(false) }),
+                                       })))
+                                       .Build();
+
+        FeatureFlagsSdk.Resolve(
+            "flag",
+            Trace.FeatureFlags.ValueType.Boolean,
+            false,
+            context,
+            deferredExposure: false,
+            evaluate: (_, _, _, _, attributes) =>
+            {
+                captured = attributes;
+                return new TestEvaluation(null);
+            });
+
+        captured.Should().NotBeNull();
+        captured!["createdAt"].Should().Be(createdAt);
+        captured!["user"].Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            ["country"] = "US",
+            ["tags"] = new object?[] { "paid", false },
+        });
+    }
+
+    [Fact]
+    public void NestedContextNormalizationBoundsDepthContainersAndNodes()
+    {
+        var deep = new Value("leaf");
+        for (var i = 0; i < 10; i++)
+        {
+            deep = new Value(new Structure(new Dictionary<string, Value> { ["child"] = deep }));
+        }
+
+        var wide = new Value(Enumerable.Repeat(new Value("item"), 300).ToList());
+        var branches = new Dictionary<string, Value>();
+        for (var i = 0; i < 256; i++)
+        {
+            branches[i.ToString()] = new Value(Enumerable.Repeat(new Value("item"), 256).ToList());
+        }
+
+        var capturedDeep = Capture(deep);
+        var capturedWide = Capture(wide);
+        var capturedBranches = Capture(new Value(new Structure(branches)));
+
+        MaximumDepth(capturedDeep["value"]).Should().BeLessOrEqualTo(5, "the root attribute is depth one");
+        ((object?[])capturedWide["value"]!).Should().HaveCountLessOrEqualTo(256);
+        CountNodes(capturedBranches).Should().BeLessOrEqualTo(1_281, "the root dictionary is not an OpenFeature Value node");
+        OmissionReasons(capturedDeep).Should().HaveFlag(ContextOmissionReason.MaxSnapshotDepth);
+        OmissionReasons(capturedWide).Should().HaveFlag(ContextOmissionReason.MaxListElements);
+        OmissionReasons(capturedBranches).Should().HaveFlag(ContextOmissionReason.MaxVisitedNodes);
+
+        static IDictionary<string, object?> Capture(Value value)
+        {
+            IDictionary<string, object?>? captured = null;
+            var context = global::OpenFeature.Model.EvaluationContext.Builder().Set("value", value).Build();
+            FeatureFlagsSdk.Resolve(
+                "flag",
+                Trace.FeatureFlags.ValueType.Boolean,
+                false,
+                context,
+                deferredExposure: false,
+                evaluate: (_, _, _, _, attributes) =>
+                {
+                    captured = attributes;
+                    return new TestEvaluation(null);
+                });
+
+            return captured!;
+        }
+
+        static ContextOmissionReason OmissionReasons(IDictionary<string, object?> attributes)
+        {
+            var sdkReasons = ((FeatureFlagsSdk.ContextAttributes)attributes).ContextOmissionReasons;
+            var tracerReasons = Tracer::Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.OpenFeature.OpenFeatureSdkEvaluateIntegration.GetContextOmissionReasons(attributes);
+            tracerReasons.Should().Be(sdkReasons, "the profiler bridge must preserve SDK normalization omissions");
+            return (ContextOmissionReason)sdkReasons;
+        }
+
+        static int CountNodes(object? value)
+        {
+            if (value is IDictionary<string, object?> dictionary)
+            {
+                return 1 + dictionary.Values.Sum(CountNodes);
+            }
+
+            if (value is object?[] array)
+            {
+                return 1 + array.Sum(CountNodes);
+            }
+
+            return 1;
+        }
+
+        static int MaximumDepth(object? value)
+        {
+            if (value is IDictionary<string, object?> dictionary && dictionary.Count > 0)
+            {
+                return 1 + dictionary.Values.Max(MaximumDepth);
+            }
+
+            if (value is object?[] array && array.Length > 0)
+            {
+                return 1 + array.Max(MaximumDepth);
+            }
+
+            return 1;
+        }
+    }
+
+    [Fact]
+    public void BoundedNormalizationPreservesIsNullTargetingForSuppliedContainers()
+    {
+        var builder = global::OpenFeature.Model.EvaluationContext.Builder();
+        for (var i = 0; i < 6; i++)
+        {
+            builder.Set($"list-{i}", new Value(Enumerable.Repeat(new Value("item"), 256).ToList()));
+        }
+
+        var result = FeatureFlagsSdk.Resolve(
+            "flag",
+            Trace.FeatureFlags.ValueType.Boolean,
+            false,
+            builder.Build(),
+            deferredExposure: false,
+            evaluate: (_, _, _, _, attributes) =>
+                new TestEvaluation(null, attributes!["list-5"] is null ? "GENERAL" : null));
+
+        result.ErrorType.Should().Be(ErrorType.None, "a supplied non-null list must remain non-null for IS_NULL targeting");
+        result.Value.Should().BeTrue();
+    }
+
+    [Fact]
+    public void NestedContextNormalizationSharesNodeBudgetAndRetainsLaterScalars()
+    {
+        IDictionary<string, object?>? captured = null;
+        var builder = global::OpenFeature.Model.EvaluationContext.Builder();
+        for (var i = 0; i < 10; i++)
+        {
+            builder.Set($"nested-{i}", new Value(Enumerable.Repeat(new Value("item"), 256).ToList()));
+        }
+
+        var context = builder.Set("later-scalar", new Value("retained")).Build();
+        FeatureFlagsSdk.Resolve(
+            "flag",
+            Trace.FeatureFlags.ValueType.Boolean,
+            false,
+            context,
+            deferredExposure: false,
+            evaluate: (_, _, _, _, attributes) =>
+            {
+                captured = attributes;
+                return new TestEvaluation(null);
+            });
+
+        captured.Should().NotBeNull();
+        captured!["later-scalar"].Should().Be("retained");
+        captured.Where(pair => pair.Key.StartsWith("nested-", StringComparison.Ordinal))
+                .Sum(pair => CountExpandedNodes(pair.Value))
+                .Should().BeLessOrEqualTo(1_290, "the 1,280 expanded-node budget may leave one empty type-preserving container per top-level attribute");
+        ((ContextOmissionReason)((FeatureFlagsSdk.ContextAttributes)captured).ContextOmissionReasons)
+           .Should().HaveFlag(ContextOmissionReason.MaxVisitedNodes);
+
+        static int CountExpandedNodes(object? value)
+        {
+            if (value is null)
+            {
+                return 0;
+            }
+
+            if (value is IDictionary<string, object?> dictionary)
+            {
+                return 1 + dictionary.Values.Sum(CountExpandedNodes);
+            }
+
+            if (value is object?[] array)
+            {
+                return 1 + array.Sum(CountExpandedNodes);
+            }
+
+            return 1;
+        }
     }
 
     [Fact]
@@ -355,13 +644,13 @@ public class FeatureFlagsSdkTests
         FeatureFlagsSdk.GetHookFeatures(result.FlagMetadata).Should().BeNull();
     }
 
-    private sealed class TestEvaluation(IDictionary<string, string>? metadata, string? error = null) : IEvaluation
+    private sealed class TestEvaluation(IDictionary<string, string>? metadata, string? error = null, EvaluationReason? reason = null) : IEvaluation
     {
         public string FlagKey => "flag";
 
         public object Value => true;
 
-        public EvaluationReason Reason => error is null ? EvaluationReason.Static : EvaluationReason.Error;
+        public EvaluationReason Reason => reason ?? (error is null ? EvaluationReason.Static : EvaluationReason.Error);
 
         public string? Variant => "on";
 

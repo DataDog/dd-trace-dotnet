@@ -347,7 +347,7 @@ public class DeferredExposureTests
             deferExposure: true);
 
         var metadata = evaluation.FlagMetadata.Should().BeOfType<DeferredExposureMetadata>().Subject;
-        metadata.DependencyTelemetry.Should().BeEmpty("the prerequisite was short-circuited");
+        metadata.DependencyTelemetry.Should().BeNull("the prerequisite was short-circuited, so no dependency telemetry batch was allocated");
         metadata.IsPending.Should().BeTrue("a provider After hook must decide whether to commit the root exposure");
         module.HasExposureApi.Should().BeFalse("nothing is published before the provider commits");
 

@@ -720,7 +720,12 @@ namespace Datadog.Trace.FeatureFlags
             if (deferExposure && evaluation.FlagMetadata is { } metadata)
             {
                 var deferred = new DeferredExposureMetadata(metadata);
-                deferred.SetDependencyTelemetry(CreateDependencyTelemetry(flagKey, trace.DependencyEvaluations, trace.DependencyExposures));
+                if (trace.DependencyEvaluations.Count > 0)
+                {
+                    deferred.SetDependencyTelemetry(CreateDependencyTelemetry(flagKey, trace.DependencyEvaluations, trace.DependencyExposures));
+                    deferred[FeatureFlagMetadataKeys.DependencyTelemetryAvailable] = "true";
+                }
+
                 if (trace.DependencyExposures.Count > 0)
                 {
                     // This private marker crosses the profiler boundary so the provider retains a
@@ -1336,26 +1341,25 @@ namespace Datadog.Trace.FeatureFlags
                 var evaluation = dependency.Evaluation;
                 var record = new Dictionary<string, object?>(StringComparer.Ordinal)
                 {
-                    ["flagKey"] = evaluation.FlagKey,
-                    ["variant"] = evaluation.Variant,
-                    ["reason"] = (int)evaluation.Reason,
-                    ["errorCode"] = FeatureFlagsEvaluator.ErrorCode(evaluation),
-                    ["errorMessage"] = evaluation.FlagMetadata?.TryGetValue("message", out var errorMessage) == true ? errorMessage : null,
-                    ["allocationKey"] = FeatureFlagsEvaluator.AllocationKey(evaluation),
-                    ["evaluationTimeMs"] = new DateTimeOffset(dependency.EvaluationTime).ToUnixTimeMilliseconds(),
-                    ["observeFullEvaluationData"] = HasFullEvaluationDataConsent(evaluation),
-                    ["targetingKey"] = dependency.TargetingKey,
-                    ["contextAttributes"] = dependency.ContextAttributes,
-                    ["contextOmissions"] = (int)dependency.ContextOmissions,
-                    ["hookFeatures"] = FeatureValues(evaluation, FeatureFlagMetadataKeys.FeaturePrefix),
-                    ["evaluationFeatures"] = FeatureValues(evaluation, FeatureFlagMetadataKeys.EvaluationFeaturePrefix),
+                    [DependencyTelemetryKeys.FlagKey] = evaluation.FlagKey,
+                    [DependencyTelemetryKeys.Variant] = evaluation.Variant,
+                    [DependencyTelemetryKeys.Reason] = (int)evaluation.Reason,
+                    [DependencyTelemetryKeys.ErrorCode] = FeatureFlagsEvaluator.ErrorCode(evaluation),
+                    [DependencyTelemetryKeys.ErrorMessage] = evaluation.FlagMetadata?.TryGetValue("message", out var errorMessage) == true ? errorMessage : null,
+                    [DependencyTelemetryKeys.AllocationKey] = FeatureFlagsEvaluator.AllocationKey(evaluation),
+                    [DependencyTelemetryKeys.EvaluationTimeMs] = new DateTimeOffset(dependency.EvaluationTime).ToUnixTimeMilliseconds(),
+                    [DependencyTelemetryKeys.ObserveFullEvaluationData] = HasFullEvaluationDataConsent(evaluation),
+                    [DependencyTelemetryKeys.TargetingKey] = dependency.TargetingKey,
                 };
 
                 if (exposureByFlag?.TryGetValue(evaluation.FlagKey, out var exposure) == true)
                 {
-                    record["exposureEligible"] = true;
-                    record["serialId"] = exposure.SerialId;
-                    record["exposureCommitted"] = false;
+                    // DependencyEvaluation owns a detached metadata copy. Carry that encoded copy across
+                    // the private bridge so the provider only decodes hook features when a hook exists.
+                    record[DependencyTelemetryKeys.FlagMetadata] = evaluation.FlagMetadata;
+                    record[DependencyTelemetryKeys.ExposureEligible] = true;
+                    record[DependencyTelemetryKeys.SerialId] = exposure.SerialId;
+                    record[DependencyTelemetryKeys.ExposureCommitted] = false;
                 }
 
                 telemetry.Add(record);

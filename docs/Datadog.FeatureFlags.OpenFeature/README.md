@@ -121,6 +121,13 @@ provider uses for Datadog, the selected split's serial id, and the features of t
 Only an `ExposureHook` added with `Api.Instance.AddHooks` also
 receives the [synchronous evaluations](#synchronous-evaluation-experimental).
 
+When a successful flag evaluation depends on other flags, one evaluation can invoke the callback
+several times. The hook reports each dependency that selected an exposure-eligible allocation first,
+then the requested flag. A dependency callback contains that dependency's flag key, allocation,
+features, serial id, and cache verdict, together with the context used to evaluate the requested flag.
+Failed dependencies and dependencies without an exposure candidate do not produce callbacks. If the
+complete requested graph fails, the hook does not report dependency exposures.
+
 ```csharp
 using System.Collections.Concurrent;
 using Datadog.FeatureFlags.OpenFeature;

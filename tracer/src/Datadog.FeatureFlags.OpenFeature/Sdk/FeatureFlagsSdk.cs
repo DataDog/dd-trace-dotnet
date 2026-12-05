@@ -6,13 +6,16 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.FeatureFlags;
+using Datadog.Trace.FeatureFlags.FlagEvaluation;
 using Datadog.Trace.SourceGenerators;
 using OpenFeature.Constant;
 using OpenFeature.Model;
@@ -30,11 +33,14 @@ internal static class FeatureFlagsSdk
     private static readonly string[] FeaturePrefixes = [FeatureFlagMetadataKeys.FeaturePrefix, FeatureFlagMetadataKeys.ExposureFeaturePrefix, FeatureFlagMetadataKeys.EvaluationFeaturePrefix];
     private static readonly object BoxedTrue = true;
     private static readonly object BoxedFalse = false;
+    internal static readonly IReadOnlyDictionary<string, object> EmptyHookFeatures = new ReadOnlyDictionary<string, object>(new Dictionary<string, object>());
 
     // Set by the first ExposureHook. Until then, skip work that only ExposureHook needs.
     private static volatile bool _exposureHookCreated;
 
     internal delegate IEvaluation? EvaluationCallback(string flagKey, Trace.FeatureFlags.ValueType targetType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes);
+
+    internal delegate IReadOnlyList<IDictionary<string, object?>>? DependencyTelemetryCallback(IDictionary<string, string> evaluationMetadata);
 
     internal static bool ExposureHookCreated => _exposureHookCreated;
 
@@ -142,6 +148,11 @@ internal static class FeatureFlagsSdk
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static int CommitExposure(IDictionary<string, string> evaluationMetadata) => ExposureCommitResult.NothingPending;
 
+    // New tracers attach a detached prerequisite batch to their private metadata object. Older
+    // tracers leave this stub unintercepted, so the provider remains backwards compatible.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static IReadOnlyList<IDictionary<string, object?>>? GetDependencyTelemetry(IDictionary<string, string> evaluationMetadata) => null;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static IEvaluation? Evaluate(string flagKey, Trace.FeatureFlags.ValueType targetType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes)
     {
@@ -165,20 +176,24 @@ internal static class FeatureFlagsSdk
     {
     }
 
-    public static ResolutionDetails<T> Resolve<T>(string flagKey, Trace.FeatureFlags.ValueType targetType, T defaultValue, EvaluationContext? context, EvaluationCallback? evaluate, FlagEvalEVPHook? evaluationEventsHook, bool deferredExposure)
+    public static ResolutionDetails<T> Resolve<T>(string flagKey, Trace.FeatureFlags.ValueType targetType, T defaultValue, EvaluationContext? context, bool deferredExposure, EvaluationCallback? evaluate = null, FlagEvalEVPHook? evaluationEventsHook = null, DependencyTelemetryCallback? getDependencyTelemetry = null)
     {
         long? evalTimeMs = evaluationEventsHook is not null ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : null;
         var attributes = GetContextAttributes(context);
         var evaluation = evaluate is null
                              ? Evaluate(flagKey, targetType, defaultValue, context?.TargetingKey, attributes)
                              : evaluate(flagKey, targetType, defaultValue, context?.TargetingKey, attributes);
-        var resolution = GetResolutionDetails(flagKey, defaultValue, evaluation, evalTimeMs, deferredExposure);
+        var resolution = GetResolutionDetails(flagKey, defaultValue, evaluation, evalTimeMs, deferredExposure: deferredExposure, getDependencyTelemetry: getDependencyTelemetry);
         evaluationEventsHook?.CaptureEvaluation(context, resolution.FlagMetadata);
         // OpenFeature 2.3 passes the invocation context, not the one a Before hook returned, to Finally.
         // Only ExposureHook reads it, and only for exposures.
-        if (_exposureHookCreated && context is not null && resolution.FlagMetadata is { } metadata && metadata.GetBool(FeatureFlagMetadataKeys.DoLog) == true)
+        if (_exposureHookCreated && context is not null && resolution.FlagMetadata is { } metadata)
         {
-            Results.GetValue(metadata, static _ => new ResultState(null, null, null)).EvaluatedContext = context;
+            var result = GetResult(metadata);
+            if (metadata.GetBool(FeatureFlagMetadataKeys.DoLog) == true || result?.HasDependencyExposures == true)
+            {
+                (result ?? Results.GetValue(metadata, static _ => new ResultState(null, null, null, null))).EvaluatedContext = context;
+            }
         }
 
         return resolution;
@@ -200,54 +215,179 @@ internal static class FeatureFlagsSdk
             return null;
         }
 
-        var convertedContainers = new Dictionary<object, object?>(ObjectReferenceComparer.Instance);
-        return context.AsDictionary().Select(p => new KeyValuePair<string, object?>(p.Key, ToObject(p.Value, convertedContainers))).ToDictionary(p => p.Key, p => p.Value);
-    }
-
-    private static object? ToObject(Value value, Dictionary<object, object?> convertedContainers) => value switch
-    {
-        null => null,
-        { IsBoolean: true } => value.AsBoolean,
-        { IsString: true } => value.AsString,
-        { IsNumber: true } => value.AsDouble,
-        { IsStructure: true } => ConvertStructure(value.AsStructure!, convertedContainers),
-        { IsList: true } => ConvertList(value.AsList!, convertedContainers),
-        _ => value.AsObject,
-    };
-
-    private static Dictionary<string, object?> ConvertStructure(Structure structure, Dictionary<object, object?> convertedContainers)
-    {
-        if (convertedContainers.TryGetValue(structure, out var existing))
-        {
-            return (Dictionary<string, object?>)existing!;
-        }
-
-        var source = structure.AsDictionary();
-        var result = new Dictionary<string, object?>(source.Count);
-        convertedContainers.Add(structure, result);
+        var source = context.AsDictionary();
+        var result = new ContextAttributes(source.Count);
+        var convertedContainers = new Dictionary<object, Dictionary<int, object?>>(ObjectReferenceComparer.Instance);
+        var omissionReasons = ContextOmissionReason.None;
+        var remainingNodes = ContextSnapshotLimits.Visits;
         foreach (var pair in source)
         {
-            result[pair.Key] = ToObject(pair.Value, convertedContainers);
+            // Targeting must see every top-level scalar. Share one budget across recursive values so
+            // many nested attributes cannot multiply the conversion work before tracer evaluation.
+            var consumesRecursiveBudget = pair.Value is not null && (pair.Value.IsStructure || pair.Value.IsList);
+            result[pair.Key] = ToObject(pair.Value, depth: 1, ref remainingNodes, ref omissionReasons, consumesRecursiveBudget, convertedContainers);
+        }
+
+        result.ContextOmissionReasons = (int)omissionReasons;
+        return result;
+    }
+
+    private static object? ToObject(
+        Value? value,
+        int depth,
+        ref int remainingNodes,
+        ref ContextOmissionReason omissionReasons,
+        bool consumeNode,
+        Dictionary<object, Dictionary<int, object?>> convertedContainers)
+    {
+        var structure = value?.AsStructure;
+        if (structure is not null && TryGetConvertedContainer(convertedContainers, structure, depth, out var convertedStructure))
+        {
+            return convertedStructure;
+        }
+
+        var list = value?.AsList;
+        if (list is not null && TryGetConvertedContainer(convertedContainers, list, depth, out var convertedList))
+        {
+            return convertedList;
+        }
+
+        if (consumeNode && remainingNodes <= 0)
+        {
+            omissionReasons |= ContextOmissionReason.MaxVisitedNodes;
+            // Preserve whether a supplied top-level container is null when the bounded snapshot
+            // budget is exhausted. Targeting still needs to distinguish an omitted expansion from
+            // an explicitly null attribute (for example, for IS_NULL conditions).
+            object? empty = structure is not null ? new Dictionary<string, object?>()
+                           : list is not null ? Array.Empty<object?>()
+                           : null;
+            if (structure is not null)
+            {
+                SetConvertedContainer(convertedContainers, structure, depth, empty);
+            }
+            else if (list is not null)
+            {
+                SetConvertedContainer(convertedContainers, list, depth, empty);
+            }
+
+            return empty;
+        }
+
+        if (consumeNode)
+        {
+            remainingNodes--;
+        }
+
+        if (depth > ContextSnapshotLimits.Depth)
+        {
+            omissionReasons |= ContextOmissionReason.MaxSnapshotDepth;
+            return null;
+        }
+
+        if (value is null) { return null; }
+        if (value.IsNull) { return null; }
+        if (value.IsBoolean) { return value.AsBoolean; }
+        if (value.IsString) { return value.AsString; }
+        if (value.IsNumber) { return value.AsDouble; }
+        if (value.AsDateTime is { } dateTime) { return dateTime; }
+        if (structure is not null) { return ConvertStructure(structure, depth, ref remainingNodes, ref omissionReasons, convertedContainers); }
+        if (list is not null) { return ConvertList(list, depth, ref remainingNodes, ref omissionReasons, convertedContainers); }
+        omissionReasons |= ContextOmissionReason.UnsupportedValue;
+        return null;
+    }
+
+    private static Dictionary<string, object?> ConvertStructure(
+        Structure structure,
+        int depth,
+        ref int remainingNodes,
+        ref ContextOmissionReason omissionReasons,
+        Dictionary<object, Dictionary<int, object?>> convertedContainers)
+    {
+        var source = structure.AsDictionary();
+        var result = new Dictionary<string, object?>();
+        SetConvertedContainer(convertedContainers, structure, depth, result);
+        var count = 0;
+        foreach (var pair in source)
+        {
+            if (count++ >= ContextSnapshotLimits.ContainerItems)
+            {
+                omissionReasons |= ContextOmissionReason.MaxStructureProperties;
+                break;
+            }
+
+            if (remainingNodes <= 0)
+            {
+                omissionReasons |= ContextOmissionReason.MaxVisitedNodes;
+                break;
+            }
+
+            result[pair.Key] = ToObject(pair.Value, depth + 1, ref remainingNodes, ref omissionReasons, consumeNode: true, convertedContainers);
         }
 
         return result;
     }
 
-    private static object?[] ConvertList(IReadOnlyList<Value> list, Dictionary<object, object?> convertedContainers)
+    private static object?[] ConvertList(
+        IReadOnlyList<Value> list,
+        int depth,
+        ref int remainingNodes,
+        ref ContextOmissionReason omissionReasons,
+        Dictionary<object, Dictionary<int, object?>> convertedContainers)
     {
-        if (convertedContainers.TryGetValue(list, out var existing))
+        if (list.Count > ContextSnapshotLimits.ContainerItems)
         {
-            return (object?[])existing!;
+            omissionReasons |= ContextOmissionReason.MaxListElements;
         }
 
-        var result = new object?[list.Count];
-        convertedContainers.Add(list, result);
-        for (var i = 0; i < list.Count; i++)
+        var count = Math.Min(list.Count, ContextSnapshotLimits.ContainerItems);
+        var result = new object?[count];
+        SetConvertedContainer(convertedContainers, list, depth, result);
+        var converted = 0;
+        while (converted < count && remainingNodes > 0)
         {
-            result[i] = ToObject(list[i], convertedContainers);
+            result[converted] = ToObject(list[converted], depth + 1, ref remainingNodes, ref omissionReasons, consumeNode: true, convertedContainers);
+            converted++;
+        }
+
+        if (converted < count)
+        {
+            omissionReasons |= ContextOmissionReason.MaxVisitedNodes;
+            Array.Resize(ref result, converted);
+            SetConvertedContainer(convertedContainers, list, depth, result);
         }
 
         return result;
+    }
+
+    private static bool TryGetConvertedContainer(
+        Dictionary<object, Dictionary<int, object?>> convertedContainers,
+        object container,
+        int depth,
+        out object? converted)
+    {
+        if (convertedContainers.TryGetValue(container, out var conversionsByDepth)
+         && conversionsByDepth.TryGetValue(depth, out converted))
+        {
+            return true;
+        }
+
+        converted = null;
+        return false;
+    }
+
+    private static void SetConvertedContainer(
+        Dictionary<object, Dictionary<int, object?>> convertedContainers,
+        object container,
+        int depth,
+        object? converted)
+    {
+        if (!convertedContainers.TryGetValue(container, out var conversionsByDepth))
+        {
+            conversionsByDepth = new Dictionary<int, object?>();
+            convertedContainers.Add(container, conversionsByDepth);
+        }
+
+        conversionsByDepth[depth] = converted;
     }
 
     /// <summary>
@@ -288,9 +428,17 @@ internal static class FeatureFlagsSdk
         }
 
         state.ExposureVerdict = commit(evaluationMetadata);
+        Volatile.Write(ref state.ExposureCommitCompleted, 1);
     }
 
-    internal static ResolutionDetails<T> GetResolutionDetails<T>(string flagKey, T defaultValue, Datadog.Trace.FeatureFlags.IEvaluation? evaluation, long? evalTimeMs, bool deferredExposure)
+    internal static ResolutionDetails<T> GetResolutionDetails<T>(
+        string flagKey,
+        T defaultValue,
+        Datadog.Trace.FeatureFlags.IEvaluation? evaluation,
+        long? evalTimeMs,
+        bool deferredExposure,
+        IReadOnlyList<IDictionary<string, object?>>? dependencyTelemetryOverride = null,
+        DependencyTelemetryCallback? getDependencyTelemetry = null)
     {
         // OpenFeature substitutes the caller's default only when a provider throws. This provider
         // reports errors as details instead, so every error must carry the default itself.
@@ -303,56 +451,48 @@ internal static class FeatureFlagsSdk
                         default,
                         default,
                         "FeatureFlagsSdk is disabled",
-                        ToMetadata(null, evalTimeMs, false));
+                        ToMetadata(null, evalTimeMs, false, dependencyTelemetry: null));
         }
 
-        var errorType = ToErrorType(evaluation.Reason, evaluation.Error);
+        var errorType = FeatureFlagEvaluationMappings.ToErrorType(evaluation.Error);
         var value = errorType != ErrorType.None
                         ? defaultValue
                         : typeof(T) == typeof(Value) ? (T)(object)JsonToValue(evaluation.Value) : (T)evaluation.Value!;
+        var dependencyTelemetry = dependencyTelemetryOverride;
+        if (dependencyTelemetry is null
+         && deferredExposure
+         && evaluation.FlagMetadata is { } evaluationMetadata
+         && evaluationMetadata.TryGetValue(FeatureFlagMetadataKeys.DependencyTelemetryAvailable, out var dependencyTelemetryAvailable)
+         && dependencyTelemetryAvailable == "true")
+        {
+            try
+            {
+                dependencyTelemetry = getDependencyTelemetry is null
+                                          ? GetDependencyTelemetry(evaluationMetadata)
+                                          : getDependencyTelemetry(evaluationMetadata);
+            }
+            catch
+            {
+                // An optional telemetry bridge must never affect resolution.
+            }
+        }
+
         var res = new ResolutionDetails<T>(
             evaluation.FlagKey,
             value,
             errorType,
-            ReasonToLowerSnakeCase(evaluation.Reason),
+            FeatureFlagEvaluationMappings.ToReason(evaluation.Reason),
             evaluation.Variant,
             evaluation.Error,
-            ToMetadata(evaluation.FlagMetadata, evalTimeMs, deferredExposure));
+            ToMetadata(evaluation.FlagMetadata, evalTimeMs, deferredExposure, dependencyTelemetry));
         return res;
     }
 
-    private static ErrorType ToErrorType(Datadog.Trace.FeatureFlags.EvaluationReason reason, string? errorMessage)
-    {
-        return errorMessage switch
-        {
-            "FLAG_NOT_FOUND" => ErrorType.FlagNotFound,
-            "INVALID_CONTEXT" => ErrorType.InvalidContext,
-            "PARSE_ERROR" => ErrorType.ParseError,
-            "PROVIDER_FATAL" => ErrorType.ProviderFatal,
-            "PROVIDER_NOT_READY" => ErrorType.ProviderNotReady,
-            "TARGETING_KEY_MISSING" => ErrorType.TargetingKeyMissing,
-            "TYPE_MISMATCH" => ErrorType.TypeMismatch,
-            "GENERAL" => ErrorType.General,
-            _ => ErrorType.None,
-        };
-    }
-
-    // Converts EvaluationReason enum to lower_snake_case string for OpenFeature Reason field.
-    // Uses cached strings to avoid allocation.
-    private static string ReasonToLowerSnakeCase(Datadog.Trace.FeatureFlags.EvaluationReason reason) => reason switch
-    {
-        Datadog.Trace.FeatureFlags.EvaluationReason.Static => "static",
-        Datadog.Trace.FeatureFlags.EvaluationReason.Default => "default",
-        Datadog.Trace.FeatureFlags.EvaluationReason.TargetingMatch => "targeting_match",
-        Datadog.Trace.FeatureFlags.EvaluationReason.Split => "split",
-        Datadog.Trace.FeatureFlags.EvaluationReason.Disabled => "disabled",
-        Datadog.Trace.FeatureFlags.EvaluationReason.Cached => "cached",
-        Datadog.Trace.FeatureFlags.EvaluationReason.Unknown => "unknown",
-        Datadog.Trace.FeatureFlags.EvaluationReason.Error => "error",
-        _ => "unknown"
-    };
-
-    private static ImmutableMetadata? ToMetadata(IDictionary<string, string>? metadata, long? evalTimeMs, bool deferredExposure)
+    private static ImmutableMetadata? ToMetadata(
+        IDictionary<string, string>? metadata,
+        long? evalTimeMs,
+        bool deferredExposure,
+        IReadOnlyList<IDictionary<string, object?>>? dependencyTelemetry)
     {
         if (metadata is null && evalTimeMs is null)
         {
@@ -367,7 +507,9 @@ internal static class FeatureFlagsSdk
             var featureTypes = metadata.TryGetValue(FeatureFlagMetadataKeys.FeatureTypes, out var encodedTypes) ? FeatureFlagTypeCodec.Parse(encodedTypes) : null;
             foreach (var pair in metadata)
             {
-                if (pair.Key == FeatureFlagMetadataKeys.FeatureTypes || pair.Key == FeatureFlagMetadataKeys.PendingExposure)
+                if (pair.Key == FeatureFlagMetadataKeys.FeatureTypes
+                 || pair.Key == FeatureFlagMetadataKeys.PendingExposure
+                 || pair.Key == FeatureFlagMetadataKeys.DependencyTelemetryAvailable)
                 {
                     continue;
                 }
@@ -415,9 +557,10 @@ internal static class FeatureFlagsSdk
                             || (metadata.TryGetValue(FeatureFlagMetadataKeys.DoLog, out var doLog) && doLog == "true"))
                                   ? metadata
                                   : null;
-        if (hookFeatures is not null || evaluationFeatures is not null || pendingExposure is not null)
+        var dependencies = ParseDependencyTelemetry(dependencyTelemetry);
+        if (hookFeatures is not null || evaluationFeatures is not null || pendingExposure is not null || dependencies is not null)
         {
-            Results.Add(immutable, new ResultState(hookFeatures, evaluationFeatures, pendingExposure));
+            Results.Add(immutable, new ResultState(hookFeatures, evaluationFeatures, pendingExposure, dependencies));
         }
 
         return immutable;
@@ -462,13 +605,94 @@ internal static class FeatureFlagsSdk
 
     // A value is a boolean or a number only when the tracer listed it as one, so a string feature
     // whose value looks like a boolean or a number stays a string.
-    private static object ConvertFeatureValue(string value, char type) => type switch
+    private static object ConvertFeatureValue(string value, char type) => FeatureFlagTypeCodec.DecodeValue(value, type);
+
+    private static IReadOnlyList<DependencyEvaluationState>? ParseDependencyTelemetry(IReadOnlyList<IDictionary<string, object?>>? records)
     {
-        'b' when value == "true" => true,
-        'b' when value == "false" => false,
-        'n' when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) => number,
-        _ => value,
-    };
+        if (records is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        var dependencies = new List<DependencyEvaluationState>(records.Count);
+        for (var i = 0; i < records.Count; i++)
+        {
+            try
+            {
+                var record = records[i];
+                if (!record.TryGetValue(DependencyTelemetryKeys.FlagKey, out var flagKeyValue) || flagKeyValue is not string flagKey || flagKey.Length == 0)
+                {
+                    continue;
+                }
+
+                var variant = Value<string>(record, DependencyTelemetryKeys.Variant);
+                var allocationKey = Value<string>(record, DependencyTelemetryKeys.AllocationKey);
+                var reason = Value<int>(record, DependencyTelemetryKeys.Reason);
+                var errorCode = Value<string>(record, DependencyTelemetryKeys.ErrorCode);
+                var errorMessage = Value<string>(record, DependencyTelemetryKeys.ErrorMessage);
+                var evaluationTimeMs = Value<long>(record, DependencyTelemetryKeys.EvaluationTimeMs);
+                var consent = Value<bool>(record, DependencyTelemetryKeys.ObserveFullEvaluationData);
+                var targetingKey = Value<string>(record, DependencyTelemetryKeys.TargetingKey);
+                DependencyExposureState? exposure = null;
+                if (Value<bool>(record, DependencyTelemetryKeys.ExposureEligible) && variant is not null && allocationKey is not null)
+                {
+                    exposure = new DependencyExposureState(
+                        flagKey,
+                        variant,
+                        allocationKey,
+                        targetingKey,
+                        Value<long?>(record, DependencyTelemetryKeys.SerialId),
+                        ExposureHookCreated ? DecodeHookFeatures(record) : EmptyHookFeatures,
+                        record);
+                }
+
+                dependencies.Add(new DependencyEvaluationState(
+                    flagKey,
+                    variant,
+                    allocationKey,
+                    reason,
+                    errorCode,
+                    errorMessage,
+                    evaluationTimeMs,
+                    consent,
+                    targetingKey,
+                    exposure));
+            }
+            catch
+            {
+                // One malformed bridge record must not hide the remaining dependency telemetry.
+            }
+        }
+
+        return dependencies.Count == 0 ? null : dependencies;
+
+        static T? Value<T>(IDictionary<string, object?> record, string key)
+            => record.TryGetValue(key, out var value) && value is T typed ? typed : default;
+
+        static IReadOnlyDictionary<string, object> DecodeHookFeatures(IDictionary<string, object?> record)
+        {
+            if (!record.TryGetValue(DependencyTelemetryKeys.FlagMetadata, out var value) || value is not IReadOnlyDictionary<string, string> metadata)
+            {
+                return EmptyHookFeatures;
+            }
+
+            var featureTypes = metadata.TryGetValue(FeatureFlagMetadataKeys.FeatureTypes, out var encodedTypes)
+                                   ? FeatureFlagTypeCodec.Parse(encodedTypes)
+                                   : null;
+            Dictionary<string, object>? features = null;
+            foreach (var pair in metadata)
+            {
+                if (pair.Key.StartsWith(FeatureFlagMetadataKeys.FeaturePrefix, StringComparison.Ordinal))
+                {
+                    var key = pair.Key.Substring(FeatureFlagMetadataKeys.FeaturePrefix.Length);
+                    var type = featureTypes is not null && featureTypes.TryGetValue(key, out var encodedType) ? encodedType : '\0';
+                    (features ??= new Dictionary<string, object>(StringComparer.Ordinal))[key] = ConvertFeatureValue(pair.Value, type);
+                }
+            }
+
+            return features is null ? EmptyHookFeatures : new ReadOnlyDictionary<string, object>(features);
+        }
+    }
 
     public static Value JsonToValue(object? obj)
     {
@@ -520,21 +744,61 @@ internal static class FeatureFlagsSdk
         public int GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
     }
 
-    internal sealed class ResultState(IReadOnlyDictionary<string, object>? hookFeatures, IReadOnlyDictionary<string, object?>? evaluationFeatures, IDictionary<string, string>? pendingExposure)
+    internal sealed class ContextAttributes(int capacity) : Dictionary<string, object?>(capacity)
+    {
+        // Read by the tracer integration through duck typing. Keeping this on the dictionary avoids
+        // changing the instrumented Evaluate signature and preserves compatibility with older tracers.
+        public int ContextOmissionReasons { get; internal set; }
+    }
+
+    internal sealed class ResultState(
+        IReadOnlyDictionary<string, object>? hookFeatures,
+        IReadOnlyDictionary<string, object?>? evaluationFeatures,
+        IDictionary<string, string>? pendingExposure,
+        IReadOnlyList<DependencyEvaluationState>? dependencyEvaluations)
     {
 #pragma warning disable SA1401 // Fields should be private: exchanged atomically, so a commit runs at most once
         internal IDictionary<string, string>? PendingExposure = pendingExposure;
         internal volatile int ExposureVerdict = ExposureCommitResult.NothingPending;
+        internal int ExposureCommitCompleted;
+        internal int DependencyMetricsRecorded;
 #pragma warning restore SA1401
 
         internal IReadOnlyDictionary<string, object>? HookFeatures { get; } = hookFeatures;
 
         internal IReadOnlyDictionary<string, object?>? EvaluationFeatures { get; } = evaluationFeatures;
 
+        internal IReadOnlyList<DependencyEvaluationState>? DependencyEvaluations { get; } = dependencyEvaluations;
+
+        internal bool HasDependencyExposures
+        {
+            get
+            {
+                if (DependencyEvaluations is { } dependencies)
+                {
+                    for (var i = 0; i < dependencies.Count; i++)
+                    {
+                        if (dependencies[i].Exposure is not null)
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
+            }
+        }
+
         // True when the commit decides this result's verdict.
         internal bool OwesCommit { get; } = pendingExposure is not null;
 
         internal EvaluationContext? EvaluatedContext { get; set; }
+
+        internal bool TryTakeDependencyEvaluations([NotNullWhen(true)] out IReadOnlyList<DependencyEvaluationState>? dependencies)
+        {
+            dependencies = DependencyEvaluations;
+            return dependencies is not null && Interlocked.Exchange(ref DependencyMetricsRecorded, 1) == 0;
+        }
 
         /// <summary>
         /// Gets the committed verdict: false for new, true for repeat, null when not recorded. Returns false
@@ -556,5 +820,68 @@ internal static class FeatureFlagsSdk
             };
             return true;
         }
+    }
+
+    internal sealed class DependencyEvaluationState(
+        string flagKey,
+        string? variant,
+        string? allocationKey,
+        int reason,
+        string? errorCode,
+        string? errorMessage,
+        long evaluationTimeMs,
+        bool observeFullEvaluationData,
+        string? targetingKey,
+        DependencyExposureState? exposure)
+    {
+        internal string FlagKey { get; } = flagKey;
+
+        internal string? Variant { get; } = variant;
+
+        internal string? AllocationKey { get; } = allocationKey;
+
+        internal int Reason { get; } = reason;
+
+        internal string? ErrorCode { get; } = errorCode;
+
+        internal string? ErrorMessage { get; } = errorMessage;
+
+        internal long EvaluationTimeMs { get; } = evaluationTimeMs;
+
+        internal bool ObserveFullEvaluationData { get; } = observeFullEvaluationData;
+
+        internal string? TargetingKey { get; } = targetingKey;
+
+        internal DependencyExposureState? Exposure { get; } = exposure;
+    }
+
+    internal sealed class DependencyExposureState(
+        string flagKey,
+        string variant,
+        string allocationKey,
+        string? targetingKey,
+        long? serialId,
+        IReadOnlyDictionary<string, object> hookFeatures,
+        IDictionary<string, object?> verdict)
+    {
+        private readonly IDictionary<string, object?> _verdict = verdict;
+
+        internal string FlagKey { get; } = flagKey;
+
+        internal string Variant { get; } = variant;
+
+        internal string AllocationKey { get; } = allocationKey;
+
+        internal string? TargetingKey { get; } = targetingKey;
+
+        internal long? SerialId { get; } = serialId;
+
+        internal IReadOnlyDictionary<string, object> HookFeatures { get; } = hookFeatures;
+
+        internal bool? CacheHit
+            => _verdict.TryGetValue(DependencyTelemetryKeys.ExposureCommitted, out var committed) && committed is true
+            && _verdict.TryGetValue(DependencyTelemetryKeys.ExposureCacheHit, out var cacheHit) && cacheHit is bool value
+                   ? value
+                   : null;
     }
 }
