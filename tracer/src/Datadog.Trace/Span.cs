@@ -225,25 +225,18 @@ namespace Datadog.Trace
             // since we don't expose a public API for setting trace-level attributes yet,
             // allow setting them through any span in the trace.
             // also, some "pseudo-tags" have special meaning, such as "manual.keep" and "_dd.measured".
+            if (TraceContext.TrySetTag(Context.TraceContext, key, value, out var missingTraceContext))
+            {
+                if (missingTraceContext)
+                {
+                    Log.Warning("Ignoring ISpan.SetTag({Key}, {Value}) because the span is not associated to a TraceContext.", key, value);
+                }
+
+                return this;
+            }
+
             switch (key)
             {
-                case Trace.Tags.Env:
-                case Trace.Tags.Version:
-                case Trace.Tags.Origin:
-                case Trace.Tags.SamplingPriority:
-                case Trace.Tags.ManualKeep:
-                case Trace.Tags.ManualDrop:
-                    if (Context.TraceContext is { } traceContext)
-                    {
-                        traceContext.TrySetTag(key, value);
-                    }
-                    else
-                    {
-                        Log.Warning("Ignoring ISpan.SetTag({Key}, {Value}) because the span is not associated to a TraceContext.", key, value);
-                    }
-
-                    break;
-
                 case Trace.Tags.AzureAppServicesSiteName:
                 case Trace.Tags.AzureAppServicesSiteKind:
                 case Trace.Tags.AzureAppServicesSiteType:

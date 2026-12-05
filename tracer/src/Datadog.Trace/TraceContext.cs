@@ -157,6 +157,91 @@ namespace Datadog.Trace
         internal static TraceContext? GetTraceContext(in SpanCollection spans)
             => spans.FirstSpan?.Context.TraceContext;
 
+        internal static bool TrySetTag(TraceContext? traceContext, string key, string? value, out bool missingTraceContext)
+        {
+            missingTraceContext = false;
+
+            switch (key)
+            {
+                case Trace.Tags.Env:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    traceContext.Environment = value;
+                    return true;
+                case Trace.Tags.Version:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    traceContext.ServiceVersion = value;
+                    return true;
+                case Trace.Tags.Origin:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    traceContext.Origin = value;
+                    return true;
+                case Trace.Tags.SamplingPriority:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    // note: this tag allows numeric or string representations of the enum,
+                    // (e.g. "AutoKeep" or "1"), but try parsing as `int` first since it's much faster
+                    if (int.TryParseInvariant(value, out var samplingPriorityInt32))
+                    {
+                        traceContext.SetSamplingPriority(samplingPriorityInt32, Sampling.SamplingMechanism.Manual);
+                    }
+                    else if (Enum.TryParse<SamplingPriority>(value, out var samplingPriorityEnum))
+                    {
+                        traceContext.SetSamplingPriority((int?)samplingPriorityEnum, Sampling.SamplingMechanism.Manual);
+                    }
+
+                    return true;
+                case Trace.Tags.ManualKeep:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    if (value?.ToBoolean() == true)
+                    {
+                        // user-friendly tag to set UserKeep priority
+                        traceContext.SetSamplingPriority(SamplingPriorityValues.UserKeep, Sampling.SamplingMechanism.Manual);
+                    }
+
+                    return true;
+                case Trace.Tags.ManualDrop:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    if (value?.ToBoolean() == true)
+                    {
+                        // user-friendly tag to set UserReject priority
+                        traceContext.SetSamplingPriority(SamplingPriorityValues.UserReject, Sampling.SamplingMechanism.Manual);
+                    }
+
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private AppSecRequestContext CreateAppSecRequestContext()
         {
@@ -208,51 +293,7 @@ namespace Datadog.Trace
         }
 
         internal bool TrySetTag(string key, string? value)
-        {
-            switch (key)
-            {
-                case Trace.Tags.Env:
-                    Environment = value;
-                    return true;
-                case Trace.Tags.Version:
-                    ServiceVersion = value;
-                    return true;
-                case Trace.Tags.Origin:
-                    Origin = value;
-                    return true;
-                case Trace.Tags.SamplingPriority:
-                    // note: this tag allows numeric or string representations of the enum,
-                    // (e.g. "AutoKeep" or "1"), but try parsing as `int` first since it's much faster
-                    if (int.TryParseInvariant(value, out var samplingPriorityInt32))
-                    {
-                        SetSamplingPriority(samplingPriorityInt32, Sampling.SamplingMechanism.Manual);
-                    }
-                    else if (Enum.TryParse<SamplingPriority>(value, out var samplingPriorityEnum))
-                    {
-                        SetSamplingPriority((int?)samplingPriorityEnum, Sampling.SamplingMechanism.Manual);
-                    }
-
-                    return true;
-                case Trace.Tags.ManualKeep:
-                    if (value?.ToBoolean() == true)
-                    {
-                        // user-friendly tag to set UserKeep priority
-                        SetSamplingPriority(SamplingPriorityValues.UserKeep, Sampling.SamplingMechanism.Manual);
-                    }
-
-                    return true;
-                case Trace.Tags.ManualDrop:
-                    if (value?.ToBoolean() == true)
-                    {
-                        // user-friendly tag to set UserReject priority
-                        SetSamplingPriority(SamplingPriorityValues.UserReject, Sampling.SamplingMechanism.Manual);
-                    }
-
-                    return true;
-                default:
-                    return false;
-            }
-        }
+            => TrySetTag(this, key, value, out _);
 
         public void AddSpan(Span span)
         {

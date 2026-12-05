@@ -413,6 +413,8 @@ namespace Datadog.Trace
                 }
             }
 
+            TracerManager.GitMetadataTagsProvider.TryExtractGitMetadata(out _);
+
             return spanContext;
         }
 

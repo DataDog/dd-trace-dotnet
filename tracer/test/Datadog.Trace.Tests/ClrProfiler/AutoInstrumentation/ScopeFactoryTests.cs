@@ -209,25 +209,49 @@ public class ScopeFactoryTests
         ScopeFactory.CreateOutboundHttpContext(tracer, RequestUri, IntegrationId.WebRequest).Should().BeNull();
     }
 
-    [Fact]
-    public async Task CreateReservedSpanContext_AppliesGlobalManualDropTagOnRootReservation()
+    [Theory]
+    [InlineData("manual.drop:true", SamplingPriorityValues.UserReject, "-1")]
+    [InlineData("manual.keep:true", SamplingPriorityValues.UserKeep, "2")]
+    public async Task CreateReservedSpanContext_AppliesGlobalManualSamplingTagOnRootReservation(
+        string globalTag,
+        int expectedSamplingPriority,
+        string expectedHeaderValue)
     {
-        await using var tracer = CreateTracer(otelSemanticsEnabled: false, globalTags: "manual.drop:true");
+        await using var tracer = CreateTracer(otelSemanticsEnabled: false, globalTags: globalTag);
 
-        var context = tracer.CreateReservedSpanContext(serviceName: "my-service-http-client");
+        var reservedContext = tracer.CreateReservedSpanContext(serviceName: "my-service-http-client");
 
-        context.Should().NotBeNull();
-        context.TraceContext.SamplingPriority.Should().Be(SamplingPriorityValues.UserReject);
+        reservedContext.Should().NotBeNull();
+        reservedContext.TraceContext.SamplingPriority.Should().Be(expectedSamplingPriority);
 
         var headers = new NameValueHeadersCollection(new NameValueCollection());
-        tracer.TracerManager.SpanContextPropagator.Inject(new PropagationContext(context, Baggage.Current), headers);
-        headers.GetValues(HttpHeaderNames.SamplingPriority).Should().ContainSingle().Which.Should().Be("-1");
+        tracer.TracerManager.SpanContextPropagator.Inject(new PropagationContext(reservedContext, Baggage.Current), headers);
+        headers.GetValues(HttpHeaderNames.SamplingPriority).Should().ContainSingle().Which.Should().Be(expectedHeaderValue);
+
+        var extracted = tracer.TracerManager.SpanContextPropagator.Extract(headers).SpanContext;
+        extracted.Should().NotBeNull();
+        extracted.SamplingPriority.Should().Be(expectedSamplingPriority);
+
+        var span = tracer.StartSpan(
+            "http.request",
+            traceId: extracted.TraceId128,
+            spanId: extracted.SpanId);
+        using var scope = tracer.ActivateSpan(span);
+
+        span.Context.TraceId128.Should().Be(reservedContext.TraceId128);
+        span.SpanId.Should().Be(reservedContext.SpanId);
+        span.Context.TraceContext.SamplingPriority.Should().Be(expectedSamplingPriority);
     }
 
-    [Fact]
-    public async Task CreateOutboundHttpContext_AppliesGlobalManualDropTag()
+    [Theory]
+    [InlineData("manual.drop:true", SamplingPriorityValues.UserReject, "-1")]
+    [InlineData("manual.keep:true", SamplingPriorityValues.UserKeep, "2")]
+    public async Task CreateOutboundHttpContext_AppliesGlobalManualSamplingTag(
+        string globalTag,
+        int expectedSamplingPriority,
+        string expectedHeaderValue)
     {
-        await using var tracer = CreateTracer(otelSemanticsEnabled: false, globalTags: "manual.drop:true");
+        await using var tracer = CreateTracer(otelSemanticsEnabled: false, globalTags: globalTag);
         var parentContext = new SpanContext(parent: null, traceContext: new TraceContext(tracer), serviceName: "parent");
         var parentSpan = new Span(parentContext, start: null);
         using var parent = tracer.ActivateSpan(parentSpan, finishOnClose: false);
@@ -237,11 +261,28 @@ public class ScopeFactoryTests
         var reservedContext = ScopeFactory.CreateOutboundHttpContext(tracer, RequestUri, IntegrationId.WebRequest);
 
         reservedContext.Should().NotBeNull();
-        reservedContext.TraceContext.SamplingPriority.Should().Be(SamplingPriorityValues.UserReject);
+        reservedContext.TraceContext.SamplingPriority.Should().Be(expectedSamplingPriority);
 
         var headers = new NameValueHeadersCollection(new NameValueCollection());
         tracer.TracerManager.SpanContextPropagator.Inject(new PropagationContext(reservedContext, Baggage.Current), headers);
-        headers.GetValues(HttpHeaderNames.SamplingPriority).Should().ContainSingle().Which.Should().Be("-1");
+        headers.GetValues(HttpHeaderNames.SamplingPriority).Should().ContainSingle().Which.Should().Be(expectedHeaderValue);
+
+        var extracted = tracer.TracerManager.SpanContextPropagator.Extract(headers).SpanContext;
+        extracted.Should().NotBeNull();
+
+        using var httpScope = ScopeFactory.CreateOutboundHttpScope(
+            tracer,
+            "GET",
+            RequestUri,
+            IntegrationId.WebRequest,
+            out _,
+            traceId: extracted.TraceId128,
+            spanId: extracted.SpanId);
+
+        httpScope.Should().NotBeNull();
+        httpScope.Span.Context.TraceId128.Should().Be(reservedContext.TraceId128);
+        httpScope.Span.SpanId.Should().Be(reservedContext.SpanId);
+        httpScope.Span.Context.TraceContext.SamplingPriority.Should().Be(expectedSamplingPriority);
     }
 
     private static Scope StartParentScope(Tracer tracer)
