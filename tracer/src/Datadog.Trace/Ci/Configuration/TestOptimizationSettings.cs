@@ -16,6 +16,8 @@ using Datadog.Trace.Logging;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Util;
+using Datadog.Trace.Util.Json;
+using Datadog.Trace.Vendors.Newtonsoft.Json;
 
 namespace Datadog.Trace.Ci.Configuration
 {
@@ -24,6 +26,8 @@ namespace Datadog.Trace.Ci.Configuration
         private const int MaxDynamicFlakyRetryCount = 20;
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<TestOptimizationSettings>();
+
+        private static readonly JsonSerializerSettings RuntimeTagsSerializerSettings = new() { DateParseHandling = DateParseHandling.None, MetadataPropertyHandling = MetadataPropertyHandling.Ignore };
 
         private TracerSettings? _tracerSettings;
 
@@ -127,6 +131,10 @@ namespace Datadog.Trace.Ci.Configuration
             // Retry counts that depend on the duration of the first execution
             DynamicFlakyRetryEnabled = config.WithKeys(ConfigurationKeys.CIVisibility.DynamicFlakyRetryEnabled).AsBool(false);
             DynamicFlakyRetryCounts = config.WithKeys(ConfigurationKeys.CIVisibility.DynamicFlakyRetryBuckets).GetAsClass<int[]>(validator: null, converter: ParseDynamicFlakyRetryCounts);
+
+            // Runtime tags overrides
+            RuntimeTags = config.WithKeys(ConfigurationKeys.CIVisibility.TestOptimizationRuntimeTags).GetAsClass<TestOptimizationRuntimeTags>(validator: null, converter: ParseRuntimeTags)
+                       ?? TestOptimizationRuntimeTags.Empty;
 
             // Test Impact Analysis enablement
             ImpactedTestsDetectionEnabled = config.WithKeys(ConfigurationKeys.CIVisibility.ImpactedTestsDetectionEnabled).AsBool();
@@ -284,6 +292,11 @@ namespace Datadog.Trace.Ci.Configuration
         public int[]? DynamicFlakyRetryCounts { get; }
 
         /// <summary>
+        /// Gets the OS and runtime tag values from DD_TEST_OPTIMIZATION_RUNTIME_TAGS that replace the detected ones, keyed by tag name.
+        /// </summary>
+        public TestOptimizationRuntimeTags RuntimeTags { get; }
+
+        /// <summary>
         /// Gets a value indicating whether the Impacted Tests Detection feature is enabled.
         /// </summary>
         public bool? ImpactedTestsDetectionEnabled { get; private set; }
@@ -393,6 +406,30 @@ namespace Datadog.Trace.Ci.Configuration
             }
 
             return ParsingResult<int[]>.Failure();
+        }
+
+        private static ParsingResult<TestOptimizationRuntimeTags> ParseRuntimeTags(string value)
+        {
+            // Empty and invalid values set no override instead of falling back to a lower-priority source
+            if (StringUtil.IsNullOrWhiteSpace(value))
+            {
+                return ParsingResult<TestOptimizationRuntimeTags>.Success(TestOptimizationRuntimeTags.Empty);
+            }
+
+            try
+            {
+                return ParsingResult<TestOptimizationRuntimeTags>.Success(JsonHelper.DeserializeObject<TestOptimizationRuntimeTags>(value, RuntimeTagsSerializerSettings) ?? InvalidRuntimeTags(value));
+            }
+            catch (JsonException)
+            {
+                return ParsingResult<TestOptimizationRuntimeTags>.Success(InvalidRuntimeTags(value));
+            }
+        }
+
+        private static TestOptimizationRuntimeTags InvalidRuntimeTags(string value)
+        {
+            Log.Warning("TestOptimizationSettings: Ignoring DD_TEST_OPTIMIZATION_RUNTIME_TAGS={Value}, expected a JSON object.", value);
+            return TestOptimizationRuntimeTags.Empty;
         }
 
         private TracerSettings InitializeTracerSettings()
