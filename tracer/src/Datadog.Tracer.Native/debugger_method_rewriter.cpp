@@ -11,6 +11,8 @@
 #include "instrumenting_product.h"
 #include "runtime_async.h"
 
+#include <atomic>
+
 namespace debugger
 {
 
@@ -318,6 +320,22 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler, Rejit
         }
     }
 
+    // Only the oldest span probe on a method is applied. Report the others as errors instead of INSTRUMENTED,
+    // so a span probe that can never emit doesn't look installed.
+    if (spanOnMethodProbes.size() > 1)
+    {
+        const auto& appliedSpanProbeId = spanOnMethodProbes[0]->probeId;
+        const auto errorMessage = GetSpanProbeAlreadyOnMethodMessage(appliedSpanProbeId);
+        for (size_t i = 1; i < spanOnMethodProbes.size(); i++)
+        {
+            Logger::Info("Span probe ", spanOnMethodProbes[i]->probeId, " is not applied: span probe ",
+                         appliedSpanProbeId, " is already on methodDef: ", methodHandler->GetMethodDef());
+            ProbesMetadataTracker::Instance()->SetErrorProbeStatus(spanOnMethodProbes[i]->probeId, errorMessage);
+        }
+
+        spanOnMethodProbes.resize(1);
+    }
+
     if (methodProbes.empty() && lineProbes.empty() && spanOnMethodProbes.empty())
     {
         // No lines probes & method probes. Should not happen unless the user requested to undo the instrumentation
@@ -336,6 +354,14 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler, Rejit
 
         if (hr == S_OK)
         {
+            if (!spanOnMethodProbes.empty())
+            {
+                // A span probe rejected while another span probe was on this method is applied now (the other was
+                // removed), so it is no longer an error.
+                ProbesMetadataTracker::Instance()->ClearErrorProbeStatus(spanOnMethodProbes[0]->probeId,
+                                                                         span_probe_already_on_method);
+            }
+
             MarkAllProbesAsInstrumented(methodProbes, lineProbes, spanOnMethodProbes);
         }
 
@@ -2030,6 +2056,24 @@ HRESULT DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe(
         return E_UNEXPECTED; // We do not fail the whole instrumentation as there could be Line Probes that we want to emit. They do not suffer from the absence of the IsReEntry field.
     }
 
+    // A call that is already suspended at an `await` when the probe is installed must not open a span at its next
+    // resume: on a method that never returns, that span would never close. In a C# async method, `<>1__state` is -1
+    // only when MoveNext is entered for a call's first time, so BeginSpan runs only then. Other compilers keep the old
+    // behavior.
+    mdFieldDef stateFieldTok;
+    debuggerTokens->GetAsyncStateMachineStateFieldToken(caller->type.id, stateFieldTok);
+    if (stateFieldTok == mdFieldDefNil)
+    {
+        static std::atomic_bool loggedMissingStateField{false};
+        if (!loggedMissingStateField.exchange(true))
+        {
+            Logger::Info("DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe: The state machine has no int32 `<>1__state` "
+                         "field, so async span probes on it also begin on resumed calls. Later methods like this are "
+                         "not logged. module id:",
+                         moduleId, " method: ", caller->type.name, ".", caller->name);
+        }
+    }
+
     LogDebugCallerInfo(caller, instrumentedMethodIndex);
     Logger::Info("Applying async method probe. module id:", moduleId, " method: ", caller->type.name, ".",
                  caller->name);
@@ -2084,6 +2128,16 @@ HRESULT DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe(
         return E_FAIL;
     }
 
+    // if (this.<>1__state == -1) { BeginSpan(...) }
+    ILInstr* skipBeginSpanInstr = nullptr;
+    if (stateFieldTok != mdFieldDefNil)
+    {
+        rewriterWrapper.LoadArgument(0);
+        rewriterWrapper.CreateInstr(CEE_LDFLD, stateFieldTok);
+        rewriterWrapper.LoadInt32(-1);
+        skipBeginSpanInstr = rewriterWrapper.CreateInstr(CEE_BNE_UN_S);
+    }
+
     ILInstr* loadStrInstr;
     hr = LoadProbeIdIntoStack(moduleId, moduleMetadata, functionToken, spanProbeId, rewriterWrapper, &loadStrInstr);
     IfFailRet(hr);
@@ -2098,6 +2152,11 @@ HRESULT DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe(
     IfFailRet(hr);
 
     const auto& beginMethodTryLeaveInstr = rewriterWrapper.CreateInstr(CEE_LEAVE_S);
+    if (skipBeginSpanInstr != nullptr)
+    {
+        // Branch to the `leave` inside the try block: branching straight past the handler would exit the try illegally.
+        skipBeginSpanInstr->m_pTarget = beginMethodTryLeaveInstr;
+    }
 
     // *** BeginMethod call catch
     ILInstr* beginMethodCatchFirstInstr = rewriterWrapper.LoadArgument(0);
@@ -2603,7 +2662,7 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
     bool appliedAtLeastOneSpanProbeInstrumentation = false;
     if (!spanOnMethodProbes.empty())
     {
-        // TODO accept multiple probeIds
+        // One span probe per method; the others were reported as errors before Rewrite.
         const auto& spanProbe = spanOnMethodProbes[0];
         const auto& spanProbeId = spanProbe->probeId;
 

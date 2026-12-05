@@ -257,6 +257,13 @@ namespace Datadog.Trace.Debugger.ProbeStatuses
                 {
                     _diagnosticsSink.Remove(rmProbe);
                 }
+
+                // A removal can change the status of a probe that stays: a span probe rejected because the removed
+                // one was on the same method is no longer an error.
+                if (_probes.Count != 0)
+                {
+                    ScheduleNextPollInOneSecond();
+                }
             }
         }
 
