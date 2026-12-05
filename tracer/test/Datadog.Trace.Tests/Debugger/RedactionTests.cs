@@ -9,6 +9,8 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Security;
 using System.Text;
+using Datadog.Trace.Debugger.Configurations.Models;
+using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Snapshots;
 using FluentAssertions;
 using Newtonsoft.Json.Linq;
@@ -73,6 +75,19 @@ namespace Datadog.Trace.Tests.Debugger
             yield return new string('x', 350) + "-api-key";
             yield return "short-key";
             yield return new string('y', 256) + "-token";
+        }
+
+        public static IEnumerable<object[]> RedactedValues()
+        {
+            yield return [new Uri("https://example.com/secret"), nameof(Uri)];
+            yield return [new RedactedSecret(), nameof(RedactedSecret)];
+        }
+
+        public static IEnumerable<object[]> ObjectTypedValuesHoldingRedactedTypes()
+        {
+            yield return [new ObjectFieldHolder(new Uri("https://example.com/secret")), "_value={redacted}"];
+            yield return [new ObjectFieldHolder(new RedactedSecret()), "_value={redacted}"];
+            yield return [new List<object> { new Uri("https://example.com/secret") }, "[{redacted}]"];
         }
 
         public void Dispose()
@@ -473,14 +488,24 @@ namespace Datadog.Trace.Tests.Debugger
             AssertRedactedType(member, nameof(RedactedUri));
         }
 
-        [Fact]
-        public void Snapshot_ObjectTypedMemberHoldingRedactedType_IsRedacted()
+        [Theory]
+        [MemberData(nameof(RedactedValues))]
+        public void Snapshot_ObjectTypedMemberHoldingRedactedType_IsRedacted(object value, string expectedTypeName)
         {
-            Redaction.Instance.SetConfig([], [], [typeof(RedactedSecret).FullName]);
+            Redaction.Instance.SetConfig([], [], [typeof(Uri).FullName, typeof(RedactedSecret).FullName]);
 
-            var member = GetCapturedValue(new ValueHolder<object>(new RedactedSecret()));
+            var member = GetCapturedValue(new ValueHolder<object>(value));
 
-            AssertRedactedType(member, nameof(RedactedSecret));
+            AssertRedactedType(member, expectedTypeName);
+        }
+
+        [Theory]
+        [MemberData(nameof(ObjectTypedValuesHoldingRedactedTypes))]
+        public void Dump_ObjectTypedValueHoldingRedactedType_IsRedacted(object holder, string expectedTemplate)
+        {
+            Redaction.Instance.SetConfig([], [], [typeof(Uri).FullName, typeof(RedactedSecret).FullName]);
+
+            DumpTemplate(holder).Should().Be(expectedTemplate);
         }
 
         [Fact]
@@ -519,6 +544,29 @@ namespace Datadog.Trace.Tests.Debugger
             return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return.locals.local0.fields.Value");
         }
 
+        private static string DumpTemplate(object holder)
+        {
+            var scopeMembers = new MethodScopeMembers(new MethodScopeMembersParameters(1, 0))
+            {
+                InvocationTarget = new ScopeMember("this", typeof(object), null, ScopeMemberKind.This),
+                Return = new ScopeMember("return", typeof(object), null, ScopeMemberKind.Return),
+                Duration = new ScopeMember("@duration", typeof(TimeSpan), TimeSpan.Zero, ScopeMemberKind.Duration)
+            };
+            scopeMembers.AddMember(new ScopeMember("holder", holder.GetType(), holder, ScopeMemberKind.Local));
+            var evaluator = new ProbeExpressionEvaluator(
+                [new DebuggerExpression(string.Empty, @"{""ref"":""holder""}", null)],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null,
+                maxEvaluationTimeInMilliseconds: 30_000);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            result.Errors.Should().BeNullOrEmpty();
+            return result.Template;
+        }
+
         private static void AssertRedactedType(JToken member, string typeName)
         {
             member.Should().NotBeNull();
@@ -531,6 +579,11 @@ namespace Datadog.Trace.Tests.Debugger
         private sealed class ValueHolder<T>(T value)
         {
             public T Value { get; } = value;
+        }
+
+        private sealed class ObjectFieldHolder(object value)
+        {
+            private readonly object _value = value;
         }
 
         private sealed class RedactedUri() : Uri("https://example.com/secret")

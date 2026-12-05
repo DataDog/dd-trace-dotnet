@@ -1,0 +1,38 @@
+﻿{
+  local0: {
+    fields: {
+      ComparableDateTime: {
+        type: IComparable,
+        value: 01/02/2024 03:04:05
+      },
+      ComparableInt: {
+        type: IComparable,
+        value: 42
+      },
+      NullObject: {
+        isNull: true,
+        type: Object
+      },
+      ObjectDateTime: {
+        type: Object,
+        value: 01/02/2024 03:04:05
+      },
+      ObjectInt: {
+        type: Object,
+        value: 42
+      },
+      ObjectString: {
+        type: Object,
+        value: hello
+      },
+      ObjectUri: {
+        type: Object,
+        value: https://example.com/object
+      },
+      ObjectUriSubclass: {
+        type: Object
+      }
+    },
+    type: AllowedValuesBehindObjectAndInterface
+  }
+}

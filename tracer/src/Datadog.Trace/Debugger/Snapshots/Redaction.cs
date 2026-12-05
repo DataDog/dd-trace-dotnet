@@ -243,6 +243,12 @@ namespace Datadog.Trace.Debugger.Snapshots
         }
 
         /// <summary>
+        /// Decides from the runtime type only: the allowlist matches exact types, so a customer subclass of <see cref="Uri"/>
+        /// never matches, while a member declared as <see cref="object"/> can hold an allowed value.
+        /// </summary>
+        internal static bool IsValueSafeToCallToString(object? value) => value is not null && IsSafeToCallToString(value.GetType());
+
+        /// <summary>
         /// Whether <paramref name="value"/> is an instance of a redacted type other than <paramref name="declaredType"/>.
         /// Callers check the declared type themselves, so a value of exactly that type needs no second lookup.
         /// </summary>

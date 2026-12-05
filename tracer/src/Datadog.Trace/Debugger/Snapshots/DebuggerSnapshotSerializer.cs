@@ -147,10 +147,7 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             try
             {
-                // A member declared as an allowed type, such as Uri, can hold a customer subclass that overrides ToString.
-                var callToString = source is not null &&
-                                   Redaction.IsSafeToCallToString(type) &&
-                                   Redaction.IsSafeToCallToString(source.GetType());
+                var callToString = Redaction.IsValueSafeToCallToString(source);
 
                 if (!fieldsOnly)
                 {
