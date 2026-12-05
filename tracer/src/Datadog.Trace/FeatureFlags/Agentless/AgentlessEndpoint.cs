@@ -266,11 +266,9 @@ internal sealed class AgentlessEndpoint
             query += "&" + EnvParameterName + "=" + Uri.EscapeDataString(normalized);
         }
 
-        // UriBuilder.Query treats a leading '?' differently on .NET Framework and .NET Core.
-        // Build the final string explicitly so a custom query whose data begins with '?' keeps
-        // exactly the same representation on every supported runtime.
-        var separator = query.Length > 0 && query[0] == '?' ? string.Empty : "?";
-        return new Uri(Uri.GetLeftPart(UriPartial.Path) + separator + query + Uri.Fragment);
+        // AddOrReplaceDependentFlagsParameter removes only the query delimiter. Any leading '?'
+        // that remains is query data and must be preserved on every supported runtime.
+        return new Uri(Uri.GetLeftPart(UriPartial.Path) + "?" + query + Uri.Fragment);
     }
 
     /// <summary>
