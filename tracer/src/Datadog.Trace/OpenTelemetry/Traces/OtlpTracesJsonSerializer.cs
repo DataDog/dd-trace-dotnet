@@ -564,13 +564,19 @@ internal sealed class OtlpTracesJsonSerializer : ISpanBufferSerializer
 
             if (events is List<SpanEvent> eventList)
             {
-                int limit = Math.Min(eventList.Count, EventCountLimit);
-                for (int i = 0; i < limit; i++)
+                int eventCount = 0;
+                foreach (var evt in eventList)
                 {
-                    WriteSpanEvent(writer, eventList[i]);
+                    if (eventCount < EventCountLimit)
+                    {
+                        WriteSpanEvent(writer, evt);
+                        eventCount++;
+                    }
+                    else
+                    {
+                        droppedEventCount++;
+                    }
                 }
-
-                droppedEventCount = eventList.Count - limit;
             }
             else
             {

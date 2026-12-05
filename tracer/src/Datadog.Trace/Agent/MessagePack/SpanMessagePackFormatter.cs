@@ -354,9 +354,9 @@ namespace Datadog.Trace.Agent.MessagePack
 
             if (spanEvents is List<SpanEvent> eventList)
             {
-                for (int i = 0; i < eventList.Count; i++)
+                foreach (var spanEvent in eventList)
                 {
-                    offset += WriteSpanEvent(ref bytes, offset, eventList[i]);
+                    offset += WriteSpanEvent(ref bytes, offset, spanEvent);
                 }
             }
             else
