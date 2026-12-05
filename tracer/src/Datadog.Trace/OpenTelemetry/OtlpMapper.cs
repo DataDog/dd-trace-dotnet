@@ -287,7 +287,7 @@ internal static class OtlpMapper
             }
         }
 
-        spanModel.Span.Tags.EnumerateMetaStruct(ref securityWriter);
+        spanModel.Span.TagStorage.EnumerateMetaStruct(ref securityWriter);
         count = securityWriter.Count;
         droppedAttributesCount += securityWriter.DroppedCount;
         state = securityWriter.State;
@@ -344,8 +344,8 @@ internal static class OtlpMapper
 
         // Span tags and metrics share the remaining slots and must not repeat security attribute keys.
         var tagWriter = new TagWriter<TState>(state, writeKeyValue, tagProcessors, count, limit, openTelemetrySemanticsEnabled, resourceGlobalTags, securityWriter.ReservedKeys);
-        spanModel.Span.Tags.EnumerateTags(ref tagWriter, openTelemetrySemanticsEnabled);
-        spanModel.Span.Tags.EnumerateMetrics(ref tagWriter);
+        spanModel.Span.TagStorage.EnumerateTags(ref tagWriter, openTelemetrySemanticsEnabled);
+        spanModel.Span.TagStorage.EnumerateMetrics(ref tagWriter);
         droppedAttributesCount += tagWriter.DroppedCount;
         state = tagWriter.State;
 

@@ -13,6 +13,7 @@ using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Sampling;
+using Datadog.Trace.Tagging;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Tests.Util;
 using FluentAssertions;
@@ -475,6 +476,42 @@ namespace Datadog.Trace.Tests
             ev.Attributes.Should().Contain(a => a.Key == "exception.type" && (string)a.Value == exception.GetType().ToString());
             ev.Attributes.Should().Contain(a => a.Key == "exception.message" && (string)a.Value == exception.Message);
             ev.Attributes.Should().Contain(a => a.Key == "exception.stacktrace" && (string)a.Value == exception.ToString());
+        }
+
+        [Fact]
+        public void TagStorage_DelegatesToTags_ForTagMetricAndMetaStructOperations()
+        {
+            var tags = new WebTags { HttpMethod = "POST" };
+            using var scope = _tracer.StartActiveInternal("Operation", tags: tags);
+            var span = scope.Span;
+
+            span.TagStorage.Should().BeSameAs(span.Tags);
+            span.Tags.Should().BeSameAs(tags);
+
+            span.SetTag("custom.key", "custom.value");
+            span.SetMetric("custom.metric", 42.5);
+            span.SetMetaStruct("custom.meta", [1, 2, 3]);
+
+            span.GetTag(Tags.HttpMethod).Should().Be("POST");
+            span.GetTag("custom.key").Should().Be("custom.value");
+            span.GetMetric("custom.metric").Should().Be(42.5);
+            span.TagStorage.HasMetaStruct().Should().BeTrue();
+        }
+
+        [Fact]
+        public void SpanEvents_ExposedAsReadOnlyCollection_PreservesAddedOrder()
+        {
+            var span = CreateSpan();
+            span.SpanEvents.Should().BeNull();
+
+            var first = new SpanEvent("first", new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            var second = new SpanEvent("second", new DateTimeOffset(2024, 1, 1, 0, 0, 1, TimeSpan.Zero));
+
+            span.AddEvent(first);
+            span.AddEvent(second);
+
+            IReadOnlyCollection<SpanEvent> events = span.SpanEvents;
+            events.Should().ContainInOrder(first, second);
         }
 
         private static Span CreateSpan(bool openTelemetrySemanticsEnabled = false)

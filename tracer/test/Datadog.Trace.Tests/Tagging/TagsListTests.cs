@@ -43,6 +43,35 @@ namespace Datadog.Trace.Tests.Tagging
         public async Task DisposeAsync() => await _tracer.DisposeAsync();
 
         [Fact]
+        public void GetAdditionalTag_ReturnsDynamicTagsWithoutTypedProperties()
+        {
+            var webTags = new WebTags { HttpMethod = "GET" };
+            webTags.SetTag(Tags.HttpUrl, "https://example.com/items");
+            webTags.SetTag("custom.tag", "value-1");
+
+            webTags.GetTag(Tags.HttpMethod).Should().Be("GET");
+            webTags.GetTag(Tags.HttpUrl).Should().Be("https://example.com/items");
+            webTags.GetTag("custom.tag").Should().Be("value-1");
+
+            webTags.GetAdditionalTag(Tags.HttpMethod).Should().BeNull();
+            webTags.GetAdditionalTag(Tags.HttpUrl).Should().BeNull();
+            webTags.GetAdditionalTag("custom.tag").Should().Be("value-1");
+
+            webTags.SetTag("custom.tag", "value-2");
+            webTags.GetAdditionalTag("custom.tag").Should().Be("value-2");
+
+            webTags.SetTag("custom.tag", null);
+            webTags.GetAdditionalTag("custom.tag").Should().BeNull();
+            webTags.GetTag("custom.tag").Should().BeNull();
+
+            var baseTags = new TagsList();
+            baseTags.GetAdditionalTag("missing").Should().BeNull();
+            baseTags.SetTag("dynamic.key", "dynamic-value");
+            baseTags.GetAdditionalTag("dynamic.key").Should().Be("dynamic-value");
+            baseTags.GetTag("dynamic.key").Should().Be("dynamic-value");
+        }
+
+        [Fact]
         public void SetTags_WithOnlyNullValues_DoesNotInitializeBackingTagsList()
         {
             var tags = new TagsList();
