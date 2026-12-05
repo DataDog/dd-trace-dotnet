@@ -6,6 +6,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using Datadog.Trace.Processors;
@@ -42,6 +43,16 @@ internal sealed class AgentlessEndpoint
     /// Long (https://docs.fastly.com/products/network-services-resource-limits).
     /// </summary>
     internal const int MaxRequestUrlBytes = 8192;
+
+    /// <summary>
+    /// The query parameter selecting UFCs that can contain dependent flag conditions.
+    /// </summary>
+    internal const string DependentFlagsParameterName = "cap_dependent-flags-variant-key";
+
+    /// <summary>
+    /// The complete dependent-flags capability query parameter.
+    /// </summary>
+    internal const string DependentFlagsParameter = DependentFlagsParameterName + "=v1";
 
     private AgentlessEndpoint(Uri uri, bool isManaged)
     {
@@ -239,17 +250,44 @@ internal sealed class AgentlessEndpoint
     /// added as a query parameter rather than baked into the endpoint, because it can change while
     /// the application runs.
     /// <para>
-    /// Without a flag selection, a configured base URL is opaque: it is requested exactly as the
-    /// operator wrote it, since it may hold credentials, routing, or a scope of its own. Only the
-    /// managed endpoint carries <c>dd_env</c>, which matches the other tracers.
+    /// A configured base URL retains its existing query parameters, which may hold credentials,
+    /// routing, or a scope of its own. Only the managed endpoint carries <c>dd_env</c>, which
+    /// matches the other tracers.
     /// </para>
     /// </summary>
     /// <param name="env">The current environment, or <c>null</c> when none is configured.</param>
     /// <returns>The URI to request.</returns>
     public Uri BuildRequestUri(string? env)
+        => BuildRequestUri(env, FeatureFlagsEvaluator.GetCapabilities());
+
+    internal Uri BuildRequestUri(string? env, IReadOnlyCollection<string> evaluatorCapabilities)
     {
         var normalized = RequestEnvironment(env);
-        return normalized is null ? Uri : AppendQuery(Uri, EnvParameterName + "=" + Uri.EscapeDataString(normalized));
+        var supportsDependentFlags = FeatureFlagCapabilities.SupportsDependentFlags(evaluatorCapabilities);
+        if (!supportsDependentFlags && normalized is null)
+        {
+            return Uri;
+        }
+
+        var query = supportsDependentFlags
+                        ? AddOrReplaceDependentFlagsParameter(Uri.Query)
+                        : Uri.Query.Length > 0
+                            ? Uri.Query.Substring(1)
+                            : string.Empty;
+
+        if (normalized is not null)
+        {
+            if (query.Length > 0)
+            {
+                query += "&";
+            }
+
+            query += EnvParameterName + "=" + Uri.EscapeDataString(normalized);
+        }
+
+        // AddOrReplaceDependentFlagsParameter removes only the query delimiter. Any leading '?'
+        // that remains is query data and must be preserved on every supported runtime.
+        return new Uri(Uri.GetLeftPart(UriPartial.Path) + "?" + query + Uri.Fragment);
     }
 
     /// <summary>
@@ -262,9 +300,12 @@ internal sealed class AgentlessEndpoint
     /// <param name="selectionOmitted">Whether the selection was left out because the URL would be too long with it.</param>
     /// <returns>The URI to request.</returns>
     public Uri BuildRequestUri(string? env, FlagSelection selection, out bool selectionOmitted)
+        => BuildRequestUri(env, selection, FeatureFlagsEvaluator.GetCapabilities(), out selectionOmitted);
+
+    internal Uri BuildRequestUri(string? env, FlagSelection selection, IReadOnlyCollection<string> evaluatorCapabilities, out bool selectionOmitted)
     {
         selectionOmitted = false;
-        var uri = BuildRequestUri(env);
+        var uri = BuildRequestUri(env, evaluatorCapabilities);
         if (!selection.HasValues)
         {
             return uri;
@@ -295,5 +336,96 @@ internal sealed class AgentlessEndpoint
         };
 
         return new Uri(uri.GetLeftPart(UriPartial.Query) + separator + parameters + uri.Fragment);
+    }
+
+    private static string AddOrReplaceDependentFlagsParameter(string query)
+    {
+        var queryStart = query.Length > 0 && query[0] == '?' ? 1 : 0;
+        if (queryStart == query.Length)
+        {
+            return DependentFlagsParameter;
+        }
+
+        var result = new StringBuilder(query.Length - queryStart + DependentFlagsParameter.Length + 1);
+        var segmentStart = queryStart;
+        var replaced = false;
+        var hasRetainedSegment = false;
+        while (segmentStart <= query.Length)
+        {
+            var segmentEnd = query.IndexOf('&', segmentStart);
+            if (segmentEnd < 0)
+            {
+                segmentEnd = query.Length;
+            }
+
+            var equals = query.IndexOf('=', segmentStart, segmentEnd - segmentStart);
+            var nameEnd = equals < 0 ? segmentEnd : equals;
+            var isDependentFlagsParameter = IsDependentFlagsParameter(query, segmentStart, nameEnd - segmentStart);
+            if (!isDependentFlagsParameter || !replaced)
+            {
+                if (hasRetainedSegment)
+                {
+                    result.Append('&');
+                }
+
+                if (isDependentFlagsParameter)
+                {
+                    result.Append(DependentFlagsParameter);
+                    replaced = true;
+                }
+                else
+                {
+                    result.Append(query, segmentStart, segmentEnd - segmentStart);
+                }
+
+                hasRetainedSegment = true;
+            }
+
+            if (segmentEnd == query.Length)
+            {
+                break;
+            }
+
+            segmentStart = segmentEnd + 1;
+        }
+
+        if (!replaced)
+        {
+            if (query[query.Length - 1] != '&')
+            {
+                result.Append('&');
+            }
+
+            result.Append(DependentFlagsParameter);
+        }
+
+        return result.ToString();
+    }
+
+    private static bool IsDependentFlagsParameter(string query, int nameStart, int nameLength)
+    {
+        if (nameLength == DependentFlagsParameterName.Length
+         && string.CompareOrdinal(query, nameStart, DependentFlagsParameterName, 0, nameLength) == 0)
+        {
+            return true;
+        }
+
+        if (query.IndexOf('%', nameStart, nameLength) < 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            return string.Equals(
+                Uri.UnescapeDataString(query.Substring(nameStart, nameLength)),
+                DependentFlagsParameterName,
+                StringComparison.Ordinal);
+        }
+        catch (UriFormatException)
+        {
+            // Preserve malformed custom query segments instead of rejecting the configured URL.
+            return false;
+        }
     }
 }
