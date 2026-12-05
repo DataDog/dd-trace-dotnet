@@ -154,6 +154,26 @@ public class FeatureFlagsSdkTests
     }
 
     [Fact]
+    public void DependencyTelemetryBridgeRunsOnlyWhenPrivateMarkerIsPresent()
+    {
+        var calls = 0;
+        IReadOnlyList<IDictionary<string, object?>>? Bridge(IDictionary<string, string> metadata)
+        {
+            calls++;
+            return null;
+        }
+
+        FeatureFlagsSdk.GetResolutionDetails("root", false, new TestEvaluation(new Dictionary<string, string>()), null, deferredExposure: true, getDependencyTelemetry: Bridge);
+        calls.Should().Be(0);
+
+        var metadata = new Dictionary<string, string> { [FeatureFlagMetadataKeys.DependencyTelemetryAvailable] = "true" };
+        var result = FeatureFlagsSdk.GetResolutionDetails("root", false, new TestEvaluation(metadata), null, deferredExposure: true, getDependencyTelemetry: Bridge);
+
+        calls.Should().Be(1);
+        result.FlagMetadata!.GetString(FeatureFlagMetadataKeys.DependencyTelemetryAvailable).Should().BeNull();
+    }
+
+    [Fact]
     public void TracerDetectsEvaluationEventBridgeFromSdkTargetAssembly()
     {
         Tracer::Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.OpenFeature.OpenFeatureSdkEvaluateIntegration

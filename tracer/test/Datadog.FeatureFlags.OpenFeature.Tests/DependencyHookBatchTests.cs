@@ -24,22 +24,19 @@ namespace Datadog.FeatureFlags.OpenFeature.Tests;
 public class DependencyHookBatchTests
 {
     [Fact]
-    public void DependencyTelemetryCopiesReadOnlyMaps()
+    public void DependencyExposureFeaturesAreDetachedAndReadOnly()
     {
-        var source = new Dictionary<string, object?> { ["label"] = "original" };
-        var record = Dependency("parent", exposureEligible: false);
-        record["contextAttributes"] = new ReadOnlyDictionary<string, object?>(source);
-        record["evaluationFeatures"] = new ReadOnlyDictionary<string, object?>(source);
+        _ = new ExposureHook(_ => { });
+        var source = new Dictionary<string, string> { [FeatureFlagMetadataKeys.FeaturePrefix + "label"] = "original" };
+        var record = Dependency("parent", exposureEligible: true);
+        record[DependencyTelemetryKeys.FlagMetadata] = source;
 
         var resolution = Resolution("root", error: null, [record]);
         var dependency = FeatureFlagsSdk.GetResult(resolution.FlagMetadata)!.DependencyEvaluations!.Single();
-        source["label"] = "mutated";
+        source[FeatureFlagMetadataKeys.FeaturePrefix + "label"] = "mutated";
 
-        dependency.ContextAttributes.Should().Contain("label", "original");
-        dependency.EvaluationFeatures.Should().Contain("label", "original");
-        var mutateContext = () => ((IDictionary<string, object?>)dependency.ContextAttributes!)["changed"] = true;
-        var mutateFeatures = () => ((IDictionary<string, object?>)dependency.EvaluationFeatures!)["changed"] = true;
-        mutateContext.Should().Throw<NotSupportedException>();
+        dependency.Exposure!.HookFeatures.Should().Contain("label", "original");
+        var mutateFeatures = () => ((IDictionary<string, object>)dependency.Exposure.HookFeatures)["changed"] = true;
         mutateFeatures.Should().Throw<NotSupportedException>();
     }
 
@@ -163,6 +160,7 @@ public class DependencyHookBatchTests
         var metadata = new Dictionary<string, string>
         {
             [FeatureFlagMetadataKeys.PendingExposure] = "true",
+            [FeatureFlagMetadataKeys.DependencyTelemetryAvailable] = "true",
             [FeatureFlagMetadataKeys.DoLog] = "false",
         };
         using var metrics = new MetricCapture(prefix);
@@ -232,10 +230,10 @@ public class DependencyHookBatchTests
 
     private static Dictionary<string, object?> Dependency(string flagKey, bool exposureEligible, string? featureValue = null, string? errorCode = null)
     {
-        var features = new Dictionary<string, object?>();
+        var metadata = new Dictionary<string, string>();
         if (featureValue is not null)
         {
-            features["label"] = featureValue;
+            metadata[FeatureFlagMetadataKeys.FeaturePrefix + "label"] = featureValue;
         }
 
         return new Dictionary<string, object?>
@@ -248,9 +246,7 @@ public class DependencyHookBatchTests
             ["evaluationTimeMs"] = 123L,
             ["observeFullEvaluationData"] = true,
             ["targetingKey"] = "subject",
-            ["contextOmissions"] = 0,
-            ["hookFeatures"] = features,
-            ["evaluationFeatures"] = features,
+            [DependencyTelemetryKeys.FlagMetadata] = metadata,
             ["exposureEligible"] = exposureEligible,
             ["exposureCommitted"] = false,
             ["serialId"] = 7L,

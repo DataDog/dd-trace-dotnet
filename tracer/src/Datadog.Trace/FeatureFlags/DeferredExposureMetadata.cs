@@ -51,9 +51,9 @@ namespace Datadog.Trace.FeatureFlags
             for (var i = 0; i < dependencyTelemetry.Count; i++)
             {
                 var record = dependencyTelemetry[i];
-                if (record.TryGetValue("flagKey", out var key)
+                if (record.TryGetValue(DependencyTelemetryKeys.FlagKey, out var key)
                  && key is string flagKey
-                 && record.TryGetValue("exposureEligible", out var isEligible)
+                 && record.TryGetValue(DependencyTelemetryKeys.ExposureEligible, out var isEligible)
                  && isEligible is true)
                 {
                     eligible ??= new Dictionary<string, IDictionary<string, object?>>(StringComparer.Ordinal);
@@ -81,10 +81,10 @@ namespace Datadog.Trace.FeatureFlags
                 return;
             }
 
-            record["exposureCommitted"] = result != ExposureRecordResult.NotRecorded;
+            record[DependencyTelemetryKeys.ExposureCommitted] = result != ExposureRecordResult.NotRecorded;
             if (result != ExposureRecordResult.NotRecorded)
             {
-                record["exposureCacheHit"] = result == ExposureRecordResult.Repeat;
+                record[DependencyTelemetryKeys.ExposureCacheHit] = result == ExposureRecordResult.Repeat;
             }
         }
 

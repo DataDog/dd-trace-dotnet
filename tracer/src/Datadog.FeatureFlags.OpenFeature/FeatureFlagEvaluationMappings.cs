@@ -6,6 +6,7 @@
 #nullable enable
 
 using System;
+using System.Globalization;
 using OpenFeature.Constant;
 
 namespace Datadog.FeatureFlags.OpenFeature;
@@ -23,6 +24,27 @@ internal static class FeatureFlagEvaluationMappings
         Datadog.Trace.FeatureFlags.EvaluationReason.Error => "error",
         _ => "unknown",
     };
+
+    internal static string ToReason(string? reason)
+    {
+        var standard = reason switch
+        {
+            Reason.TargetingMatch or "targeting_match" => Datadog.Trace.FeatureFlags.EvaluationReason.TargetingMatch,
+            Reason.Split or "split" => Datadog.Trace.FeatureFlags.EvaluationReason.Split,
+            Reason.Disabled or "disabled" => Datadog.Trace.FeatureFlags.EvaluationReason.Disabled,
+            Reason.Default or "default" => Datadog.Trace.FeatureFlags.EvaluationReason.Default,
+            Reason.Static or "static" => Datadog.Trace.FeatureFlags.EvaluationReason.Static,
+            Reason.Cached or "cached" => Datadog.Trace.FeatureFlags.EvaluationReason.Cached,
+            Reason.Error or "error" => Datadog.Trace.FeatureFlags.EvaluationReason.Error,
+            _ => (Datadog.Trace.FeatureFlags.EvaluationReason?)null,
+        };
+
+        return standard is { } value
+                   ? ToReason(value)
+                   : string.IsNullOrEmpty(reason) || reason == Reason.Unknown || reason == "unknown"
+                       ? "unknown"
+                       : reason.ToLower(CultureInfo.InvariantCulture);
+    }
 
     internal static ErrorType ToErrorType(string? errorCode) => errorCode switch
     {

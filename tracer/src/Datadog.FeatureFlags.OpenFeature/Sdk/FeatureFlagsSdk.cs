@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -32,6 +33,7 @@ internal static class FeatureFlagsSdk
     private static readonly string[] FeaturePrefixes = [FeatureFlagMetadataKeys.FeaturePrefix, FeatureFlagMetadataKeys.ExposureFeaturePrefix, FeatureFlagMetadataKeys.EvaluationFeaturePrefix];
     private static readonly object BoxedTrue = true;
     private static readonly object BoxedFalse = false;
+    internal static readonly IReadOnlyDictionary<string, object> EmptyHookFeatures = new ReadOnlyDictionary<string, object>(new Dictionary<string, object>());
 
     // Set by the first ExposureHook. Until then, skip work that only ExposureHook needs.
     private static volatile bool _exposureHookCreated;
@@ -457,7 +459,11 @@ internal static class FeatureFlagsSdk
                         ? defaultValue
                         : typeof(T) == typeof(Value) ? (T)(object)JsonToValue(evaluation.Value) : (T)evaluation.Value!;
         var dependencyTelemetry = dependencyTelemetryOverride;
-        if (dependencyTelemetry is null && deferredExposure && evaluation.FlagMetadata is { } evaluationMetadata)
+        if (dependencyTelemetry is null
+         && deferredExposure
+         && evaluation.FlagMetadata is { } evaluationMetadata
+         && evaluationMetadata.TryGetValue(FeatureFlagMetadataKeys.DependencyTelemetryAvailable, out var dependencyTelemetryAvailable)
+         && dependencyTelemetryAvailable == "true")
         {
             try
             {
@@ -501,7 +507,9 @@ internal static class FeatureFlagsSdk
             var featureTypes = metadata.TryGetValue(FeatureFlagMetadataKeys.FeatureTypes, out var encodedTypes) ? FeatureFlagTypeCodec.Parse(encodedTypes) : null;
             foreach (var pair in metadata)
             {
-                if (pair.Key == FeatureFlagMetadataKeys.FeatureTypes || pair.Key == FeatureFlagMetadataKeys.PendingExposure)
+                if (pair.Key == FeatureFlagMetadataKeys.FeatureTypes
+                 || pair.Key == FeatureFlagMetadataKeys.PendingExposure
+                 || pair.Key == FeatureFlagMetadataKeys.DependencyTelemetryAvailable)
                 {
                     continue;
                 }
@@ -612,33 +620,29 @@ internal static class FeatureFlagsSdk
             try
             {
                 var record = records[i];
-                if (!record.TryGetValue("flagKey", out var flagKeyValue) || flagKeyValue is not string flagKey || flagKey.Length == 0)
+                if (!record.TryGetValue(DependencyTelemetryKeys.FlagKey, out var flagKeyValue) || flagKeyValue is not string flagKey || flagKey.Length == 0)
                 {
                     continue;
                 }
 
-                var variant = Value<string>(record, "variant");
-                var allocationKey = Value<string>(record, "allocationKey");
-                var reason = Value<int>(record, "reason");
-                var errorCode = Value<string>(record, "errorCode");
-                var errorMessage = Value<string>(record, "errorMessage");
-                var evaluationTimeMs = Value<long>(record, "evaluationTimeMs");
-                var consent = Value<bool>(record, "observeFullEvaluationData");
-                var targetingKey = Value<string>(record, "targetingKey");
-                var contextOmissions = Value<int>(record, "contextOmissions");
-                var attributes = CopyNullableMap(record, "contextAttributes");
-                var evaluationFeatures = CopyNullableMap(record, "evaluationFeatures");
-                var hookFeatures = CopyHookFeatures(record);
+                var variant = Value<string>(record, DependencyTelemetryKeys.Variant);
+                var allocationKey = Value<string>(record, DependencyTelemetryKeys.AllocationKey);
+                var reason = Value<int>(record, DependencyTelemetryKeys.Reason);
+                var errorCode = Value<string>(record, DependencyTelemetryKeys.ErrorCode);
+                var errorMessage = Value<string>(record, DependencyTelemetryKeys.ErrorMessage);
+                var evaluationTimeMs = Value<long>(record, DependencyTelemetryKeys.EvaluationTimeMs);
+                var consent = Value<bool>(record, DependencyTelemetryKeys.ObserveFullEvaluationData);
+                var targetingKey = Value<string>(record, DependencyTelemetryKeys.TargetingKey);
                 DependencyExposureState? exposure = null;
-                if (Value<bool>(record, "exposureEligible") && variant is not null && allocationKey is not null)
+                if (Value<bool>(record, DependencyTelemetryKeys.ExposureEligible) && variant is not null && allocationKey is not null)
                 {
                     exposure = new DependencyExposureState(
                         flagKey,
                         variant,
                         allocationKey,
                         targetingKey,
-                        Value<long?>(record, "serialId"),
-                        hookFeatures,
+                        Value<long?>(record, DependencyTelemetryKeys.SerialId),
+                        ExposureHookCreated ? DecodeHookFeatures(record) : EmptyHookFeatures,
                         record);
                 }
 
@@ -652,9 +656,6 @@ internal static class FeatureFlagsSdk
                     evaluationTimeMs,
                     consent,
                     targetingKey,
-                    attributes,
-                    contextOmissions,
-                    evaluationFeatures,
                     exposure));
             }
             catch
@@ -668,39 +669,28 @@ internal static class FeatureFlagsSdk
         static T? Value<T>(IDictionary<string, object?> record, string key)
             => record.TryGetValue(key, out var value) && value is T typed ? typed : default;
 
-        static IReadOnlyDictionary<string, object?>? CopyNullableMap(IDictionary<string, object?> record, string key)
+        static IReadOnlyDictionary<string, object> DecodeHookFeatures(IDictionary<string, object?> record)
         {
-            if (!record.TryGetValue(key, out var value) || value is not IReadOnlyDictionary<string, object?> source || source.Count == 0)
+            if (!record.TryGetValue(DependencyTelemetryKeys.FlagMetadata, out var value) || value is not IReadOnlyDictionary<string, string> metadata)
             {
-                return null;
+                return EmptyHookFeatures;
             }
 
-            var copy = new Dictionary<string, object?>(source.Count, StringComparer.Ordinal);
-            foreach (var pair in source)
+            var featureTypes = metadata.TryGetValue(FeatureFlagMetadataKeys.FeatureTypes, out var encodedTypes)
+                                   ? FeatureFlagTypeCodec.Parse(encodedTypes)
+                                   : null;
+            Dictionary<string, object>? features = null;
+            foreach (var pair in metadata)
             {
-                copy[pair.Key] = pair.Value;
-            }
-
-            return new ReadOnlyDictionary<string, object?>(copy);
-        }
-
-        static IReadOnlyDictionary<string, object> CopyHookFeatures(IDictionary<string, object?> record)
-        {
-            if (!record.TryGetValue("hookFeatures", out var value) || value is not IReadOnlyDictionary<string, object?> source || source.Count == 0)
-            {
-                return new ReadOnlyDictionary<string, object>(new Dictionary<string, object>());
-            }
-
-            var copy = new Dictionary<string, object>(source.Count, StringComparer.Ordinal);
-            foreach (var pair in source)
-            {
-                if (pair.Value is not null)
+                if (pair.Key.StartsWith(FeatureFlagMetadataKeys.FeaturePrefix, StringComparison.Ordinal))
                 {
-                    copy[pair.Key] = pair.Value;
+                    var key = pair.Key.Substring(FeatureFlagMetadataKeys.FeaturePrefix.Length);
+                    var type = featureTypes is not null && featureTypes.TryGetValue(key, out var encodedType) ? encodedType : '\0';
+                    (features ??= new Dictionary<string, object>(StringComparer.Ordinal))[key] = ConvertFeatureValue(pair.Value, type);
                 }
             }
 
-            return new ReadOnlyDictionary<string, object>(copy);
+            return features is null ? EmptyHookFeatures : new ReadOnlyDictionary<string, object>(features);
         }
     }
 
@@ -804,7 +794,7 @@ internal static class FeatureFlagsSdk
 
         internal EvaluationContext? EvaluatedContext { get; set; }
 
-        internal bool TryTakeDependencyEvaluations(out IReadOnlyList<DependencyEvaluationState>? dependencies)
+        internal bool TryTakeDependencyEvaluations([NotNullWhen(true)] out IReadOnlyList<DependencyEvaluationState>? dependencies)
         {
             dependencies = DependencyEvaluations;
             return dependencies is not null && Interlocked.Exchange(ref DependencyMetricsRecorded, 1) == 0;
@@ -842,9 +832,6 @@ internal static class FeatureFlagsSdk
         long evaluationTimeMs,
         bool observeFullEvaluationData,
         string? targetingKey,
-        IReadOnlyDictionary<string, object?>? contextAttributes,
-        int contextOmissions,
-        IReadOnlyDictionary<string, object?>? evaluationFeatures,
         DependencyExposureState? exposure)
     {
         internal string FlagKey { get; } = flagKey;
@@ -864,12 +851,6 @@ internal static class FeatureFlagsSdk
         internal bool ObserveFullEvaluationData { get; } = observeFullEvaluationData;
 
         internal string? TargetingKey { get; } = targetingKey;
-
-        internal IReadOnlyDictionary<string, object?>? ContextAttributes { get; } = contextAttributes;
-
-        internal int ContextOmissions { get; } = contextOmissions;
-
-        internal IReadOnlyDictionary<string, object?>? EvaluationFeatures { get; } = evaluationFeatures;
 
         internal DependencyExposureState? Exposure { get; } = exposure;
     }
@@ -898,8 +879,8 @@ internal static class FeatureFlagsSdk
         internal IReadOnlyDictionary<string, object> HookFeatures { get; } = hookFeatures;
 
         internal bool? CacheHit
-            => _verdict.TryGetValue("exposureCommitted", out var committed) && committed is true
-            && _verdict.TryGetValue("exposureCacheHit", out var cacheHit) && cacheHit is bool value
+            => _verdict.TryGetValue(DependencyTelemetryKeys.ExposureCommitted, out var committed) && committed is true
+            && _verdict.TryGetValue(DependencyTelemetryKeys.ExposureCacheHit, out var cacheHit) && cacheHit is bool value
                    ? value
                    : null;
     }

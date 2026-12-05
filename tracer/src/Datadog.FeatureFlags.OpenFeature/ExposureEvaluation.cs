@@ -18,8 +18,6 @@ namespace Datadog.FeatureFlags.OpenFeature;
 /// </summary>
 public sealed class ExposureEvaluation
 {
-    private static readonly IReadOnlyDictionary<string, object> EmptyFeatures = new Dictionary<string, object>();
-
     private readonly bool _isExposure;
     private readonly bool? _cacheHit;
 
@@ -38,7 +36,7 @@ public sealed class ExposureEvaluation
         AllocationKey = allocationKey;
         TargetingKey = targetingKey;
         Context = context;
-        Features = result?.HookFeatures ?? EmptyFeatures;
+        Features = result?.HookFeatures ?? FeatureFlagsSdk.EmptyHookFeatures;
         SplitSerialId = FeatureFlagsSdk.GetSplitSerialId(metadata);
         _isExposure = evaluationSucceeded
                    && variant is not null

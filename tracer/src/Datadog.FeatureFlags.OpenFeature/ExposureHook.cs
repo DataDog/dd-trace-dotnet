@@ -31,6 +31,11 @@ namespace Datadog.FeatureFlags.OpenFeature;
 /// <c>DD_FEATURE_FLAGS_EXPOSURES_DATADOG_LOGGING_ENABLED</c> is on, and the same decision with it
 /// off. Inside <c>MultiProvider</c>, the exposure is recorded before the client's <c>after</c> hooks,
 /// so an evaluation that one of them fails can still be sent.
+/// When a successful requested flag depends on other flags, the callback first receives each dependency
+/// that selected an exposure-eligible allocation, followed by the requested flag. Dependency callbacks
+/// identify the dependency's flag, allocation, and features, but carry the context used to evaluate the
+/// requested flag. Failed dependencies and dependencies without an exposure candidate do not produce a
+/// callback, and a failed requested graph produces no dependency callbacks.
 /// </para>
 /// </summary>
 public sealed class ExposureHook : Hook

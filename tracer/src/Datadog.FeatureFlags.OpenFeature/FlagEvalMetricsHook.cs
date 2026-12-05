@@ -8,7 +8,6 @@
 #if NET6_0_OR_GREATER
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenFeature;
@@ -59,7 +58,7 @@ internal sealed class FlagEvalMetricsHook : Hook, IDisposable
             var flagKey = context.FlagKey;
             var variant = details.Variant ?? string.Empty;
 
-            var reason = ToTelemetryReason(details.Reason);
+            var reason = FeatureFlagEvaluationMappings.ToReason(details.Reason);
 
             // Extract error type if present
             string? errorType = null;
@@ -84,8 +83,7 @@ internal sealed class FlagEvalMetricsHook : Hook, IDisposable
     private void RecordDependencies(ImmutableMetadata? metadata)
     {
         if (FeatureFlagsSdk.GetResult(metadata) is not { } state
-         || !state.TryTakeDependencyEvaluations(out var dependencies)
-         || dependencies is null)
+         || !state.TryTakeDependencyEvaluations(out var dependencies))
         {
             return;
         }
@@ -114,21 +112,5 @@ internal sealed class FlagEvalMetricsHook : Hook, IDisposable
     {
         _metrics.Dispose();
     }
-
-    // OpenFeature reasons are canonical uppercase strings, while the Datadog telemetry
-    // convention uses lower_snake_case tags. Cache the standard mappings on this hot path.
-    private static string ToTelemetryReason(string? reason) => reason switch
-    {
-        null or "" => "unknown",
-        Reason.TargetingMatch or "targeting_match" => "targeting_match",
-        Reason.Split or "split" => "split",
-        Reason.Disabled or "disabled" => "disabled",
-        Reason.Default or "default" => "default",
-        Reason.Static or "static" => "static",
-        Reason.Cached or "cached" => "cached",
-        Reason.Unknown or "unknown" => "unknown",
-        Reason.Error or "error" => "error",
-        _ => reason.ToLower(CultureInfo.InvariantCulture)
-    };
 }
 #endif
