@@ -259,17 +259,18 @@ internal sealed class AgentlessEndpoint
     public Uri BuildRequestUri(string? env)
     {
         var normalized = RequestEnvironment(env);
-        var builder = new UriBuilder(Uri)
-        {
-            Query = AddOrReplaceDependentFlagsParameter(Uri.Query),
-        };
+        var query = AddOrReplaceDependentFlagsParameter(Uri.Query);
 
         if (normalized is not null)
         {
-            builder.Query += "&" + EnvParameterName + "=" + Uri.EscapeDataString(normalized);
+            query += "&" + EnvParameterName + "=" + Uri.EscapeDataString(normalized);
         }
 
-        return builder.Uri;
+        // UriBuilder.Query treats a leading '?' differently on .NET Framework and .NET Core.
+        // Build the final string explicitly so a custom query whose data begins with '?' keeps
+        // exactly the same representation on every supported runtime.
+        var separator = query.Length > 0 && query[0] == '?' ? string.Empty : "?";
+        return new Uri(Uri.GetLeftPart(UriPartial.Path) + separator + query + Uri.Fragment);
     }
 
     /// <summary>
