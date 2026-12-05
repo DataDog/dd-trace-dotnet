@@ -619,7 +619,7 @@ namespace Datadog.Trace.FeatureFlags
             => Evaluate(flagKey, resultType, defaultValue, targetingKey, attributes, deferExposure: false);
 
         // With deferExposure, the exposure waits for CommitExposure instead of being recorded and sent.
-        internal Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes, bool deferExposure)
+        internal Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes, bool deferExposure, bool experimentationOptOutImmediate = false)
         {
             var evaluator = Volatile.Read(ref _evaluator);
             if (evaluator is null)
@@ -640,9 +640,7 @@ namespace Datadog.Trace.FeatureFlags
             }
 
             var context = new EvaluationContext(targetingKey, attributes);
-            var evaluation = deferExposure
-                                 ? evaluator.EvaluateWithDeferredExposure(flagKey, resultType, defaultValue, context)
-                                 : evaluator.Evaluate(flagKey, resultType, defaultValue, context);
+            var evaluation = evaluator.Evaluate(flagKey, resultType, defaultValue, context, deferExposure, experimentationOptOutImmediate);
             if (evaluation.FlagMetadata is DeferredExposureMetadata { IsPending: true })
             {
                 WarnIfExposuresStayUncommitted();

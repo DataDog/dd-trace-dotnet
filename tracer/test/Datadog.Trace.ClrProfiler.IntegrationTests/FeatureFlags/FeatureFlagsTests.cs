@@ -3,6 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
+using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Configuration;
@@ -84,13 +86,57 @@ public class FeatureFlagsTests : TestHelper
         Assert.Contains("FeatureFlagsSdk is disabled", output);
     }
 
-    private async Task<string> RunTest(MockTracerAgent agent, bool enabled = true, bool usePublishWithRID = false, string packageVersion = "")
+    // The provider falls back to reading the environment itself, so only the configuration
+    // file case proves that GetExperimentationOptOutMode is rewritten.
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("RunOnWindows", "True")]
+    public async Task ExperimentationOptOutImmediate(bool useConfigurationFile)
+    {
+        using var agent = EnvironmentHelper.GetMockAgent();
+        agent.SetupRcm(
+            Output,
+            [
+                ((object)new ServerConfiguration
+                {
+                    Flags = FeatureFlagsHelpers.CreateAllFlags(),
+                },
+                RcmProducts.FfeFlags,
+                nameof(FeatureFlagsTests))
+            ]);
+
+        var configurationFile = Path.Combine(Path.GetTempPath(), $"ffe-opt-out-{Guid.NewGuid():N}.json");
+        try
+        {
+            if (useConfigurationFile)
+            {
+                File.WriteAllText(configurationFile, $"{{\"{ConfigurationKeys.FeatureFlags.ExperimentationOptOutMode}\": \"immediate\"}}");
+                SetEnvironmentVariable(ConfigurationKeys.ConfigurationFileName, configurationFile);
+            }
+            else
+            {
+                SetEnvironmentVariable(ConfigurationKeys.FeatureFlags.ExperimentationOptOutMode, "immediate");
+            }
+
+            var output = await RunTest(agent, arguments: "opt-out");
+
+            output.Should().Contain("<INSTRUMENTED>");
+            output.Should().Contain("<OPT-OUT: OK>");
+        }
+        finally
+        {
+            File.Delete(configurationFile);
+        }
+    }
+
+    private async Task<string> RunTest(MockTracerAgent agent, bool enabled = true, bool usePublishWithRID = false, string packageVersion = "", string arguments = null)
     {
         SetEnvironmentVariable(ConfigurationKeys.Rcm.PollInterval, "0.5");
         SetEnvironmentVariable("DD_EXPERIMENTAL_FLAGGING_PROVIDER_ENABLED", enabled ? "1" : "0");
         using var telemetry = this.ConfigureTelemetry();
         using var assert = new AssertionScope();
-        using var process = await RunSampleAndWaitForExit(agent, packageVersion: packageVersion, usePublishWithRID: usePublishWithRID);
+        using var process = await RunSampleAndWaitForExit(agent, arguments: arguments, packageVersion: packageVersion, usePublishWithRID: usePublishWithRID);
 
         return process.StandardOutput.ToString();
     }

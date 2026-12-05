@@ -86,6 +86,11 @@ internal static partial class ConfigurationKeys
         public const string FeatureFlagsEnabled = "DD_FEATURE_FLAGS_ENABLED";
 
         /// <summary>
+        /// Controls per-subject exclusion from experimentation. Supported values are disabled and immediate.
+        /// </summary>
+        public const string ExperimentationOptOutMode = "DD_FEATURE_FLAGS_EXPERIMENTATION_OPT_OUT_MODE";
+
+        /// <summary>
         /// Configuration key for sending feature flag exposures to Datadog.
         /// Default value is <c>true</c> (enabled).
         /// When <c>false</c>, the SDK sends no exposure events to Datadog. The exposure cache still

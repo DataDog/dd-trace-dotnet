@@ -17,4 +17,12 @@ public sealed class DatadogProviderOptions
     /// down or disposed.
     /// </summary>
     public FlagSelection? FlagSelection { get; set; }
+
+    /// <summary>
+    /// Gets or sets how the provider handles dd_experimentation_opt_out_at. Default reads
+    /// DD_FEATURE_FLAGS_EXPERIMENTATION_OPT_OUT_MODE, which defaults to disabled; Disabled and Immediate
+    /// override it. The mode is resolved when the provider is constructed, and an unsupported value
+    /// causes construction to fail.
+    /// </summary>
+    public ExperimentationOptOutMode ExperimentationOptOutMode { get; set; }
 }
