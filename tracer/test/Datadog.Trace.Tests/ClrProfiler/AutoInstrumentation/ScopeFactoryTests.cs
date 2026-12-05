@@ -12,7 +12,9 @@ using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.ClrProfiler;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Headers;
 using Datadog.Trace.Processors;
+using Datadog.Trace.Propagators;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.TestHelpers.TestTracer;
 using FluentAssertions;
@@ -207,6 +209,41 @@ public class ScopeFactoryTests
         ScopeFactory.CreateOutboundHttpContext(tracer, RequestUri, IntegrationId.WebRequest).Should().BeNull();
     }
 
+    [Fact]
+    public async Task CreateReservedSpanContext_AppliesGlobalManualDropTagOnRootReservation()
+    {
+        await using var tracer = CreateTracer(otelSemanticsEnabled: false, globalTags: "manual.drop:true");
+
+        var context = tracer.CreateReservedSpanContext(serviceName: "my-service-http-client");
+
+        context.Should().NotBeNull();
+        context.TraceContext.SamplingPriority.Should().Be(SamplingPriorityValues.UserReject);
+
+        var headers = new NameValueHeadersCollection(new NameValueCollection());
+        tracer.TracerManager.SpanContextPropagator.Inject(new PropagationContext(context, Baggage.Current), headers);
+        headers.GetValues(HttpHeaderNames.SamplingPriority).Should().ContainSingle().Which.Should().Be("-1");
+    }
+
+    [Fact]
+    public async Task CreateOutboundHttpContext_AppliesGlobalManualDropTag()
+    {
+        await using var tracer = CreateTracer(otelSemanticsEnabled: false, globalTags: "manual.drop:true");
+        var parentContext = new SpanContext(parent: null, traceContext: new TraceContext(tracer), serviceName: "parent");
+        var parentSpan = new Span(parentContext, start: null);
+        using var parent = tracer.ActivateSpan(parentSpan, finishOnClose: false);
+
+        parentSpan.Context.TraceContext.SamplingPriority.Should().BeNull();
+
+        var reservedContext = ScopeFactory.CreateOutboundHttpContext(tracer, RequestUri, IntegrationId.WebRequest);
+
+        reservedContext.Should().NotBeNull();
+        reservedContext.TraceContext.SamplingPriority.Should().Be(SamplingPriorityValues.UserReject);
+
+        var headers = new NameValueHeadersCollection(new NameValueCollection());
+        tracer.TracerManager.SpanContextPropagator.Inject(new PropagationContext(reservedContext, Baggage.Current), headers);
+        headers.GetValues(HttpHeaderNames.SamplingPriority).Should().ContainSingle().Which.Should().Be("-1");
+    }
+
     private static Scope StartParentScope(Tracer tracer)
     {
         // Azure Functions support installs a PlatformStrategy.ShouldSkipClientSpan callback that
@@ -222,6 +259,7 @@ public class ScopeFactoryTests
         string serviceName = null,
         string disabledIntegrations = null,
         string httpClientExcludedUrlSubstrings = null,
+        string globalTags = null,
         IAgentWriter agentWriter = null)
     {
         var collection = new NameValueCollection
@@ -252,6 +290,11 @@ public class ScopeFactoryTests
         if (httpClientExcludedUrlSubstrings is not null)
         {
             collection.Add(ConfigurationKeys.HttpClientExcludedUrlSubstrings, httpClientExcludedUrlSubstrings);
+        }
+
+        if (globalTags is not null)
+        {
+            collection.Add(ConfigurationKeys.GlobalTags, globalTags);
         }
 
         var settings = new TracerSettings(new NameValueConfigurationSource(collection));

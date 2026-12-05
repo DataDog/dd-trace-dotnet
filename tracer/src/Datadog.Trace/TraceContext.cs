@@ -18,6 +18,7 @@ using Datadog.Trace.ClrProfiler;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.ContinuousProfiler;
 using Datadog.Trace.Debugger.RateLimiting;
+using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.Iast;
 using Datadog.Trace.Logging;
@@ -204,6 +205,53 @@ namespace Datadog.Trace
         internal void EnableIastInRequest()
         {
             LazyInitializer.EnsureInitialized(ref _iastRequestContext, static () => new IastRequestContext());
+        }
+
+        internal bool TrySetTag(string key, string? value)
+        {
+            switch (key)
+            {
+                case Trace.Tags.Env:
+                    Environment = value;
+                    return true;
+                case Trace.Tags.Version:
+                    ServiceVersion = value;
+                    return true;
+                case Trace.Tags.Origin:
+                    Origin = value;
+                    return true;
+                case Trace.Tags.SamplingPriority:
+                    // note: this tag allows numeric or string representations of the enum,
+                    // (e.g. "AutoKeep" or "1"), but try parsing as `int` first since it's much faster
+                    if (int.TryParseInvariant(value, out var samplingPriorityInt32))
+                    {
+                        SetSamplingPriority(samplingPriorityInt32, Sampling.SamplingMechanism.Manual);
+                    }
+                    else if (Enum.TryParse<SamplingPriority>(value, out var samplingPriorityEnum))
+                    {
+                        SetSamplingPriority((int?)samplingPriorityEnum, Sampling.SamplingMechanism.Manual);
+                    }
+
+                    return true;
+                case Trace.Tags.ManualKeep:
+                    if (value?.ToBoolean() == true)
+                    {
+                        // user-friendly tag to set UserKeep priority
+                        SetSamplingPriority(SamplingPriorityValues.UserKeep, Sampling.SamplingMechanism.Manual);
+                    }
+
+                    return true;
+                case Trace.Tags.ManualDrop:
+                    if (value?.ToBoolean() == true)
+                    {
+                        // user-friendly tag to set UserReject priority
+                        SetSamplingPriority(SamplingPriorityValues.UserReject, Sampling.SamplingMechanism.Manual);
+                    }
+
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         public void AddSpan(Span span)

@@ -247,7 +247,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Grpc.GrpcLegacy.Client
         {
             var perTraceSettings = tracer.CurrentTraceSettings;
             var (serviceName, serviceNameSource) = perTraceSettings.Schema.Client.GetServiceNameMetadata(ClientSchema.Component.Grpc);
-            return tracer.CreateSpanContext(serviceName: serviceName, serviceNameSource: serviceNameSource);
+            return tracer.CreateReservedSpanContext(serviceName: serviceName, serviceNameSource: serviceNameSource);
         }
     }
 }

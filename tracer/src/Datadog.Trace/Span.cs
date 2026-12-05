@@ -222,42 +222,26 @@ namespace Datadog.Trace
                 return this;
             }
 
-            static void LogMissingTraceContext(string key, string value)
-            {
-                Log.Warning("Ignoring ISpan.SetTag({Key}, {Value}) because the span is not associated to a TraceContext.", key, value);
-            }
-
             // since we don't expose a public API for setting trace-level attributes yet,
             // allow setting them through any span in the trace.
             // also, some "pseudo-tags" have special meaning, such as "manual.keep" and "_dd.measured".
             switch (key)
             {
                 case Trace.Tags.Env:
-                    if (Context.TraceContext == null)
-                    {
-                        LogMissingTraceContext(key, value);
-                        return this;
-                    }
-
-                    Context.TraceContext.Environment = value;
-                    break;
                 case Trace.Tags.Version:
-                    if (Context.TraceContext == null)
-                    {
-                        LogMissingTraceContext(key, value);
-                        return this;
-                    }
-
-                    Context.TraceContext.ServiceVersion = value;
-                    break;
                 case Trace.Tags.Origin:
-                    if (Context.TraceContext == null)
+                case Trace.Tags.SamplingPriority:
+                case Trace.Tags.ManualKeep:
+                case Trace.Tags.ManualDrop:
+                    if (Context.TraceContext is { } traceContext)
                     {
-                        LogMissingTraceContext(key, value);
-                        return this;
+                        traceContext.TrySetTag(key, value);
+                    }
+                    else
+                    {
+                        Log.Warning("Ignoring ISpan.SetTag({Key}, {Value}) because the span is not associated to a TraceContext.", key, value);
                     }
 
-                    Context.TraceContext.Origin = value;
                     break;
 
                 case Trace.Tags.AzureAppServicesSiteName:
@@ -272,54 +256,6 @@ namespace Datadog.Trace
                 case Trace.Tags.AzureAppServicesRuntime:
                 case Trace.Tags.AzureAppServicesExtensionVersion:
                     Log.Warning("This tag is reserved for Azure App Service tagging. Value will be ignored");
-                    break;
-
-                case Trace.Tags.SamplingPriority:
-                    if (Context.TraceContext == null)
-                    {
-                        LogMissingTraceContext(key, value);
-                        return this;
-                    }
-
-                    // note: this tag allows numeric or string representations of the enum,
-                    // (e.g. "AutoKeep" or "1"), but try parsing as `int` first since it's much faster
-                    if (int.TryParseInvariant(value, out var samplingPriorityInt32))
-                    {
-                        Context.TraceContext.SetSamplingPriority(samplingPriorityInt32, SamplingMechanism.Manual);
-                    }
-                    else if (Enum.TryParse<SamplingPriority>(value, out var samplingPriorityEnum))
-                    {
-                        Context.TraceContext.SetSamplingPriority((int?)samplingPriorityEnum, SamplingMechanism.Manual);
-                    }
-
-                    break;
-                case Trace.Tags.ManualKeep:
-                    if (Context.TraceContext == null)
-                    {
-                        LogMissingTraceContext(key, value);
-                        return this;
-                    }
-
-                    if (value?.ToBoolean() == true)
-                    {
-                        // user-friendly tag to set UserKeep priority
-                        Context.TraceContext.SetSamplingPriority(SamplingPriorityValues.UserKeep, SamplingMechanism.Manual);
-                    }
-
-                    break;
-                case Trace.Tags.ManualDrop:
-                    if (Context.TraceContext == null)
-                    {
-                        LogMissingTraceContext(key, value);
-                        return this;
-                    }
-
-                    if (value?.ToBoolean() == true)
-                    {
-                        // user-friendly tag to set UserReject priority
-                        Context.TraceContext.SetSamplingPriority(SamplingPriorityValues.UserReject, SamplingMechanism.Manual);
-                    }
-
                     break;
                 case Trace.Tags.Analytics:
                     if (string.IsNullOrEmpty(value))

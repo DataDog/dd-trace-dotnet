@@ -29,10 +29,15 @@ namespace Datadog.Trace.Tests
         }
 
         [Theory]
-        [CombinatorialData]
-        public void OverrideTraceIdWithParent(bool readOnlyParent, bool use128BitTraceId)
+        [InlineData(false, 0UL, 41UL)]
+        [InlineData(false, 40UL, 41UL)]
+        [InlineData(false, 40UL, 0UL)]
+        [InlineData(true, 0UL, 41UL)]
+        [InlineData(true, 40UL, 41UL)]
+        [InlineData(true, 40UL, 0UL)]
+        public void OverrideTraceIdWithParent(bool readOnlyParent, ulong parentTraceIdUpper, ulong parentTraceIdLower)
         {
-            var parentTraceId = use128BitTraceId ? new TraceId(40, 41) : (TraceId)41;
+            var parentTraceId = new TraceId(parentTraceIdUpper, parentTraceIdLower);
             const ulong parentSpanId = 42;
 
             var childTraceId = (TraceId)43;

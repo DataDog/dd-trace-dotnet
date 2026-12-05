@@ -158,7 +158,7 @@ namespace Datadog.Trace.ClrProfiler
             }
 
             var (serviceName, serviceNameSource) = tracer.CurrentTraceSettings.Schema.Client.GetServiceNameMetadata(ClientSchema.Component.Http);
-            return tracer.CreateSpanContext(serviceName: serviceName, serviceNameSource: serviceNameSource);
+            return tracer.CreateReservedSpanContext(serviceName: serviceName, serviceNameSource: serviceNameSource);
         }
 
         private static bool ShouldTraceOutboundHttpRequest(Tracer tracer, Uri requestUri, IntegrationId integrationId)
