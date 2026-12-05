@@ -33,19 +33,32 @@ namespace Datadog.Trace
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<Span>();
         private static readonly bool IsLogLevelDebugEnabled = Log.IsEnabled(LogEventLevel.Debug);
 
+        private readonly ActivityBackingStore _activityBackingStore;
         private int _isFinished;
         private List<SpanEvent> _spanEvents;
+        private string _resourceName;
+        private DateTimeOffset _startTime;
+        private TimeSpan _duration;
 
         internal Span(SpanContext context, DateTimeOffset? start)
             : this(context, start, null)
         {
         }
 
-        internal Span(SpanContext context, DateTimeOffset? start, ITags tags, IEnumerable<SpanLink> links = null, bool openTelemetrySemanticsEnabled = false)
+        internal Span(SpanContext context, DateTimeOffset? start, ITags tags, IEnumerable<SpanLink> links = null, bool openTelemetrySemanticsEnabled = false, ActivityBackingStore activityBackingStore = null)
         {
-            Tags = tags ?? new TagsList();
+            _activityBackingStore = activityBackingStore;
+            Tags = tags ?? (ITags)activityBackingStore ?? new TagsList();
             Context = context;
-            StartTime = start ?? Context.TraceContext.Clock.UtcNow;
+            if (activityBackingStore is null)
+            {
+                _startTime = start ?? Context.TraceContext.Clock.UtcNow;
+            }
+            else if (start.HasValue)
+            {
+                activityBackingStore.StartTimeUtc = start.Value.UtcDateTime;
+            }
+
             OpenTelemetrySemanticsEnabled = openTelemetrySemanticsEnabled;
 
             if (links is not null)
@@ -68,7 +81,21 @@ namespace Datadog.Trace
         /// <summary>
         /// Gets or sets the resource name
         /// </summary>
-        internal string ResourceName { get; set; }
+        internal string ResourceName
+        {
+            get => _activityBackingStore is not null ? _activityBackingStore.ResourceName : _resourceName;
+            set
+            {
+                if (_activityBackingStore is not null)
+                {
+                    _activityBackingStore.ResourceName = value;
+                }
+                else
+                {
+                    _resourceName = value;
+                }
+            }
+        }
 
         /// <summary>
         /// Gets or sets the type of request this span represents (ex: web, db).
@@ -128,9 +155,11 @@ namespace Datadog.Trace
 
         internal ITags Tags { get; set; }
 
+        internal ActivityBackingStore ActivityBackingStore => _activityBackingStore;
+
         // Integration code must retain its concrete tag type. Storage may additionally
         // expose live Activity attributes to span APIs, sampling, and serializers.
-        internal ITags TagStorage => Tags;
+        internal ITags TagStorage => _activityBackingStore ?? Tags;
 
         internal SpanContext Context { get; }
 
@@ -138,9 +167,37 @@ namespace Datadog.Trace
 
         internal IReadOnlyCollection<SpanEvent> SpanEvents => _spanEvents;
 
-        internal DateTimeOffset StartTime { get; private set; }
+        internal DateTimeOffset StartTime
+        {
+            get => _activityBackingStore is not null ? new DateTimeOffset(_activityBackingStore.StartTimeUtc, TimeSpan.Zero) : _startTime;
+            private set
+            {
+                if (_activityBackingStore is not null)
+                {
+                    _activityBackingStore.StartTimeUtc = value.UtcDateTime;
+                }
+                else
+                {
+                    _startTime = value;
+                }
+            }
+        }
 
-        internal TimeSpan Duration { get; private set; }
+        internal TimeSpan Duration
+        {
+            get => _activityBackingStore is not null ? _activityBackingStore.Duration : _duration;
+            private set
+            {
+                if (_activityBackingStore is not null)
+                {
+                    _activityBackingStore.Duration = value;
+                }
+                else
+                {
+                    _duration = value;
+                }
+            }
+        }
 
         internal bool IsFinished
         {
@@ -204,7 +261,7 @@ namespace Datadog.Trace
             var samplingPriority = Context.TraceContext?.SamplingPriority;
             sb.Append("TraceSamplingPriority: ").AppendLine(SamplingPriorityValues.ToString(samplingPriority) ?? "not set");
 
-            sb.Append("Meta: ").Append(Tags).AppendLine();
+            sb.Append("Meta: ").Append(TagStorage).AppendLine();
 
             return StringBuilderCache.GetStringAndRelease(sb);
         }
@@ -440,10 +497,13 @@ namespace Datadog.Trace
                     DebuggerManager.Instance.ExceptionReplay?.EndRequest();
                 }
 
-                Duration = duration;
-                if (Duration < TimeSpan.Zero)
+                if (_activityBackingStore is not null)
                 {
-                    Duration = TimeSpan.Zero;
+                    _activityBackingStore.Finish(duration);
+                }
+                else
+                {
+                    _duration = duration < TimeSpan.Zero ? TimeSpan.Zero : duration;
                 }
 
                 Context.TraceContext.CloseSpan(this);

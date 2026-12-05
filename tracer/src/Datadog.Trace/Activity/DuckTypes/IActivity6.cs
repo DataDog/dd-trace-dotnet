@@ -12,5 +12,13 @@ namespace Datadog.Trace.Activity.DuckTypes
         ActivityStatusCode Status { get; }
 
         string? StatusDescription { get; }
+
+        ActivityTraceFlags ActivityTraceFlags { get; }
+
+        object? GetTagItem(string key);
+
+        object SetTag(string key, object? value);
+
+        void Stop();
     }
 }

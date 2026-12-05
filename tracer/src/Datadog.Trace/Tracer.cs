@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
+using Datadog.Trace.Activity;
 using Datadog.Trace.Activity.Handlers;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
@@ -439,9 +440,40 @@ namespace Datadog.Trace
         /// </remarks>
         internal Span StartSpan(string operationName, ITags tags = null, ISpanContext parent = null, string serviceName = null, string serviceNameSource = null, DateTimeOffset? startTime = null, TraceId traceId = default, ulong spanId = 0, string rawTraceId = null, string rawSpanId = null, bool addToTraceContext = true, IEnumerable<SpanLink> links = null)
         {
+            ActivityBackingStore activityBackingStore = null;
+            if (spanId == 0
+                && Settings.ExperimentalFeaturesEnabled.Count > 0
+                && Settings.ExperimentalFeaturesEnabled.Contains(ActivityBackingStore.FeatureName))
+            {
+                var activeParent = parent is null
+                    ? DistributedTracer.Instance.GetSpanContext() ?? TracerManager.ScopeManager.Active?.Span?.Context
+                    : null;
+
+                if (ActivityBackedFactory.TryStart(
+                        operationName,
+                        parent,
+                        activeParent,
+                        startTime,
+                        traceId,
+                        out var startedStore,
+                        out var resolvedParent,
+                        out var activityTraceId,
+                        out var activitySpanId,
+                        out var activityRawTraceId,
+                        out var activityRawSpanId))
+                {
+                    activityBackingStore = startedStore;
+                    parent = resolvedParent;
+                    traceId = activityTraceId;
+                    spanId = activitySpanId;
+                    rawTraceId = activityRawTraceId;
+                    rawSpanId = activityRawSpanId;
+                }
+            }
+
             var spanContext = CreateSpanContext(parent, serviceName, traceId, spanId, rawTraceId, rawSpanId, serviceNameSource);
 
-            var span = new Span(spanContext, startTime, tags, links, Settings.OtelSemanticsEnabled)
+            var span = new Span(spanContext, startTime, tags, links, Settings.OtelSemanticsEnabled, activityBackingStore)
             {
                 OperationName = operationName,
             };

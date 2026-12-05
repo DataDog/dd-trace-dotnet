@@ -6,6 +6,7 @@
 #nullable enable
 
 using System;
+using Datadog.Trace.Activity;
 using Datadog.Trace.Logging;
 
 namespace Datadog.Trace
@@ -21,6 +22,7 @@ namespace Datadog.Trace
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<Scope>();
         private readonly IScopeManager _scopeManager;
         private bool _finishOnClose;
+        private object? _previousActivity;
 
         internal Scope(Scope? parent, Span span, IScopeManager scopeManager, bool finishOnClose)
         {
@@ -62,11 +64,32 @@ namespace Datadog.Trace
         /// </summary>
         internal void Close()
         {
+            var wasActive = ReferenceEquals(_scopeManager.Active, this);
             _scopeManager.Close(this);
 
             if (_finishOnClose)
             {
                 Span.Finish();
+            }
+
+            if (wasActive
+                && Span.ActivityBackingStore is { } backingStore
+                && ReferenceEquals(ActivityBackedFactory.GetCurrentActivity(), backingStore.ActivityObject))
+            {
+                ActivityBackedFactory.SetCurrentActivity(_previousActivity);
+            }
+        }
+
+        internal void OnActivated()
+        {
+            if (Span.ActivityBackingStore is { } backingStore)
+            {
+                _previousActivity = ActivityBackedFactory.GetCurrentActivity();
+                if (!ReferenceEquals(_previousActivity, backingStore.ActivityObject))
+                {
+                    backingStore.PreviousActivity = _previousActivity;
+                    ActivityBackedFactory.SetCurrentActivity(backingStore.ActivityObject);
+                }
             }
         }
 

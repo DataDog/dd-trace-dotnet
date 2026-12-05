@@ -1,0 +1,606 @@
+// <copyright file="ActivityBackedSpanTests.cs" company="Datadog">
+// Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
+// </copyright>
+
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.Threading.Tasks;
+using Datadog.Trace.Activity;
+using Datadog.Trace.Activity.DuckTypes;
+using Datadog.Trace.Agent;
+using Datadog.Trace.Agent.MessagePack;
+using Datadog.Trace.Configuration;
+using Datadog.Trace.DuckTyping;
+using Datadog.Trace.ExtensionMethods;
+using Datadog.Trace.TestHelpers;
+using Datadog.Trace.TestHelpers.TestTracer;
+using Datadog.Trace.Util;
+using FluentAssertions;
+using Moq;
+using Xunit;
+using SD = System.Diagnostics;
+
+namespace Datadog.Trace.Tests.Activity
+{
+    [Collection(nameof(ActivityTestsCollection))]
+    [TracerRestorer]
+    public class ActivityBackedSpanTests
+    {
+        [Fact]
+        public async Task FlagOff_DefaultBehaviorIsUnchangedAndNoOp()
+        {
+            await using var tracer = TracerHelper.CreateWithFakeAgent(new TracerSettings());
+            var initialCurrent = SD.Activity.Current;
+
+            using (var scope = tracer.StartActiveInternal("manual.op"))
+            {
+                var span = scope.Span;
+                span.ActivityBackingStore.Should().BeNull();
+                span.TagStorage.Should().BeSameAs(span.Tags);
+                SD.Activity.Current.Should().BeSameAs(initialCurrent);
+            }
+
+            SD.Activity.Current.Should().BeSameAs(initialCurrent);
+        }
+
+        [Fact]
+        public void BridgeExclusion_OnShouldListenToReturnsFalseForDatadogActivitySource()
+        {
+            var source = new Mock<IActivitySource>();
+            source.SetupGet(s => s.Name).Returns(ActivityBackingStore.SourceName);
+            source.SetupGet(s => s.Version).Returns((string?)null);
+
+            ActivityListenerHandler.OnShouldListenTo(source.Object).Should().BeFalse();
+        }
+
+        [Fact]
+        public async Task ReservedSpanId_FallsBackToStandardSpanStorage()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            const ulong reservedSpanId = 0x123456789ABCDEF0UL;
+
+            var span = tracer.StartSpan("reserved.op", spanId: reservedSpanId);
+            try
+            {
+                span.ActivityBackingStore.Should().BeNull();
+                span.SpanId.Should().Be(reservedSpanId);
+                span.TagStorage.Should().BeSameAs(span.Tags);
+            }
+            finally
+            {
+                span.Finish();
+            }
+        }
+
+        [Fact]
+        public async Task ExplicitTraceIdWithoutParent_FallsBackToStandardSpanStorage()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var explicitTraceId = new TraceId(0x0102030405060708UL, 0x1112131415161718UL);
+
+            var span = tracer.StartSpan("explicit.trace", traceId: explicitTraceId);
+            try
+            {
+                span.ActivityBackingStore.Should().BeNull();
+                span.TraceId128.Should().Be(explicitTraceId);
+            }
+            finally
+            {
+                span.Finish();
+            }
+        }
+
+#if !NET6_0_OR_GREATER
+        [Fact]
+        public async Task FlagOn_WithoutDiagnosticSource6_FallsBackCleanlyToStandardSpanStorage()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+
+            using var scope = tracer.StartActiveInternal("fallback.op");
+            scope.Span.ActivityBackingStore.Should().BeNull();
+            scope.Span.TagStorage.Should().BeSameAs(scope.Span.Tags);
+        }
+#endif
+
+#if NET6_0_OR_GREATER
+        [Fact]
+        public async Task FlagOn_ManualSpanStoresLiveStateAndSerializesFromActivity()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var stoppedActivities = new HashSet<SD.Activity>();
+            using var observer = CreateDatadogSourceObserver(stoppedActivities);
+
+            var explicitStart = new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero);
+
+            var span = tracer.StartSpan("manual.work", startTime: explicitStart);
+            var backingStore = span.ActivityBackingStore;
+            backingStore.Should().NotBeNull();
+            span.Tags.Should().BeSameAs(backingStore);
+            span.TagStorage.Should().BeSameAs(backingStore);
+
+            var activity = backingStore!.ActivityObject.Should().BeOfType<SD.Activity>().Subject;
+            activity.Source.Name.Should().Be(ActivityBackingStore.SourceName);
+            activity.OperationName.Should().Be("manual.work");
+            activity.TraceId.ToString().Should().Be(span.Context.RawTraceId);
+            activity.SpanId.ToString().Should().Be(span.Context.RawSpanId);
+            stoppedActivities.Should().NotContain(activity);
+#if NET7_0_OR_GREATER
+            activity.IsStopped.Should().BeFalse();
+#endif
+
+            // ResourceName <-> Activity.DisplayName two-way sync and null safety
+            span.ResourceName = "GET /items";
+            activity.DisplayName.Should().Be("GET /items");
+
+            activity.DisplayName = "GET /items/{id}";
+            span.ResourceName.Should().Be("GET /items/{id}");
+
+            span.ResourceName = null;
+            activity.DisplayName.Should().Be("manual.work");
+            span.ResourceName.Should().Be("manual.work");
+
+            span.ResourceName = "GET /items/final";
+
+            // StartTime <-> Activity.StartTimeUtc
+            span.StartTime.Should().Be(explicitStart);
+            activity.StartTimeUtc.Should().Be(explicitStart.UtcDateTime);
+
+            var updatedStart = explicitStart.AddSeconds(10);
+            span.SetStartTime(updatedStart);
+            span.StartTime.Should().Be(updatedStart);
+            activity.StartTimeUtc.Should().Be(updatedStart.UtcDateTime);
+
+            // String tags, removal, Activity-native writes, OpenTelemetryTags properties, SetTags, and metrics
+            span.SetTag("custom.key", "initial");
+            activity.GetTagItem("custom.key").Should().Be("initial");
+            span.GetTag("custom.key").Should().Be("initial");
+
+            span.SetTag("custom.key", "updated");
+            activity.GetTagItem("custom.key").Should().Be("updated");
+
+            span.SetTag("remove.me", "temp");
+            activity.GetTagItem("remove.me").Should().Be("temp");
+            span.SetTag("remove.me", null);
+            activity.GetTagItem("remove.me").Should().BeNull();
+            span.GetTag("remove.me").Should().BeNull();
+
+            activity.SetTag("from.activity.str", "live");
+            activity.SetTag("from.activity.bool", true);
+            activity.SetTag("from.activity.num", 42);
+            span.GetTag("from.activity.str").Should().Be("live");
+            span.GetTag("from.activity.bool").Should().Be("true");
+            span.GetTag("from.activity.num").Should().Be("42");
+
+            backingStore.SpanKind = SpanKinds.Client;
+            activity.GetTagItem(Tags.SpanKind).Should().Be(SpanKinds.Client);
+            backingStore.SpanKind.Should().Be(SpanKinds.Client);
+
+            backingStore.SetTags(
+                new KeyValuePair<string, string?>("batch.1", "v1"),
+                new KeyValuePair<string, string?>("batch.2", "v2"),
+                new KeyValuePair<string, string?>("batch.3", "v3"));
+            activity.GetTagItem("batch.2").Should().Be("v2");
+
+            span.SetMetric("custom.metric", 3.5);
+            span.GetMetric("custom.metric").Should().Be(3.5);
+
+            // Finish with explicit duration
+            var explicitDuration = TimeSpan.FromMilliseconds(250);
+            span.Finish(explicitDuration);
+            stoppedActivities.Should().Contain(activity);
+#if NET7_0_OR_GREATER
+            activity.IsStopped.Should().BeTrue();
+#endif
+            span.Duration.Should().Be(explicitDuration);
+            activity.Duration.Should().Be(explicitDuration);
+            span.ToString().Should().Contain("custom.key (tag):updated");
+
+            // Serialize through SpanMessagePackFormatter and deserialize back
+            var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
+            var traceChunk = new TraceChunkModel(new SpanCollection([span]));
+            byte[] bytes = [];
+            var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
+            var deserialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
+
+            deserialized.Should().ContainSingle();
+            var wire = deserialized[0];
+            wire.TraceId.Should().Be(span.TraceId);
+            wire.SpanId.Should().Be(span.SpanId);
+            wire.Name.Should().Be("manual.work");
+            wire.Resource.Should().Be("GET /items/final");
+            wire.Start.Should().Be(updatedStart.ToUnixTimeNanoseconds());
+            wire.Duration.Should().Be(explicitDuration.ToNanoseconds());
+            wire.Tags["custom.key"].Should().Be("updated");
+            wire.Tags["from.activity.str"].Should().Be("live");
+            wire.Tags["from.activity.bool"].Should().Be("true");
+            wire.Tags["from.activity.num"].Should().Be("42");
+            wire.Tags[Tags.SpanKind].Should().Be(SpanKinds.Client);
+            wire.Tags["batch.1"].Should().Be("v1");
+            wire.Tags.Should().NotContainKey("remove.me");
+            wire.Metrics["custom.metric"].Should().Be(3.5);
+        }
+
+        [Fact]
+        public async Task FlagOn_ZeroAndNegativeFinishDurationPreserveZeroDuration()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var stoppedActivities = new HashSet<SD.Activity>();
+            using var observer = CreateDatadogSourceObserver(stoppedActivities);
+
+            var zeroSpan = tracer.StartSpan("zero.duration");
+            var zeroActivity = (SD.Activity)zeroSpan.ActivityBackingStore!.ActivityObject;
+            zeroSpan.Finish(TimeSpan.Zero);
+            stoppedActivities.Should().Contain(zeroActivity);
+#if NET7_0_OR_GREATER
+            zeroActivity.IsStopped.Should().BeTrue();
+#endif
+            zeroSpan.Duration.Should().Be(TimeSpan.Zero);
+            zeroActivity.Duration.Should().Be(TimeSpan.FromTicks(1));
+
+            var negativeSpan = tracer.StartSpan("negative.duration");
+            var negativeActivity = (SD.Activity)negativeSpan.ActivityBackingStore!.ActivityObject;
+            negativeSpan.Finish(TimeSpan.FromMilliseconds(-50));
+            stoppedActivities.Should().Contain(negativeActivity);
+#if NET7_0_OR_GREATER
+            negativeActivity.IsStopped.Should().BeTrue();
+#endif
+            negativeSpan.Duration.Should().Be(TimeSpan.Zero);
+            negativeActivity.Duration.Should().Be(TimeSpan.FromTicks(1));
+        }
+
+        [Fact]
+        public async Task FlagOn_StartSpanDoesNotMutateActivityCurrent()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var previousCurrent = SD.Activity.Current;
+            try
+            {
+                SD.Activity.Current = null;
+                var detached1 = tracer.StartSpan("detached.null");
+                try
+                {
+                    SD.Activity.Current.Should().BeNull();
+                    detached1.ActivityBackingStore.Should().NotBeNull();
+                }
+                finally
+                {
+                    detached1.Finish();
+                }
+
+                using var external = new SD.Activity("external.current").Start();
+                SD.Activity.Current.Should().BeSameAs(external);
+
+                var detached2 = tracer.StartSpan("detached.with.external");
+                try
+                {
+                    SD.Activity.Current.Should().BeSameAs(external);
+                    detached2.ActivityBackingStore.Should().NotBeNull();
+                }
+                finally
+                {
+                    detached2.Finish();
+                }
+
+                SD.Activity.Current.Should().BeSameAs(external);
+            }
+            finally
+            {
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_ScopeFinishOnCloseTrue_SetsAndRestoresActivityCurrent()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var stoppedActivities = new HashSet<SD.Activity>();
+            using var observer = CreateDatadogSourceObserver(stoppedActivities);
+            var previousCurrent = SD.Activity.Current;
+            try
+            {
+                SD.Activity.Current = null;
+
+                // From null Activity.Current
+                SD.Activity ownedFromNull;
+                using (var scope = tracer.StartActiveInternal("active.from.null", finishOnClose: true))
+                {
+                    ownedFromNull = (SD.Activity)scope.Span.ActivityBackingStore!.ActivityObject;
+                    SD.Activity.Current.Should().BeSameAs(ownedFromNull);
+                    stoppedActivities.Should().NotContain(ownedFromNull);
+                }
+
+                stoppedActivities.Should().Contain(ownedFromNull);
+                SD.Activity.Current.Should().BeNull();
+
+                // From non-null external Activity.Current
+                using var external = new SD.Activity("external.outer").Start();
+                SD.Activity ownedFromExternal;
+                using (var scope = tracer.StartActiveInternal("active.from.external", finishOnClose: true))
+                {
+                    ownedFromExternal = (SD.Activity)scope.Span.ActivityBackingStore!.ActivityObject;
+                    SD.Activity.Current.Should().BeSameAs(ownedFromExternal);
+                }
+
+                stoppedActivities.Should().Contain(ownedFromExternal);
+                SD.Activity.Current.Should().BeSameAs(external);
+            }
+            finally
+            {
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_ScopeFinishOnCloseFalse_RestoresActivityCurrentWithoutStoppingSpan()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var stoppedActivities = new HashSet<SD.Activity>();
+            using var observer = CreateDatadogSourceObserver(stoppedActivities);
+            var previousCurrent = SD.Activity.Current;
+            try
+            {
+                using var external = new SD.Activity("external.before").Start();
+                Span span;
+                SD.Activity ownedActivity;
+
+                using (var scope = tracer.StartActiveInternal("long.lived", finishOnClose: false))
+                {
+                    span = scope.Span;
+                    ownedActivity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+                    SD.Activity.Current.Should().BeSameAs(ownedActivity);
+                }
+
+                // Scope closed: Activity.Current restored, span & Activity still running
+                SD.Activity.Current.Should().BeSameAs(external);
+                span.IsFinished.Should().BeFalse();
+                stoppedActivities.Should().NotContain(ownedActivity);
+
+                // Finishing the span later stops its Activity without disturbing external Activity.Current
+                span.Finish();
+                span.IsFinished.Should().BeTrue();
+                stoppedActivities.Should().Contain(ownedActivity);
+                SD.Activity.Current.Should().BeSameAs(external);
+            }
+            finally
+            {
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_IndependentScopeAndSpanLifetimes_HandleReactivationEarlyFinishAndNewerActivity()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var stoppedActivities = new HashSet<SD.Activity>();
+            using var observer = CreateDatadogSourceObserver(stoppedActivities);
+            var previousCurrent = SD.Activity.Current;
+            try
+            {
+                SD.Activity.Current = null;
+
+                // 1. Span created detached, activated twice, finished on second scope
+                var span = tracer.StartSpan("reactivated.span");
+                var ownedActivity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+                SD.Activity.Current.Should().BeNull();
+
+                using (tracer.ActivateSpan(span, finishOnClose: false))
+                {
+                    SD.Activity.Current.Should().BeSameAs(ownedActivity);
+                }
+
+                SD.Activity.Current.Should().BeNull();
+                stoppedActivities.Should().NotContain(ownedActivity);
+
+                using var unrelated = new SD.Activity("unrelated.current").Start();
+                using (tracer.ActivateSpan(span, finishOnClose: true))
+                {
+                    SD.Activity.Current.Should().BeSameAs(ownedActivity);
+                }
+
+                stoppedActivities.Should().Contain(ownedActivity);
+                SD.Activity.Current.Should().BeSameAs(unrelated);
+
+                // 2. Early span.Finish() before scope.Dispose()
+                using (var earlyScope = tracer.StartActiveInternal("early.finish", finishOnClose: true))
+                {
+                    var earlyActivity = (SD.Activity)earlyScope.Span.ActivityBackingStore!.ActivityObject;
+                    SD.Activity.Current.Should().BeSameAs(earlyActivity);
+
+                    earlyScope.Span.Finish();
+                    stoppedActivities.Should().Contain(earlyActivity);
+                    SD.Activity.Current.Should().BeSameAs(unrelated);
+                }
+
+                SD.Activity.Current.Should().BeSameAs(unrelated);
+
+                // 3. Closing scope with FinishOnClose == false does not clobber a newer unstopped Activity
+                SD.Activity? newerUnstopped = null;
+                Span? outerSpan = null;
+                try
+                {
+                    using (var outerScope = tracer.StartActiveInternal("outer.no.finish", finishOnClose: false))
+                    {
+                        outerSpan = outerScope.Span;
+                        newerUnstopped = new SD.Activity("newer.unstopped").Start();
+                        SD.Activity.Current.Should().BeSameAs(newerUnstopped);
+                    }
+
+                    SD.Activity.Current.Should().BeSameAs(newerUnstopped);
+                }
+                finally
+                {
+                    newerUnstopped?.Stop();
+                    outerSpan?.Finish();
+                }
+
+                SD.Activity.Current.Should().BeSameAs(unrelated);
+            }
+            finally
+            {
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_ParentResolution_ExplicitActiveAmbientAndRootPrecedence()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var previousCurrent = SD.Activity.Current;
+            try
+            {
+                SD.Activity.Current = null;
+
+                // 1. Ambient W3C Activity.Current when no Datadog scope is active
+                using var ambient = new SD.Activity("ambient.w3c");
+                ambient.SetIdFormat(SD.ActivityIdFormat.W3C);
+                ambient.ActivityTraceFlags = SD.ActivityTraceFlags.Recorded;
+                ambient.TraceStateString = "vendor=abc";
+                ambient.Start();
+
+                var ambientChild = tracer.StartSpan("child.of.ambient");
+                try
+                {
+                    var childActivity = (SD.Activity)ambientChild.ActivityBackingStore!.ActivityObject;
+                    childActivity.TraceId.Should().Be(ambient.TraceId);
+                    childActivity.ParentSpanId.Should().Be(ambient.SpanId);
+                    childActivity.TraceStateString.Should().Be("vendor=abc");
+                    ambientChild.Context.RawTraceId.Should().Be(ambient.TraceId.ToString());
+                    HexString.TryParseUInt64(ambient.SpanId.ToString(), out var ambientSpanId).Should().BeTrue();
+                    ambientChild.Context.ParentId.Should().Be(ambientSpanId);
+                }
+                finally
+                {
+                    ambientChild.Finish();
+                }
+
+                // 2. Active Datadog parent takes precedence over ambient Activity
+                using (var activeParentScope = tracer.StartActiveInternal("active.dd.parent"))
+                {
+                    var activeParent = activeParentScope.Span;
+                    var childOfActive = tracer.StartSpan("child.of.active");
+                    try
+                    {
+                        var childActivity = (SD.Activity)childOfActive.ActivityBackingStore!.ActivityObject;
+                        childActivity.TraceId.ToString().Should().Be(activeParent.Context.RawTraceId);
+                        childActivity.ParentSpanId.ToString().Should().Be(activeParent.Context.RawSpanId);
+                        childOfActive.Context.ParentId.Should().Be(activeParent.SpanId);
+                    }
+                    finally
+                    {
+                        childOfActive.Finish();
+                    }
+
+                    // 3. Explicit parent overrides both active Datadog scope and ambient Activity
+                    var explicitParentTraceId = new TraceId(0xAAAABBBBCCCCDDDDUL, 0x1111222233334444UL);
+                    const ulong explicitParentSpanId = 0x5555666677778888UL;
+                    var explicitParent = new SpanContext(
+                        explicitParentTraceId,
+                        explicitParentSpanId,
+                        samplingPriority: null,
+                        serviceName: "upstream",
+                        origin: null,
+                        isRemote: true)
+                    {
+                        AdditionalW3CTraceState = "foo=bar",
+                    };
+
+                    var childOfExplicit = tracer.StartSpan("child.of.explicit", parent: explicitParent);
+                    try
+                    {
+                        var childActivity = (SD.Activity)childOfExplicit.ActivityBackingStore!.ActivityObject;
+                        childActivity.TraceId.ToString().Should().Be(explicitParent.RawTraceId);
+                        childActivity.ParentSpanId.ToString().Should().Be(explicitParent.RawSpanId);
+#if NET7_0_OR_GREATER
+                        childActivity.HasRemoteParent.Should().BeTrue();
+#endif
+                        childActivity.TraceStateString.Should().Be("foo=bar");
+                        childOfExplicit.TraceId128.Should().Be(explicitParentTraceId);
+                        childOfExplicit.Context.ParentId.Should().Be(explicitParentSpanId);
+
+                        // Sampling decision must not have been forced prematurely on explicit parent
+                        explicitParent.SamplingPriority.Should().BeNull();
+                    }
+                    finally
+                    {
+                        childOfExplicit.Finish();
+                    }
+
+                    // 4. SpanContext.None forces a brand-new root span despite active scope and ambient Activity
+                    var forcedRoot = tracer.StartSpan("forced.root", parent: SpanContext.None);
+                    try
+                    {
+                        var rootActivity = (SD.Activity)forcedRoot.ActivityBackingStore!.ActivityObject;
+                        rootActivity.TraceId.ToString().Should().NotBe(activeParent.Context.RawTraceId);
+                        rootActivity.TraceId.Should().NotBe(ambient.TraceId);
+                        rootActivity.ParentSpanId.Should().Be(default(SD.ActivitySpanId));
+                        forcedRoot.Context.ParentId.Should().Be(0UL);
+                    }
+                    finally
+                    {
+                        forcedRoot.Finish();
+                    }
+
+                    // Active scope's owned Activity is still current
+                    SD.Activity.Current.Should().BeSameAs(activeParent.ActivityBackingStore!.ActivityObject);
+                }
+            }
+            finally
+            {
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_DatadogOwnedActivitiesNeverReenterBridgeListener()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var startedFromBridge = 0;
+            var stoppedFromBridge = 0;
+
+            using var bridgeListener = new SD.ActivityListener
+            {
+                ShouldListenTo = source => string.Equals(source.Name, ActivityBackingStore.SourceName, StringComparison.Ordinal)
+                                        && ActivityListenerHandler.OnShouldListenTo(source.DuckCast<IActivitySource>()),
+                Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => SD.ActivitySamplingResult.AllData,
+                ActivityStarted = _ => startedFromBridge++,
+                ActivityStopped = _ => stoppedFromBridge++,
+            };
+            SD.ActivitySource.AddActivityListener(bridgeListener);
+
+            using (var scope = tracer.StartActiveInternal("bridge.isolation.test"))
+            {
+                scope.Span.ActivityBackingStore.Should().NotBeNull();
+            }
+
+            startedFromBridge.Should().Be(0);
+            stoppedFromBridge.Should().Be(0);
+        }
+
+        private static SD.ActivityListener CreateDatadogSourceObserver(HashSet<SD.Activity> stoppedActivities)
+        {
+            var listener = new SD.ActivityListener
+            {
+                ShouldListenTo = source => string.Equals(source.Name, ActivityBackingStore.SourceName, StringComparison.Ordinal),
+                Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => SD.ActivitySamplingResult.AllData,
+                ActivityStopped = activity => stoppedActivities.Add(activity),
+            };
+            SD.ActivitySource.AddActivityListener(listener);
+            return listener;
+        }
+#endif
+
+        private static ScopedTracer CreateActivityBackedTracer()
+        {
+            var collection = new NameValueCollection
+            {
+                { ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName },
+            };
+            var settings = new TracerSettings(new NameValueConfigurationSource(collection));
+            return TracerHelper.CreateWithFakeAgent(settings);
+        }
+    }
+}

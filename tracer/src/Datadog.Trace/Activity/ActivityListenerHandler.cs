@@ -44,6 +44,11 @@ namespace Datadog.Trace.Activity
         public static bool OnShouldListenTo<T>(T source)
             where T : ISource
         {
+            if (string.Equals(source.Name, ActivityBackingStore.SourceName, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
             var sName = source.Name ?? "(null)";
             foreach (var handler in ActivityHandlersRegister.Handlers)
             {
