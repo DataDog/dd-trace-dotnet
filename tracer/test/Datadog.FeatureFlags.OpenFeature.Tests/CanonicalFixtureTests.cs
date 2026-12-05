@@ -223,9 +223,7 @@ public class CanonicalFixtureTests
                 AssertResolution<string>(testCase, resolution);
                 await writer.FlushAsync();
                 var evaluations = EvaluationEvents(payloads);
-                commitCalls.Should().Be(
-                    resolution.ErrorType == ErrorType.None && exposures.Count > 0 ? 1 : 0,
-                    "only a successful complete graph with exposure candidates is committed");
+                commitCalls.Should().Be(resolution.ErrorType == ErrorType.None && exposures.Count > 0 ? 1 : 0);
                 if (testCase["expectations"] is not JsonLinq.JObject expectations)
                 {
                     continue;
@@ -324,6 +322,25 @@ public class CanonicalFixtureTests
         static JsonLinq.JObject Event(string flag) => new() { ["flag"] = flag };
     }
 
+    [Fact]
+    public void UnorderedEventMatchingReassignsOverlappingPartialMatches()
+    {
+        var expected = new JsonLinq.JArray
+        {
+            new JsonLinq.JObject { ["flag"] = "parent" },
+            new JsonLinq.JObject { ["flag"] = "parent", ["errorCode"] = "GENERAL" },
+        };
+        JsonLinq.JObject[] actual =
+        [
+            new() { ["flag"] = "parent", ["errorCode"] = "GENERAL" },
+            new() { ["flag"] = "parent", ["errorCode"] = JsonLinq.JValue.CreateNull() },
+        ];
+
+        Action assertion = () => AssertExpectedEvents(expected, actual, noUnmatchedEvents: true);
+
+        assertion.Should().NotThrow();
+    }
+
     private static bool RunsOnDotnet(JsonLinq.JObject testCase)
     {
         var skipped = testCase["_skip"] is JsonLinq.JArray skip
@@ -351,31 +368,72 @@ public class CanonicalFixtureTests
             return;
         }
 
-        var remaining = actualEvents.ToList();
+        var actual = actualEvents.ToList();
+        var expectedOccurrences = new List<JsonLinq.JObject>();
         foreach (var expected in (expectedEvents ?? new JsonLinq.JArray()).OfType<JsonLinq.JObject>().Where(RunsOnDotnet))
         {
             var count = expected["_count"]?.Value<int>() ?? 1;
             for (var occurrence = 0; occurrence < count; occurrence++)
             {
-                var index = remaining.FindIndex(actual => expected.Properties()
-                    .Where(property => property.Name is not ("_count" or "_skip" or "_include"))
-                    .All(property =>
-                    {
-                        var actualValue = actual[property.Name];
-                        return property.Value.Type == JsonLinq.JTokenType.Null
-                                   ? actualValue is null || actualValue.Type == JsonLinq.JTokenType.Null
-                                   : JsonLinq.JToken.DeepEquals(actualValue, property.Value);
-                    }));
-                index.Should().BeGreaterThanOrEqualTo(0);
-                remaining.RemoveAt(index);
+                expectedOccurrences.Add(expected);
             }
+        }
+
+        // Find a complete one-to-one assignment instead of greedily consuming the first match.
+        // Corpus expectations are partial objects, so a broad expectation can overlap a later,
+        // narrower one and may need to be reassigned to a different actual event.
+        var expectedByActual = Enumerable.Repeat(-1, actual.Count).ToArray();
+        for (var expectedIndex = 0; expectedIndex < expectedOccurrences.Count; expectedIndex++)
+        {
+            var visitedActual = new bool[actual.Count];
+            TryAssignExpectedEvent(expectedIndex, expectedOccurrences, actual, expectedByActual, visitedActual)
+               .Should()
+               .BeTrue();
         }
 
         if (noUnmatchedEvents)
         {
-            remaining.Should().BeEmpty();
+            expectedByActual.Should().NotContain(-1);
         }
     }
+
+    private static bool TryAssignExpectedEvent(
+        int expectedIndex,
+        IReadOnlyList<JsonLinq.JObject> expectedEvents,
+        IReadOnlyList<JsonLinq.JObject> actualEvents,
+        int[] expectedByActual,
+        bool[] visitedActual)
+    {
+        for (var actualIndex = 0; actualIndex < actualEvents.Count; actualIndex++)
+        {
+            if (visitedActual[actualIndex] || !EventMatches(expectedEvents[expectedIndex], actualEvents[actualIndex]))
+            {
+                continue;
+            }
+
+            visitedActual[actualIndex] = true;
+            var previousExpected = expectedByActual[actualIndex];
+            if (previousExpected < 0
+             || TryAssignExpectedEvent(previousExpected, expectedEvents, actualEvents, expectedByActual, visitedActual))
+            {
+                expectedByActual[actualIndex] = expectedIndex;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool EventMatches(JsonLinq.JObject expected, JsonLinq.JObject actual)
+        => expected.Properties()
+                   .Where(property => property.Name is not ("_count" or "_skip" or "_include"))
+                   .All(property =>
+                   {
+                       var actualValue = actual[property.Name];
+                       return property.Value.Type == JsonLinq.JTokenType.Null
+                                  ? actualValue is null || actualValue.Type == JsonLinq.JTokenType.Null
+                                  : JsonLinq.JToken.DeepEquals(actualValue, property.Value);
+                   });
 
     private static List<JsonLinq.JObject> EvaluationEvents(IEnumerable<byte[]> payloads)
     {
@@ -438,7 +496,7 @@ public class CanonicalFixtureTests
                                 {
                                     Attribute = "match",
                                     Operator = TracerModel.ConditionOperator.ONE_OF,
-                                    Value = new[] { "paid" },
+                                    Value = ["paid"],
                                 },
                             ]),
                         ],
