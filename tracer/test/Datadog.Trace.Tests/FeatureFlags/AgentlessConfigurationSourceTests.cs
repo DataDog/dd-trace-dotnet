@@ -94,6 +94,17 @@ public class AgentlessConfigurationSourceTests
     }
 
     [Fact]
+    public async Task DoesNotRequestDependentFlagsWhenEvaluatorDoesNotAdvertiseThem()
+    {
+        var factory = new TestRequestFactory(uri => new TestApiRequest(uri, responseContent: Body));
+        using var source = CreateSource(factory, [], environment: "production", evaluatorCapabilities: []);
+
+        await source.PollAsync();
+
+        factory.RequestsSent[0].Endpoint.Should().Be(new Uri(EndpointUrl + "?dd_env=production"));
+    }
+
+    [Fact]
     public async Task DropsTheEtagWhenTheEnvironmentChanges()
     {
         var applied = new List<ServerConfiguration>();
@@ -947,7 +958,8 @@ public class AgentlessConfigurationSourceTests
         string? service = null,
         IDatadogLogger? logger = null,
         FlagSelection? selection = null,
-        FlagSelectionDiagnostics? diagnostics = null)
+        FlagSelectionDiagnostics? diagnostics = null,
+        IReadOnlyCollection<string>? evaluatorCapabilities = null)
         => new(
             CreateEndpoint(),
             factory,
@@ -962,7 +974,8 @@ public class AgentlessConfigurationSourceTests
             waitAsync: NoWait,
             logger: logger,
             flagSelection: selection,
-            flagSelectionDiagnostics: diagnostics ?? new FlagSelectionDiagnostics(new Mock<IMetricsTelemetryCollector>().Object));
+            flagSelectionDiagnostics: diagnostics ?? new FlagSelectionDiagnostics(new Mock<IMetricsTelemetryCollector>().Object),
+            evaluatorCapabilities: evaluatorCapabilities);
 
     // A custom base URL needs no API key. A custom endpoint also gets the service, because a service
     // name is not a secret.
