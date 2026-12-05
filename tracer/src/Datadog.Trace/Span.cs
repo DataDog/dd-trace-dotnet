@@ -34,6 +34,7 @@ namespace Datadog.Trace
         private static readonly bool IsLogLevelDebugEnabled = Log.IsEnabled(LogEventLevel.Debug);
 
         private int _isFinished;
+        private List<SpanEvent> _spanEvents;
 
         internal Span(SpanContext context, DateTimeOffset? start)
             : this(context, start, null)
@@ -127,11 +128,15 @@ namespace Datadog.Trace
 
         internal ITags Tags { get; set; }
 
+        // Integration code must retain its concrete tag type. Storage may additionally
+        // expose live Activity attributes to span APIs, sampling, and serializers.
+        internal ITags TagStorage => Tags;
+
         internal SpanContext Context { get; }
 
         internal List<SpanLink> SpanLinks { get; private set; }
 
-        internal List<SpanEvent> SpanEvents { get; private set; }
+        internal IReadOnlyCollection<SpanEvent> SpanEvents => _spanEvents;
 
         internal DateTimeOffset StartTime { get; private set; }
 
@@ -314,11 +319,11 @@ namespace Datadog.Trace
 
                     break;
                 case Trace.Tags.PeerService:
-                    Tags.SetTag(key, value);
-                    Context.TraceContext.CurrentTraceSettings.Schema.RemapPeerService(Tags);
+                    TagStorage.SetTag(key, value);
+                    Context.TraceContext.CurrentTraceSettings.Schema.RemapPeerService(TagStorage);
                     break;
                 default:
-                    Tags.SetTag(key, value);
+                    TagStorage.SetTag(key, value);
                     break;
             }
 
@@ -421,7 +426,7 @@ namespace Datadog.Trace
                 Trace.Tags.Version => Context.TraceContext?.ServiceVersion,
                 Trace.Tags.Origin => Context.TraceContext?.Origin,
                 Trace.Tags.TraceId => Context.RawTraceId,
-                _ => Tags.GetTag(key)
+                _ => TagStorage.GetTag(key)
             };
         }
 
@@ -454,19 +459,19 @@ namespace Datadog.Trace
 
         internal double? GetMetric(string key)
         {
-            return Tags.GetMetric(key);
+            return TagStorage.GetMetric(key);
         }
 
         internal Span SetMetric(string key, double? value)
         {
-            Tags.SetMetric(key, value);
+            TagStorage.SetMetric(key, value);
 
             return this;
         }
 
         internal Span SetMetaStruct(string key, byte[] value)
         {
-            Tags.SetMetaStruct(key, value);
+            TagStorage.SetMetaStruct(key, value);
 
             return this;
         }
@@ -539,8 +544,8 @@ namespace Datadog.Trace
                 return;
             }
 
-            SpanEvents ??= new List<SpanEvent>();
-            SpanEvents.Add(spanEvent);
+            _spanEvents ??= new List<SpanEvent>();
+            _spanEvents.Add(spanEvent);
         }
     }
 }

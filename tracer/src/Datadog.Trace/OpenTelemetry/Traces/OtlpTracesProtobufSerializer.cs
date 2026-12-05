@@ -4,6 +4,7 @@
 // </copyright>
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.MessagePack;
@@ -498,7 +499,22 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
         if (spanModel.Span.SpanEvents is { Count: > 0 } events)
         {
             int written = 0;
-            foreach (var evt in events)
+            if (events is List<SpanEvent> eventList)
+            {
+                foreach (var evt in eventList)
+                {
+                    WriteEventOrDrop(bytes, evt, ref writePosition, ref written, ref droppedEvents);
+                }
+            }
+            else
+            {
+                foreach (var evt in events)
+                {
+                    WriteEventOrDrop(bytes, evt, ref writePosition, ref written, ref droppedEvents);
+                }
+            }
+
+            static void WriteEventOrDrop(byte[] bytes, SpanEvent evt, ref int writePosition, ref int written, ref int droppedEvents)
             {
                 if (written < EventCountLimit)
                 {
