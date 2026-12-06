@@ -34,6 +34,7 @@ namespace Datadog.Trace.Activity
 
         private readonly IActivity6 _activity;
         private int _durationWasClamped;
+        private ActivityEventCollection? _events;
 
         internal ActivityBackingStore(IActivity6 activity)
         {
@@ -71,6 +72,12 @@ namespace Datadog.Trace.Activity
         }
 
         internal object ActivityObject => _activity.Instance!;
+
+        // Reads Activity.Events live on every enumeration, including after stop callbacks.
+        // No second event list or completion-time snapshot is retained by Datadog.
+        internal IReadOnlyCollection<SpanEvent>? Events => ActivityBackedFactory.HasEvents(_activity)
+            ? _events ??= new ActivityEventCollection(_activity)
+            : null;
 
         internal string ResourceName
         {
@@ -177,6 +184,16 @@ namespace Datadog.Trace.Activity
             }
 
             TagObjectEnumerator<TProcessor>.Enumerate(_activity.TagObjects, ref processor);
+        }
+
+        internal void AddEvent(SpanEvent spanEvent)
+        {
+            if (spanEvent is null)
+            {
+                return;
+            }
+
+            ActivityBackedFactory.AddEvent(ActivityObject, spanEvent);
         }
 
         internal void Finish(TimeSpan duration, object? restoreCandidate = null)

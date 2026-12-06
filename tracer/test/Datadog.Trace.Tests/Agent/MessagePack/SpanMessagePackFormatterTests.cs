@@ -11,6 +11,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Datadog.Trace.Activity;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Agent.MessagePack;
@@ -24,9 +25,11 @@ using Datadog.Trace.TestHelpers.Stats;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Tests.Util;
 using Datadog.Trace.Util;
+using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using FluentAssertions;
 using Moq;
 using Xunit;
+using SD = System.Diagnostics;
 
 namespace Datadog.Trace.Tests.Agent.MessagePack;
 
@@ -805,6 +808,116 @@ public class SpanMessagePackFormatterTests
             span.GetMetric("_dd.apm.enabled").Should().Be(0d);
         }
     }
+
+#if NET6_0_OR_GREATER
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ActivityBackedSpan_LiveEventsFromBothApisAndStopCallback_AreSerialized(bool nativeSpanEventsEnabled)
+    {
+        var discoveryService = new DiscoveryServiceMock();
+        var mockApi = new MockApi();
+        var collection = new NameValueCollection
+        {
+            { ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName },
+        };
+        var settings = new TracerSettings(new NameValueConfigurationSource(collection));
+        var agentWriter = AgentWriterHelper.CreateWithManualFlush(mockApi);
+        await using var tracer = TracerHelper.Create(
+            settings,
+            agentWriter,
+            sampler: null,
+            scopeManager: null,
+            statsd: null,
+            NullTelemetryController.Instance,
+            discoveryService: discoveryService);
+
+        tracer.TracerManager.Start();
+        discoveryService.TriggerChange(spanEvents: nativeSpanEventsEnabled);
+
+        var timestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        int[] values = [1, 2];
+        SD.Activity targetActivity = null;
+
+        using var listener = new SD.ActivityListener
+        {
+            ShouldListenTo = source => string.Equals(source.Name, ActivityBackingStore.SourceName, StringComparison.Ordinal),
+            Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => SD.ActivitySamplingResult.AllData,
+            ActivityStopped = stoppedActivity =>
+            {
+                if (ReferenceEquals(stoppedActivity, targetActivity))
+                {
+                    values[0] = 3;
+                    stoppedActivity.AddEvent(new SD.ActivityEvent("stopped", timestamp.AddSeconds(2)));
+                }
+            },
+        };
+        SD.ActivitySource.AddActivityListener(listener);
+
+        var span = tracer.StartSpan("activity.backed.events");
+        span.ActivityBackingStore.Should().NotBeNull();
+        targetActivity = (SD.Activity)span.ActivityBackingStore.ActivityObject;
+
+        span.AddEvent(new SpanEvent(
+            "datadog",
+            timestamp,
+            [
+                new KeyValuePair<string, object>("source", "span"),
+                new KeyValuePair<string, object>("dropped_null", null),
+            ]));
+
+        var activityTags = new SD.ActivityTagsCollection
+        {
+            { "state", "initial" },
+            { "count", 42 },
+            { "enabled", true },
+            { "values", values },
+        };
+        targetActivity.AddEvent(new SD.ActivityEvent("activity", timestamp.AddSeconds(1), activityTags));
+
+        span.Finish(TimeSpan.FromMilliseconds(100));
+
+        await tracer.FlushAsync();
+        var traceChunks = mockApi.Wait(TimeSpan.FromSeconds(5));
+        traceChunks.Should().ContainSingle();
+        var exported = traceChunks[0].Should().ContainSingle().Which;
+
+        if (nativeSpanEventsEnabled)
+        {
+            exported.SpanEvents.Select(e => e.Name).Should().Equal("datadog", "activity", "stopped");
+            exported.SpanEvents[0].Timestamp.Should().Be(timestamp.ToUnixTimeNanoseconds());
+            exported.SpanEvents[0].Attributes["source"].StringValue.Should().Be("span");
+            exported.SpanEvents[0].Attributes.Should().NotContainKey("dropped_null");
+
+            exported.SpanEvents[1].Timestamp.Should().Be(timestamp.AddSeconds(1).ToUnixTimeNanoseconds());
+            exported.SpanEvents[1].Attributes["state"].StringValue.Should().Be("initial");
+            exported.SpanEvents[1].Attributes["count"].IntValue.Should().Be(42);
+            exported.SpanEvents[1].Attributes["enabled"].BoolValue.Should().BeTrue();
+            exported.SpanEvents[1].Attributes["values"].ArrayValue.Values.Select(v => v.IntValue).Should().Equal(3, 2);
+
+            exported.SpanEvents[2].Timestamp.Should().Be(timestamp.AddSeconds(2).ToUnixTimeNanoseconds());
+            exported.SpanEvents[2].Attributes.Should().BeNullOrEmpty();
+        }
+        else
+        {
+            exported.SpanEvents.Should().BeNullOrEmpty();
+            exported.Tags.Should().ContainKey("events");
+            var exportedEvents = JArray.Parse(exported.GetTag("events"));
+            exportedEvents.Select(e => (string)e["name"]).Should().Equal("datadog", "activity", "stopped");
+            ((long)exportedEvents[0]["time_unix_nano"]).Should().Be(timestamp.ToUnixTimeNanoseconds());
+            ((string)exportedEvents[0]["attributes"]["source"]).Should().Be("span");
+            ((JObject)exportedEvents[0]["attributes"]).ContainsKey("dropped_null").Should().BeFalse();
+
+            ((long)exportedEvents[1]["time_unix_nano"]).Should().Be(timestamp.AddSeconds(1).ToUnixTimeNanoseconds());
+            ((string)exportedEvents[1]["attributes"]["state"]).Should().Be("initial");
+            ((int)exportedEvents[1]["attributes"]["count"]).Should().Be(42);
+            ((bool)exportedEvents[1]["attributes"]["enabled"]).Should().BeTrue();
+            exportedEvents[1]["attributes"]["values"].Select(v => (int)v).Should().Equal(3, 2);
+
+            ((long)exportedEvents[2]["time_unix_nano"]).Should().Be(timestamp.AddSeconds(2).ToUnixTimeNanoseconds());
+        }
+    }
+#endif
 
     private readonly struct TagsProcessor : IItemProcessor<string>, IItemProcessor<int>
     {
