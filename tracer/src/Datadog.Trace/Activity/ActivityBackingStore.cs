@@ -34,6 +34,7 @@ namespace Datadog.Trace.Activity
 
         private readonly IActivity6 _activity;
         private ITags? _integrationTags;
+        private object? _integrationTagsLock;
         private int _durationWasClamped;
         private ActivityEventCollection? _events;
 
@@ -155,14 +156,22 @@ namespace Datadog.Trace.Activity
                 return;
             }
 
-            if (IntegrationTags is { } integrationTags)
+            if (IntegrationTags is not null)
             {
-                // Preserve generated-property setters used by typed integration tags.
-                // Those properties stay authoritative as integrations update them directly.
-                integrationTags.SetTag(key, value);
-                var isAdditional = integrationTags is TagsList tagsList && tagsList.GetAdditionalTag(key) is not null;
-                _activity.SetTag(key, isAdditional ? value : null);
-                return;
+                // Order the IntegrationTags write and Activity mirror as one operation so
+                // concurrent writers cannot leave Span.Tags and Activity out of sync.
+                lock (GetIntegrationTagsLock())
+                {
+                    if (IntegrationTags is { } integrationTags)
+                    {
+                        // Preserve generated-property setters used by typed integration tags.
+                        // Those properties stay authoritative as integrations update them directly.
+                        integrationTags.SetTag(key, value);
+                        var isAdditional = integrationTags is TagsList tagsList && tagsList.GetAdditionalTag(key) is not null;
+                        _activity.SetTag(key, isAdditional ? value : null);
+                        return;
+                    }
+                }
             }
 
             _activity.SetTag(key, value);
@@ -352,6 +361,9 @@ namespace Datadog.Trace.Activity
             }
         }
 
+        private static bool HasActivityTagValue(object? value)
+            => value is int || ConvertTagValue(value) is not null;
+
         private static string? ConvertTagValue(object? value) => value switch
         {
             null => null,
@@ -361,6 +373,18 @@ namespace Datadog.Trace.Activity
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString(),
         };
+
+        private object GetIntegrationTagsLock()
+        {
+            var existing = Volatile.Read(ref _integrationTagsLock);
+            if (existing is not null)
+            {
+                return existing;
+            }
+
+            var created = new object();
+            return Interlocked.CompareExchange(ref _integrationTagsLock, created, null) ?? created;
+        }
 
         private struct TagFilter<TProcessor> : IItemProcessor<string>, IItemProcessor<int>
             where TProcessor : struct, IItemProcessor<string>, IItemProcessor<int>
@@ -377,7 +401,7 @@ namespace Datadog.Trace.Activity
 #pragma warning disable MA0102 // Make member readonly - TProcessor is a mutable struct; marking Process readonly would mutate a defensive copy and drop state
             public void Process(TagItem<string> item)
             {
-                if (ConvertTagValue(_activity.GetTagItem(item.Key)) is null)
+                if (!HasActivityTagValue(_activity.GetTagItem(item.Key)))
                 {
                     Processor.Process(item);
                 }
@@ -385,7 +409,7 @@ namespace Datadog.Trace.Activity
 
             public void Process(TagItem<int> item)
             {
-                if (ConvertTagValue(_activity.GetTagItem(item.Key)) is null)
+                if (!HasActivityTagValue(_activity.GetTagItem(item.Key)))
                 {
                     Processor.Process(item);
                 }
@@ -494,7 +518,11 @@ namespace Datadog.Trace.Activity
 
             private static bool ProcessItem(ref TProcessor processor, KeyValuePair<string, object?> tag)
             {
-                if (ConvertTagValue(tag.Value) is { } value)
+                if (tag.Value is int intValue)
+                {
+                    processor.Process(new TagItem<int>(tag.Key, intValue, default));
+                }
+                else if (ConvertTagValue(tag.Value) is { } value)
                 {
                     processor.Process(new TagItem<string>(tag.Key, value, default));
                 }

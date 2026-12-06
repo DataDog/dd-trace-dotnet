@@ -14,6 +14,7 @@ using System.Reflection.Emit;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Util;
 
 namespace Datadog.Trace.Activity
@@ -25,7 +26,8 @@ namespace Datadog.Trace.Activity
         private readonly CreateActivityDelegate _createActivity;
         private readonly IActivitySourceStart _sourceStart;
 
-        private ActivityBackedReservedSpanIdStarter(
+        [TestingAndPrivateOnly]
+        internal ActivityBackedReservedSpanIdStarter(
             CreateActivityDelegate createActivity,
             IActivitySourceStart sourceStart)
         {
@@ -109,13 +111,22 @@ namespace Datadog.Trace.Activity
             bool isRemote,
             string? explicitRootTraceParent,
             DateTimeOffset effectiveStartTime,
+            TraceId expectedTraceId,
             ulong explicitSpanId,
             Func<object?> getCurrentActivity,
             Action<object?> setCurrentActivity,
             [NotNullWhen(true)] out IActivity6? activity6,
+            out TraceId traceId,
+            out ulong spanId,
+            [NotNullWhen(true)] out string? rawTraceId,
+            [NotNullWhen(true)] out string? rawSpanId,
             out bool started)
         {
             activity6 = null;
+            traceId = default;
+            spanId = 0;
+            rawTraceId = null;
+            rawSpanId = null;
             started = false;
 
             // Ordering dependency: CreateActivity runs listener sampling before returning an
@@ -153,11 +164,25 @@ namespace Datadog.Trace.Activity
                 activity6.RawId = null;
             }
 
-            if (!string.Equals(activity6.SpanId, expectedSpanId, StringComparison.Ordinal))
+            // Validate final W3C identity before publishing Activity.Current or firing
+            // ActivityStarted so an invalid/mismatched Activity never notifies listeners.
+            if (activity6.TraceId is not { } activityTraceId
+                || activity6.SpanId is not { } activitySpanId
+                || !string.Equals(activitySpanId, expectedSpanId, StringComparison.Ordinal)
+                || !HexString.TryParseTraceId(activityTraceId, out traceId)
+                || traceId == TraceId.Zero
+                || (expectedTraceId != TraceId.Zero && traceId != expectedTraceId)
+                || !HexString.TryParseUInt64(activitySpanId, out spanId)
+                || spanId != explicitSpanId)
             {
                 activity6 = null;
+                traceId = default;
+                spanId = 0;
                 return false;
             }
+
+            rawTraceId = activityTraceId;
+            rawSpanId = activitySpanId;
 
             setCurrentActivity(createdActivity);
             started = true;

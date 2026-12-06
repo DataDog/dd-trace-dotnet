@@ -16,6 +16,7 @@ using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Handlers;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Util;
 
@@ -169,6 +170,7 @@ namespace Datadog.Trace.Activity
                 out rawTraceId,
                 out rawSpanId);
 
+        [TestingAndPrivateOnly]
         internal static bool TryStartWithReservedStarter(
             ActivityBackedReservedSpanIdStarter? reservedSpanIdStarter,
             string operationName,
@@ -423,6 +425,7 @@ namespace Datadog.Trace.Activity
                     previousCurrent,
                     explicitTraceId,
                     out resolvedParent,
+                    out var expectedTraceId,
                     out var traceParent,
                     out var traceState,
                     out var isRemote))
@@ -447,6 +450,11 @@ namespace Datadog.Trace.Activity
                     "00")
                 : null;
 
+            if (traceParent is null && explicitTraceId != TraceId.Zero)
+            {
+                expectedTraceId = explicitTraceId;
+            }
+
             IActivity6? activity6 = null;
             var started = false;
 
@@ -469,13 +477,22 @@ namespace Datadog.Trace.Activity
                             isRemote,
                             explicitRootTraceParent,
                             effectiveStartTime,
+                            expectedTraceId,
                             explicitSpanId,
                             runtime.GetCurrentActivity,
                             runtime.SetCurrentActivity,
                             out activity6,
+                            out traceId,
+                            out spanId,
+                            out rawTraceId,
+                            out rawSpanId,
                             out started))
                     {
                         resolvedParent = parent;
+                        traceId = default;
+                        spanId = 0;
+                        rawTraceId = null;
+                        rawSpanId = null;
                         return false;
                     }
                 }
@@ -498,30 +515,27 @@ namespace Datadog.Trace.Activity
                     }
 
                     started = true;
-                }
 
-                if (activity6.TraceId is not { } activityTraceId
-                    || activity6.SpanId is not { } activitySpanId
-                    || !HexString.TryParseTraceId(activityTraceId, out traceId)
-                    || traceId == TraceId.Zero
-                    || (explicitRootTraceParent is not null && traceId != explicitTraceId)
-                    || !HexString.TryParseUInt64(activitySpanId, out spanId)
-                    || spanId == 0
-                    || (explicitSpanId != 0 && spanId != explicitSpanId))
-                {
-                    if (started)
+                    if (activity6.TraceId is not { } activityTraceId
+                        || activity6.SpanId is not { } activitySpanId
+                        || !HexString.TryParseTraceId(activityTraceId, out traceId)
+                        || traceId == TraceId.Zero
+                        || (expectedTraceId != TraceId.Zero && traceId != expectedTraceId)
+                        || !HexString.TryParseUInt64(activitySpanId, out spanId)
+                        || spanId == 0)
                     {
                         activity6.Stop();
+
+                        resolvedParent = parent;
+                        traceId = default;
+                        spanId = 0;
+                        return false;
                     }
 
-                    resolvedParent = parent;
-                    traceId = default;
-                    spanId = 0;
-                    return false;
+                    rawTraceId = activityTraceId;
+                    rawSpanId = activitySpanId;
                 }
 
-                rawTraceId = activityTraceId;
-                rawSpanId = activitySpanId;
                 backingStore = new ActivityBackingStore(activity6);
                 return true;
             }
@@ -551,10 +565,17 @@ namespace Datadog.Trace.Activity
             }
             finally
             {
-                var safePrevious = FindRunningActivityOrNull(previousCurrent);
-                if (!ReferenceEquals(runtime.GetCurrentActivity(), safePrevious))
+                try
                 {
-                    runtime.SetCurrentActivity(safePrevious);
+                    var safePrevious = FindRunningActivityOrNull(previousCurrent);
+                    if (!ReferenceEquals(runtime.GetCurrentActivity(), safePrevious))
+                    {
+                        runtime.SetCurrentActivity(safePrevious);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "Error restoring Activity.Current after creating Activity-backed span");
                 }
             }
         }
@@ -574,10 +595,12 @@ namespace Datadog.Trace.Activity
             object? ambientActivityObject,
             TraceId explicitTraceId,
             out ISpanContext? resolvedParent,
+            out TraceId parentTraceId,
             out string? traceParent,
             out string? traceState,
             out bool isRemote)
         {
+            parentTraceId = default;
             traceParent = null;
             traceState = null;
             isRemote = false;
@@ -593,7 +616,7 @@ namespace Datadog.Trace.Activity
             if (parent is not null)
             {
                 resolvedParent = parent;
-                return TryBuildTraceParent(parent, out traceParent, out traceState, out isRemote);
+                return TryBuildTraceParent(parent, out parentTraceId, out traceParent, out traceState, out isRemote);
             }
 
             // 3. Active Datadog parent
@@ -605,7 +628,7 @@ namespace Datadog.Trace.Activity
                     return true;
                 }
 
-                return TryBuildTraceParent(activeParent, out traceParent, out traceState, out isRemote);
+                return TryBuildTraceParent(activeParent, out parentTraceId, out traceParent, out traceState, out isRemote);
             }
 
             // 4. Ambient W3C Activity.Current
@@ -621,6 +644,7 @@ namespace Datadog.Trace.Activity
                 && ambientSpanId != 0)
             {
                 var sampled = (ambientActivity.ActivityTraceFlags & ActivityTraceFlags.Recorded) != 0 ? "01" : "00";
+                parentTraceId = ambientTraceId;
                 traceParent = FormatTraceParent(ambientRawTraceId, ambientRawSpanId, sampled);
                 traceState = ambientActivity.TraceStateString;
                 isRemote = false;
@@ -635,10 +659,12 @@ namespace Datadog.Trace.Activity
 
         private static bool TryBuildTraceParent(
             ISpanContext parent,
+            out TraceId parentTraceId,
             [NotNullWhen(true)] out string? traceParent,
             out string? traceState,
             out bool isRemote)
         {
+            parentTraceId = default;
             traceParent = null;
             traceState = null;
             isRemote = false;
@@ -648,7 +674,6 @@ namespace Datadog.Trace.Activity
                 return false;
             }
 
-            TraceId parentTraceId;
             var sampled = "00";
 
             if (parent is SpanContext spanContext)

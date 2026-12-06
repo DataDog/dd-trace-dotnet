@@ -8,14 +8,16 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
-using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Activity;
+using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.ClrProfiler;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
@@ -161,10 +163,12 @@ namespace Datadog.Trace.Tests.Activity
                 // Activity attributes (both string and integer values) take precedence over typed integration tags.
                 activity.SetTag("http.method", "POST");
                 activity.SetTag("http.status_code", 204);
+                activity.SetTag("http.response.status_code", 204);
                 activity.SetTag("activity.only", "from-activity");
 
                 span.GetTag("http.method").Should().Be("POST");
                 span.GetTag("http.status_code").Should().Be("204");
+                span.GetTag("http.response.status_code").Should().Be("204");
                 span.GetTag("http.url").Should().Be("https://example.test/items");
                 span.GetTag("activity.only").Should().Be("from-activity");
 
@@ -172,12 +176,17 @@ namespace Datadog.Trace.Tests.Activity
                 httpTags.HttpMethod.Should().Be("GET");
                 httpTags.HttpStatusCode.Should().Be(200);
 
-                var collector = new TagCollector([]);
+                // Integer Activity overrides must flow through IItemProcessor<int> (e.g. OTLP int attributes),
+                // not be stringified into IItemProcessor<string>.
+                var collector = new TagCollector([], []);
                 span.TagStorage.EnumerateTags(ref collector, openTelemetrySemanticsEnabled: false);
-                collector.Tags.Where(kv => kv.Key == "http.method").Should().ContainSingle().Which.Value.Should().Be("POST");
-                collector.Tags.Where(kv => kv.Key == "http.status_code").Should().ContainSingle().Which.Value.Should().Be("204");
-                collector.Tags.Where(kv => kv.Key == "http.url").Should().ContainSingle().Which.Value.Should().Be("https://example.test/items");
-                collector.Tags.Where(kv => kv.Key == "activity.only").Should().ContainSingle().Which.Value.Should().Be("from-activity");
+                collector.StringTags.Where(kv => kv.Key == "http.method").Should().ContainSingle().Which.Value.Should().Be("POST");
+                collector.StringTags.Where(kv => kv.Key == "http.url").Should().ContainSingle().Which.Value.Should().Be("https://example.test/items");
+                collector.StringTags.Where(kv => kv.Key == "activity.only").Should().ContainSingle().Which.Value.Should().Be("from-activity");
+                collector.StringTags.Should().NotContain(kv => kv.Key == "http.status_code");
+                collector.StringTags.Should().NotContain(kv => kv.Key == "http.response.status_code");
+                collector.IntTags.Where(kv => kv.Key == "http.status_code").Should().ContainSingle().Which.Value.Should().Be(204);
+                collector.IntTags.Where(kv => kv.Key == "http.response.status_code").Should().ContainSingle().Which.Value.Should().Be(204);
 
                 // A Datadog SetTag on a typed property clears the stale Activity override so direct property updates win again.
                 span.SetTag("http.status_code", "201");
@@ -513,6 +522,253 @@ namespace Datadog.Trace.Tests.Activity
             }
         }
 
+        [Fact]
+        public async Task ReservedStartFailureBeforeNotifyActivityStart_RestoresCurrentWithoutNotificationsAndFallsBack()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var startedCount = 0;
+            var stoppedCount = 0;
+            using var listener = new SD.ActivityListener
+            {
+                ShouldListenTo = source => source.Name == ActivityBackingStore.SourceName,
+                Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => throw new InvalidOperationException("Simulated sampler failure before NotifyActivityStart"),
+                ActivityStarted = _ => Interlocked.Increment(ref startedCount),
+                ActivityStopped = _ => Interlocked.Increment(ref stoppedCount),
+            };
+            SD.ActivitySource.AddActivityListener(listener);
+
+            var previous = SD.Activity.Current;
+            using var original = new SD.Activity("original.current").Start();
+            try
+            {
+                const ulong reservedSpanId = 0x1122334455667788UL;
+                var httpTags = new HttpTags { HttpMethod = "GET" };
+
+                var span = tracer.StartSpan("reserved.pre_start_fail", tags: httpTags, spanId: reservedSpanId);
+                try
+                {
+                    span.ActivityBackingStore.Should().BeNull();
+                    span.SpanId.Should().Be(reservedSpanId);
+                    span.Tags.Should().BeSameAs(httpTags);
+                    span.TagStorage.Should().BeSameAs(httpTags);
+                    SD.Activity.Current.Should().BeSameAs(original);
+                    startedCount.Should().Be(0);
+                    stoppedCount.Should().Be(0);
+                }
+                finally
+                {
+                    span.Finish();
+                }
+            }
+            finally
+            {
+                original.Stop();
+                SD.Activity.Current = previous;
+            }
+        }
+
+#if NET7_0_OR_GREATER
+        [Fact]
+        public async Task ReservedStartFailure_WhenCurrentChangedThrowsDuringRestore_StillReturnsFallbackSpan()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var startedCount = 0;
+            var stoppedCount = 0;
+            using var listener = new SD.ActivityListener
+            {
+                ShouldListenTo = source => source.Name == ActivityBackingStore.SourceName,
+                Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => throw new InvalidOperationException("Simulated sampler failure"),
+                ActivityStarted = _ => Interlocked.Increment(ref startedCount),
+                ActivityStopped = _ => Interlocked.Increment(ref stoppedCount),
+            };
+            SD.ActivitySource.AddActivityListener(listener);
+
+            var previous = SD.Activity.Current;
+            using var original = new SD.Activity("original.current.throwing").Start();
+            var throwOnRestore = false;
+
+            void OnCurrentChanged(object? sender, SD.ActivityChangedEventArgs args)
+            {
+                if (throwOnRestore && ReferenceEquals(args.Current, original))
+                {
+                    throw new InvalidOperationException("Simulated CurrentChanged failure during restore");
+                }
+            }
+
+            SD.Activity.CurrentChanged += OnCurrentChanged;
+            try
+            {
+                throwOnRestore = true;
+                const ulong reservedSpanId = 0x2233445566778899UL;
+                var httpTags = new HttpTags { HttpMethod = "POST" };
+
+                var span = tracer.StartSpan("reserved.restore_throws", tags: httpTags, spanId: reservedSpanId);
+                try
+                {
+                    span.ActivityBackingStore.Should().BeNull();
+                    span.SpanId.Should().Be(reservedSpanId);
+                    span.Tags.Should().BeSameAs(httpTags);
+                    span.TagStorage.Should().BeSameAs(httpTags);
+                    startedCount.Should().Be(0);
+                    stoppedCount.Should().Be(0);
+                }
+                finally
+                {
+                    span.Finish();
+                }
+            }
+            finally
+            {
+                throwOnRestore = false;
+                SD.Activity.CurrentChanged -= OnCurrentChanged;
+                original.Stop();
+                SD.Activity.Current = previous;
+            }
+        }
+#endif
+
+        [Fact]
+        public void ReservedStart_MismatchedTraceId_FailsBeforeNotifyingListenersAndRestoresCurrent()
+        {
+            const string sourceName = "Datadog.Trace.Test.MismatchedIdentity";
+            using var testSource = new SD.ActivitySource(sourceName);
+            var startedCount = 0;
+            var stoppedCount = 0;
+            using var listener = new SD.ActivityListener
+            {
+                ShouldListenTo = source => source.Name == sourceName,
+                Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => SD.ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStarted = _ => Interlocked.Increment(ref startedCount),
+                ActivityStopped = _ => Interlocked.Increment(ref stoppedCount),
+            };
+            SD.ActivitySource.AddActivityListener(listener);
+
+            var sourceStart = testSource.DuckCast<IActivitySourceStart>();
+            var starter = new ActivityBackedReservedSpanIdStarter(
+                createActivity: (_, operationName, _, _, _, _, _) => new SD.Activity(operationName),
+                sourceStart: sourceStart);
+
+            var previous = SD.Activity.Current;
+            using var original = new SD.Activity("original.before.mismatch").Start();
+            try
+            {
+                var requestedTraceId = new TraceId(0x0102030405060708UL, 0x1112131415161718UL);
+                const ulong reservedSpanId = 0x33445566778899AAUL;
+
+                var started = ActivityBackedFactory.TryStartWithReservedStarter(
+                    starter,
+                    operationName: "mismatched.trace",
+                    tags: new HttpTags { HttpMethod = "GET" },
+                    parent: null,
+                    activeParent: null,
+                    startTime: null,
+                    explicitTraceId: requestedTraceId,
+                    explicitSpanId: reservedSpanId,
+                    traceId128BitGenerationEnabled: true,
+                    out var backingStore,
+                    out _,
+                    out var traceId,
+                    out var spanId,
+                    out var rawTraceId,
+                    out var rawSpanId);
+
+                started.Should().BeFalse();
+                backingStore.Should().BeNull();
+                traceId.Should().Be(default(TraceId));
+                spanId.Should().Be(0UL);
+                rawTraceId.Should().BeNull();
+                rawSpanId.Should().BeNull();
+                SD.Activity.Current.Should().BeSameAs(original);
+                startedCount.Should().Be(0);
+                stoppedCount.Should().Be(0);
+            }
+            finally
+            {
+                original.Stop();
+                SD.Activity.Current = previous;
+            }
+        }
+
+        [Fact]
+        public async Task ConcurrentAdditionalTagWrites_KeepIntegrationTagsAndActivityConsistent()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            using var writer1Entered = new ManualResetEventSlim(initialState: false);
+            using var releaseWriter1 = new ManualResetEventSlim(initialState: false);
+            using var writer2Started = new ManualResetEventSlim(initialState: false);
+
+            var tags = new BlockingAdditionalTagsList(
+                blockOnValue: "A",
+                onBlocked: writer1Entered,
+                releaseGate: releaseWriter1);
+
+            var span = tracer.StartSpan("concurrent.tags", tags: tags);
+            Exception? thread1Error = null;
+            Exception? thread2Error = null;
+            try
+            {
+                span.ActivityBackingStore.Should().NotBeNull();
+                var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+
+                var thread1 = new Thread(() =>
+                {
+                    try
+                    {
+                        span.SetTag("concurrent.key", "A");
+                    }
+                    catch (Exception ex)
+                    {
+                        thread1Error = ex;
+                    }
+                });
+
+                var thread2 = new Thread(() =>
+                {
+                    try
+                    {
+                        writer2Started.Set();
+                        span.SetTag("concurrent.key", "B");
+                    }
+                    catch (Exception ex)
+                    {
+                        thread2Error = ex;
+                    }
+                });
+
+                thread1.Start();
+                writer1Entered.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+
+                thread2.Start();
+                writer2Started.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+
+                // Wait until thread2 either blocks on the synchronization lock or completes (which would indicate a race).
+                SpinWait.SpinUntil(
+                    () => (thread2.ThreadState & (ThreadState.WaitSleepJoin | ThreadState.Stopped)) != 0,
+                    TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+                releaseWriter1.Set();
+
+                thread1.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                thread2.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+
+                thread1Error.Should().BeNull();
+                thread2Error.Should().BeNull();
+
+                // Both Span.Tags and the underlying Activity must converge to the later write ("B").
+                span.Tags.GetTag("concurrent.key").Should().Be("B");
+                span.GetTag("concurrent.key").Should().Be("B");
+                activity.GetTagItem("concurrent.key").Should().Be("B");
+            }
+            finally
+            {
+                releaseWriter1.Set();
+                span.Finish();
+            }
+
+            var exported = SerializeSingleSpan(span);
+            exported.Tags["concurrent.key"].Should().Be("B");
+        }
+
         private static SD.ActivityListener Listen(
             List<SD.Activity> activities,
             List<string>? sampledTraceIds = null,
@@ -570,16 +826,21 @@ namespace Datadog.Trace.Tests.Activity
 #if NET6_0_OR_GREATER
         private readonly struct TagCollector : IItemProcessor<string>, IItemProcessor<int>
         {
-            internal TagCollector(List<KeyValuePair<string, string>> tags)
+            internal TagCollector(
+                List<KeyValuePair<string, string>> stringTags,
+                List<KeyValuePair<string, int>> intTags)
             {
-                Tags = tags;
+                StringTags = stringTags;
+                IntTags = intTags;
             }
 
-            internal List<KeyValuePair<string, string>> Tags { get; }
+            internal List<KeyValuePair<string, string>> StringTags { get; }
 
-            public void Process(TagItem<string> item) => Tags.Add(new(item.Key, item.Value));
+            internal List<KeyValuePair<string, int>> IntTags { get; }
 
-            public void Process(TagItem<int> item) => Tags.Add(new(item.Key, item.Value.ToString(CultureInfo.InvariantCulture)));
+            public void Process(TagItem<string> item) => StringTags.Add(new(item.Key, item.Value));
+
+            public void Process(TagItem<int> item) => IntTags.Add(new(item.Key, item.Value));
         }
 
         private readonly struct MetricCollector : IItemProcessor<double>
@@ -592,6 +853,33 @@ namespace Datadog.Trace.Tests.Activity
             internal List<KeyValuePair<string, double>> Metrics { get; }
 
             public void Process(TagItem<double> item) => Metrics.Add(new(item.Key, item.Value));
+        }
+
+        private sealed class BlockingAdditionalTagsList : TagsList
+        {
+            private readonly string _blockOnValue;
+            private readonly ManualResetEventSlim _onBlocked;
+            private readonly ManualResetEventSlim _releaseGate;
+
+            internal BlockingAdditionalTagsList(
+                string blockOnValue,
+                ManualResetEventSlim onBlocked,
+                ManualResetEventSlim releaseGate)
+            {
+                _blockOnValue = blockOnValue;
+                _onBlocked = onBlocked;
+                _releaseGate = releaseGate;
+            }
+
+            public override void SetTag(string key, string? value)
+            {
+                base.SetTag(key, value);
+                if (string.Equals(value, _blockOnValue, StringComparison.Ordinal))
+                {
+                    _onBlocked.Set();
+                    _releaseGate.Wait(TimeSpan.FromSeconds(30));
+                }
+            }
         }
 #endif
     }
