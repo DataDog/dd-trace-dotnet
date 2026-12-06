@@ -73,6 +73,8 @@ namespace Datadog.Trace.Activity
 
         internal object ActivityObject => _activity.Instance!;
 
+        internal ITags? IntegrationTags { get; set; }
+
         // Reads Activity.Events live on every enumeration, including after stop callbacks.
         // No second event list or completion-time snapshot is retained by Datadog.
         internal IReadOnlyCollection<SpanEvent>? Events
@@ -138,13 +140,23 @@ namespace Datadog.Trace.Activity
                 return null;
             }
 
-            return ConvertTagValue(_activity.GetTagItem(key));
+            return ConvertTagValue(_activity.GetTagItem(key)) ?? IntegrationTags?.GetTag(key);
         }
 
         public override void SetTag(string key, string? value)
         {
             if (key is null)
             {
+                return;
+            }
+
+            if (IntegrationTags is { } integrationTags)
+            {
+                // Preserve generated-property setters used by typed integration tags.
+                // Those properties stay authoritative as integrations update them directly.
+                integrationTags.SetTag(key, value);
+                var isAdditional = integrationTags is TagsList tagsList && tagsList.GetAdditionalTag(key) is not null;
+                _activity.SetTag(key, isAdditional ? value : null);
                 return;
             }
 
@@ -193,12 +205,86 @@ namespace Datadog.Trace.Activity
 
         public override void EnumerateTags<TProcessor>(ref TProcessor processor, bool openTelemetrySemanticsEnabled)
         {
-            if (!_activity.HasTagObjects())
+            if (IntegrationTags is { } integrationTags)
+            {
+                if (_activity.HasTagObjects())
+                {
+                    var filter = new TagFilter<TProcessor>(processor, _activity);
+                    integrationTags.EnumerateTags(ref filter, openTelemetrySemanticsEnabled);
+                    processor = filter.Processor;
+                }
+                else
+                {
+                    integrationTags.EnumerateTags(ref processor, openTelemetrySemanticsEnabled);
+                    return;
+                }
+            }
+            else if (!_activity.HasTagObjects())
             {
                 return;
             }
 
             TagObjectEnumerator<TProcessor>.Enumerate(_activity.TagObjects, ref processor);
+        }
+
+        public override double? GetMetric(string key)
+            => IntegrationTags?.GetMetric(key) ?? base.GetMetric(key);
+
+        public override void SetMetric(string key, double? value)
+        {
+            if (IntegrationTags is { } integrationTags)
+            {
+                integrationTags.SetMetric(key, value);
+                if (value is null && base.GetMetric(key) is not null)
+                {
+                    base.SetMetric(key, null);
+                }
+            }
+            else
+            {
+                base.SetMetric(key, value);
+            }
+        }
+
+        public override void EnumerateMetrics<TProcessor>(ref TProcessor processor)
+        {
+            if (IntegrationTags is { } integrationTags)
+            {
+                var filter = new MetricFilter<TProcessor>(processor, integrationTags);
+                base.EnumerateMetrics(ref filter);
+                processor = filter.Processor;
+                integrationTags.EnumerateMetrics(ref processor);
+                return;
+            }
+
+            base.EnumerateMetrics(ref processor);
+        }
+
+        public override bool HasMetaStruct()
+            => IntegrationTags?.HasMetaStruct() ?? base.HasMetaStruct();
+
+        public override void SetMetaStruct(string key, byte[]? value)
+        {
+            if (IntegrationTags is { } integrationTags)
+            {
+                integrationTags.SetMetaStruct(key, value);
+            }
+            else
+            {
+                base.SetMetaStruct(key, value);
+            }
+        }
+
+        public override void EnumerateMetaStruct<TProcessor>(ref TProcessor processor)
+        {
+            if (IntegrationTags is { } integrationTags)
+            {
+                integrationTags.EnumerateMetaStruct(ref processor);
+            }
+            else
+            {
+                base.EnumerateMetaStruct(ref processor);
+            }
         }
 
         internal void AddEvent(SpanEvent spanEvent)
@@ -248,17 +334,16 @@ namespace Datadog.Trace.Activity
 
         protected override void WriteAdditionalTags(StringBuilder builder)
         {
-            if (!_activity.HasTagObjects())
-            {
-                return;
-            }
+            var processor = new StringBuilderTagProcessor(builder);
+            EnumerateTags(ref processor, openTelemetrySemanticsEnabled: false);
+        }
 
-            foreach (var pair in _activity.TagObjects)
+        protected override void WriteAdditionalMetrics(StringBuilder builder)
+        {
+            if (IntegrationTags is { } integrationTags)
             {
-                if (ConvertTagValue(pair.Value) is { } value)
-                {
-                    builder.Append(pair.Key).Append(" (tag):").Append(value).Append(',');
-                }
+                var processor = new StringBuilderMetricProcessor(builder);
+                integrationTags.EnumerateMetrics(ref processor);
             }
         }
 
@@ -271,6 +356,95 @@ namespace Datadog.Trace.Activity
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString(),
         };
+
+        private struct TagFilter<TProcessor> : IItemProcessor<string>, IItemProcessor<int>
+            where TProcessor : struct, IItemProcessor<string>, IItemProcessor<int>
+        {
+            private readonly IActivity6 _activity;
+            internal TProcessor Processor;
+
+            internal TagFilter(TProcessor processor, IActivity6 activity)
+            {
+                Processor = processor;
+                _activity = activity;
+            }
+
+#pragma warning disable MA0102 // Make member readonly - TProcessor is a mutable struct; marking Process readonly would mutate a defensive copy and drop state
+            public void Process(TagItem<string> item)
+            {
+                if (ConvertTagValue(_activity.GetTagItem(item.Key)) is null)
+                {
+                    Processor.Process(item);
+                }
+            }
+
+            public void Process(TagItem<int> item)
+            {
+                if (ConvertTagValue(_activity.GetTagItem(item.Key)) is null)
+                {
+                    Processor.Process(item);
+                }
+            }
+#pragma warning restore MA0102
+        }
+
+        private struct MetricFilter<TProcessor> : IItemProcessor<double>
+            where TProcessor : struct, IItemProcessor<double>
+        {
+            private readonly ITags _integrationTags;
+            internal TProcessor Processor;
+
+            internal MetricFilter(TProcessor processor, ITags integrationTags)
+            {
+                Processor = processor;
+                _integrationTags = integrationTags;
+            }
+
+#pragma warning disable MA0102 // Make member readonly - TProcessor is a mutable struct; marking Process readonly would mutate a defensive copy and drop state
+            public void Process(TagItem<double> item)
+            {
+                if (_integrationTags.GetMetric(item.Key) is null)
+                {
+                    Processor.Process(item);
+                }
+            }
+#pragma warning restore MA0102
+        }
+
+        private readonly struct StringBuilderTagProcessor : IItemProcessor<string>, IItemProcessor<int>
+        {
+            private readonly StringBuilder _builder;
+
+            public StringBuilderTagProcessor(StringBuilder builder)
+            {
+                _builder = builder;
+            }
+
+            public void Process(TagItem<string> item)
+            {
+                _builder.Append(item.Key).Append(" (tag):").Append(item.Value).Append(',');
+            }
+
+            public void Process(TagItem<int> item)
+            {
+                _builder.Append(item.Key).Append(" (tag):").Append(IntStringCache.ToInvariantString(item.Value)).Append(',');
+            }
+        }
+
+        private readonly struct StringBuilderMetricProcessor : IItemProcessor<double>
+        {
+            private readonly StringBuilder _builder;
+
+            public StringBuilderMetricProcessor(StringBuilder builder)
+            {
+                _builder = builder;
+            }
+
+            public void Process(TagItem<double> item)
+            {
+                _builder.Append(item.Key).Append(" (metric):").Append(item.Value).Append(',');
+            }
+        }
 
         private static class TagObjectEnumerator<TProcessor>
             where TProcessor : struct, IItemProcessor<string>, IItemProcessor<int>

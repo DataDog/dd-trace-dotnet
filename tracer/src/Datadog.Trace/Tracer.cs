@@ -441,9 +441,7 @@ namespace Datadog.Trace
         internal Span StartSpan(string operationName, ITags tags = null, ISpanContext parent = null, string serviceName = null, string serviceNameSource = null, DateTimeOffset? startTime = null, TraceId traceId = default, ulong spanId = 0, string rawTraceId = null, string rawSpanId = null, bool addToTraceContext = true, IEnumerable<SpanLink> links = null)
         {
             ActivityBackingStore activityBackingStore = null;
-            if (spanId == 0
-                && tags is null
-                && Settings.ExperimentalFeaturesEnabled.Count > 0
+            if (Settings.ExperimentalFeaturesEnabled.Count > 0
                 && Settings.ExperimentalFeaturesEnabled.Contains(ActivityBackingStore.FeatureName))
             {
                 var activeParent = parent is null
@@ -452,10 +450,12 @@ namespace Datadog.Trace
 
                 if (ActivityBackedFactory.TryStart(
                         operationName,
+                        tags,
                         parent,
                         activeParent,
                         startTime,
                         traceId,
+                        spanId,
                         Settings.TraceId128BitGenerationEnabled,
                         out var startedStore,
                         out var resolvedParent,

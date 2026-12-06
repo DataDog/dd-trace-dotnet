@@ -34,6 +34,7 @@ namespace Datadog.Trace
         private static readonly bool IsLogLevelDebugEnabled = Log.IsEnabled(LogEventLevel.Debug);
 
         private readonly ActivityBackingStore _activityBackingStore;
+        private ITags _tags;
         private int _isFinished;
         private List<SpanEvent> _spanEvents;
         private string _resourceName;
@@ -153,7 +154,18 @@ namespace Datadog.Trace
         /// This API returns the id of the root span of the non-reentrant trace sub-set.</para></remarks>
         internal ulong RootSpanId => Context.TraceContext?.RootSpan?.SpanId ?? SpanId;
 
-        internal ITags Tags { get; set; }
+        internal ITags Tags
+        {
+            get => _tags;
+            set
+            {
+                _tags = value;
+                if (_activityBackingStore is not null)
+                {
+                    _activityBackingStore.IntegrationTags = ReferenceEquals(value, _activityBackingStore) ? null : value;
+                }
+            }
+        }
 
         internal ActivityBackingStore ActivityBackingStore => _activityBackingStore;
 
