@@ -164,10 +164,10 @@ namespace Datadog.Trace.Activity
                 activity6.RawId = null;
             }
 
-            // Validate final W3C identity before publishing Activity.Current or firing
-            // ActivityStarted so an invalid/mismatched Activity never notifies listeners.
-            if (activity6.TraceId is not { } activityTraceId
-                || activity6.SpanId is not { } activitySpanId
+            // Validate final W3C identity (32-char trace ID and 16-char span ID) before publishing
+            // Activity.Current or firing ActivityStarted so an invalid/mismatched Activity never notifies listeners.
+            if (activity6.TraceId is not { Length: 32 } activityTraceId
+                || activity6.SpanId is not { Length: 16 } activitySpanId
                 || !string.Equals(activitySpanId, expectedSpanId, StringComparison.Ordinal)
                 || !HexString.TryParseTraceId(activityTraceId, out traceId)
                 || traceId == TraceId.Zero

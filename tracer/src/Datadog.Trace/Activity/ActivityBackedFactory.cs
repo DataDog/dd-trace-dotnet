@@ -516,8 +516,8 @@ namespace Datadog.Trace.Activity
 
                     started = true;
 
-                    if (activity6.TraceId is not { } activityTraceId
-                        || activity6.SpanId is not { } activitySpanId
+                    if (activity6.TraceId is not { Length: 32 } activityTraceId
+                        || activity6.SpanId is not { Length: 16 } activitySpanId
                         || !HexString.TryParseTraceId(activityTraceId, out traceId)
                         || traceId == TraceId.Zero
                         || (expectedTraceId != TraceId.Zero && traceId != expectedTraceId)

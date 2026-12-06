@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Activity;
@@ -18,12 +19,15 @@ using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.ClrProfiler;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DuckTyping;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Vendors.MessagePack;
 using FluentAssertions;
 using Moq;
+using OpenTelemetry.Proto.Collector.Trace.V1;
+using OpenTelemetry.Proto.Common.V1;
 using Xunit;
 using SD = System.Diagnostics;
 
@@ -205,6 +209,64 @@ namespace Datadog.Trace.Tests.Activity
             exported.Tags["http.status_code"].Should().Be("202");
             exported.Tags["http.url"].Should().Be("https://example.test/items");
             exported.Tags["activity.only"].Should().Be("from-activity");
+        }
+
+        [Fact]
+        public async Task OtlpSerialization_ActivityIntOverride_EmitsSingleIntValueAttribute()
+        {
+            await using var tracer = CreateActivityBackedTracer(
+                new NameValueCollection
+                {
+                    { ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled, "1" },
+                });
+
+            var previous = SD.Activity.Current;
+            try
+            {
+                var httpTags = new HttpTags
+                {
+                    HttpMethod = "GET",
+                    HttpUrl = "https://example.test/otlp-int",
+                    HttpStatusCode = 200,
+                };
+
+                var span = tracer.StartSpan("http.request", tags: httpTags);
+                try
+                {
+                    span.OpenTelemetrySemanticsEnabled.Should().BeTrue();
+                    span.ActivityBackingStore.Should().NotBeNull();
+                    var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+
+                    // Override the typed int HttpStatusCode (200) via the Activity using the OTel attribute key.
+                    activity.SetTag(Tags.HttpResponseStatusCode, 204);
+                }
+                finally
+                {
+                    span.Finish();
+                }
+
+                var chunk = new TraceChunkModel(new SpanCollection([span]));
+                var serializer = new OtlpTracesProtobufSerializer();
+                var buffer = new byte[64 * 1024];
+                var written = serializer.SerializeSpans(ref buffer, 0, chunk, spanBufferOffset: 0, maxSize: buffer.Length);
+                written.Should().BeGreaterThan(0);
+                serializer.FinishBody(ref buffer, written, maxSize: buffer.Length);
+
+                var request = ExportTraceServiceRequest.Parser.ParseFrom(buffer, 0, written);
+                var otlpSpan = request.ResourceSpans.Should().ContainSingle().Subject
+                    .ScopeSpans.Should().ContainSingle().Subject
+                    .Spans.Should().ContainSingle().Subject;
+
+                var statusAttribute = otlpSpan.Attributes
+                    .Where(a => a.Key == Tags.HttpResponseStatusCode)
+                    .Should().ContainSingle().Subject;
+                statusAttribute.Value.ValueCase.Should().Be(AnyValue.ValueOneofCase.IntValue);
+                statusAttribute.Value.IntValue.Should().Be(204);
+            }
+            finally
+            {
+                SD.Activity.Current = previous;
+            }
         }
 
         [Fact]
@@ -586,11 +648,13 @@ namespace Datadog.Trace.Tests.Activity
             var previous = SD.Activity.Current;
             using var original = new SD.Activity("original.current.throwing").Start();
             var throwOnRestore = false;
+            var restoreCallbackCount = 0;
 
             void OnCurrentChanged(object? sender, SD.ActivityChangedEventArgs args)
             {
                 if (throwOnRestore && ReferenceEquals(args.Current, original))
                 {
+                    Interlocked.Increment(ref restoreCallbackCount);
                     throw new InvalidOperationException("Simulated CurrentChanged failure during restore");
                 }
             }
@@ -609,6 +673,8 @@ namespace Datadog.Trace.Tests.Activity
                     span.SpanId.Should().Be(reservedSpanId);
                     span.Tags.Should().BeSameAs(httpTags);
                     span.TagStorage.Should().BeSameAs(httpTags);
+                    restoreCallbackCount.Should().Be(1);
+                    SD.Activity.Current.Should().BeSameAs(original);
                     startedCount.Should().Be(0);
                     stoppedCount.Should().Be(0);
                 }
@@ -645,7 +711,7 @@ namespace Datadog.Trace.Tests.Activity
 
             var sourceStart = testSource.DuckCast<IActivitySourceStart>();
             var starter = new ActivityBackedReservedSpanIdStarter(
-                createActivity: (_, operationName, _, _, _, _, _) => new SD.Activity(operationName),
+                createActivity: (_, operationName, activityKind, _, _, _, _) => testSource.CreateActivity(operationName, (SD.ActivityKind)activityKind),
                 sourceStart: sourceStart);
 
             var previous = SD.Activity.Current;
@@ -658,6 +724,78 @@ namespace Datadog.Trace.Tests.Activity
                 var started = ActivityBackedFactory.TryStartWithReservedStarter(
                     starter,
                     operationName: "mismatched.trace",
+                    tags: new HttpTags { HttpMethod = "GET" },
+                    parent: null,
+                    activeParent: null,
+                    startTime: null,
+                    explicitTraceId: requestedTraceId,
+                    explicitSpanId: reservedSpanId,
+                    traceId128BitGenerationEnabled: true,
+                    out var backingStore,
+                    out _,
+                    out var traceId,
+                    out var spanId,
+                    out var rawTraceId,
+                    out var rawSpanId);
+
+                started.Should().BeFalse();
+                backingStore.Should().BeNull();
+                traceId.Should().Be(default(TraceId));
+                spanId.Should().Be(0UL);
+                rawTraceId.Should().BeNull();
+                rawSpanId.Should().BeNull();
+                SD.Activity.Current.Should().BeSameAs(original);
+                startedCount.Should().Be(0);
+                stoppedCount.Should().Be(0);
+            }
+            finally
+            {
+                original.Stop();
+                SD.Activity.Current = previous;
+            }
+        }
+
+        [Fact]
+        public void ReservedStart_Short16CharTraceId_FailsBeforeNotifyingListenersAndRestoresCurrent()
+        {
+            const string sourceName = "Datadog.Trace.Test.ShortTraceId";
+            using var testSource = new SD.ActivitySource(sourceName);
+            var startedCount = 0;
+            var stoppedCount = 0;
+            using var listener = new SD.ActivityListener
+            {
+                ShouldListenTo = source => source.Name == sourceName,
+                Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => SD.ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStarted = _ => Interlocked.Increment(ref startedCount),
+                ActivityStopped = _ => Interlocked.Increment(ref stoppedCount),
+            };
+            SD.ActivitySource.AddActivityListener(listener);
+
+            var traceIdField = typeof(SD.Activity).GetField("_traceId", BindingFlags.Instance | BindingFlags.NonPublic);
+            traceIdField.Should().NotBeNull();
+
+            const string shortTraceId = "0123456789abcdef";
+            var requestedTraceId = new TraceId(0, 0x0123456789abcdefUL);
+            const ulong reservedSpanId = 0x445566778899AABBUL;
+
+            var sourceStart = testSource.DuckCast<IActivitySourceStart>();
+            var starter = new ActivityBackedReservedSpanIdStarter(
+                createActivity: (_, operationName, activityKind, _, _, _, _) =>
+                {
+                    var activity = testSource.CreateActivity(operationName, (SD.ActivityKind)activityKind);
+                    activity.Should().NotBeNull();
+                    traceIdField!.SetValue(activity, shortTraceId);
+                    return activity;
+                },
+                sourceStart: sourceStart);
+
+            var previous = SD.Activity.Current;
+            using var original = new SD.Activity("original.before.short_trace").Start();
+            try
+            {
+                var started = ActivityBackedFactory.TryStartWithReservedStarter(
+                    starter,
+                    operationName: "short.trace",
                     tags: new HttpTags { HttpMethod = "GET" },
                     parent: null,
                     activeParent: null,
@@ -806,22 +944,29 @@ namespace Datadog.Trace.Tests.Activity
 
 #endif
 
-        private static TracerSettings CreateSettings(bool enabled)
+        private static TracerSettings CreateSettings(bool enabled, NameValueCollection? extraSettings = null)
         {
-            if (!enabled)
+            if (!enabled && extraSettings is null)
             {
                 return new TracerSettings();
             }
 
-            var collection = new NameValueCollection
+            var collection = new NameValueCollection();
+            if (enabled)
             {
-                { ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName },
-            };
+                collection.Add(ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName);
+            }
+
+            if (extraSettings is not null)
+            {
+                collection.Add(extraSettings);
+            }
+
             return new TracerSettings(new NameValueConfigurationSource(collection));
         }
 
-        private static ScopedTracer CreateActivityBackedTracer()
-            => TracerHelper.CreateWithFakeAgent(CreateSettings(enabled: true));
+        private static ScopedTracer CreateActivityBackedTracer(NameValueCollection? extraSettings = null)
+            => TracerHelper.CreateWithFakeAgent(CreateSettings(enabled: true, extraSettings));
 
 #if NET6_0_OR_GREATER
         private readonly struct TagCollector : IItemProcessor<string>, IItemProcessor<int>
