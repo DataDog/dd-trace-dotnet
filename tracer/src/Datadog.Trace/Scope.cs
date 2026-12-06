@@ -6,6 +6,7 @@
 #nullable enable
 
 using System;
+using Datadog.Trace.Activity;
 using Datadog.Trace.Logging;
 
 namespace Datadog.Trace
@@ -21,6 +22,7 @@ namespace Datadog.Trace
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<Scope>();
         private readonly IScopeManager _scopeManager;
         private bool _finishOnClose;
+        private object? _previousActivity;
 
         internal Scope(Scope? parent, Span span, IScopeManager scopeManager, bool finishOnClose)
         {
@@ -62,12 +64,126 @@ namespace Datadog.Trace
         /// </summary>
         internal void Close()
         {
+            var wasActive = ReferenceEquals(_scopeManager.Active, this);
+            var backingStore = wasActive ? Span.ActivityBackingStore : null;
+            var wasOwnedCurrent = backingStore is not null
+                                  && ReferenceEquals(ActivityBackedFactory.GetCurrentActivity(), backingStore.ActivityObject);
+            var resolvedRestore = backingStore is not null
+                ? ResolveRestoreActivity(_finishOnClose ? backingStore.ActivityObject : null)
+                : null;
+
+            if (backingStore is not null
+                && !wasOwnedCurrent
+                && !_finishOnClose
+                && !Span.IsFinished
+                && !ActivityBackedFactory.IsActivityStopped(backingStore.ActivityObject))
+            {
+                ActivityBackedFactory.PushDetachedRestore(backingStore, resolvedRestore);
+            }
+
             _scopeManager.Close(this);
 
             if (_finishOnClose)
             {
-                Span.Finish();
+                if (backingStore is not null)
+                {
+                    Span.Finish(Span.Context.TraceContext.Clock.ElapsedSince(Span.StartTime), resolvedRestore, hasRestoreOverride: true);
+                }
+                else
+                {
+                    Span.Finish();
+                }
             }
+
+            if (wasOwnedCurrent)
+            {
+                var currentAfter = ActivityBackedFactory.GetCurrentActivity();
+                if (ReferenceEquals(currentAfter, backingStore!.ActivityObject) || (_finishOnClose && currentAfter is null))
+                {
+                    var safeRestore = ActivityBackedFactory.FindRunningActivityOrNull(resolvedRestore);
+                    if (!ReferenceEquals(currentAfter, safeRestore))
+                    {
+                        ActivityBackedFactory.SetCurrentActivity(safeRestore);
+                    }
+                }
+            }
+        }
+
+        internal void OnActivated()
+        {
+            if (Span.ActivityBackingStore is { } backingStore)
+            {
+                _previousActivity = ActivityBackedFactory.GetCurrentActivity();
+                if (!ReferenceEquals(_previousActivity, backingStore.ActivityObject))
+                {
+                    ActivityBackedFactory.SetCurrentActivity(backingStore.ActivityObject);
+                }
+            }
+        }
+
+        internal object? ResolveRestoreActivity(object? excludingActivity = null)
+        {
+            var scope = this;
+            var scopeDepth = 0;
+            while (scope is not null && scopeDepth < ActivityBackedFactory.MaxParentWalkDepth)
+            {
+                var candidate = scope._previousActivity;
+                if (candidate is null)
+                {
+                    return null;
+                }
+
+                // Walk any stopped (or about-to-stop) external Activity.Parent chain, checking at each
+                // unusable node whether an ancestor Scope (possibly across intervening standard scopes)
+                // owns it so we can continue restoring past Datadog-owned Activities whose Activity.Parent is null.
+                var current = candidate;
+                var activityDepth = 0;
+                var jumpedToAncestor = false;
+                while (current is not null && activityDepth < ActivityBackedFactory.MaxParentWalkDepth)
+                {
+                    if (!ReferenceEquals(current, excludingActivity)
+                        && !ActivityBackedFactory.IsActivityStopped(current))
+                    {
+                        return current;
+                    }
+
+                    var ownerScope = FindAncestorOwningActivity(scope.Parent, current);
+                    if (ownerScope is not null)
+                    {
+                        scope = ownerScope;
+                        scopeDepth++;
+                        jumpedToAncestor = true;
+                        break;
+                    }
+
+                    current = ActivityBackedFactory.GetParentActivity(current);
+                    activityDepth++;
+                }
+
+                if (!jumpedToAncestor)
+                {
+                    return null;
+                }
+            }
+
+            return null;
+        }
+
+        private static Scope? FindAncestorOwningActivity(Scope? scope, object activity)
+        {
+            var depth = 0;
+            while (scope is not null && depth < ActivityBackedFactory.MaxParentWalkDepth)
+            {
+                if (ReferenceEquals(scope.Span.ActivityBackingStore?.ActivityObject, activity))
+                {
+                    return scope;
+                }
+
+                scope = scope.Parent;
+                depth++;
+            }
+
+            return null;
         }
 
         internal void SetFinishOnClose(bool finishOnClose)
