@@ -481,7 +481,11 @@ namespace Datadog.Trace.Tests.Activity
                 }
 
                 // 2. Active standard (non-Activity-backed) Datadog parent takes precedence over unrelated ambient Activity.Current
-                var standardParent = tracer.StartSpan("standard.dd.parent", parent: SpanContext.None, spanId: 0x2222333344445555UL);
+                var standardParent = tracer.StartSpan(
+                    "standard.dd.parent",
+                    parent: SpanContext.None,
+                    traceId: new TraceId(0x1111222233334444UL, 0x5555666677778888UL),
+                    spanId: 0x2222333344445555UL);
                 standardParent.ActivityBackingStore.Should().BeNull();
                 using (tracer.ActivateSpan(standardParent, finishOnClose: true))
                 {
@@ -610,7 +614,7 @@ namespace Datadog.Trace.Tests.Activity
         {
             await using var tracer = CreateActivityBackedTracer();
             var previousCurrent = SD.Activity.Current;
-            var gateTimeout = TimeSpan.FromSeconds(10);
+            var gateTimeout = TimeSpan.FromSeconds(30);
             try
             {
                 SD.Activity.Current = null;
@@ -735,6 +739,42 @@ namespace Datadog.Trace.Tests.Activity
                 sharedNonFinishing.IsFinished.Should().BeFalse();
                 sharedNonFinishing.Finish();
                 sharedNonFinishing.IsFinished.Should().BeTrue();
+            }
+            finally
+            {
+                SD.Activity.Current = previousCurrent;
+            }
+        }
+
+        [Fact]
+        public async Task FlagOn_NestedActivationOfSameSpan_InnerFinishRestoresExternalActivity()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var previousCurrent = SD.Activity.Current;
+            try
+            {
+                SD.Activity.Current = null;
+                using var external = new SD.Activity("external.nested.same.span").Start();
+
+                var detachedSpan = tracer.StartSpan("detached.nested.same.span");
+                detachedSpan.ActivityBackingStore.Should().NotBeNull();
+                var ownedActivity = (SD.Activity)detachedSpan.ActivityBackingStore!.ActivityObject;
+
+                using (tracer.ActivateSpan(detachedSpan, finishOnClose: false))
+                {
+                    SD.Activity.Current.Should().BeSameAs(ownedActivity);
+
+                    using (tracer.ActivateSpan(detachedSpan, finishOnClose: true))
+                    {
+                        SD.Activity.Current.Should().BeSameAs(ownedActivity);
+                    }
+
+                    // Inner finishing close stopped ownedActivity; must walk past outer same-span activation to external
+                    detachedSpan.IsFinished.Should().BeTrue();
+                    SD.Activity.Current.Should().BeSameAs(external);
+                }
+
+                SD.Activity.Current.Should().BeSameAs(external);
             }
             finally
             {

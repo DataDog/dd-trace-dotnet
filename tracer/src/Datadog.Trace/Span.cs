@@ -504,6 +504,9 @@ namespace Datadog.Trace
 
                 if (_activityBackingStore is not null)
                 {
+                    // Always clear any execution-flow-local detached restore entry for this backing store
+                    // so finished stores and ambient Activities are never retained in long-lived flows.
+                    var detachedRestore = ActivityBackedFactory.TakeDetachedRestore(_activityBackingStore);
                     object restoreActivity;
                     if (hasRestoreOverride)
                     {
@@ -513,11 +516,11 @@ namespace Datadog.Trace
                              && tracer.TracerManager.ScopeManager.Active is { } activeScope
                              && ReferenceEquals(activeScope.Span, this))
                     {
-                        restoreActivity = activeScope.ResolveRestoreActivity();
+                        restoreActivity = activeScope.ResolveRestoreActivity(_activityBackingStore.ActivityObject);
                     }
                     else
                     {
-                        restoreActivity = ActivityBackedFactory.TakeDetachedRestore(_activityBackingStore);
+                        restoreActivity = detachedRestore;
                     }
 
                     _activityBackingStore.Finish(duration, restoreActivity);

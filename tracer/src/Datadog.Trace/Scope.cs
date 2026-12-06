@@ -68,7 +68,9 @@ namespace Datadog.Trace
             var backingStore = wasActive ? Span.ActivityBackingStore : null;
             var wasOwnedCurrent = backingStore is not null
                                   && ReferenceEquals(ActivityBackedFactory.GetCurrentActivity(), backingStore.ActivityObject);
-            var resolvedRestore = backingStore is not null ? ResolveRestoreActivity() : null;
+            var resolvedRestore = backingStore is not null
+                ? ResolveRestoreActivity(_finishOnClose ? backingStore.ActivityObject : null)
+                : null;
 
             if (backingStore is not null && !wasOwnedCurrent && !_finishOnClose)
             {
@@ -115,7 +117,7 @@ namespace Datadog.Trace
             }
         }
 
-        internal object? ResolveRestoreActivity()
+        internal object? ResolveRestoreActivity(object? excludingActivity = null)
         {
             var scope = this;
             var scopeDepth = 0;
@@ -127,15 +129,16 @@ namespace Datadog.Trace
                     return null;
                 }
 
-                // Walk any stopped external Activity.Parent chain, checking at each stopped node
-                // whether an ancestor Scope (possibly across intervening standard scopes) owns it so
-                // we can continue restoring past Datadog-owned Activities whose Activity.Parent is null.
+                // Walk any stopped (or about-to-stop) external Activity.Parent chain, checking at each
+                // unusable node whether an ancestor Scope (possibly across intervening standard scopes)
+                // owns it so we can continue restoring past Datadog-owned Activities whose Activity.Parent is null.
                 var current = candidate;
                 var activityDepth = 0;
                 var jumpedToAncestor = false;
                 while (current is not null && activityDepth < ActivityBackedFactory.MaxParentWalkDepth)
                 {
-                    if (!ActivityBackedFactory.IsActivityStopped(current))
+                    if (!ReferenceEquals(current, excludingActivity)
+                        && !ActivityBackedFactory.IsActivityStopped(current))
                     {
                         return current;
                     }
