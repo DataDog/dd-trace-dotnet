@@ -72,7 +72,11 @@ namespace Datadog.Trace
                 ? ResolveRestoreActivity(_finishOnClose ? backingStore.ActivityObject : null)
                 : null;
 
-            if (backingStore is not null && !wasOwnedCurrent && !_finishOnClose)
+            if (backingStore is not null
+                && !wasOwnedCurrent
+                && !_finishOnClose
+                && !Span.IsFinished
+                && !ActivityBackedFactory.IsActivityStopped(backingStore.ActivityObject))
             {
                 ActivityBackedFactory.PushDetachedRestore(backingStore, resolvedRestore);
             }

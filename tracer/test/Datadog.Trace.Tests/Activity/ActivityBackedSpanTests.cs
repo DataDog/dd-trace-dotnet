@@ -775,6 +775,7 @@ namespace Datadog.Trace.Tests.Activity
                 }
 
                 SD.Activity.Current.Should().BeSameAs(external);
+                ActivityBackedFactory.TakeDetachedRestore(detachedSpan.ActivityBackingStore!).Should().BeNull();
             }
             finally
             {
