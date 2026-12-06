@@ -75,9 +75,24 @@ namespace Datadog.Trace.Activity
 
         // Reads Activity.Events live on every enumeration, including after stop callbacks.
         // No second event list or completion-time snapshot is retained by Datadog.
-        internal IReadOnlyCollection<SpanEvent>? Events => ActivityBackedFactory.HasEvents(_activity)
-            ? _events ??= new ActivityEventCollection(_activity)
-            : null;
+        internal IReadOnlyCollection<SpanEvent>? Events
+        {
+            get
+            {
+                if (!ActivityBackedFactory.HasEvents(_activity))
+                {
+                    return null;
+                }
+
+                return Volatile.Read(ref _events) ?? CreateEventsCollection();
+
+                ActivityEventCollection CreateEventsCollection()
+                {
+                    var created = new ActivityEventCollection(_activity);
+                    return Interlocked.CompareExchange(ref _events, created, null) ?? created;
+                }
+            }
+        }
 
         internal string ResourceName
         {

@@ -13,7 +13,6 @@ using System.Reflection.Emit;
 using System.Threading;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Handlers;
-using Datadog.Trace.Activity.Helpers;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Util;
@@ -58,12 +57,13 @@ namespace Datadog.Trace.Activity
 
         internal static bool HasEvents(IActivity5 activity)
         {
-            if (!activity.HasEvents())
+            var events = activity.Events;
+            if (events is null or Array { Length: 0 })
             {
                 return false;
             }
 
-            if (Runtime.Value is { EmptyEvents: { } emptyEvents } && ReferenceEquals(activity.Events, emptyEvents))
+            if (Runtime.Value is { EmptyEvents: { } emptyEvents } && ReferenceEquals(events, emptyEvents))
             {
                 return false;
             }

@@ -811,8 +811,7 @@ public class SpanMessagePackFormatterTests
 
 #if NET6_0_OR_GREATER
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [CombinatorialData]
     public async Task ActivityBackedSpan_LiveEventsFromBothApisAndStopCallback_AreSerialized(bool nativeSpanEventsEnabled)
     {
         var discoveryService = new DiscoveryServiceMock();
