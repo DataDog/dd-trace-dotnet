@@ -6,6 +6,7 @@
 #nullable enable
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
@@ -56,8 +57,10 @@ namespace Datadog.Trace.Activity
             => Runtime.Value is { } runtime && runtime.IsActivityStopped(activity);
 
         internal static bool HasEvents(IActivity5 activity)
+            => HasEvents(activity.Events);
+
+        internal static bool HasEvents([NotNullWhen(true)] IEnumerable? events)
         {
-            var events = activity.Events;
             if (events is null or Array { Length: 0 })
             {
                 return false;
@@ -826,21 +829,19 @@ namespace Datadog.Trace.Activity
 
         private static object? CaptureSharedEmptyEvents(Type activityType)
         {
-            var eventsProperty = activityType.GetProperty("Events", BindingFlags.Public | BindingFlags.Instance);
-            if (eventsProperty is null)
+            const string probeOperationName = "Datadog.Trace.EmptyEventsProbe";
+            var probe1 = Activator.CreateInstance(activityType, [probeOperationName]);
+            var probe2 = Activator.CreateInstance(activityType, [probeOperationName]);
+            if (probe1 is null
+                || probe2 is null
+                || !probe1.TryDuckCast<IActivity5>(out var activity1)
+                || !probe2.TryDuckCast<IActivity5>(out var activity2))
             {
                 return null;
             }
 
-            var probe1 = Activator.CreateInstance(activityType, [string.Empty]);
-            var probe2 = Activator.CreateInstance(activityType, [string.Empty]);
-            if (probe1 is null || probe2 is null)
-            {
-                return null;
-            }
-
-            var events1 = eventsProperty.GetValue(probe1);
-            var events2 = eventsProperty.GetValue(probe2);
+            var events1 = activity1.Events;
+            var events2 = activity2.Events;
             return events1 is not null && ReferenceEquals(events1, events2) ? events1 : null;
         }
 

@@ -30,12 +30,12 @@ namespace Datadog.Trace.Activity
         {
             get
             {
-                if (!ActivityBackedFactory.HasEvents(_activity))
+                var events = _activity.Events;
+                if (!ActivityBackedFactory.HasEvents(events))
                 {
                     return 0;
                 }
 
-                var events = _activity.Events;
                 if (events is ICollection collection)
                 {
                     return collection.Count;
@@ -61,12 +61,13 @@ namespace Datadog.Trace.Activity
 
         public IEnumerator<SpanEvent> GetEnumerator()
         {
-            if (!ActivityBackedFactory.HasEvents(_activity))
+            var events = _activity.Events;
+            if (!ActivityBackedFactory.HasEvents(events))
             {
                 yield break;
             }
 
-            foreach (var item in _activity.Events)
+            foreach (var item in events)
             {
                 if (item is null || !item.TryDuckCast<ActivityEvent>(out var activityEvent))
                 {
