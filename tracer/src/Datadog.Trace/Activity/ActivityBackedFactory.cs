@@ -16,6 +16,8 @@ using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Handlers;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
+using Datadog.Trace.Tagging;
 using Datadog.Trace.Util;
 
 namespace Datadog.Trace.Activity
@@ -31,9 +33,11 @@ namespace Datadog.Trace.Activity
         private delegate object? StartActivityDelegate(
             object source,
             string operationName,
+            int activityKind,
             string? traceParent,
             string? traceState,
             bool isRemote,
+            string? explicitRootTraceParent,
             DateTimeOffset startTime);
 
         private delegate void AddEventDelegate(
@@ -136,10 +140,264 @@ namespace Datadog.Trace.Activity
 
         internal static bool TryStart(
             string operationName,
+            ITags? tags,
             ISpanContext? parent,
             ISpanContext? activeParent,
             DateTimeOffset? startTime,
             TraceId explicitTraceId,
+            ulong explicitSpanId,
+            bool traceId128BitGenerationEnabled,
+            [NotNullWhen(true)] out ActivityBackingStore? backingStore,
+            out ISpanContext? resolvedParent,
+            out TraceId traceId,
+            out ulong spanId,
+            [NotNullWhen(true)] out string? rawTraceId,
+            [NotNullWhen(true)] out string? rawSpanId)
+            => TryStartWithReservedStarter(
+                Runtime.Value?.ReservedSpanIdStarter,
+                operationName,
+                tags,
+                parent,
+                activeParent,
+                startTime,
+                explicitTraceId,
+                explicitSpanId,
+                traceId128BitGenerationEnabled,
+                out backingStore,
+                out resolvedParent,
+                out traceId,
+                out spanId,
+                out rawTraceId,
+                out rawSpanId);
+
+        [TestingAndPrivateOnly]
+        internal static bool TryStartWithReservedStarter(
+            ActivityBackedReservedSpanIdStarter? reservedSpanIdStarter,
+            string operationName,
+            ITags? tags,
+            ISpanContext? parent,
+            ISpanContext? activeParent,
+            DateTimeOffset? startTime,
+            TraceId explicitTraceId,
+            ulong explicitSpanId,
+            bool traceId128BitGenerationEnabled,
+            [NotNullWhen(true)] out ActivityBackingStore? backingStore,
+            out ISpanContext? resolvedParent,
+            out TraceId traceId,
+            out ulong spanId,
+            [NotNullWhen(true)] out string? rawTraceId,
+            [NotNullWhen(true)] out string? rawSpanId)
+        {
+            var runtime = Runtime.Value;
+            if (runtime is null)
+            {
+                backingStore = null;
+                resolvedParent = parent;
+                traceId = default;
+                spanId = 0;
+                rawTraceId = null;
+                rawSpanId = null;
+                return false;
+            }
+
+            return TryStartCore(
+                runtime,
+                reservedSpanIdStarter,
+                operationName,
+                tags,
+                parent,
+                activeParent,
+                startTime,
+                explicitTraceId,
+                explicitSpanId,
+                traceId128BitGenerationEnabled,
+                out backingStore,
+                out resolvedParent,
+                out traceId,
+                out spanId,
+                out rawTraceId,
+                out rawSpanId);
+        }
+
+        internal static bool TryEmitParentContextSetup(
+            ILGenerator il,
+            Type activityContextType,
+            LocalBuilder contextLocal,
+            Label readyLabel,
+            Label returnNullLabel)
+        {
+            var activityContextByRef = activityContextType.MakeByRefType();
+
+            // DiagnosticSource 7+ provides TryParse(string?, string?, bool, out ActivityContext).
+            // DiagnosticSource 6 provides TryParse(string?, string?, out ActivityContext) + 5-arg ctor for isRemote.
+            var tryParse4 = activityContextType.GetMethod(
+                "TryParse",
+                BindingFlags.Public | BindingFlags.Static,
+                binder: null,
+                [typeof(string), typeof(string), typeof(bool), activityContextByRef],
+                modifiers: null);
+
+            var tryParse3 = tryParse4 is null
+                ? activityContextType.GetMethod(
+                    "TryParse",
+                    BindingFlags.Public | BindingFlags.Static,
+                    binder: null,
+                    [typeof(string), typeof(string), activityContextByRef],
+                    modifiers: null)
+                : null;
+
+            ConstructorInfo? contextCtor5 = null;
+            foreach (var ctor in activityContextType.GetConstructors(BindingFlags.Public | BindingFlags.Instance))
+            {
+                var parameters = ctor.GetParameters();
+                if (parameters.Length == 5
+                    && parameters[3].ParameterType == typeof(string)
+                    && parameters[4].ParameterType == typeof(bool))
+                {
+                    contextCtor5 = ctor;
+                    break;
+                }
+            }
+
+            var getTraceId = activityContextType.GetProperty("TraceId", BindingFlags.Public | BindingFlags.Instance)?.GetMethod;
+            var getSpanId = activityContextType.GetProperty("SpanId", BindingFlags.Public | BindingFlags.Instance)?.GetMethod;
+            var getTraceFlags = activityContextType.GetProperty("TraceFlags", BindingFlags.Public | BindingFlags.Instance)?.GetMethod;
+            var getTraceState = activityContextType.GetProperty("TraceState", BindingFlags.Public | BindingFlags.Instance)?.GetMethod;
+
+            if ((tryParse4 is null && tryParse3 is null)
+                || contextCtor5 is null
+                || getTraceId is null)
+            {
+                return false;
+            }
+
+            var ctorParameters = contextCtor5.GetParameters();
+            var spanIdType = ctorParameters[1].ParameterType;
+            var traceFlagsType = ctorParameters[2].ParameterType;
+            if (ctorParameters[0].ParameterType != getTraceId.ReturnType
+                || !spanIdType.IsValueType
+                || !traceFlagsType.IsEnum
+                || Enum.GetUnderlyingType(traceFlagsType) != typeof(int))
+            {
+                return false;
+            }
+
+            if (tryParse4 is null && (tryParse3 is null || getSpanId is null || getTraceFlags is null || getTraceState is null))
+            {
+                return false;
+            }
+
+            var emptySpanIdLocal = il.DeclareLocal(spanIdType);
+            var checkExplicitRootLabel = il.DefineLabel();
+
+            // Initialize parentContext = default(ActivityContext)
+            il.Emit(OpCodes.Ldloca_S, contextLocal);
+            il.Emit(OpCodes.Initobj, activityContextType);
+
+            // if (traceParent == null) goto checkExplicitRootLabel;
+            il.Emit(OpCodes.Ldarg_3);
+            il.Emit(OpCodes.Brfalse, checkExplicitRootLabel);
+
+            if (tryParse4 is not null)
+            {
+                // if (!ActivityContext.TryParse(traceParent, traceState, isRemote, out contextLocal)) return null;
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Ldarg_S, (byte)4);
+                il.Emit(OpCodes.Ldarg_S, (byte)5);
+                il.Emit(OpCodes.Ldloca_S, contextLocal);
+                il.EmitCall(OpCodes.Call, tryParse4, null);
+                il.Emit(OpCodes.Brfalse, returnNullLabel);
+                il.Emit(OpCodes.Br, readyLabel);
+            }
+            else if (tryParse3 is not null && getSpanId is not null && getTraceFlags is not null && getTraceState is not null)
+            {
+                // if (!ActivityContext.TryParse(traceParent, traceState, out contextLocal)) return null;
+                // if (isRemote)
+                //     contextLocal = new ActivityContext(contextLocal.TraceId, contextLocal.SpanId, contextLocal.TraceFlags, contextLocal.TraceState, isRemote: true);
+                il.Emit(OpCodes.Ldarg_3);
+                il.Emit(OpCodes.Ldarg_S, (byte)4);
+                il.Emit(OpCodes.Ldloca_S, contextLocal);
+                il.EmitCall(OpCodes.Call, tryParse3, null);
+                il.Emit(OpCodes.Brfalse, returnNullLabel);
+
+                il.Emit(OpCodes.Ldarg_S, (byte)5);
+                il.Emit(OpCodes.Brfalse, readyLabel);
+
+                il.Emit(OpCodes.Ldloca_S, contextLocal);
+                il.EmitCall(OpCodes.Call, getTraceId, null);
+                il.Emit(OpCodes.Ldloca_S, contextLocal);
+                il.EmitCall(OpCodes.Call, getSpanId, null);
+                il.Emit(OpCodes.Ldloca_S, contextLocal);
+                il.EmitCall(OpCodes.Call, getTraceFlags, null);
+                il.Emit(OpCodes.Ldloca_S, contextLocal);
+                il.EmitCall(OpCodes.Call, getTraceState, null);
+                il.Emit(OpCodes.Ldc_I4_1);
+                il.Emit(OpCodes.Newobj, contextCtor5);
+                il.Emit(OpCodes.Stloc, contextLocal);
+                il.Emit(OpCodes.Br, readyLabel);
+            }
+            else
+            {
+                return false;
+            }
+
+            il.MarkLabel(checkExplicitRootLabel);
+
+            // if (explicitRootTraceParent == null) goto readyLabel;
+            il.Emit(OpCodes.Ldarg_S, (byte)6);
+            il.Emit(OpCodes.Brfalse, readyLabel);
+
+            // Parse explicitRootTraceParent via TryParse, then construct
+            // new ActivityContext(parsed.TraceId, default(ActivitySpanId), ActivityTraceFlags.None, null, isRemote: false)
+            // so root samplers see the explicit trace ID without inventing a parent span.
+            if (tryParse4 is not null)
+            {
+                il.Emit(OpCodes.Ldarg_S, (byte)6);
+                il.Emit(OpCodes.Ldnull);
+                il.Emit(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Ldloca_S, contextLocal);
+                il.EmitCall(OpCodes.Call, tryParse4, null);
+                il.Emit(OpCodes.Brfalse, returnNullLabel);
+            }
+            else if (tryParse3 is not null)
+            {
+                il.Emit(OpCodes.Ldarg_S, (byte)6);
+                il.Emit(OpCodes.Ldnull);
+                il.Emit(OpCodes.Ldloca_S, contextLocal);
+                il.EmitCall(OpCodes.Call, tryParse3, null);
+                il.Emit(OpCodes.Brfalse, returnNullLabel);
+            }
+            else
+            {
+                return false;
+            }
+
+            il.Emit(OpCodes.Ldloca_S, emptySpanIdLocal);
+            il.Emit(OpCodes.Initobj, spanIdType);
+
+            il.Emit(OpCodes.Ldloca_S, contextLocal);
+            il.EmitCall(OpCodes.Call, getTraceId, null);
+            il.Emit(OpCodes.Ldloc, emptySpanIdLocal);
+            il.Emit(OpCodes.Ldc_I4_0);
+            il.Emit(OpCodes.Ldnull);
+            il.Emit(OpCodes.Ldc_I4_0);
+            il.Emit(OpCodes.Newobj, contextCtor5);
+            il.Emit(OpCodes.Stloc, contextLocal);
+
+            il.MarkLabel(readyLabel);
+            return true;
+        }
+
+        private static bool TryStartCore(
+            ActivityRuntime runtime,
+            ActivityBackedReservedSpanIdStarter? reservedSpanIdStarter,
+            string operationName,
+            ITags? tags,
+            ISpanContext? parent,
+            ISpanContext? activeParent,
+            DateTimeOffset? startTime,
+            TraceId explicitTraceId,
+            ulong explicitSpanId,
             bool traceId128BitGenerationEnabled,
             [NotNullWhen(true)] out ActivityBackingStore? backingStore,
             out ISpanContext? resolvedParent,
@@ -155,13 +413,7 @@ namespace Datadog.Trace.Activity
             rawTraceId = null;
             rawSpanId = null;
 
-            if (explicitTraceId != TraceId.Zero && (parent is null || ReferenceEquals(parent, SpanContext.None)))
-            {
-                return false;
-            }
-
-            var runtime = Runtime.Value;
-            if (runtime is null)
+            if (explicitSpanId != 0 && reservedSpanIdStarter is null)
             {
                 return false;
             }
@@ -171,7 +423,9 @@ namespace Datadog.Trace.Activity
                     parent,
                     activeParent,
                     previousCurrent,
+                    explicitTraceId,
                     out resolvedParent,
+                    out var expectedTraceId,
                     out var traceParent,
                     out var traceState,
                     out var isRemote))
@@ -181,14 +435,28 @@ namespace Datadog.Trace.Activity
             }
 
             // Preserve 64-bit root trace ID generation when 128-bit generation is disabled.
-            if (traceParent is null && !traceId128BitGenerationEnabled)
+            if (traceParent is null && explicitTraceId == TraceId.Zero && !traceId128BitGenerationEnabled)
             {
                 resolvedParent = parent;
                 return false;
             }
 
             var effectiveStartTime = startTime ?? TraceClock.Instance.UtcNow;
+            var activityKind = GetActivityKind(tags);
+            var explicitRootTraceParent = traceParent is null && explicitTraceId != TraceId.Zero
+                ? FormatTraceParent(
+                    HexString.ToHexString(explicitTraceId, pad16To32: true, lowerCase: true),
+                    "0000000000000001",
+                    "00")
+                : null;
+
+            if (traceParent is null && explicitTraceId != TraceId.Zero)
+            {
+                expectedTraceId = explicitTraceId;
+            }
+
             IActivity6? activity6 = null;
+            var started = false;
 
             try
             {
@@ -197,37 +465,77 @@ namespace Datadog.Trace.Activity
                     runtime.SetCurrentActivity(null);
                 }
 
-                var createdActivity = runtime.StartActivity(
-                    runtime.Source,
-                    operationName ?? string.Empty,
-                    traceParent,
-                    traceState,
-                    isRemote,
-                    effectiveStartTime);
-
-                if (createdActivity is null || !createdActivity.TryDuckCast<IActivity6>(out activity6))
+                if (explicitSpanId != 0)
                 {
-                    resolvedParent = parent;
-                    return false;
+                    if (reservedSpanIdStarter is null
+                        || !reservedSpanIdStarter.TryStartReserved(
+                            runtime.Source,
+                            operationName ?? string.Empty,
+                            activityKind,
+                            traceParent,
+                            traceState,
+                            isRemote,
+                            explicitRootTraceParent,
+                            effectiveStartTime,
+                            expectedTraceId,
+                            explicitSpanId,
+                            runtime.GetCurrentActivity,
+                            runtime.SetCurrentActivity,
+                            out activity6,
+                            out traceId,
+                            out spanId,
+                            out rawTraceId,
+                            out rawSpanId,
+                            out started))
+                    {
+                        resolvedParent = parent;
+                        traceId = default;
+                        spanId = 0;
+                        rawTraceId = null;
+                        rawSpanId = null;
+                        return false;
+                    }
+                }
+                else
+                {
+                    var createdActivity = runtime.StartActivity(
+                        runtime.Source,
+                        operationName ?? string.Empty,
+                        activityKind,
+                        traceParent,
+                        traceState,
+                        isRemote,
+                        explicitRootTraceParent,
+                        effectiveStartTime);
+
+                    if (createdActivity is null || !createdActivity.TryDuckCast<IActivity6>(out activity6))
+                    {
+                        resolvedParent = parent;
+                        return false;
+                    }
+
+                    started = true;
+
+                    if (activity6.TraceId is not { Length: 32 } activityTraceId
+                        || activity6.SpanId is not { Length: 16 } activitySpanId
+                        || !HexString.TryParseTraceId(activityTraceId, out traceId)
+                        || traceId == TraceId.Zero
+                        || (expectedTraceId != TraceId.Zero && traceId != expectedTraceId)
+                        || !HexString.TryParseUInt64(activitySpanId, out spanId)
+                        || spanId == 0)
+                    {
+                        activity6.Stop();
+
+                        resolvedParent = parent;
+                        traceId = default;
+                        spanId = 0;
+                        return false;
+                    }
+
+                    rawTraceId = activityTraceId;
+                    rawSpanId = activitySpanId;
                 }
 
-                if (activity6.TraceId is not { } activityTraceId
-                    || activity6.SpanId is not { } activitySpanId
-                    || !HexString.TryParseTraceId(activityTraceId, out traceId)
-                    || traceId == TraceId.Zero
-                    || !HexString.TryParseUInt64(activitySpanId, out spanId)
-                    || spanId == 0)
-                {
-                    activity6.Stop();
-
-                    resolvedParent = parent;
-                    traceId = default;
-                    spanId = 0;
-                    return false;
-                }
-
-                rawTraceId = activityTraceId;
-                rawSpanId = activitySpanId;
                 backingStore = new ActivityBackingStore(activity6);
                 return true;
             }
@@ -235,7 +543,7 @@ namespace Datadog.Trace.Activity
             {
                 Log.Error(ex, "Unable to create Activity-backed span; using Datadog span storage");
 
-                if (activity6 is not null)
+                if (started && activity6 is not null)
                 {
                     try
                     {
@@ -257,23 +565,42 @@ namespace Datadog.Trace.Activity
             }
             finally
             {
-                var safePrevious = FindRunningActivityOrNull(previousCurrent);
-                if (!ReferenceEquals(runtime.GetCurrentActivity(), safePrevious))
+                try
                 {
-                    runtime.SetCurrentActivity(safePrevious);
+                    var safePrevious = FindRunningActivityOrNull(previousCurrent);
+                    if (!ReferenceEquals(runtime.GetCurrentActivity(), safePrevious))
+                    {
+                        runtime.SetCurrentActivity(safePrevious);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "Error restoring Activity.Current after creating Activity-backed span");
                 }
             }
         }
+
+        private static int GetActivityKind(ITags? tags) => tags?.GetTag(Tags.SpanKind) switch
+        {
+            SpanKinds.Server => (int)ActivityKind.Server,
+            SpanKinds.Client => (int)ActivityKind.Client,
+            SpanKinds.Producer => (int)ActivityKind.Producer,
+            SpanKinds.Consumer => (int)ActivityKind.Consumer,
+            _ => (int)ActivityKind.Internal,
+        };
 
         private static bool TryResolveParentContext(
             ISpanContext? parent,
             ISpanContext? activeParent,
             object? ambientActivityObject,
+            TraceId explicitTraceId,
             out ISpanContext? resolvedParent,
+            out TraceId parentTraceId,
             out string? traceParent,
             out string? traceState,
             out bool isRemote)
         {
+            parentTraceId = default;
             traceParent = null;
             traceState = null;
             isRemote = false;
@@ -289,7 +616,7 @@ namespace Datadog.Trace.Activity
             if (parent is not null)
             {
                 resolvedParent = parent;
-                return TryBuildTraceParent(parent, out traceParent, out traceState, out isRemote);
+                return TryBuildTraceParent(parent, out parentTraceId, out traceParent, out traceState, out isRemote);
             }
 
             // 3. Active Datadog parent
@@ -301,7 +628,7 @@ namespace Datadog.Trace.Activity
                     return true;
                 }
 
-                return TryBuildTraceParent(activeParent, out traceParent, out traceState, out isRemote);
+                return TryBuildTraceParent(activeParent, out parentTraceId, out traceParent, out traceState, out isRemote);
             }
 
             // 4. Ambient W3C Activity.Current
@@ -312,10 +639,12 @@ namespace Datadog.Trace.Activity
                 && ambientActivity.SpanId is { Length: 16 } ambientRawSpanId
                 && HexString.TryParseTraceId(ambientRawTraceId, out var ambientTraceId)
                 && ambientTraceId != TraceId.Zero
+                && (explicitTraceId == TraceId.Zero || ambientTraceId == explicitTraceId)
                 && HexString.TryParseUInt64(ambientRawSpanId, out var ambientSpanId)
                 && ambientSpanId != 0)
             {
                 var sampled = (ambientActivity.ActivityTraceFlags & ActivityTraceFlags.Recorded) != 0 ? "01" : "00";
+                parentTraceId = ambientTraceId;
                 traceParent = FormatTraceParent(ambientRawTraceId, ambientRawSpanId, sampled);
                 traceState = ambientActivity.TraceStateString;
                 isRemote = false;
@@ -330,10 +659,12 @@ namespace Datadog.Trace.Activity
 
         private static bool TryBuildTraceParent(
             ISpanContext parent,
+            out TraceId parentTraceId,
             [NotNullWhen(true)] out string? traceParent,
             out string? traceState,
             out bool isRemote)
         {
+            parentTraceId = default;
             traceParent = null;
             traceState = null;
             isRemote = false;
@@ -343,7 +674,6 @@ namespace Datadog.Trace.Activity
                 return false;
             }
 
-            TraceId parentTraceId;
             var sampled = "00";
 
             if (parent is SpanContext spanContext)
@@ -416,6 +746,7 @@ namespace Datadog.Trace.Activity
                 var activityLinkType = assembly.GetType("System.Diagnostics.ActivityLink", throwOnError: false);
                 var activityEventType = assembly.GetType("System.Diagnostics.ActivityEvent", throwOnError: false);
                 var activityTagsCollectionType = assembly.GetType("System.Diagnostics.ActivityTagsCollection", throwOnError: false);
+                var activityIdFormatType = assembly.GetType("System.Diagnostics.ActivityIdFormat", throwOnError: false);
 
                 if (activitySourceType is null
                     || activityListenerType is null
@@ -443,7 +774,7 @@ namespace Datadog.Trace.Activity
                     return null;
                 }
 
-                var emptyEvents = CaptureSharedEmptyEvents(activityType);
+                var emptyEvents = CaptureSharedEmptyEvents(activityType, out var probeActivity);
 
                 var listener = Activator.CreateInstance(activityListenerType);
                 if (listener is null || !listener.TryDuckCast<IActivityListener>(out var listenerProxy))
@@ -491,7 +822,16 @@ namespace Datadog.Trace.Activity
                     return null;
                 }
 
-                return new ActivityRuntime(source, listener, getCurrent, setCurrent, getParent, isStopped, startActivity, addEvent, emptyEvents);
+                var reservedSpanIdStarter = ActivityBackedReservedSpanIdStarter.TryCreate(
+                    source,
+                    probeActivity,
+                    activitySourceType,
+                    activityKindType,
+                    activityContextType,
+                    activityLinkType,
+                    activityIdFormatType);
+
+                return new ActivityRuntime(source, listener, getCurrent, setCurrent, getParent, isStopped, startActivity, reservedSpanIdStarter, addEvent, emptyEvents);
             }
             catch (Exception ex)
             {
@@ -636,21 +976,10 @@ namespace Datadog.Trace.Activity
                 return null;
             }
 
-            var activityContextByRef = activityContextType.MakeByRefType();
-
-            // DiagnosticSource 7+ provides TryParse(string?, string?, bool, out ActivityContext).
-            // DiagnosticSource 6 provides TryParse(string?, string?, out ActivityContext) + 5-arg ctor for isRemote.
-            var tryParse4 = activityContextType.GetMethod(
-                "TryParse",
-                BindingFlags.Public | BindingFlags.Static,
-                binder: null,
-                [typeof(string), typeof(string), typeof(bool), activityContextByRef],
-                modifiers: null);
-
             var dynMethod = new DynamicMethod(
                 "ActivityBackedStartActivity",
                 typeof(object),
-                [typeof(object), typeof(string), typeof(string), typeof(string), typeof(bool), typeof(DateTimeOffset)],
+                [typeof(object), typeof(string), typeof(int), typeof(string), typeof(string), typeof(bool), typeof(string), typeof(DateTimeOffset)],
                 typeof(ActivityBackedFactory).Module,
                 skipVisibility: true);
 
@@ -659,97 +988,20 @@ namespace Datadog.Trace.Activity
             var callStartLabel = il.DefineLabel();
             var returnNullLabel = il.DefineLabel();
 
-            // Initialize parentContext = default(ActivityContext)
-            il.Emit(OpCodes.Ldloca_S, contextLocal);
-            il.Emit(OpCodes.Initobj, activityContextType);
-
-            // if (traceParent == null) goto callStartLabel;
-            il.Emit(OpCodes.Ldarg_2);
-            il.Emit(OpCodes.Brfalse, callStartLabel);
-
-            if (tryParse4 is not null)
+            if (!TryEmitParentContextSetup(il, activityContextType, contextLocal, callStartLabel, returnNullLabel))
             {
-                // if (!ActivityContext.TryParse(traceParent, traceState, isRemote, out contextLocal)) return null;
-                il.Emit(OpCodes.Ldarg_2);
-                il.Emit(OpCodes.Ldarg_3);
-                il.Emit(OpCodes.Ldarg_S, (byte)4);
-                il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, tryParse4, null);
-                il.Emit(OpCodes.Brfalse, returnNullLabel);
-            }
-            else
-            {
-                var tryParse3 = activityContextType.GetMethod(
-                    "TryParse",
-                    BindingFlags.Public | BindingFlags.Static,
-                    binder: null,
-                    [typeof(string), typeof(string), activityContextByRef],
-                    modifiers: null);
-
-                ConstructorInfo? contextCtor5 = null;
-                foreach (var ctor in activityContextType.GetConstructors(BindingFlags.Public | BindingFlags.Instance))
-                {
-                    var parameters = ctor.GetParameters();
-                    if (parameters.Length == 5
-                        && parameters[3].ParameterType == typeof(string)
-                        && parameters[4].ParameterType == typeof(bool))
-                    {
-                        contextCtor5 = ctor;
-                        break;
-                    }
-                }
-
-                var getTraceId = activityContextType.GetProperty("TraceId", BindingFlags.Public | BindingFlags.Instance)?.GetMethod;
-                var getSpanId = activityContextType.GetProperty("SpanId", BindingFlags.Public | BindingFlags.Instance)?.GetMethod;
-                var getTraceFlags = activityContextType.GetProperty("TraceFlags", BindingFlags.Public | BindingFlags.Instance)?.GetMethod;
-                var getTraceState = activityContextType.GetProperty("TraceState", BindingFlags.Public | BindingFlags.Instance)?.GetMethod;
-
-                if (tryParse3 is null
-                    || contextCtor5 is null
-                    || getTraceId is null
-                    || getSpanId is null
-                    || getTraceFlags is null
-                    || getTraceState is null)
-                {
-                    return null;
-                }
-
-                // if (!ActivityContext.TryParse(traceParent, traceState, out contextLocal)) return null;
-                // if (isRemote)
-                //     contextLocal = new ActivityContext(contextLocal.TraceId, contextLocal.SpanId, contextLocal.TraceFlags, contextLocal.TraceState, isRemote: true);
-                il.Emit(OpCodes.Ldarg_2);
-                il.Emit(OpCodes.Ldarg_3);
-                il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, tryParse3, null);
-                il.Emit(OpCodes.Brfalse, returnNullLabel);
-
-                il.Emit(OpCodes.Ldarg_S, (byte)4);
-                il.Emit(OpCodes.Brfalse, callStartLabel);
-
-                il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, getTraceId, null);
-                il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, getSpanId, null);
-                il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, getTraceFlags, null);
-                il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, getTraceState, null);
-                il.Emit(OpCodes.Ldc_I4_1);
-                il.Emit(OpCodes.Newobj, contextCtor5);
-                il.Emit(OpCodes.Stloc, contextLocal);
+                return null;
             }
 
-            il.MarkLabel(callStartLabel);
-
-            // return ((ActivitySource)source).StartActivity(operationName, ActivityKind.Internal, contextLocal, null, null, startTime);
+            // return ((ActivitySource)source).StartActivity(operationName, (ActivityKind)activityKind, contextLocal, null, null, startTime);
             il.Emit(OpCodes.Ldarg_0);
             il.Emit(OpCodes.Castclass, activitySourceType);
             il.Emit(OpCodes.Ldarg_1);
-            il.Emit(OpCodes.Ldc_I4_0);
+            il.Emit(OpCodes.Ldarg_2);
             il.Emit(OpCodes.Ldloc, contextLocal);
             il.Emit(OpCodes.Ldnull);
             il.Emit(OpCodes.Ldnull);
-            il.Emit(OpCodes.Ldarg_S, (byte)5);
+            il.Emit(OpCodes.Ldarg_S, (byte)7);
             il.EmitCall(OpCodes.Callvirt, startActivityMethod, null);
             il.Emit(OpCodes.Ret);
 
@@ -827,10 +1079,11 @@ namespace Datadog.Trace.Activity
             return (AddEventDelegate)dynMethod.CreateDelegate(typeof(AddEventDelegate));
         }
 
-        private static object? CaptureSharedEmptyEvents(Type activityType)
+        private static object? CaptureSharedEmptyEvents(Type activityType, out object? probeActivity)
         {
             const string probeOperationName = "Datadog.Trace.EmptyEventsProbe";
             var probe1 = Activator.CreateInstance(activityType, [probeOperationName]);
+            probeActivity = probe1;
             var probe2 = Activator.CreateInstance(activityType, [probeOperationName]);
             if (probe1 is null
                 || probe2 is null
@@ -906,6 +1159,7 @@ namespace Datadog.Trace.Activity
                 Func<object, object?> getParentActivity,
                 Func<object, bool> isActivityStopped,
                 StartActivityDelegate startActivity,
+                ActivityBackedReservedSpanIdStarter? reservedSpanIdStarter,
                 AddEventDelegate addEvent,
                 object? emptyEvents)
             {
@@ -916,6 +1170,7 @@ namespace Datadog.Trace.Activity
                 GetParentActivity = getParentActivity;
                 IsActivityStopped = isActivityStopped;
                 StartActivity = startActivity;
+                ReservedSpanIdStarter = reservedSpanIdStarter;
                 AddEvent = addEvent;
                 EmptyEvents = emptyEvents;
             }
@@ -933,6 +1188,8 @@ namespace Datadog.Trace.Activity
             internal Func<object, bool> IsActivityStopped { get; }
 
             internal StartActivityDelegate StartActivity { get; }
+
+            internal ActivityBackedReservedSpanIdStarter? ReservedSpanIdStarter { get; }
 
             internal AddEventDelegate AddEvent { get; }
 

@@ -68,7 +68,7 @@ namespace Datadog.Trace.Tests.Activity
         }
 
         [Fact]
-        public async Task ReservedSpanId_FallsBackToStandardSpanStorage()
+        public async Task ReservedSpanId_UsesActivityBackingStoreWhenSupported()
         {
             await using var tracer = CreateActivityBackedTracer();
             const ulong reservedSpanId = 0x123456789ABCDEF0UL;
@@ -76,9 +76,15 @@ namespace Datadog.Trace.Tests.Activity
             var span = tracer.StartSpan("reserved.op", spanId: reservedSpanId);
             try
             {
-                span.ActivityBackingStore.Should().BeNull();
                 span.SpanId.Should().Be(reservedSpanId);
+#if NET6_0_OR_GREATER
+                span.ActivityBackingStore.Should().NotBeNull();
+                span.TagStorage.Should().BeSameAs(span.ActivityBackingStore);
+                ((SD.Activity)span.ActivityBackingStore!.ActivityObject).SpanId.ToHexString().Should().Be(span.Context.RawSpanId);
+#else
+                span.ActivityBackingStore.Should().BeNull();
                 span.TagStorage.Should().BeSameAs(span.Tags);
+#endif
             }
             finally
             {
@@ -87,7 +93,7 @@ namespace Datadog.Trace.Tests.Activity
         }
 
         [Fact]
-        public async Task ExplicitTraceIdWithoutParent_FallsBackToStandardSpanStorage()
+        public async Task ExplicitTraceIdWithoutParent_UsesActivityBackingStoreWhenSupported()
         {
             await using var tracer = CreateActivityBackedTracer();
             var explicitTraceId = new TraceId(0x0102030405060708UL, 0x1112131415161718UL);
@@ -95,8 +101,13 @@ namespace Datadog.Trace.Tests.Activity
             var span = tracer.StartSpan("explicit.trace", traceId: explicitTraceId);
             try
             {
-                span.ActivityBackingStore.Should().BeNull();
                 span.TraceId128.Should().Be(explicitTraceId);
+#if NET6_0_OR_GREATER
+                span.ActivityBackingStore.Should().NotBeNull();
+                ((SD.Activity)span.ActivityBackingStore!.ActivityObject).TraceId.ToHexString().Should().Be(span.Context.RawTraceId);
+#else
+                span.ActivityBackingStore.Should().BeNull();
+#endif
             }
             finally
             {
@@ -488,11 +499,12 @@ namespace Datadog.Trace.Tests.Activity
                 }
 
                 // 2. Active standard (non-Activity-backed) Datadog parent takes precedence over unrelated ambient Activity.Current
-                var standardParent = tracer.StartSpan(
-                    "standard.dd.parent",
+                var standardParentContext = tracer.CreateSpanContext(
                     parent: SpanContext.None,
                     traceId: new TraceId(0x1111222233334444UL, 0x5555666677778888UL),
                     spanId: 0x2222333344445555UL);
+                var standardParent = new Span(standardParentContext, start: null) { OperationName = "standard.dd.parent" };
+                standardParentContext.TraceContext.AddSpan(standardParent);
                 standardParent.ActivityBackingStore.Should().BeNull();
                 using (tracer.ActivateSpan(standardParent, finishOnClose: true))
                 {
@@ -583,7 +595,7 @@ namespace Datadog.Trace.Tests.Activity
         }
 
         [Fact]
-        public async Task FlagOn_CallerSuppliedTypedTags_FallsBackToStandardStorageAndSerializesIntact()
+        public async Task FlagOn_CallerSuppliedTypedTags_UsesActivityBackingStoreAndSerializesIntact()
         {
             await using var tracer = CreateActivityBackedTracer();
 
@@ -598,9 +610,9 @@ namespace Datadog.Trace.Tests.Activity
             span.SetMetric("http.custom.metric", 4.5);
             span.Finish(TimeSpan.FromMilliseconds(15));
 
-            span.ActivityBackingStore.Should().BeNull();
+            span.ActivityBackingStore.Should().NotBeNull();
             span.Tags.Should().BeSameAs(httpTags);
-            span.TagStorage.Should().BeSameAs(httpTags);
+            span.TagStorage.Should().BeSameAs(span.ActivityBackingStore);
 
             var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
             var traceChunk = new TraceChunkModel(new SpanCollection([span]));
@@ -805,8 +817,10 @@ namespace Datadog.Trace.Tests.Activity
                     var outerActivity = (SD.Activity)outerScope.Span.ActivityBackingStore!.ActivityObject;
                     SD.Activity.Current.Should().BeSameAs(outerActivity);
 
-                    // Intervening standard (non-Activity-backed) scope via reserved span ID
-                    var middleStandardSpan = tracer.StartSpan("standard.middle", spanId: 0x3333444455556666UL);
+                    // Intervening standard (non-Activity-backed) scope
+                    var middleStandardContext = tracer.CreateSpanContext(spanId: 0x3333444455556666UL);
+                    var middleStandardSpan = new Span(middleStandardContext, start: null) { OperationName = "standard.middle" };
+                    middleStandardContext.TraceContext.AddSpan(middleStandardSpan);
                     middleStandardSpan.ActivityBackingStore.Should().BeNull();
                     using (tracer.ActivateSpan(middleStandardSpan, finishOnClose: true))
                     {
