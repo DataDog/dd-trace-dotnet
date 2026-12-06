@@ -152,22 +152,8 @@ namespace Datadog.Trace.Activity
             out ulong spanId,
             [NotNullWhen(true)] out string? rawTraceId,
             [NotNullWhen(true)] out string? rawSpanId)
-        {
-            var runtime = Runtime.Value;
-            if (runtime is null)
-            {
-                backingStore = null;
-                resolvedParent = parent;
-                traceId = default;
-                spanId = 0;
-                rawTraceId = null;
-                rawSpanId = null;
-                return false;
-            }
-
-            return TryStartCore(
-                runtime,
-                runtime.ReservedSpanIdStarter,
+            => TryStartWithReservedStarter(
+                Runtime.Value?.ReservedSpanIdStarter,
                 operationName,
                 tags,
                 parent,
@@ -182,7 +168,6 @@ namespace Datadog.Trace.Activity
                 out spanId,
                 out rawTraceId,
                 out rawSpanId);
-        }
 
         internal static bool TryStartWithReservedStarter(
             ActivityBackedReservedSpanIdStarter? reservedSpanIdStarter,
@@ -286,12 +271,16 @@ namespace Datadog.Trace.Activity
 
             var ctorParameters = contextCtor5.GetParameters();
             var spanIdType = ctorParameters[1].ParameterType;
-            if (ctorParameters[0].ParameterType != getTraceId.ReturnType || !spanIdType.IsValueType)
+            var traceFlagsType = ctorParameters[2].ParameterType;
+            if (ctorParameters[0].ParameterType != getTraceId.ReturnType
+                || !spanIdType.IsValueType
+                || !traceFlagsType.IsEnum
+                || Enum.GetUnderlyingType(traceFlagsType) != typeof(int))
             {
                 return false;
             }
 
-            if (tryParse4 is null && (getSpanId is null || getTraceFlags is null || getTraceState is null))
+            if (tryParse4 is null && (tryParse3 is null || getSpanId is null || getTraceFlags is null || getTraceState is null))
             {
                 return false;
             }
@@ -318,7 +307,7 @@ namespace Datadog.Trace.Activity
                 il.Emit(OpCodes.Brfalse, returnNullLabel);
                 il.Emit(OpCodes.Br, readyLabel);
             }
-            else
+            else if (tryParse3 is not null && getSpanId is not null && getTraceFlags is not null && getTraceState is not null)
             {
                 // if (!ActivityContext.TryParse(traceParent, traceState, out contextLocal)) return null;
                 // if (isRemote)
@@ -326,7 +315,7 @@ namespace Datadog.Trace.Activity
                 il.Emit(OpCodes.Ldarg_3);
                 il.Emit(OpCodes.Ldarg_S, (byte)4);
                 il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, tryParse3!, null);
+                il.EmitCall(OpCodes.Call, tryParse3, null);
                 il.Emit(OpCodes.Brfalse, returnNullLabel);
 
                 il.Emit(OpCodes.Ldarg_S, (byte)5);
@@ -335,15 +324,19 @@ namespace Datadog.Trace.Activity
                 il.Emit(OpCodes.Ldloca_S, contextLocal);
                 il.EmitCall(OpCodes.Call, getTraceId, null);
                 il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, getSpanId!, null);
+                il.EmitCall(OpCodes.Call, getSpanId, null);
                 il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, getTraceFlags!, null);
+                il.EmitCall(OpCodes.Call, getTraceFlags, null);
                 il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, getTraceState!, null);
+                il.EmitCall(OpCodes.Call, getTraceState, null);
                 il.Emit(OpCodes.Ldc_I4_1);
                 il.Emit(OpCodes.Newobj, contextCtor5);
                 il.Emit(OpCodes.Stloc, contextLocal);
                 il.Emit(OpCodes.Br, readyLabel);
+            }
+            else
+            {
+                return false;
             }
 
             il.MarkLabel(checkExplicitRootLabel);
@@ -364,13 +357,17 @@ namespace Datadog.Trace.Activity
                 il.EmitCall(OpCodes.Call, tryParse4, null);
                 il.Emit(OpCodes.Brfalse, returnNullLabel);
             }
-            else
+            else if (tryParse3 is not null)
             {
                 il.Emit(OpCodes.Ldarg_S, (byte)6);
                 il.Emit(OpCodes.Ldnull);
                 il.Emit(OpCodes.Ldloca_S, contextLocal);
-                il.EmitCall(OpCodes.Call, tryParse3!, null);
+                il.EmitCall(OpCodes.Call, tryParse3, null);
                 il.Emit(OpCodes.Brfalse, returnNullLabel);
+            }
+            else
+            {
+                return false;
             }
 
             il.Emit(OpCodes.Ldloca_S, emptySpanIdLocal);
@@ -462,7 +459,8 @@ namespace Datadog.Trace.Activity
 
                 if (explicitSpanId != 0)
                 {
-                    if (!reservedSpanIdStarter!.TryStartReserved(
+                    if (reservedSpanIdStarter is null
+                        || !reservedSpanIdStarter.TryStartReserved(
                             runtime.Source,
                             operationName ?? string.Empty,
                             activityKind,

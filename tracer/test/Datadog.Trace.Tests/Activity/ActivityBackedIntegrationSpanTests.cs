@@ -28,7 +28,6 @@ using SD = System.Diagnostics;
 namespace Datadog.Trace.Tests.Activity
 {
     [Collection(nameof(ActivityTestsCollection))]
-    [TracerRestorer]
     public class ActivityBackedIntegrationSpanTests
     {
 #if !NET6_0_OR_GREATER

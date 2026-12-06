@@ -95,7 +95,7 @@ namespace Datadog.Trace.Activity
             }
             catch (Exception ex)
             {
-                Log.Warning(ex, "Unable to initialize reserved span ID starter; reserved span IDs will fall back to standard Span storage.");
+                Log.Error(ex, "Unable to initialize reserved span ID starter; reserved span IDs will fall back to standard Span storage.");
                 return null;
             }
         }

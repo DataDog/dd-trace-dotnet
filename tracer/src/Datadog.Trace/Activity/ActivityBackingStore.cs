@@ -33,6 +33,7 @@ namespace Datadog.Trace.Activity
 #endif
 
         private readonly IActivity6 _activity;
+        private ITags? _integrationTags;
         private int _durationWasClamped;
         private ActivityEventCollection? _events;
 
@@ -73,7 +74,11 @@ namespace Datadog.Trace.Activity
 
         internal object ActivityObject => _activity.Instance!;
 
-        internal ITags? IntegrationTags { get; set; }
+        internal ITags? IntegrationTags
+        {
+            get => Volatile.Read(ref _integrationTags);
+            set => Volatile.Write(ref _integrationTags, value);
+        }
 
         // Reads Activity.Events live on every enumeration, including after stop callbacks.
         // No second event list or completion-time snapshot is retained by Datadog.
