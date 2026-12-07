@@ -7,7 +7,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Diagnostics.Metrics;
 using System.Linq;
 using System.Threading;
@@ -24,42 +23,33 @@ namespace Datadog.FeatureFlags.OpenFeature.Tests;
 public class DependencyHookBatchTests
 {
     [Fact]
-    public void DependencyTelemetryCopiesReadOnlyMaps()
+    public void ExtendedDetailsDetachRoutedFeatures()
     {
-        var source = new Dictionary<string, object?> { ["label"] = "original" };
-        var record = Dependency("parent", exposureEligible: false);
-        record["contextAttributes"] = new ReadOnlyDictionary<string, object?>(source);
-        record["evaluationFeatures"] = new ReadOnlyDictionary<string, object?>(source);
+        var record = Dependency("parent", exposureEligible: false, featureValue: "original");
 
         var resolution = Resolution("root", error: null, [record]);
-        var dependency = FeatureFlagsSdk.GetResult(resolution.FlagMetadata)!.DependencyEvaluations!.Single();
-        source["label"] = "mutated";
+        record.Features!.Values[0].Value = "mutated";
 
-        dependency.ContextAttributes.Should().Contain("label", "original");
-        dependency.EvaluationFeatures.Should().Contain("label", "original");
-        var mutateContext = () => ((IDictionary<string, object?>)dependency.ContextAttributes!)["changed"] = true;
-        var mutateFeatures = () => ((IDictionary<string, object?>)dependency.EvaluationFeatures!)["changed"] = true;
-        mutateContext.Should().Throw<NotSupportedException>();
-        mutateFeatures.Should().Throw<NotSupportedException>();
+        var dependency = FeatureFlagsSdk.GetExtendedEvaluationDetails(resolution.FlagMetadata)!.ParentEvaluations.Single();
+        FeatureFlagsSdk.GetRoutedFeatures(dependency.Features, dependency.Features!.EvaluationEvent)
+                       .Should().Contain("label", "original");
     }
 
     [Fact]
     public void DependencyTelemetryPreservesLeafErrorDetails()
     {
         var record = Dependency("missing", exposureEligible: false, errorCode: "FLAG_NOT_FOUND");
-        record["errorMessage"] = "prerequisite flag is missing";
-
         var resolution = Resolution("root", error: "GENERAL", [record]);
-        var dependency = FeatureFlagsSdk.GetResult(resolution.FlagMetadata)!.DependencyEvaluations!.Single();
+        var dependency = FeatureFlagsSdk.GetExtendedEvaluationDetails(resolution.FlagMetadata)!.ParentEvaluations.Single();
 
         dependency.ErrorCode.Should().Be("FLAG_NOT_FOUND");
-        dependency.ErrorMessage.Should().Be("prerequisite flag is missing");
+        dependency.SanitizedErrorMessage.Should().Be("prerequisite flag is missing");
     }
 
     [Fact]
     public async Task CommittedDependencyExposuresRunOnceAndCallbackFailureIsIsolated()
     {
-        var records = new List<IDictionary<string, object?>>
+        var records = new List<ParentEvaluationDetails>
         {
             Dependency("first", exposureEligible: true, featureValue: "one"),
             Dependency("second", exposureEligible: true, featureValue: "two"),
@@ -67,15 +57,11 @@ public class DependencyHookBatchTests
         };
         var resolution = Resolution("root", error: null, records);
         var state = FeatureFlagsSdk.GetResult(resolution.FlagMetadata)!;
-        state.EvaluatedContext = Context();
         FeatureFlagsSdk.CommitPendingExposure(
             resolution.FlagMetadata,
             _ =>
             {
-                records[0]["exposureCommitted"] = true;
-                records[0]["exposureCacheHit"] = false;
-                records[1]["exposureCommitted"] = true;
-                records[1]["exposureCacheHit"] = true;
+                SetCacheHits(state.EvaluationMetadata!, false, true);
                 return ExposureCommitResult.New;
             });
 
@@ -113,7 +99,7 @@ public class DependencyHookBatchTests
     [CombinatorialData]
     public async Task DependencyExposureCallbacksRequireSuccessfulRootAndCommit(bool rootError)
     {
-        var records = new List<IDictionary<string, object?>> { Dependency("parent", exposureEligible: true) };
+        var records = new List<ParentEvaluationDetails> { Dependency("parent", exposureEligible: true) };
         var resolution = Resolution("root", rootError ? "GENERAL" : null, records);
         if (rootError)
         {
@@ -133,7 +119,7 @@ public class DependencyHookBatchTests
     public async Task DependencyMetricsIncludeFailuresOnce()
     {
         var prefix = $"dependency-metric-{Guid.NewGuid():N}";
-        var records = new List<IDictionary<string, object?>>
+        var records = new List<ParentEvaluationDetails>
         {
             Dependency(prefix + "-success", exposureEligible: false),
             Dependency(prefix + "-failure", exposureEligible: false, errorCode: "FLAG_NOT_FOUND"),
@@ -156,7 +142,7 @@ public class DependencyHookBatchTests
     {
         var prefix = $"after-failure-dependency-metric-{Guid.NewGuid():N}";
         var commits = 0;
-        var records = new List<IDictionary<string, object?>>
+        var records = new List<ParentEvaluationDetails>
         {
             Dependency(prefix + "-parent", exposureEligible: true),
         };
@@ -164,6 +150,7 @@ public class DependencyHookBatchTests
         {
             [FeatureFlagMetadataKeys.PendingExposure] = "true",
             [FeatureFlagMetadataKeys.DoLog] = "false",
+            [FeatureFlagMetadataKeys.ExtendedEvaluationDetails] = ExtendedEvaluationDetailsCodec.Encode(new ExtendedEvaluationDetails { ParentEvaluations = records })!,
         };
         using var metrics = new MetricCapture(prefix);
         using var provider = new DatadogProvider(
@@ -174,8 +161,7 @@ public class DependencyHookBatchTests
             {
                 Interlocked.Increment(ref commits);
                 return ExposureCommitResult.New;
-            },
-            _ => records);
+            });
         var domain = $"dependency-after-failure-{Guid.NewGuid():N}";
         await Api.Instance.SetProviderAsync(domain, provider);
         var client = Api.Instance.GetClient(domain);
@@ -218,43 +204,52 @@ public class DependencyHookBatchTests
     }
 #endif
 
-    private static ResolutionDetails<bool> Resolution(string flagKey, string? error, IReadOnlyList<IDictionary<string, object?>> records)
+    private static ResolutionDetails<bool> Resolution(string flagKey, string? error, IReadOnlyList<ParentEvaluationDetails> records)
     {
         var metadata = new Dictionary<string, string>
         {
             [FeatureFlagMetadataKeys.PendingExposure] = "true",
             [FeatureFlagMetadataKeys.DoLog] = "true",
             [FeatureFlagMetadataKeys.AllocationKey] = "root-allocation",
+            [FeatureFlagMetadataKeys.ExtendedEvaluationDetails] = ExtendedEvaluationDetailsCodec.Encode(new ExtendedEvaluationDetails { ParentEvaluations = records.ToList() })!,
         };
         var evaluation = new TestEvaluation(flagKey, error, metadata);
-        return FeatureFlagsSdk.GetResolutionDetails(flagKey, false, evaluation, evalTimeMs: null, deferredExposure: true, records);
+        return FeatureFlagsSdk.GetResolutionDetails(flagKey, false, evaluation, evalTimeMs: null, deferredExposure: true);
     }
 
-    private static Dictionary<string, object?> Dependency(string flagKey, bool exposureEligible, string? featureValue = null, string? errorCode = null)
+    private static ParentEvaluationDetails Dependency(string flagKey, bool exposureEligible, string? featureValue = null, string? errorCode = null)
     {
-        var features = new Dictionary<string, object?>();
-        if (featureValue is not null)
+        return new ParentEvaluationDetails
         {
-            features["label"] = featureValue;
+            FlagKey = flagKey,
+            Variant = errorCode is null ? "on" : null,
+            AllocationKey = errorCode is null ? flagKey + "-allocation" : null,
+            Reason = errorCode is null ? "TARGETING_MATCH" : "ERROR",
+            ErrorCode = errorCode,
+            SanitizedErrorMessage = errorCode is null ? null : "prerequisite flag is missing",
+            DoLog = exposureEligible,
+            IsPresentInAssignment = exposureEligible,
+            SerialId = 7,
+            Features = featureValue is null
+                           ? null
+                           : new RoutedEvaluationFeatures
+                           {
+                               Values = [new RoutedFeatureValue { Key = "label", Value = featureValue }],
+                               PublicHook = [0],
+                               EvaluationEvent = [0],
+                           },
+        };
+    }
+
+    private static void SetCacheHits(IDictionary<string, string> metadata, params bool[] values)
+    {
+        var details = ExtendedEvaluationDetailsCodec.Decode(metadata[FeatureFlagMetadataKeys.ExtendedEvaluationDetails])!;
+        for (var i = 0; i < values.Length; i++)
+        {
+            details.ParentEvaluations[i].ExposureCacheHit = values[i];
         }
 
-        return new Dictionary<string, object?>
-        {
-            ["flagKey"] = flagKey,
-            ["variant"] = errorCode is null ? "on" : null,
-            ["allocationKey"] = errorCode is null ? flagKey + "-allocation" : null,
-            ["reason"] = (int)(errorCode is null ? EvaluationReason.TargetingMatch : EvaluationReason.Error),
-            ["errorCode"] = errorCode,
-            ["evaluationTimeMs"] = 123L,
-            ["observeFullEvaluationData"] = true,
-            ["targetingKey"] = "subject",
-            ["contextOmissions"] = 0,
-            ["hookFeatures"] = features,
-            ["evaluationFeatures"] = features,
-            ["exposureEligible"] = exposureEligible,
-            ["exposureCommitted"] = false,
-            ["serialId"] = 7L,
-        };
+        metadata[FeatureFlagMetadataKeys.ExtendedEvaluationDetails] = ExtendedEvaluationDetailsCodec.Encode(details)!;
     }
 
     private static HookContext<bool> Context(string flagKey = "root")

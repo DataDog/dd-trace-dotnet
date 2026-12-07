@@ -21,47 +21,65 @@ namespace Datadog.FeatureFlags.OpenFeature.Tests;
 public class FlagEvalEVPHookTests
 {
     [Fact]
-    public async Task InterleavedEvaluationsKeepTheirOwnContextAndAreConsumedOnce()
+    public async Task ParentBatchIsPublishedBeforeRootWithHookContextAndLeafErrors()
+    {
+        var fixture = new Fixture();
+        var extended = new ExtendedEvaluationDetails
+        {
+            ParentEvaluations =
+            [
+                new ParentEvaluationDetails { FlagKey = "successful", Variant = "on", Reason = "STATIC" },
+                new ParentEvaluationDetails { FlagKey = "missing", Reason = "ERROR", ErrorCode = "FLAG_NOT_FOUND" },
+            ],
+        };
+        var metadata = new ImmutableMetadata(new Dictionary<string, object>
+        {
+            [FeatureFlagMetadataKeys.ObserveFullEvaluationData] = true,
+            [FeatureFlagMetadataKeys.EvaluationTimestampMs] = 1234d,
+            [FeatureFlagMetadataKeys.ExtendedEvaluationDetails] = ExtendedEvaluationDetailsCodec.Encode(extended)!,
+            ["errorCode"] = "GENERAL",
+        });
+        var details = new FlagEvaluationDetails<bool>("root", false, ErrorType.General, "error", null, "root failed", metadata);
+
+        await fixture.Hook.FinallyAsync(Context(), details);
+
+        fixture.Events.Should().Equal(
+            ("successful", null),
+            ("missing", "FLAG_NOT_FOUND"),
+            ("flag", "GENERAL"));
+        fixture.TargetingKey.Should().Be("subject");
+        fixture.Attributes.Should().Contain("country", "US");
+        fixture.Captures.Should().Be(1, "the shared hook context is detached once for the completed graph");
+    }
+
+    [Fact]
+    public async Task FinallyUsesTheHookEvaluationContext()
     {
         var fixture = new Fixture();
         var first = Details(true);
         var second = Details(false);
-        fixture.Hook.CaptureEvaluation(EvaluationContext.Builder().Set("targetingKey", "first").Set("country", "GB").Build(), first.FlagMetadata);
-        fixture.Hook.CaptureEvaluation(EvaluationContext.Builder().Set("targetingKey", "second").Set("country", "FR").Build(), second.FlagMetadata);
 
-        // Finally receives the original, unrelated context; results can complete in either order.
-        await fixture.Hook.FinallyAsync(Context(), second);
+        await fixture.Hook.FinallyAsync(Context(EvaluationContext.Builder().Set("targetingKey", "second").Set("country", "FR").Build()), second);
         fixture.TargetingKey.Should().Be("second");
         fixture.Attributes.Should().BeNull();
         fixture.Consent.Should().BeFalse();
-        await fixture.Hook.FinallyAsync(Context(), first);
+        await fixture.Hook.FinallyAsync(Context(EvaluationContext.Builder().Set("targetingKey", "first").Set("country", "GB").Build()), first);
         fixture.TargetingKey.Should().Be("first");
         fixture.Attributes.Should().BeEquivalentTo(new Dictionary<string, object?> { ["country"] = "GB" });
         fixture.Consent.Should().BeTrue();
         fixture.Captures.Should().Be(1, "protected evaluations must not snapshot attributes");
-        await fixture.Hook.FinallyAsync(Context(), first);
-        fixture.Enqueues.Should().Be(2, "the per-evaluation capture must be consumed once");
+        fixture.Enqueues.Should().Be(2);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RejectedCaptureOrDeliveryCannotReuseTheOriginalContext(bool rejectDelivery)
+    [Fact]
+    public async Task UnavailableDeliveryDoesNotSnapshotContext()
     {
-        var fixture = new Fixture { Available = rejectDelivery };
+        var fixture = new Fixture { Available = false };
         var details = Details(true);
-        fixture.Hook.CaptureEvaluation(Context().EvaluationContext, details.FlagMetadata);
-        if (rejectDelivery)
-        {
-            fixture.Available = false;
-            await fixture.Hook.FinallyAsync(Context(), details);
-        }
-
-        fixture.Available = true;
         await fixture.Hook.FinallyAsync(Context(), details);
 
         fixture.Enqueues.Should().Be(0);
-        fixture.Captures.Should().Be(rejectDelivery ? 1 : 0);
+        fixture.Captures.Should().Be(0);
     }
 
     [Theory]
@@ -397,13 +415,13 @@ public class FlagEvalEVPHookTests
         result.FlagMetadata.Should().BeNull();
     }
 
-    private static HookContext<bool> Context() => new(
+    private static HookContext<bool> Context(EvaluationContext? evaluationContext = null) => new(
         "flag",
         false,
         FlagValueType.Boolean,
         new ClientMetadata("client", "1"),
         new Metadata("provider"),
-        EvaluationContext.Builder().Set("targetingKey", "subject").Set("country", "US").Build());
+        evaluationContext ?? EvaluationContext.Builder().Set("targetingKey", "subject").Set("country", "US").Build());
 
     private static FlagEvaluationDetails<bool> Details(object? consent, string? variant = "on", ErrorType error = ErrorType.None, object? timestamp = null, object? metadataError = null)
     {
@@ -470,6 +488,7 @@ public class FlagEvalEVPHookTests
                     }
 
                     Enqueues++;
+                    Events.Add((flag, error));
                     FlagKey = flag;
                     Variant = variant;
                     AllocationKey = allocation;
@@ -498,6 +517,7 @@ public class FlagEvalEVPHookTests
                     }
 
                     FeatureEnqueues++;
+                    Events.Add((flag, error));
                     FlagKey = flag;
                     Variant = variant;
                     AllocationKey = allocation;
@@ -512,6 +532,8 @@ public class FlagEvalEVPHookTests
         }
 
         public FlagEvalEVPHook Hook { get; }
+
+        public List<(string FlagKey, string? Error)> Events { get; } = [];
 
         public bool AcceptsFeatures { get; set; } = true;
 
@@ -555,7 +577,6 @@ public class FlagEvalEVPHookTests
 
         public ValueTask EvaluateAndCompleteAsync(HookContext<bool> context, FlagEvaluationDetails<bool> details)
         {
-            Hook.CaptureEvaluation(context.EvaluationContext, details.FlagMetadata);
             return Hook.FinallyAsync(context, details);
         }
 

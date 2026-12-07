@@ -191,12 +191,6 @@ public sealed partial class DatadogProvider
     // their before stage, and could block on async work.
     private static IReadOnlyList<Hook> WithApiExposureHooks(IImmutableList<Hook> providerHooks)
     {
-        // Api.GetHooks() allocates; skip it until an ExposureHook exists.
-        if (!FeatureFlagsSdk.ExposureHookCreated)
-        {
-            return providerHooks;
-        }
-
         List<Hook>? hooks = null;
         foreach (var hook in global::OpenFeature.Api.Instance.GetHooks())
         {
@@ -225,8 +219,7 @@ public sealed partial class DatadogProvider
             context,
             deferredExposure: _deferExposures,
             evaluate: Evaluator(),
-            evaluationEventsHook: _evpHook,
-            getDependencyTelemetry: _getDependencyTelemetry);
+            evaluationEventsHook: _evpHook);
         var hooks = WithApiExposureHooks(_providerHooks);
         return hooks.Count == 0
             ? resolution

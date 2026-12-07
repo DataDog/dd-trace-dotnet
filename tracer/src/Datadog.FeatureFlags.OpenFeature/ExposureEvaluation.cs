@@ -48,17 +48,17 @@ public sealed class ExposureEvaluation
         _cacheHit = result is not null && result.TryGetCommittedVerdict(out var committed) ? committed : metadata?.GetBool(FeatureFlagMetadataKeys.ExposureCacheHit);
     }
 
-    internal ExposureEvaluation(FeatureFlagsSdk.DependencyExposureState exposure, EvaluationContext? context)
+    internal ExposureEvaluation(ParentEvaluationDetails parent, EvaluationContext? context)
     {
-        FlagKey = exposure.FlagKey;
-        Variant = exposure.Variant;
-        AllocationKey = exposure.AllocationKey;
-        TargetingKey = exposure.TargetingKey;
+        FlagKey = parent.FlagKey;
+        Variant = parent.Variant;
+        AllocationKey = parent.AllocationKey;
+        TargetingKey = context?.TargetingKey;
         Context = context;
-        Features = exposure.HookFeatures;
-        SplitSerialId = exposure.SerialId;
+        Features = FeatureFlagsSdk.GetHookFeatures(parent);
+        SplitSerialId = parent.SerialId is >= 0 and <= uint.MaxValue ? (long)parent.SerialId.Value : null;
         _isExposure = true;
-        _cacheHit = exposure.CacheHit;
+        _cacheHit = parent.ExposureCacheHit;
     }
 
     /// <summary> Gets the evaluated flag key. </summary>

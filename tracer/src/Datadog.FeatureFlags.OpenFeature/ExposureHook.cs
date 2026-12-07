@@ -49,7 +49,6 @@ public sealed class ExposureHook : Hook
     {
         _onEvaluation = onEvaluation ?? throw new ArgumentNullException(nameof(onEvaluation));
         _logger = logger;
-        FeatureFlagsSdk.OnExposureHookCreated();
     }
 
     /// <inheritdoc/>
@@ -60,17 +59,18 @@ public sealed class ExposureHook : Hook
         CancellationToken cancellationToken = default)
     {
         var result = FeatureFlagsSdk.GetResult(details.FlagMetadata);
-        var evaluationContext = result?.EvaluatedContext ?? context.EvaluationContext;
+        var evaluationContext = context.EvaluationContext;
         if (details.ErrorType == ErrorType.None
          && result is not null
          && Volatile.Read(ref result.ExposureCommitCompleted) != 0
-         && result.DependencyEvaluations is { } dependencies)
+         && FeatureFlagsSdk.GetExtendedEvaluationDetails(details.FlagMetadata) is { } extended)
         {
-            for (var i = 0; i < dependencies.Count; i++)
+            for (var i = 0; i < extended.ParentEvaluations.Count; i++)
             {
-                if (dependencies[i].Exposure is { } exposure)
+                var parent = extended.ParentEvaluations[i];
+                if (parent.DoLog && parent.IsPresentInAssignment && parent.Variant is not null && parent.AllocationKey is not null)
                 {
-                    Invoke(new ExposureEvaluation(exposure, evaluationContext));
+                    Invoke(new ExposureEvaluation(parent, evaluationContext));
                 }
             }
         }

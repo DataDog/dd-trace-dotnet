@@ -84,21 +84,21 @@ internal sealed class FlagEvalMetricsHook : Hook, IDisposable
     private void RecordDependencies(ImmutableMetadata? metadata)
     {
         if (FeatureFlagsSdk.GetResult(metadata) is not { } state
-         || !state.TryTakeDependencyEvaluations(out var dependencies)
-         || dependencies is null)
+         || !state.TryTakeDependencyMetrics()
+         || FeatureFlagsSdk.GetExtendedEvaluationDetails(metadata) is not { } extended)
         {
             return;
         }
 
-        for (var i = 0; i < dependencies.Count; i++)
+        for (var i = 0; i < extended.ParentEvaluations.Count; i++)
         {
             try
             {
-                var dependency = dependencies[i];
+                var dependency = extended.ParentEvaluations[i];
                 _metrics.Record(
                     dependency.FlagKey,
                     dependency.Variant,
-                    FeatureFlagEvaluationMappings.ToReason((Datadog.Trace.FeatureFlags.EvaluationReason)dependency.Reason),
+                    ToTelemetryReason(dependency.Reason),
                     FeatureFlagEvaluationMappings.ToTelemetryErrorCode(dependency.ErrorCode),
                     dependency.AllocationKey);
             }

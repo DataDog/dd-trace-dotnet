@@ -41,7 +41,6 @@ public class FeatureFlagsSdkInstrumentationTests
             "OpenFeatureSdkEvaluateDeferredIntegration",
             "OpenFeatureSdkCommitExposureIntegration",
             "OpenFeatureSdkCanDeferExposuresIntegration",
-            "OpenFeatureSdkGetDependencyTelemetryIntegration",
         ]);
     }
 
