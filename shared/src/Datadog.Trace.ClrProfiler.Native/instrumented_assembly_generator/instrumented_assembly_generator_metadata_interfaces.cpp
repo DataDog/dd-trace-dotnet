@@ -223,9 +223,9 @@ HRESULT MetadataInterfaces::DefineTypeRefByName(mdToken tkResolutionScope, LPCWS
     if (SUCCEEDED(hr))
     {
         // A nested TypeRef is written with its enclosing type ("Namespace.Outer/Nested")
+        const auto metadataImport = m_metadataInterfaces.As<IMetaDataImport>(IID_IMetaDataImport);
         shared::WSTRING qualifiedName;
-        if (FAILED(GetQualifiedTypeName(m_metadataInterfaces.As<IMetaDataImport>(IID_IMetaDataImport), *ptr,
-                                        qualifiedName)))
+        if (FAILED(GetQualifiedTypeName(metadataImport, *ptr, qualifiedName)))
         {
             qualifiedName = szName;
         }
