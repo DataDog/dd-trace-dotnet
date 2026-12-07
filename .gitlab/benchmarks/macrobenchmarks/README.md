@@ -18,8 +18,6 @@ measuring tracer throughput on x86, arm64, and Windows. The suite is driven by
   instance) and `ami.yaml` (manual base AMI build).
 - `container/`: provenance of the CI image, built in-repo by the
   `build-benchmark-ci-images` job.
-- `tests/` and `test.sh`: offline regression tests for the setup, retry, and
-  result-fetching scripts (run them locally, see below).
 
 ## Adding a benchmark variant
 
@@ -72,9 +70,6 @@ Windows, on an ephemeral instance: run a `-win` job manually in the pipeline
 (set `CLEANUP=false` to keep the instance for debugging), or follow the
 [bp-infra local runs guide](https://github.com/DataDog/benchmarking-platform-tools/blob/main/infra/README.md#local-runs)
 with `infrastructure/instance.yaml`.
-
-To run only the offline script tests: `./test.sh` (Docker) or
-`python3 -m unittest discover -s tests -v` on Linux.
 
 ## Building the CI image and the Windows AMI
 
