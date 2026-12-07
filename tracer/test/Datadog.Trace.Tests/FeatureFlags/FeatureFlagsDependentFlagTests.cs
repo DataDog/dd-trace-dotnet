@@ -374,8 +374,8 @@ public class FeatureFlagsDependentFlagTests
         attributeJson.Should().NotContainKey(nameof(ConditionConfiguration.FlagEvaluation));
         dependencyJson.Should().ContainKey(nameof(ConditionConfiguration.FlagEvaluation));
         dependencyJson.Should().NotContainKey(nameof(ConditionConfiguration.Attribute));
-        JsonConvert.DeserializeObject<ConditionConfiguration>(attributeJson.ToString())!.FlagEvaluationField.IsPresent.Should().BeFalse();
-        JsonConvert.DeserializeObject<ConditionConfiguration>(dependencyJson.ToString())!.AttributeField.IsPresent.Should().BeFalse();
+        JsonConvert.DeserializeObject<ConditionConfiguration>(attributeJson.ToString())!.FlagEvaluationSpecified.Should().BeFalse();
+        JsonConvert.DeserializeObject<ConditionConfiguration>(dependencyJson.ToString())!.AttributeSpecified.Should().BeFalse();
     }
 
     [Fact]
@@ -388,8 +388,8 @@ public class FeatureFlagsDependentFlagTests
 
         json.Should().ContainKey(nameof(ConditionConfiguration.Attribute));
         json[nameof(ConditionConfiguration.Attribute)]!.Type.Should().Be(JTokenType.Null);
-        roundTrip.AttributeField.IsPresent.Should().BeTrue();
-        roundTrip.FlagEvaluationField.IsPresent.Should().BeFalse();
+        roundTrip.AttributeSpecified.Should().BeTrue();
+        roundTrip.FlagEvaluationSpecified.Should().BeFalse();
     }
 
     [Fact]
@@ -568,7 +568,7 @@ public class FeatureFlagsDependentFlagTests
                 DependentFlag("root", Allocation("root", [Dependency("dependency", "on")], "on"))),
             out var absentJson);
         absentJson.Should().NotContainKey(nameof(ServerConfiguration.EvaluatorParams));
-        absent.EvaluatorParamsField.IsPresent.Should().BeFalse();
+        absent.EvaluatorParamsSpecified.Should().BeFalse();
         Evaluator(absent).Evaluate("root", ValueType.String, "fallback", new EvaluationContext("subject")).Value.Should().Be("on");
 
         var emptyInput = Configuration(
@@ -577,7 +577,7 @@ public class FeatureFlagsDependentFlagTests
         emptyInput.EvaluatorParams = new JObject();
         var empty = RoundTrip(emptyInput, out var emptyJson);
         ((JObject)emptyJson[nameof(ServerConfiguration.EvaluatorParams)]!).Should().NotContainKey("maxDependencyDepth");
-        empty.EvaluatorParamsField.IsPresent.Should().BeTrue();
+        empty.EvaluatorParamsSpecified.Should().BeTrue();
         ((JObject)empty.EvaluatorParams!).Should().NotContainKey("maxDependencyDepth");
         Evaluator(empty).Evaluate("root", ValueType.String, "fallback", new EvaluationContext("subject")).Value.Should().Be("on");
 
@@ -596,7 +596,7 @@ public class FeatureFlagsDependentFlagTests
         nullParamsInput.EvaluatorParams = null;
         var nullParams = RoundTrip(nullParamsInput, out var nullParamsJson);
         nullParamsJson[nameof(ServerConfiguration.EvaluatorParams)]!.Type.Should().Be(JTokenType.Null);
-        nullParams.EvaluatorParamsField.IsPresent.Should().BeTrue();
+        nullParams.EvaluatorParamsSpecified.Should().BeTrue();
         Evaluator(nullParams).Evaluate("root", ValueType.String, "fallback", new EvaluationContext("subject")).Value.Should().Be("on");
 
         var unknownInput = Configuration(
