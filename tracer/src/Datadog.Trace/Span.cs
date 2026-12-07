@@ -483,7 +483,7 @@ namespace Datadog.Trace
             {
                 if (markAsError)
                 {
-                    SetStatus(Status.Error);
+                    SetStatus(Status.Error, ErrorMessage);
                 }
 
                 try

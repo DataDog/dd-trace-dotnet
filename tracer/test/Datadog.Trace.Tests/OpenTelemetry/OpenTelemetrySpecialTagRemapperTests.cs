@@ -459,6 +459,63 @@ namespace Datadog.Trace.Tests
             AssertErrorMsgSerializedOnWire(overrideSpan, "exception event message");
         }
 
+        [Fact]
+        public void UpdateSpanFromActivity_ActivityOkWithExplicitErrorMsg_PreservesStatusOkAndSerializedErrorMsg()
+        {
+            const string expectedMsg = "explicit ok error msg";
+
+            var activity6Mock = new Mock<IActivity6>();
+            activity6Mock.Setup(x => x.Kind).Returns(ActivityKind.Internal);
+            activity6Mock.Setup(x => x.Status).Returns(ActivityStatusCode.Ok);
+            activity6Mock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>
+            {
+                { Tags.ErrorMsg, expectedMsg },
+            });
+
+            var span6 = CreateOpenTelemetrySpan();
+            using (new Scope(parent: null, span6, new AsyncLocalScopeManager(), finishOnClose: true))
+            {
+                OtlpHelpers.UpdateSpanFromActivity(activity6Mock.Object, span6, openTelemetrySemanticsEnabled: false);
+            }
+
+            AssertOkStatusWithErrorMsgSerializedOnWire(span6, expectedMsg);
+
+            var activity5Mock = new Mock<IActivity5>();
+            activity5Mock.Setup(x => x.Kind).Returns(ActivityKind.Internal);
+            activity5Mock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>
+            {
+                { "otel.status_code", "OK" },
+                { Tags.ErrorMsg, expectedMsg },
+            });
+
+            var span5 = CreateOpenTelemetrySpan();
+            using (new Scope(parent: null, span5, new AsyncLocalScopeManager(), finishOnClose: true))
+            {
+                OtlpHelpers.UpdateSpanFromActivity(activity5Mock.Object, span5, openTelemetrySemanticsEnabled: false);
+            }
+
+            AssertOkStatusWithErrorMsgSerializedOnWire(span5, expectedMsg);
+        }
+
+        private static void AssertOkStatusWithErrorMsgSerializedOnWire(Span span, string expectedErrorMsg)
+        {
+            span.Status.Should().Be(Status.Ok);
+            span.Status.Description.Should().BeNull();
+            span.Error.Should().BeFalse();
+            span.GetTag(Tags.ErrorMsg).Should().Be(expectedErrorMsg);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+
+            var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
+            var traceChunk = new TraceChunkModel(new SpanCollection([span]));
+            byte[] bytes = [];
+            var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
+            var serialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
+
+            serialized.Should().ContainSingle();
+            serialized[0].Error.Should().Be(0);
+            serialized[0].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(expectedErrorMsg);
+        }
+
         private static void AssertErrorMsgSerializedOnWire(Span span, string expectedErrorMsg)
         {
             span.Status.Should().Be(Status.Error.WithDescription(expectedErrorMsg));

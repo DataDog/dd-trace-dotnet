@@ -171,7 +171,7 @@ namespace Datadog.Trace.ExtensionMethods
             {
                 if (span.OpenTelemetrySemanticsEnabled)
                 {
-                    span.SetStatus(Status.Error, span.Status.Description);
+                    span.SetStatus(Status.Error, span.ErrorMessage);
 
                     if (StringUtil.IsNullOrEmpty(span.GetTag(Tags.ErrorType)))
                     {

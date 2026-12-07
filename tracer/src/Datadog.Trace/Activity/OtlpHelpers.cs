@@ -211,7 +211,12 @@ namespace Datadog.Trace.Activity
             }
             else if (string.Equals(tags.OtelStatusCode, "STATUS_CODE_OK", StringComparison.Ordinal))
             {
+                var existingErrorMsg = span.ErrorMessage;
                 span.SetStatus(Status.Ok);
+                if (existingErrorMsg is not null)
+                {
+                    span.SetTag(Tags.ErrorMsg, existingErrorMsg);
+                }
             }
 
             // Update Service with a reasonable default

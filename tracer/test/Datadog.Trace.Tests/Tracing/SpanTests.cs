@@ -607,6 +607,59 @@ namespace Datadog.Trace.Tests
         }
 
         [Fact]
+        public void SetHttpStatusCode_OtelSemantics_PreservesExistingErrorMsgWithoutSynthesizingDescription()
+        {
+            var settings = new TracerSettings().Manager.InitialMutableSettings;
+
+            var spanWithPriorErrorMsg = CreateSpan(openTelemetrySemanticsEnabled: true);
+            spanWithPriorErrorMsg.SetTag(Tags.ErrorMsg, "details");
+            spanWithPriorErrorMsg.Status.Should().Be(Status.Unset);
+
+            spanWithPriorErrorMsg.SetHttpStatusCode(500, isServer: true, settings);
+
+            spanWithPriorErrorMsg.Status.Should().Be(Status.Error.WithDescription("details"));
+            spanWithPriorErrorMsg.GetTag(Tags.ErrorMsg).Should().Be("details");
+            spanWithPriorErrorMsg.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+            spanWithPriorErrorMsg.GetTag(Tags.ErrorType).Should().Be("500");
+
+            var spanWithoutPriorErrorMsg = CreateSpan(openTelemetrySemanticsEnabled: true);
+            spanWithoutPriorErrorMsg.SetHttpStatusCode(500, isServer: true, settings);
+
+            spanWithoutPriorErrorMsg.Status.Should().Be(Status.Error);
+            spanWithoutPriorErrorMsg.Status.Description.Should().BeNull();
+            spanWithoutPriorErrorMsg.GetTag(Tags.ErrorMsg).Should().BeNull();
+        }
+
+        [Fact]
+        public void SetException_OtelSemantics_PreservesExistingErrorMsgAndRecordsExceptionEvent()
+        {
+            var spanWithPriorErrorMsg = CreateSpan(openTelemetrySemanticsEnabled: true);
+            spanWithPriorErrorMsg.SetTag(Tags.ErrorMsg, "details");
+            spanWithPriorErrorMsg.Status.Should().Be(Status.Unset);
+
+            var exception = new InvalidOperationException("boom");
+            spanWithPriorErrorMsg.SetException(exception, markAsError: true);
+
+            spanWithPriorErrorMsg.Status.Should().Be(Status.Error.WithDescription("details"));
+            spanWithPriorErrorMsg.GetTag(Tags.ErrorMsg).Should().Be("details");
+            spanWithPriorErrorMsg.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+
+            var ev = spanWithPriorErrorMsg.SpanEvents.Should().ContainSingle().Subject;
+            ev.Name.Should().Be("exception");
+            ev.Attributes.Should().Contain(a => a.Key == "exception.type" && (string)a.Value == exception.GetType().ToString());
+            ev.Attributes.Should().Contain(a => a.Key == "exception.message" && (string)a.Value == exception.Message);
+            ev.Attributes.Should().Contain(a => a.Key == "exception.stacktrace" && (string)a.Value == exception.ToString());
+
+            var spanWithoutPriorErrorMsg = CreateSpan(openTelemetrySemanticsEnabled: true);
+            spanWithoutPriorErrorMsg.SetException(exception, markAsError: true);
+
+            spanWithoutPriorErrorMsg.Status.Should().Be(Status.Error);
+            spanWithoutPriorErrorMsg.Status.Description.Should().BeNull();
+            spanWithoutPriorErrorMsg.GetTag(Tags.ErrorMsg).Should().BeNull();
+            spanWithoutPriorErrorMsg.SpanEvents.Should().ContainSingle();
+        }
+
+        [Fact]
         public void SetException_OtelSemantics_SpanEventHasCorrectNameAndAttributes()
         {
             var span = CreateSpan(openTelemetrySemanticsEnabled: true);
