@@ -10,6 +10,7 @@
 #include "MockProfilerInfo.h"
 
 #include <memory>
+#include <sstream>
 #include <string>
 
 using namespace testing;
@@ -256,3 +257,24 @@ TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceho
 }
 #endif
 
+
+static std::string FormatIntArray(ULONG rank, const ULONG* sizes, const ULONG* lower)
+{
+    std::stringstream builder;
+    builder << "int";
+    FrameStore::AppendArrayDimensions(builder, rank, sizes, lower);
+    return builder.str();
+}
+
+TEST(FrameStoreTest, AppendArrayDimensions_FormatsSizesAndLowerBounds)
+{
+    const ULONG zeros[] = {0, 0};
+    const ULONG fives[] = {5, 5};
+    const ULONG ones[] = {1, 1};
+
+    // C# multi-dimensional array: no size, lower bounds 0
+    EXPECT_EQ("int[,]", FormatIntArray(2, zeros, zeros));
+    EXPECT_EQ("int[5,5]", FormatIntArray(2, fives, zeros));
+    EXPECT_EQ("int[1...,1...]", FormatIntArray(2, zeros, ones));
+    EXPECT_EQ("int[1...5]", FormatIntArray(1, fives, ones));
+}

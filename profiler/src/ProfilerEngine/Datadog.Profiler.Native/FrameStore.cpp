@@ -1142,6 +1142,32 @@ std::pair<std::string, std::string> FrameStore::GetManagedTypeName(ICorProfilerI
     return GetTypeWithNamespace(pMetadata.Get(), mdTypeToken);
 }
 
+void FrameStore::AppendArrayDimensions(std::stringstream& builder, ULONG rank, const ULONG* sizes, const ULONG* lower)
+{
+    builder << "[";
+    for (ULONG i = 0; i < rank; i++)
+    {
+        if (lower[i] != 0)
+        {
+            builder << lower[i] << "...";
+            if (sizes[i] != 0)
+            {
+                builder << (lower[i] + sizes[i] - 1);
+            }
+        }
+        else if (sizes[i] != 0)
+        {
+            builder << sizes[i];
+        }
+
+        if (i < (rank - 1))
+        {
+            builder << ",";
+        }
+    }
+    builder << "]";
+}
+
 // use Peter Sollich way in ClrProfiler to parse the binary signature
 // https://github.com/microsoftarchive/clrprofiler/blob/master/CLRProfiler/profilerOBJ/ProfilerInfo.cpp#L1838
 PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
@@ -1324,46 +1350,7 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
                             lower[i] = CorSigUncompressData(signature);
                         }
 
-                        StrAppend(builder, "[");
-                        for (i = 0; i < rank; i++)
-                        {
-                            if ((sizes[i] != 0) && (lower[i] != 0))
-                            {
-                                char sizeBuffer[100];
-                                if (lower[i] == 0)
-                                {
-#ifdef _WINDOWS
-                                    sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d", sizes[i]);
-#else
-                                    sprintf(sizeBuffer, "%d", sizes[i]);
-#endif
-                                }
-                                else
-                                {
-#ifdef _WINDOWS
-                                    sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d...", lower[i]);
-#else
-                                    sprintf(sizeBuffer, "%d...", lower[i]);
-#endif
-                                    if (sizes[i] != 0)
-                                    {
-#ifdef _WINDOWS
-                                        sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d...%d", lower[i], (lower[i] + sizes[i] + 1));
-#else
-                                        sprintf(sizeBuffer, "%d...%d", lower[i], (lower[i] + sizes[i] + 1));
-#endif
-                                    }
-                                }
-                                StrAppend(builder, sizeBuffer);
-                            }
-
-                            if (i < (rank - 1))
-                            {
-                                StrAppend(builder, ",");
-                            }
-                        }
-
-                        StrAppend(builder, "]");
+                        AppendArrayDimensions(builder, rank, sizes, lower);
                     }
                 }
             }

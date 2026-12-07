@@ -96,6 +96,7 @@ private:
 
 public:   // global helpers
     static bool GetAssemblyName(ICorProfilerInfo4* pInfo, ModuleID moduleId, std::string& assemblyName);
+    static void AppendArrayDimensions(std::stringstream& builder, ULONG rank, const ULONG* sizes, const ULONG* lower);
 
 private:  // global helpers
     static void FixTrailingGeneric(WCHAR* name);
