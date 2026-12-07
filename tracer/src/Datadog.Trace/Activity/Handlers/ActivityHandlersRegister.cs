@@ -9,27 +9,52 @@ namespace Datadog.Trace.Activity.Handlers
 {
     internal static class ActivityHandlersRegister
     {
-        // Disable Activity Handler does not listen to the activity source at all.
-        internal static readonly DisableActivityHandler DisableHandler = new();
-
         // Ignore Activity Handler catches existing integrations that also emits activities.
         internal static readonly IgnoreActivityHandler IgnoreHandler = new();
 
         // Activity handlers in order, the first handler where ShouldListenTo returns true will always handle that source.
-        internal static readonly IActivityHandler[] Handlers =
+        internal static readonly IActivityHandler[] Handlers = CreateHandlers(new DisableActivityHandler());
+
+        /// <summary>
+        /// Creates the activity handlers, in order. Tests use this to supply their own disabled sources.
+        /// </summary>
+        internal static IActivityHandler[] CreateHandlers(DisableActivityHandler disableHandler)
+            =>
+            [
+                // Disable Activity Handler does not listen to the activity source at all.
+                disableHandler,
+
+                IgnoreHandler,
+
+                // Azure Service Bus handlers
+                new AzureServiceBusActivityHandler(),
+
+                // Quartz handlers
+                new QuartzActivityHandler(),
+
+                // The default handler catches an activity and creates a datadog span from it.
+                new DefaultActivityHandler(),
+            ];
+
+        /// <summary>
+        /// Gets the handler for <paramref name="sourceName"/>: the first handler in <see cref="Handlers"/> that
+        /// listens to it, or <see langword="null"/> if the source is disabled.
+        /// </summary>
+        internal static IActivityHandler? GetHandler(string sourceName, string? version)
+            => GetHandler(Handlers, sourceName, version);
+
+        internal static IActivityHandler? GetHandler(IActivityHandler[] handlers, string sourceName, string? version)
         {
-            DisableHandler,
+            foreach (var handler in handlers)
+            {
+                if (handler.ShouldListenTo(sourceName, version))
+                {
+                    return handler is DisableActivityHandler ? null : handler;
+                }
+            }
 
-            IgnoreHandler,
-
-            // Azure Service Bus handlers
-            new AzureServiceBusActivityHandler(),
-
-            // Quartz handlers
-            new QuartzActivityHandler(),
-
-            // The default handler catches an activity and creates a datadog span from it.
-            new DefaultActivityHandler(),
-        };
+            // Unreachable, as the default handler listens to everything
+            return null;
+        }
     }
 }
