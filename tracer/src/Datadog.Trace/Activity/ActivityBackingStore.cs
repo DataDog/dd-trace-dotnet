@@ -717,23 +717,34 @@ namespace Datadog.Trace.Activity
             }
         }
 
-        private static bool IsNonEmptyEnumerable(object value)
+        private static bool IsUnrollableEnumerable(object value)
         {
             if (value is string || value is not IEnumerable items)
             {
                 return false;
             }
 
-            var enumerator = items.GetEnumerator();
-            try
-            {
-                return enumerator.MoveNext();
-            }
-            finally
-            {
-                (enumerator as IDisposable)?.Dispose();
-            }
+            // Treat known-empty collections as scalar "[]" (matching OtlpHelpers), and treat
+            // non-empty or unknown/single-pass enumerables as unrollable without consuming them.
+            return !OtlpHelpers.TryGetNonEnumeratedCount(items, out var count) || count > 0;
         }
+
+        private static bool IsNumericTypedEnumerable(IEnumerable items)
+            => items is IEnumerable<byte>
+                or IEnumerable<sbyte>
+                or IEnumerable<short>
+                or IEnumerable<ushort>
+                or IEnumerable<int>
+                or IEnumerable<uint>
+                or IEnumerable<long>
+                or IEnumerable<ulong>
+                or IEnumerable<float>
+                or IEnumerable<double>;
+
+        private static bool IsNonNumericTypedEnumerable(IEnumerable items)
+            => items is IEnumerable<string>
+                or IEnumerable<bool>
+                or IEnumerable<char>;
 
         private static bool HasActivityTag(IActivity6 activity, string key, bool ownsActivity, bool remapOtelKeys)
         {
@@ -765,11 +776,11 @@ namespace Datadog.Trace.Activity
             value = rawValue;
 
             // Trace-level directives (e.g. manual.keep, manual.drop, env, version) are applied
-            // to TraceContext in OtlpHelpers when scalar; numeric values and non-empty arrays
-            // remain on the live metric / unrolling paths to match OtlpHelpers.SetTagObject.
+            // to TraceContext in OtlpHelpers when scalar; numeric values and non-empty/unrollable
+            // enumerables remain on the live metric / unrolling paths to match OtlpHelpers.SetTagObject.
             if (TraceContext.IsTraceContextTag(key)
                 && !TryConvertMetricValue(value, out _)
-                && !IsNonEmptyEnumerable(value))
+                && !IsUnrollableEnumerable(value))
             {
                 return false;
             }
@@ -777,18 +788,18 @@ namespace Datadog.Trace.Activity
             if (remapOtelKeys)
             {
                 // Reserved Datadog metadata keys (operation.name, service.name, resource.name,
-                // span.type, analytics.event) are converted in OtlpHelpers only for scalar/empty-array
-                // values; numeric values (e.g. analytics.event=0.5) stay live metrics and non-empty
-                // arrays unroll to indexed attributes just like OtlpHelpers.SetTagObject.
+                // span.type, analytics.event) are converted in OtlpHelpers only for scalar/empty-collection
+                // values; numeric values (e.g. analytics.event=0.5) stay live metrics and non-empty or
+                // single-pass enumerables unroll to indexed attributes just like OtlpHelpers.SetTagObject.
                 if (OtlpHelpers.IsReservedSpanAttribute(key)
                     && !TryConvertMetricValue(value, out _)
-                    && !IsNonEmptyEnumerable(value))
+                    && !IsUnrollableEnumerable(value))
                 {
                     return false;
                 }
 
                 if (string.Equals(key, "http.response.status_code", StringComparison.Ordinal)
-                    && (value is int || (!TryConvertMetricValue(value, out _) && !IsNonEmptyEnumerable(value))))
+                    && (value is int || (!TryConvertMetricValue(value, out _) && !IsUnrollableEnumerable(value))))
                 {
                     key = Tags.HttpStatusCode;
                     if (activity.GetTagItem(key) is not null)
@@ -900,15 +911,9 @@ namespace Datadog.Trace.Activity
                 case bool boolean:
                     return boolean ? "true" : "false";
                 case IEnumerable items:
-                    var enumerator = items.GetEnumerator();
-                    try
-                    {
-                        return enumerator.MoveNext() ? null : "[]";
-                    }
-                    finally
-                    {
-                        (enumerator as IDisposable)?.Dispose();
-                    }
+                    return OtlpHelpers.TryGetNonEnumeratedCount(items, out var count) && count == 0
+                        ? "[]"
+                        : null;
 
                 default:
                     return TryConvertMetricValue(value, out _) ? null : ConvertTagValue(value);
@@ -1389,6 +1394,31 @@ namespace Datadog.Trace.Activity
                         state.Processor.Process(new TagItem<string>(key, boolean ? "true" : "false", default));
                         break;
                     case IEnumerable items:
+                        if (OtlpHelpers.TryGetNonEnumeratedCount(items, out var knownCount))
+                        {
+                            if (knownCount == 0)
+                            {
+                                if (!TraceContext.IsTraceContextTag(key)
+                                    && !(state.RemapOtelKeys && OtlpHelpers.IsReservedSpanAttribute(key)))
+                                {
+                                    state.Processor.Process(new TagItem<string>(key, "[]", default));
+                                }
+
+                                break;
+                            }
+
+                            if (IsNumericTypedEnumerable(items))
+                            {
+                                // Non-empty numeric collections emit only metrics; avoid boxing elements here.
+                                break;
+                            }
+                        }
+                        else if (IsNumericTypedEnumerable(items))
+                        {
+                            // Do not consume single-pass numeric iterators before metric enumeration runs.
+                            break;
+                        }
+
                         var index = 0;
                         foreach (var item in items)
                         {
@@ -1410,7 +1440,9 @@ namespace Datadog.Trace.Activity
                             }
                         }
 
-                        if (index == 0)
+                        if (index == 0
+                            && !TraceContext.IsTraceContextTag(key)
+                            && !(state.RemapOtelKeys && OtlpHelpers.IsReservedSpanAttribute(key)))
                         {
                             state.Processor.Process(new TagItem<string>(key, "[]", default));
                         }
@@ -1488,6 +1520,12 @@ namespace Datadog.Trace.Activity
                 }
                 else if (value is IEnumerable items)
                 {
+                    if (IsNonNumericTypedEnumerable(items)
+                        || (OtlpHelpers.TryGetNonEnumeratedCount(items, out var knownCount) && knownCount == 0))
+                    {
+                        return true;
+                    }
+
                     var index = 0;
                     foreach (var item in items)
                     {

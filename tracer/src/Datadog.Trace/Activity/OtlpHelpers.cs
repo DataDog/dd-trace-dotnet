@@ -616,12 +616,9 @@ namespace Datadog.Trace.Activity
 
             if (isTraceContextTag)
             {
-                if (TraceContext.TrySetTag(span.Context.TraceContext, key, stringValue, out var missingTraceContext)
-                    && missingTraceContext)
-                {
-                    Log.Warning("Ignoring Activity tag ({Key}, {Value}) because the span is not associated to a TraceContext.", key, stringValue);
-                }
-
+                // Route through Span.SetTag so IsFinished is respected and TraceContext handles
+                // the directive without writing into ActivityBackingStore or mutating the Activity.
+                span.SetTag(key, stringValue);
                 return;
             }
 
@@ -649,6 +646,28 @@ namespace Datadog.Trace.Activity
             }
         }
 
+        internal static bool TryGetNonEnumeratedCount(IEnumerable enumerable, out int count)
+        {
+            switch (enumerable)
+            {
+                case Array array:
+                    count = array.Length;
+                    return true;
+                case ICollection collection:
+                    count = collection.Count;
+                    return true;
+                case IReadOnlyCollection<string?> readOnlyStrings:
+                    count = readOnlyStrings.Count;
+                    return true;
+                case IReadOnlyCollection<object?> readOnlyObjects:
+                    count = readOnlyObjects.Count;
+                    return true;
+                default:
+                    count = 0;
+                    return false;
+            }
+        }
+
         private static bool TryConvertScalarTagObjectToString(object value, out string? stringValue)
         {
             switch (value)
@@ -666,22 +685,17 @@ namespace Datadog.Trace.Activity
                     stringValue = null;
                     return false;
                 case IEnumerable enumerable:
-                    var enumerator = enumerable.GetEnumerator();
-                    try
+                    // Only treat collections with a known zero count as "[]" here; never call
+                    // GetEnumerator() on unknown/single-pass iterators so they are not consumed
+                    // before ActivityBackingStore unrolls their elements.
+                    if (TryGetNonEnumeratedCount(enumerable, out var count) && count == 0)
                     {
-                        if (enumerator.MoveNext())
-                        {
-                            stringValue = null;
-                            return false;
-                        }
-                    }
-                    finally
-                    {
-                        (enumerator as IDisposable)?.Dispose();
+                        stringValue = "[]";
+                        return true;
                     }
 
-                    stringValue = "[]";
-                    return true;
+                    stringValue = null;
+                    return false;
                 default:
                     stringValue = value.ToString();
                     return true;

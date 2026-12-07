@@ -564,17 +564,15 @@ namespace Datadog.Trace.Tests.Activity
             };
             SD.ActivitySource.AddActivityListener(laterListener);
 
-            using (var activity = source.StartActivity("initial.op", SD.ActivityKind.Server)!)
-            {
-                activity.Should().NotBeNull();
-                activity.SetTag("pre.stop.tag", "early-value");
-            }
+            var activityWeakRef = StartAndStopActivityInIsolatedFrame(source);
 
-            // Force GC to prove RetainStoppedActivity keeps the stopped Activity alive for serialization.
+            // Force GC to prove RetainStoppedActivity (not a stack local in this test frame)
+            // keeps the stopped Activity alive for serialization.
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
 
+            activityWeakRef.TryGetTarget(out _).Should().BeTrue();
             capturedSpan.Should().NotBeNull();
             capturedSpan!.IsFinished.Should().BeTrue();
             capturedSpan.ResourceName.Should().Be("Post Stop Display Name");
@@ -1164,6 +1162,100 @@ namespace Datadog.Trace.Tests.Activity
             legacy2.Exported.Metrics.Should().ContainKey("analytics.event.1").WhoseValue.Should().Be(2d);
             adopted2.Exported.Metrics.Should().NotContainKey(Tags.Analytics);
             legacy2.Exported.Metrics.Should().NotContainKey(Tags.Analytics);
+
+            // Case 3: single-pass IEnumerable values on reserved keys must not be consumed during
+            // Stop conversion before indexed attributes/metrics are serialized.
+            static IEnumerable<string> CreateSinglePassStrings() => new SinglePassEnumerable<string>(["first", "second"]);
+            static IEnumerable<int> CreateSinglePassNumbers() => new SinglePassEnumerable<int>([10, 20]);
+
+            var legacy3 = await RunBridge(activityBacked: false, a =>
+            {
+                a.SetTag("service.name", CreateSinglePassStrings());
+                a.SetTag("analytics.event", CreateSinglePassNumbers());
+            });
+            var adopted3 = await RunBridge(activityBacked: true, a =>
+            {
+                a.SetTag("service.name", CreateSinglePassStrings());
+                a.SetTag("analytics.event", CreateSinglePassNumbers());
+            });
+
+            adopted3.Exported.Tags.Should().ContainKey("service.name.0").WhoseValue.Should().Be("first");
+            adopted3.Exported.Tags.Should().ContainKey("service.name.1").WhoseValue.Should().Be("second");
+            legacy3.Exported.Tags.Should().ContainKey("service.name.0").WhoseValue.Should().Be("first");
+            legacy3.Exported.Tags.Should().ContainKey("service.name.1").WhoseValue.Should().Be("second");
+            adopted3.Exported.Metrics.Should().ContainKey("analytics.event.0").WhoseValue.Should().Be(10d);
+            adopted3.Exported.Metrics.Should().ContainKey("analytics.event.1").WhoseValue.Should().Be(20d);
+            legacy3.Exported.Metrics.Should().ContainKey("analytics.event.0").WhoseValue.Should().Be(10d);
+            legacy3.Exported.Metrics.Should().ContainKey("analytics.event.1").WhoseValue.Should().Be(20d);
+            adopted3.Exported.Service.Should().Be(legacy3.Exported.Service);
+            adopted3.Exported.Metrics.Should().NotContainKey(Tags.Analytics);
+        }
+
+        [Fact]
+        public async Task AdoptedActivity_LateTraceDirectiveAfterSpanAlreadyFinishedMatchesLegacyBridge()
+        {
+            static async Task<int?> RunLateStop(bool activityBacked)
+            {
+                var collection = new NameValueCollection();
+                if (activityBacked)
+                {
+                    collection.Add(ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName);
+                }
+
+                await using var tracer = TracerHelper.CreateWithFakeAgent(new TracerSettings(new NameValueConfigurationSource(collection)));
+                TracerRestorerAttribute.SetTracer(tracer);
+
+                var activity = new SD.Activity("early.finish");
+                activity.SetIdFormat(SD.ActivityIdFormat.W3C);
+                activity.Start();
+                try
+                {
+                    var handler = new DefaultActivityHandler();
+                    var duck = activity.DuckCast<IActivity6>();
+                    handler.ActivityStarted("App.Source", duck);
+                    var span = (Span)tracer.ActiveScope!.Span;
+
+                    span.SetTag(Tags.ManualKeep, "true");
+                    span.Context.TraceContext!.SamplingPriority.Should().Be(SamplingPriorityValues.UserKeep);
+
+                    // Finish the span early before the Activity stops.
+                    span.Finish();
+                    span.IsFinished.Should().BeTrue();
+
+                    // A late manual.drop directive on Activity stop must be ignored because the span is already finished.
+                    activity.SetTag(Tags.ManualDrop, true);
+                    activity.Stop();
+                    handler.ActivityStopped("App.Source", duck);
+
+                    return span.Context.TraceContext.SamplingPriority;
+                }
+                finally
+                {
+                    if (!ActivityBackedFactory.IsActivityStopped(activity))
+                    {
+                        activity.Stop();
+                    }
+                }
+            }
+
+            var legacyPriority = await RunLateStop(activityBacked: false);
+            var adoptedPriority = await RunLateStop(activityBacked: true);
+
+            legacyPriority.Should().Be(SamplingPriorityValues.UserKeep);
+            adoptedPriority.Should().Be(SamplingPriorityValues.UserKeep);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WeakReference<SD.Activity> StartAndStopActivityInIsolatedFrame(SD.ActivitySource source)
+        {
+            SD.Activity activity;
+            using (activity = source.StartActivity("initial.op", SD.ActivityKind.Server)!)
+            {
+                activity.Should().NotBeNull();
+                activity.SetTag("pre.stop.tag", "early-value");
+            }
+
+            return new WeakReference<SD.Activity>(activity);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1273,6 +1365,27 @@ namespace Datadog.Trace.Tests.Activity
 
             var settings = new TracerSettings(new NameValueConfigurationSource(collection));
             return TracerHelper.CreateWithFakeAgent(settings);
+        }
+
+        private sealed class SinglePassEnumerable<T>(T[] items) : IEnumerable<T>
+        {
+            private bool _enumerated;
+
+            public IEnumerator<T> GetEnumerator()
+            {
+                if (_enumerated)
+                {
+                    yield break;
+                }
+
+                _enumerated = true;
+                foreach (var item in items)
+                {
+                    yield return item;
+                }
+            }
+
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
         }
     }
 }
