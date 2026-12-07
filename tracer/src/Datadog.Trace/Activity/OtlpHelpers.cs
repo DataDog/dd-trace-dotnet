@@ -594,21 +594,9 @@ namespace Datadog.Trace.Activity
 
         private static void ApplyReservedActivityMetadataTag(Span span, string key, object? value)
         {
-            if (value is null)
+            if (value is null || !IsReservedSpanAttribute(key))
             {
                 return;
-            }
-
-            switch (key)
-            {
-                case "operation.name":
-                case "service.name":
-                case "resource.name":
-                case "span.type":
-                case "analytics.event":
-                    break;
-                default:
-                    return;
             }
 
             string? stringValue;

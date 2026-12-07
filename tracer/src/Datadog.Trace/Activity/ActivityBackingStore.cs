@@ -394,16 +394,16 @@ namespace Datadog.Trace.Activity
         public override void EnumerateTags<TProcessor>(ref TProcessor processor, bool openTelemetrySemanticsEnabled)
         {
             var activity = TryGetActivity();
-            var hasActivityTags = activity is not null && activity.HasTagObjects();
+            var liveActivity = activity is not null && activity.HasTagObjects() ? activity : null;
             var integrationTags = IntegrationTags;
             var fallbackTags = Volatile.Read(ref _fallbackTags);
             var remapOtelKeys = !OwnsActivity && !openTelemetrySemanticsEnabled;
 
             if (fallbackTags is not null)
             {
-                if (hasActivityTags || integrationTags is not null)
+                if (liveActivity is not null || integrationTags is not null)
                 {
-                    var fallbackFilter = new FallbackTagFilter<TProcessor>(processor, hasActivityTags ? activity : null, integrationTags, OwnsActivity, remapOtelKeys);
+                    var fallbackFilter = new FallbackTagFilter<TProcessor>(processor, liveActivity, integrationTags, OwnsActivity, remapOtelKeys);
                     fallbackTags.EnumerateTags(ref fallbackFilter, openTelemetrySemanticsEnabled);
                     processor = fallbackFilter.Processor;
                 }
@@ -415,9 +415,9 @@ namespace Datadog.Trace.Activity
 
             if (integrationTags is not null)
             {
-                if (hasActivityTags)
+                if (liveActivity is not null)
                 {
-                    var filter = new TagFilter<TProcessor>(processor, activity!, OwnsActivity, remapOtelKeys);
+                    var filter = new TagFilter<TProcessor>(processor, liveActivity, OwnsActivity, remapOtelKeys);
                     integrationTags.EnumerateTags(ref filter, openTelemetrySemanticsEnabled);
                     processor = filter.Processor;
                 }
@@ -427,16 +427,16 @@ namespace Datadog.Trace.Activity
                 }
             }
 
-            if (hasActivityTags)
+            if (liveActivity is not null)
             {
                 if (OwnsActivity)
                 {
-                    OwnedTagObjectEnumerator<TProcessor>.Enumerate(activity!.TagObjects, ref processor);
+                    OwnedTagObjectEnumerator<TProcessor>.Enumerate(liveActivity.TagObjects, ref processor);
                 }
                 else
                 {
-                    var state = new AdoptedTagEnumerationState<TProcessor>(activity!, processor, remapOtelKeys);
-                    AdoptedTagObjectEnumerator<TProcessor>.Enumerate(activity!.TagObjects, ref state);
+                    var state = new AdoptedTagEnumerationState<TProcessor>(liveActivity, processor, remapOtelKeys);
+                    AdoptedTagObjectEnumerator<TProcessor>.Enumerate(liveActivity.TagObjects, ref state);
                     processor = state.Processor;
                 }
             }
@@ -478,31 +478,31 @@ namespace Datadog.Trace.Activity
         public override void EnumerateMetrics<TProcessor>(ref TProcessor processor)
         {
             var adoptedActivity = !OwnsActivity ? TryGetActivity() : null;
-            var hasAdoptedTags = adoptedActivity is not null && adoptedActivity.HasTagObjects();
+            var liveAdoptedActivity = adoptedActivity is not null && adoptedActivity.HasTagObjects() ? adoptedActivity : null;
             var integrationTags = IntegrationTags;
             var remapOtelKeys = !OpenTelemetrySemanticsEnabled;
 
-            if (hasAdoptedTags)
+            if (liveAdoptedActivity is not null)
             {
                 if (integrationTags is not null)
                 {
-                    var baseFilter = new CombinedMetricFilter<TProcessor>(processor, integrationTags, adoptedActivity!, remapOtelKeys);
+                    var baseFilter = new CombinedMetricFilter<TProcessor>(processor, integrationTags, liveAdoptedActivity, remapOtelKeys);
                     base.EnumerateMetrics(ref baseFilter);
                     processor = baseFilter.Processor;
 
-                    var integrationFilter = new ActivityMetricFilter<TProcessor>(processor, adoptedActivity!, remapOtelKeys);
+                    var integrationFilter = new ActivityMetricFilter<TProcessor>(processor, liveAdoptedActivity, remapOtelKeys);
                     integrationTags.EnumerateMetrics(ref integrationFilter);
                     processor = integrationFilter.Processor;
                 }
                 else
                 {
-                    var baseFilter = new ActivityMetricFilter<TProcessor>(processor, adoptedActivity!, remapOtelKeys);
+                    var baseFilter = new ActivityMetricFilter<TProcessor>(processor, liveAdoptedActivity, remapOtelKeys);
                     base.EnumerateMetrics(ref baseFilter);
                     processor = baseFilter.Processor;
                 }
 
-                var state = new AdoptedMetricEnumerationState<TProcessor>(adoptedActivity!, processor, remapOtelKeys);
-                TagObjectMetricEnumerator<TProcessor>.Enumerate(adoptedActivity!.TagObjects, ref state);
+                var state = new AdoptedMetricEnumerationState<TProcessor>(liveAdoptedActivity, processor, remapOtelKeys);
+                TagObjectMetricEnumerator<TProcessor>.Enumerate(liveAdoptedActivity.TagObjects, ref state);
                 processor = state.Processor;
                 return;
             }
@@ -662,14 +662,14 @@ namespace Datadog.Trace.Activity
         {
             var processor = new StringBuilderMetricProcessor(builder);
             var adoptedActivity = !OwnsActivity ? TryGetActivity() : null;
-            var hasAdoptedTags = adoptedActivity is not null && adoptedActivity.HasTagObjects();
+            var liveAdoptedActivity = adoptedActivity is not null && adoptedActivity.HasTagObjects() ? adoptedActivity : null;
             var remapOtelKeys = !OpenTelemetrySemanticsEnabled;
 
             if (IntegrationTags is { } integrationTags)
             {
-                if (hasAdoptedTags)
+                if (liveAdoptedActivity is not null)
                 {
-                    var filter = new ActivityMetricFilter<StringBuilderMetricProcessor>(processor, adoptedActivity!, remapOtelKeys);
+                    var filter = new ActivityMetricFilter<StringBuilderMetricProcessor>(processor, liveAdoptedActivity, remapOtelKeys);
                     integrationTags.EnumerateMetrics(ref filter);
                     processor = filter.Processor;
                 }
@@ -679,10 +679,10 @@ namespace Datadog.Trace.Activity
                 }
             }
 
-            if (hasAdoptedTags)
+            if (liveAdoptedActivity is not null)
             {
-                var state = new AdoptedMetricEnumerationState<StringBuilderMetricProcessor>(adoptedActivity!, processor, remapOtelKeys);
-                TagObjectMetricEnumerator<StringBuilderMetricProcessor>.Enumerate(adoptedActivity!.TagObjects, ref state);
+                var state = new AdoptedMetricEnumerationState<StringBuilderMetricProcessor>(liveAdoptedActivity, processor, remapOtelKeys);
+                TagObjectMetricEnumerator<StringBuilderMetricProcessor>.Enumerate(liveAdoptedActivity.TagObjects, ref state);
             }
         }
 
@@ -862,11 +862,34 @@ namespace Datadog.Trace.Activity
                 return false;
             }
 
-            var suffix = key.Substring(dotIndex + 1);
-            if (!int.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out var targetIndex)
-                || !string.Equals(suffix, IntStringCache.ToInvariantString(targetIndex), StringComparison.Ordinal))
+            // Parse canonical non-negative integer suffix without allocating a Substring on hot-path misses.
+            var firstChar = key[dotIndex + 1];
+            if (firstChar < '0' || firstChar > '9')
             {
                 return false;
+            }
+
+            if (firstChar == '0' && dotIndex + 2 < key.Length)
+            {
+                return false;
+            }
+
+            var targetIndex = 0;
+            for (var i = dotIndex + 1; i < key.Length; i++)
+            {
+                var c = key[i];
+                if (c < '0' || c > '9')
+                {
+                    return false;
+                }
+
+                var digit = c - '0';
+                if (targetIndex > (int.MaxValue - digit) / 10)
+                {
+                    return false;
+                }
+
+                targetIndex = (targetIndex * 10) + digit;
             }
 
             var prefix = key.Substring(0, dotIndex);
