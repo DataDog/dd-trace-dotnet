@@ -66,6 +66,16 @@ public class AzureFunctionsMessagingTriggerTests : AzureFunctionsTests
         SetEnvironmentVariable("EVENTGRID_TOPIC_ENDPOINT", GetEventGridTopicEndpoint());
         SetEnvironmentVariable("EVENTGRID_TOPIC_KEY", "test-key");
         SetEnvironmentVariable("AzureWebJobsStorage", GetAzuriteConnectionString());
+        // Without the linked producer's decision, the local sampler would drop the receive trace under these rules.
+        var receiveSamplingRules =
+            """
+            [
+                {"name":"azure_servicebus.receive","sample_rate":0},
+                {"name":"azure_eventhubs.receive","sample_rate":0},
+                {"name":"azure_eventgrid.receive","sample_rate":0}
+            ]
+            """;
+        SetEnvironmentVariable(ConfigurationKeys.CustomSamplingRules, receiveSamplingRules);
         // Exclude the Event Grid emulator endpoint from HTTP client tracing to avoid an extra http.request span.
         SetEnvironmentVariable(
             "DD_TRACE_HTTP_CLIENT_EXCLUDED_URL_SUBSTRINGS",
