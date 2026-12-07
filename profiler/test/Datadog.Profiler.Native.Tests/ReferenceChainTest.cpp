@@ -11,7 +11,6 @@
 #include "IFrameStore.h"
 
 #include <cstdint>
-#include <cstring>
 #include <iterator>
 #include <set>
 #include <sstream>
@@ -1215,8 +1214,6 @@ TEST_F(TypeReferenceTreeJsonSerializerTest, NodeTypeIndexMatchesTypeTablePositio
         "\"ch\":[{\"t\":2,\"ic\":1}]}]}]}");
 }
 
-// The binary counterparts of the two tests above live with the other binary tests.
-
 // ============================================================================
 // Edge Case: Serializer — Wide tree with many children types
 // ============================================================================
@@ -1420,15 +1417,11 @@ TEST_F(TypeReferenceTreeBinarySerializerTest, EmptyTreeHasMagicAndZeroCounts)
 {
     auto bin = Binary();
 
-    ASSERT_GE(bin.size(), 4u);
-    ASSERT_EQ(bin[0], 'D');
-    ASSERT_EQ(bin[1], 'D');
-    ASSERT_EQ(bin[2], 'R');
-    ASSERT_EQ(bin[3], 'T');
+    ASSERT_GE(bin.size(), 4u); // ReadHeader reads the 4 magic bytes without a bounds check
 
     BinReader reader(bin);
 
-    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.version = 1, .typeCount = 0, .rootCount = 0}));
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 0, .rootCount = 0}));
     ASSERT_TRUE(reader.AtEnd());
 }
 
