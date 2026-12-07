@@ -40,28 +40,46 @@ namespace Samples.Computer01
 
             using (var listener = new TieredCompilationEventListener())
             {
-                var sw = Stopwatch.StartNew();
+                var totalSw = Stopwatch.StartNew();
 
                 for (var i = 0; i < WarmupCallCount; i++)
                 {
                     OuterTieredCaller();
                 }
 
-                // Wait for background Tier 1 compilation to finish for the call chain.
-                // Poking the chain periodically triggers call-count tiering after the runtime delay timer elapses.
+                // Start the polling budget after the initial call loop so one-time tracer
+                // cold-start on the first [Trace] call does not consume the Tier-1 deadline.
+                // Burst 35 calls only when observed method loads advance (so a newly activated
+                // InstrumentedTier CallCountingStub reaches threshold immediately) and otherwise
+                // poke lightly so [Trace] spans do not starve the background Tiered JIT thread.
+                var pollSw = Stopwatch.StartNew();
                 var deadline = TimeSpan.FromSeconds(5);
-                while (!listener.AllPromoted && sw.Elapsed < deadline && !IsEventSet())
+                var lastObservedLoads = listener.OuterLoads + listener.MiddleLoads + listener.WorkerLoads;
+                while (!listener.AllPromoted && pollSw.Elapsed < deadline && !IsEventSet())
                 {
-                    Thread.Sleep(25);
-                    for (var i = 0; i < 5; i++)
+                    Thread.Sleep(50);
+
+                    var currentLoads = listener.OuterLoads + listener.MiddleLoads + listener.WorkerLoads;
+                    var callBatch = 2;
+                    if (currentLoads != lastObservedLoads)
+                    {
+                        lastObservedLoads = currentLoads;
+                        callBatch = 35;
+                    }
+
+                    for (var i = 0; i < callBatch && !listener.AllPromoted; i++)
                     {
                         OuterTieredCaller();
                     }
                 }
 
+                pollSw.Stop();
+                totalSw.Stop();
+
                 Console.WriteLine(
-                    $"TieredCompilation warmup finished in {sw.ElapsedMilliseconds}ms " +
-                    $"(OuterLoads={listener.OuterLoads} [{listener.OuterTier}], " +
+                    $"TieredCompilation warmup finished in {totalSw.ElapsedMilliseconds}ms " +
+                    $"(PollMs={pollSw.ElapsedMilliseconds}, " +
+                    $"OuterLoads={listener.OuterLoads} [{listener.OuterTier}], " +
                     $"MiddleLoads={listener.MiddleLoads} [{listener.MiddleTier}], " +
                     $"WorkerLoads={listener.WorkerLoads} [{listener.WorkerTier}], " +
                     $"AllPromoted={listener.AllPromoted})");

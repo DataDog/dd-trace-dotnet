@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Ci.Configuration;
 using Datadog.Trace.Ci.Coverage.Backfill;
@@ -23,7 +24,10 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
 
     private readonly ITestOptimization _testOptimization;
     private readonly ITestOptimizationClient _testOptimizationClient;
-    private readonly Task<SkippableTestsDictionary>? _skippableTestsTask;
+    // Unscoped request, started by the first test framework integration that needs it. Starting it at initialization
+    // would also send it from processes that never run tests, like `dotnet test` itself, with their runtime instead of the testhost one.
+    // Modules and skip checks can ask for it from several threads at once, so the lazy must start a single request.
+    private readonly Lazy<Task<SkippableTestsDictionary>>? _skippableTestsRequest;
     private readonly Dictionary<string, Task<SkippableTestsDictionary>> _scopedSkippableTestsTasks = new(StringComparer.Ordinal);
     // Stores scoped skippable responses that actually produced ITR skips, keyed by the backend scope fingerprint when available.
     private readonly Dictionary<string, ActualSkippedDictionaryState> _actualSkippedDictionaries = new(StringComparer.Ordinal);
@@ -58,13 +62,15 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
         if (settings.TestsSkippingEnabled == true)
         {
             Log.Information("TestOptimizationSkippableFeature: Test skipping is enabled.");
-            _skippableTestsTask = _coverageBackfillRequiresScopedRequests ? null : Task.Run(() => InternalGetSkippableTestsAsync(testOptimizationClient, testOptimization, default));
+            _skippableTestsRequest = _coverageBackfillRequiresScopedRequests ?
+                                         null :
+                                         new(() => Task.Run(() => InternalGetSkippableTestsAsync(testOptimizationClient, testOptimization, default)), LazyThreadSafetyMode.ExecutionAndPublication);
             Enabled = true;
         }
         else
         {
             Log.Information("TestOptimizationSkippableFeature: Test skipping is disabled.");
-            _skippableTestsTask = null;
+            _skippableTestsRequest = null;
             Enabled = false;
         }
     }
@@ -146,7 +152,7 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
     {
         try
         {
-            _skippableTestsTask?.SafeWait();
+            _skippableTestsRequest?.Value.SafeWait();
 
             var scopedTaskIndex = 0;
             while (TryGetScopedTaskAt(scopedTaskIndex, out var scopedTask))
@@ -195,7 +201,7 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
     {
         if (!_coverageBackfillRequiresScopedRequests)
         {
-            return _skippableTestsTask;
+            return _skippableTestsRequest?.Value;
         }
 
         if (StringUtil.IsNullOrWhiteSpace(moduleName))
@@ -587,19 +593,20 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
     }
 
     /// <summary>
-    /// Gets the unscoped skippable-tests response, if the feature created one during initialization.
+    /// Gets the unscoped skippable-tests response, if a test framework integration already started the request.
+    /// Readers of the response don't start the request, so processes that don't run tests never send it.
     /// </summary>
     /// <param name="skippableTestsBySuiteAndName">The completed unscoped response dictionary.</param>
-    /// <returns><c>true</c> when the unscoped response task exists and completed successfully.</returns>
+    /// <returns><c>true</c> when the unscoped request was started and completed successfully.</returns>
     private bool TryGetUnscopedSkippableTests(out SkippableTestsDictionary skippableTestsBySuiteAndName)
     {
-        if (_skippableTestsTask is null)
+        if (_skippableTestsRequest is not { IsValueCreated: true } skippableTestsRequest)
         {
             skippableTestsBySuiteAndName = null!;
             return false;
         }
 
-        skippableTestsBySuiteAndName = _skippableTestsTask.SafeGetResult();
+        skippableTestsBySuiteAndName = skippableTestsRequest.Value.SafeGetResult();
         return true;
     }
 
