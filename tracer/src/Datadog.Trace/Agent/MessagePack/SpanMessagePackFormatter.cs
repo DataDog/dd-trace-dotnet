@@ -170,8 +170,7 @@ namespace Datadog.Trace.Agent.MessagePack
                 len++;
             }
 
-            span.GetStatusSnapshot(out var status, out var errorMessage);
-            var isError = status.StatusCode == StatusCode.Error;
+            var isError = span.Status.StatusCode == StatusCode.Error;
             if (isError)
             {
                 len++;
@@ -248,7 +247,7 @@ namespace Datadog.Trace.Agent.MessagePack
                 tagProcessors = tracer.TracerManager?.TagProcessors;
             }
 
-            offset += WriteTags(ref bytes, offset, in spanModel, errorMessage, tagProcessors, hasMetaSpanEvents);
+            offset += WriteTags(ref bytes, offset, in spanModel, tagProcessors, hasMetaSpanEvents);
             offset += WriteMetrics(ref bytes, offset, in spanModel, tagProcessors);
 
             if (hasMetaStruct)
@@ -500,7 +499,7 @@ namespace Datadog.Trace.Agent.MessagePack
 
         // TAGS
 
-        private int WriteTags(ref byte[] bytes, int offset, in SpanModel model, string errorMessage, ITagProcessor[] tagProcessors, bool hasMetaSpanEvents)
+        private int WriteTags(ref byte[] bytes, int offset, in SpanModel model, ITagProcessor[] tagProcessors, bool hasMetaSpanEvents)
         {
             var span = model.Span;
             int originalOffset = offset;
@@ -517,7 +516,7 @@ namespace Datadog.Trace.Agent.MessagePack
             // Write span tags
             var tagWriter = new TagWriter(this, tagProcessors, bytes, offset);
             span.Tags.EnumerateTags(ref tagWriter, span.OpenTelemetrySemanticsEnabled);
-            if (errorMessage is not null)
+            if (span.ErrorMessage is { } errorMessage)
             {
                 tagWriter.Process(new TagItem<string>(Trace.Tags.ErrorMsg, errorMessage, default));
             }

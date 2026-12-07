@@ -540,14 +540,12 @@ internal sealed class OtlpTracesJsonSerializer : ISpanBufferSerializer
         writer.WritePropertyName("endTimeUnixNano");
         writer.WriteValue((spanModel.Span.StartTime + spanModel.Span.Duration).ToUnixTimeNanoseconds().ToStringInvariant());
 
-        spanModel.Span.GetStatusSnapshot(out var status, out var errorMessage);
-
         // attributes (optional)
         // TODO: Actually implement
         int droppedAttributesCount = 0;
         writer.WritePropertyName("attributes");
         writer.WriteStartArray();
-        droppedAttributesCount = OtlpMapper.EmitAttributesFromSpan(WriteKeyValue(writer), in spanModel, SpanAttributeCountLimit, resourceGlobalTags, errorMessage);
+        droppedAttributesCount = OtlpMapper.EmitAttributesFromSpan(WriteKeyValue(writer), in spanModel, SpanAttributeCountLimit, resourceGlobalTags);
         writer.WriteEndArray();
 
         // droppedAttributesCount (optional)
@@ -620,6 +618,7 @@ internal sealed class OtlpTracesJsonSerializer : ISpanBufferSerializer
         }
 
         // status (optional)
+        var status = spanModel.Span.Status;
         if (status.StatusCode != StatusCode.Unset)
         {
             writer.WritePropertyName("status");

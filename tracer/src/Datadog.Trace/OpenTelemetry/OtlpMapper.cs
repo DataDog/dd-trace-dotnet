@@ -106,22 +106,15 @@ internal static class OtlpMapper
 
     public static int EmitAttributesFromSpan(Action<KeyValue> writeKeyValue, in SpanModel spanModel, int limit, OtlpResourceGlobalTags? resourceGlobalTags = null)
     {
-        spanModel.Span.GetStatusSnapshot(out _, out var errorMessage);
-        return EmitAttributesFromSpan(writeKeyValue, in spanModel, limit, resourceGlobalTags, errorMessage);
-    }
-
-    public static int EmitAttributesFromSpan(Action<KeyValue> writeKeyValue, in SpanModel spanModel, int limit, OtlpResourceGlobalTags? resourceGlobalTags, string? errorMessage)
-    {
         return EmitAttributesFromSpan(
             in spanModel,
             limit,
             ref writeKeyValue,
             static (ref Action<KeyValue> action, KeyValue keyValue) => action(keyValue),
-            resourceGlobalTags,
-            errorMessage);
+            resourceGlobalTags);
     }
 
-    public static int EmitAttributesFromSpan<TState>(in SpanModel spanModel, int limit, ref TState state, KeyValueWriter<TState> writeKeyValue, OtlpResourceGlobalTags? resourceGlobalTags, string? errorMessage)
+    public static int EmitAttributesFromSpan<TState>(in SpanModel spanModel, int limit, ref TState state, KeyValueWriter<TState> writeKeyValue, OtlpResourceGlobalTags? resourceGlobalTags = null)
     {
         int count = 0;
         int droppedAttributesCount = 0;
@@ -352,7 +345,7 @@ internal static class OtlpMapper
         // Span tags and metrics share the remaining slots and must not repeat security attribute keys.
         var tagWriter = new TagWriter<TState>(state, writeKeyValue, tagProcessors, count, limit, openTelemetrySemanticsEnabled, resourceGlobalTags, securityWriter.ReservedKeys);
         spanModel.Span.Tags.EnumerateTags(ref tagWriter, openTelemetrySemanticsEnabled);
-        if (!openTelemetrySemanticsEnabled && errorMessage is not null)
+        if (!openTelemetrySemanticsEnabled && spanModel.Span.ErrorMessage is { } errorMessage)
         {
             tagWriter.Process(new TagItem<string>(Trace.Tags.ErrorMsg, errorMessage, default));
         }

@@ -477,8 +477,6 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
         var endNs = (ulong)(spanModel.Span.StartTime + spanModel.Span.Duration).ToUnixTimeNanoseconds();
         writePosition = ProtobufSerializer.WriteFixed64WithTag(bytes, writePosition, Span_End_Time_Unix_Nano, endNs);
 
-        spanModel.Span.GetStatusSnapshot(out var status, out var errorMessage);
-
         // attributes (field 9, repeated KeyValue)
         var attributesState = new WriteAttributesState(bytes, writePosition);
         int droppedAttributes = OtlpMapper.EmitAttributesFromSpan(
@@ -487,8 +485,7 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
             ref attributesState,
             static (ref WriteAttributesState s, KeyValue kv) =>
                 s.Position = WriteKeyValueAttribute(s.Bytes, s.Position, Span_Attributes, kv),
-            resourceGlobalTags,
-            errorMessage);
+            resourceGlobalTags);
         writePosition = attributesState.Position;
 
         if (droppedAttributes > 0)
@@ -545,6 +542,7 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
         }
 
         // status (field 15)
+        var status = spanModel.Span.Status;
         if (status.StatusCode != StatusCode.Unset)
         {
             writePosition = WriteSpanStatus(bytes, writePosition, status);

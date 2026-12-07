@@ -10,7 +10,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
@@ -836,6 +835,7 @@ public class SpanMessagePackFormatterTests
 
         byte[] bytes = [];
         var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
+        CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(2);
         var result = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
 
         result.Should().HaveCount(4);
@@ -915,75 +915,6 @@ public class SpanMessagePackFormatterTests
 
         ciResult.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("ci failure");
         ciKeyCapture.ObservedKeys.Should().Contain(Tags.ErrorMsg);
-    }
-
-    [Fact]
-    public async Task SerializeSpans_ConcurrentSetTagErrorMsgAndSetStatus_NeverEmitsDuplicateErrorMsg()
-    {
-        var traceContext = new TraceContext(_stubTracer);
-        var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
-
-        const int iterations = 150;
-        for (var i = 0; i < iterations; i++)
-        {
-            var span = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
-            using var barrier = new Barrier(3);
-
-            var t1 = Task.Run(() =>
-            {
-                barrier.SignalAndWait();
-                for (var j = 0; j < 20; j++)
-                {
-                    span.SetTag(Tags.ErrorMsg, "from-tag");
-                }
-            });
-
-            var t2 = Task.Run(() =>
-            {
-                barrier.SignalAndWait();
-                for (var j = 0; j < 20; j++)
-                {
-                    span.SetStatus(Status.Error, "from-status");
-                    if ((j & 1) == 0)
-                    {
-                        span.SetStatus(Status.Unset);
-                    }
-                }
-            });
-
-            var reader = Task.Run(() =>
-            {
-                barrier.SignalAndWait();
-                for (var j = 0; j < 20; j++)
-                {
-                    byte[] liveBytes = [];
-                    var liveLength = formatter.Serialize(ref liveBytes, 0, new TraceChunkModel(new([span])), SpanFormatterResolver.Instance);
-                    CountMetaKeyOccurrences(liveBytes, liveLength, Tags.ErrorMsg).Should().BeLessThanOrEqualTo(1);
-
-                    var liveSpan = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(liveBytes, 0, liveLength)).Should().ContainSingle().Subject;
-                    if (liveSpan.Error == 1)
-                    {
-                        // Every error state set by writers in this loop carries a non-null description,
-                        // so a coherent snapshot must never serialize Error == 1 without error.msg.
-                        liveSpan.Tags.Should().ContainKey(Tags.ErrorMsg);
-                    }
-                }
-            });
-
-            await Task.WhenAll(t1, t2, reader);
-
-            // Invariant: error.msg is never stored in Span.Tags
-            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
-
-            byte[] bytes = [];
-            var length = formatter.Serialize(ref bytes, 0, new TraceChunkModel(new([span])), SpanFormatterResolver.Instance);
-
-            // Explicitly count "error.msg" keys in the raw MessagePack "meta" map
-            CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().BeLessThanOrEqualTo(1);
-
-            var deserialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
-            deserialized.Should().ContainSingle();
-        }
     }
 
     private static int CountMetaKeyOccurrences(byte[] bytes, int length, string targetKey)

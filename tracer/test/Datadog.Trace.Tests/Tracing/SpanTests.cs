@@ -607,56 +607,6 @@ namespace Datadog.Trace.Tests
         }
 
         [Fact]
-        public async Task ConcurrentErrorMsgPromotionAndReaders_NeverObservesSpuriousNull()
-        {
-            const int iterations = 250;
-            for (var i = 0; i < iterations; i++)
-            {
-                var span = CreateSpan();
-                ISpan ispan = span;
-                ispan.SetTag(Tags.ErrorMsg, "prior");
-
-                using var barrier = new Barrier(2);
-                var observedSpuriousNull = false;
-                var observedInconsistentSnapshot = false;
-
-                var writer = Task.Run(() =>
-                {
-                    barrier.SignalAndWait();
-                    ispan.Error = true;
-                    span.SetStatus(Status.Error, "promoted");
-                    span.SetTag(Tags.ErrorMsg, "updated");
-                });
-
-                var reader = Task.Run(() =>
-                {
-                    barrier.SignalAndWait();
-                    for (var j = 0; j < 200; j++)
-                    {
-                        var tagValue = span.GetTag(Tags.ErrorMsg);
-                        if (tagValue is null)
-                        {
-                            observedSpuriousNull = true;
-                        }
-
-                        span.GetStatusSnapshot(out var status, out var errorMessage);
-                        if (errorMessage is null || (status.StatusCode == StatusCode.Error && status.Description != errorMessage))
-                        {
-                            observedInconsistentSnapshot = true;
-                        }
-                    }
-                });
-
-                await Task.WhenAll(writer, reader);
-
-                observedSpuriousNull.Should().BeFalse();
-                observedInconsistentSnapshot.Should().BeFalse();
-                span.Status.Should().Be(Status.Error.WithDescription("updated"));
-                span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
-            }
-        }
-
-        [Fact]
         public void SetException_OtelSemantics_SpanEventHasCorrectNameAndAttributes()
         {
             var span = CreateSpan(openTelemetrySemanticsEnabled: true);

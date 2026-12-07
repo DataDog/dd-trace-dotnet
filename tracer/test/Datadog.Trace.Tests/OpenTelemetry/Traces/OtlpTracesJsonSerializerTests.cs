@@ -6,20 +6,15 @@
 using System;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using Datadog.Trace.Agent;
-using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.OpenTelemetry.Traces;
-using Datadog.Trace.Processors;
 using Datadog.Trace.Sampling;
-using Datadog.Trace.Telemetry;
 using Datadog.Trace.Tests.Util;
 using FluentAssertions;
-using Moq;
 using Newtonsoft.Json.Linq;
 using Xunit;
 using VendorJsonTextWriter = Datadog.Trace.Vendors.Newtonsoft.Json.JsonTextWriter;
@@ -210,38 +205,6 @@ public class OtlpTracesJsonSerializerTests
         json["status"]!["message"].Should().BeNull();
     }
 
-    [Fact]
-    public void WriteSpan_StatusMutatedDuringAttributeEmission_UsesSingleSnapshot()
-    {
-        Span? targetSpan = null;
-        var mutated = false;
-        var tracer = CreateTracerWithTagProcessor(new CallbackTagProcessor((key, value) =>
-        {
-            if (key == Tags.ErrorMsg && !mutated)
-            {
-                mutated = true;
-                targetSpan!.SetStatus(Status.Error, "second");
-            }
-
-            return value;
-        }));
-
-        targetSpan = CreateSpan(openTelemetrySemanticsEnabled: false, tracer: tracer);
-        targetSpan.SetStatus(Status.Error, "first");
-
-        var json = WriteSpan(targetSpan);
-
-        mutated.Should().BeTrue();
-        targetSpan.Status.Should().Be(Status.Error.WithDescription("second"));
-
-        var errorMsgAttr = json["attributes"]!
-            .Children<JObject>()
-            .FirstOrDefault(a => a["key"]?.Value<string>() == Tags.ErrorMsg)?["value"]?["stringValue"]?.Value<string>();
-        errorMsgAttr.Should().Be("first");
-        json["status"]!["code"]!.Value<int>().Should().Be((int)StatusCode.Error);
-        json["status"]!["message"]!.Value<string>().Should().Be("first");
-    }
-
     // Under OTel semantics SetHttpStatusCode sets error.type instead of error.msg, and per the
     // HTTP semantic conventions the status description is left unset, so no message is written.
     [Theory]
@@ -316,9 +279,9 @@ public class OtlpTracesJsonSerializerTests
         json["flags"].Should().BeNull();
     }
 
-    private static Span CreateSpan(bool openTelemetrySemanticsEnabled = false, IDatadogTracer? tracer = null)
+    private static Span CreateSpan(bool openTelemetrySemanticsEnabled = false)
     {
-        var context = new SpanContext(parent: null, new TraceContext(tracer ?? new StubDatadogTracer()), serviceName: "service_name");
+        var context = new SpanContext(parent: null, new TraceContext(new StubDatadogTracer()), serviceName: "service_name");
         var span = new Span(context, DateTimeOffset.UtcNow, tags: null, links: null, openTelemetrySemanticsEnabled)
         {
             OperationName = "operation_name",
@@ -354,62 +317,5 @@ public class OtlpTracesJsonSerializerTests
         }
 
         return JObject.Parse(stringWriter.ToString());
-    }
-
-    private static Tracer CreateTracerWithTagProcessor(ITagProcessor tagProcessor)
-    {
-        var settings = TracerSettings.Create(new());
-        var manager = new TracerManager(
-            settings,
-            agentWriter: Mock.Of<IAgentWriter>(),
-            scopeManager: new AsyncLocalScopeManager(),
-            statsd: null,
-            runtimeMetricsWriter: null,
-            directLogSubmission: null,
-            telemetry: NullTelemetryController.Instance,
-            discoveryService: NullDiscoveryService.Instance,
-            dataStreamsManager: null,
-            gitMetadataTagsProvider: null,
-            traceSampler: null,
-            spanSampler: null,
-            remoteConfigurationManager: null,
-            dynamicConfigurationManager: null,
-            tracerFlareManager: null,
-            spanEventsManager: null,
-            featureFlagsModule: null,
-            serviceRemappingHash: null,
-            traceProcessors: [new TagProcessorTraceProcessor(tagProcessor)]);
-        return new TracerWithCustomManager(manager);
-    }
-
-    private sealed class TracerWithCustomManager : Tracer
-    {
-        public TracerWithCustomManager(TracerManager tracerManager)
-            : base(tracerManager)
-        {
-        }
-    }
-
-    private sealed class TagProcessorTraceProcessor(ITagProcessor tagProcessor) : ITraceProcessor
-    {
-        public SpanCollection Process(in SpanCollection trace) => trace;
-
-        public Span Process(Span span) => span;
-
-        public ITagProcessor GetTagProcessor() => tagProcessor;
-    }
-
-    private sealed class CallbackTagProcessor(Func<string, string, string> onProcessMeta) : ITagProcessor
-    {
-        public void ProcessMeta(ref string key, ref string value)
-            => value = onProcessMeta(key, value);
-
-        public void ProcessMeta(ref string key, ref int value)
-        {
-        }
-
-        public void ProcessMetric(ref string key, ref double value)
-        {
-        }
     }
 }
