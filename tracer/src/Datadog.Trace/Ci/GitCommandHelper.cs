@@ -7,17 +7,18 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using Datadog.Trace.Ci.CiEnvironment;
 using Datadog.Trace.Ci.Coverage.Models.Global;
 using Datadog.Trace.Ci.Coverage.Util;
 using Datadog.Trace.Ci.Telemetry;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Util;
@@ -30,10 +31,6 @@ internal static class GitCommandHelper
 {
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(GitCommandHelper));
 
-    // Regex patterns for parsing the diff output
-    private static readonly Regex DiffHeaderRegex = new(@"^diff --git a/(?<fileA>.+) b/(?<fileB>.+)$", RegexOptions.Compiled);
-    private static readonly Regex LineChangeRegex = new(@"^@@ -\d+(,\d+)? \+(?<start>\d+)(,(?<count>\d+))? @@", RegexOptions.Compiled);
-    private static readonly Regex BranchFilterRegex = new(@"^(main|master|preprod|prod|release/.*|hotfix/.*)$", RegexOptions.Compiled);
     private static readonly string[] PossibleBaseBranches = ["main", "master", "preprod", "prod", "dev", "development", "trunk"];
     private static readonly char[] LineSeparators = ['\n', '\r'];
     private static readonly char[] WhitespaceSeparators = ['\t', ' '];
@@ -120,14 +117,14 @@ internal static class GitCommandHelper
             {
                 var sb = StringBuilderCache.Acquire();
                 sb.AppendLine(" -> ");
-                sb.AppendLine($"  command : git {arguments}");
-                sb.AppendLine($"       wd : {workingDirectory}");
-                sb.AppendLine($"exit code : {gitOutput?.ExitCode}");
-                sb.AppendLine($"  elapsed : {sw.ElapsedMilliseconds}ms");
-                sb.AppendLine($"   output : {gitOutput?.Output ?? "<NULL>"}");
+                sb.Append("  command : git ").AppendLine(arguments);
+                sb.Append("       wd : ").AppendLine(workingDirectory);
+                sb.AppendLine(StringUtil.Invariant($"exit code : {gitOutput?.ExitCode}"));
+                sb.AppendLine(StringUtil.Invariant($"  elapsed : {sw.ElapsedMilliseconds}ms"));
+                sb.Append("   output : ").AppendLine(gitOutput?.Output ?? "<NULL>");
                 if (gitOutput is not null && gitOutput.Error is { Length: > 0 } err)
                 {
-                    sb.AppendLine($"   error  : {err}");
+                    sb.Append("   error  : ").AppendLine(err);
                 }
 
                 var txt = StringBuilderCache.GetStringAndRelease(sb);
@@ -244,8 +241,7 @@ internal static class GitCommandHelper
             foreach (var line in lines)
             {
                 // Check for the start of a new file diff
-                var headerMatch = DiffHeaderRegex.Match(line);
-                if (headerMatch.Success)
+                if (TryParseDiffHeader(line, out var filePath))
                 {
                     // Add the current file to the result and start a new one
                     if (currentFile != null)
@@ -255,26 +251,18 @@ internal static class GitCommandHelper
                         modifiedLines.Clear();
                     }
 
-                    currentFile = new FileCoverageInfo(headerMatch.Groups["fileB"].Value);
+                    currentFile = new FileCoverageInfo(filePath);
                     Log.Debug("GitCommandHelper:  Processing {File} ...", currentFile.Path);
                     continue;
                 }
 
                 // Check for the line change marker (e.g., @@ -1,2 +3,4 @@)
                 // Start tracking new lines
-                var lineChangeMatch = LineChangeRegex.Match(line);
-                if (lineChangeMatch.Success &&
-                    int.TryParse(lineChangeMatch.Groups["start"].Value, out var startLine))
+                if (TryParseHunkHeader(line, out var startLine, out var lineCount))
                 {
-                    var lineCount = 0;
-                    if (lineChangeMatch.Groups["count"].Value is { Length: > 0 } countTxt &&
-                        int.TryParse(countTxt.Trim(), out var lCount))
+                    if (lineCount > 0)
                     {
-                        lineCount = lCount; // Start tracking new lines
-                        if (lineCount > 0)
-                        {
-                            lineCount -= 1; // Adjust for the start line count
-                        }
+                        lineCount -= 1; // Adjust for the start line count
                     }
 
                     var range = new LineRange(startLine, startLine + lineCount);
@@ -430,12 +418,12 @@ internal static class GitCommandHelper
                             if (!string.Equals(b, targetBranch, StringComparison.OrdinalIgnoreCase))
                             {
                                 string nameToCheck = b;
-                                if (b.StartsWith($"{remoteName}/"))
+                                if (b.StartsWithOrdinal($"{remoteName}/"))
                                 {
                                     nameToCheck = b.Substring(remoteName.Length + 1);
                                 }
 
-                                return BranchFilterRegex.IsMatch(nameToCheck);
+                                return IsBaseBranchCandidate(nameToCheck);
                             }
 
                             return false;
@@ -485,8 +473,8 @@ internal static class GitCommandHelper
 
                 var counts = revListOutput.Output.Split(WhitespaceSeparators, StringSplitOptions.RemoveEmptyEntries);
                 if (counts.Length != 2 ||
-                    !int.TryParse(counts[0], out var behind) ||
-                    !int.TryParse(counts[1], out var ahead))
+                    !int.TryParseInvariant(counts[0], out var behind) ||
+                    !int.TryParseInvariant(counts[1], out var ahead))
                 {
                     continue; // Skip if unexpected format or cannot parse counts
                 }
@@ -620,27 +608,27 @@ internal static class GitCommandHelper
             }
 
             // Parse author and committer dates from Unix timestamp
-            if (!long.TryParse(gitLogDataArray[1], out var authorUnixDate))
+            if (!long.TryParseInvariant(gitLogDataArray[1], out var authorUnixDate))
             {
                 Log.Warning("Error parsing author date from git log output");
                 return null;
             }
 
-            if (!long.TryParse(gitLogDataArray[4], out var committerUnixDate))
+            if (!long.TryParseInvariant(gitLogDataArray[4], out var committerUnixDate))
             {
                 Log.Warning("Error parsing committer date from git log output");
                 return null;
             }
 
             var commit = gitLogDataArray[0];
-            if (commit.StartsWith("'"))
+            if (commit.StartsWith('\''))
             {
                 commit = commit.Substring(1);
             }
 
             // The commit message may contain the `|,|` string , so we join the remaining parts.
             var commitMessage = gitLogDataArray.Length > 8 ? string.Join("|,|", gitLogDataArray.Skip(7)).Trim() : gitLogDataArray[7].Trim();
-            if (commitMessage.EndsWith("'"))
+            if (commitMessage.EndsWith('\''))
             {
                 commitMessage = commitMessage.Substring(0, commitMessage.Length - 1).Trim();
             }
@@ -707,9 +695,9 @@ internal static class GitCommandHelper
             var lastSpace = span.LastIndexOf(' ');
             var versionText = span.Slice(lastSpace + 1).ToString();
             var segments = versionText.Split('.');
-            var major = int.TryParse(segments.ElementAtOrDefault(0), out var r) ? r : 0;
-            var minor = int.TryParse(segments.ElementAtOrDefault(1), out r) ? r : 0;
-            var patch = int.TryParse(segments.ElementAtOrDefault(2), out r) ? r : 0;
+            var major = int.TryParseInvariant(segments.ElementAtOrDefault(0), out var r) ? r : 0;
+            var minor = int.TryParseInvariant(segments.ElementAtOrDefault(1), out r) ? r : 0;
+            var patch = int.TryParseInvariant(segments.ElementAtOrDefault(2), out r) ? r : 0;
             return new VersionInfo(major, minor, patch);
         }
 
@@ -748,6 +736,104 @@ internal static class GitCommandHelper
 
         return gitLogOutput.Output.Split(["\n"], StringSplitOptions.RemoveEmptyEntries);
     }
+
+    /// <summary>
+    /// Parses a "diff --git a/{fileA} b/{fileB}" header line, returning fileB. As the file names can contain
+    /// " b/", fileB is everything after the last " b/", as long as neither name is empty.
+    /// </summary>
+    [TestingAndPrivateOnly]
+    internal static bool TryParseDiffHeader(string line, [NotNullWhen(true)] out string? fileB)
+    {
+        const string prefix = "diff --git a/";
+        const string separator = " b/";
+
+        fileB = null;
+        if (line.Length < prefix.Length + 1 + separator.Length + 1
+         || !line.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Search backwards from the second-to-last char, so that fileB can't be empty
+        var separatorIndex = line.LastIndexOf(separator, line.Length - 2, StringComparison.Ordinal);
+        if (separatorIndex <= prefix.Length)
+        {
+            // Either there's no separator, or fileA would be empty
+            return false;
+        }
+
+        fileB = line.Substring(separatorIndex + separator.Length);
+        return true;
+    }
+
+    /// <summary>
+    /// Parses a "@@ -{oldStart}[,{oldCount}] +{newStart}[,{newCount}] @@" hunk header line, returning the new
+    /// start line and line count. The count is 0 when it's missing or too large to parse.
+    /// </summary>
+    [TestingAndPrivateOnly]
+    internal static bool TryParseHunkHeader(string line, out int start, out int count)
+    {
+        start = 0;
+        count = 0;
+        var index = 0;
+
+        // The old file's range
+        if (!TrySkip(line, ref index, "@@ -")
+         || !TrySkipDigits(line, ref index, out _)
+         || (TrySkip(line, ref index, ",") && !TrySkipDigits(line, ref index, out _)))
+        {
+            return false;
+        }
+
+        // The new file's range
+        string? countDigits = null;
+        if (!TrySkip(line, ref index, " +")
+         || !TrySkipDigits(line, ref index, out var startDigits)
+         || (TrySkip(line, ref index, ",") && !TrySkipDigits(line, ref index, out countDigits))
+         || !TrySkip(line, ref index, " @@")
+         || !int.TryParseInvariant(startDigits, out start))
+        {
+            return false;
+        }
+
+        if (countDigits is null || !int.TryParseInvariant(countDigits, out count))
+        {
+            count = 0;
+        }
+
+        return true;
+
+        static bool TrySkip(string value, ref int index, string expected)
+        {
+            if (index + expected.Length > value.Length
+             || string.CompareOrdinal(value, index, expected, 0, expected.Length) != 0)
+            {
+                return false;
+            }
+
+            index += expected.Length;
+            return true;
+        }
+
+        static bool TrySkipDigits(string value, ref int index, out string digits)
+        {
+            var end = index;
+            while (end < value.Length && char.IsDigit(value[end]))
+            {
+                end++;
+            }
+
+            digits = value.Substring(index, end - index);
+            index = end;
+            return digits.Length > 0;
+        }
+    }
+
+    [TestingAndPrivateOnly]
+    internal static bool IsBaseBranchCandidate(string branch)
+        => branch is "main" or "master" or "preprod" or "prod"
+        || branch.StartsWith("release/", StringComparison.Ordinal)
+        || branch.StartsWith("hotfix/", StringComparison.Ordinal);
 
     private static void CheckAndFetchBranch(string workingDirectory, string branch, string remoteName)
     {

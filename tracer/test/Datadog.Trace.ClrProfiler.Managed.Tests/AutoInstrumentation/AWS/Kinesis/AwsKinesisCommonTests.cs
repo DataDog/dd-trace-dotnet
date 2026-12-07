@@ -4,7 +4,14 @@
 // </copyright>
 
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.Threading.Tasks;
+using Datadog.Trace.Agent;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis;
+using Datadog.Trace.Configuration;
+using Datadog.Trace.Sampling;
+using Datadog.Trace.Tagging;
+using Datadog.Trace.TestHelpers.TestTracer;
 using FluentAssertions;
 using Moq;
 using Xunit;
@@ -42,5 +49,44 @@ public class AwsKinesisCommonTests
         request.Setup(x => x.StreamARN).Returns(streamArn);
 
         AwsKinesisCommon.GetStreamName(request.Object).Should().Be(expected);
+    }
+
+    [Fact]
+    public void TagStream_WithStreamArn_TagsStreamNameAndArn()
+    {
+        const string streamArn = "arn:aws:kinesis:us-east-2:123456789012:stream/mystream";
+        var tags = new AwsKinesisTags(SpanKinds.Producer);
+
+        AwsKinesisCommon.TagStream(tags, "mystream", streamArn);
+
+        tags.StreamName.Should().Be("mystream");
+        tags.StreamArn.Should().Be(streamArn);
+    }
+
+    [Theory]
+    [InlineData("v0", SpanKinds.Producer, "aws.kinesis.produce")]
+    [InlineData("v0", SpanKinds.Consumer, "aws.kinesis.consume")]
+    [InlineData("v1", SpanKinds.Producer, "aws.kinesis.send")]
+    [InlineData("v1", SpanKinds.Consumer, "aws.kinesis.process")]
+    public async Task CreateScope_UsesOperationNameMatchingSpanKind(string schemaVersion, string spanKind, string expectedOperationName)
+    {
+        await using var tracer = GetTracer(schemaVersion);
+
+        using var scope = AwsKinesisCommon.CreateScope(tracer, "GetRecords", spanKind, parentContext: null, out var tags);
+
+        scope.Should().NotBeNull();
+        scope!.Span.OperationName.Should().Be(expectedOperationName);
+        tags!.SpanKind.Should().Be(spanKind);
+    }
+
+    private static ScopedTracer GetTracer(string schemaVersion)
+    {
+        var collection = new NameValueCollection { { ConfigurationKeys.MetadataSchemaVersion, schemaVersion } };
+        IConfigurationSource source = new NameValueConfigurationSource(collection);
+        var settings = new TracerSettings(source);
+        var writerMock = new Mock<IAgentWriter>();
+        var samplerMock = new Mock<ITraceSampler>();
+
+        return TracerHelper.Create(settings, writerMock.Object, samplerMock.Object);
     }
 }

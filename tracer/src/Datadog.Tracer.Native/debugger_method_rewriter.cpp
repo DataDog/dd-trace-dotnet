@@ -2562,8 +2562,6 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
 
     auto beforeLineProbe = rewriterWrapper.GetCurrentILInstr()->m_pPrev;
 
-    // TODO support multiple line probes & multiple line probes on the same bytecode offset (by deduplicating the probe ids)
-
     bool appliedAtLeastOneLineProbeInstrumentation = false;
     if (!lineProbes.empty())
     {

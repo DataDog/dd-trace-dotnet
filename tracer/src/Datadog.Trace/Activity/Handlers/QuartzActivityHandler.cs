@@ -33,7 +33,7 @@ namespace Datadog.Trace.Activity.Handlers
         public bool ShouldListenTo(string sourceName, string? version)
         {
             // Listen to Quartz diagnostic source
-            return sourceName.StartsWith("Quartz");
+            return sourceName.StartsWithOrdinal("Quartz");
         }
 
         public bool ShouldListenToOperationName(string operationName)
@@ -61,11 +61,9 @@ namespace Datadog.Trace.Activity.Handlers
             }
 
             // Find the span and update it before the common handler processes it
-            ActivityKey key = activity switch
-            {
-                IW3CActivity { TraceId: not null, SpanId: not null } w3cActivity => new(w3cActivity.TraceId, w3cActivity.SpanId),
-                _ => new(activity.Id)
-            };
+            ActivityKey key = activity.TraceId is { } tid && activity.SpanId is { } sid
+                ? new(tid, sid)
+                : new(activity.Id);
 
             if (key.IsValid() && ActivityHandlerCommon.ActivityMappingById.TryRemove(key, out var activityMapping) && activityMapping.Scope.Span is Span span)
             {
@@ -74,9 +72,9 @@ namespace Datadog.Trace.Activity.Handlers
                 // Finish the span manually
                 EnhanceActivityMetadata(activity);
 
-                OtlpHelpers.UpdateSpanFromActivity(activity, span, Tracer.Instance.Settings.OtelSemanticsEnabled);
+                OtlpHelpers.UpdateSpanFromActivity(activity, span, span.OpenTelemetrySemanticsEnabled);
 
-                span.Finish(activity.StartTimeUtc.Add(activity.Duration));
+                span.Finish((DateTimeOffset)activity.StartTimeUtc.Add(activity.Duration));
                 activityMapping.Scope.Close();
             }
             else

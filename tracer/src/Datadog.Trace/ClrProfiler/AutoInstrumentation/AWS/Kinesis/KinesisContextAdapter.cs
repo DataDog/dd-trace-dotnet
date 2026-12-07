@@ -5,18 +5,15 @@
 
 #nullable enable
 
-using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using Datadog.Trace.Headers;
-using Datadog.Trace.Logging;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
 {
-    internal struct KinesisContextAdapter : IHeadersCollection, IBinaryHeadersCollection
+    internal readonly struct KinesisContextAdapter : IHeadersCollection
     {
-        private Dictionary<string, List<string>> headers = new Dictionary<string, List<string>>();
+        private readonly Dictionary<string, string> headers = new Dictionary<string, string>();
 
         public KinesisContextAdapter()
         {
@@ -24,7 +21,6 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
 
         public Dictionary<string, object> GetDictionary()
         {
-            // Convert to Dictionary<string, object> to satisfy IHeadersCollection
             return headers.ToDictionary(kvp => kvp.Key, kvp => (object)kvp.Value);
         }
 
@@ -32,7 +28,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
         {
             if (headers.TryGetValue(name, out var value))
             {
-                return value;
+                return [value];
             }
 
             return Enumerable.Empty<string>();
@@ -40,39 +36,17 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
 
         public void Set(string name, string value)
         {
-            headers[name] = new List<string> { value };
+            headers[name] = value;
         }
 
         public void Add(string name, string value)
         {
-            if (headers.TryGetValue(name, out var oldValues))
-            {
-                oldValues.Add(value);
-            }
-            else
-            {
-                headers[name] = new List<string> { value };
-            }
+            headers[name] = value;
         }
 
         public void Remove(string name)
         {
             headers.Remove(name);
-        }
-
-        public byte[] TryGetLastBytes(string name)
-        {
-            if (headers.TryGetValue(name, out var value))
-            {
-                return Convert.FromBase64String(value[value.Count - 1]);
-            }
-
-            return [];
-        }
-
-        public void Add(string name, byte[] value)
-        {
-            Add(name, Convert.ToBase64String(value));
         }
     }
 }

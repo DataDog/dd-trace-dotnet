@@ -45,6 +45,8 @@ namespace Samples.Computer01
         SyncOverAsyncWithGetAwaiterGetResult,
         AppDomainCrash,
         ReferenceChain,  // parameter = scenario number (1-7)
+        TieredCompilation,
+        FailedAllocations,
     }
 
     public class Program
@@ -84,6 +86,10 @@ namespace Samples.Computer01
             // 27: custom dl_iterate_phdr deadlock
             // 28: sync over async with Result property for n threads
             // 29: sync over async with GetAwaiter().GetResult() for n threads
+            // 30: appdomain crash (.NET Framework)
+            // 31: reference chain scenarios
+            // 32: tiered compilation hot worker (Tier 1)
+            // 33: allocations that fail with a caught OutOfMemoryException (needs a GC heap hard limit)
             //
             Console.WriteLine($"{Environment.NewLine}Usage:{Environment.NewLine} > {Process.GetCurrentProcess().ProcessName} " +
             $"[--service] [--iterations <number of iterations to execute>] " +

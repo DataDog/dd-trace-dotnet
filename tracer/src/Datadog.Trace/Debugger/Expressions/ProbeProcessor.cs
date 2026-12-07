@@ -175,8 +175,9 @@ namespace Datadog.Trace.Debugger.Expressions
                 return SamplePayloadIndependently(state, sampler);
             }
 
-            // The first capturing probe is intentionally a trace-admission decision. Once the trace is kept,
-            // other capturing probes bypass their global and per-probe samplers and are capped once per probe.
+            // The first capturing probe is intentionally a trace-admission decision. Once the trace is kept, other
+            // capturing probes skip the global and per-probe checks and are capped once per probe, but still count
+            // toward the global limit.
             var samplingDecisionProvider = new SamplingDecisionProvider(this, state, sampler);
             var samplingDecision = traceContext.GetOrCreateDebuggerSamplingCoordinator().TrySample(state.ProbeInfo.ProbeId, samplingDecisionProvider);
             return ApplySamplingDecision(state.ProbeInfo.ProbeType, samplingDecision);
@@ -283,9 +284,7 @@ namespace Datadog.Trace.Debugger.Expressions
                                 snapshotCreator.AddScopeMember(info.Name, info.Type, info.Value, info.MemberKind);
                                 break;
                             default:
-                                throw new ArgumentOutOfRangeException(
-                                    nameof(captureBehaviour),
-                                    $"{captureBehaviour} is not valid value here");
+                                throw new InvalidOperationException($"{captureBehaviour} is not valid value here");
                         }
 
                         break;
@@ -326,9 +325,7 @@ namespace Datadog.Trace.Debugger.Expressions
                                     }
 
                                 default:
-                                    throw new ArgumentOutOfRangeException(
-                                        nameof(captureBehaviour),
-                                        $"{captureBehaviour} is not valid value here");
+                                    throw new InvalidOperationException($"{captureBehaviour} is not valid value here");
                             }
 
                             break;
@@ -350,9 +347,7 @@ namespace Datadog.Trace.Debugger.Expressions
 
                         break;
                     default:
-                        throw new ArgumentOutOfRangeException(
-                            $"{nameof(info.MethodState)}",
-                            $"{info.MethodState} is not valid value here");
+                        throw new InvalidOperationException($"{info.MethodState} is not valid value here");
                 }
 
                 return ProcessCapture(state, probeInfo, ref info, snapshotCreator, ref evaluationResult);
@@ -574,7 +569,7 @@ namespace Datadog.Trace.Debugger.Expressions
                 targetSpan.SetTag(probeIdTag, probeInfo.ProbeId);
                 if (decoration.Errors?.Length > 0)
                 {
-                    targetSpan.SetTag(evaluationErrorTag, string.Join(";", decoration.Errors));
+                    targetSpan.SetTag(evaluationErrorTag, string.Join(';', decoration.Errors));
                 }
                 else if (targetSpan.GetTag(evaluationErrorTag) != null)
                 {
@@ -699,7 +694,7 @@ namespace Datadog.Trace.Debugger.Expressions
                     ProcessLine(state, in probeInfo, ref info, ref snapshotCreator, ref evaluationResult);
                     break;
                 default:
-                    throw new ArgumentOutOfRangeException($"{nameof(ProbeInfo.ProbeLocation)}", $"{info.MethodState} is not valid value here");
+                    throw new InvalidOperationException($"{probeInfo.ProbeLocation} is not valid value here");
             }
 
             return true;
@@ -797,7 +792,7 @@ namespace Datadog.Trace.Debugger.Expressions
                     snapshotCreator.CaptureLocal(info.Value, info.Name, info.Type);
                     break;
                 default:
-                    throw new ArgumentOutOfRangeException(nameof(info.MethodState));
+                    throw new InvalidOperationException($"Unexpected method state: {info.MethodState}");
             }
         }
 
@@ -841,7 +836,7 @@ namespace Datadog.Trace.Debugger.Expressions
                     snapshotCreator.CaptureLocal(info.Value, info.Name, info.Type);
                     break;
                 default:
-                    throw new ArgumentOutOfRangeException(nameof(info.MethodState));
+                    throw new InvalidOperationException($"Unexpected method state: {info.MethodState}");
             }
         }
 
@@ -859,6 +854,8 @@ namespace Datadog.Trace.Debugger.Expressions
             }
 
             public DebuggerSamplingDecision Sample() => _processor.GetSamplingDecision(_state, _sampler);
+
+            public void CountLaterSnapshot() => _processor._globalRateLimiter.CountSnapshot();
         }
 
         internal sealed class ProbeProcessorState
@@ -938,7 +935,7 @@ namespace Datadog.Trace.Debugger.Expressions
                 {
                     ProbeLocation.Method => probe.EvaluateAt,
                     ProbeLocation.Line => EvaluateAt.Entry,
-                    _ => throw new ArgumentOutOfRangeException(nameof(location), location, "Unsupported probe location")
+                    _ => throw new InvalidOperationException($"Unsupported probe location: {location}")
                 };
 
                 var templates = default(DebuggerExpression?[]?);
@@ -1050,7 +1047,7 @@ namespace Datadog.Trace.Debugger.Expressions
                         string? membersAsString = null;
                         if (members?.Count > 0)
                         {
-                            membersAsString = string.Join(";", members);
+                            membersAsString = string.Join(';', members);
                         }
 
                         Log.Error("Evaluation state error: Target Method: Type = {Type}, Name = {Name}. Method Members: {Members}", instance.Type?.FullName ?? instance.Type?.Name, instance.Name, membersAsString);

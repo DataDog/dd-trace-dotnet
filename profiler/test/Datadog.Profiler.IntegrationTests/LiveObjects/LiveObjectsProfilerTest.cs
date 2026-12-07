@@ -3,8 +3,9 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
 // </copyright>
 
-using System.Linq;
 using Datadog.Profiler.IntegrationTests.Helpers;
+using Datadog.Profiler.IntegrationTests.Helpers.Profiles;
+using FluentAssertions;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -13,6 +14,15 @@ namespace Datadog.Profiler.IntegrationTests.LiveObjects
     public class LiveObjectsProfilerTest
     {
         private const string ScenarioGenerics = "--scenario 13";
+        private const string ScenarioFailedAllocations = "--scenario 33";
+
+        private static readonly StackTrace FailedAllocationStack = new(
+            StackFrame.Build()
+                .Module("Samples.Computer01")
+                .Namespace("Samples.Computer01")
+                .Type("FailedAllocations")
+                .Function("OnProcess")
+                .Signature("()"));
 
         private readonly ITestOutputHelper _output;
 
@@ -21,48 +31,43 @@ namespace Datadog.Profiler.IntegrationTests.LiveObjects
             _output = output;
         }
 
-        [TestAppFact("Samples.Computer01", new[] { "net7.0" })]
-        public void ShouldGetGarbageCollectionSamples(string appName, string framework, string appAssembly)
+        [TestAppFact(TestApplication.Computer01, TestFramework.Net7)]
+        public void ShouldGetGarbageCollectionSamples(TestAppContext app)
         {
-            var runner = new TestApplicationRunner(appName, framework, appAssembly, _output, commandLine: ScenarioGenerics);
+            var runner = app.CreateRunner(_output, commandLine: ScenarioGenerics);
+            runner.Environment.EnableOnly(ProfilerFeature.LiveHeap);
 
-            EnvironmentHelper.DisableDefaultProfilers(runner);
+            using var run = runner.Run();
 
-            // enable Live Objects profiler
-            runner.Environment.SetVariable(EnvironmentVariables.LiveHeapProfilerEnabled, "1");
-
-            // only garbage collection profiler enabled so should only see the 1 related value per sample + Generation label
-            using var agent = MockDatadogAgent.CreateHttpAgent(runner.XUnitLogger);
-            runner.Run(agent);
-            Assert.True(agent.NbCallsOnProfilingEndpoint > 0);
-            Assert.True(CheckSamplesAreLiveObjects(runner.Environment.PprofDir));
+            run.UploadCount.Should().BePositive();
+            run.Profiles.Profiles.Should().NotBeEmpty().And.OnlyContain(profile => profile.Samples.Count > 0);
+            run.Profiles.Samples.Should().OnlyContain(sample => sample.Labels.Has(ProfileLabelNames.ObjectLifetime));
         }
 
-        private bool CheckSamplesAreLiveObjects(string directory)
+        // AllocationSampled events exist only on .NET 10+
+        // Linux only: not validated on Windows
+        [Trait("Category", "LinuxOnly")]
+        [TestAppFact(TestApplication.Computer01, MinimumFramework = TestFramework.Net10)]
+        public void ShouldNotTrackFailedAllocations(TestAppContext app)
         {
-            int profileCount = 0;
-            foreach (var profile in SamplesHelper.GetProfiles(directory))
-            {
-                int sampleCount = 0;
-                foreach (var sample in profile.Sample)
-                {
-                    if (!sample.Labels(profile).Any(l => l.Name == "object lifetime"))
-                    {
-                        return false;
-                    }
+            var runner = app.CreateRunner(_output, commandLine: ScenarioFailedAllocations);
+            runner.Environment.EnableOnly(ProfilerFeature.LiveHeap, ProfilerFeature.Allocations);
 
-                    sampleCount++;
-                }
+            // 64 MB: smaller than the scenario's buffer, so each allocation fails with an OutOfMemoryException
+            runner.Environment.SetVariable("DOTNET_GCHeapHardLimit", "0x4000000");
 
-                if (sampleCount == 0)
-                {
-                    return false;
-                }
+            // the run fails if the application does not exit normally
+            using var run = runner.Run();
 
-                profileCount++;
-            }
+            run.Profiles.WithNonZeroValue(ProfileValue.AllocationCount).Should().Contain(sample => IsFailedAllocation(sample));
+            run.Profiles.WithNonZeroValue(ProfileValue.LiveObjectCount).Should().NotContain(sample => IsFailedAllocation(sample));
+        }
 
-            return (profileCount > 0);
+        // when it throws the OutOfMemoryException, the runtime also allocates real objects from OnProcess (the exception, for example):
+        // only the failed allocations are System.Byte[]
+        private static bool IsFailedAllocation(ProfileSample sample)
+        {
+            return sample.AllocationClass() == "System.Byte[]" && sample.CallStack.ContainsSequence(FailedAllocationStack);
         }
     }
 }

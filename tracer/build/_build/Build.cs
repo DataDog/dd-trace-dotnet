@@ -64,17 +64,23 @@ partial class Build : NukeBuild
     [Parameter("The current latest tracer version")]
     const int LatestMajorVersion = 3;
 
-    [Parameter("The current version of the source and build")]
-    readonly string Version = "3.57.0";
+    /// <summary>Gets the version being built, read from version.props. Three parts, numeric only.</summary>
+    string Version => ProjectInfo.Version;
 
-    [Parameter("Whether the current build version is a prerelease(for packaging purposes)")]
-    readonly bool IsPrerelease = false;
+    /// <summary>Gets the semver prerelease suffix of the version being built, including its leading '-', or empty for a release.</summary>
+    string VersionSuffix => ProjectInfo.VersionSuffix;
+
+    /// <summary>Gets a value indicating whether this version is a prerelease, which per semver means it has any suffix.</summary>
+    bool IsPrerelease => VersionSuffix.Length > 0;
+
+    /// <summary>Gets the semantic version being built: <see cref="Version"/> plus <see cref="VersionSuffix"/>.</summary>
+    string FullVersion => ProjectInfo.SemanticVersion;
 
     [Parameter("The new build version to set")]
     readonly string NewVersion;
 
-    [Parameter("Whether the new build version is a prerelease(for packaging purposes)")]
-    readonly bool? NewIsPrerelease;
+    [Parameter("The new version suffix to set, with or without its leading '-'. For UpdateVersion, 'prerelease' or empty (the default). For SetDevVersionSuffix, any identifier, which is prefixed with 'dev.'")]
+    readonly string NewVersionSuffix;
 
     [Parameter("Prints the available drive space before executing each target. Defaults to false")]
     readonly bool PrintDriveSpace = false;
@@ -112,9 +118,41 @@ partial class Build : NukeBuild
     [Parameter("Should we build native binaries as Universal. Default to false, so we can still build native libs outside of docker.")]
     readonly bool AsUniversal = false;
 
+    [Parameter("Link against a frozen glibc 2.17 sysroot. Set by ubuntu.dockerfile's ENV var.")]
+    readonly bool UseGlibc217Sysroot = false;
+
+    // Mirrors how CompileNativeWrapper threads -DCMAKE_TOOLCHAIN_FILE= for AsUniversal.
+    // Uses an absolute path (CMake resolves relative paths against its own cwd, not RootDirectory).
+    // No -DUSE_GLIBC217_SYSROOT needed — the toolchain file defines it itself.
+    // Arm64 uses Glibc217.cmake.aarch64 (devtoolset-10); x64 uses Glibc217.cmake.x86_64.
+    string Glibc217SysrootCMakeArgs =>
+        UseGlibc217Sysroot ? $" -DCMAKE_TOOLCHAIN_FILE={RootDirectory / "build" / "cmake" / $"Glibc217.cmake.{(IsArm64 ? "aarch64" : "x86_64")}"}" : "";
+
+    AbsolutePath GetUncompressedDdDotnetPath(string rid) => ArtifactsDirectory / "dd-dotnet-uncompressed" / rid / "dd-dotnet";
+
+    string DdDotnetRuntimeIdentifier =>
+        RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+            ? "win-x64"
+            : (IsLinux, IsArm64) switch
+            {
+                (true, false) => IsAlpine ? "linux-musl-x64" : "linux-x64",
+                (true, true) => IsAlpine ? "linux-musl-arm64" : "linux-arm64",
+                (false, false) => "osx-x64",
+                (false, true) => "osx-arm64",
+            };
+
     [Parameter("RuntimeIdentifier sets the target platform for ReadyToRun assemblies in 'PublishManagedTracerR2R'." +
                "See https://learn.microsoft.com/en-us/dotnet/core/rid-catalog")]
     string RuntimeIdentifier { get; }
+
+    string CppCheckVersionDefines
+    {
+        get
+        {
+            var version = new System.Version(Version);
+            return $"-DDD_VERSION_MAJOR={version.Major} -DDD_VERSION_MINOR={version.Minor} -DDD_VERSION_PATCH={version.Build} -DDD_VERSION_SUFFIX={VersionSuffix}";
+        }
+    }
 
     public Build()
     {
@@ -136,6 +174,7 @@ partial class Build : NukeBuild
                             Logger.Information($"IncludeAllTestFrameworks: {IncludeAllTestFrameworks}");
                             Logger.Information($"IsAlpine: {IsAlpine}");
                             Logger.Information($"Version: {Version}");
+                            Logger.Information($"FullVersion: {FullVersion}");
                             Logger.Information($"Area: {Area}");
                             Logger.Information($"RuntimeIdentifier: {RuntimeIdentifier}");
                             Logger.Information($"TestFrameworks: {string.Join(",", TestingFrameworks.Select(x => x.ToString()))}");
@@ -354,6 +393,12 @@ partial class Build : NukeBuild
         .DependsOn(CopyDdDotnet)
         .DependsOn(RunDdDotnetArtifactTests);
 
+    Target BuildAndRunBundleArtifactTests => _ => _
+        .Description("Builds and runs the Datadog.Trace.Bundle artifacts tests")
+        .DependsOn(CompileManagedTestHelpers)
+        .DependsOn(BuildBundleArtifactTests)
+        .DependsOn(RunBundleArtifactTests);
+
     Target PackNuGet => _ => _
         .Description("Creates the NuGet packages from the compiled src directory")
         .After(Clean, CompileManagedSrc)
@@ -421,27 +466,21 @@ partial class Build : NukeBuild
         .Executes(() =>
         {
             var framework = Framework ?? TargetFramework.NET10_0;
-
-            string rid;
-
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                rid = "win-x64";
-            }
-            else
-            {
-                rid = (IsLinux, IsArm64) switch
-                {
-                    (true, false) => IsAlpine ? "linux-musl-x64" : "linux-x64",
-                    (true, true) => IsAlpine ? "linux-musl-arm64" : "linux-arm64",
-                    (false, false) => "osx-x64",
-                    (false, true) => "osx-arm64",
-                };
-            }
+            var rid = DdDotnetRuntimeIdentifier;
 
             // We don't want the symbols in MonitoringHome,
             // So we publish to a different folder than copy only the executable
             var publishFolder = ArtifactsDirectory / "dd-dotnet" / rid;
+
+            var useGlibc217Sysroot = UseGlibc217Sysroot && IsLinux && !IsAlpine;
+
+            // Must match the defaults in build/cmake/Glibc217.cmake.*, which NativeAOT publishing doesn't read.
+            AbsolutePath sysrootDirectory = (AbsolutePath)$"/sysroot/{(IsArm64 ? "aarch64" : "x86_64")}-glibc217";
+            AbsolutePath toolchainLibDirectory = sysrootDirectory / (IsArm64 ? "devtoolset10" : "devtoolset11") / "lib";
+            if (useGlibc217Sysroot)
+            {
+                Assert.DirectoryExists(toolchainLibDirectory, "The harvested glibc 2.17 sysroot is missing. It is provided by ubuntu.dockerfile.");
+            }
 
             DotNetPublish(x => x
                 .SetProject(Solution.GetProject(Projects.DdDotnet))
@@ -449,7 +488,12 @@ partial class Build : NukeBuild
                 .SetNoWarnDotNetCore3()
                 .SetRuntime(rid)
                 .SetConfiguration(BuildConfiguration)
-                .SetOutput(publishFolder));
+                .SetOutput(publishFolder)
+                .When(useGlibc217Sysroot, o => o
+                    .SetProperty("SysRoot", sysrootDirectory)
+                    .SetProperty("Glibc217ToolchainLibPath", toolchainLibDirectory)
+                    // Only the glibc 2.17 validation needs the decompressed copy; Alpine and ordinary publishes must not run upx -d.
+                    .SetProperty("UncompressedNativeBinaryPath", GetUncompressedDdDotnetPath(rid))));
 
             var file = IsWin ? "dd-dotnet.exe" : "dd-dotnet";
             CopyFileToDirectory(publishFolder / file, MonitoringHomeDirectory / rid, FileExistsPolicy.Overwrite);
@@ -545,7 +589,6 @@ partial class Build : NukeBuild
             (Projects.BenchmarksTrace, s => s),
             (Projects.BenchmarksOpenTelemetryInstrumentedApi,
                 s => s.SetProcessEnvironmentVariable("DD_TRACE_OTEL_ENABLED", "true")
-                      .SetProcessEnvironmentVariable("DD_INSTRUMENTATION_TELEMETRY_ENABLED", "false")
                       .SetProcessEnvironmentVariable("DD_INTERNAL_AGENT_STANDALONE_MODE_ENABLED", "true")
                       .SetProcessEnvironmentVariable("DD_CIVISIBILITY_FORCE_AGENT_EVP_PROXY", "V4")),
         };
@@ -641,6 +684,7 @@ partial class Build : NukeBuild
                         .SetProcessEnvironmentVariable("DD_ENV", "CI")
                         .SetProcessEnvironmentVariable("DD_DOTNET_TRACER_HOME", MonitoringHome)
                         .SetProcessEnvironmentVariable("DD_TRACER_HOME", MonitoringHome)
+                        .SetProcessEnvironmentVariable("DD_INSTRUMENTATION_TELEMETRY_ENABLED", "false")
                         .ConfigureDotNetRunSettings(configureDotNetRunSettings)
 
                         .When(!string.IsNullOrEmpty(NugetPackageDirectory), o => o.SetPackageDirectory(NugetPackageDirectory))
