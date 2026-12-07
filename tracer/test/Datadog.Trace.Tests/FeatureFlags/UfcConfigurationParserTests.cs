@@ -180,8 +180,8 @@ public class UfcConfigurationParserTests
         attributeJson.Should().NotContainKey(nameof(ConditionConfiguration.FlagEvaluation));
         dependencyJson.Should().ContainKey(nameof(ConditionConfiguration.FlagEvaluation));
         dependencyJson.Should().NotContainKey(nameof(ConditionConfiguration.Attribute));
-        JsonConvert.DeserializeObject<ConditionConfiguration>(attributeJson.ToString())!.FlagEvaluationField.IsPresent.Should().BeFalse();
-        JsonConvert.DeserializeObject<ConditionConfiguration>(dependencyJson.ToString())!.AttributeField.IsPresent.Should().BeFalse();
+        JsonConvert.DeserializeObject<ConditionConfiguration>(attributeJson.ToString())!.FlagEvaluationSpecified.Should().BeFalse();
+        JsonConvert.DeserializeObject<ConditionConfiguration>(dependencyJson.ToString())!.AttributeSpecified.Should().BeFalse();
     }
 
     [Fact]
@@ -194,8 +194,8 @@ public class UfcConfigurationParserTests
 
         json.Should().ContainKey(nameof(ConditionConfiguration.Attribute));
         json[nameof(ConditionConfiguration.Attribute)]!.Type.Should().Be(JTokenType.Null);
-        roundTrip.AttributeField.IsPresent.Should().BeTrue();
-        roundTrip.FlagEvaluationField.IsPresent.Should().BeFalse();
+        roundTrip.AttributeSpecified.Should().BeTrue();
+        roundTrip.FlagEvaluationSpecified.Should().BeFalse();
     }
 
     [Fact]
@@ -230,7 +230,7 @@ public class UfcConfigurationParserTests
             var roundTrip = JsonConvert.DeserializeObject<ServerConfiguration>(json.ToString())!;
 
             (json.Property(nameof(ServerConfiguration.EvaluatorParams)) is not null).Should().Be(isPresent);
-            roundTrip.EvaluatorParamsField.IsPresent.Should().Be(isPresent);
+            roundTrip.EvaluatorParamsSpecified.Should().Be(isPresent);
             if (expected is null)
             {
                 roundTrip.EvaluatorParams.Should().BeNull();
@@ -266,7 +266,7 @@ public class UfcConfigurationParserTests
         Parse(body, out var configuration, out var error).Should().BeTrue();
 
         error.Should().BeNull();
-        configuration!.EvaluatorParamsField.IsPresent.Should().BeTrue();
+        configuration!.EvaluatorParamsSpecified.Should().BeTrue();
         configuration.EvaluatorParams.Should().NotBeNull();
         configuration.EvaluatorParams!.Type.Should().NotBe(JTokenType.Object);
     }

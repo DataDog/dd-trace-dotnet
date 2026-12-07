@@ -13,7 +13,7 @@ namespace Datadog.Trace.FeatureFlags.Rcm.Model;
 
 internal sealed class ServerConfiguration
 {
-    private OptionalField<JToken> _evaluatorParams;
+    private JToken? _evaluatorParams;
 
     [JsonConverter(typeof(StrictBooleanTrueJsonConverter))]
     public bool ObserveFullEvaluationData { get; set; }
@@ -26,21 +26,24 @@ internal sealed class ServerConfiguration
 
     public JToken? EvaluatorParams
     {
-        get => _evaluatorParams.Value;
-        set => _evaluatorParams = new OptionalField<JToken>(value);
+        get => _evaluatorParams;
+        set
+        {
+            _evaluatorParams = value;
+            EvaluatorParamsSpecified = true;
+        }
     }
 
+    [JsonIgnore]
     [TestingAndPrivateOnly]
-    internal OptionalField<JToken> EvaluatorParamsField => _evaluatorParams;
+    public bool EvaluatorParamsSpecified { get; private set; }
 
     [JsonConverter(typeof(FlagCollectionJsonConverter))]
     public FlagCollection? Flags { get; set; }
 
     internal bool TryGetEvaluatorParams(out JToken? evaluatorParams)
     {
-        evaluatorParams = _evaluatorParams.Value;
-        return _evaluatorParams.IsPresent;
+        evaluatorParams = EvaluatorParams;
+        return EvaluatorParamsSpecified;
     }
-
-    public bool ShouldSerializeEvaluatorParams() => _evaluatorParams.IsPresent;
 }

@@ -13,15 +13,7 @@ namespace Datadog.Trace.FeatureFlags.Rcm.Model;
 
 internal sealed class FlagEvaluationConfiguration
 {
-    private OptionalField<object> _key;
-
-    public object? Key
-    {
-        get => _key.Value;
-        set => _key = new OptionalField<object>(value);
-    }
-
-    internal OptionalField<object> KeyField => _key;
+    public object? Key { get; set; }
 
     [JsonExtensionData]
     internal IDictionary<string, JToken>? AdditionalProperties { get; set; }

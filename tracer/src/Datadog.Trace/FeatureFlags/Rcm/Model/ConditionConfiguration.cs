@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Datadog.Trace.SourceGenerators;
+using Datadog.Trace.Vendors.Newtonsoft.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 
 namespace Datadog.Trace.FeatureFlags.Rcm.Model;
@@ -18,27 +19,39 @@ namespace Datadog.Trace.FeatureFlags.Rcm.Model;
 internal sealed class ConditionConfiguration
 {
     private Regex? _regex;
-    private OptionalField<string> _attribute;
-    private OptionalField<FlagEvaluationConfiguration> _flagEvaluation;
+    private string? _attribute;
+    private FlagEvaluationConfiguration? _flagEvaluation;
     private object? _value;
 
     public ConditionOperator? Operator { get; set; }
 
     public string? Attribute
     {
-        get => _attribute.Value;
-        set => _attribute = new OptionalField<string>(value);
+        get => _attribute;
+        set
+        {
+            _attribute = value;
+            AttributeSpecified = true;
+        }
     }
+
+    [JsonIgnore]
+    [TestingAndPrivateOnly]
+    public bool AttributeSpecified { get; private set; }
 
     public FlagEvaluationConfiguration? FlagEvaluation
     {
-        get => _flagEvaluation.Value;
-        set => _flagEvaluation = new OptionalField<FlagEvaluationConfiguration>(value);
+        get => _flagEvaluation;
+        set
+        {
+            _flagEvaluation = value;
+            FlagEvaluationSpecified = true;
+        }
     }
 
-    internal OptionalField<string> AttributeField => _attribute;
-
-    internal OptionalField<FlagEvaluationConfiguration> FlagEvaluationField => _flagEvaluation;
+    [JsonIgnore]
+    [TestingAndPrivateOnly]
+    public bool FlagEvaluationSpecified { get; private set; }
 
     public object? Value
     {
@@ -59,28 +72,23 @@ internal sealed class ConditionConfiguration
     [TestingAndPrivateOnly]
     internal void DropMembership() => Membership = null;
 
-    public bool ShouldSerializeAttribute() => _attribute.IsPresent;
-
-    public bool ShouldSerializeFlagEvaluation() => _flagEvaluation.IsPresent;
-
     internal bool TryValidateSource(out bool isDependency, out string? dependencyKey)
     {
         dependencyKey = null;
-        isDependency = _flagEvaluation.IsPresent;
-        if (_attribute.IsPresent == isDependency)
+        isDependency = FlagEvaluationSpecified;
+        if (AttributeSpecified == isDependency)
         {
             return false;
         }
 
         if (!isDependency)
         {
-            return _attribute.Value is not null;
+            return Attribute is not null;
         }
 
-        var descriptor = _flagEvaluation.Value;
+        var descriptor = FlagEvaluation;
         if (Operator is not ConditionOperator.ONE_OF and not ConditionOperator.NOT_ONE_OF
          || descriptor is null
-         || !descriptor.KeyField.IsPresent
          || descriptor.Key is not string { Length: > 0 } validatedKey
          || Value is string
          || Value is JObject

@@ -70,7 +70,7 @@ public class FfeProductTests
         selected.Value.CreatedAt.Should().Be("second-created-at");
         selected.Value.Format.Should().BeNull();
         selected.Value.Environment.Should().BeNull();
-        selected.Value.EvaluatorParamsField.IsPresent.Should().BeFalse();
+        selected.Value.EvaluatorParamsSpecified.Should().BeFalse();
         selected.Value.Flags.Should().ContainKey("second-flag").And.NotContainKey("first-flag");
     }
 
