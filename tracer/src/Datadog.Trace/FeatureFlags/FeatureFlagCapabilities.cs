@@ -5,9 +5,21 @@
 
 #nullable enable
 
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using Datadog.Trace.RemoteConfigurationManagement;
+
 namespace Datadog.Trace.FeatureFlags;
 
 internal static class FeatureFlagCapabilities
 {
     internal const string DependentFlagVariantKeyV1 = "dependent-flag-variant-key-v1";
+
+    internal static bool SupportsDependentFlags(IReadOnlyCollection<string> capabilities)
+        => capabilities.Contains(DependentFlagVariantKeyV1);
+
+    internal static BigInteger RemoteConfigMask(IReadOnlyCollection<string> capabilities)
+        => RcmCapabilitiesIndices.FfeFlagConfigurationRules
+         | (SupportsDependentFlags(capabilities) ? RcmCapabilitiesIndices.FfeFlagDependentFlagVariantKeyV1 : BigInteger.Zero);
 }
