@@ -42,6 +42,20 @@ public class ActivityHandlersRegisterTests
                                 .Should().BeOfType(expectedHandler, $"source '{sourceName}' should be handled by {expectedHandler.Name}");
     }
 
+    [Theory]
+    [InlineData("Npgsql", false)]
+    [InlineData("RabbitMQ.Client.Publisher", false)]
+    [InlineData("Microsoft.AspNetCore", true)]
+    [InlineData("Grpc.Net.Client", true)]
+    public void GetHandler_OnlySamplesTheIgnoredSourcesThatFallBackToCreatingAnActivity(string sourceName, bool expected)
+    {
+        var handler = ActivityHandlersRegister.GetHandler(sourceName, version: null);
+
+        handler.Should().BeOfType<IgnoreActivityHandler>();
+        handler!.SampleActivities.Should().Be(expected, $"source '{sourceName}' should {(expected ? string.Empty : "not ")}ask for its activities to be created");
+        IgnoreActivityHandler.IsIgnoredSource(sourceName).Should().BeTrue();
+    }
+
 #if NET5_0_OR_GREATER
     [Theory]
     [MemberData(nameof(SourceHandlers))]

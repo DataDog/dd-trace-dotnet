@@ -219,10 +219,9 @@ namespace Datadog.Trace.Tests
         }
 
         [Theory]
-        [InlineData("Npgsql")]
         [InlineData("Microsoft.AspNetCore")]
         [InlineData("Grpc.Net.Client")]
-        public async Task IgnoredActivitySourceActivity_IsReparentedWithoutCreatingSpan(string sourceName)
+        public async Task SampledIgnoredActivitySourceActivity_IsReparentedWithoutCreatingSpan(string sourceName)
         {
             await using var tracer = TracerHelper.CreateWithFakeAgent(new TracerSettings());
             Tracer.UnsafeSetTracerInstance(tracer);
@@ -234,6 +233,54 @@ namespace Datadog.Trace.Tests
             using (var activity = source.StartActivity("Ignored activity"))
             {
                 activity.Should().NotBeNull();
+                Tracer.Instance.ActiveScope.Should().BeSameAs(scope, "ignored activities should not create spans");
+                activity!.TraceId.ToString().Should().Be(span.Context.RawTraceId);
+                activity.ParentSpanId.ToString().Should().Be(span.Context.RawSpanId);
+            }
+
+            Tracer.Instance.ActiveScope.Should().BeSameAs(scope);
+        }
+
+        [Theory]
+        [InlineData("Npgsql")]
+        [InlineData("RabbitMQ.Client.Publisher")]
+        public async Task UnsampledIgnoredActivitySourceActivity_IsNotCreated(string sourceName)
+        {
+            await using var tracer = TracerHelper.CreateWithFakeAgent(new TracerSettings());
+            Tracer.UnsafeSetTracerInstance(tracer);
+
+            using var source = new SD.ActivitySource(sourceName);
+            source.HasListeners().Should().BeTrue("the tracer still listens, so it can reparent activities other listeners create");
+
+            using var scope = Tracer.Instance.StartActive("Outer operation");
+            using var activity = source.StartActivity("Ignored activity");
+
+            activity.Should().BeNull("no listener asked for the activity to be created");
+            Tracer.Instance.ActiveScope.Should().BeSameAs(scope);
+        }
+
+        [Theory]
+        [InlineData("Npgsql")]
+        [InlineData("RabbitMQ.Client.Publisher")]
+        public async Task UnsampledIgnoredActivitySourceActivity_IsReparentedWhenAnotherListenerSamplesIt(string sourceName)
+        {
+            await using var tracer = TracerHelper.CreateWithFakeAgent(new TracerSettings());
+            Tracer.UnsafeSetTracerInstance(tracer);
+
+            using var source = new SD.ActivitySource(sourceName);
+            using var otherListener = new SD.ActivityListener
+            {
+                ShouldListenTo = s => ReferenceEquals(s, source),
+                Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => SD.ActivitySamplingResult.AllDataAndRecorded,
+            };
+            SD.ActivitySource.AddActivityListener(otherListener);
+
+            using var scope = Tracer.Instance.StartActive("Outer operation");
+            var span = (Span)scope.Span;
+
+            using (var activity = source.StartActivity("Ignored activity"))
+            {
+                activity.Should().NotBeNull("the other listener asked for the activity to be created");
                 Tracer.Instance.ActiveScope.Should().BeSameAs(scope, "ignored activities should not create spans");
                 activity!.TraceId.ToString().Should().Be(span.Context.RawTraceId);
                 activity.ParentSpanId.ToString().Should().Be(span.Context.RawSpanId);

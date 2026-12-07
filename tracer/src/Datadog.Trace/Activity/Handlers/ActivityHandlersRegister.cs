@@ -12,15 +12,15 @@ namespace Datadog.Trace.Activity.Handlers
         // Disable Activity Handler does not listen to the activity source at all.
         internal static readonly DisableActivityHandler DisableHandler = new();
 
-        // Ignore Activity Handler catches existing integrations that also emits activities.
-        internal static readonly IgnoreActivityHandler IgnoreHandler = new();
-
         // Activity handlers in order, the first handler where ShouldListenTo returns true will always handle that source.
         internal static readonly IActivityHandler[] Handlers =
         {
             DisableHandler,
 
-            IgnoreHandler,
+            // Ignore Activity Handlers catch existing integrations that also emit activities. The sampled sources
+            // still ask for their activities to be created; the unsampled sources don't.
+            new IgnoreActivityHandler(IgnoreActivityHandler.SampledSourceNames, sampleActivities: true),
+            new IgnoreActivityHandler(IgnoreActivityHandler.UnsampledSourceNames, sampleActivities: false),
 
             // Azure Service Bus handlers
             new AzureServiceBusActivityHandler(),

@@ -16,13 +16,27 @@ namespace Datadog.Trace.Activity.Handlers
     /// </summary>
     internal sealed class IgnoreActivityHandler : IActivityHandler
     {
-        private static readonly string[] SourcesNames =
-        {
+        // Sources whose activities we still ask to be created (AllData), even though we ignore them.
+        // Both libraries fall back to `new Activity(...)` when no listener samples the activity, so not
+        // sampling them saves nothing:
+        // - Microsoft.AspNetCore: the request activity must keep IsAllDataRequested, because its tags are
+        //   copied to the request span (AspNetCoreHttpRequestHandler.CopyAspNetCoreActivityTagsIfRequired).
+        // - Grpc.Net.Client: the fallback activity has no source, so it would be routed to the default
+        //   handler and create a duplicate span.
+        internal static readonly string[] SampledSourceNames =
+        [
+            "Grpc.Net.Client",
+            "Microsoft.AspNetCore",
+        ];
+
+        // Sources whose activities we never ask to be created (ActivitySamplingResult.None). These libraries
+        // only create activities when a listener samples them, so with no other listener they're skipped
+        // entirely. If another listener (e.g. the OpenTelemetry SDK) does create one, we still reparent it.
+        internal static readonly string[] UnsampledSourceNames =
+        [
             "Couchbase.DotnetSdk.RequestTracer",
             "Couchbase.DotnetSdk.OpenTelemetryRequestTracer",
-            "Grpc.Net.Client",
             "HttpHandlerDiagnosticListener",
-            "Microsoft.AspNetCore",
             "Microsoft.EntityFrameworkCore",
             "MongoDB.Driver",
             "MySqlConnector",
@@ -37,12 +51,26 @@ namespace Datadog.Trace.Activity.Handlers
             "Experimental.System.Net.Http.Connections",
             "Experimental.System.Net.Security",
             "Experimental.System.Net.Sockets",
-        };
+        ];
 
-        public bool SampleActivities => true;
+        private readonly string[] _sourceNames;
+
+        public IgnoreActivityHandler(string[] sourceNames, bool sampleActivities)
+        {
+            _sourceNames = sourceNames;
+            SampleActivities = sampleActivities;
+        }
+
+        public bool SampleActivities { get; }
 
         // Ignored activities are only reparented when they start
         public bool HandlesActivityStopped => false;
+
+        /// <summary>
+        /// Gets a value indicating whether activities from <paramref name="sourceName"/> are ignored, whether or not they're sampled.
+        /// </summary>
+        public static bool IsIgnoredSource(string sourceName)
+            => Contains(SampledSourceNames, sourceName) || Contains(UnsampledSourceNames, sourceName);
 
         public static bool ShouldIgnoreByOperationName(string? operationName)
         {
@@ -74,17 +102,7 @@ namespace Datadog.Trace.Activity.Handlers
         }
 
         public bool ShouldListenTo(string sourceName, string? version)
-        {
-            foreach (var ignoreSourceName in SourcesNames)
-            {
-                if (sourceName == ignoreSourceName)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
+            => Contains(_sourceNames, sourceName);
 
         public void ActivityStarted<T>(string sourceName, T activity)
             where T : IActivity5
@@ -110,6 +128,19 @@ namespace Datadog.Trace.Activity.Handlers
             where T : IActivity
         {
             // Do nothing
+        }
+
+        private static bool Contains(string[] sourceNames, string sourceName)
+        {
+            foreach (var name in sourceNames)
+            {
+                if (sourceName == name)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 }
