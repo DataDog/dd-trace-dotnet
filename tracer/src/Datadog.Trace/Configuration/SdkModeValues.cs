@@ -15,4 +15,9 @@ internal static class SdkModeValues
     public const string Datadog = "datadog";
 
     public const string Otel = "otel";
+
+    /// <summary>
+    /// An alias of <see cref="Otel"/>, which the SDK reports instead.
+    /// </summary>
+    public const string OpenTelemetry = "opentelemetry";
 }

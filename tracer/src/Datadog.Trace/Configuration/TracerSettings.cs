@@ -117,7 +117,7 @@ namespace Datadog.Trace.Configuration
             if (invalidSdkMode)
             {
                 Log.Warning(
-                    "{ConfigurationKey} is set to an invalid value. Valid values are 'datadog' and 'otel'. Using 'datadog' instead.",
+                    "{ConfigurationKey} is set to an invalid value. Valid values are 'datadog', 'otel' and 'opentelemetry'. Using 'datadog' instead.",
                     ConfigurationKeys.SdkMode);
             }
 
@@ -1610,8 +1610,8 @@ namespace Datadog.Trace.Configuration
             => GetOtelSdkDisabled(in config).ConfigurationResult is { IsValid: true, Result: true };
 
         /// <summary>
-        /// Reads <see cref="ConfigurationKeys.SdkMode"/>: "otel" or "datadog", case-insensitive, with surrounding whitespace ignored.
-        /// Unset and empty values give "datadog". Other values are recorded as invalid in telemetry, and "datadog" is used instead.
+        /// Reads <see cref="ConfigurationKeys.SdkMode"/>: "otel", "opentelemetry" (an alias that gives "otel") or "datadog",
+        /// case-insensitive, with surrounding whitespace ignored. Unset and empty values give "datadog". Other values are recorded as invalid in telemetry, and "datadog" is used instead.
         /// Every reader uses this, so they all resolve the same value across composite sources.
         /// </summary>
         internal static string GetSdkMode(in ConfigurationBuilder config, out bool isInvalid)
@@ -1624,7 +1624,8 @@ namespace Datadog.Trace.Configuration
         private static ParsingResult<string> ParseSdkMode(string value)
         {
             var sdkMode = value.Trim();
-            if (string.Equals(sdkMode, SdkModeValues.Otel, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(sdkMode, SdkModeValues.Otel, StringComparison.OrdinalIgnoreCase)
+             || string.Equals(sdkMode, SdkModeValues.OpenTelemetry, StringComparison.OrdinalIgnoreCase))
             {
                 return ParsingResult<string>.Success(SdkModeValues.Otel);
             }

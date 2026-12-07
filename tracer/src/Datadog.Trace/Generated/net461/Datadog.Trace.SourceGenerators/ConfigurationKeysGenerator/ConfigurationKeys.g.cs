@@ -265,7 +265,8 @@ internal static partial class ConfigurationKeys
     public const string RuntimeMetricsEnabled = "DD_RUNTIME_METRICS_ENABLED";
 
     /// <summary>
-    /// Configuration key for selecting how the Datadog SDK runs. Valid values are "datadog" and "otel" (case-insensitive).
+    /// Configuration key for selecting how the Datadog SDK runs. Valid values are "datadog", "otel" and "opentelemetry"
+    /// (case-insensitive), where "opentelemetry" is an alias of "otel".
     /// "datadog" (the default) keeps the Datadog semantic conventions and the Datadog protocol.
     /// "otel" makes <c>true</c> the default of <see cref="ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled"/>,
     /// <see cref="ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled"/>, <see cref="ConfigurationKeys.FeatureFlags.OpenTelemetryMetricsEnabled"/>

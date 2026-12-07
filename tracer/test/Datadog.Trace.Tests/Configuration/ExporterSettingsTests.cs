@@ -540,6 +540,8 @@ namespace Datadog.Trace.Tests.Configuration
         [Theory]
         [InlineData("otel", null, null, TracesEncoding.OtlpProtobuf)]
         [InlineData("OTEL", null, null, TracesEncoding.OtlpProtobuf)]
+        [InlineData("opentelemetry", null, null, TracesEncoding.OtlpProtobuf)]
+        [InlineData("OpenTelemetry", null, null, TracesEncoding.OtlpProtobuf)]
         [InlineData("otel", null, "false", TracesEncoding.OtlpProtobuf)] // DD_SDK_MODE=otel makes OTLP the default on its own
         [InlineData("otel", "none", null, TracesEncoding.DatadogV0_4)] // an explicit exporter takes precedence
         [InlineData("datadog", null, null, TracesEncoding.DatadogV0_4)]
@@ -561,6 +563,7 @@ namespace Datadog.Trace.Tests.Configuration
 
         [Theory]
         [InlineData("otel", null, ConfigurationOrigins.Calculated)]
+        [InlineData("opentelemetry", null, ConfigurationOrigins.Calculated)]
         [InlineData("otel", "otlp", ConfigurationOrigins.Code)] // NameValueConfigurationSource reports the code origin
         public void TracesExporter_RecordsItsOriginInOtelSdkMode(string sdkMode, string tracesExporter, object expectedOrigin)
         {
