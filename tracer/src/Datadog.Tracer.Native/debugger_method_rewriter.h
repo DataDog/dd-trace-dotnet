@@ -46,14 +46,16 @@ private:
                                  ILInstr** beginCallInstruction, ProbeType probeType,
                                  mdFieldDef isReEntryFieldTok = mdFieldDefNil) const;
     static HRESULT LoadInstanceIntoStack(FunctionInfo* caller, bool isStatic, const ILRewriterWrapper& rewriterWrapper,
-                                         ILInstr** outLoadArgumentInstr, CallTargetTokens* callTargetTokens);
+                                         ILInstr** outLoadArgumentInstr, CallTargetTokens* callTargetTokens,
+                                         ULONG instanceCopyIndex = static_cast<ULONG>(ULONG_MAX));
     HRESULT CallLineProbe(int instrumentedMethodIndex, ModuleID module_id,
                                  ModuleMetadata& module_metadata, FunctionInfo* caller, DebuggerTokens* debuggerTokens,
                                  mdToken function_token, bool isStatic, std::vector<TypeSignature>& methodArguments,
                                  int numArgs, ILRewriter& rewriter, std::vector<TypeSignature>& methodLocals,
                                  int numLocals, ILRewriterWrapper& rewriterWrapper, ULONG lineProbeCallTargetStateIndex,
                                  std::vector<EHClause>& lineProbesEHClauses, const std::vector<ILInstr*>& branchTargets,
-                                 const std::shared_ptr<LineProbeDefinition>& lineProbe, bool isAsyncMethod) const;
+                                 const std::shared_ptr<LineProbeDefinition>& lineProbe, bool isAsyncMethod,
+                                 ULONG instanceCopyIndex) const;
 
     HRESULT ApplyLineProbes(int instrumentedMethodIndex, LineProbeDefinitions& lineProbes,
                             ModuleID module_id, ModuleMetadata& module_metadata, FunctionInfo* caller,
@@ -61,7 +63,7 @@ private:
                             std::vector<TypeSignature>& methodArguments, int numArgs, ILRewriter& rewriter,
                             std::vector<TypeSignature>& methodLocals, int numLocals, ILRewriterWrapper& rewriterWrapper,
                             ULONG lineProbeCallTargetStateIndex, std::vector<EHClause>& lineProbesEHClauses,
-                            bool isAsyncMethod) const;
+                            bool isAsyncMethod, ULONG instanceCopyIndex) const;
 
     HRESULT ApplyMethodProbe(const MethodProbeDefinitions& methodProbes, ModuleID module_id,
                              ModuleMetadata& module_metadata,
@@ -72,7 +74,7 @@ private:
                              ILRewriterWrapper& rewriterWrapper, ULONG callTargetStateIndex, ULONG exceptionIndex,
                              ULONG callTargetReturnIndex, ULONG returnValueIndex, ULONG multiProbeStatesIndex, mdToken callTargetReturnToken,
                              ILInstr* firstInstruction, int instrumentedMethodIndex, ILInstr* const& beforeLineProbe,
-                             std::vector<EHClause>& newClauses) const;
+                             std::vector<EHClause>& newClauses, ULONG instanceCopyIndex) const;
 
     HRESULT ApplyMethodSpanProbe(ModuleID module_id, ModuleMetadata& module_metadata, FunctionInfo* caller,
                             DebuggerTokens* debuggerTokens, mdToken function_token, TypeSignature retFuncArg,

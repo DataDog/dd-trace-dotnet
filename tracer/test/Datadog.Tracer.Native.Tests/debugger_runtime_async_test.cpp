@@ -80,20 +80,25 @@ TEST_F(DebuggerRuntimeAsyncTest, DeclinesNonTaskReturns)
     }
 }
 
-TEST_F(DebuggerRuntimeAsyncTest, DeclinesInstanceMethodsOnAStruct)
+TEST_F(DebuggerRuntimeAsyncTest, AcceptsInstanceMethodsOnAStructAndDeclinesThemOnAGenericStruct)
 {
     // The sample library has no Task-returning struct method, so put a real Task<T> instance method on a struct.
     const auto task_method = RuntimeAsyncTaskOfTMethod();
-    const auto struct_method = FunctionToTest(WStr("Samples.ExampleLibrary.GenericTests.PointStruct"), WStr(".ctor"));
-    ASSERT_TRUE(struct_method.IsValid());
-    ASSERT_TRUE(struct_method.type.valueType);
+    const auto on_struct = [&](const shared::WSTRING& struct_name) {
+        const auto struct_method = FunctionToTest(struct_name, WStr(".ctor"));
+        EXPECT_TRUE(struct_method.IsValid());
+        EXPECT_TRUE(struct_method.type.valueType);
+        return FunctionInfo(task_method.id, task_method.name, struct_method.type, task_method.signature,
+                            task_method.method_signature, task_method.method_impl_flags);
+    };
 
-    const FunctionInfo function(task_method.id, task_method.name, struct_method.type, task_method.signature,
-                                task_method.method_signature, task_method.method_impl_flags);
+    const auto point_struct = on_struct(WStr("Samples.ExampleLibrary.GenericTests.PointStruct"));
+    EXPECT_EQ(nullptr, DebuggerMethodRewriter::GetRuntimeAsyncDeclineReason(point_struct, metadata_import_, net11_));
 
-    const auto* reason = DebuggerMethodRewriter::GetRuntimeAsyncDeclineReason(function, metadata_import_, net11_);
+    const auto* reason = DebuggerMethodRewriter::GetRuntimeAsyncDeclineReason(
+        on_struct(WStr("Samples.ExampleLibrary.GenericTests.StructContainer`1")), metadata_import_, net11_);
     ASSERT_NE(nullptr, reason);
-    EXPECT_EQ(invalid_probe_runtime_async_value_type_not_supported, *reason);
+    EXPECT_EQ(invalid_probe_runtime_async_generic_value_type_not_supported, *reason);
 }
 
 TEST_F(DebuggerRuntimeAsyncTest, IgnoresMethodsThatAreNotRuntimeAsync)
