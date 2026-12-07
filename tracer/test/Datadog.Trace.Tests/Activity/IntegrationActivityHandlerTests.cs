@@ -82,17 +82,15 @@ public class IntegrationActivityHandlerTests
         var sourceName = useOperationNameFallback ? string.Empty : "Quartz";
         var activity = new System.Diagnostics.Activity(useOperationNameFallback ? "Quartz.Job.Execute" : "Quartz");
         activity.Start();
-        var supportsQuartzMetadata = activity.TryDuckCast<IActivity5>(out var activity5);
-        IActivity duckActivity = supportsQuartzMetadata ? activity5 : activity.DuckCast<IActivity>();
         IActivityHandler registeredHandler = useOperationNameFallback ? new DefaultActivityHandler() : handler;
 
-        var startHandler = ActivityListenerHandler.ResolveHandler(sourceName, duckActivity.OperationName, registeredHandler);
+        var startHandler = ActivityListenerHandler.ResolveHandler(sourceName, activity.OperationName, registeredHandler);
         startHandler.Should().BeOfType<QuartzActivityHandler>();
         startHandler.StartActivity(sourceName, activity);
 
         var span = (Span)tracer.ActiveScope!.Span;
 
-        var stopHandler = ActivityListenerHandler.ResolveHandler(sourceName, duckActivity.OperationName, registeredHandler);
+        var stopHandler = ActivityListenerHandler.ResolveHandler(sourceName, activity.OperationName, registeredHandler);
         stopHandler.Should().BeOfType<QuartzActivityHandler>();
         stopHandler.StopActivity(sourceName, activity);
 
