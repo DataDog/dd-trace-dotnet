@@ -481,6 +481,9 @@ namespace Datadog.Trace.Activity.Handlers
             // - service.name
             // - service.namespace
             // - service.version
+            // Finishing the span queues it for export immediately; for adopted Activities,
+            // RetainStoppedActivity keeps the Activity alive for serialization on a best-effort
+            // basis without synchronizing with or blocking for later ActivityListener Stop callbacks.
             span.Finish((DateTimeOffset)activity.StartTimeUtc.Add(activity.Duration));
 
             scope.Close();

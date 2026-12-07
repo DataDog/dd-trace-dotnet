@@ -515,7 +515,7 @@ namespace Datadog.Trace.Tests.Activity
         }
 
         [Fact]
-        public async Task AdoptedActivity_PostStopCallbackMutationsAppearInSpanMessagePackAndOtlp()
+        public async Task AdoptedActivity_RetainedStoppedActivityReflectsMutationsAppliedBeforeSerialization()
         {
             await using var tracer = CreateActivityBackedTracer();
             TracerRestorerAttribute.SetTracer(tracer);
@@ -543,7 +543,10 @@ namespace Datadog.Trace.Tests.Activity
             };
             SD.ActivitySource.AddActivityListener(bridgeListener);
 
-            // Listener 2 runs AFTER the bridge's Stop callback and mutates tags, metrics, events, DisplayName, and EndTime.
+            // Listener 2 runs synchronously after the bridge's Stop callback, before this test serializes
+            // the finished span. RetainStoppedActivity keeps the stopped Activity alive for serialization
+            // so mutations already applied before serialization runs remain visible (best-effort relative
+            // to asynchronous AgentWriter export, which does not synchronize with later Stop callbacks).
             var postStopEventTime = new DateTimeOffset(2025, 6, 7, 8, 9, 10, TimeSpan.Zero);
             var postStopDuration = TimeSpan.FromMilliseconds(345);
             using var laterListener = new SD.ActivityListener
@@ -581,14 +584,14 @@ namespace Datadog.Trace.Tests.Activity
             capturedSpan.GetMetric("post.stop.count").Should().Be(17d);
             capturedSpan.SpanEvents.Should().ContainSingle().Which.Name.Should().Be("post.stop.event");
 
-            // MessagePack serialization sees all post-stop mutations.
+            // MessagePack serialization sees mutations applied before serialization runs.
             var exported = SerializeSingleSpan(capturedSpan);
             exported.Resource.Should().Be("Post Stop Display Name");
             exported.Duration.Should().Be(postStopDuration.Ticks * 100);
             exported.Tags["post.stop.tag"].Should().Be("late-value");
             exported.Metrics["post.stop.count"].Should().Be(17d);
 
-            // OTLP serialization sees all post-stop mutations.
+            // OTLP serialization sees mutations applied before serialization runs.
             var otlpSpan = SerializeSingleSpanToOtlp(capturedSpan);
             otlpSpan.Name.Should().Be("Post Stop Display Name");
             otlpSpan.Attributes.Should().Contain(a => a.Key == "post.stop.tag" && a.Value.StringValue == "late-value");
@@ -921,6 +924,246 @@ namespace Datadog.Trace.Tests.Activity
                     activity.Stop();
                 }
             }
+        }
+
+        [Fact]
+        public async Task AdoptedActivity_NumericAttributeShadowsResourceFallbackTagInMessagePackAndOtlp()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            TracerRestorerAttribute.SetTracer(tracer);
+
+            var activity = new SD.Activity("mixed.collision");
+            activity.SetIdFormat(SD.ActivityIdFormat.W3C);
+            activity.Start();
+            try
+            {
+                var handler = new DefaultActivityHandler();
+                var duck = activity.DuckCast<IActivity6>();
+                handler.ActivityStarted("App.Source", duck);
+                var span = (Span)tracer.ActiveScope!.Span;
+
+                ResourceAttributeProcessorHelper.SetResourceAttribute(span, "count", "resource");
+                ResourceAttributeProcessorHelper.SetResourceAttribute(span, "nums.0", "resource-array-element");
+                ResourceAttributeProcessorHelper.SetResourceAttribute(span, "resource.only", "kept");
+
+                activity.SetTag("count", 7);
+                activity.SetTag("nums", new[] { 42, 43 });
+
+                span.GetTag("count").Should().BeNull();
+                span.GetMetric("count").Should().Be(7d);
+                span.GetTag("nums.0").Should().BeNull();
+                span.GetMetric("nums.0").Should().Be(42d);
+                span.GetTag("resource.only").Should().Be("kept");
+
+                activity.Stop();
+                handler.ActivityStopped("App.Source", duck);
+
+                // MessagePack must emit count and nums.0 only in metrics, never duplicated in meta.
+                var exported = SerializeSingleSpan(span);
+                exported.Tags.Should().NotContainKey("count");
+                exported.Tags.Should().NotContainKey("nums.0");
+                exported.Tags.Should().ContainKey("resource.only").WhoseValue.Should().Be("kept");
+                exported.Metrics.Should().ContainKey("count").WhoseValue.Should().Be(7d);
+                exported.Metrics.Should().ContainKey("nums.0").WhoseValue.Should().Be(42d);
+                exported.Metrics.Should().ContainKey("nums.1").WhoseValue.Should().Be(43d);
+
+                // OTLP must emit each colliding key once with its numeric value, not a duplicate string attribute.
+                var otlpSpan = SerializeSingleSpanToOtlp(span);
+                var countAttrs = otlpSpan.Attributes.Where(a => a.Key == "count").ToList();
+                countAttrs.Should().ContainSingle();
+                countAttrs[0].Value.DoubleValue.Should().Be(7d);
+
+                var nums0Attrs = otlpSpan.Attributes.Where(a => a.Key == "nums.0").ToList();
+                nums0Attrs.Should().ContainSingle();
+                nums0Attrs[0].Value.DoubleValue.Should().Be(42d);
+
+                otlpSpan.Attributes.Should().ContainSingle(a => a.Key == "resource.only" && a.Value.StringValue == "kept");
+            }
+            finally
+            {
+                if (!ActivityBackedFactory.IsActivityStopped(activity))
+                {
+                    activity.Stop();
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData("manual.keep", true, false, SamplingPriorityValues.UserKeep)]
+        [InlineData("manual.keep", "true", false, SamplingPriorityValues.UserKeep)]
+        [InlineData("manual.drop", true, false, SamplingPriorityValues.UserReject)]
+        [InlineData("manual.drop", "true", false, SamplingPriorityValues.UserReject)]
+        [InlineData("manual.keep", true, true, SamplingPriorityValues.UserKeep)]
+        [InlineData("manual.drop", true, true, SamplingPriorityValues.UserReject)]
+        public async Task AdoptedActivity_SamplingDirectivesMatchLegacyBridge(
+            string directiveKey,
+            object directiveValue,
+            bool otelSemanticsEnabled,
+            int expectedSamplingPriority)
+        {
+            static async Task<(int? SamplingPriority, MockSpan Exported, object? ActivityTagValue)> RunBridge(
+                bool activityBacked,
+                string key,
+                object value,
+                bool otelSemantics)
+            {
+                var collection = new NameValueCollection();
+                if (activityBacked)
+                {
+                    collection.Add(ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName);
+                }
+
+                if (otelSemantics)
+                {
+                    collection.Add(ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled, "true");
+                }
+
+                await using var tracer = TracerHelper.CreateWithFakeAgent(new TracerSettings(new NameValueConfigurationSource(collection)));
+                TracerRestorerAttribute.SetTracer(tracer);
+
+                var activity = new SD.Activity("sampling.directive");
+                activity.SetIdFormat(SD.ActivityIdFormat.W3C);
+                activity.Start();
+                try
+                {
+                    var handler = new DefaultActivityHandler();
+                    var duck = activity.DuckCast<IActivity6>();
+                    handler.ActivityStarted("App.Source", duck);
+                    var span = (Span)tracer.ActiveScope!.Span;
+
+                    if (activityBacked)
+                    {
+                        span.ActivityBackingStore.Should().NotBeNull();
+                    }
+                    else
+                    {
+                        span.ActivityBackingStore.Should().BeNull();
+                    }
+
+                    activity.SetTag(key, value);
+                    activity.SetTag("app.tag", "value");
+
+                    activity.Stop();
+                    handler.ActivityStopped("App.Source", duck);
+
+                    return (
+                        span.Context.TraceContext?.SamplingPriority,
+                        SerializeSingleSpan(span),
+                        activity.GetTagItem(key));
+                }
+                finally
+                {
+                    if (!ActivityBackedFactory.IsActivityStopped(activity))
+                    {
+                        activity.Stop();
+                    }
+                }
+            }
+
+            var legacy = await RunBridge(activityBacked: false, directiveKey, directiveValue, otelSemanticsEnabled);
+            var adopted = await RunBridge(activityBacked: true, directiveKey, directiveValue, otelSemanticsEnabled);
+
+            legacy.SamplingPriority.Should().Be(expectedSamplingPriority);
+            adopted.SamplingPriority.Should().Be(expectedSamplingPriority);
+            adopted.ActivityTagValue.Should().Be(directiveValue);
+            adopted.Exported.Tags.Should().NotContainKey(directiveKey);
+            legacy.Exported.Tags.Should().NotContainKey(directiveKey);
+            adopted.Exported.Tags["app.tag"].Should().Be("value");
+        }
+
+        [Fact]
+        public async Task AdoptedActivity_ReservedKeyNumericAndArrayValuesMatchLegacyBridge()
+        {
+            static async Task<(Span Span, MockSpan Exported)> RunBridge(bool activityBacked, Action<SD.Activity> configure)
+            {
+                var collection = new NameValueCollection();
+                if (activityBacked)
+                {
+                    collection.Add(ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName);
+                }
+
+                await using var tracer = TracerHelper.CreateWithFakeAgent(new TracerSettings(new NameValueConfigurationSource(collection)));
+                TracerRestorerAttribute.SetTracer(tracer);
+
+                var activity = new SD.Activity("reserved.parity");
+                activity.SetIdFormat(SD.ActivityIdFormat.W3C);
+                activity.Start();
+                try
+                {
+                    var handler = new DefaultActivityHandler();
+                    var duck = activity.DuckCast<IActivity6>();
+                    handler.ActivityStarted("App.Source", duck);
+                    var span = (Span)tracer.ActiveScope!.Span;
+
+                    configure(activity);
+
+                    activity.Stop();
+                    handler.ActivityStopped("App.Source", duck);
+
+                    return (span, SerializeSingleSpan(span));
+                }
+                finally
+                {
+                    if (!ActivityBackedFactory.IsActivityStopped(activity))
+                    {
+                        activity.Stop();
+                    }
+                }
+            }
+
+            // Case 1: numeric analytics.event and numeric operation.name export as metrics,
+            // and nonempty reserved string array unrolls to indexed tags without mutating span.ServiceName.
+            static void ConfigureNumericAndStringArray(SD.Activity a)
+            {
+                a.SetTag("analytics.event", 0.5);
+                a.SetTag("operation.name", 42);
+                a.SetTag("service.name", new[] { "alpha", "beta" });
+            }
+
+            var legacy1 = await RunBridge(activityBacked: false, ConfigureNumericAndStringArray);
+            var adopted1 = await RunBridge(activityBacked: true, ConfigureNumericAndStringArray);
+
+            adopted1.Span.GetMetric("analytics.event").Should().Be(0.5);
+            adopted1.Span.GetMetric("operation.name").Should().Be(42d);
+            adopted1.Span.GetTag("service.name.0").Should().Be("alpha");
+            adopted1.Span.GetTag("service.name.1").Should().Be("beta");
+
+            adopted1.Exported.Service.Should().Be(legacy1.Exported.Service);
+            adopted1.Exported.Name.Should().Be(legacy1.Exported.Name);
+            adopted1.Exported.Metrics.Should().ContainKey("analytics.event").WhoseValue.Should().Be(0.5);
+            legacy1.Exported.Metrics.Should().ContainKey("analytics.event").WhoseValue.Should().Be(0.5);
+            adopted1.Exported.Metrics.Should().NotContainKey(Tags.Analytics);
+            legacy1.Exported.Metrics.Should().NotContainKey(Tags.Analytics);
+            adopted1.Exported.Metrics.Should().ContainKey("operation.name").WhoseValue.Should().Be(42d);
+            legacy1.Exported.Metrics.Should().ContainKey("operation.name").WhoseValue.Should().Be(42d);
+            adopted1.Exported.Tags.Should().ContainKey("service.name.0").WhoseValue.Should().Be("alpha");
+            adopted1.Exported.Tags.Should().ContainKey("service.name.1").WhoseValue.Should().Be("beta");
+            legacy1.Exported.Tags.Should().ContainKey("service.name.0").WhoseValue.Should().Be("alpha");
+            legacy1.Exported.Tags.Should().ContainKey("service.name.1").WhoseValue.Should().Be("beta");
+
+            // Case 2: nonempty reserved numeric array unrolls to indexed metrics,
+            // and empty reserved array maps to "[]" metadata.
+            static void ConfigureNumericArrayAndEmptyArray(SD.Activity a)
+            {
+                a.SetTag("analytics.event", new[] { 1, 2 });
+                a.SetTag("operation.name", Array.Empty<string>());
+            }
+
+            var legacy2 = await RunBridge(activityBacked: false, ConfigureNumericArrayAndEmptyArray);
+            var adopted2 = await RunBridge(activityBacked: true, ConfigureNumericArrayAndEmptyArray);
+
+            adopted2.Span.GetMetric("analytics.event.0").Should().Be(1d);
+            adopted2.Span.GetMetric("analytics.event.1").Should().Be(2d);
+            adopted2.Exported.Name.Should().Be("[]");
+            legacy2.Exported.Name.Should().Be("[]");
+            adopted2.Exported.Tags.Should().NotContainKey("operation.name");
+            legacy2.Exported.Tags.Should().NotContainKey("operation.name");
+            adopted2.Exported.Metrics.Should().ContainKey("analytics.event.0").WhoseValue.Should().Be(1d);
+            adopted2.Exported.Metrics.Should().ContainKey("analytics.event.1").WhoseValue.Should().Be(2d);
+            legacy2.Exported.Metrics.Should().ContainKey("analytics.event.0").WhoseValue.Should().Be(1d);
+            legacy2.Exported.Metrics.Should().ContainKey("analytics.event.1").WhoseValue.Should().Be(2d);
+            adopted2.Exported.Metrics.Should().NotContainKey(Tags.Analytics);
+            legacy2.Exported.Metrics.Should().NotContainKey(Tags.Analytics);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

@@ -94,14 +94,15 @@ namespace Datadog.Trace.Activity
             // We use the ActivityTagsHelper instead of enumerating the collections directly to avoid allocating
             if (activityStore is not null)
             {
-                // Ordinary tags and events remain in live Activity storage; convert only
-                // reserved Datadog metadata attributes when OTel semantics are disabled.
-                if (!openTelemetrySemanticsEnabled && activity5 is not null && activity5.HasTagObjects())
+                // Ordinary tags and events remain in live Activity storage; apply only
+                // trace-level directives (e.g. manual.keep/manual.drop) and, when OTel semantics
+                // are disabled, reserved Datadog metadata attributes.
+                if (activity5 is not null && activity5.HasTagObjects())
                 {
                     var state = new OtelTagsEnumerationState(span, openTelemetrySemanticsEnabled);
                     ActivityEnumerationHelper.EnumerateTagObjects(activity5, ref state, static (ref s, kvp) =>
                     {
-                        OtlpHelpers.ApplyReservedActivityMetadataTag(s.Span, kvp.Key, kvp.Value);
+                        OtlpHelpers.ApplyAdoptedActivitySpecialTag(s.Span, kvp.Key, kvp.Value, remapOtelKeys: !s.OpenTelemetrySemanticsEnabled);
                         return true;
                     });
                 }
@@ -592,46 +593,36 @@ namespace Datadog.Trace.Activity
             }
         }
 
-        private static void ApplyReservedActivityMetadataTag(Span span, string key, object? value)
+        private static void ApplyAdoptedActivitySpecialTag(Span span, string key, object? value, bool remapOtelKeys)
         {
-            if (value is null || !IsReservedSpanAttribute(key))
+            if (value is null)
             {
                 return;
             }
 
-            string? stringValue;
-            switch (value)
+            var isTraceContextTag = TraceContext.IsTraceContextTag(key);
+            var isReservedSpanAttribute = remapOtelKeys && IsReservedSpanAttribute(key);
+            if (!isTraceContextTag && !isReservedSpanAttribute)
             {
-                case string s:
-                    stringValue = s;
-                    break;
-                case bool b:
-                    stringValue = b ? "true" : "false";
-                    break;
-                case char c:
-                    stringValue = c.ToString();
-                    break;
-                case byte or sbyte or short or ushort or int or uint or long or ulong or float or double:
-                    return;
-                case IEnumerable enumerable:
-                    var enumerator = enumerable.GetEnumerator();
-                    try
-                    {
-                        if (enumerator.MoveNext())
-                        {
-                            return;
-                        }
-                    }
-                    finally
-                    {
-                        (enumerator as IDisposable)?.Dispose();
-                    }
+                return;
+            }
 
-                    stringValue = "[]";
-                    break;
-                default:
-                    stringValue = value.ToString();
-                    break;
+            if (!TryConvertScalarTagObjectToString(value, out var stringValue))
+            {
+                // Numeric values and non-empty enumerables remain on ActivityBackingStore's
+                // live metric and unrolling paths to match OtlpHelpers.SetTagObject.
+                return;
+            }
+
+            if (isTraceContextTag)
+            {
+                if (TraceContext.TrySetTag(span.Context.TraceContext, key, stringValue, out var missingTraceContext)
+                    && missingTraceContext)
+                {
+                    Log.Warning("Ignoring Activity tag ({Key}, {Value}) because the span is not associated to a TraceContext.", key, stringValue);
+                }
+
+                return;
             }
 
             switch (key)
@@ -655,6 +646,45 @@ namespace Datadog.Trace.Activity
                     }
 
                     break;
+            }
+        }
+
+        private static bool TryConvertScalarTagObjectToString(object value, out string? stringValue)
+        {
+            switch (value)
+            {
+                case string s:
+                    stringValue = s;
+                    return true;
+                case bool b:
+                    stringValue = b ? "true" : "false";
+                    return true;
+                case char c:
+                    stringValue = c.ToString();
+                    return true;
+                case byte or sbyte or short or ushort or int or uint or long or ulong or float or double:
+                    stringValue = null;
+                    return false;
+                case IEnumerable enumerable:
+                    var enumerator = enumerable.GetEnumerator();
+                    try
+                    {
+                        if (enumerator.MoveNext())
+                        {
+                            stringValue = null;
+                            return false;
+                        }
+                    }
+                    finally
+                    {
+                        (enumerator as IDisposable)?.Dispose();
+                    }
+
+                    stringValue = "[]";
+                    return true;
+                default:
+                    stringValue = value.ToString();
+                    return true;
             }
         }
 

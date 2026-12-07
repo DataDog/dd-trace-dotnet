@@ -157,6 +157,17 @@ namespace Datadog.Trace
         internal static TraceContext? GetTraceContext(in SpanCollection spans)
             => spans.FirstSpan?.Context.TraceContext;
 
+        internal static bool IsTraceContextTag(string key) => key switch
+        {
+            Trace.Tags.Env
+            or Trace.Tags.Version
+            or Trace.Tags.Origin
+            or Trace.Tags.SamplingPriority
+            or Trace.Tags.ManualKeep
+            or Trace.Tags.ManualDrop => true,
+            _ => false,
+        };
+
         internal static bool TrySetTag(TraceContext? traceContext, string key, string? value, out bool missingTraceContext)
         {
             missingTraceContext = false;

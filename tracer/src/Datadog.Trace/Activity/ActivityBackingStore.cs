@@ -9,6 +9,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using Datadog.Trace.Activity.DuckTypes;
@@ -28,6 +29,7 @@ namespace Datadog.Trace.Activity
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<ActivityBackingStore>();
         private static readonly object UnsetAdoptedResourceName = new();
+        private static readonly ConditionalWeakTable<object, IActivity6> AdoptedActivityProxies = new();
 
         private static readonly bool IsDotNet10
 #if NET10_0_OR_GREATER
@@ -54,9 +56,10 @@ namespace Datadog.Trace.Activity
             _ownedActivity = activity;
         }
 
-        private ActivityBackingStore(IActivity6 activity, WeakReference<object> adoptedActivity)
+        private ActivityBackingStore(IActivity6 activity, object activityInstance)
         {
-            _adoptedActivity = adoptedActivity;
+            _adoptedActivity = new WeakReference<object>(activityInstance);
+            GetOrCreateAdoptedProxy(activityInstance, activity);
             _fallbackResourceName = activity.DisplayName ?? activity.OperationName ?? string.Empty;
             _fallbackStartTimeTicks = activity.StartTimeUtc.Ticks;
         }
@@ -272,7 +275,7 @@ namespace Datadog.Trace.Activity
                     return null;
                 }
 
-                return new ActivityBackingStore(activity6, new WeakReference<object>(instance));
+                return new ActivityBackingStore(activity6, instance);
             }
             catch (Exception ex)
             {
@@ -298,7 +301,7 @@ namespace Datadog.Trace.Activity
                         return converted;
                     }
                 }
-                else if (GetAdoptedActivityTag(activity, key, remapOtelKeys: !OpenTelemetrySemanticsEnabled) is { } adoptedTag)
+                else if (TryGetAdoptedActivityTag(activity, key, remapOtelKeys: !OpenTelemetrySemanticsEnabled, out var adoptedTag))
                 {
                     return adoptedTag;
                 }
@@ -558,13 +561,17 @@ namespace Datadog.Trace.Activity
                 return retained;
             }
 
-            return _adoptedActivity is not null
-                && _adoptedActivity.TryGetTarget(out var target)
-                && target.TryDuckCast<IActivity6>(out var adopted)
-                ? adopted
+            return _adoptedActivity is not null && _adoptedActivity.TryGetTarget(out var target)
+                ? GetOrCreateAdoptedProxy(target)
                 : null;
         }
 
+        /// <summary>
+        /// Retains the stopped Activity for asynchronous serialization without pinning still-running
+        /// adopted Activities. Because <see cref="Span.Finish(DateTimeOffset)"/> queues the span
+        /// immediately inside Datadog's Stop callback, visibility of mutations performed by later
+        /// ActivityListener Stop callbacks is best-effort relative to export timing.
+        /// </summary>
         internal void RetainStoppedActivity(IActivity6? activity)
         {
             if (activity is null || OwnsActivity || activity.Instance is null)
@@ -686,6 +693,48 @@ namespace Datadog.Trace.Activity
             }
         }
 
+        private static IActivity6? GetOrCreateAdoptedProxy(object target, IActivity6? existing = null)
+        {
+            if (AdoptedActivityProxies.TryGetValue(target, out var cached))
+            {
+                return cached;
+            }
+
+            var proxy = existing ?? (target.TryDuckCast<IActivity6>(out var created) ? created : null);
+            if (proxy is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                AdoptedActivityProxies.Add(target, proxy);
+                return proxy;
+            }
+            catch (ArgumentException)
+            {
+                return AdoptedActivityProxies.TryGetValue(target, out cached) ? cached : proxy;
+            }
+        }
+
+        private static bool IsNonEmptyEnumerable(object value)
+        {
+            if (value is string || value is not IEnumerable items)
+            {
+                return false;
+            }
+
+            var enumerator = items.GetEnumerator();
+            try
+            {
+                return enumerator.MoveNext();
+            }
+            finally
+            {
+                (enumerator as IDisposable)?.Dispose();
+            }
+        }
+
         private static bool HasActivityTag(IActivity6 activity, string key, bool ownsActivity, bool remapOtelKeys)
         {
             if (ownsActivity)
@@ -694,7 +743,7 @@ namespace Datadog.Trace.Activity
                 return value is not null && (value is int || ConvertTagValue(value) is not null);
             }
 
-            return GetAdoptedActivityTag(activity, key, remapOtelKeys) is not null;
+            return TryGetAdoptedActivityTag(activity, key, remapOtelKeys, out _);
         }
 
         private static bool TryNormalizeAdoptedTag(
@@ -715,14 +764,31 @@ namespace Datadog.Trace.Activity
             key = rawKey;
             value = rawValue;
 
+            // Trace-level directives (e.g. manual.keep, manual.drop, env, version) are applied
+            // to TraceContext in OtlpHelpers when scalar; numeric values and non-empty arrays
+            // remain on the live metric / unrolling paths to match OtlpHelpers.SetTagObject.
+            if (TraceContext.IsTraceContextTag(key)
+                && !TryConvertMetricValue(value, out _)
+                && !IsNonEmptyEnumerable(value))
+            {
+                return false;
+            }
+
             if (remapOtelKeys)
             {
-                if (OtlpHelpers.IsReservedSpanAttribute(key))
+                // Reserved Datadog metadata keys (operation.name, service.name, resource.name,
+                // span.type, analytics.event) are converted in OtlpHelpers only for scalar/empty-array
+                // values; numeric values (e.g. analytics.event=0.5) stay live metrics and non-empty
+                // arrays unroll to indexed attributes just like OtlpHelpers.SetTagObject.
+                if (OtlpHelpers.IsReservedSpanAttribute(key)
+                    && !TryConvertMetricValue(value, out _)
+                    && !IsNonEmptyEnumerable(value))
                 {
                     return false;
                 }
 
-                if (string.Equals(key, "http.response.status_code", StringComparison.Ordinal))
+                if (string.Equals(key, "http.response.status_code", StringComparison.Ordinal)
+                    && (value is int || (!TryConvertMetricValue(value, out _) && !IsNonEmptyEnumerable(value))))
                 {
                     key = Tags.HttpStatusCode;
                     if (activity.GetTagItem(key) is not null)
@@ -750,52 +816,57 @@ namespace Datadog.Trace.Activity
             return true;
         }
 
-        private static string? GetAdoptedActivityTag(IActivity6 activity, string key, bool remapOtelKeys)
+        private static bool TryGetAdoptedActivityTag(IActivity6 activity, string key, bool remapOtelKeys, out string? tagValue)
         {
-            if (remapOtelKeys && OtlpHelpers.IsReservedSpanAttribute(key))
-            {
-                return null;
-            }
-
+            tagValue = null;
             var direct = activity.GetTagItem(key);
             if (direct is not null)
             {
                 if (!TryNormalizeAdoptedTag(activity, key, direct, remapOtelKeys, out var normalizedKey, out var normalizedValue)
                     || !string.Equals(normalizedKey, key, StringComparison.Ordinal))
                 {
-                    return null;
+                    return false;
                 }
 
-                return ConvertDirectAdoptedTagValue(normalizedValue);
+                if (TryConvertMetricValue(normalizedValue, out _))
+                {
+                    // Live numeric Activity attributes shadow fallback/integration string tags with the same key.
+                    return true;
+                }
+
+                tagValue = ConvertDirectAdoptedTagValue(normalizedValue);
+                return tagValue is not null;
             }
 
             if (remapOtelKeys && string.Equals(key, Tags.HttpStatusCode, StringComparison.Ordinal))
             {
                 var otelStatusCode = activity.GetTagItem("http.response.status_code");
                 if (otelStatusCode is not null
-                    && TryNormalizeAdoptedTag(activity, "http.response.status_code", otelStatusCode, remapOtelKeys: true, out _, out var normalizedStatus))
+                    && TryNormalizeAdoptedTag(activity, "http.response.status_code", otelStatusCode, remapOtelKeys: true, out var normalizedKey, out var normalizedStatus)
+                    && string.Equals(normalizedKey, Tags.HttpStatusCode, StringComparison.Ordinal))
                 {
-                    return ConvertDirectAdoptedTagValue(normalizedStatus);
+                    tagValue = ConvertDirectAdoptedTagValue(normalizedStatus);
+                    return tagValue is not null;
                 }
             }
 
             if (TryGetUnrolledElement(activity, key, remapOtelKeys, out var element)
-                && element is not null
-                && !TryConvertMetricValue(element, out _))
+                && element is not null)
             {
-                return ConvertUnrolledTagValue(element);
+                if (TryConvertMetricValue(element, out _))
+                {
+                    return true;
+                }
+
+                tagValue = ConvertUnrolledTagValue(element);
+                return tagValue is not null;
             }
 
-            return null;
+            return false;
         }
 
         private static double? GetAdoptedActivityMetric(IActivity6 activity, string key, bool remapOtelKeys)
         {
-            if (remapOtelKeys && OtlpHelpers.IsReservedSpanAttribute(key))
-            {
-                return null;
-            }
-
             var direct = activity.GetTagItem(key);
             if (direct is not null)
             {
@@ -1321,10 +1392,14 @@ namespace Datadog.Trace.Activity
                         var index = 0;
                         foreach (var item in items)
                         {
-                            var elementKey = key + "." + IntStringCache.ToInvariantString(index++);
-                            if (item is null
-                                || state.Activity.GetTagItem(elementKey) is not null
-                                || TryConvertMetricValue(item, out _))
+                            var currentIndex = index++;
+                            if (item is null || TryConvertMetricValue(item, out _))
+                            {
+                                continue;
+                            }
+
+                            var elementKey = key + "." + IntStringCache.ToInvariantString(currentIndex);
+                            if (state.Activity.GetTagItem(elementKey) is not null)
                             {
                                 continue;
                             }
@@ -1416,12 +1491,14 @@ namespace Datadog.Trace.Activity
                     var index = 0;
                     foreach (var item in items)
                     {
-                        var elementKey = key + "." + IntStringCache.ToInvariantString(index++);
-                        if (item is not null
-                            && state.Activity.GetTagItem(elementKey) is null
-                            && TryConvertMetricValue(item, out var elementMetric))
+                        var currentIndex = index++;
+                        if (item is not null && TryConvertMetricValue(item, out var elementMetric))
                         {
-                            state.Processor.Process(new TagItem<double>(elementKey, elementMetric, default));
+                            var elementKey = key + "." + IntStringCache.ToInvariantString(currentIndex);
+                            if (state.Activity.GetTagItem(elementKey) is null)
+                            {
+                                state.Processor.Process(new TagItem<double>(elementKey, elementMetric, default));
+                            }
                         }
                     }
                 }
