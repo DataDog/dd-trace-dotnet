@@ -3,7 +3,9 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using Datadog.Trace.Util.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -112,6 +114,46 @@ public class JsonHelperTests
         var actual = JsonHelper.DeserializeObject<TestDto>(json);
 
         actual.Should().BeEquivalentTo(expected);
+    }
+
+    [Theory]
+    [InlineData('"', "\r\n")]
+    [InlineData('"', "\n")]
+    [InlineData('\'', "\r\n")]
+    [InlineData('\'', "\n")]
+    public void ReadAsString_LargeStringPreservesSpecialCharactersAndPosition(char quote, string lineBreak)
+    {
+        var prefix = new string('a', 4092);
+        var suffix = new string('b', 4096);
+        using var text = new StringReader($"[{quote}{prefix}{lineBreak}\\{quote}\0{suffix}{quote},42]");
+        using var reader = new JsonTextReader(text) { ArrayPool = JsonArrayPool.Shared };
+
+        reader.Read().Should().BeTrue();
+        reader.ReadAsString().Should().Be($"{prefix}{lineBreak}{quote}\0{suffix}");
+        reader.ReadAsInt32().Should().Be(42);
+        reader.LineNumber.Should().Be(2);
+        reader.Read().Should().BeTrue();
+        reader.TokenType.Should().Be(JsonToken.EndArray);
+    }
+
+    [Fact]
+    public void ReadAsBytes_LargeBase64StringPreservesEscapesAndWhitespace()
+    {
+        var expected = new byte[6144];
+        var base64 = Convert.ToBase64String(expected);
+        var json = $"\"{base64.Substring(0, 4094)}\\u0041\r\n{base64.Substring(4095)}\"";
+
+        JsonHelper.DeserializeObject<byte[]>(json).Should().Equal(expected);
+    }
+
+    [Fact]
+    public void ReadAsString_UnterminatedLargeStringThrows()
+    {
+        using var text = new StringReader($"\"{new string('a', 8192)}");
+        using var reader = new JsonTextReader(text) { ArrayPool = JsonArrayPool.Shared };
+
+        var read = () => reader.ReadAsString();
+        read.Should().Throw<JsonReaderException>().WithMessage("Unterminated string.*");
     }
 
     [Theory]
