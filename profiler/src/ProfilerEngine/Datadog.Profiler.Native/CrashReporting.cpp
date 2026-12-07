@@ -236,9 +236,12 @@ std::pair<ddog_crasht_SignalNames, ddog_crasht_SiCodes> GetSignalInfo(int32_t si
 }
 
 
-// Only these signals set si_addr to the address of the fault (see man 2 sigaction).
-// For the other signals (for example SIGABRT raised by abort()), si_addr holds other fields of the siginfo.
-static bool HasFaultAddress(int32_t signal)
+// si_addr is the address of the fault only for these signals (see man 2 sigaction), with a code above 0 other than
+// SI_KERNEL. For the other signals (for example SIGABRT raised by abort()), si_addr holds other fields of the siginfo.
+// For a signal sent by a process (kill, raise, tgkill: SI_USER, SI_QUEUE, SI_TKILL...), si_code is 0 or less and
+// si_addr holds the sender's pid and uid. For SI_KERNEL (for example a SIGSEGV from a general protection fault on
+// x64), the kernel sets si_addr to 0. A missing code (int max from dd-dotnet) keeps the address.
+static bool HasFaultAddress(int32_t signal, int32_t code)
 {
     switch (signal)
     {
@@ -247,7 +250,7 @@ static bool HasFaultAddress(int32_t signal)
         case 7:  /* SIGBUS */
         case 8:  /* SIGFPE */
         case 11: /* SIGSEGV */
-            return true;
+            return code > 0 && code != 0x80 /* SI_KERNEL */;
         default:
             return false;
     }
@@ -258,10 +261,7 @@ int32_t CrashReporting::SetSignalInfo(int32_t signal, int32_t code, const uint64
     auto [signo_human_readable, code_human_readable] = GetSignalInfo(signal, code);
 
     std::string faultAddress;
-    // si_addr is a fault address only when the kernel raised the signal (si_code > 0). For a signal
-    // sent by a process (kill, raise, tgkill: SI_USER, SI_QUEUE, SI_TKILL...), si_code is 0 or less and
-    // si_addr holds the sender's pid and uid. A missing code (int max from dd-dotnet) keeps the address.
-    if (address != nullptr && HasFaultAddress(signal) && code > 0)
+    if (address != nullptr && HasFaultAddress(signal, code))
     {
         // Same format as the libdatadog crashtracker: 0x and 16 hex digits
         faultAddress = "0x" + shared::HexStr(*address);

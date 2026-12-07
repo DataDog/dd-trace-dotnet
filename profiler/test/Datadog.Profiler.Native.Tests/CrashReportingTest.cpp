@@ -318,6 +318,17 @@ TEST(CrashReportingTest, SetSignalInfoIgnoresAddressOfSignalSentByAProcess)
     ASSERT_EQ(report.find("si_addr"), std::string::npos) << report;
 }
 
+TEST(CrashReportingTest, SetSignalInfoIgnoresAddressOfSiKernelSignal)
+{
+    // A SIGSEGV with SI_KERNEL (for example from a general protection fault on x64) has no fault address:
+    // the kernel sets si_addr to 0
+    uint64_t address = 0;
+    auto report = GetReportWithSignalInfo(11 /* SIGSEGV */, 0x80 /* SI_KERNEL */, &address);
+
+    ASSERT_NE(report.find("\"si_signo\": 11"), std::string::npos) << report;
+    ASSERT_EQ(report.find("si_addr"), std::string::npos) << report;
+}
+
 TEST(CrashReportingTest, ReportHasAllMappings)
 {
     std::unique_ptr<CrashReporting> crashReporting(CrashReporting::Create(getpid()));
