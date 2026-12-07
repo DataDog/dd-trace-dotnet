@@ -258,7 +258,10 @@ int32_t CrashReporting::SetSignalInfo(int32_t signal, int32_t code, const uint64
     auto [signo_human_readable, code_human_readable] = GetSignalInfo(signal, code);
 
     std::string faultAddress;
-    if (address != nullptr && HasFaultAddress(signal))
+    // si_addr is a fault address only when the kernel raised the signal (si_code > 0). For a signal
+    // sent by a process (kill, raise, tgkill: SI_USER, SI_QUEUE, SI_TKILL...), si_code is 0 or less and
+    // si_addr holds the sender's pid and uid. A missing code (int max from dd-dotnet) keeps the address.
+    if (address != nullptr && HasFaultAddress(signal) && code > 0)
     {
         // Same format as the libdatadog crashtracker: 0x and 16 hex digits
         faultAddress = "0x" + shared::HexStr(*address);

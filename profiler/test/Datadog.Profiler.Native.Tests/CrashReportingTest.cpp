@@ -299,11 +299,22 @@ TEST(CrashReportingTest, SetSignalInfoWithoutFaultAddress)
 
 TEST(CrashReportingTest, SetSignalInfoIgnoresAddressOfSignalWithoutFault)
 {
-    // For SIGABRT, si_addr is not the address of a fault
+    // For SIGABRT, si_addr is not the address of a fault. A positive code, so that only the signal can drop
+    // the address (signals sent by a process are covered by SetSignalInfoIgnoresAddressOfSignalSentByAProcess).
     uint64_t address = 0x1234;
-    auto report = GetReportWithSignalInfo(6 /* SIGABRT */, -6 /* SI_TKILL */, &address);
+    auto report = GetReportWithSignalInfo(6 /* SIGABRT */, 1, &address);
 
     ASSERT_NE(report.find("\"si_signo\": 6"), std::string::npos) << report;
+    ASSERT_EQ(report.find("si_addr"), std::string::npos) << report;
+}
+
+TEST(CrashReportingTest, SetSignalInfoIgnoresAddressOfSignalSentByAProcess)
+{
+    // A SIGSEGV sent with tgkill (or kill, raise) has no fault address: si_addr holds the sender's pid and uid
+    uint64_t address = 0x000003e800001a2b;
+    auto report = GetReportWithSignalInfo(11 /* SIGSEGV */, -6 /* SI_TKILL */, &address);
+
+    ASSERT_NE(report.find("\"si_signo\": 11"), std::string::npos) << report;
     ASSERT_EQ(report.find("si_addr"), std::string::npos) << report;
 }
 
