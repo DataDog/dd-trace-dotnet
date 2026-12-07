@@ -51,6 +51,15 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             ];
         }
 
+        public static bool[] GetActivityBackedSpanOptions()
+        {
+#if NET6_0_OR_GREATER
+            return [false, true];
+#else
+            return [false];
+#endif
+        }
+
         public override Result ValidateIntegrationSpan(MockSpan span, string metadataSchemaVersion) => span.IsHttpMessageHandler(metadataSchemaVersion);
 
         [SkippableTheory]
@@ -65,7 +74,8 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             bool queryStringCaptureEnabled,
             [CombinatorialMemberData(nameof(GetStringSizeAndExpectation))] StringSizeExpectation queryStringSizeAndExpected,
             [MetadataSchemaVersionData] string metadataSchemaVersion,
-            bool traceId128Enabled)
+            bool traceId128Enabled,
+            [CombinatorialMemberData(nameof(GetActivityBackedSpanOptions))] bool activityBackedSpansEnabled)
         {
             try
             {
@@ -74,6 +84,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 SetEnvironmentVariable("DD_HTTP_SERVER_TAG_QUERY_STRING", queryStringCaptureEnabled ? "true" : "false");
                 SetEnvironmentVariable("DD_TRACE_128_BIT_TRACEID_GENERATION_ENABLED", traceId128Enabled ? "true" : "false");
                 SetEnvironmentVariable("DD_TRACE_SPAN_ATTRIBUTE_SCHEMA", metadataSchemaVersion);
+                SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
 
                 int? queryStringSize = queryStringSizeAndExpected.Size;
                 string expectedQueryString = queryStringSizeAndExpected.Expectation;
@@ -104,8 +115,23 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 spans.Should().HaveCount(expectedSpanCount);
                 ValidateIntegrationSpans(spans, metadataSchemaVersion, expectedServiceName: clientSpanServiceName, isExternalSpan);
 
+#if NET6_0_OR_GREATER
+                // The existing sample creates manual parent scopes around its HTTP requests.
+                // Count them too, so duplicate Activity bridge spans cannot pass unnoticed.
+                var asyncClientCount = (EnvironmentHelper.IsCoreClr() ? 3 : 2) + (IsWinHttpHandlerSupported() ? 1 : 0);
+                var syncClientCount = EnvironmentHelper.IsNet5() ? 3 : 0;
+                var manualSpans = agent.Spans.Where(s => s.Type != SpanTypes.Http).ToList();
+                manualSpans.Should().HaveCount((asyncClientCount * (EnvironmentHelper.IsCoreClr() ? 11 : 10)) + (syncClientCount * 7));
+                manualSpans.Count(s => s.ParentId is null or 0).Should().Be(asyncClientCount + syncClientCount);
+                agent.Spans.Select(s => s.SpanId).Should().OnlyHaveUniqueItems();
+#endif
+
                 foreach (var span in spans)
                 {
+#if NET6_0_OR_GREATER
+                    var parent = manualSpans.Should().ContainSingle(s => s.SpanId == span.ParentId).Which;
+                    span.TraceId.Should().Be(parent.TraceId);
+#endif
                     if (span.GetHttpStatusCodeString() == "502")
                     {
                         span.Error.Should().Be(1);
@@ -182,12 +208,14 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         [CombinatorialOrPairwiseData]
         public async Task TracingDisabled_DoesNotSubmitsTraces(
             [CombinatorialMemberData(nameof(GetInstrumentationOptions))] InstrumentationOptions instrumentation,
-            bool enableSocketsHandler)
+            bool enableSocketsHandler,
+            [CombinatorialMemberData(nameof(GetActivityBackedSpanOptions))] bool activityBackedSpansEnabled)
         {
             try
             {
                 SetInstrumentationVerification();
                 ConfigureInstrumentation(instrumentation, enableSocketsHandler);
+                SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
 
                 using var telemetry = this.ConfigureTelemetry();
                 var httpPort = TcpPortProvider.GetOpenPort();

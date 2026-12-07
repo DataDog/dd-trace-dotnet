@@ -90,7 +90,14 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             SetServiceVersion(string.Empty);
         }
 
-        public static IEnumerable<object[]> GetData() => PackageVersions.OpenTelemetry;
+        public static IEnumerable<object[]> GetTraceTestData()
+        {
+            foreach (var packageVersion in PackageVersions.OpenTelemetry)
+            {
+                yield return [packageVersion[0], false];
+                yield return [packageVersion[0], true];
+            }
+        }
 
         public static IEnumerable<object[]> GetOtlpTestData()
         {
@@ -127,9 +134,11 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         [SkippableTheory]
         [Trait("Category", "EndToEnd")]
         [Trait("RunOnWindows", "True")]
-        [MemberData(nameof(GetData))]
-        public async Task SubmitsTraces(string packageVersion)
+        [MemberData(nameof(GetTraceTestData))]
+        public async Task SubmitsTraces(string packageVersion, bool activityBackedSpansEnabled)
         {
+            SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
+
             using (var telemetry = this.ConfigureTelemetry())
             using (var agent = EnvironmentHelper.GetMockAgent())
             using (await RunSampleAndWaitForExit(agent, packageVersion: packageVersion))
@@ -174,9 +183,10 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         [SkippableTheory]
         [Trait("Category", "EndToEnd")]
         [Trait("RunOnWindows", "True")]
-        [MemberData(nameof(PackageVersions.OpenTelemetry), MemberType = typeof(PackageVersions))]
-        public async Task SubmitsTracesWithActivitySource(string packageVersion)
+        [MemberData(nameof(GetTraceTestData))]
+        public async Task SubmitsTracesWithActivitySource(string packageVersion, bool activityBackedSpansEnabled)
         {
+            SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
             SetEnvironmentVariable("ADD_ADDITIONAL_ACTIVITY_SOURCE", "true");
 
             using (var telemetry = this.ConfigureTelemetry())
@@ -218,9 +228,10 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         [SkippableTheory]
         [Trait("Category", "EndToEnd")]
         [Trait("RunOnWindows", "True")]
-        [MemberData(nameof(PackageVersions.OpenTelemetry), MemberType = typeof(PackageVersions))]
-        public async Task IntegrationDisabled(string packageVersion)
+        [MemberData(nameof(GetTraceTestData))]
+        public async Task IntegrationDisabled(string packageVersion, bool activityBackedSpansEnabled)
         {
+            SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
             SetEnvironmentVariable("DD_TRACE_OTEL_ENABLED", "false");
             using (var telemetry = this.ConfigureTelemetry())
             using (var agent = EnvironmentHelper.GetMockAgent())
