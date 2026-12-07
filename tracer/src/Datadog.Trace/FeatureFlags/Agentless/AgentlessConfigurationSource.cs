@@ -50,6 +50,7 @@ internal sealed class AgentlessConfigurationSource : IFeatureFlagsDeliverySource
     private readonly TimeSpan _pollInterval;
     private readonly Func<ServerConfiguration, FlagSelection, ConfigurationApplyResult> _applyConfiguration;
     private readonly Func<TimeSpan, Task> _waitAsync;
+    private readonly IReadOnlyCollection<string> _evaluatorCapabilities;
 
     // Not a CancellationTokenSource: cancellation throws, and an exception on the shutdown path can
     // crash the runtime, so shutdown is signalled by completing a task instead.
@@ -108,7 +109,8 @@ internal sealed class AgentlessConfigurationSource : IFeatureFlagsDeliverySource
         Func<TimeSpan, Task>? waitAsync = null,
         IDatadogLogger? logger = null,
         FlagSelection? flagSelection = null,
-        FlagSelectionDiagnostics? flagSelectionDiagnostics = null)
+        FlagSelectionDiagnostics? flagSelectionDiagnostics = null,
+        IReadOnlyCollection<string>? evaluatorCapabilities = null)
     {
         _log = logger ?? DatadogLogging.GetLoggerFor(typeof(AgentlessConfigurationSource));
         _flagSelectionDiagnostics = flagSelectionDiagnostics ?? FlagSelectionDiagnostics.Shared;
@@ -116,7 +118,8 @@ internal sealed class AgentlessConfigurationSource : IFeatureFlagsDeliverySource
         _requestFactory = requestFactory;
         _pollInterval = pollInterval;
         _applyConfiguration = applyConfiguration;
-        _requestTarget = new RequestTarget(endpoint, environment, flagSelection ?? FlagSelection.AllFlags);
+        _evaluatorCapabilities = evaluatorCapabilities ?? FeatureFlagsEvaluator.GetCapabilities();
+        _requestTarget = new RequestTarget(endpoint, environment, flagSelection ?? FlagSelection.AllFlags, _evaluatorCapabilities);
         _waitAsync = waitAsync ?? Task.Delay;
         UpdateService(service);
 
@@ -203,7 +206,7 @@ internal sealed class AgentlessConfigurationSource : IFeatureFlagsDeliverySource
                 return;
             }
 
-            next = new RequestTarget(_endpoint, environment, previous.Selection);
+            next = new RequestTarget(_endpoint, environment, previous.Selection, _evaluatorCapabilities);
             Volatile.Write(ref _requestTarget, next);
         }
 
@@ -231,7 +234,7 @@ internal sealed class AgentlessConfigurationSource : IFeatureFlagsDeliverySource
                 return;
             }
 
-            Volatile.Write(ref _requestTarget, new RequestTarget(_endpoint, current.ConfiguredEnvironment, selection));
+            Volatile.Write(ref _requestTarget, new RequestTarget(_endpoint, current.ConfiguredEnvironment, selection, _evaluatorCapabilities));
             _requestUnconditionally = 1;
             _flagSelectionChanged.TrySetResult(true);
         }
@@ -787,12 +790,12 @@ internal sealed class AgentlessConfigurationSource : IFeatureFlagsDeliverySource
     /// </summary>
     private sealed class RequestTarget
     {
-        public RequestTarget(AgentlessEndpoint endpoint, string? environment, FlagSelection selection)
+        public RequestTarget(AgentlessEndpoint endpoint, string? environment, FlagSelection selection, IReadOnlyCollection<string> evaluatorCapabilities)
         {
             ConfiguredEnvironment = environment;
             Environment = endpoint.RequestEnvironment(environment);
             Selection = selection;
-            Uri = endpoint.BuildRequestUri(environment, selection, out var selectionOmitted);
+            Uri = endpoint.BuildRequestUri(environment, selection, evaluatorCapabilities, out var selectionOmitted);
             SelectionOmitted = selectionOmitted;
         }
 

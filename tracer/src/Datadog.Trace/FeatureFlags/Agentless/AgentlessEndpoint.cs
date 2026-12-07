@@ -6,6 +6,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using Datadog.Trace.Processors;
@@ -257,13 +258,31 @@ internal sealed class AgentlessEndpoint
     /// <param name="env">The current environment, or <c>null</c> when none is configured.</param>
     /// <returns>The URI to request.</returns>
     public Uri BuildRequestUri(string? env)
+        => BuildRequestUri(env, FeatureFlagsEvaluator.GetCapabilities());
+
+    internal Uri BuildRequestUri(string? env, IReadOnlyCollection<string> evaluatorCapabilities)
     {
         var normalized = RequestEnvironment(env);
-        var query = AddOrReplaceDependentFlagsParameter(Uri.Query);
+        var supportsDependentFlags = FeatureFlagCapabilities.SupportsDependentFlags(evaluatorCapabilities);
+        if (!supportsDependentFlags && normalized is null)
+        {
+            return Uri;
+        }
+
+        var query = supportsDependentFlags
+                        ? AddOrReplaceDependentFlagsParameter(Uri.Query)
+                        : Uri.Query.Length > 0
+                            ? Uri.Query.Substring(1)
+                            : string.Empty;
 
         if (normalized is not null)
         {
-            query += "&" + EnvParameterName + "=" + Uri.EscapeDataString(normalized);
+            if (query.Length > 0)
+            {
+                query += "&";
+            }
+
+            query += EnvParameterName + "=" + Uri.EscapeDataString(normalized);
         }
 
         // AddOrReplaceDependentFlagsParameter removes only the query delimiter. Any leading '?'
@@ -281,9 +300,12 @@ internal sealed class AgentlessEndpoint
     /// <param name="selectionOmitted">Whether the selection was left out because the URL would be too long with it.</param>
     /// <returns>The URI to request.</returns>
     public Uri BuildRequestUri(string? env, FlagSelection selection, out bool selectionOmitted)
+        => BuildRequestUri(env, selection, FeatureFlagsEvaluator.GetCapabilities(), out selectionOmitted);
+
+    internal Uri BuildRequestUri(string? env, FlagSelection selection, IReadOnlyCollection<string> evaluatorCapabilities, out bool selectionOmitted)
     {
         selectionOmitted = false;
-        var uri = BuildRequestUri(env);
+        var uri = BuildRequestUri(env, evaluatorCapabilities);
         if (!selection.HasValues)
         {
             return uri;

@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.FeatureFlags.Agentless;
 using FluentAssertions;
 using Xunit;
@@ -87,6 +88,27 @@ public class AgentlessEndpointTests
         var endpoint = Create("datadoghq.com", baseUrl);
 
         endpoint.BuildRequestUri("production").Query.Should().Be(expectedQuery);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("unknown-v1")]
+    public void DoesNotAddCapabilityForUnsupportedEvaluators(string? capability)
+    {
+        var endpoint = Create("datadoghq.com", "https://flags.example.com/ufc?token=a%2Bb#fragment");
+        string[] capabilities = capability is null ? [] : [capability];
+
+        endpoint.BuildRequestUri("production", capabilities).AbsoluteUri
+                .Should().Be("https://flags.example.com/ufc?token=a%2Bb#fragment");
+    }
+
+    [Fact]
+    public void AddsCapabilityForSupportedEvaluator()
+    {
+        var endpoint = Create("datadoghq.com", "https://flags.example.com/ufc?token=a%2Bb#fragment");
+
+        endpoint.BuildRequestUri("production", [FeatureFlagCapabilities.DependentFlagVariantKeyV1]).AbsoluteUri
+                .Should().Be("https://flags.example.com/ufc?token=a%2Bb&cap_dependent-flags-variant-key=v1#fragment");
     }
 
     [Theory]
