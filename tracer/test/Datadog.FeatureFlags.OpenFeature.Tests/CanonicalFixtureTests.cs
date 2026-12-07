@@ -495,7 +495,7 @@ public class CanonicalFixtureTests
                                 {
                                     Attribute = "match",
                                     Operator = TracerModel.ConditionOperator.ONE_OF,
-                                    Value = ["paid"],
+                                    Value = new[] { "paid" },
                                 },
                             ]),
                         ],
