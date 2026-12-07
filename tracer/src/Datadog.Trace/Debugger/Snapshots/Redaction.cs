@@ -116,6 +116,8 @@ namespace Datadog.Trace.Debugger.Snapshots
         // Replaced, not cleared, by SetConfig so a lookup racing with it cannot store a stale result in the new cache.
         private RedactionCache<Type> _typeCache = new(MaxCachedTypes);
 
+        private RedactionCache<Type> _inheritedTypeCache = new(MaxCachedTypes);
+
         private RedactionCache<string> _keywordCache = new(MaxCachedKeywords);
 
         private RedactionCache<string> _dataKeyCache = new(MaxCachedDataKeys);
@@ -371,18 +373,27 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal bool IsRedactedType(Type? type)
         {
-            if (type is null)
-            {
-                return false;
-            }
+            return type is not null && IsRedactedTypeCached(ref _typeCache, type, inherited: false);
+        }
 
-            var cache = Volatile.Read(ref _typeCache);
+        /// <summary>
+        /// Whether <paramref name="type"/>, one of its base types or one of its interfaces is redacted. Type redaction
+        /// matches names only, so a value walked by its runtime type is also checked against what that type inherits.
+        /// </summary>
+        internal bool IsRedactedTypeOrInherited(Type type)
+        {
+            return IsRedactedTypeCached(ref _inheritedTypeCache, type, inherited: true);
+        }
+
+        private bool IsRedactedTypeCached(ref RedactionCache<Type> cacheField, Type type, bool inherited)
+        {
+            var cache = Volatile.Read(ref cacheField);
             if (cache.TryGetValue(type, out var redacted))
             {
                 return redacted;
             }
 
-            redacted = CheckForRedactedType(type);
+            redacted = inherited ? CheckForInheritedRedactedType(type) : CheckForRedactedType(type);
 #if NETCOREAPP3_1_OR_GREATER
             // Caching a collectible type would keep its AssemblyLoadContext from unloading.
             if (type.IsCollectible)
@@ -391,8 +402,29 @@ namespace Datadog.Trace.Debugger.Snapshots
             }
 #endif
 
-            cache.AddOrReplace(ref _typeCache, type, redacted);
+            cache.AddOrReplace(ref cacheField, type, redacted);
             return redacted;
+        }
+
+        private bool CheckForInheritedRedactedType(Type type)
+        {
+            for (var current = type; current is not null && current != typeof(object); current = current.BaseType)
+            {
+                if (CheckForRedactedType(current))
+                {
+                    return true;
+                }
+            }
+
+            foreach (var implemented in type.GetInterfaces())
+            {
+                if (CheckForRedactedType(implemented))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private bool CheckForRedactedType(Type type)
@@ -453,7 +485,7 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal bool CheckForRedactedKeyword(string keyword)
         {
-            return TryNormalize(keyword, _maxKeywordLength, out var result) && _redactKeywords.Contains(result);
+            return TryNormalize(GetSourceName(keyword), _maxKeywordLength, out var result) && _redactKeywords.Contains(result);
         }
 
         internal bool ShouldRedact(string name, Type type, out RedactionReason redactionReason)
@@ -476,6 +508,25 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal bool ShouldRedactDataKey(string? key, Type type)
             => IsRedactedDataKey(key) || IsRedactedType(type);
+
+        // C# compiler-generated fields wrap the source name: <password>5__2 (async local), <>3__password (iterator
+        // argument), <password>P (primary constructor parameter) and <password>i__Field (anonymous type property).
+        private static string GetSourceName(string name)
+        {
+            if (name.Length < 3 || name[0] != '<')
+            {
+                return name;
+            }
+
+            var end = name.IndexOf('>');
+            if (end > 1)
+            {
+                return name.Substring(1, end - 1);
+            }
+
+            var start = end == 1 ? name.IndexOf("__", 2, StringComparison.Ordinal) : -1;
+            return start > 0 ? name.Substring(start + 2) : name;
+        }
 
         private static string Normalize(string identifier)
         {
@@ -628,6 +679,7 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             // Results cached under the previous configuration may be stale.
             Volatile.Write(ref _typeCache, new RedactionCache<Type>(MaxCachedTypes));
+            Volatile.Write(ref _inheritedTypeCache, new RedactionCache<Type>(MaxCachedTypes));
             Volatile.Write(ref _keywordCache, new RedactionCache<string>(MaxCachedKeywords));
             Volatile.Write(ref _dataKeyCache, new RedactionCache<string>(MaxCachedDataKeys));
         }

@@ -2,11 +2,11 @@
   local0: {
     fields: {
       ComparableDateTime: {
-        type: IComparable,
+        type: DateTime,
         value: 01/02/2024 03:04:05
       },
       ComparableInt: {
-        type: IComparable,
+        type: Int32,
         value: 42
       },
       NullObject: {
@@ -14,23 +14,20 @@
         type: Object
       },
       ObjectDateTime: {
-        type: Object,
+        type: DateTime,
         value: 01/02/2024 03:04:05
       },
       ObjectInt: {
-        type: Object,
+        type: Int32,
         value: 42
       },
       ObjectString: {
-        type: Object,
+        type: String,
         value: hello
       },
       ObjectUri: {
-        type: Object,
+        type: Uri,
         value: https://example.com/object
-      },
-      ObjectUriSubclass: {
-        type: Object
       }
     },
     type: AllowedValuesBehindObjectAndInterface

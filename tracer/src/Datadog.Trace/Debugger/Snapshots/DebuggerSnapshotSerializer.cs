@@ -12,6 +12,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Helpers;
 using Datadog.Trace.Logging;
@@ -87,12 +88,21 @@ namespace Datadog.Trace.Debugger.Snapshots
                     return true;
                 }
 
-                // A member declared as a base type or object can hold an instance of a redacted type. The entry names
-                // the runtime type, the one that matched the redaction list.
-                if (Redaction.IsRedactedRuntimeValue(source, type))
+                if (source is not null && source.GetType() is var runtimeType && runtimeType != type)
                 {
-                    WriteRedactedValue(jsonWriter, source.GetType(), variableName, RedactionReason.Type, ref incompleteReasons);
-                    return true;
+                    // A member declared as a base type, an interface or object can hold an instance of a redacted type, or of
+                    // a type that inherits one. The entry names the runtime type.
+                    if (Redaction.Instance.IsRedactedTypeOrInherited(runtimeType))
+                    {
+                        WriteRedactedValue(jsonWriter, runtimeType, variableName, RedactionReason.Type, ref incompleteReasons);
+                        return true;
+                    }
+
+                    // Name and walk the runtime type, as locals and arguments do.
+                    if (CanWalkRuntimeType(source, type, runtimeType))
+                    {
+                        type = runtimeType;
+                    }
                 }
 
                 if (source is IEnumerable enumerable &&
@@ -248,9 +258,23 @@ namespace Datadog.Trace.Debugger.Snapshots
                 return;
             }
 
-            // A boxed T? is a boxed T. Nullable<T>'s own fields can't be read from it, so walk T's fields instead.
-            var fieldsType = Nullable.GetUnderlyingType(type) ?? type;
-            WriteFields(source, fieldsType, jsonWriter, cts, currentDepth, writeStaticFields: false, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+            WriteFields(source, type, jsonWriter, cts, currentDepth, writeStaticFields: false, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+        }
+
+        // Walking the runtime type must not reach members that the declared type kept out of the snapshot.
+        private static bool CanWalkRuntimeType(object source, Type declaredType, Type runtimeType)
+        {
+            if (source is Exception)
+            {
+                // The exception selector reads virtual properties, such as Message, that a subclass can override.
+                return typeof(Exception).IsAssignableFrom(declaredType);
+            }
+
+            // An async method's task can be a box that holds its state machine, which the Task selector doesn't apply to.
+            // The names of compiler-generated types, such as state machines, iterators, closures and anonymous types,
+            // start with '<' in C# and contain '$' in VB.
+            var name = runtimeType.Name;
+            return source is not Task && name[0] != '<' && name.IndexOf('$') < 0;
         }
 
         private static void WriteFields(object source, Type type, JsonWriter jsonWriter, CancellationTokenSource cts, int currentDepth, bool writeStaticFields, CaptureLimitInfo limitInfo, HashSet<object> collectionsBeingSerialized, ref uint incompleteReasons)

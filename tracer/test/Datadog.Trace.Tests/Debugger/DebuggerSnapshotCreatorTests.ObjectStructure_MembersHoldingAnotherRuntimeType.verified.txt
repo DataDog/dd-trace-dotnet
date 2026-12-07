@@ -6,18 +6,38 @@
           Name: {
             type: String,
             value: circle
+          },
+          Radius: {
+            type: Int32,
+            value: 3
           }
         },
-        type: CustomerShape
+        type: CustomerCircle
       },
       CustomerObject: {
-        type: Object
+        fields: {
+          X: {
+            type: Int32,
+            value: 1
+          },
+          Y: {
+            type: Int32,
+            value: 2
+          }
+        },
+        type: CustomerPoint
       },
       InterfaceTyped: {
-        type: IComparable
+        fields: {
+          Amount: {
+            type: Int32,
+            value: 7
+          }
+        },
+        type: CustomerValue
       },
       NullableInt: {
-        type: Nullable`1,
+        type: Int32,
         value: 5
       },
       NullNullableInt: {
@@ -36,7 +56,7 @@
           }
         ],
         size: 2,
-        type: Object
+        type: List`1
       }
     },
     type: MembersHoldingAnotherRuntimeType

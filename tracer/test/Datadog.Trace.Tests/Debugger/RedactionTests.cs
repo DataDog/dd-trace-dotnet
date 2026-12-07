@@ -29,6 +29,10 @@ namespace Datadog.Trace.Tests.Debugger
             Redaction.Instance.ResetInstance();
         }
 
+        private interface IRedactedMarker
+        {
+        }
+
         public static IEnumerable<object[]> GetLongStringTestData()
         {
             var longKeyword = new string('x', 350) + "-api-key";
@@ -81,6 +85,9 @@ namespace Datadog.Trace.Tests.Debugger
         {
             yield return [new Uri("https://example.com/secret"), nameof(Uri)];
             yield return [new RedactedSecret(), nameof(RedactedSecret)];
+            // A subclass of a redacted type, and an implementation of a redacted interface.
+            yield return [new RedactedUri(), nameof(RedactedUri)];
+            yield return [new MarkedSecret(), nameof(MarkedSecret)];
         }
 
         public static IEnumerable<object[]> ObjectTypedValuesHoldingRedactedTypes()
@@ -492,7 +499,7 @@ namespace Datadog.Trace.Tests.Debugger
         [MemberData(nameof(RedactedValues))]
         public void Snapshot_ObjectTypedMemberHoldingRedactedType_IsRedacted(object value, string expectedTypeName)
         {
-            Redaction.Instance.SetConfig([], [], [typeof(Uri).FullName, typeof(RedactedSecret).FullName]);
+            Redaction.Instance.SetConfig([], [], [typeof(Uri).FullName, typeof(RedactedSecret).FullName, typeof(IRedactedMarker).FullName]);
 
             var member = GetCapturedValue(new ValueHolder<object>(value));
 
@@ -506,6 +513,30 @@ namespace Datadog.Trace.Tests.Debugger
             Redaction.Instance.SetConfig([], [], [typeof(Uri).FullName, typeof(RedactedSecret).FullName]);
 
             DumpTemplate(holder).Should().Be(expectedTemplate);
+        }
+
+        [Theory]
+        [InlineData("<password>5__2", true)]
+        [InlineData("<>3__password", true)]
+        [InlineData("<password>P", true)]
+        [InlineData("<password>i__Field", true)]
+        [InlineData("<>4__this", false)]
+        [InlineData("<>1__state", false)]
+        public void IsRedactedKeyword_CompilerGeneratedFieldName_ChecksTheSourceName(string fieldName, bool expected)
+        {
+            new Redaction().IsRedactedKeyword(fieldName).Should().Be(expected);
+        }
+
+        [Fact]
+        public void IsRedactedTypeOrInherited_AfterSetConfig_UsesTheNewConfig()
+        {
+            var redaction = new Redaction();
+            redaction.IsRedactedTypeOrInherited(typeof(MarkedSecret)).Should().BeFalse();
+
+            redaction.SetConfig([], [], [typeof(IRedactedMarker).FullName]);
+
+            redaction.IsRedactedTypeOrInherited(typeof(MarkedSecret)).Should().BeTrue();
+            redaction.CachedTypesCount.Should().Be(0);
         }
 
         [Fact]
@@ -598,6 +629,10 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         private sealed class RedactedSecret
+        {
+        }
+
+        private sealed class MarkedSecret : IRedactedMarker
         {
         }
     }

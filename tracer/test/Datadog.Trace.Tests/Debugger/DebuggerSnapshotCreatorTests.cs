@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
@@ -240,8 +241,8 @@ namespace Datadog.Trace.Tests.Debugger
             var fields = GetLocalToken(new UriFieldsHolder(subclass))["fields"];
 
             subclass.ToStringCallCount.Should().Be(0);
-            AssertCapturedByFields(fields?["Subclass"], "Uri");
-            AssertCapturedAsTypeOnly(fields?["SubclassAsObject"], "Object");
+            AssertCapturedByFields(fields?["Subclass"], nameof(ToStringSpyUri));
+            AssertCapturedByFields(fields?["SubclassAsObject"], nameof(ToStringSpyUri));
             var plainValue = fields?["Plain"]?.Value<string>("value");
             plainValue.Should().Be("https://example.com/plain");
         }
@@ -254,8 +255,8 @@ namespace Datadog.Trace.Tests.Debugger
             var fields = GetLocalToken(new StackTraceFieldsHolder(subclass))["fields"];
 
             subclass.ToStringCallCount.Should().Be(0);
-            AssertCapturedByFields(fields?["Subclass"], "StackTrace");
-            AssertCapturedAsTypeOnly(fields?["SubclassAsObject"], "Object");
+            AssertCapturedByFields(fields?["Subclass"], nameof(ToStringSpyStackTrace));
+            AssertCapturedByFields(fields?["SubclassAsObject"], nameof(ToStringSpyStackTrace));
             var plain = fields?["Plain"];
             plain.Should().NotBeNull();
             plain["value"].Should().NotBeNull();
@@ -283,6 +284,41 @@ namespace Datadog.Trace.Tests.Debugger
             exception.MessageCallCount.Should().Be(0);
             AssertCapturedAsTypeOnly(fields?["Error"], "Object");
         }
+
+        [Fact]
+        public async Task Policy_CompilerGeneratedValuesBehindMembers_AreNotExposed()
+        {
+            var gate = new TaskCompletionSource<bool>();
+            var holder = new CompilerGeneratedValuesHolder(gate.Task);
+
+            var local = GetLocalToken(holder);
+            gate.SetResult(true);
+            await holder.Pending;
+
+            local.ToString().Should().NotContain("hunter");
+            var fields = local["fields"];
+            fields?["Pending"]?.Value<string>("type").Should().Be("Task`1");
+            AssertCapturedAsTypeOnly(fields?["PendingAsObject"], "Object");
+            AssertCapturedAsTypeOnly(fields?["Iterator"], "IEnumerable`1");
+            AssertCapturedAsTypeOnly(fields?["AnonymousAsObject"], "Object");
+            AssertCapturedByFields(fields?["PrimaryConstructorAsObject"], nameof(PrimaryConstructorPassword));
+            AssertCapturedAsTypeOnly(fields?["VisualBasicStateMachineAsObject"], "Object");
+        }
+
+#if NET6_0_OR_GREATER
+        [Fact]
+        public async Task Policy_PendingPooledValueTask_RedactsHoistedLocals()
+        {
+            var gate = new TaskCompletionSource<bool>();
+            var pending = WaitWithPasswordPooledAsync(gate.Task);
+
+            var local = GetLocalToken(pending);
+            gate.SetResult(true);
+            await pending;
+
+            local.ToString().Should().NotContain("hunter");
+        }
+#endif
 
         [Fact]
         public void Policy_UnsupportedCollectionCapture_DoesNotReadCountOrEnumerate()
@@ -773,13 +809,13 @@ namespace Datadog.Trace.Tests.Debugger
 
             var dateToken = snapshot.SelectToken("debugger.snapshot.captures.return.locals.local0.fields.Date");
             Assert.NotNull(dateToken);
-            Assert.Equal("Nullable`1", dateToken["type"]?.Value<string>());
+            dateToken["type"]?.Value<string>().Should().Be("DateTime");
             Assert.Equal(expectedDate.ToString(), dateToken["value"]?.Value<string>());
             Assert.Null(dateToken["fields"]);
 
             var durationToken = snapshot.SelectToken("debugger.snapshot.captures.return.locals.local0.fields.Duration");
             Assert.NotNull(durationToken);
-            Assert.Equal("Nullable`1", durationToken["type"]?.Value<string>());
+            durationToken["type"]?.Value<string>().Should().Be("TimeSpan");
             Assert.Equal(expectedDuration.ToString(), durationToken["value"]?.Value<string>());
             Assert.Null(durationToken["fields"]);
 
@@ -815,24 +851,34 @@ namespace Datadog.Trace.Tests.Debugger
             await Verifier.Verify(localVariableAsJson, verifierSettings);
         }
 
+#if NET6_0_OR_GREATER
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+        private static async ValueTask<int> WaitWithPasswordPooledAsync(Task gate)
+        {
+            var password = "hunter-pooled";
+            await gate;
+            return password.Length;
+        }
+#endif
+
         private static JToken GetLocalToken(object local)
         {
             var snapshot = SnapshotHelper.GenerateSnapshot(local, prettify: false);
             return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return.locals.local0");
         }
 
-        private static void AssertCapturedByFields(JToken memberJson, string declaredTypeName)
+        private static void AssertCapturedByFields(JToken memberJson, string typeName)
         {
             memberJson.Should().NotBeNull();
-            memberJson.Value<string>("type").Should().Be(declaredTypeName);
+            memberJson.Value<string>("type").Should().Be(typeName);
             memberJson["value"].Should().BeNull();
             memberJson["fields"].Should().NotBeNull();
         }
 
-        private static void AssertCapturedAsTypeOnly(JToken memberJson, string declaredTypeName)
+        private static void AssertCapturedAsTypeOnly(JToken memberJson, string typeName)
         {
             memberJson.Should().NotBeNull();
-            memberJson.Value<string>("type").Should().Be(declaredTypeName);
+            memberJson.Value<string>("type").Should().Be(typeName);
             memberJson["value"].Should().BeNull();
             memberJson["fields"].Should().BeNull();
         }
@@ -1169,8 +1215,6 @@ namespace Datadog.Trace.Tests.Debugger
 
             public object ObjectUri { get; } = new Uri("https://example.com/object");
 
-            public object ObjectUriSubclass { get; } = new ToStringSpyUri();
-
             public object NullObject { get; }
 
             public IComparable ComparableInt { get; } = 42;
@@ -1210,9 +1254,61 @@ namespace Datadog.Trace.Tests.Debugger
             public int Radius { get; } = radius;
         }
 
+        private sealed class PrimaryConstructorPassword(string password)
+        {
+            public int Length => password.Length;
+        }
+
         private sealed class ExceptionAsObjectHolder(Exception error)
         {
             public object Error { get; } = error;
+        }
+
+        // Each member holds a value whose compiler-generated field names wrap the keyword "password".
+        private sealed class CompilerGeneratedValuesHolder
+        {
+            public CompilerGeneratedValuesHolder(Task gate)
+            {
+                Pending = WaitWithPasswordAsync(gate);
+                PendingAsObject = Pending;
+            }
+
+            public Task<int> Pending { get; }
+
+            public object PendingAsObject { get; }
+
+            public IEnumerable<int> Iterator { get; } = YieldPassword("hunter-iterator");
+
+            public object AnonymousAsObject { get; } = new { password = "hunter-anonymous" };
+
+            public object PrimaryConstructorAsObject { get; } = new PrimaryConstructorPassword("hunter-primary");
+
+            public object VisualBasicStateMachineAsObject { get; } = CreateVisualBasicStateMachine("hunter-vb");
+
+            // Names a type and a hoisted local the way the VB compiler does.
+            private static object CreateVisualBasicStateMachine(string password)
+            {
+                const string fieldName = "$VB$ResumableLocal_password$0";
+                var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("VisualBasicStateMachine"), AssemblyBuilderAccess.Run);
+                var typeBuilder = assembly.DefineDynamicModule("Main").DefineType("VB$StateMachine_1_WaitAsync", TypeAttributes.Public | TypeAttributes.Sealed);
+                typeBuilder.DefineField(fieldName, typeof(string), FieldAttributes.Public);
+                var type = typeBuilder.CreateTypeInfo();
+                var stateMachine = Activator.CreateInstance(type);
+                type.GetField(fieldName).SetValue(stateMachine, password);
+                return stateMachine;
+            }
+
+            private static async Task<int> WaitWithPasswordAsync(Task gate)
+            {
+                var password = "hunter-async";
+                await gate;
+                return password.Length;
+            }
+
+            private static IEnumerable<int> YieldPassword(string password)
+            {
+                yield return password.Length;
+            }
         }
 
         private sealed class SideEffectException : Exception

@@ -24,7 +24,7 @@ public class DebuggerSnapshotSerializerNullableTests
 
         var (snapshot, incompleteReasons) = Capture(point, typeof(Point?));
 
-        snapshot.Should().Contain("\"type\":\"Nullable`1\"");
+        snapshot.Should().Contain("\"type\":\"Point\"");
         snapshot.Should().Contain("\"X\":{\"type\":\"Int32\",\"value\":\"7\"}");
         snapshot.Should().Contain("\"Y\":{\"type\":\"Int32\",\"value\":\"9\"}");
         snapshot.Should().NotContain("hasValue");
