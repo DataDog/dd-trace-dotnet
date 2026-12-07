@@ -602,7 +602,7 @@ namespace Datadog.Trace.Debugger.Symbols
             // closures
             var closureScopes = GetClosureScopes(type, methodHandle, method);
             var methodAttributes = method.Attributes & StaticFinalVirtualMethod;
-            var isAsyncMethod = DatadogMetadataReader.IsAsyncMethod(method.GetCustomAttributes());
+            var isAsyncMethod = DatadogMetadataReader.IsAsyncMethod(method);
             var methodLanguageSpecifics = new LanguageSpecifics
             {
                 ReturnType = method.DecodeSignature(new TypeProvider(false), 0).ReturnType,
