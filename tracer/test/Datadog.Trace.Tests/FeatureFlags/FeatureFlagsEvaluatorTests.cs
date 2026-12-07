@@ -856,7 +856,7 @@ public partial class FeatureFlagsEvaluatorTests
             new ConditionConfiguration { Operator = ConditionOperator.MATCHES, Attribute = "id", Value = ".*" },
         };
 
-        var rules = new List<Rule> { new Rule(conditions) };
+        var rules = new List<Rule?> { new Rule(conditions) };
         var splits = new List<Split> { new Split { Shards = new List<Shard>(), VariationKey = "matched" } };
         var alloc = new Allocation { Key = "id-alloc", Rules = rules, Splits = splits, DoLog = false };
         var flag = new Flag { Key = "id-rule-flag", Enabled = true, VariationType = ValueType.String, Variations = variants, Allocations = new List<Allocation> { alloc } };

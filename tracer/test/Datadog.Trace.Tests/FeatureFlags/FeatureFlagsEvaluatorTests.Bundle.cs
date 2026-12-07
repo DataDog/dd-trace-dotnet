@@ -135,7 +135,7 @@ public partial class FeatureFlagsEvaluatorTests
                 if (allocation.Rules is null) { continue; }
                 foreach (var rule in allocation.Rules)
                 {
-                    if (rule.Conditions is null) { continue; }
+                    if (rule?.Conditions is null) { continue; }
                     foreach (var condition in rule.Conditions)
                     {
                         if (condition.Value is not JArray jArray) { continue; }

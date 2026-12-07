@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.FeatureFlags.Exposure;
@@ -30,13 +31,35 @@ public class FeatureFlagsDependentFlagTests
     {
         var root = StaticFlag("root", "on");
         var unrelated = StaticFlag("unrelated", "unused");
-        unrelated.Allocations![0].Rules = [null!];
+        unrelated.Allocations![0].Rules = [null];
 
         Func<FeatureFlagsEvaluator> action = () => Evaluator(Configuration(root, unrelated));
 
         action.Should().NotThrow();
         action().EvaluateWithTrace("root", ValueType.String, "fallback", new EvaluationContext("subject"))
                 .Details.Value.Should().Be("on");
+    }
+
+    [Fact]
+    public void NullAllocationAndConditionAreIsolatedAsParseErrors()
+    {
+        var root = StaticFlag("root", "on");
+        var nullAllocation = StaticFlag("null-allocation", "unused");
+        nullAllocation.Allocations = [null!];
+        var nullCondition = StaticFlag("null-condition", "unused");
+        var malformedAllocation = Allocation("malformed", [null!], "unused");
+        nullCondition.Allocations = [malformedAllocation];
+
+        Func<FeatureFlagsEvaluator> action = () => Evaluator(Configuration(root, nullAllocation, nullCondition));
+
+        action.Should().NotThrow();
+        var evaluator = action();
+        evaluator.EvaluateWithTrace("root", ValueType.String, "fallback", new EvaluationContext("subject"))
+                 .Details.Value.Should().Be("on");
+        evaluator.Evaluate("null-allocation", ValueType.String, "fallback", new EvaluationContext("subject"))
+                 .FlagMetadata!["errorCode"].Should().Be("PARSE_ERROR");
+        evaluator.Evaluate("null-condition", ValueType.String, "fallback", new EvaluationContext("subject"))
+                 .FlagMetadata!["errorCode"].Should().Be("PARSE_ERROR");
     }
 
     [Fact]
@@ -372,21 +395,28 @@ public class FeatureFlagsDependentFlagTests
     [Fact]
     public async Task ParallelRootEvaluationsHaveIndependentBatches()
     {
+        using var barrier = new Barrier(2);
         var config = Configuration(
-            StaticFlag("left-parent", "on"),
-            StaticFlag("right-parent", "on"),
+            DependentFlag("left-parent", Allocation("left-parent", [Attribute("gate", "open")], "on")),
+            DependentFlag("right-parent", Allocation("right-parent", [Attribute("gate", "open")], "on")),
             DependentFlag("left", Allocation("left", [Dependency("left-parent", "on")], "on")),
             DependentFlag("right", Allocation("right", [Dependency("right-parent", "on")], "on")));
         var evaluator = Evaluator(config);
 
         var traces = await Task.WhenAll(
-                         Task.Run(() => evaluator.EvaluateWithTrace("left", ValueType.String, "fallback", new EvaluationContext("left-subject"))),
-                         Task.Run(() => evaluator.EvaluateWithTrace("right", ValueType.String, "fallback", new EvaluationContext("right-subject"))));
+                         Task.Run(() => evaluator.EvaluateWithTrace("left", ValueType.String, "fallback", Context("left-subject"))),
+                         Task.Run(() => evaluator.EvaluateWithTrace("right", ValueType.String, "fallback", Context("right-subject"))));
 
+        barrier.CurrentPhaseNumber.Should().Be(1);
+        traces[0].Details.Value.Should().Be("on");
+        traces[1].Details.Value.Should().Be("on");
         traces[0].DependencyEvaluations.Should().ContainSingle().Which.Evaluation.FlagKey.Should().Be("left-parent");
         traces[1].DependencyEvaluations.Should().ContainSingle().Which.Evaluation.FlagKey.Should().Be("right-parent");
         traces[0].DependencyEvaluations[0].TargetingKey.Should().Be("left-subject");
         traces[1].DependencyEvaluations[0].TargetingKey.Should().Be("right-subject");
+
+        EvaluationContext Context(string targetingKey)
+            => new(targetingKey, new Dictionary<string, object?> { ["gate"] = new BlockingValue(barrier, "open") });
     }
 
     [Fact]
@@ -754,9 +784,11 @@ public class FeatureFlagsDependentFlagTests
 
     private static bool IsMalformedEvaluatorOptionsDiagnostic(IInvocation invocation) =>
         invocation.Method.Name == nameof(IDatadogLogger.Error)
-     && invocation.Arguments.Count > 1
+     && invocation.Arguments.Count > 2
      && invocation.Arguments[1] is string message
-     && message == "Feature Flags evaluator options are malformed; using the default maximum dependency depth of 10";
+     && message == "Feature Flags evaluator options are malformed; using the default maximum dependency depth of {DefaultMaxDependencyDepth}"
+     && invocation.Arguments[2] is int defaultMaxDependencyDepth
+     && defaultMaxDependencyDepth == FeatureFlagsEvaluator.DefaultMaxDependencyDepth;
 
     private static FeatureFlagsEvaluator Evaluator(ServerConfiguration config) => new(null, config);
 
@@ -821,6 +853,16 @@ public class FeatureFlagsDependentFlagTests
         public override string ToString()
         {
             Count++;
+            return value;
+        }
+    }
+
+    private sealed class BlockingValue(Barrier barrier, string value)
+    {
+        public override string ToString()
+        {
+            // A timeout is required because a missing concurrent participant cannot signal failure.
+            barrier.SignalAndWait(TimeSpan.FromSeconds(30)).Should().BeTrue();
             return value;
         }
     }
