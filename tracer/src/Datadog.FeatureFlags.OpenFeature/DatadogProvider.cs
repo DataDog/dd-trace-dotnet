@@ -94,6 +94,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     }
 
     // Unit tests can exercise the complete profiler bridge without exposing tracer-private metadata.
+    [TestingAndPrivateOnly]
     internal DatadogProvider(FeatureFlagsSdk.EvaluationCallback evaluate, FeatureFlagsSdk.EvaluationCallback evaluateDeferred, Func<bool> canDeferExposures, Func<IDictionary<string, string>, int> commitExposure, FeatureFlagsSdk.DependencyTelemetryCallback getDependencyTelemetry)
         : this(new DatadogProviderOptions(), FeatureFlagsSdk.SetFlagSelection, FeatureFlagsSdk.ReleaseFlagSelection, canDeferExposures, commitExposure)
     {
