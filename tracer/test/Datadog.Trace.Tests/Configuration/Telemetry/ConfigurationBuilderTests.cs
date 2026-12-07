@@ -340,6 +340,7 @@ public class ConfigurationBuilderTests
                     {
                         Entry.Bool(Key, true, ConfigurationOrigins.Default, error: null),
                         Entry.String(Key, x1, ConfigurationOrigins.Code, TelemetryErrorCode.JsonBooleanError),
+                        Entry.Bool(Key, true, ConfigurationOrigins.Default, error: null),
                     },
                     _ => throw new InvalidOperationException("Unexpected value " + value),
                 };
@@ -407,6 +408,7 @@ public class ConfigurationBuilderTests
                     {
                         Entry.Number(Key, Default, ConfigurationOrigins.Default, error: null),
                         Entry.String(Key, x1, ConfigurationOrigins.Code, TelemetryErrorCode.JsonInt32Error),
+                        Entry.Number(Key, Default, ConfigurationOrigins.Default, error: null),
                     },
                     _ => throw new InvalidOperationException("Unexpected value " + value),
                 };
@@ -482,6 +484,7 @@ public class ConfigurationBuilderTests
                     {
                         Entry.Number(Key, Default, ConfigurationOrigins.Default, error: null),
                         Entry.String(Key, x, ConfigurationOrigins.Code, TelemetryErrorCode.JsonDoubleError),
+                        Entry.Number(Key, Default, ConfigurationOrigins.Default, error: null),
                     },
                     _ => throw new InvalidOperationException("Unexpected value " + value),
                 };
