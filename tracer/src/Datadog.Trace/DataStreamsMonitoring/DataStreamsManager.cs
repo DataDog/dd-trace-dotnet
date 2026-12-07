@@ -18,6 +18,7 @@ using Datadog.Trace.DataStreamsMonitoring.TransactionTracking;
 using Datadog.Trace.Headers;
 using Datadog.Trace.Logging;
 using Datadog.Trace.PlatformHelpers;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Vendors.Serilog.Events;
 
 namespace Datadog.Trace.DataStreamsMonitoring;
@@ -33,7 +34,7 @@ internal sealed class DataStreamsManager
     internal const int MaxTagCacheSize = 1000;
 
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<DataStreamsManager>();
-    private static readonly AsyncLocal<PathwayContext?> LastConsumePathway = new(); // saves the context on consume checkpointing only
+    private static readonly AsyncLocal<ConsumeContext?> LastConsumePathway = new(); // saves the context on consume checkpointing only
     private readonly object _nodeHashUpdateLock = new();
     private readonly ConcurrentDictionary<string, RateLimiter> _schemaRateLimiters = new();
     private readonly IDiscoveryService _discoveryService;
@@ -268,6 +269,30 @@ internal sealed class DataStreamsManager
     }
 
     /// <summary>
+    /// Call from the synchronous begin of an async consume operation, so that the consume checkpoint set
+    /// later in its continuation is visible to the caller's subsequent produce checkpoints.
+    /// </summary>
+    public void BeginAsyncConsume()
+    {
+        if (IsEnabled)
+        {
+            LastConsumePathway.Value = new PendingConsumeContext(LastConsumePathway.Value?.Pathway);
+        }
+    }
+
+    /// <summary>
+    /// Call at the end of the continuation of an async consume operation started with <see cref="BeginAsyncConsume"/>,
+    /// so that later consume checkpoints in flows that inherited its context don't update it.
+    /// </summary>
+    public void EndAsyncConsume()
+    {
+        (LastConsumePathway.Value as PendingConsumeContext)?.Close();
+    }
+
+    [TestingOnly]
+    internal static void ResetLastConsumePathway() => LastConsumePathway.Value = null;
+
+    /// <summary>
     /// Sets a checkpoint using the provided <see cref="PathwayContext"/>
     /// NOTE: <paramref name="edgeTags"/> must be in correct sort order
     /// </summary>
@@ -296,7 +321,7 @@ internal sealed class DataStreamsManager
             {
                 // We only enter here on produce: when we consume, the only thing that matters is the parent we'd have read from the inbound message, not what happened before.
                 // We want to use the context from the previous consume (but we'll give priority to the parent passed in param if set).
-                previousContext = LastConsumePathway.Value;
+                previousContext = LastConsumePathway.Value?.Pathway;
             }
 
             var nowNs = DateTimeOffset.UtcNow.ToUnixTimeNanoseconds();
@@ -349,7 +374,10 @@ internal sealed class DataStreamsManager
             // overwrite the previous checkpoint, so it can be used in the future if needed
             if (checkpointKind == CheckpointKind.Consume)
             {
-                LastConsumePathway.Value = pathway;
+                if (LastConsumePathway.Value is not PendingConsumeContext pending || !pending.TryComplete(pathway))
+                {
+                    LastConsumePathway.Value = new ConsumeContext(pathway);
+                }
             }
 
             return pathway;
@@ -413,5 +441,40 @@ internal sealed class DataStreamsManager
 
         weight = 0;
         return false;
+    }
+
+    private class ConsumeContext
+    {
+        private readonly PathwayContext? _pathway;
+
+        public ConsumeContext(PathwayContext? pathway) => _pathway = pathway;
+
+        public virtual PathwayContext? Pathway => _pathway;
+    }
+
+    private sealed class PendingConsumeContext : ConsumeContext
+    {
+        private ConsumeContext? _completed;
+        private bool _isClosed;
+
+        public PendingConsumeContext(PathwayContext? previous)
+            : base(previous)
+        {
+        }
+
+        public override PathwayContext? Pathway => Volatile.Read(ref _completed) is { } completed ? completed.Pathway : base.Pathway;
+
+        public bool TryComplete(PathwayContext pathway)
+        {
+            if (Volatile.Read(ref _isClosed))
+            {
+                return false;
+            }
+
+            Volatile.Write(ref _completed, new ConsumeContext(pathway));
+            return true;
+        }
+
+        public void Close() => Volatile.Write(ref _isClosed, true);
     }
 }

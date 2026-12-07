@@ -8,9 +8,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using Amazon.EventBridge.Model;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridge;
@@ -47,7 +45,7 @@ public class ContextPropagationTests
     public ContextPropagationTests()
     {
         _spanContext = CreateFixedSpanContext(origin: "serverless");
-        ResetLastConsumePathway();
+        DataStreamsMonitoring.DataStreamsManager.ResetLastConsumePathway();
     }
 
     [Fact]
@@ -450,12 +448,5 @@ public class ContextPropagationTests
     private static SpanContext CreateFixedSpanContext(string origin = "")
     {
         return new SpanContext(new TraceId(TraceIdUpper, TraceIdLower), SpanId, 1, ServiceName, origin);
-    }
-
-    private static void ResetLastConsumePathway()
-    {
-        var field = typeof(DataStreamsMonitoring.DataStreamsManager).GetField("LastConsumePathway", BindingFlags.NonPublic | BindingFlags.Static);
-        var lastConsumePathway = (AsyncLocal<DataStreamsMonitoring.PathwayContext?>)field!.GetValue(null)!;
-        lastConsumePathway.Value = null;
     }
 }

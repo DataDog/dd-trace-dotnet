@@ -32,12 +32,15 @@ public sealed class BasicGetAsyncIntegration
 {
     internal static CallTargetState OnMethodBegin<TTarget>(TTarget instance, string? queue, bool autoAck, in CancellationToken cancellationToken)
     {
+        Tracer.Instance.TracerManager.DataStreamsManager.BeginAsyncConsume();
         return new CallTargetState(scope: null, state: queue, startTime: DateTimeOffset.UtcNow);
     }
 
     internal static TResult OnAsyncMethodEnd<TTarget, TResult>(TTarget instance, TResult returnValue, Exception exception, in CallTargetState state)
         where TResult : IBasicGetResult, IDuckType
     {
-        return BasicGetIntegration.OnMethodEnd(instance, returnValue, exception, in state).GetReturnValue()!;
+        var result = BasicGetIntegration.OnMethodEnd(instance, returnValue, exception, in state).GetReturnValue()!;
+        Tracer.Instance.TracerManager.DataStreamsManager.EndAsyncConsume();
+        return result;
     }
 }

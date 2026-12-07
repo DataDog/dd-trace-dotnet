@@ -40,6 +40,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS
         internal static CallTargetState OnMethodBegin<TTarget, TReceiveMessageRequest>(TTarget instance, TReceiveMessageRequest request, CancellationToken cancellationToken)
             where TReceiveMessageRequest : IReceiveMessageRequest
         {
+            Tracer.Instance.TracerManager.DataStreamsManager.BeginAsyncConsume();
             return AwsSqsHandlerCommon.BeforeReceive(request);
         }
 
@@ -56,7 +57,9 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS
         internal static TResponse OnAsyncMethodEnd<TTarget, TResponse>(TTarget instance, TResponse response, Exception? exception, in CallTargetState state)
             where TResponse : IReceiveMessageResponse
         {
-            return AwsSqsHandlerCommon.AfterReceive(response, exception, in state);
+            var result = AwsSqsHandlerCommon.AfterReceive(response, exception, in state);
+            Tracer.Instance.TracerManager.DataStreamsManager.EndAsyncConsume();
+            return result;
         }
     }
 }

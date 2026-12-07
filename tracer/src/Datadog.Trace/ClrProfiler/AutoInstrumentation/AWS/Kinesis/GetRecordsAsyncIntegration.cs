@@ -42,6 +42,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                 return CallTargetState.GetDefault();
             }
 
+            Tracer.Instance.TracerManager.DataStreamsManager.BeginAsyncConsume();
             var scope = AwsKinesisCommon.CreateScope(Tracer.Instance, Operation, SpanKinds.Consumer, null, out var tags);
 
             string? streamName = AwsKinesisCommon.StreamNameFromARN(request.StreamARN);
@@ -77,6 +78,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                 }
             }
 
+            Tracer.Instance.TracerManager.DataStreamsManager.EndAsyncConsume();
             state.Scope.DisposeWithException(exception);
             return response;
         }
