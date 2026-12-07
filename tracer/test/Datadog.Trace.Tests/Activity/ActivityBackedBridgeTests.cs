@@ -1280,7 +1280,9 @@ namespace Datadog.Trace.Tests.Activity
 
             // 1. Concurrent first readers on the same adopted span must consume a single-pass
             // enumerable only once and all observe the full materialized values.
-            var singlePass = new CountingSinglePassEnumerable<int>([11, 22, 33]);
+            using var firstEnumeratorEntered = new ManualResetEventSlim(false);
+            using var releaseFirstEnumerator = new ManualResetEventSlim(false);
+            var singlePass = new CountingSinglePassEnumerable<int>([11, 22, 33], firstEnumeratorEntered, releaseFirstEnumerator);
             var activity1 = new SD.Activity("concurrent.read");
             activity1.SetIdFormat(SD.ActivityIdFormat.W3C);
             activity1.Start();
@@ -1292,22 +1294,45 @@ namespace Datadog.Trace.Tests.Activity
                 var span = (Span)tracer.ActiveScope!.Span;
                 activity1.SetTag("nums", singlePass);
 
-                const int readerCount = 8;
-                using var allReady = new CountdownEvent(readerCount);
-                using var startGate = new ManualResetEventSlim(false);
-                var tasks = Enumerable.Range(0, readerCount).Select(_ => Task.Run(() =>
-                {
-                    allReady.Signal();
-                    startGate.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-                    return (
-                        M0: span.Tags.GetMetric("nums.0"),
-                        M1: span.Tags.GetMetric("nums.1"),
-                        M2: span.Tags.GetMetric("nums.2"));
-                })).ToArray();
+                // Start the first reader and wait until it is actively inside the enumerator,
+                // guaranteeing subsequent readers contend on the in-flight entry.
+                var firstReader = Task.Run(() => (
+                    M0: span.Tags.GetMetric("nums.0"),
+                    M1: span.Tags.GetMetric("nums.1"),
+                    M2: span.Tags.GetMetric("nums.2")));
 
-                allReady.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-                startGate.Set();
-                var results = await Task.WhenAll(tasks);
+                const int contendingReaders = 7;
+                using var contendersStarted = new CountdownEvent(contendingReaders);
+                Task<(double? M0, double? M1, double? M2)>[] allTasks;
+                try
+                {
+                    firstEnumeratorEntered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+
+                    var contenders = Enumerable.Range(0, contendingReaders).Select(_ => Task.Run(() =>
+                    {
+                        contendersStarted.Signal();
+                        return (
+                            M0: span.Tags.GetMetric("nums.0"),
+                            M1: span.Tags.GetMetric("nums.1"),
+                            M2: span.Tags.GetMetric("nums.2"));
+                    })).ToArray();
+
+                    contendersStarted.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                    allTasks = [firstReader, .. contenders];
+
+                    // Allow contending readers to hit the in-flight entry before releasing the first enumerator.
+                    await Task.Delay(25);
+                    firstReader.IsCompleted.Should().BeFalse();
+                }
+                finally
+                {
+                    releaseFirstEnumerator.Set();
+                }
+
+                var allReadersTask = Task.WhenAll(allTasks);
+                var allReadersCompleted = await Task.WhenAny(allReadersTask, Task.Delay(TimeSpan.FromSeconds(10))) == allReadersTask;
+                allReadersCompleted.Should().BeTrue("all overlapping readers should complete once the first enumerator finishes");
+                var results = await allReadersTask;
 
                 singlePass.EnumerationCount.Should().Be(1);
                 foreach (var r in results)
@@ -1352,7 +1377,49 @@ namespace Datadog.Trace.Tests.Activity
                     releaseTagA.Set();
                 }
 
+                var tagACompleted = await Task.WhenAny(readTagATask, Task.Delay(TimeSpan.FromSeconds(5))) == readTagATask;
+                tagACompleted.Should().BeTrue();
                 (await readTagATask).Should().Be(100d);
+
+                // Exporting/serializing a span whose lazy tag iterator reads an unrelated fallback tag
+                // on the same span must not deadlock with TagsList's lock (including under concurrent export).
+                ResourceAttributeProcessorHelper.SetResourceAttribute(span, "service.namespace", "payments");
+                ResourceAttributeProcessorHelper.SetResourceAttribute(span, "lazy.reader.0", "fallback");
+
+                using var lazyReaderEntered = new ManualResetEventSlim(false);
+                using var releaseLazyReader = new ManualResetEventSlim(false);
+
+                IEnumerable<string?> FallbackReadingLazy()
+                {
+                    lazyReaderEntered.Set();
+                    releaseLazyReader.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                    yield return span.Tags.GetTag("service.namespace");
+                }
+
+                activity1.SetTag("lazy.reader", FallbackReadingLazy());
+
+                var readerTask = Task.Run(() => span.Tags.GetTag("lazy.reader.0"));
+                Task<MockSpan> concurrentExportTask;
+                try
+                {
+                    lazyReaderEntered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                    concurrentExportTask = Task.Run(() => SerializeSingleSpan(span));
+                    await Task.Delay(25);
+                }
+                finally
+                {
+                    releaseLazyReader.Set();
+                }
+
+                var readerCompleted = await Task.WhenAny(readerTask, Task.Delay(TimeSpan.FromSeconds(5))) == readerTask;
+                readerCompleted.Should().BeTrue("lazy iterator reading fallback tags must not deadlock with concurrent EnumerateTags");
+                (await readerTask).Should().Be("payments");
+
+                var concurrentExportCompleted = await Task.WhenAny(concurrentExportTask, Task.Delay(TimeSpan.FromSeconds(5))) == concurrentExportTask;
+                concurrentExportCompleted.Should().BeTrue("concurrent span serialization must not deadlock with a lazy tag iterator reading fallback tags");
+                var concurrentExported = await concurrentExportTask;
+                concurrentExported.Tags["service.namespace"].Should().Be("payments");
+                concurrentExported.Tags["lazy.reader.0"].Should().Be("payments");
 
                 activity1.Stop();
                 handler.ActivityStopped("App.Source", duck);
@@ -1664,7 +1731,10 @@ namespace Datadog.Trace.Tests.Activity
             System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
         }
 
-        private sealed class CountingSinglePassEnumerable<T>(T[] items) : IEnumerable<T>
+        private sealed class CountingSinglePassEnumerable<T>(
+            T[] items,
+            ManualResetEventSlim? onEntered = null,
+            ManualResetEventSlim? release = null) : IEnumerable<T>
         {
             private int _enumerationCount;
 
@@ -1677,8 +1747,16 @@ namespace Datadog.Trace.Tests.Activity
                     yield break;
                 }
 
-                // Slight yield widens the race window if callers fail to serialize first enumeration.
-                Thread.Yield();
+                onEntered?.Set();
+                if (release is not null)
+                {
+                    release.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                }
+                else
+                {
+                    Thread.Yield();
+                }
+
                 foreach (var item in items)
                 {
                     yield return item;

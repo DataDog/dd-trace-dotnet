@@ -403,6 +403,16 @@ namespace Datadog.Trace.Activity
             var fallbackTags = Volatile.Read(ref _fallbackTags);
             var remapOtelKeys = !OwnsActivity && !openTelemetrySemanticsEnabled;
 
+            if (liveActivity is not null && !OwnsActivity)
+            {
+                // Enumerate adopted Activity TagObjects before acquiring any TagsList lock so lazy
+                // IEnumerable values are materialized outside TagsList locks and never deadlock if
+                // an iterator reads fallback or integration tags on the same span.
+                var state = new AdoptedTagEnumerationState<TProcessor>(this, liveActivity, processor, remapOtelKeys);
+                AdoptedTagObjectEnumerator<TProcessor>.Enumerate(liveActivity.TagObjects, ref state);
+                processor = state.Processor;
+            }
+
             if (fallbackTags is not null)
             {
                 if (liveActivity is not null || integrationTags is not null)
@@ -431,18 +441,9 @@ namespace Datadog.Trace.Activity
                 }
             }
 
-            if (liveActivity is not null)
+            if (liveActivity is not null && OwnsActivity)
             {
-                if (OwnsActivity)
-                {
-                    OwnedTagObjectEnumerator<TProcessor>.Enumerate(liveActivity.TagObjects, ref processor);
-                }
-                else
-                {
-                    var state = new AdoptedTagEnumerationState<TProcessor>(this, liveActivity, processor, remapOtelKeys);
-                    AdoptedTagObjectEnumerator<TProcessor>.Enumerate(liveActivity.TagObjects, ref state);
-                    processor = state.Processor;
-                }
+                OwnedTagObjectEnumerator<TProcessor>.Enumerate(liveActivity.TagObjects, ref processor);
             }
         }
 
@@ -488,6 +489,12 @@ namespace Datadog.Trace.Activity
 
             if (liveAdoptedActivity is not null)
             {
+                // Enumerate adopted Activity TagObjects before acquiring any TagsList lock so lazy
+                // IEnumerable values are materialized outside TagsList locks.
+                var state = new AdoptedMetricEnumerationState<TProcessor>(this, liveAdoptedActivity, processor, remapOtelKeys);
+                TagObjectMetricEnumerator<TProcessor>.Enumerate(liveAdoptedActivity.TagObjects, ref state);
+                processor = state.Processor;
+
                 if (integrationTags is not null)
                 {
                     var baseFilter = new CombinedMetricFilter<TProcessor>(this, processor, integrationTags, liveAdoptedActivity, remapOtelKeys);
@@ -505,9 +512,6 @@ namespace Datadog.Trace.Activity
                     processor = baseFilter.Processor;
                 }
 
-                var state = new AdoptedMetricEnumerationState<TProcessor>(this, liveAdoptedActivity, processor, remapOtelKeys);
-                TagObjectMetricEnumerator<TProcessor>.Enumerate(liveAdoptedActivity.TagObjects, ref state);
-                processor = state.Processor;
                 return;
             }
 
@@ -681,24 +685,24 @@ namespace Datadog.Trace.Activity
             var liveAdoptedActivity = adoptedActivity is not null && adoptedActivity.HasTagObjects() ? adoptedActivity : null;
             var remapOtelKeys = !OpenTelemetrySemanticsEnabled;
 
+            if (liveAdoptedActivity is not null)
+            {
+                var state = new AdoptedMetricEnumerationState<StringBuilderMetricProcessor>(this, liveAdoptedActivity, processor, remapOtelKeys);
+                TagObjectMetricEnumerator<StringBuilderMetricProcessor>.Enumerate(liveAdoptedActivity.TagObjects, ref state);
+                processor = state.Processor;
+            }
+
             if (IntegrationTags is { } integrationTags)
             {
                 if (liveAdoptedActivity is not null)
                 {
                     var filter = new ActivityMetricFilter<StringBuilderMetricProcessor>(this, processor, liveAdoptedActivity, remapOtelKeys);
                     integrationTags.EnumerateMetrics(ref filter);
-                    processor = filter.Processor;
                 }
                 else
                 {
                     integrationTags.EnumerateMetrics(ref processor);
                 }
-            }
-
-            if (liveAdoptedActivity is not null)
-            {
-                var state = new AdoptedMetricEnumerationState<StringBuilderMetricProcessor>(this, liveAdoptedActivity, processor, remapOtelKeys);
-                TagObjectMetricEnumerator<StringBuilderMetricProcessor>.Enumerate(liveAdoptedActivity.TagObjects, ref state);
             }
         }
 
