@@ -90,7 +90,14 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             SetServiceVersion(string.Empty);
         }
 
-        public static IEnumerable<object[]> GetData() => PackageVersions.OpenTelemetry;
+        public static IEnumerable<object[]> GetTraceTestData()
+        {
+            foreach (var packageVersion in PackageVersions.OpenTelemetry)
+            {
+                yield return [packageVersion[0], false];
+                yield return [packageVersion[0], true];
+            }
+        }
 
         public static IEnumerable<object[]> GetOtlpTestData()
         {
@@ -127,9 +134,11 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         [SkippableTheory]
         [Trait("Category", "EndToEnd")]
         [Trait("RunOnWindows", "True")]
-        [MemberData(nameof(GetData))]
-        public async Task SubmitsTraces(string packageVersion)
+        [MemberData(nameof(GetTraceTestData))]
+        public async Task SubmitsTraces(string packageVersion, bool activityBackedSpansEnabled)
         {
+            SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
+
             using (var telemetry = this.ConfigureTelemetry())
             using (var agent = EnvironmentHelper.GetMockAgent())
             using (await RunSampleAndWaitForExit(agent, packageVersion: packageVersion))
@@ -174,9 +183,10 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         [SkippableTheory]
         [Trait("Category", "EndToEnd")]
         [Trait("RunOnWindows", "True")]
-        [MemberData(nameof(PackageVersions.OpenTelemetry), MemberType = typeof(PackageVersions))]
-        public async Task SubmitsTracesWithActivitySource(string packageVersion)
+        [MemberData(nameof(GetTraceTestData))]
+        public async Task SubmitsTracesWithActivitySource(string packageVersion, bool activityBackedSpansEnabled)
         {
+            SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
             SetEnvironmentVariable("ADD_ADDITIONAL_ACTIVITY_SOURCE", "true");
 
             using (var telemetry = this.ConfigureTelemetry())
@@ -215,12 +225,53 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             }
         }
 
+#if NET6_0_OR_GREATER
+        [SkippableTheory]
+        [CombinatorialData]
+        [Trait("Category", "EndToEnd")]
+        [Trait("RunOnWindows", "True")]
+        public async Task ActivityBackedSpans_AdoptsOpenTelemetrySdkActivity(bool activityBackedSpansEnabled)
+        {
+            SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
+            SetEnvironmentVariable("VERIFY_ACTIVITY_ADOPTION", "true");
+
+            using var telemetry = this.ConfigureTelemetry();
+            using var agent = EnvironmentHelper.GetMockAgent();
+            using (await RunSampleAndWaitForExit(agent))
+            {
+                const int expectedSpanCount = 39;
+                var spans = await agent.WaitForSpansAsync(expectedSpanCount);
+
+                using var s = new AssertionScope();
+                spans.Should().HaveCount(expectedSpanCount);
+
+                // Post-start Activity.SetStartTime is only observed when ActivityBackingStore adopted
+                // the live OpenTelemetry SDK Activity; copied storage retains the start-time snapshot.
+                var expectedAdoptedStart = new DateTimeOffset(2000, 1, 2, 3, 4, 5, TimeSpan.Zero).ToUnixTimeNanoseconds();
+                var adoptionSpan = spans.Should().ContainSingle(span => span.Resource == "AdoptionProbe").Which;
+
+                if (activityBackedSpansEnabled)
+                {
+                    adoptionSpan.Start.Should().Be(expectedAdoptedStart);
+                    adoptionSpan.Duration.Should().Be(TimeSpan.FromSeconds(1).ToNanoseconds());
+                }
+                else
+                {
+                    adoptionSpan.Start.Should().NotBe(expectedAdoptedStart);
+                }
+
+                await telemetry.AssertIntegrationEnabledAsync(IntegrationId.OpenTelemetry);
+            }
+        }
+#endif
+
         [SkippableTheory]
         [Trait("Category", "EndToEnd")]
         [Trait("RunOnWindows", "True")]
-        [MemberData(nameof(PackageVersions.OpenTelemetry), MemberType = typeof(PackageVersions))]
-        public async Task IntegrationDisabled(string packageVersion)
+        [MemberData(nameof(GetTraceTestData))]
+        public async Task IntegrationDisabled(string packageVersion, bool activityBackedSpansEnabled)
         {
+            SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
             SetEnvironmentVariable("DD_TRACE_OTEL_ENABLED", "false");
             using (var telemetry = this.ConfigureTelemetry())
             using (var agent = EnvironmentHelper.GetMockAgent())
