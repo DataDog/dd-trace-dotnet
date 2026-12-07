@@ -17,6 +17,7 @@ namespace Benchmarks.OpenTelemetry.Api.Trace;
 public class ActivityBenchmark
 {
     private readonly ActivitySource activityBenchmarkSource = new("ActivityBenchmark");
+    private readonly ActivitySource ignoredActivitySource = new("Npgsql");
     private static readonly Exception exception = new Exception("Error");
     private static readonly DateTimeOffset timestamp = DateTimeOffset.UtcNow;
     private Setup.ActivityBenchmarkSetup activityBenchmarkSetup;
@@ -33,12 +34,21 @@ public class ActivityBenchmark
     {
         this.activityBenchmarkSetup.GlobalCleanup();
         this.activityBenchmarkSource?.Dispose();
+        this.ignoredActivitySource?.Dispose();
     }
 
     [Benchmark(Baseline = true)]
     public void StartSpan()
     {
         using var activity = this.activityBenchmarkSource.StartActivity("operation");
+        activity?.Dispose();
+    }
+
+    // A library source the tracer ignores because it has its own integration
+    [Benchmark]
+    public void StartSpan_IgnoredSource()
+    {
+        using var activity = this.ignoredActivitySource.StartActivity("operation");
         activity?.Dispose();
     }
 
