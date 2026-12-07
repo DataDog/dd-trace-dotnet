@@ -177,12 +177,17 @@ namespace Datadog.Trace.Activity
 
             static void ChangeActivityDefaultFormat(Type activityType)
             {
-                // Instantiate an (unused) Activity object so we can use DuckTyping to update the static property Activity.DefaultIdFormat, changing the default ID format to W3C (so traceid and spanid gets populated).
-                // Note: We're specifically passing in a non-empty string parameter to the Activity constructor because the constructor may throw an exception if the string is null or empty.
-                if (Activator.CreateInstance(activityType, "operationName").TryDuckCast<IActivityFormat>(out var activityFormat))
+                // Change the default ID format to W3C (so traceid and spanid gets populated)
+                var proxyResult = DuckType.GetOrCreateProxyType(typeof(IActivityFormat), activityType);
+                if (!proxyResult.Success)
                 {
-                    activityFormat.DefaultIdFormat = ActivityIdFormat.W3C;
+                    Log.Error("Unable to create a duck type proxy to access Activity.DefaultIdFormat on {ActivityType}", activityType.AssemblyQualifiedName ?? "(null)");
+                    return;
                 }
+
+                var activityFormat = proxyResult.CreateInstance<IActivityFormat>(null);
+                activityFormat.DefaultIdFormat = ActivityIdFormat.W3C;
+                ActivityHandlerCommon.SetActivityFormat(activityFormat);
             }
         }
 

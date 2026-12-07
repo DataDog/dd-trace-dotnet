@@ -75,6 +75,7 @@ namespace Datadog.Trace.Activity
                     if (HandlerBySource.TryAdd(sName, handler))
                     {
                         Log.Debug("ActivityListenerHandler: {SourceName} will be handled by {Handler}.", sName, handler);
+                        ActivityHandlerCommon.RefreshDefaultIdType();
                         return true;
                     }
                 }

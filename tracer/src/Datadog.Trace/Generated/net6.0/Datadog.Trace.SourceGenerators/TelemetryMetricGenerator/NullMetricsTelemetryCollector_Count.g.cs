@@ -160,6 +160,10 @@ internal sealed partial class NullMetricsTelemetryCollector
     {
     }
 
+    public void RecordCountActivityCreated(Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityIdType tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityDefaultIdType tag2, Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityShape tag3, int increment = 1)
+    {
+    }
+
     public void RecordCountDebuggerMemoryPressureTransitions(Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureState tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureTrigger tag2, int increment = 1)
     {
     }

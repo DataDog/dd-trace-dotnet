@@ -16,6 +16,8 @@ using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Tagging;
+using Datadog.Trace.Telemetry;
+using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Serilog.Events;
 
@@ -23,6 +25,8 @@ namespace Datadog.Trace.Activity.Handlers
 {
     internal sealed class ActivityHandlerCommon
     {
+        private const string ClosedReasonTag = "closed_reason";
+
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ActivityHandlerCommon));
         internal static readonly ConcurrentDictionary<ActivityKey, ActivityMapping> ActivityMappingById = new();
 
@@ -44,6 +48,12 @@ namespace Datadog.Trace.Activity.Handlers
 
         private static int _sweepInProgress;
         private static Timer? _reconciliationTimer;
+
+        // Used to read the static Activity.DefaultIdFormat for telemetry. Re-read whenever we start
+        // listening to a new source rather than per-Activity, to keep the hot path cheap. Sources are
+        // mostly created during startup, which is also when customers typically change the default.
+        private static IActivityFormat? _activityFormat;
+        private static MetricTags.ActivityDefaultIdType _defaultIdType = MetricTags.ActivityDefaultIdType.W3C;
 
         /// <summary>
         /// Handles when a new Activity (DiagnosticSource 5.0+) is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
@@ -100,6 +110,8 @@ namespace Datadog.Trace.Activity.Handlers
             if (!StringUtil.IsNullOrEmpty(activityTraceId))
             {
                 // W3C ID
+                TelemetryFactory.Metrics.RecordCountActivityCreated(MetricTags.ActivityIdType.W3C, _defaultIdType, ActivityShapeCache<T>.Shape);
+
                 if (activity is { RawParentSpanId: { } parentSpanId })
                 {
                     // This will be true for activities using W3C IDs which have a "remote" parent span ID
@@ -132,6 +144,8 @@ namespace Datadog.Trace.Activity.Handlers
             else
             {
                 // No traceID, so must be Hierarchical ID
+                TelemetryFactory.Metrics.RecordCountActivityCreated(MetricTags.ActivityIdType.Hierarchical, _defaultIdType, ActivityShapeCache<T>.Shape);
+
                 if (activity is { RawParentSpanId: { } parentSpanId })
                 {
                     // This is a weird scenario - we're in a hierarchical ID, we don't have a trace ID, but we _do_ have a _parentSpanID?!
@@ -366,6 +380,22 @@ namespace Datadog.Trace.Activity.Handlers
             timer?.Dispose();
         }
 
+        internal static void SetActivityFormat(IActivityFormat activityFormat)
+        {
+            _activityFormat = activityFormat;
+            RefreshDefaultIdType();
+        }
+
+        internal static void RefreshDefaultIdType()
+        {
+            if (_activityFormat is { } activityFormat)
+            {
+                _defaultIdType = activityFormat.DefaultIdFormat == ActivityIdFormat.W3C
+                                     ? MetricTags.ActivityDefaultIdType.W3C
+                                     : MetricTags.ActivityDefaultIdType.Hierarchical;
+            }
+        }
+
         internal static void RunReconciliationSweep()
         {
             // Skip if a sweep is already in flight (Timer callbacks can overlap on the threadpool).
@@ -461,7 +491,7 @@ namespace Datadog.Trace.Activity.Handlers
                             }
                         }
 
-                        span.SetTag("closed_reason", "garbage_collected");
+                        span.SetTag(ClosedReasonTag, "garbage_collected");
 
                         span.Finish();
                         scope.Close();
@@ -482,6 +512,7 @@ namespace Datadog.Trace.Activity.Handlers
                      && mappings.TryRemove(kvp.Key, out var owned)
                      && owned.Scope is { } scope)
                     {
+                        scope.Span.SetTag(ClosedReasonTag, "missed_stop");
                         CloseActivityScope(activity6, scope, ActivityStatus.From(activity6));
                         missedStop++;
                     }
@@ -492,6 +523,7 @@ namespace Datadog.Trace.Activity.Handlers
                      && mappings.TryRemove(kvp.Key, out var owned)
                      && owned.Scope is { } scope)
                     {
+                        scope.Span.SetTag(ClosedReasonTag, "missed_stop");
                         CloseActivityScope(activity5, scope, default);
                         missedStop++;
                     }
@@ -502,6 +534,7 @@ namespace Datadog.Trace.Activity.Handlers
                      && mappings.TryRemove(kvp.Key, out var owned)
                      && owned.Scope is { } scope)
                     {
+                        scope.Span.SetTag(ClosedReasonTag, "missed_stop");
                         CloseLegacyActivityScope(legacyActivity, scope);
                         missedStop++;
                     }
@@ -559,6 +592,16 @@ namespace Datadog.Trace.Activity.Handlers
                 MissedStop = missedStop;
                 Iterated = iterated;
             }
+        }
+
+        // The duck-type shape is fixed per T, so compute it once per generic instantiation
+        private static class ActivityShapeCache<T>
+            where T : IActivity
+        {
+            public static readonly MetricTags.ActivityShape Shape =
+                typeof(IActivity6).IsAssignableFrom(typeof(T)) ? MetricTags.ActivityShape.Activity6
+                : typeof(IActivity5).IsAssignableFrom(typeof(T)) ? MetricTags.ActivityShape.Activity5
+                : MetricTags.ActivityShape.Activity;
         }
     }
 }
