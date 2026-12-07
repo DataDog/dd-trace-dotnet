@@ -367,7 +367,7 @@ void DebuggerRejitPreprocessor::ProcessLocalFunctionsOfType(const std::shared_pt
     for (const auto& localFunctionMethodName : localFunctionMethodNames)
     {
         Logger::Debug("    * Method probe target ", definition->target_method.type.name, ".", localFunctionName,
-                      " matches local function ", localFunctionMethodName);
+                      " is the name of local function ", localFunctionMethodName);
         RejitPreprocessor::ProcessTypeDefForRejit(definition, metadataImport, metadataEmit, assemblyImport,
                                                   assemblyEmit, moduleInfo, ownerTypeDef, rejitRequests,
                                                   &localFunctionMethodName);
@@ -406,9 +406,21 @@ bool DebuggerRejitPreprocessor::IsLocalFunctionNamed(const shared::WSTRING& meth
                               localFunctionName) == 0;
 }
 
+shared::WSTRING DebuggerRejitPreprocessor::GetSymbolDatabaseTypeName(const TypeInfo& type)
+{
+    auto name = type.name;
+    for (auto enclosingType = type.parent_type; enclosingType != nullptr; enclosingType = enclosingType->parent_type)
+    {
+        name = enclosingType->name + WStr("+") + name;
+    }
+
+    return name;
+}
+
 bool DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(const std::vector<shared::WSTRING>& parameterTypes,
                                                               const std::vector<shared::WSTRING>& expectedTypes,
-                                                              bool isInstanceMethod)
+                                                              const shared::WSTRING& thisTypeName,
+                                                              bool isClosureClassMethod)
 {
     // Roslyn passes the locals a local function captures (and no lambda does) as trailing by-ref parameters of a
     // compiler-generated struct (e.g. "<>c__DisplayClass0_0&"). They are not part of the signature the user sees.
@@ -432,11 +444,13 @@ bool DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(const std::vector<
         userParameterCount--;
     }
 
-    // An instance local function shows `this` only when the user's `this` is in scope (e.g. not when it is an
-    // instance method of a closure class created in static code), so its expected types may start with the
-    // declaring type.
-    const size_t maxThisOffset = isInstanceMethod ? 1 : 0;
-    for (size_t thisOffset = 0; thisOffset <= maxThisOffset && thisOffset <= expectedTypes.size(); thisOffset++)
+    // An instance local function shows `this` as its declaring type, except when it is an instance method of a closure
+    // class that does not capture the user's `this`
+    const auto mayShowThis = !thisTypeName.empty() && !expectedTypes.empty() &&
+                             (expectedTypes[0] == thisTypeName || expectedTypes[0] == WStr("_"));
+    const size_t minThisOffset = !thisTypeName.empty() && !isClosureClassMethod ? 1 : 0;
+    const size_t maxThisOffset = mayShowThis ? 1 : 0;
+    for (size_t thisOffset = minThisOffset; thisOffset <= maxThisOffset; thisOffset++)
     {
         if (expectedTypes.size() - thisOffset != userParameterCount)
         {
@@ -506,8 +520,15 @@ bool DebuggerRejitPreprocessor::CheckExactSignatureMatch(ComPtr<IMetaDataImport2
             parameterTypes.push_back(argument.GetTypeTokName(metadataImport));
         }
 
+        // A local function emitted on a closure class is declared in the type the closure class is nested in
+        const auto& methodType = functionInfo.type;
+        const auto isClosureClassMethod =
+            !methodType.name.empty() && methodType.name[0] == WStr('<') && methodType.parent_type != nullptr;
         const auto isInstanceMethod = functionInfo.method_signature.CallingConvention() & IMAGE_CEE_CS_CALLCONV_HASTHIS;
-        if (!IsLocalFunctionSignatureMatch(parameterTypes, targetMethod.signature_types, isInstanceMethod))
+        const auto& declaringType = isClosureClassMethod ? *methodType.parent_type : methodType;
+        const auto thisTypeName = isInstanceMethod ? GetSymbolDatabaseTypeName(declaringType) : shared::WSTRING();
+        if (!IsLocalFunctionSignatureMatch(parameterTypes, targetMethod.signature_types, thisTypeName,
+                                           isClosureClassMethod))
         {
             Logger::Debug("    * Skipping ", functionInfo.type.name, ".", functionInfo.name,
                           ": the local function doesn't have the right arguments.");

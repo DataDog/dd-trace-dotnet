@@ -49,6 +49,7 @@ public class ProbesTests : TestHelper
             typeof(AsyncInstanceMethod),
             typeof(AsyncInterfaceProperties),
             typeof(AsyncLineProbeWithFieldsArgsAndLocalsTest),
+            typeof(AsyncLocalFunctionMethodProbeTest),
             typeof(AsyncMethodInsideTaskRun),
             typeof(AsyncRecursiveCall),
             typeof(AsyncStaticMethod),

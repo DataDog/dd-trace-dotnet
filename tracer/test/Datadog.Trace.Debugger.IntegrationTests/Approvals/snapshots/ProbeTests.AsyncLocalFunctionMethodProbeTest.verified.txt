@@ -1,0 +1,59 @@
+﻿[
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "input": {
+                "type": "String",
+                "value": "RunAsync"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "input": {
+                "type": "String",
+                "value": "RunAsync"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "String",
+                "value": "RunAsync.FetchAsync"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "<RunAsync>g__FetchAsync|0_0",
+            "type": "Samples.Probes.TestRuns.SmokeTests.AsyncLocalFunctionMethodProbeTest"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "<RunAsync>g__FetchAsync|0_0",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncLocalFunctionMethodProbeTest",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes"
+  }
+]

@@ -84,72 +84,107 @@ TEST(DebuggerLocalFunctionTest, AcceptsOnlySourceNames)
     EXPECT_FALSE(DebuggerRejitPreprocessor::IsLocalFunctionSourceName(WStr("GetProduct|0_2")));
 }
 
+namespace
+{
+using Types = std::vector<shared::WSTRING>;
+
+const shared::WSTRING Handlers = WStr("Samples.Handlers");
+
+bool MatchesStatic(const Types& parameterTypes, const Types& expectedTypes)
+{
+    return DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(parameterTypes, expectedTypes, {}, false);
+}
+
+// an instance local function emitted on the type declaring it
+bool MatchesInstance(const Types& parameterTypes, const Types& expectedTypes)
+{
+    return DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(parameterTypes, expectedTypes, Handlers, false);
+}
+
+// an instance local function emitted on a closure class nested in the type declaring it
+bool MatchesClosureInstance(const Types& parameterTypes, const Types& expectedTypes)
+{
+    return DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(parameterTypes, expectedTypes, Handlers, true);
+}
+} // namespace
+
 TEST(DebuggerLocalFunctionTest, MatchesTheSignatureShownToTheUser)
 {
-    using Types = std::vector<shared::WSTRING>;
-    constexpr bool isStatic = false;
-    constexpr bool isInstance = true;
-
     // the parameters as declared
-    EXPECT_TRUE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.String"), WStr("System.Int32")}, Types{WStr("System.String"), WStr("System.Int32")},
-        isStatic));
-    EXPECT_TRUE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(Types{}, Types{}, isStatic));
+    EXPECT_TRUE(MatchesStatic(Types{WStr("System.String"), WStr("System.Int32")},
+                              Types{WStr("System.String"), WStr("System.Int32")}));
+    EXPECT_TRUE(MatchesStatic(Types{}, Types{}));
 
-    // instance local function: with or without the declaring type for 'this'
-    EXPECT_TRUE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.String")}, Types{WStr("Samples.Handlers"), WStr("System.String")}, isInstance));
-    EXPECT_TRUE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(Types{WStr("System.String")},
-                                                                         Types{WStr("System.String")}, isInstance));
-    EXPECT_TRUE(
-        DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(Types{}, Types{WStr("Samples.Handlers")}, isInstance));
+    // instance local function: with the declaring type for 'this'
+    EXPECT_TRUE(MatchesInstance(Types{WStr("System.String")}, Types{Handlers, WStr("System.String")}));
+    EXPECT_TRUE(MatchesInstance(Types{}, Types{Handlers}));
+    EXPECT_TRUE(MatchesInstance(Types{WStr("System.String")}, Types{WStr("_"), WStr("System.String")}));
+
+    // closure class instance method: with or without the declaring type for 'this'
+    EXPECT_TRUE(MatchesClosureInstance(Types{WStr("System.String")}, Types{Handlers, WStr("System.String")}));
+    EXPECT_TRUE(MatchesClosureInstance(Types{WStr("System.String")}, Types{WStr("System.String")}));
 
     // locals captured in a struct closure are passed as trailing by-ref parameters the user never sees
-    EXPECT_TRUE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.Int32"), WStr("Samples.Handlers+<>c__DisplayClass1_0&")}, Types{WStr("System.Int32")},
-        isStatic));
-    EXPECT_TRUE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.Int32"), WStr("<>c__DisplayClass0_1&"), WStr("<>c__DisplayClass0_0&")},
-        Types{WStr("System.Int32")}, isStatic));
-    EXPECT_TRUE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.Int32"), WStr("Samples.Handlers+<>c__DisplayClass1_0`1[System.Int32]&")},
-        Types{WStr("System.Int32")}, isStatic));
-    EXPECT_TRUE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.Int32"), WStr("Samples.Handlers+<>c__DisplayClass1_0&")},
-        Types{WStr("Samples.Handlers"), WStr("System.Int32")}, isInstance));
-    EXPECT_TRUE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(Types{WStr("<>c__DisplayClass0_0&")},
-                                                                         Types{}, isStatic));
+    EXPECT_TRUE(MatchesStatic(Types{WStr("System.Int32"), WStr("Samples.Handlers+<>c__DisplayClass1_0&")},
+                              Types{WStr("System.Int32")}));
+    EXPECT_TRUE(MatchesStatic(Types{WStr("System.Int32"), WStr("<>c__DisplayClass0_1&"), WStr("<>c__DisplayClass0_0&")},
+                              Types{WStr("System.Int32")}));
+    EXPECT_TRUE(
+        MatchesStatic(Types{WStr("System.Int32"), WStr("Samples.Handlers+<>c__DisplayClass1_0`1[System.Int32]&")},
+                      Types{WStr("System.Int32")}));
+    EXPECT_TRUE(MatchesInstance(Types{WStr("System.Int32"), WStr("Samples.Handlers+<>c__DisplayClass1_0&")},
+                                Types{Handlers, WStr("System.Int32")}));
+    EXPECT_TRUE(MatchesStatic(Types{WStr("<>c__DisplayClass0_0&")}, Types{}));
 
     // '_' matches any type
-    EXPECT_TRUE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(Types{WStr("System.String")},
-                                                                         Types{WStr("_")}, isStatic));
+    EXPECT_TRUE(MatchesStatic(Types{WStr("System.String")}, Types{WStr("_")}));
 }
 
 TEST(DebuggerLocalFunctionTest, DoesNotMatchAnotherSignature)
 {
-    using Types = std::vector<shared::WSTRING>;
-    constexpr bool isStatic = false;
-    constexpr bool isInstance = true;
+    EXPECT_FALSE(MatchesStatic(Types{WStr("System.String")}, Types{WStr("System.Int32")}));
+    EXPECT_FALSE(
+        MatchesInstance(Types{WStr("System.String")}, Types{Handlers, WStr("System.String"), WStr("System.Int32")}));
+    EXPECT_FALSE(
+        MatchesInstance(Types{WStr("System.String"), WStr("System.Int32")}, Types{Handlers, WStr("System.String")}));
 
-    EXPECT_FALSE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(Types{WStr("System.String")},
-                                                                          Types{WStr("System.Int32")}, isStatic));
-    EXPECT_FALSE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.String")}, Types{WStr("System.String"), WStr("System.Int32")}, isInstance));
-    EXPECT_FALSE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.String"), WStr("System.Int32")}, Types{WStr("System.String")}, isInstance));
+    // 'this' is only skipped when it is the declaring type, e.g. a probe on a static X(int, string) does not match
+    // an instance X(string) declared in the same type
+    EXPECT_FALSE(MatchesInstance(Types{WStr("System.String")}, Types{WStr("System.Int32"), WStr("System.String")}));
+    EXPECT_FALSE(
+        MatchesClosureInstance(Types{WStr("System.String")}, Types{WStr("System.Int32"), WStr("System.String")}));
+    EXPECT_FALSE(MatchesClosureInstance(Types{}, Types{WStr("System.Int32")}));
+    EXPECT_FALSE(MatchesInstance(Types{WStr("System.String")}, Types{WStr("Samples.Other"), WStr("System.String")}));
+
+    // an instance local function emitted on the type declaring it always shows 'this', e.g. a probe on X() does not
+    // match X(Samples.Handlers)
+    EXPECT_FALSE(MatchesInstance(Types{WStr("System.String")}, Types{WStr("System.String")}));
+    EXPECT_FALSE(MatchesInstance(Types{Handlers}, Types{Handlers}));
 
     // a static method has no 'this'
-    EXPECT_FALSE(
-        DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(Types{}, Types{WStr("System.String")}, isStatic));
-    EXPECT_FALSE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.String")}, Types{WStr("Samples.Handlers"), WStr("System.String")}, isStatic));
+    EXPECT_FALSE(MatchesStatic(Types{}, Types{WStr("System.String")}));
+    EXPECT_FALSE(MatchesStatic(Types{WStr("System.String")}, Types{Handlers, WStr("System.String")}));
 
     // only compiler-generated by-ref parameters are hidden from the user
-    EXPECT_FALSE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.Int32"), WStr("System.Int32&")}, Types{WStr("System.Int32")}, isStatic));
-    EXPECT_FALSE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("System.Int32"), WStr("<>c__DisplayClass0_0")}, Types{WStr("System.Int32")}, isStatic));
+    EXPECT_FALSE(MatchesStatic(Types{WStr("System.Int32"), WStr("System.Int32&")}, Types{WStr("System.Int32")}));
+    EXPECT_FALSE(MatchesStatic(Types{WStr("System.Int32"), WStr("<>c__DisplayClass0_0")}, Types{WStr("System.Int32")}));
     // and only when they are trailing
-    EXPECT_FALSE(DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(
-        Types{WStr("<>c__DisplayClass0_0&"), WStr("System.Int32")}, Types{WStr("System.Int32")}, isStatic));
+    EXPECT_FALSE(
+        MatchesStatic(Types{WStr("<>c__DisplayClass0_0&"), WStr("System.Int32")}, Types{WStr("System.Int32")}));
+}
+
+TEST(DebuggerLocalFunctionTest, NamesNestedTypesLikeSymbolDatabase)
+{
+    const auto type = [](const WCHAR* name, std::shared_ptr<TypeInfo> enclosingType = nullptr) {
+        return std::make_shared<TypeInfo>(mdTypeDefNil, name, mdTypeSpecNil, 0, nullptr, false, false, false, false,
+                                          enclosingType, mdTokenNil);
+    };
+
+    const auto handlers = type(WStr("Samples.Handlers"));
+    const auto nested = type(WStr("Nested"), handlers);
+
+    EXPECT_EQ(DebuggerRejitPreprocessor::GetSymbolDatabaseTypeName(*handlers), WStr("Samples.Handlers"));
+    EXPECT_EQ(DebuggerRejitPreprocessor::GetSymbolDatabaseTypeName(*nested), WStr("Samples.Handlers+Nested"));
+    EXPECT_EQ(DebuggerRejitPreprocessor::GetSymbolDatabaseTypeName(*type(WStr("Inner"), nested)),
+              WStr("Samples.Handlers+Nested+Inner"));
 }

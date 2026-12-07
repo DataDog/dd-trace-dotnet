@@ -35,11 +35,15 @@ public:
     // declared in source as `localFunctionName`, i.e. "<{containing member}>g__{localFunctionName}|{id}".
     static bool IsLocalFunctionNamed(const shared::WSTRING& methodName, const shared::WSTRING& localFunctionName);
 
+    // Returns the name Symbol Database gives a type (TypeProvider.ParseTypeDefinition), e.g. "Samples.Handlers+Nested"
+    static shared::WSTRING GetSymbolDatabaseTypeName(const TypeInfo& type);
+
     // Returns true when the parameter types of a local function match the signature Symbol Database shows for it:
-    // without the closure parameters the compiler adds, and for an instance method with or without the declaring
-    // type for `this`.
+    // without the closure parameters the compiler adds, and for an instance method with its declaring type,
+    // `thisTypeName`, for `this` (empty for a static method), which a closure class method may omit.
     static bool IsLocalFunctionSignatureMatch(const std::vector<shared::WSTRING>& parameterTypes,
-                                              const std::vector<shared::WSTRING>& expectedTypes, bool isInstanceMethod);
+                                              const std::vector<shared::WSTRING>& expectedTypes,
+                                              const shared::WSTRING& thisTypeName, bool isClosureClassMethod);
 
 protected:
     void ProcessTypesForRejit(std::vector<MethodIdentifier>& rejitRequests, const ModuleInfo& moduleInfo,
