@@ -1340,6 +1340,7 @@ namespace Datadog.Trace.FeatureFlags
                     ["variant"] = evaluation.Variant,
                     ["reason"] = (int)evaluation.Reason,
                     ["errorCode"] = FeatureFlagsEvaluator.ErrorCode(evaluation),
+                    ["errorMessage"] = evaluation.FlagMetadata?.TryGetValue("message", out var errorMessage) == true ? errorMessage : null,
                     ["allocationKey"] = FeatureFlagsEvaluator.AllocationKey(evaluation),
                     ["evaluationTimeMs"] = new DateTimeOffset(dependency.EvaluationTime).ToUnixTimeMilliseconds(),
                     ["observeFullEvaluationData"] = HasFullEvaluationDataConsent(evaluation),

@@ -493,6 +493,69 @@ public class FlagEvaluationModuleTests(ITestOutputHelper output)
         }
     }
 
+    [Fact]
+    public async Task DependencyBatchRetainsSuccessfulSiblingWhenLaterDependencyFails()
+    {
+        using var agent = MockTracerAgent.Create(_output);
+        var received = new ConcurrentQueue<MockTracerAgent.EvpProxyPayload>();
+        agent.EventPlatformProxyPayloadReceived += (_, args) => received.Enqueue(args.Value);
+        var settings = Settings(agent.Port, "remote_config");
+        var module = FeatureFlagsModule.Create(settings, new MockRcmSubscriptionManager(), discoveryService: FlagEvaluationTestDiscovery.Available(settings))!;
+        try
+        {
+            module.Activate();
+            var successful = new Flag
+            {
+                Key = "successful",
+                Enabled = true,
+                VariationType = FeatureFlagsValueType.String,
+                Variations = new Dictionary<string, Variant> { ["on"] = new("on", "value") },
+                Allocations = [new Allocation { Key = "successful-allocation", DoLog = true, Splits = [new Split { VariationKey = "on", Shards = [] }] }],
+            };
+            var root = new Flag
+            {
+                Key = "root",
+                Enabled = true,
+                VariationType = FeatureFlagsValueType.String,
+                Variations = new Dictionary<string, Variant> { ["selected"] = new("selected", "value") },
+                Allocations =
+                [
+                    new Allocation
+                    {
+                        Key = "root-allocation",
+                        DoLog = true,
+                        Rules =
+                        [
+                            new Rule(
+                            [
+                                new ConditionConfiguration { FlagEvaluation = new FlagEvaluationConfiguration { Key = "successful" }, Operator = ConditionOperator.ONE_OF, Value = new object?[] { "on" } },
+                                new ConditionConfiguration { FlagEvaluation = new FlagEvaluationConfiguration { Key = "missing" }, Operator = ConditionOperator.ONE_OF, Value = new object?[] { "on" } },
+                            ]),
+                        ],
+                        Splits = [new Split { VariationKey = "selected", Shards = [] }],
+                    },
+                ],
+            };
+            module.ApplyConfiguration(new ServerConfiguration { Flags = new FlagCollection { ["successful"] = successful, ["root"] = root } }).Should().BeTrue();
+
+            var result = module.Evaluate("root", FeatureFlagsValueType.String, "fallback", "subject", null, deferExposure: false, reportRootEvaluation: false);
+            result.Value.Should().Be("fallback");
+            result.Reason.Should().Be(EvaluationReason.Error);
+            result.Error.Should().Be("GENERAL");
+            module.HasExposureApi.Should().BeFalse("failed graphs must discard all dependency and root exposures");
+            await module.FlushAsync();
+
+            var observations = JObject.Parse(received.Should().ContainSingle().Subject.BodyInJson)["flagEvaluations"]!;
+            observations.Select(row => row!["flag"]!["key"]!.Value<string>()).Should().BeEquivalentTo(new[] { "successful", "missing" });
+            observations.Single(row => row!["flag"]!["key"]!.Value<string>() == "successful")!["error"].Should().BeNull();
+            observations.Single(row => row!["flag"]!["key"]!.Value<string>() == "missing")!["error"]!["message"]!.Value<string>().Should().Be("FLAG_NOT_FOUND");
+        }
+        finally
+        {
+            await module.DisposeAsync();
+        }
+    }
+
     [Theory]
     [InlineData("remote_config", "evp_proxy/v2")]
     public async Task DiscoveryStartsOneWriterAfterActivation(string source, string endpoint)

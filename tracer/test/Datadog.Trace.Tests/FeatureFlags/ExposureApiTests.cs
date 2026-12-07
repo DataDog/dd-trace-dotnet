@@ -251,9 +251,16 @@ public class ExposureApiTests
 
         api.SendExposure(CreateExposure("queued-1"));
         api.SendExposure(CreateExposure("queued-2"));
-        api.SendExposure(CreateExposure("overflow"));
+        var overflow = CreateExposure("overflow");
+        api.SendExposure(overflow).Should().Be(ExposureRecordResult.NotRecorded, "a full queue must not consume the exposure's cache verdict");
 
         ArgumentsOf(logger, "queue is full").Should().Equal("overflow");
+        lock (api.GetQueueForTesting())
+        {
+            api.GetQueueForTesting().Dequeue();
+        }
+
+        api.SendExposure(overflow).Should().Be(ExposureRecordResult.New, "the dropped exposure can be retried once capacity is available");
         releaseSend.TrySetResult(true);
         api.Dispose();
 

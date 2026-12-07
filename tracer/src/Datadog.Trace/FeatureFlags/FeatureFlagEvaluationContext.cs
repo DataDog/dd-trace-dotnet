@@ -5,9 +5,9 @@
 
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using Datadog.Trace.Configuration;
-using Datadog.Trace.Util;
 
 namespace Datadog.Trace.FeatureFlags;
 
