@@ -10,8 +10,15 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Datadog.Trace.Activity;
+#if NET6_0_OR_GREATER
+using Datadog.Trace.Activity.DuckTypes;
+#endif
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
+#if NET6_0_OR_GREATER
+using Datadog.Trace.DuckTyping;
+#endif
 using Datadog.Trace.Sampling;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Tagging;
@@ -22,6 +29,9 @@ using Datadog.Trace.Util;
 using FluentAssertions;
 using Moq;
 using Xunit;
+#if NET6_0_OR_GREATER
+using SD = System.Diagnostics;
+#endif
 
 namespace Datadog.Trace.Tests.Tagging
 {
@@ -356,6 +366,17 @@ namespace Datadog.Trace.Tests.Tagging
 
                 var random = new Random();
 
+                if (type == typeof(ActivityBackingStore))
+                {
+#if NET6_0_OR_GREATER
+                    // ActivityBackingStore requires an IActivity6 instance (no parameterless constructor).
+                    Func<ITags> backingStoreFactory = static () => new ActivityBackingStore(new SD.Activity("tags-check").DuckCast<IActivity6>());
+                    ValidateProperties(type, setTag, getTag, () => Guid.NewGuid().ToString(), backingStoreFactory);
+                    ValidateProperties(type, setMetric, getMetric, () => random.NextDouble(), backingStoreFactory);
+#endif
+                    continue;
+                }
+
                 ValidateProperties(type, setTag, getTag, () => Guid.NewGuid().ToString());
                 ValidateProperties(type, setMetric, getMetric, () => random.NextDouble());
             }
@@ -563,9 +584,9 @@ namespace Datadog.Trace.Tests.Tagging
             }
         }
 
-        private static void ValidateProperties<T>(Type type, Action<ITags, string, T> setTagValue, Func<ITags, string, T> getTagValue, Func<T> valueGenerator)
+        private static void ValidateProperties<T>(Type type, Action<ITags, string, T> setTagValue, Func<ITags, string, T> getTagValue, Func<T> valueGenerator, Func<ITags> instanceFactory = null)
         {
-            var instance = (ITags)Activator.CreateInstance(type);
+            var instance = instanceFactory is not null ? instanceFactory() : (ITags)Activator.CreateInstance(type);
             var isTag = typeof(T) == typeof(string);
 
             var allProperties = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
