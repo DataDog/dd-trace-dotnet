@@ -14,11 +14,12 @@ namespace Datadog.Trace.RemoteConfigurationManagement.Protocol
 {
     internal sealed class GetRcmResponse
     {
+        private string? _encodedTargets;
+
         [JsonProperty("roots")]
         public List<string>? Roots { get; set; }
 
-        [JsonConverter(typeof(TufRootBase64Converter))]
-        [JsonProperty("targets")]
+        [JsonIgnore]
         public TufRoot? Targets { get; set; }
 
         [JsonProperty("client_configs")]
@@ -26,5 +27,22 @@ namespace Datadog.Trace.RemoteConfigurationManagement.Protocol
 
         [JsonProperty("target_files")]
         public List<RcmFile>? TargetFiles { get; set; }
+
+        [JsonProperty("targets")]
+        private object? EncodedTargets
+        {
+            get => Targets is { } targets ? TufRootBase64.Encode(targets) : null;
+            set => _encodedTargets = value as string;
+        }
+
+        public void DecodeTargets()
+        {
+            // The Agent can put client_configs after targets in the response.
+            if (_encodedTargets is { } encodedTargets)
+            {
+                Targets = TufRootBase64.Decode(encodedTargets, ClientConfigs);
+                _encodedTargets = null;
+            }
+        }
     }
 }

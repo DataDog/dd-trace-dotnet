@@ -13,6 +13,10 @@ using System.Threading.Tasks;
 using Datadog.Trace.RemoteConfigurationManagement;
 using Datadog.Trace.RemoteConfigurationManagement.Protocol;
 using Datadog.Trace.RemoteConfigurationManagement.Protocol.Tuf;
+using Datadog.Trace.RemoteConfigurationManagement.Transport;
+using Datadog.Trace.TestHelpers.TransportHelpers;
+using Datadog.Trace.Tests.Agent;
+using Datadog.Trace.Vendors.Newtonsoft.Json;
 using FluentAssertions;
 using Xunit;
 
@@ -636,6 +640,19 @@ public class RcmSubscriptionManagerTests
     public async Task SendRequest_FullLifecycle_ApplyThenSteadyStateThenUpdateThenRemove()
     {
         var manager = new RcmSubscriptionManager();
+        var responses = new Queue<GetRcmResponse>();
+        Func<Uri, TestApiRequest> createRequest = url => new TestApiRequest(url, responseContent: JsonConvert.SerializeObject(responses.Dequeue()));
+        var requestFactory = new TestRequestFactory(Enumerable.Repeat(createRequest, 4).ToArray());
+        var discoveryService = new DiscoveryServiceMock();
+        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
+        discoveryService.TriggerChange();
+
+        Task SendResponse(GetRcmResponse response)
+        {
+            responses.Enqueue(response);
+            return manager.SendRequest(CreateTracer(), api.GetConfigs);
+        }
+
         var allReceivedConfigs = new List<Dictionary<string, List<RemoteConfiguration>>>();
         var allReceivedRemovals = new List<Dictionary<string, List<RemoteConfigurationPath>>>();
 
@@ -658,7 +675,7 @@ public class RcmSubscriptionManagerTests
             new[] { entry },
             targetsVersion: 1,
             backendClientState: "state-v1");
-        await manager.SendRequest(CreateTracer(), _ => Task.FromResult(response1));
+        await SendResponse(response1);
 
         allReceivedConfigs.Should().HaveCount(1);
         allReceivedConfigs[0][RcmProducts.AsmFeatures].Should().ContainSingle();
@@ -686,7 +703,7 @@ public class RcmSubscriptionManagerTests
             new[] { entry },
             targetsVersion: 1,
             backendClientState: "state-v1");
-        await manager.SendRequest(CreateTracer(), _ => Task.FromResult(response2));
+        await SendResponse(response2);
 
         // Subscriber not called again (no new configs or removals)
         allReceivedConfigs.Should().HaveCount(1, "subscriber should not be called when nothing changed");
@@ -697,7 +714,7 @@ public class RcmSubscriptionManagerTests
             new[] { updatedEntry },
             targetsVersion: 2,
             backendClientState: "state-v2");
-        await manager.SendRequest(CreateTracer(), _ => Task.FromResult(response3));
+        await SendResponse(response3);
 
         allReceivedConfigs.Should().HaveCount(2);
         allReceivedConfigs[1][RcmProducts.AsmFeatures]
@@ -725,12 +742,12 @@ public class RcmSubscriptionManagerTests
             .Which.Hash.Should()
             .Be("updated-hash");
 
-        // === Step 4: Removal (empty response) ===
+        // === Step 4: Removal (no matching configurations) ===
         var response4 = CreateSingleProductResponse(
             Array.Empty<ConfigEntry>(),
             targetsVersion: 3,
             backendClientState: "state-v3");
-        await manager.SendRequest(CreateTracer(), _ => Task.FromResult(response4));
+        await SendResponse(response4);
 
         allReceivedConfigs.Should().HaveCount(3);
         allReceivedRemovals.Last().Should().ContainKey(RcmProducts.AsmFeatures);

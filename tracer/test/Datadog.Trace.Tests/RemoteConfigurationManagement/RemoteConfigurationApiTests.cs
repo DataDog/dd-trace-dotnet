@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent.Transports;
 using Datadog.Trace.RemoteConfigurationManagement;
@@ -14,6 +15,7 @@ using Datadog.Trace.TestHelpers.TransportHelpers;
 using Datadog.Trace.Tests.Agent;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
+using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using FluentAssertions;
 using Xunit;
 
@@ -222,6 +224,109 @@ public class RemoteConfigurationApiTests
         AssertTargetsDeserialization(result);
         result.TargetFiles.Should().NotBeNullOrEmpty().And.NotContainNulls();
         result.ClientConfigs.Should().NotBeNullOrEmpty().And.NotContainNulls();
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    [InlineData(2, false)]
+    public async Task GetConfigs_DeserializesOnlyMatchedTargets(int matchCount, bool targetsFirst)
+    {
+        const string first = "datadog/2/APM_TRACING/first/config";
+        const string second = "datadog/2/APM_TRACING/second/config";
+        // The Agent forwards custom metadata for other clients without interpreting its version field.
+        const string metadata = """
+            {
+                "signed": {
+                    "version": 2,
+                    "custom": { "opaque_backend_state": "next-state" },
+                    "targets": {
+                        "datadog/2/APM_TRACING/First/config": { "length": 1, "custom": { "v": "other-sdk-metadata" } },
+                        "datadog/2/APM_TRACING/first/config": { "length": 2 },
+                        "datadog/2/APM_TRACING/second/config": { "length": 3 }
+                    }
+                }
+            }
+            """;
+        var matches = matchCount switch
+        {
+            0 => Array.Empty<string>(),
+            1 => new[] { first },
+            _ => new[] { first, second },
+        };
+        var response = new JObject { ["client_configs"] = new JArray(matches) };
+        var targets = new JProperty("targets", Convert.ToBase64String(Encoding.UTF8.GetBytes(metadata)));
+        if (targetsFirst)
+        {
+            response.AddFirst(targets);
+        }
+        else
+        {
+            response.Add(targets);
+        }
+
+        var requestFactory = new TestRequestFactory(
+            url => new TestApiRequest(url, responseContent: response.ToString(Formatting.None)));
+        var discoveryService = new DiscoveryServiceMock();
+        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
+        discoveryService.TriggerChange();
+
+        var result = await api.GetConfigs(GetRequest());
+
+        var signed = result!.Targets!.Signed!;
+        signed.Version.Should().Be(2);
+        signed.Custom!.OpaqueBackendState.Should().Be("next-state");
+        signed.Targets!.Keys.Should().BeEquivalentTo(matches);
+        if (matchCount > 0)
+        {
+            signed.Targets[first].Length.Should().Be(2);
+        }
+
+        if (matchCount == 2)
+        {
+            signed.Targets[second].Length.Should().Be(3);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"signed":{"targets":{"matched":{"length":"invalid"}}}}""")]
+    [InlineData("""{"signed":{"targets":{"unmatched":[}}}""")]
+    [InlineData("""{"signed":{"targets":[]}}""")]
+    [InlineData("""{"signed":{"targets":{"matched":""")]
+    public async Task GetConfigs_InvalidTargets_ReportsDeserializationError(string metadata)
+    {
+        var targets = Convert.ToBase64String(Encoding.UTF8.GetBytes(metadata));
+        var response = $$"""{"targets":"{{targets}}","client_configs":["matched"]}""";
+        var requestFactory = new TestRequestFactory(url => new TestApiRequest(url, responseContent: response));
+        var discoveryService = new DiscoveryServiceMock();
+        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
+        discoveryService.TriggerChange();
+
+        await api.Invoking(x => x.GetConfigs(GetRequest()))
+                 .Should()
+                 .ThrowAsync<RemoteConfigurationDeserializationException>()
+                 .WithInnerExceptionExactly<RemoteConfigurationDeserializationException, JsonException>()
+                 .WithMessage($"* Original content length {response.Length} and content: '{response}'");
+    }
+
+    [Fact]
+    public async Task GetConfigs_NullTargetsDictionary_PreservesVersion()
+    {
+        var targets = Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"signed":{"version":2,"targets":null}}"""));
+        var response = $$"""{"targets":"{{targets}}","client_configs":[]}""";
+        var requestFactory = new TestRequestFactory(url => new TestApiRequest(url, responseContent: response));
+        var discoveryService = new DiscoveryServiceMock();
+        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
+        discoveryService.TriggerChange();
+
+        var result = await api.GetConfigs(GetRequest());
+
+        var signed = result!.Targets!.Signed!;
+        signed.Version.Should().Be(2);
+        signed.Targets.Should().BeNull();
     }
 
     private static void AssertTargetsDeserialization(GetRcmResponse result)
