@@ -1189,6 +1189,86 @@ namespace Datadog.Trace.Tests.Activity
             legacy3.Exported.Metrics.Should().ContainKey("analytics.event.1").WhoseValue.Should().Be(20d);
             adopted3.Exported.Service.Should().Be(legacy3.Exported.Service);
             adopted3.Exported.Metrics.Should().NotContainKey(Tags.Analytics);
+
+            // Case 4: single-pass IEnumerable<int> colliding with an earlier indexed Datadog metric
+            // suppresses the earlier metric and still exports all elements from the single-pass sequence.
+            static async Task<MockSpan> RunMetricCollisionBridge(bool activityBacked)
+            {
+                var collection = new NameValueCollection();
+                if (activityBacked)
+                {
+                    collection.Add(ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName);
+                }
+
+                await using var tracer = TracerHelper.CreateWithFakeAgent(new TracerSettings(new NameValueConfigurationSource(collection)));
+                TracerRestorerAttribute.SetTracer(tracer);
+
+                var activity = new SD.Activity("single.pass.collision");
+                activity.SetIdFormat(SD.ActivityIdFormat.W3C);
+                activity.Start();
+                try
+                {
+                    var handler = new DefaultActivityHandler();
+                    var duck = activity.DuckCast<IActivity6>();
+                    handler.ActivityStarted("App.Source", duck);
+                    var span = (Span)tracer.ActiveScope!.Span;
+
+                    span.SetMetric("analytics.event.0", 99d);
+                    activity.SetTag("analytics.event", CreateSinglePassNumbers());
+
+                    activity.Stop();
+                    handler.ActivityStopped("App.Source", duck);
+
+                    return SerializeSingleSpan(span);
+                }
+                finally
+                {
+                    if (!ActivityBackedFactory.IsActivityStopped(activity))
+                    {
+                        activity.Stop();
+                    }
+                }
+            }
+
+            var legacy4 = await RunMetricCollisionBridge(activityBacked: false);
+            var adopted4 = await RunMetricCollisionBridge(activityBacked: true);
+
+            adopted4.Metrics.Should().ContainKey("analytics.event.0").WhoseValue.Should().Be(10d);
+            adopted4.Metrics.Should().ContainKey("analytics.event.1").WhoseValue.Should().Be(20d);
+            legacy4.Metrics.Should().ContainKey("analytics.event.0").WhoseValue.Should().Be(10d);
+            legacy4.Metrics.Should().ContainKey("analytics.event.1").WhoseValue.Should().Be(20d);
+
+            // Case 5: mixed single-pass IEnumerable<object> exports both string/bool tags and numeric metrics
+            // across separate tag and metric serialization passes without exhausting the iterator.
+            static IEnumerable<object> CreateSinglePassMixed() => new SinglePassEnumerable<object>(["alpha", 7, true, 3.5]);
+
+            var legacy5 = await RunBridge(activityBacked: false, a => a.SetTag("mixed", CreateSinglePassMixed()));
+            var adopted5 = await RunBridge(activityBacked: true, a => a.SetTag("mixed", CreateSinglePassMixed()));
+
+            adopted5.Exported.Tags.Should().ContainKey("mixed.0").WhoseValue.Should().Be("alpha");
+            adopted5.Exported.Tags.Should().ContainKey("mixed.2").WhoseValue.Should().Be("true");
+            adopted5.Exported.Tags.Should().NotContainKey("mixed.1");
+            adopted5.Exported.Tags.Should().NotContainKey("mixed.3");
+            adopted5.Exported.Metrics.Should().ContainKey("mixed.1").WhoseValue.Should().Be(7d);
+            adopted5.Exported.Metrics.Should().ContainKey("mixed.3").WhoseValue.Should().Be(3.5d);
+            legacy5.Exported.Tags["mixed.0"].Should().Be("alpha");
+            legacy5.Exported.Tags["mixed.2"].Should().Be("true");
+            legacy5.Exported.Metrics["mixed.1"].Should().Be(7d);
+            legacy5.Exported.Metrics["mixed.3"].Should().Be(3.5d);
+
+            // Case 6: empty yield-break iterator on reserved key operation.name produces "[]" matching flag-off.
+            static IEnumerable<string> CreateEmptyIterator()
+            {
+                yield break;
+            }
+
+            var legacy6 = await RunBridge(activityBacked: false, a => a.SetTag("operation.name", CreateEmptyIterator()));
+            var adopted6 = await RunBridge(activityBacked: true, a => a.SetTag("operation.name", CreateEmptyIterator()));
+
+            legacy6.Exported.Name.Should().Be("[]");
+            adopted6.Exported.Name.Should().Be("[]");
+            legacy6.Exported.Tags.Should().NotContainKey("operation.name");
+            adopted6.Exported.Tags.Should().NotContainKey("operation.name");
         }
 
         [Fact]

@@ -9,6 +9,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Helpers;
 using Datadog.Trace.DuckTyping;
@@ -31,6 +32,8 @@ namespace Datadog.Trace.Activity
         internal const string OpenTelemetryErrorStack = "exception.stacktrace";
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(OtlpHelpers));
+        private static readonly ConditionalWeakTable<IEnumerable, object?[]> MaterializedEnumerables = new();
+        private static readonly ConditionalWeakTable<IEnumerable, object?[]>.CreateValueCallback MaterializeEnumerableCallback = MaterializeEnumerable;
 
         internal static void UpdateSpanFromActivity<TInner>(TInner activity, Span span, bool openTelemetrySemanticsEnabled = false)
             where TInner : IActivity
@@ -662,10 +665,44 @@ namespace Datadog.Trace.Activity
                 case IReadOnlyCollection<object?> readOnlyObjects:
                     count = readOnlyObjects.Count;
                     return true;
+                case IReadOnlyCollection<int> readOnlyInts:
+                    count = readOnlyInts.Count;
+                    return true;
+                case IReadOnlyCollection<long> readOnlyLongs:
+                    count = readOnlyLongs.Count;
+                    return true;
+                case IReadOnlyCollection<double> readOnlyDoubles:
+                    count = readOnlyDoubles.Count;
+                    return true;
+                case IReadOnlyCollection<bool> readOnlyBools:
+                    count = readOnlyBools.Count;
+                    return true;
                 default:
                     count = 0;
                     return false;
             }
+        }
+
+        /// <summary>
+        /// Returns <paramref name="enumerable"/> unchanged when it already exposes a repeatable
+        /// collection count, or materializes non-collection/single-pass iterators once into a
+        /// repeatable snapshot keyed weakly by the original enumerable reference.
+        /// </summary>
+        internal static IEnumerable GetRepeatableEnumerable(IEnumerable enumerable)
+            => TryGetNonEnumeratedCount(enumerable, out _)
+                ? enumerable
+                : MaterializedEnumerables.GetValue(enumerable, MaterializeEnumerableCallback);
+
+        private static object?[] MaterializeEnumerable(IEnumerable enumerable)
+        {
+            List<object?>? items = null;
+            foreach (var item in enumerable)
+            {
+                items ??= new List<object?>();
+                items.Add(item);
+            }
+
+            return items is null ? Array.Empty<object?>() : items.ToArray();
         }
 
         private static bool TryConvertScalarTagObjectToString(object value, out string? stringValue)
@@ -685,10 +722,8 @@ namespace Datadog.Trace.Activity
                     stringValue = null;
                     return false;
                 case IEnumerable enumerable:
-                    // Only treat collections with a known zero count as "[]" here; never call
-                    // GetEnumerator() on unknown/single-pass iterators so they are not consumed
-                    // before ActivityBackingStore unrolls their elements.
-                    if (TryGetNonEnumeratedCount(enumerable, out var count) && count == 0)
+                    var repeatable = GetRepeatableEnumerable(enumerable);
+                    if (TryGetNonEnumeratedCount(repeatable, out var count) && count == 0)
                     {
                         stringValue = "[]";
                         return true;
