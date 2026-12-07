@@ -48,3 +48,22 @@ FLAKY_BENCHMARKS_REGEX: "SpanBenchmark|^Benchmarks\\.Trace\\.RedisBenchmark\\.Se
 
 Open a ticket to fix or remove it. See
 [Flaky Benchmarks Monitoring](https://datadoghq.atlassian.net/wiki/spaces/APMINT/pages/7223313012/Flaky+Benchmarks+Monitoring).
+
+## Updating the .NET SDK
+
+The benchmark environments pin their own SDKs, decoupled from the repo's
+`global.json` (see [Updating the .NET SDK Version](../../docs/development/UpdatingTheSdk.md)).
+The sample app is built with these SDKs in CI, so on an SDK bump, update the
+pins and rebuild:
+
+- Linux macrobenchmarks:
+    - Update the pins in `macrobenchmarks/container/Dockerfile` (the
+      dotnet-install `--version` and the `dotnet/sdk` base tag).
+    - Run the manual `build-benchmark-ci-images` job, then repin
+      `MACROBENCHMARKS_CI_IMAGE` in `macrobenchmarks.yml` to the produced tag
+      (on the build logs, or reconstructed from `BASE_CI_IMAGE_SUFFIX`).
+- Windows macrobenchmarks:
+    - Update `NET_CORE_SDK_VERSION` (and the ASP.NET/Desktop runtime versions)
+      in `macrobenchmarks/infrastructure/ami.yaml`.
+    - Run the manual `build-dd-trace-dotnet-macrobenchmarks-ami` job; bp-infra
+      picks up the new AMI.
