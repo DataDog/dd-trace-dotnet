@@ -1,0 +1,44 @@
+﻿{
+  local0: {
+    fields: {
+      BaseTyped: {
+        fields: {
+          Name: {
+            type: String,
+            value: circle
+          }
+        },
+        type: CustomerShape
+      },
+      CustomerObject: {
+        type: Object
+      },
+      InterfaceTyped: {
+        type: IComparable
+      },
+      NullableInt: {
+        type: Nullable`1,
+        value: 5
+      },
+      NullNullableInt: {
+        isNull: true,
+        type: Nullable`1
+      },
+      ObjectList: {
+        elements: [
+          {
+            type: Int32,
+            value: 1
+          },
+          {
+            type: Int32,
+            value: 2
+          }
+        ],
+        size: 2,
+        type: Object
+      }
+    },
+    type: MembersHoldingAnotherRuntimeType
+  }
+}

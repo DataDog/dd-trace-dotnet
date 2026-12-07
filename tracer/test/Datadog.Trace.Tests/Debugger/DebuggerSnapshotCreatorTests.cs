@@ -274,6 +274,17 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
+        public void Policy_ExceptionBehindObjectField_DoesNotReadExceptionProperties()
+        {
+            var exception = new SideEffectException();
+
+            var fields = GetLocalToken(new ExceptionAsObjectHolder(exception))["fields"];
+
+            exception.MessageCallCount.Should().Be(0);
+            AssertCapturedAsTypeOnly(fields?["Error"], "Object");
+        }
+
+        [Fact]
         public void Policy_UnsupportedCollectionCapture_DoesNotReadCountOrEnumerate()
         {
             var collection = new SideEffectCollection([1, 2]);
@@ -320,6 +331,12 @@ namespace Datadog.Trace.Tests.Debugger
             {
                 CultureInfo.CurrentCulture = culture;
             }
+        }
+
+        [Fact]
+        public async Task ObjectStructure_MembersHoldingAnotherRuntimeType()
+        {
+            await ValidateSingleValue(new MembersHoldingAnotherRuntimeType());
         }
 
         [Fact]
@@ -1010,6 +1027,13 @@ namespace Datadog.Trace.Tests.Debugger
             _staticCaptureInitializedCount = 0;
         }
 
+        private readonly struct CustomerValue(int amount) : IComparable
+        {
+            public int Amount { get; } = amount;
+
+            public int CompareTo(object obj) => 0;
+        }
+
         private sealed class CancelingCollection : ICollection
         {
             private readonly object[] _items;
@@ -1152,6 +1176,43 @@ namespace Datadog.Trace.Tests.Debugger
             public IComparable ComparableInt { get; } = 42;
 
             public IComparable ComparableDateTime { get; } = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        }
+
+        private sealed class MembersHoldingAnotherRuntimeType
+        {
+            public object CustomerObject { get; } = new CustomerPoint(1, 2);
+
+            public CustomerShape BaseTyped { get; } = new CustomerCircle("circle", 3);
+
+            public IComparable InterfaceTyped { get; } = new CustomerValue(7);
+
+            public object ObjectList { get; } = new List<int> { 1, 2 };
+
+            public int? NullableInt { get; } = 5;
+
+            public int? NullNullableInt { get; }
+        }
+
+        private sealed class CustomerPoint(int x, int y)
+        {
+            public int X { get; } = x;
+
+            public int Y { get; } = y;
+        }
+
+        private class CustomerShape(string name)
+        {
+            public string Name { get; } = name;
+        }
+
+        private sealed class CustomerCircle(string name, int radius) : CustomerShape(name)
+        {
+            public int Radius { get; } = radius;
+        }
+
+        private sealed class ExceptionAsObjectHolder(Exception error)
+        {
+            public object Error { get; } = error;
         }
 
         private sealed class SideEffectException : Exception
