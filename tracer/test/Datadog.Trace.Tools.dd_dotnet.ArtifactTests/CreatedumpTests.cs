@@ -355,7 +355,7 @@ public class CreatedumpTests : ConsoleTestHelper
             var mappings = report["files"]["/proc/self/maps"].Values<string>().ToList();
             mappings.Should().Contain(line => line.EndsWith("/libcoreclr.so"));
             mappings.Should().Contain(line => line.EndsWith("/Datadog.Profiler.Native.so"));
-            mappings.Should().Contain(line => line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length == 5);
+            mappings.Should().Contain(line => line.Split([' '], StringSplitOptions.RemoveEmptyEntries).Length == 5);
         }
         else
         {
