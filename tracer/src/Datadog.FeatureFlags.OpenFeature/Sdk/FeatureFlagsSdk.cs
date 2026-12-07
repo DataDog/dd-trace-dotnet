@@ -215,7 +215,7 @@ internal static class FeatureFlagsSdk
 
         var source = context.AsDictionary();
         var result = new ContextAttributes(source.Count);
-        var convertedContainers = new Dictionary<object, object?>(ObjectReferenceComparer.Instance);
+        var convertedContainers = new Dictionary<object, Dictionary<int, object?>>(ObjectReferenceComparer.Instance);
         var omissionReasons = ContextOmissionReason.None;
         var remainingNodes = ContextSnapshotLimits.Visits;
         foreach (var pair in source)
@@ -236,16 +236,16 @@ internal static class FeatureFlagsSdk
         ref int remainingNodes,
         ref ContextOmissionReason omissionReasons,
         bool consumeNode,
-        Dictionary<object, object?> convertedContainers)
+        Dictionary<object, Dictionary<int, object?>> convertedContainers)
     {
         var structure = value?.AsStructure;
-        if (structure is not null && convertedContainers.TryGetValue(structure, out var convertedStructure))
+        if (structure is not null && TryGetConvertedContainer(convertedContainers, structure, depth, out var convertedStructure))
         {
             return convertedStructure;
         }
 
         var list = value?.AsList;
-        if (list is not null && convertedContainers.TryGetValue(list, out var convertedList))
+        if (list is not null && TryGetConvertedContainer(convertedContainers, list, depth, out var convertedList))
         {
             return convertedList;
         }
@@ -261,11 +261,11 @@ internal static class FeatureFlagsSdk
                            : null;
             if (structure is not null)
             {
-                convertedContainers.Add(structure, empty);
+                SetConvertedContainer(convertedContainers, structure, depth, empty);
             }
             else if (list is not null)
             {
-                convertedContainers.Add(list, empty);
+                SetConvertedContainer(convertedContainers, list, depth, empty);
             }
 
             return empty;
@@ -299,11 +299,11 @@ internal static class FeatureFlagsSdk
         int depth,
         ref int remainingNodes,
         ref ContextOmissionReason omissionReasons,
-        Dictionary<object, object?> convertedContainers)
+        Dictionary<object, Dictionary<int, object?>> convertedContainers)
     {
         var source = structure.AsDictionary();
         var result = new Dictionary<string, object?>();
-        convertedContainers.Add(structure, result);
+        SetConvertedContainer(convertedContainers, structure, depth, result);
         var count = 0;
         foreach (var pair in source)
         {
@@ -330,7 +330,7 @@ internal static class FeatureFlagsSdk
         int depth,
         ref int remainingNodes,
         ref ContextOmissionReason omissionReasons,
-        Dictionary<object, object?> convertedContainers)
+        Dictionary<object, Dictionary<int, object?>> convertedContainers)
     {
         if (list.Count > ContextSnapshotLimits.ContainerItems)
         {
@@ -339,7 +339,7 @@ internal static class FeatureFlagsSdk
 
         var count = Math.Min(list.Count, ContextSnapshotLimits.ContainerItems);
         var result = new object?[count];
-        convertedContainers.Add(list, result);
+        SetConvertedContainer(convertedContainers, list, depth, result);
         var converted = 0;
         while (converted < count && remainingNodes > 0)
         {
@@ -351,10 +351,41 @@ internal static class FeatureFlagsSdk
         {
             omissionReasons |= ContextOmissionReason.MaxVisitedNodes;
             Array.Resize(ref result, converted);
-            convertedContainers[list] = result;
+            SetConvertedContainer(convertedContainers, list, depth, result);
         }
 
         return result;
+    }
+
+    private static bool TryGetConvertedContainer(
+        Dictionary<object, Dictionary<int, object?>> convertedContainers,
+        object container,
+        int depth,
+        out object? converted)
+    {
+        if (convertedContainers.TryGetValue(container, out var conversionsByDepth)
+         && conversionsByDepth.TryGetValue(depth, out converted))
+        {
+            return true;
+        }
+
+        converted = null;
+        return false;
+    }
+
+    private static void SetConvertedContainer(
+        Dictionary<object, Dictionary<int, object?>> convertedContainers,
+        object container,
+        int depth,
+        object? converted)
+    {
+        if (!convertedContainers.TryGetValue(container, out var conversionsByDepth))
+        {
+            conversionsByDepth = new Dictionary<int, object?>();
+            convertedContainers.Add(container, conversionsByDepth);
+        }
+
+        conversionsByDepth[depth] = converted;
     }
 
     /// <summary>
