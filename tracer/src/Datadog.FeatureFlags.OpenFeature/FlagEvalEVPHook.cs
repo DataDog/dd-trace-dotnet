@@ -7,7 +7,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.FeatureFlags;
@@ -29,10 +28,6 @@ internal sealed class FlagEvalEVPHook : Hook
     private readonly Action<string, string?, string?, string?, long, string?, IReadOnlyDictionary<string, object?>?, IReadOnlyDictionary<string, object?>?, int> _enqueueWithFeatures;
     private readonly Action _recordError;
     private readonly CaptureSnapshot _capture;
-    // OpenFeature 2.3 passes the original context to Finally, not the context updated by Before.
-    // Associate only the bounded capture with the result; weak keys also release it if OpenFeature
-    // replaces that result after a hook exception. No customer context graph is retained.
-    private readonly ConditionalWeakTable<ImmutableMetadata, EvaluatedContext> _evaluatedContexts = new();
 
     internal FlagEvalEVPHook()
         : this(FeatureFlagsSdk.CanEnqueueEVP, FeatureFlagsSdk.EnqueueEVP, FeatureFlagsSdk.RecordEVPHookError, FlagEvaluationContextSnapshot.Capture, FeatureFlagsSdk.CanEnqueueEVPWithFeatures, FeatureFlagsSdk.EnqueueEVPWithFeatures)
@@ -57,60 +52,16 @@ internal sealed class FlagEvalEVPHook : Hook
 
     internal delegate IReadOnlyDictionary<string, object?> CaptureSnapshot(EvaluationContext? context, out int omissionReasons);
 
-    internal void CaptureEvaluation(EvaluationContext? context, ImmutableMetadata? metadata)
-    {
-        try
-        {
-            if (metadata is null || !_canEnqueue())
-            {
-                return;
-            }
-
-            IReadOnlyDictionary<string, object?>? attributes = null;
-            var omissionReasons = 0;
-            if (metadata.GetBool(FeatureFlagMetadataKeys.ObserveFullEvaluationData) == true)
-            {
-                try
-                {
-                    attributes = _capture(context, out omissionReasons);
-                }
-                catch (Exception)
-                {
-                    // Preserve the observation, but discard context and never expose exception text.
-                    omissionReasons = (int)ContextOmissionReason.SnapshotError;
-                }
-            }
-
-            _evaluatedContexts.Add(metadata, new EvaluatedContext(context?.TargetingKey, attributes, omissionReasons));
-        }
-        catch (Exception)
-        {
-            RecordError();
-        }
-    }
-
     public override ValueTask FinallyAsync<T>(HookContext<T> context, FlagEvaluationDetails<T> details, IReadOnlyDictionary<string, object>? hints = null, CancellationToken cancellationToken = default)
     {
         try
         {
-            var metadata = details.FlagMetadata;
-            EvaluatedContext? evaluated = null;
-            if (metadata is not null)
-            {
-                if (!_evaluatedContexts.TryGetValue(metadata, out evaluated))
-                {
-                    // Capture was rejected or failed. Never substitute the original hook context.
-                    return default;
-                }
-
-                _evaluatedContexts.Remove(metadata);
-            }
-
             if (!_canEnqueue())
             {
                 return default;
             }
 
+            var metadata = details.FlagMetadata;
             var consent = metadata?.GetBool(FeatureFlagMetadataKeys.ObserveFullEvaluationData) == true;
             var allocationKey = metadata?.GetString(FeatureFlagMetadataKeys.AllocationKey);
             var timestamp = metadata?.GetDouble(FeatureFlagMetadataKeys.EvaluationTimestampMs);
@@ -126,26 +77,46 @@ internal sealed class FlagEvalEVPHook : Hook
                 errorCode = ToMetadataErrorCode(metadata?.GetString("errorCode"));
             }
 
-            // Without result metadata, OpenFeature produced an SDK-level error. Consent defaults
-            // to false, and the original invocation context is the only available context.
-            var targetingKey = evaluated is null ? context.EvaluationContext?.TargetingKey : evaluated.TargetingKey;
-            var attributes = evaluated?.Attributes;
-            var omissionReasons = evaluated?.OmissionReasons ?? 0;
+            var targetingKey = context.EvaluationContext?.TargetingKey;
+            IReadOnlyDictionary<string, object?>? attributes = null;
+            var omissionReasons = 0;
+            if (consent)
+            {
+                try
+                {
+                    attributes = _capture(context.EvaluationContext, out omissionReasons);
+                }
+                catch (Exception)
+                {
+                    omissionReasons = (int)ContextOmissionReason.SnapshotError;
+                }
+            }
+
             var flags = omissionReasons | (consent ? FlagEvaluationBridge.ObserveFullEvaluationData : 0);
+            if (FeatureFlagsSdk.GetExtendedEvaluationDetails(metadata) is { } extended)
+            {
+                for (var i = 0; i < extended.ParentEvaluations.Count; i++)
+                {
+                    var parent = extended.ParentEvaluations[i];
+                    Enqueue(
+                        parent.FlagKey,
+                        parent.Variant,
+                        parent.AllocationKey,
+                        targetingKey,
+                        evalTimeMs,
+                        ToMetadataErrorCode(parent.ErrorCode),
+                        attributes,
+                        FeatureFlagsSdk.GetRoutedFeatures(parent.Features, parent.Features?.EvaluationEvent),
+                        flags);
+                }
+            }
+
             // OpenFeature uses an empty variant for SDK-generated errors that return the caller's
             // default. Preserve genuine empty variants from successful or provider-attributed results.
             var variant = metadata is null && details.ErrorType != ErrorType.None && details.Variant == string.Empty
                               ? null
                               : details.Variant;
-            // An older tracer does not accept features; the evaluation is still counted without them.
-            if (FeatureFlagsSdk.GetEvaluationFeatures(metadata) is { } features && _canEnqueueWithFeatures())
-            {
-                _enqueueWithFeatures(context.FlagKey, variant, allocationKey, targetingKey, evalTimeMs, errorCode, attributes, features, flags);
-            }
-            else
-            {
-                _enqueue(context.FlagKey, variant, allocationKey, targetingKey, evalTimeMs, errorCode, attributes, flags);
-            }
+            Enqueue(context.FlagKey, variant, allocationKey, targetingKey, evalTimeMs, errorCode, attributes, FeatureFlagsSdk.GetEvaluationFeatures(metadata), flags);
         }
         catch (Exception)
         {
@@ -178,6 +149,27 @@ internal sealed class FlagEvalEVPHook : Hook
         _ => "GENERAL",
     };
 
+    private void Enqueue(
+        string flagKey,
+        string? variant,
+        string? allocationKey,
+        string? targetingKey,
+        long evalTimeMs,
+        string? errorCode,
+        IReadOnlyDictionary<string, object?>? attributes,
+        IReadOnlyDictionary<string, object?>? features,
+        int flags)
+    {
+        if (features is not null && _canEnqueueWithFeatures())
+        {
+            _enqueueWithFeatures(flagKey, variant, allocationKey, targetingKey, evalTimeMs, errorCode, attributes, features, flags);
+        }
+        else
+        {
+            _enqueue(flagKey, variant, allocationKey, targetingKey, evalTimeMs, errorCode, attributes, flags);
+        }
+    }
+
     private void RecordError()
     {
         try
@@ -188,14 +180,5 @@ internal sealed class FlagEvalEVPHook : Hook
         {
             // Telemetry failures must not change the customer's evaluation.
         }
-    }
-
-    private sealed class EvaluatedContext(string? targetingKey, IReadOnlyDictionary<string, object?>? attributes, int omissionReasons)
-    {
-        internal string? TargetingKey { get; } = targetingKey;
-
-        internal IReadOnlyDictionary<string, object?>? Attributes { get; } = attributes;
-
-        internal int OmissionReasons { get; } = omissionReasons;
     }
 }

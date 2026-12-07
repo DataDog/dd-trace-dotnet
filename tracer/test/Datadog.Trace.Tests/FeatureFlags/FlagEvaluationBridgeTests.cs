@@ -19,6 +19,7 @@ using Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.OpenFe
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.ClrProfiler.CallTarget.Handlers;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.FeatureFlags.FlagEvaluation;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;

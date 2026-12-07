@@ -50,34 +50,6 @@ public class ExposureDiagnosticsTests
         listener.Count("commit-canary").Should().Be(1);
     }
 
-    [Fact]
-    public void TheEvaluatedContextIsRecordedOnlyOnceAnExposureHookExists()
-    {
-        var previous = FeatureFlagsSdk.ExposureHookCreatedForTests;
-        try
-        {
-            FeatureFlagsSdk.ExposureHookCreatedForTests = false;
-            FeatureFlagsSdk.GetEvaluatedContext(Resolve().FlagMetadata).Should().BeNull("no ExposureHook reads it yet");
-
-            _ = new ExposureHook(_ => { });
-            FeatureFlagsSdk.GetEvaluatedContext(Resolve().FlagMetadata)!.TargetingKey.Should().Be("user");
-        }
-        finally
-        {
-            FeatureFlagsSdk.ExposureHookCreatedForTests = previous;
-        }
-    }
-
-    private static ResolutionDetails<bool> Resolve()
-        => FeatureFlagsSdk.Resolve(
-            "flag",
-            Datadog.Trace.FeatureFlags.ValueType.Boolean,
-            false,
-            DeferredExposureTests.Context(),
-            (f, t, d, k, a) => new ExposureHookTests.TestEvaluation(Metadata()),
-            null,
-            deferredExposure: false);
-
     private static FlagEvaluationDetails<bool> Details(bool deferred)
     {
         var resolution = FeatureFlagsSdk.GetResolutionDetails("flag", false, new ExposureHookTests.TestEvaluation(Metadata()), null, deferredExposure: deferred);
