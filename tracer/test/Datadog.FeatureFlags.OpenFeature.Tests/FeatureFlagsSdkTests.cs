@@ -39,7 +39,7 @@ public class FeatureFlagsSdkTests
             Trace.FeatureFlags.ValueType.Boolean,
             false,
             context,
-            (_, _, _, _, attributes) =>
+            evaluate: (_, _, _, _, attributes) =>
             {
                 received = attributes;
                 return new TestEvaluation(null);
