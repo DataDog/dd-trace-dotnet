@@ -9,7 +9,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Helpers;
 using Datadog.Trace.DuckTyping;
@@ -32,8 +31,6 @@ namespace Datadog.Trace.Activity
         internal const string OpenTelemetryErrorStack = "exception.stacktrace";
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(OtlpHelpers));
-        private static readonly ConditionalWeakTable<IEnumerable, object?[]> MaterializedEnumerables = new();
-        private static readonly ConditionalWeakTable<IEnumerable, object?[]>.CreateValueCallback MaterializeEnumerableCallback = MaterializeEnumerable;
 
         internal static void UpdateSpanFromActivity<TInner>(TInner activity, Span span, bool openTelemetrySemanticsEnabled = false)
             where TInner : IActivity
@@ -598,7 +595,7 @@ namespace Datadog.Trace.Activity
 
         private static void ApplyAdoptedActivitySpecialTag(Span span, string key, object? value, bool remapOtelKeys)
         {
-            if (value is null)
+            if (value is null || span.ActivityBackingStore is not { } activityStore)
             {
                 return;
             }
@@ -610,7 +607,7 @@ namespace Datadog.Trace.Activity
                 return;
             }
 
-            if (!TryConvertScalarTagObjectToString(value, out var stringValue))
+            if (!TryConvertScalarTagObjectToString(activityStore, value, out var stringValue))
             {
                 // Numeric values and non-empty enumerables remain on ActivityBackingStore's
                 // live metric and unrolling paths to match OtlpHelpers.SetTagObject.
@@ -665,17 +662,41 @@ namespace Datadog.Trace.Activity
                 case IReadOnlyCollection<object?> readOnlyObjects:
                     count = readOnlyObjects.Count;
                     return true;
+                case IReadOnlyCollection<bool> readOnlyBools:
+                    count = readOnlyBools.Count;
+                    return true;
+                case IReadOnlyCollection<char> readOnlyChars:
+                    count = readOnlyChars.Count;
+                    return true;
+                case IReadOnlyCollection<byte> readOnlyBytes:
+                    count = readOnlyBytes.Count;
+                    return true;
+                case IReadOnlyCollection<sbyte> readOnlySBytes:
+                    count = readOnlySBytes.Count;
+                    return true;
+                case IReadOnlyCollection<short> readOnlyShorts:
+                    count = readOnlyShorts.Count;
+                    return true;
+                case IReadOnlyCollection<ushort> readOnlyUShorts:
+                    count = readOnlyUShorts.Count;
+                    return true;
                 case IReadOnlyCollection<int> readOnlyInts:
                     count = readOnlyInts.Count;
+                    return true;
+                case IReadOnlyCollection<uint> readOnlyUInts:
+                    count = readOnlyUInts.Count;
                     return true;
                 case IReadOnlyCollection<long> readOnlyLongs:
                     count = readOnlyLongs.Count;
                     return true;
+                case IReadOnlyCollection<ulong> readOnlyULongs:
+                    count = readOnlyULongs.Count;
+                    return true;
+                case IReadOnlyCollection<float> readOnlyFloats:
+                    count = readOnlyFloats.Count;
+                    return true;
                 case IReadOnlyCollection<double> readOnlyDoubles:
                     count = readOnlyDoubles.Count;
-                    return true;
-                case IReadOnlyCollection<bool> readOnlyBools:
-                    count = readOnlyBools.Count;
                     return true;
                 default:
                     count = 0;
@@ -683,29 +704,7 @@ namespace Datadog.Trace.Activity
             }
         }
 
-        /// <summary>
-        /// Returns <paramref name="enumerable"/> unchanged when it already exposes a repeatable
-        /// collection count, or materializes non-collection/single-pass iterators once into a
-        /// repeatable snapshot keyed weakly by the original enumerable reference.
-        /// </summary>
-        internal static IEnumerable GetRepeatableEnumerable(IEnumerable enumerable)
-            => TryGetNonEnumeratedCount(enumerable, out _)
-                ? enumerable
-                : MaterializedEnumerables.GetValue(enumerable, MaterializeEnumerableCallback);
-
-        private static object?[] MaterializeEnumerable(IEnumerable enumerable)
-        {
-            List<object?>? items = null;
-            foreach (var item in enumerable)
-            {
-                items ??= new List<object?>();
-                items.Add(item);
-            }
-
-            return items is null ? Array.Empty<object?>() : items.ToArray();
-        }
-
-        private static bool TryConvertScalarTagObjectToString(object value, out string? stringValue)
+        private static bool TryConvertScalarTagObjectToString(ActivityBackingStore activityStore, object value, out string? stringValue)
         {
             switch (value)
             {
@@ -722,7 +721,7 @@ namespace Datadog.Trace.Activity
                     stringValue = null;
                     return false;
                 case IEnumerable enumerable:
-                    var repeatable = GetRepeatableEnumerable(enumerable);
+                    var repeatable = activityStore.GetRepeatableEnumerable(enumerable);
                     if (TryGetNonEnumeratedCount(repeatable, out var count) && count == 0)
                     {
                         stringValue = "[]";

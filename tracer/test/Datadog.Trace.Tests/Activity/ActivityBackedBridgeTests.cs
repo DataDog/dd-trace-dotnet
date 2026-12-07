@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Activity;
 using Datadog.Trace.Activity.DuckTypes;
@@ -1272,6 +1273,147 @@ namespace Datadog.Trace.Tests.Activity
         }
 
         [Fact]
+        public async Task AdoptedActivity_SinglePassEnumerableCacheIsSpanScopedAndSerializedUnderConcurrency()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            TracerRestorerAttribute.SetTracer(tracer);
+
+            // 1. Concurrent first readers on the same adopted span must consume a single-pass
+            // enumerable only once and all observe the full materialized values.
+            var singlePass = new CountingSinglePassEnumerable<int>([11, 22, 33]);
+            var activity1 = new SD.Activity("concurrent.read");
+            activity1.SetIdFormat(SD.ActivityIdFormat.W3C);
+            activity1.Start();
+            try
+            {
+                var handler = new DefaultActivityHandler();
+                var duck = activity1.DuckCast<IActivity6>();
+                handler.ActivityStarted("App.Source", duck);
+                var span = (Span)tracer.ActiveScope!.Span;
+                activity1.SetTag("nums", singlePass);
+
+                using var startGate = new ManualResetEventSlim(false);
+                var tasks = Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+                {
+                    startGate.Wait();
+                    return (
+                        M0: span.Tags.GetMetric("nums.0"),
+                        M1: span.Tags.GetMetric("nums.1"),
+                        M2: span.Tags.GetMetric("nums.2"));
+                })).ToArray();
+
+                startGate.Set();
+                var results = await Task.WhenAll(tasks);
+
+                singlePass.EnumerationCount.Should().Be(1);
+                foreach (var r in results)
+                {
+                    r.M0.Should().Be(11d);
+                    r.M1.Should().Be(22d);
+                    r.M2.Should().Be(33d);
+                }
+
+                activity1.Stop();
+                handler.ActivityStopped("App.Source", duck);
+
+                var exported = SerializeSingleSpan(span);
+                exported.Metrics["nums.0"].Should().Be(11d);
+                exported.Metrics["nums.1"].Should().Be(22d);
+                exported.Metrics["nums.2"].Should().Be(33d);
+                singlePass.EnumerationCount.Should().Be(1);
+            }
+            finally
+            {
+                if (!ActivityBackedFactory.IsActivityStopped(activity1))
+                {
+                    activity1.Stop();
+                }
+            }
+
+            // 2. Reusing a mutable lazy repeatable enumerable across two distinct adopted spans
+            // must yield fresh values per span (no cross-span static cache).
+            var backing = new List<string> { "span-one" };
+            IEnumerable<string> mutableLazy = YieldLive(backing);
+
+            static IEnumerable<string> YieldLive(List<string> source)
+            {
+                foreach (var item in source)
+                {
+                    yield return item;
+                }
+            }
+
+            MockSpan RunSpanWithSharedEnumerable(string name)
+            {
+                var activity = new SD.Activity(name);
+                activity.SetIdFormat(SD.ActivityIdFormat.W3C);
+                activity.Start();
+                try
+                {
+                    var handler = new DefaultActivityHandler();
+                    var duck = activity.DuckCast<IActivity6>();
+                    handler.ActivityStarted("App.Source", duck);
+                    var span = (Span)tracer.ActiveScope!.Span;
+                    activity.SetTag("dynamic.items", mutableLazy);
+
+                    activity.Stop();
+                    handler.ActivityStopped("App.Source", duck);
+                    return SerializeSingleSpan(span);
+                }
+                finally
+                {
+                    if (!ActivityBackedFactory.IsActivityStopped(activity))
+                    {
+                        activity.Stop();
+                    }
+                }
+            }
+
+            var firstExported = RunSpanWithSharedEnumerable("first.span");
+            backing.Clear();
+            backing.Add("span-two");
+            var secondExported = RunSpanWithSharedEnumerable("second.span");
+
+            firstExported.Tags.Should().ContainKey("dynamic.items.0").WhoseValue.Should().Be("span-one");
+            secondExported.Tags.Should().ContainKey("dynamic.items.0").WhoseValue.Should().Be("span-two");
+
+            // 3. A custom IReadOnlyCollection<short> (not implementing non-generic ICollection)
+            // hits the non-enumerated count fast path without being enumerated or materialized.
+            var readOnlyShorts = new ReadOnlyShortCollection([4, 8]);
+            OtlpHelpers.TryGetNonEnumeratedCount(readOnlyShorts, out var count).Should().BeTrue();
+            count.Should().Be(2);
+            readOnlyShorts.EnumerationCount.Should().Be(0);
+
+            var activity3 = new SD.Activity("readonly.shorts");
+            activity3.SetIdFormat(SD.ActivityIdFormat.W3C);
+            activity3.Start();
+            try
+            {
+                var handler = new DefaultActivityHandler();
+                var duck = activity3.DuckCast<IActivity6>();
+                handler.ActivityStarted("App.Source", duck);
+                var span = (Span)tracer.ActiveScope!.Span;
+                span.ActivityBackingStore!.GetRepeatableEnumerable(readOnlyShorts).Should().BeSameAs(readOnlyShorts);
+                readOnlyShorts.EnumerationCount.Should().Be(0);
+
+                activity3.SetTag("short.vals", readOnlyShorts);
+                activity3.Stop();
+                handler.ActivityStopped("App.Source", duck);
+
+                var exported = SerializeSingleSpan(span);
+                exported.Metrics["short.vals.0"].Should().Be(4d);
+                exported.Metrics["short.vals.1"].Should().Be(8d);
+            }
+            finally
+            {
+                if (!ActivityBackedFactory.IsActivityStopped(activity3))
+                {
+                    activity3.Stop();
+                }
+            }
+        }
+
+        [Fact]
         public async Task AdoptedActivity_LateTraceDirectiveAfterSpanAlreadyFinishedMatchesLegacyBridge()
         {
             static async Task<int?> RunLateStop(bool activityBacked)
@@ -1459,6 +1601,48 @@ namespace Datadog.Trace.Tests.Activity
                 }
 
                 _enumerated = true;
+                foreach (var item in items)
+                {
+                    yield return item;
+                }
+            }
+
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+
+        private sealed class CountingSinglePassEnumerable<T>(T[] items) : IEnumerable<T>
+        {
+            private int _enumerationCount;
+
+            public int EnumerationCount => Volatile.Read(ref _enumerationCount);
+
+            public IEnumerator<T> GetEnumerator()
+            {
+                if (Interlocked.Increment(ref _enumerationCount) > 1)
+                {
+                    yield break;
+                }
+
+                // Slight yield widens the race window if callers fail to serialize first enumeration.
+                Thread.Yield();
+                foreach (var item in items)
+                {
+                    yield return item;
+                }
+            }
+
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+
+        private sealed class ReadOnlyShortCollection(short[] items) : IReadOnlyCollection<short>
+        {
+            public int EnumerationCount { get; private set; }
+
+            public int Count => items.Length;
+
+            public IEnumerator<short> GetEnumerator()
+            {
+                EnumerationCount++;
                 foreach (var item in items)
                 {
                     yield return item;
