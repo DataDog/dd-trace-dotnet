@@ -95,7 +95,6 @@
     <ClCompile Include="clr_helper_test.cpp" />
     <ClCompile Include="dataflow_test.cpp" />
     <ClCompile Include="debugger_local_function_test.cpp" />
-    <ClCompile Include="metadata_builder_test.cpp" />
     <ClCompile Include="rejit_concurrency_test.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
@@ -111,6 +110,7 @@
     <ClCompile Include="test_link_stubs.cpp" />
     <ClCompile Include="util_test.cpp" />
     <ClCompile Include="version_struct_test.cpp" />
+    <ClCompile Include="dd_version_test.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="packages.config" />

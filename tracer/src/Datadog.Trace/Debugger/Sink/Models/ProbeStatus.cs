@@ -40,7 +40,7 @@ namespace Datadog.Trace.Debugger.Sink.Models
         public string DdSource { get; } = DebuggerTags.DDSource;
 
         [JsonProperty("service")]
-        public string Service { get; }
+        public string Service { get; init; }
 
         [JsonProperty("message")]
         public string Message { get; }

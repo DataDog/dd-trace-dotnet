@@ -35,7 +35,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
     [EditorBrowsable(EditorBrowsableState.Never)]
     public sealed class SendServiceBusMessageBatchIntegration
     {
-        private static readonly string[] DefaultProduceEdgeTags = ["direction:out", "type:servicebus"];
+        private static readonly EdgeTags DefaultProduceEdgeTags = new(["direction:out", "type:servicebus"]);
 
         /// <summary>
         /// OnMethodBegin callback
@@ -69,7 +69,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
                     ? DefaultProduceEdgeTags
                     : dataStreamsManager.GetOrCreateEdgeTags(
                         new ServiceBusEdgeTagCacheKey(entityPath!, IsConsume: false),
-                        static k => ["direction:out", $"topic:{k.EntityPath}", "type:servicebus"]);
+                        static k => new EdgeTags(["direction:out", $"topic:{k.EntityPath}", "type:servicebus"]));
                 var msgSize = dataStreamsManager.IsInDefaultState ? 0 : AzureServiceBusCommon.GetMessageSize(message);
 
                 if (messageScope?.Span is Span span)
@@ -82,7 +82,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
                 else if (!applicationProperties.ContainsKey(DataStreamsPropagationHeaders.PropagationKeyBase64))
                 {
                     var parentContext = tracer.InternalActiveScope?.Span?.Context.PathwayContext;
-                    var pathwayContext = dataStreamsManager.SetCheckpoint(parentContext, CheckpointKind.Produce, edgeTags, msgSize, 0);
+                    var pathwayContext = dataStreamsManager.SetCheckpoint(in parentContext, CheckpointKind.Produce, edgeTags, msgSize, 0);
                     dataStreamsManager.InjectPathwayContextAsBase64String(
                         pathwayContext,
                         new AzureHeadersCollectionAdapter(applicationProperties));

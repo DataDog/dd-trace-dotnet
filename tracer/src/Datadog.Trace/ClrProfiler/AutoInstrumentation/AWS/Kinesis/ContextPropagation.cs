@@ -66,7 +66,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                     var payloadSize = jsonData?.Count > 0 && record.Data != null ? record.Data.Length : 0;
                     var edgeTags = dataStreamsManager.GetOrCreateEdgeTags(
                         new KinesisEdgeTagCacheKey(streamName, IsConsume: false),
-                        static k => ["direction:out", $"topic:{k.StreamName}", "type:kinesis"]);
+                        static k => new EdgeTags(["direction:out", $"topic:{k.StreamName}", "type:kinesis"]));
                     scope.Span.SetDataStreamsCheckpoint(
                         dataStreamsManager,
                         CheckpointKind.Produce,
@@ -80,7 +80,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                     // payload was parsed to json.
                     if (payloadSize != 0 && payloadSize > MaxDsmHeaderSize)
                     {
-                        dataStreamsManager.InjectPathwayContext(scope.Span.Context.PathwayContext, adapter);
+                        dataStreamsManager.InjectPathwayContextAsBase64String(scope.Span.Context.PathwayContext, adapter);
                     }
 
                     propagatedContext = adapter.GetDictionary();

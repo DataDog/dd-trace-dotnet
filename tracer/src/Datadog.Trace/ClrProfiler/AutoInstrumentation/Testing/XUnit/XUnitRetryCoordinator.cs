@@ -80,7 +80,7 @@ internal static class XUnitRetryCoordinator
                         testCaseMetadata.PrepareForRetry();
                         if (await retryRunner.RunAsync().ConfigureAwait(false) is { } retrySummary)
                         {
-                            runSummary.Aggregate(retrySummary);
+                            runSummary.Aggregate(in retrySummary);
                         }
                         else
                         {
@@ -94,6 +94,10 @@ internal static class XUnitRetryCoordinator
                     if (testCaseMetadata is { IsQuarantinedTest: true } or { IsDisabledTest: true })
                     {
                         runSummary.HideQuarantinedOrDisabledResult();
+                    }
+                    else if (testCaseMetadata.ShouldReportAttemptToFixFailure)
+                    {
+                        runSummary.ReportFailedResult();
                     }
                     else
                     {

@@ -1,4 +1,8 @@
 services:
+  # This gets pre-pulled into CI VM images
+  testcontainers-ryuk:
+    image: testcontainers/ryuk:0.14.0@sha256:7c1a8a9a47c780ed0f983770a662f80deb115d95cce3e2daa3d12115b8cd28f0
+
   # ARM64 dependencies
   localstack_arm64:
     image: localstack/localstack:4.14.0@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a
@@ -67,6 +71,9 @@ services:
 
   cosmosdb-emulator_arm64:
     image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview@sha256:54d7bc334494c50cea867c270880671a7db080626a9732832b34c0d69342f9b0
+    # Skip the background `tdnf distro-sync` the image runs at start: it replaces the Postgres files
+    # under the running server and breaks it (Azure/azure-cosmos-db-emulator-docker#390).
+    entrypoint: ["/bin/bash", "-c", 'sed "s/^if command -v tdnf/if false \&\& command -v tdnf/" /home/cosmosdev/docker_entrypoint.sh > /tmp/entrypoint.sh && exec bash /tmp/entrypoint.sh "$$@"', "bash"]
     command: ["--protocol", "https"]
 
   stackexchangeredis_arm64:
@@ -151,11 +158,9 @@ services:
     command: mongod
 
   couchbase:
-    image: bentonam/couchbase-docker:community-5.0.1@sha256:847440848c80b95d82b12c8834856a14b1bfde854bd03b6acd0f9d0ac3484c63
-    profiles: ["group1"]
-    ports:
-      - "8091-8094:8091-8094"
-      - "11210:11210"
+    # Keep the pinned image for Testcontainers without starting it in normal Compose workflows.
+    image: couchbase:community-7.6.2@sha256:b189eeb7bebb141e5122064e6112e8178b459e2d639f37ffe97823d7a31ded81
+    profiles: ["testcontainers"]
 
   elasticsearch7:
     image: docker.elastic.co/elasticsearch/elasticsearch:7.14.1@sha256:2dcd2f31e246a8b13995ba24922da2edc3d88e65532ff301d0b92cb1be358af5
@@ -291,6 +296,9 @@ services:
   cosmosdb-emulator:
     image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview@sha256:54d7bc334494c50cea867c270880671a7db080626a9732832b34c0d69342f9b0
     profiles: ["group2"]
+    # Skip the background `tdnf distro-sync` the image runs at start: it replaces the Postgres files
+    # under the running server and breaks it (Azure/azure-cosmos-db-emulator-docker#390).
+    entrypoint: ["/bin/bash", "-c", 'sed "s/^if command -v tdnf/if false \&\& command -v tdnf/" /home/cosmosdev/docker_entrypoint.sh > /tmp/entrypoint.sh && exec bash /tmp/entrypoint.sh "$$@"', "bash"]
     command: ["--protocol", "https"]
 
   # this docker image doesn't work on arm64. It can still be tested on Mac using colima, see https://github.com/abiosoft/colima
@@ -329,7 +337,6 @@ services:
       - kafka-zookeeper
     ports:
       - "9092:9092"
-      - "9101:9101"
     restart: unless-stopped
     environment:
       KAFKA_BROKER_ID: 1
@@ -344,6 +351,7 @@ services:
       KAFKA_CONFLUENT_BALANCER_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      # Keep JMX internal: Couchbase's host-networked indexer uses host port 9101.
       KAFKA_JMX_PORT: 9101
       KAFKA_JMX_HOSTNAME: localhost
       CONFLUENT_METRICS_REPORTER_BOOTSTRAP_SERVERS: kafka-broker:29092
@@ -374,15 +382,19 @@ services:
   ProfilerIntegrationTests:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
-        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
+        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll BuildAndRunProfilerIntegrationTests
     volumes:
       - ./:/project
     cap_add:
       - SYS_PTRACE
+    # Allow reusing TIME_WAIT ports after 1 s (not default 2, which is loopback-only) so
+    # OpenLdapTests does not exhaust ephemeral ports against openldap-server:389.
+    sysctls:
+      - net.ipv4.tcp_tw_reuse=1
     environment:
       - NUKE_TELEMETRY_OPTOUT=1
       - NugetPackageDirectory=/project/${relativeNugetPackageDirectory:-packages}
@@ -426,10 +438,10 @@ services:
   IntegrationTests:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
-        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
+        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunIntegrationTests
     volumes:
       - ./:/project
@@ -469,8 +481,6 @@ services:
       - KAFKA_BROKER_HOST=kafka-broker:29092
       - AWS_SDK_HOST=localstack:4566
       - ORACLE_HOST=oracle
-      - COUCHBASE_HOST=couchbase
-      - COUCHBASE_PORT=8091
       - ASB_CONNECTION_STRING=Endpoint=sb://azureservicebus-emulator:5672;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;
       - EVENTHUBS_CONNECTION_STRING=Endpoint=sb://azure-eventhubs-emulator:5672;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;
       - EVENTGRID_TOPIC_ENDPOINT=http://azure-eventgrid-emulator:6500/samples-eventgrid-topic/api/events
@@ -479,6 +489,7 @@ services:
       - TEST_AGENT_HOST=test-agent
       - CONTAINER_HOSTNAME=http://integrationtests
       - TESTCONTAINERS_RYUK_DISABLED
+      - TESTCONTAINERS_RYUK_CONTAINER_IMAGE
       - DD_LOGGER_DD_API_KEY
       - DD_LOGGER_DD_TRACE_LOG_DIRECTORY=/project/artifacts/build_data/infra_logs
       - DD_LOGGER_DD_SERVICE
@@ -511,10 +522,10 @@ services:
   IntegrationTests.Debugger:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
-        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
+        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunDebuggerIntegrationTests
     volumes:
       - ./:/project
@@ -565,10 +576,10 @@ services:
   IntegrationTests.Serverless:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
-        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
+        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunIntegrationTests
     volumes:
       - ./:/project
@@ -624,10 +635,10 @@ services:
   ExplorationTests:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
-        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
+        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunExplorationTests
     volumes:
       - ./:/project
@@ -686,11 +697,10 @@ services:
       - rabbitmq
       - kafka-broker
       - kafka-zookeeper
-      - couchbase
       - test-agent
     environment:
       - TIMEOUT_LENGTH=120
-    command: servicestackredis:6379 stackexchangeredis:6379 stackexchangeredis-replica:6379 stackexchangeredis-single:6379 sqlserver:1433 postgres:5432 mysql:3306 mysql57:3306 rabbitmq:5672 kafka-broker:9092 kafka-zookeeper:2181 couchbase:11210 test-agent:8126 test-agent:4317 test-agent:4318
+    command: servicestackredis:6379 stackexchangeredis:6379 stackexchangeredis-replica:6379 stackexchangeredis-single:6379 sqlserver:1433 postgres:5432 mysql:3306 mysql57:3306 rabbitmq:5672 kafka-broker:9092 kafka-zookeeper:2181 test-agent:8126 test-agent:4317 test-agent:4318
 
   StartDependencies.Group2:
     image: andrewlock/wait-for-dependencies:latest@sha256:5d87561de8c019c3954298f707c1f6d7087f620a1ce36c3ec38cdfbc1ec4066e
@@ -715,13 +725,14 @@ services:
   IntegrationTests.ARM64:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
-        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
+        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunIntegrationTests
     volumes:
       - ./:/project
+      - /var/run/docker.sock:/var/run/docker.sock
     cap_add:
       - SYS_PTRACE
     environment:
@@ -732,13 +743,14 @@ services:
       - Filter=${Filter:-} #optional
       - SampleName=${SampleName:- } #optional
       - CodeCoverageEnabled=${CodeCoverageEnabled:-false}
-      - baseImage=${baseImage:-debian}
+      - baseImage=${baseImage:-ubuntu}
       - TestAllPackageVersions=${TestAllPackageVersions:-true}
       - IncludeMinorPackageVersions=${IncludeMinorPackageVersions:-false}
       - enable_crash_dumps=${enable_crash_dumps:-true}
       - Verify_DisableClipboard=true
       - DiffEngine_Disabled=true
       - TESTCONTAINERS_RYUK_DISABLED
+      - TESTCONTAINERS_RYUK_CONTAINER_IMAGE
       - DD_CLR_ENABLE_NGEN=${DD_CLR_ENABLE_NGEN:-1}
       - IncludeAllTestFrameworks
       - MONGO_HOST=mongo_arm64
@@ -821,10 +833,10 @@ services:
   IntegrationTests.ARM64.Debugger:
     build:
       context: ./tracer/build/_build/
-      dockerfile: docker/${baseImage:-debian}.dockerfile
+      dockerfile: docker/${baseImage:-ubuntu}.dockerfile
       args:
-        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
-    image: dd-trace-dotnet/${baseImage:-debian}-tester:${dotnetCoreSdkLatestVersion:-11.0.100-rc.2.26504.105}
+        - DOTNETSDK_VERSION=${dotnetCoreSdkLatestVersion:-11.0.100}
+    image: dd-trace-dotnet/${baseImage:-ubuntu}-tester:${dotnetCoreSdkLatestVersion:-11.0.100}
     command: dotnet /build/bin/Debug/_build.dll RunDebuggerIntegrationTests
     volumes:
       - ./:/project
@@ -835,7 +847,7 @@ services:
       - NugetPackageDirectory=/project/${relativeNugetPackageDirectory:-packages}
       - artifacts=/project/${relativeArtifacts:-artifacts/output}
       - framework=${framework:-netcoreapp3.1}
-      - baseImage=${baseImage:-debian}
+      - baseImage=${baseImage:-ubuntu}
       - targetplatform=${targetplatform:-x64}
       - enable_crash_dumps=${enable_crash_dumps:-true}
       - Verify_DisableClipboard=true

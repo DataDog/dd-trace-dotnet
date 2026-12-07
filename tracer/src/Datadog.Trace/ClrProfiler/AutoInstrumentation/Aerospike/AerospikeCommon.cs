@@ -47,7 +47,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Aerospike
                     tags.Key = FormatKey(key);
                     tags.Namespace = key.Ns;
                     tags.SetName = key.SetName;
-                    tags.UserKey = key.UserKey.ToString();
+                    tags.UserKey = key.UserKey?.ToString();
                 }
                 else if (target.TryDuckCast<HasKeyV8>(out var hasKeyV8))
                 {
@@ -56,7 +56,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Aerospike
                     tags.Key = FormatKey(key);
                     tags.Namespace = key.Ns;
                     tags.SetName = key.SetName;
-                    tags.UserKey = key.UserKey.ToString();
+                    tags.UserKey = key.UserKey?.ToString();
                 }
                 else if (target.TryDuckCast<HasKeys>(out var hasKeys))
                 {
@@ -116,14 +116,14 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Aerospike
             var typeName = type.Name;
             var startIndex = 0;
 
-            if (typeName.StartsWith(asyncPrefix))
+            if (typeName.StartsWithOrdinal(asyncPrefix))
             {
                 startIndex = asyncPrefix.Length;
             }
 
             var length = typeName.Length - startIndex;
 
-            if (typeName.EndsWith(commandSuffix))
+            if (typeName.EndsWithOrdinal(commandSuffix))
             {
                 length -= commandSuffix.Length;
             }

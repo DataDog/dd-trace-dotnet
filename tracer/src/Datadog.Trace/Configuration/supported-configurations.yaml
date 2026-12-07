@@ -1,5 +1,16 @@
 version: '2'
 supportedConfigurations:
+  DD_AAS_AGENT_MAX_RETRY_INTERVAL_SECONDS:
+  - implementation: A
+    scope: managed
+    type: int
+    default: '300'
+    product: AzureAppService
+    const_name: AasAgentMaxRetryIntervalSeconds
+    documentation: |-
+      Configuration key for the longest wait, in seconds, between attempts to start or restart the trace agent or
+      DogStatsD in Azure App Service. The wait starts at 2 seconds and doubles after each failed start or health-check
+      restart, up to this value. Retries never stop. Default value is 300 (5 minutes).
   DD_AAS_DOTNET_EXTENSION_VERSION:
   - implementation: A
     scope: managed
@@ -443,6 +454,17 @@ supportedConfigurations:
     product: CIVisibility
     const_name: CodeCoveragePath
     documentation: Configuration key for setting the code coverage jsons destination path.
+  DD_CIVISIBILITY_CODE_COVERAGE_PORTABLE_PDB_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'true'
+    product: CIVisibility
+    const_name: CodeCoveragePortablePdbEnabled
+    documentation: |-
+      Configuration key for writing portable PDBs when the Code Coverage collector rewrites an assembly that has a Windows PDB.
+      When disabled, the collector keeps the Windows PDB format and writes those assemblies one at a time.
+      Default value is true.
   DD_CIVISIBILITY_CODE_COVERAGE_SNK_FILEPATH:
   - implementation: A
     scope: managed
@@ -697,6 +719,17 @@ supportedConfigurations:
     documentation: |-
       Enables data streams monitoring support
       <see cref="Datadog.Trace.Configuration.TracerSettings.IsDataStreamsMonitoringEnabled"/>
+  DD_DATA_STREAMS_LEGACY_ENCODING_BEHAVIOR_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'false'
+    product: DataStreamsMonitoring
+    const_name: LegacyEncodingBehaviorEnabled
+    documentation: |-
+      Configuration key for restoring the legacy double Base64 encoding of the Data Streams pathway context in SQS and SNS messages.
+      Enable while consumers still run a tracer version older than 3.55.0.
+      <see cref="Datadog.Trace.Configuration.TracerSettings.IsDataStreamsLegacyEncodingBehaviorEnabled"/>
   DD_DATA_STREAMS_LEGACY_HEADERS:
   - implementation: A
     scope: managed
@@ -728,6 +761,7 @@ supportedConfigurations:
       Configuration key for setting DBM propagation mode
       Default value is disabled, expected values are either: disabled, service, dynamic_service or full
       dynamic_service is equivalent to service with DD_DBM_INJECT_SQL_BASEHASH=true
+      For Oracle, dynamic_service writes the Base Hash to the session ACTION instead of injecting SQL comments
       <seealso cref="Datadog.Trace.Configuration.TracerSettings.DbmPropagationMode"/>
   DD_DBM_INJECT_SQL_BASEHASH:
   - implementation: A
@@ -737,6 +771,7 @@ supportedConfigurations:
     const_name: DbmInjectSqlBasehash
     documentation: |-
       Configuration key for enabling or disabling the injection of Base Hash in SQL Comments.
+      For Oracle in service mode, the Base Hash is written to the session ACTION instead of SQL comments.
       Default value is false (disabled).
       <seealso cref="Datadog.Trace.Configuration.TracerSettings.DbmInjectSqlBasehash"/>
   DD_DIAGNOSTIC_SOURCE_ENABLED:
@@ -951,6 +986,18 @@ supportedConfigurations:
     documentation: |-
       Configuration key for the interval (in milliseconds) between flushing statuses.
       Default value is 0 (dynamic).
+      Ignored when <see cref="ConfigurationKeys.Debugger.UploadIntervalSeconds"/> is set to a valid value.
+  DD_DYNAMIC_INSTRUMENTATION_UPLOAD_INTERVAL_SECONDS:
+  - implementation: D
+    scope: managed
+    type: decimal
+    default: null
+    product: Debugger
+    const_name: UploadIntervalSeconds
+    documentation: |-
+      Configuration key for the interval (in seconds) between flushing snapshots and statuses.
+      Accepts fractions of a second, for example 0.1. 0 means dynamic. Other values are clamped to 0.1-2 seconds.
+      Takes precedence over <see cref="ConfigurationKeys.Debugger.UploadFlushInterval"/>, which is used when this key is not set or invalid.
   DD_ENV:
   - implementation: B
     scope: managed, native
@@ -1054,6 +1101,18 @@ supportedConfigurations:
     const_name: PropagateProcessTags
     documentation: |-
       Enables propagation of process-level tags across traces. Type: `boolean`. Default: `true`
+  DD_EXTERNAL_ENV:
+  - implementation: A
+    scope: managed
+    type: string
+    default: null
+    documentation: |-
+      Origin detection information injected into application containers by the Datadog Cluster Agent Admission Controller,
+      e.g. <c>it-false,cn-nginx-webserver,pu-75a2b6d5-3949-4afb-ad0d-92ff0674e759</c>.
+      When set, the value is forwarded unparsed in the <c>Datadog-External-Env</c> header on requests to the agent
+      (traces, stats, remote configuration) and to the telemetry intake, so that the agent can resolve the origin
+      container when the container id or cgroup inode are not available. Empty or invalid values are ignored.
+      This is not intended to be set manually.
   DD_GC_THREADS_CPUTIME_ENABLED:
   - implementation: A
     scope: native
@@ -1288,10 +1347,10 @@ supportedConfigurations:
       Configuration key for specifying a custom regex to obfuscate source keys.
       Default value is in TracerSettings
   DD_IAST_REDACTION_VALUE_PATTERN:
-  - implementation: C
+  - implementation: J
     scope: managed
     type: string
-    default: (?i)(?:bearer\\s+[a-z0-9\\._\\-]+|glpat-[\\w\\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|ey[I-L][\\w=\\-]+\\.ey[I-L][\\w=\\-]+(?:\\.[\\w.+/=\\-]+)?|(?:[\\-]{5}BEGIN[a-z\\s]+PRIVATE\\sKEY[\\-]{5}[^\\-]+[\\-]{5}END[a-z\\s]+PRIVATE\\sKEY[\\-]{5}|ssh-rsa\\s*[a-z0-9/\\.+]{100,})|[\\w\\.-]+@[a-zA-Z\\d\\.-]+\\.[a-zA-Z]{2,})
+    default: (?:bearer\s+[a-z0-9\._\-]+|glpat-[\w\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|ey[I-L](?:(?!ey[I-L][\w=\-])[\w=\-])+\.ey[I-L][\w=\-]+(?:\.[\w.+/=\-]+)?|(?:[\-]{5}BEGIN[a-z\s]+PRIVATE\sKEY[\-]{5}[^\-]+[\-]{5}END[a-z\s]+PRIVATE\sKEY[\-]{5}|ssh-rsa\s*[a-z0-9/\.+]{100,})|(?<![\w\.-])[\w\.-]+@[a-zA-Z\d\.-]+\.[a-zA-Z]{2,})
     product: Iast
     const_name: RedactionValuesRegex
     documentation: |-
@@ -1722,7 +1781,8 @@ supportedConfigurations:
     default: '1'
     product: Profiler
     documentation: |-
-      Bitfield selecting the heap snapshot reference tree output format: 1 (binary), 2 (JSON), or 3 (both). Defaults to 1 (binary).
+      Bitfield selecting heap snapshot reference tree behavior: 1 (binary output), 2 (JSON output),
+      and 4 (benchmark diagnostics). At least one output bit is required. Defaults to 1 (binary).
   DD_INTERNAL_PROFILING_HEAPSNAPSHOT_SKIP_TRAVERSAL:
   - implementation: A
     scope: native
@@ -1875,6 +1935,14 @@ supportedConfigurations:
     product: Profiler
     documentation: |-
       Maximum number of threads sampled per wall-time collection interval.
+  DD_INTERNAL_PROFILING_WATCHER_START_TIMEOUT:
+  - implementation: A
+    scope: native
+    type: int
+    default: '2000'
+    product: Profiler
+    documentation: |-
+      Change StackSamplerLoop thread startup timeout (in ms). Used only in testing to force a failure.
   DD_INTERNAL_SKIP_METHOD_BODY_ENABLED:
   - implementation: A
     scope: native
@@ -2433,6 +2501,7 @@ supportedConfigurations:
     documentation: |-
       Configuration key for enabling or disabling runtime metrics sent to DogStatsD.
       Default value is <c>true</c> (enabled) on .NET 6+ and <c>false</c> (disabled) otherwise.
+      Runtime metrics are always disabled when <see cref="ConfigurationKeys.OpenTelemetry.SdkDisabled"/> is <c>true</c>.
   DD_RUNTIME_METRICS_DIAGNOSTICS_METRICS_API_ENABLED:
   - implementation: A
     scope: managed
@@ -2816,6 +2885,18 @@ supportedConfigurations:
     documentation: |-
       Configuration key for toggling span pointers on AWS requests.
       Default value is true
+  DD_TRACE_AWS_LAMBDA_STRIP_CONTEXT_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'false'
+    product: Aws
+    const_name: LambdaStripContextEnabled
+    documentation: |-
+      When true, removes the _datadog trace-context carrier injected by Datadog
+      into AWS Lambda event payloads (EventBridge detail, SQS body, SNS Message)
+      before the customer handler reads them.
+      Default value is false.
   DD_TRACE_AZURE_EVENTGRID_BATCH_LINKS_ENABLED:
   - implementation: A
     scope: managed
@@ -2847,6 +2928,17 @@ supportedConfigurations:
     documentation: |-
       Controls whether Azure Functions instrumentation is enabled.
       Default is true.
+  DD_TRACE_AZURE_MESSAGING_SAMPLING_INHERITANCE_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'true'
+    const_name: AzureMessagingSamplingInheritanceEnabled
+    documentation: |-
+      Controls whether new Azure Service Bus, Event Hubs, and Event Grid receive traces inherit sampling decisions from linked producer spans.
+      Set to <c>false</c> to sample new receive traces locally while keeping span links.
+      Default value is <c>true</c>.
+      <seealso cref="Datadog.Trace.Configuration.TracerSettings.AzureMessagingSamplingInheritanceEnabled"/>
   DD_TRACE_AZURE_SERVICEBUS_BATCH_LINKS_ENABLED:
   - implementation: A
     scope: managed
@@ -3296,6 +3388,20 @@ supportedConfigurations:
       Enables Feature Flags flagevaluation track EVP events through the configured Datadog Agent.
       Default value is <c>true</c> (enabled). Disabling this does not disable flag evaluation,
       configuration fetching, experiment exposures, or span enrichment.
+  DD_FEATURE_FLAGS_EXPOSURES_DATADOG_LOGGING_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'true'
+    product: FeatureFlags
+    documentation: |-
+      Configuration key for sending feature flag exposures to Datadog.
+      Default value is <c>true</c> (enabled).
+      When <c>false</c>, the SDK sends no exposure events to Datadog. The exposure cache still
+      records, and exposure hooks registered by the application still receive every evaluation
+      with the same deduplication verdicts.
+      This stops exposures only; flag evaluation events are controlled by
+      <see cref="ConfigurationKeys.FeatureFlags.FlaggingEvaluationCountsEnabled"/>.
   DD_TRACE_KAFKA_CREATE_CONSUMER_SCOPE_ENABLED:
   - implementation: A
     scope: managed
@@ -3413,6 +3519,7 @@ supportedConfigurations:
       Enables publishing the active trace and span identifiers of each thread using the OpenTelemetry
       thread context protocol (OTEP 4947), so out-of-process readers such as the OpenTelemetry eBPF
       profiler can correlate their observations with the active trace. Linux x64 and arm64 only.
+      Enabled by default when <see cref="ConfigurationKeys.AppSec.Enabled"/> is enabled, except in serverless environments and Azure App Service.
       <seealso cref="Datadog.Trace.Configuration.TracerSettings.OtelThreadContextEnabled"/>
   DD_TRACE_OTEL_ENABLED:
   - implementation: B
@@ -3433,7 +3540,8 @@ supportedConfigurations:
     const_name: OtelSemanticsEnabled
     documentation: |-
       When enabled, suppresses all Datadog-specific data-point attributes from the traces and OTLP span metrics data points,
-      emitting only OpenTelemetry semantic-convention attributes.
+      emitting only OpenTelemetry semantic-convention attributes. Also makes 'otlp' the default value of
+      <see cref="ConfigurationKeys.OpenTelemetry.TracesExporter"/>.
   DD_TRACE_PARTIAL_FLUSH_ENABLED:
   - implementation: A
     scope: managed
@@ -3801,10 +3909,10 @@ supportedConfigurations:
       Enables support for collecting and exporting logs generated by the the OpenTelemetry Logs API.
       This feature is available starting with .NET 3.1 when using Microsoft.Extensions.Logging
   OTEL_EXPORTER_OTLP_ENDPOINT:
-  - implementation: C
+  - implementation: A
     scope: managed
     type: string
-    default: http://localhost:4317/
+    default: null
     product: OpenTelemetry
     const_name: ExporterOtlpEndpoint
     documentation: |-
@@ -3834,10 +3942,10 @@ supportedConfigurations:
       Used when <see cref="ExporterOtlpMetricsHeaders"/> is not set.
       Format: api-key=key,other=value.
   OTEL_EXPORTER_OTLP_LOGS_ENDPOINT:
-  - implementation: B
+  - implementation: A
     scope: managed
     type: string
-    default: http://localhost:4317/
+    default: null
     product: OpenTelemetry
     const_name: ExporterOtlpLogsEndpoint
     documentation: |-
@@ -3847,10 +3955,10 @@ supportedConfigurations:
       Expects values like `unix:///path/to/socket.sock` for UDS, `\\.\pipe\name` for Windows Named Pipes.
       Default values: gRPC: http://localhost:4317, HTTP: http://localhost:4318/v1/logs
   OTEL_EXPORTER_OTLP_LOGS_PROTOCOL:
-  - implementation: C
+  - implementation: D
     scope: managed
     type: string
-    default: grpc
+    default: http/protobuf
     product: OpenTelemetry
     aliases:
     - OTEL_EXPORTER_OTLP_PROTOCOL
@@ -3870,10 +3978,10 @@ supportedConfigurations:
       Takes precedence over <see cref="ExporterOtlpTimeoutMs"/>.
       Default value is 10000ms.
   OTEL_EXPORTER_OTLP_METRICS_ENDPOINT:
-  - implementation: C
+  - implementation: A
     scope: managed
     type: string
-    default: http://localhost:4317/
+    default: null
     product: OpenTelemetry
     const_name: ExporterOtlpMetricsEndpoint
     documentation: |-
@@ -3911,10 +4019,10 @@ supportedConfigurations:
       Takes precedence over <see cref="ExporterOtlpHeaders"/>.
       Format: api-key=key,other=value.
   OTEL_EXPORTER_OTLP_METRICS_PROTOCOL:
-  - implementation: C
+  - implementation: B
     scope: managed
     type: string
-    default: grpc
+    default: http/protobuf
     product: OpenTelemetry
     aliases:
     - OTEL_EXPORTER_OTLP_PROTOCOL
@@ -3949,10 +4057,10 @@ supportedConfigurations:
       Takes precedence over <see cref="ExporterOtlpTimeoutMs"/>.
       Default value is 10000ms.
   OTEL_EXPORTER_OTLP_PROTOCOL:
-  - implementation: C
+  - implementation: A
     scope: managed
     type: string
-    default: grpc
+    default: http/protobuf
     product: OpenTelemetry
     const_name: ExporterOtlpProtocol
     documentation: |-
@@ -3998,10 +4106,10 @@ supportedConfigurations:
       Takes precedence over <see cref="ExporterOtlpHeaders"/>.
       Format: api-key=key,other=value.
   OTEL_EXPORTER_OTLP_TRACES_PROTOCOL:
-  - implementation: B
+  - implementation: C
     scope: managed
     type: string
-    default: http/json
+    default: http/protobuf
     product: OpenTelemetry
     aliases:
     - OTEL_EXPORTER_OTLP_PROTOCOL
@@ -4009,7 +4117,7 @@ supportedConfigurations:
     documentation: |-
       Configuration key to set the OTLP protocol for traces export.
       Takes precedence over <see cref="ExporterOtlpProtocol"/>.
-      Valid values: http/json, http/protobuf. Default: http/json
+      Valid values: http/json, http/protobuf. Default: http/protobuf
   OTEL_EXPORTER_OTLP_TRACES_TIMEOUT:
   - implementation: B
     scope: managed
@@ -4091,13 +4199,18 @@ supportedConfigurations:
       Configuration key for a list of key-value pairs to be set as
       resource attributes. We currently map these to span tags.
   OTEL_SDK_DISABLED:
-  - implementation: B
+  - implementation: D
     scope: managed
     type: boolean
-    default: null
+    default: 'false'
     product: OpenTelemetry
     const_name: SdkDisabled
-    documentation: Configuration key for disabling the OpenTelemetry API's.
+    documentation: |-
+      Configuration key for disabling OpenTelemetry mode for every signal.
+      When set to <c>true</c> (case-insensitive), the OpenTelemetry tracing and metrics APIs,
+      OTLP export of metrics and logs, and runtime metrics are disabled, even when their own settings enable them.
+      It also sets <see cref="ConfigurationKeys.TraceEnabled"/> to false, which stops all trace export,
+      unless that key is set. Other values have no effect.
   OTEL_SERVICE_NAME:
   - implementation: B
     scope: managed
@@ -4119,6 +4232,7 @@ supportedConfigurations:
       the experimental export of traces using OTLP. The value 'none' disables
       the export of traces entirely, which is the equivalent of setting
       <see cref="ConfigurationKeys.TraceEnabled"/> to false.
+      When unset, defaults to 'otlp' if <see cref="ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled"/> is enabled.
   OTEL_TRACES_SAMPLER:
   - implementation: C
     scope: managed

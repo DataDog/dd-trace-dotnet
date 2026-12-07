@@ -15,7 +15,7 @@ stages:
 include:
   - local: .gitlab/one-pipeline.locked.yml
   - project: 'ddoghq/llm-validation-platform'
-    ref: 68250345c9e358d4345545516f4c180e0370eb76   # v0.1.5 (immutable SHA; a tag could be retargeted)
+    ref: fefb77b8fd046dc73e64a0696860c08d63b272b0   # v0.1.8 (immutable SHA; a tag could be retargeted)
     file: '/ci/llm-validation.gitlab-ci.yml'
   # MIGRATION TOUCHPOINT (GitHub org / GitLab group split):
   # GitLab does not expand top-level `variables:` inside `include:` keywords,
@@ -48,7 +48,12 @@ variables:
 "llm validation":
   variables:
     LLMVAL_PLATFORM_PROJECT: "ddoghq/llm-validation-platform"
-    LLMVAL_PLATFORM_REF: "68250345c9e358d4345545516f4c180e0370eb76"   # v0.1.5 (must match include ref above)
+    LLMVAL_PLATFORM_REF: "fefb77b8fd046dc73e64a0696860c08d63b272b0"   # v0.1.8 (must match include ref above)
+
+# Enable on demand or in a schedule with LLMVAL_SETUP_ENABLED=true.
+"llm validation (setup smoke)":
+  variables:
+    LLMVAL_SETUP_PRESET: "setup-calibration"
 
 build-windows-ci-image:
   stage: build

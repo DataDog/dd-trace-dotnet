@@ -7,10 +7,10 @@ set(CMAKE_CXX_STANDARD 20)
 # Sets compiler options
 add_compile_options(-std=c++20 -fms-extensions)
 add_compile_options(-DPAL_STDCPP_COMPAT -DPLATFORM_UNIX -DUNICODE)
-add_compile_options(-Wno-invalid-noreturn -Wno-macro-redefined -Wc++20-extensions)
+add_compile_options(-Wno-invalid-noreturn -Wno-macro-redefined)
 
 if(ISLINUX)
-    add_compile_options(-stdlib=libstdc++ -DLINUX -Wno-pragmas)
+    add_compile_options(${DD_CXX_STDLIB_COMPILE_OPTIONS} -DLINUX -Wno-pragmas)
     find_package(Threads REQUIRED)
 endif()
 
@@ -43,6 +43,7 @@ add_executable(${TEST_EXECUTABLE_NAME}
     pch.cpp
     integration_test.cpp
     version_struct_test.cpp
+    dd_version_test.cpp
     iast_util_test.cpp
     il_rewriter_eh_sort_test.cpp
     dataflow_test.cpp
@@ -57,10 +58,10 @@ add_executable(${TEST_EXECUTABLE_NAME}
     ../../src/Datadog.Tracer.Native/otel_thread_ctx.cpp
 )
 
-# Define directories includes
-target_include_directories(${TEST_EXECUTABLE_NAME}
-    PUBLIC ${googletest_SOURCE_DIR}/googlemock/include
-)
+# The semver from version.props as a string literal, so dd_version_test.cpp can check that dd_version.h
+# produces the same value. Test-only: production code derives it from the DD_VERSION_* definitions.
+target_compile_definitions(${TEST_EXECUTABLE_NAME} PRIVATE DD_EXPECTED_SEMANTIC_VERSION="${DD_SEMANTIC_VERSION}")
+target_compile_options(${TEST_EXECUTABLE_NAME} PRIVATE -Wc++20-extensions)
 
 add_dependencies(${TEST_EXECUTABLE_NAME} gtest Datadog.Tracer.Native.static coreclr)
 
@@ -70,8 +71,7 @@ target_link_libraries(${TEST_EXECUTABLE_NAME}
   gtest_main
   -static-libgcc
   -static-libstdc++
-  -lstdc++fs
-  -Wc++20-extensions
+  ${DD_CXX_FILESYSTEM_LIBRARIES}
 )
 
 if(ISLINUX)

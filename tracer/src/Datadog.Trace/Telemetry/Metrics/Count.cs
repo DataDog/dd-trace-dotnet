@@ -266,6 +266,11 @@ internal enum Count
     [TelemetryMetric<MetricTags.WafStatus>("waf.updates", isCommon: true, NS.ASM)] WafUpdates,
 
     /// <summary>
+    /// The number of errors the waf reported while loading a configuration, at init or on update
+    /// </summary>
+    [TelemetryMetric<MetricTags.WafConfigAction>("waf.config_errors", isCommon: true, NS.ASM)] WafConfigErrors,
+
+    /// <summary>
     /// Requests analyzed by ddwaf
     /// </summary>
     [TelemetryMetric<MetricTags.WafAnalysis>("waf.requests", isCommon: true, NS.ASM)] WafRequests,
@@ -321,6 +326,21 @@ internal enum Count
     /// </summary>
     [TelemetryMetric<UserEventSdk>("sdk.event", isCommon: true, NS.ASM)] UserEventSdk,
 
+    /// <summary>
+    /// Counts the requests for which API Security could not get the route, so could not consider them for schema extraction
+    /// </summary>
+    [TelemetryMetric<MetricTags.ApiSecFramework>("api_security.missing_route", isCommon: true, NS.ASM)] ApiSecMissingRoute,
+
+    /// <summary>
+    /// Counts the requests sampled by API Security for which at least one schema was extracted
+    /// </summary>
+    [TelemetryMetric<MetricTags.ApiSecFramework>("api_security.request.schema", isCommon: true, NS.ASM)] ApiSecRequestSchema,
+
+    /// <summary>
+    /// Counts the requests sampled by API Security for which no schema was extracted
+    /// </summary>
+    [TelemetryMetric<MetricTags.ApiSecFramework>("api_security.request.no_schema", isCommon: true, NS.ASM)] ApiSecRequestNoSchema,
+
 #endregion
 #region Iast Namespace
 
@@ -369,5 +389,11 @@ internal enum Count
 
     /// <summary>Unexpected hook errors isolated from customer evaluations.</summary>
     [TelemetryMetric("flagevaluation.hook.errors", isCommon: true)] FlagEvaluationHookErrors,
+
+    /// <summary>Flag selections the SDK did not send, once per process per reason.</summary>
+    [TelemetryMetric<MetricTags.FlagSelectionDroppedReason>("flag_selection.dropped", isCommon: true)] FlagSelectionDropped,
+
+    /// <summary>Flag selections the server ignored, once per process per reason.</summary>
+    [TelemetryMetric<MetricTags.FlagSelectionIgnoredReason>("flag_selection.ignored", isCommon: true)] FlagSelectionIgnored,
 #endregion
 }

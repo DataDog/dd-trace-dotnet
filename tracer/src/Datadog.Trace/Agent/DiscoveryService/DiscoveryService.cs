@@ -24,7 +24,9 @@ namespace Datadog.Trace.Agent.DiscoveryService
     /// <summary>
     /// Queries the Datadog Agent and discovers which version we are running against and which endpoints it supports.
     /// </summary>
+#pragma warning disable MA0049 // Type name should not match containing namespace - long-standing name; renaming the type or namespace would touch many files for little benefit
     internal sealed class DiscoveryService : IDiscoveryService
+#pragma warning restore MA0049
     {
         private const string SupportedDebuggerEndpoint = "debugger/v1/input";
         private const string SupportedDebuggerV2Endpoint = "debugger/v2/input";
@@ -96,7 +98,7 @@ namespace Datadog.Trace.Agent.DiscoveryService
             if (autoStartLoop)
             {
                 _discoveryTask = Task.Run(FetchConfigurationLoopAsync);
-                _discoveryTask.ContinueWith(t => Log.Error(t.Exception, "Error in discovery task"), TaskContinuationOptions.OnlyOnFaulted);
+                _ = _discoveryTask.ContinueWith(t => Log.Error(t.Exception, "Error in discovery task"), TaskContinuationOptions.OnlyOnFaulted);
             }
             else
             {

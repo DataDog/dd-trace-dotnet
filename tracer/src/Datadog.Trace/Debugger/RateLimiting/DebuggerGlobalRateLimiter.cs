@@ -21,19 +21,20 @@ namespace Datadog.Trace.Debugger.RateLimiting
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(DebuggerGlobalRateLimiter));
         private static readonly Lazy<DebuggerGlobalRateLimiter> InstanceLazy = new(() => new DebuggerGlobalRateLimiter());
 
-        private readonly Func<int, IAdaptiveSampler> _samplerFactory;
+        private readonly Func<double, IAdaptiveSampler> _samplerFactory;
         private readonly ILogRateLimiter _logRateLimiter;
         private readonly object _lifetimeLock = new();
 
         private IAdaptiveSampler _snapshotSampler;
         private bool _disposed;
 
+        // CountSnapshot needs a sampler that carries snapshots counted past the rate forward as debt.
         internal DebuggerGlobalRateLimiter()
-            : this(AdaptiveSamplerLifetime.Create, new LogRateLimiter(LogCooldownSeconds))
+            : this(BorrowingTokenBucket.Create, new LogRateLimiter(LogCooldownSeconds))
         {
         }
 
-        internal DebuggerGlobalRateLimiter(Func<int, IAdaptiveSampler> samplerFactory, ILogRateLimiter logRateLimiter)
+        internal DebuggerGlobalRateLimiter(Func<double, IAdaptiveSampler> samplerFactory, ILogRateLimiter logRateLimiter)
         {
             _samplerFactory = samplerFactory ?? throw new ArgumentNullException(nameof(samplerFactory));
             _logRateLimiter = logRateLimiter ?? throw new ArgumentNullException(nameof(logRateLimiter));
@@ -64,6 +65,11 @@ namespace Datadog.Trace.Debugger.RateLimiting
             return false;
         }
 
+        public void CountSnapshot()
+        {
+            Volatile.Read(ref _snapshotSampler).Keep();
+        }
+
         public void Initialize()
         {
             lock (_lifetimeLock)
@@ -88,8 +94,7 @@ namespace Datadog.Trace.Debugger.RateLimiting
                     return;
                 }
 
-                var configuredRate = Math.Max((int)samplesPerSecond.Value, 0);
-                ReplaceSampler(configuredRate);
+                ReplaceSampler(Math.Max(samplesPerSecond.Value, 0));
             }
         }
 
@@ -120,7 +125,9 @@ namespace Datadog.Trace.Debugger.RateLimiting
             }
         }
 
-        private void ReplaceSampler(int snapshotSamplesPerSecond)
+        // Unlike per-probe rates, every rate change replaces the bucket. It starts full and drops any debt, and later
+        // snapshots of traces kept before the change count against the new rate.
+        private void ReplaceSampler(double snapshotSamplesPerSecond)
         {
             AdaptiveSamplerLifetime.Replace(ref _snapshotSampler, _samplerFactory(snapshotSamplesPerSecond));
         }

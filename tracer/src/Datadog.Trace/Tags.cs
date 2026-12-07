@@ -539,6 +539,11 @@ namespace Datadog.Trace
         internal const string AwsQueueUrl = "aws.queue.url";
 
         /// <summary>
+        /// The OpenTelemetry name of the queue URL associated with the AWS SDK SQS span.
+        /// </summary>
+        internal const string AwsSqsQueueUrl = "aws.sqs.queue.url";
+
+        /// <summary>
         /// The rule name associated with the AWS EventBridge span.
         /// </summary>
         internal const string RuleName = "rulename";
@@ -559,14 +564,29 @@ namespace Datadog.Trace
         internal const string StreamName = "streamname";
 
         /// <summary>
+        /// The stream ARN associated with the AWS SDK Kinesis span.
+        /// </summary>
+        internal const string AwsStreamArn = "aws.stream.arn";
+
+        /// <summary>
         /// The table name associated with the AWS SDK DynamoDB span.
         /// </summary>
         internal const string TableName = "tablename";
 
         /// <summary>
+        /// The table ARN associated with the AWS SDK DynamoDB span.
+        /// </summary>
+        internal const string AwsTableArn = "aws.table.arn";
+
+        /// <summary>
         /// The state machine name associated with the AWS SDK Step Functions span.
         /// </summary>
         internal const string StateMachineName = "statemachinename";
+
+        /// <summary>
+        /// The state machine ARN associated with the AWS SDK Step Functions span.
+        /// </summary>
+        internal const string AwsStateMachineArn = "aws.state_machine.arn";
 
         /// <summary>
         /// Configures Trace Analytics.
@@ -643,24 +663,44 @@ namespace Datadog.Trace
         internal const string AzureAppServicesSubscriptionId = "aas.subscription.id";
 
         /// <summary>
-        /// The type of trigger for an azure function
+        /// The type of trigger for an azure function hosted in Azure App Service.
         /// </summary>
         internal const string AzureFunctionTriggerType = "aas.function.trigger";
 
         /// <summary>
-        /// The UI name of the azure function
+        /// The UI name of the azure function hosted in Azure App Service.
         /// </summary>
         internal const string AzureFunctionName = "aas.function.name";
 
         /// <summary>
-        /// The full method name of the azure function
+        /// The full method name of the azure function hosted in Azure App Service.
         /// </summary>
         internal const string AzureFunctionMethod = "aas.function.method";
 
         /// <summary>
-        /// The literal type of the binding for the azure function trigger
+        /// The literal type of the binding for the azure function trigger hosted in Azure App Service.
         /// </summary>
         internal const string AzureFunctionBindingSource = "aas.function.binding";
+
+        /// <summary>
+        /// The type of trigger for an azure function hosted in Azure Container Apps.
+        /// </summary>
+        internal const string AzureContainerAppFunctionTriggerType = "aca.function.trigger";
+
+        /// <summary>
+        /// The UI name of the azure function hosted in Azure Container Apps.
+        /// </summary>
+        internal const string AzureContainerAppFunctionName = "aca.function.name";
+
+        /// <summary>
+        /// The full method name of the azure function hosted in Azure Container Apps.
+        /// </summary>
+        internal const string AzureContainerAppFunctionMethod = "aca.function.method";
+
+        /// <summary>
+        /// The literal type of the binding for the azure function trigger hosted in Azure Container Apps.
+        /// </summary>
+        internal const string AzureContainerAppFunctionBindingSource = "aca.function.binding";
 
         /// <summary>
         /// Configures the origin of the trace. This tag is added during MessagePack serialization
@@ -858,6 +898,12 @@ namespace Datadog.Trace
         internal const string ProcessTruncated = "cmd.truncated";
 
         internal const string TagPropagationError = "_dd.propagation_error";
+
+        /// <summary>
+        /// Identifies the source of a span's sampling priority.
+        /// Set to "span_link" when a linked span supplies the priority, for both keep and reject decisions.
+        /// </summary>
+        internal const string SamplingPrioritySource = "_dd.sampling_priority_source";
 
         /// <summary>
         /// Marks a span as injected when DBM comment has the traceParent on it

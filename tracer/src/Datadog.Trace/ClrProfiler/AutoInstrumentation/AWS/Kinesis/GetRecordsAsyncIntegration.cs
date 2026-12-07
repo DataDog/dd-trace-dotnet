@@ -47,7 +47,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
             string? streamName = AwsKinesisCommon.StreamNameFromARN(request.StreamARN);
             if (tags is not null && streamName is not null)
             {
-                tags.StreamName = streamName;
+                AwsKinesisCommon.TagStream(tags, streamName, request.StreamARN);
             }
 
             return new CallTargetState(scope, streamName);
@@ -63,7 +63,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                 {
                     var edgeTags = dataStreamsManager.GetOrCreateEdgeTags(
                         new KinesisEdgeTagCacheKey((string)state.State, IsConsume: true),
-                        static k => ["direction:in", $"topic:{k.StreamName}", "type:kinesis"]);
+                        static k => new EdgeTags(["direction:in", $"topic:{k.StreamName}", "type:kinesis"]));
                     foreach (var o in response.Records)
                     {
                         var record = o.DuckCast<IRecord>();

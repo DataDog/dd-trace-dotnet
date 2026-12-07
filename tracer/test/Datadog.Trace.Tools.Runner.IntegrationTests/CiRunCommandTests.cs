@@ -6,7 +6,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
+using System.Text;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Ci;
 using Datadog.Trace.Ci.CiEnvironment;
@@ -22,6 +24,9 @@ using Datadog.Trace.Util.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
 using FluentAssertions;
 using FluentAssertions.Execution;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
 using Xunit;
 
 namespace Datadog.Trace.Tools.Runner.IntegrationTests
@@ -68,7 +73,8 @@ namespace Datadog.Trace.Tools.Runner.IntegrationTests
         "X_B3_TRACEID",
         "X_B3_SPANID",
         "X_B3_SAMPLED",
-        "X_B3_FLAGS")]
+        "X_B3_FLAGS",
+        "DOTNET_TEST_RUNNER")]
     public class CiRunCommandTests : BaseRunCommandTests
     {
         /// <summary>
@@ -890,6 +896,178 @@ namespace Datadog.Trace.Tools.Runner.IntegrationTests
                 }
 
                 TestOptimization.Instance.Reset();
+            }
+        }
+
+        [Theory]
+        [InlineData("Microsoft.Testing.Platform", "test", null)]
+        [InlineData("VSTest", "test", "--collect DatadogCoverage")]
+        [InlineData("Microsoft.Testing.Platform", "vstest", "/Collect:DatadogCoverage")]
+        public void RemoteInternalCoverageDoesNotInjectVstestCollectorWhenDotnetTestRunsTestingPlatform(string testRunner, string dotnetCommand, string expectedCollectorArgument)
+        {
+            PrepareRunnerSettingsInputs();
+            TestOptimization.Instance.Reset();
+            EnvironmentHelpers.SetEnvironmentVariable(Configuration.ConfigurationKeys.DebugEnabled, "1");
+            EnvironmentHelpers.SetEnvironmentVariable(Configuration.PlatformKeys.DotNetTestRunner, testRunner);
+            string command = null;
+            string arguments = null;
+            Dictionary<string, string> environmentVariables = null;
+            var settingsRequestReceived = false;
+
+            Program.CallbackForTests = (c, a, e) =>
+            {
+                command = c;
+                arguments = a;
+                environmentVariables = e;
+            };
+
+            using var agent = MockTracerAgent.Create(null, TcpPortProvider.GetOpenPort());
+            agent.EventPlatformProxyPayloadReceived += (sender, args) =>
+            {
+                if (args.Value.PathAndQuery.EndsWith("api/v2/libraries/tests/services/setting"))
+                {
+                    settingsRequestReceived = true;
+                    args.Value.Response = new MockTracerResponse(
+                        """
+                        {
+                          "data": {
+                            "id": "b5a855bffe6c0b2ae5d150fb6ad674363464c816",
+                            "type": "ci_app_tracers_test_service_settings",
+                            "attributes": {
+                              "code_coverage": false,
+                              "early_flake_detection": {
+                                "enabled": false,
+                                "slow_test_retries": {},
+                                "faulty_session_threshold": 0
+                              },
+                              "flaky_test_retries_enabled": false,
+                              "itr_enabled": true,
+                              "known_tests_enabled": false,
+                              "require_git": false,
+                              "test_management": {
+                                "enabled": false,
+                                "attempt_to_fix_retries": 0
+                              },
+                              "tests_skipping": true
+                            }
+                          }
+                        }
+                        """,
+                        200);
+                }
+            };
+
+            var agentUrl = $"http://localhost:{agent.Port}";
+            var commandLine = $"{CommandPrefix} dotnet {dotnetCommand} tests/Sample.Tests/Sample.Tests.dll --dd-env TestEnv --dd-service TestService --dd-version TestVersion --tracer-home TestTracerHome --agent-url {agentUrl}";
+
+            using var console = ConsoleHelper.Redirect();
+
+            try
+            {
+                var exitCode = Program.Main(commandLine.Split(' '));
+
+                using var scope = new AssertionScope();
+                scope.AddReportable("output", console.Output);
+
+                exitCode.Should().Be(0);
+                settingsRequestReceived.Should().BeTrue();
+                command.Should().Be("dotnet");
+                environmentVariables.Should().NotBeNull();
+                environmentVariables.Should().Contain(Configuration.ConfigurationKeys.CIVisibility.CodeCoverage, "1");
+
+                if (expectedCollectorArgument is null)
+                {
+                    arguments.Should().Be($"{dotnetCommand} tests/Sample.Tests/Sample.Tests.dll");
+                    console.Output.Should().Contain("runs with Microsoft.Testing.Platform");
+                }
+                else
+                {
+                    arguments.Should().Contain(expectedCollectorArgument);
+                    console.Output.Should().NotContain("runs with Microsoft.Testing.Platform");
+                }
+            }
+            finally
+            {
+                Program.CallbackForTests = null;
+                if (environmentVariables?.TryGetValue(Configuration.ConfigurationKeys.CIVisibility.CodeCoveragePath, out var coveragePath) == true &&
+                    Directory.Exists(coveragePath))
+                {
+                    Directory.Delete(coveragePath, recursive: true);
+                }
+
+                TestOptimization.Instance.Reset();
+            }
+        }
+
+        [Fact]
+        public void RemoteInternalCoverageRewritesTestModulesWhenDotnetTestRunsTestingPlatform()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "dd-mtp-ci-run-" + Path.GetRandomFileName());
+            var output = Directory.CreateDirectory(Path.Combine(root, "Tests", "bin", "Release", "net8.0")).FullName;
+            var tracerHome = Directory.CreateDirectory(Path.Combine(root, "home")).FullName;
+            var assemblyPath = Path.Combine(output, "CoverageTarget.dll");
+            CompileAssemblyWithPortablePdb(assemblyPath, "namespace CoverageTarget { public static class Calculator { public static int Add(int a, int b) => a + b; } }");
+
+            foreach (var folder in new[] { "net461", "netstandard2.0", "netcoreapp3.1", "net6.0" })
+            {
+                var tracerAssembly = typeof(Tracer).Assembly.Location;
+                File.Copy(tracerAssembly, Path.Combine(Directory.CreateDirectory(Path.Combine(tracerHome, folder)).FullName, Path.GetFileName(tracerAssembly)));
+            }
+
+            var originalAssembly = File.ReadAllBytes(assemblyPath);
+
+            PrepareRunnerSettingsInputs();
+            TestOptimization.Instance.Reset();
+            EnvironmentHelpers.SetEnvironmentVariable(Configuration.ConfigurationKeys.DebugEnabled, "1");
+            EnvironmentHelpers.SetEnvironmentVariable(Configuration.ConfigurationKeys.CIVisibility.CodeCoverage, "1");
+            EnvironmentHelpers.SetEnvironmentVariable(Configuration.PlatformKeys.DotNetTestRunner, "Microsoft.Testing.Platform");
+            string arguments = null;
+            Dictionary<string, string> environmentVariables = null;
+
+            Program.CallbackForTests = (c, a, e) =>
+            {
+                arguments = a;
+                environmentVariables = e;
+            };
+
+            using var agent = MockTracerAgent.Create(null, TcpPortProvider.GetOpenPort());
+            string[] childCommand = ["dotnet", "test", "--test-modules", "**/CoverageTarget.dll", "--root-directory", root];
+            var commandLine = new List<string> { "ci", "run", "--dd-env", "TestEnv", "--dd-service", "TestService", "--dd-version", "TestVersion", "--tracer-home", tracerHome, "--agent-url", $"http://localhost:{agent.Port}", "--" };
+            commandLine.AddRange(childCommand);
+
+            using var console = ConsoleHelper.Redirect();
+
+            try
+            {
+                var exitCode = Program.Main(commandLine.ToArray());
+
+                using var scope = new AssertionScope();
+                scope.AddReportable("output", console.Output);
+
+                exitCode.Should().Be(0);
+                arguments.Should().NotContain("--collect").And.NotContain("--test-adapter-path");
+                console.Output.Should().NotContain("couldn't be rewritten");
+                File.ReadAllBytes(assemblyPath).Should().NotEqual(originalAssembly);
+                File.Exists(Path.Combine(output, "Datadog.Trace.dll")).Should().BeTrue();
+            }
+            finally
+            {
+                Program.CallbackForTests = null;
+                if (environmentVariables?.TryGetValue(Configuration.ConfigurationKeys.CIVisibility.CodeCoveragePath, out var coveragePath) == true &&
+                    Directory.Exists(coveragePath))
+                {
+                    Directory.Delete(coveragePath, recursive: true);
+                }
+
+                TestOptimization.Instance.Reset();
+                try
+                {
+                    Directory.Delete(root, recursive: true);
+                }
+                catch
+                {
+                    // best effort
+                }
             }
         }
 
@@ -2913,6 +3091,31 @@ namespace Datadog.Trace.Tools.Runner.IntegrationTests
             result.FinalXml.Should().Contain($"""<line number="{SimplePassTestCoveredLine}" hits="1" />""");
             result.TestSession.Metrics.Should().Contain(new KeyValuePair<string, double>(CodeCoverageTags.PercentageOfTotalLines, 100));
             result.TestSession.Meta.Should().Contain(CodeCoverageTags.Backfilled, "true");
+        }
+
+        /// <summary>
+        /// Compiles a library with a portable PDB next to it, which is what the coverage rewriter needs.
+        /// </summary>
+        private static void CompileAssemblyWithPortablePdb(string assemblyPath, string source)
+        {
+            var frameworkDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location);
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+                            .Split(Path.PathSeparator)
+                            .Where(path => path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+                                           string.Equals(Path.GetDirectoryName(path), frameworkDirectory, StringComparison.OrdinalIgnoreCase))
+                            .Select(path => MetadataReference.CreateFromFile(path));
+            var compilation = CSharpCompilation.Create(
+                Path.GetFileNameWithoutExtension(assemblyPath),
+                [CSharpSyntaxTree.ParseText(source, path: "Source.cs", encoding: Encoding.UTF8)],
+                references,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+            var pdbPath = Path.ChangeExtension(assemblyPath, ".pdb");
+            using var assemblyStream = File.Create(assemblyPath);
+            using var pdbStream = File.Create(pdbPath);
+            var result = compilation.Emit(assemblyStream, pdbStream, options: new EmitOptions(debugInformationFormat: DebugInformationFormat.PortablePdb, pdbFilePath: pdbPath));
+            result.Diagnostics.Should().NotContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+            result.Success.Should().BeTrue();
         }
 
         /// <summary>

@@ -9,7 +9,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.Transports;
@@ -126,7 +125,7 @@ internal sealed partial class TestOptimizationClient
         var temporaryFolder = string.Empty;
         var temporaryPath = Path.GetTempFileName();
 
-        var getObjectsArguments = "rev-list --objects --no-object-names --filter=blob:none --since=\"1 month ago\" HEAD " + string.Join(" ", commitsToExclude.Select(c => "^" + c)) + " " + string.Join(" ", commitsToInclude);
+        var getObjectsArguments = "rev-list --objects --no-object-names --filter=blob:none --since=\"1 month ago\" HEAD " + string.Join(' ', commitsToExclude.Select(c => "^" + c)) + " " + string.Join(' ', commitsToInclude);
         var getObjectsCommand = GitCommandHelper.RunGitCommand(_workingDirectory, getObjectsArguments, MetricTags.CIVisibilityCommands.GetObjects);
         if (string.IsNullOrEmpty(getObjectsCommand?.Output))
         {
@@ -137,16 +136,7 @@ internal sealed partial class TestOptimizationClient
 
         // Sanitize object list (on some cases we get a "fatal: expected object ID, got garbage" error because the object list has invalid escape chars)
         var objectsOutput = getObjectsCommand!.Output;
-        var matches = ShaRegex.Matches(objectsOutput);
-        var lstObjectsSha = new List<string>(matches.Count);
-        foreach (Match? match in matches)
-        {
-            if (match is not null)
-            {
-                lstObjectsSha.Add(match.Value);
-            }
-        }
-
+        var lstObjectsSha = GetLowercaseHexRuns(objectsOutput);
         if (lstObjectsSha.Count == 0)
         {
             // If not objects has been returned we skip the pack + upload.
@@ -154,7 +144,7 @@ internal sealed partial class TestOptimizationClient
             return new ObjectPackFilesResult([], temporaryFolder);
         }
 
-        objectsOutput = string.Join("\n", lstObjectsSha) + "\n";
+        objectsOutput = string.Join('\n', lstObjectsSha) + "\n";
 
         Log.Debug<int>("TestOptimizationClient: Packing {NumObjects} objects...", lstObjectsSha.Count);
         var getPacksArguments = $"pack-objects --compression=9 --max-pack-size={MaxPackFileSizeInMb}m \"{temporaryPath}\"";

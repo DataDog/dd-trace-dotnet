@@ -4,16 +4,19 @@
 // </copyright>
 
 #nullable enable
-using System.Collections.Generic;
 using Datadog.Trace.Ci.Coverage.Backfill;
 
 namespace Datadog.Trace.Ci;
 
 internal interface ITestOptimizationSkippableFeature : ITestOptimizationFeature
 {
+    /// <summary>
+    /// Starts the unscoped skippable-tests request if it hasn't started yet, then waits for the pending requests.
+    /// Test framework integrations call it before running a test module, so only processes that run tests send the request.
+    /// </summary>
     void WaitForSkippableTaskToFinish();
 
-    IList<SkippableTest> GetSkippableTestsFromSuiteAndName(string suite, string name, string? moduleName = null);
+    SkippableTestCollection GetSkippableTestsFromSuiteAndName(string suite, string name, string? moduleName = null);
 
     bool HasSkippableTests();
 

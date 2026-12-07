@@ -11,17 +11,20 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
     [XunitTestCaseDiscoverer("Datadog.Profiler.IntegrationTests.Xunit.TestAppFrameworkDiscover", "Datadog.Profiler.IntegrationTests")]
     internal class TestAppFact : FactAttribute
     {
-        public TestAppFact(string appAssembly, string[] frameworks = null)
+        public TestAppFact(TestApplication application, params TestFramework[] frameworks)
         {
-            AppAssembly = appAssembly;
-            AppName = appAssembly;
-            Frameworks = frameworks;
+            Application = application;
+            SelectedFrameworks = frameworks ?? [];
         }
 
-        public string AppAssembly { get; }
+        public TestApplication Application { get; }
 
-        public string AppName { get; set; }
+        public TestFramework[] SelectedFrameworks { get; }
 
-        public string[] Frameworks { get; set; }
+        public TestFramework MinimumFramework { get; set; }
+
+        public TestFramework MaximumFramework { get; set; }
+
+        public TestFramework[] ExcludedFrameworks { get; set; }
     }
 }
