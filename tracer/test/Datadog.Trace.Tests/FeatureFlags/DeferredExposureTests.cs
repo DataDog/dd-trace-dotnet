@@ -276,7 +276,7 @@ public class DeferredExposureTests
     }
 
     [Fact]
-    public void DependencyTelemetryCrossesDeferredBoundaryOnceAndReceivesCommitVerdict()
+    public void ExtendedEvaluationDetailsCrossDeferredBoundaryOnceAndReceiveCommitVerdict()
     {
         var flags = Flags(doLog: true);
         var root = DependentRoot(doLog: true);
@@ -288,47 +288,40 @@ public class DeferredExposureTests
         var evaluation = module.Evaluate("root", FeatureFlagsValueType.String, "default", "user", null, deferExposure: true);
 
         var metadata = evaluation.FlagMetadata.Should().BeOfType<DeferredExposureMetadata>().Subject;
-        var dependency = metadata.DependencyTelemetry.Should().ContainSingle("memoized prerequisites cross the boundary once").Subject;
-        dependency["flagKey"].Should().Be("flag");
-        dependency["exposureEligible"].Should().Be(true);
-        dependency["exposureCommitted"].Should().Be(false);
+        var dependency = Decode(metadata).ParentEvaluations.Should().ContainSingle("memoized prerequisites cross the boundary once").Subject;
+        dependency.FlagKey.Should().Be("flag");
+        dependency.IsPresentInAssignment.Should().BeTrue();
+        dependency.ExposureCacheHit.Should().BeNull();
 
         module.CommitExposure(metadata).Should().Be(ExposureCommitResult.New);
-        dependency["exposureCommitted"].Should().Be(true);
-        dependency["exposureCacheHit"].Should().Be(false);
+        Decode(metadata).ParentEvaluations.Single().ExposureCacheHit.Should().BeFalse();
     }
 
     [Fact]
-    public void DependencyExposureVerdictUsesTheAttachedMemoizedRecordIndex()
+    public void ExtendedEvaluationDetailsUpdateOnlySelectedParentVerdicts()
     {
-        var first = new Dictionary<string, object?>
+        var details = new ExtendedEvaluationDetails
         {
-            ["flagKey"] = "dependency",
-            ["exposureEligible"] = true,
-            ["exposureCommitted"] = false,
+            ParentEvaluations =
+            [
+                new ParentEvaluationDetails { FlagKey = "selected", Reason = "SPLIT", DoLog = true, IsPresentInAssignment = true },
+                new ParentEvaluationDetails { FlagKey = "rejected", Reason = "SPLIT", DoLog = true, IsPresentInAssignment = false },
+            ],
         };
-        var duplicate = new Dictionary<string, object?>
+        var metadata = new Dictionary<string, string>
         {
-            ["flagKey"] = "dependency",
-            ["exposureEligible"] = true,
-            ["exposureCommitted"] = false,
+            [FeatureFlagMetadataKeys.ExtendedEvaluationDetails] = ExtendedEvaluationDetailsCodec.Encode(details)!,
         };
-        var telemetry = Enumerable.Range(0, 1_000)
-                                  .Select(i => (IDictionary<string, object?>)new Dictionary<string, object?> { ["flagKey"] = $"other-{i}" })
-                                  .Prepend(first)
-                                  .Append(duplicate)
-                                  .ToList();
-        var metadata = new DeferredExposureMetadata();
-        metadata.SetDependencyTelemetry(telemetry);
 
-        // Changing the lookup key after attachment proves the commit path uses the bounded index
-        // rather than rescanning every record for every exposure.
-        first["flagKey"] = "changed-after-attachment";
-        metadata.RecordDependencyExposureResult("dependency", ExposureRecordResult.New);
+        ExtendedEvaluationDetailsCodec.UpdateExposureCacheVerdicts(metadata, new Dictionary<string, bool>
+        {
+            ["selected"] = true,
+            ["rejected"] = true,
+        });
 
-        first["exposureCommitted"].Should().Be(true);
-        first["exposureCacheHit"].Should().Be(false);
-        duplicate["exposureCommitted"].Should().Be(false, "memoized prerequisites attach one canonical record");
+        var updated = Decode(metadata).ParentEvaluations;
+        updated.Single(parent => parent.FlagKey == "selected").ExposureCacheHit.Should().BeTrue();
+        updated.Single(parent => parent.FlagKey == "rejected").ExposureCacheHit.Should().BeNull();
     }
 
     [Fact]
@@ -347,7 +340,7 @@ public class DeferredExposureTests
             deferExposure: true);
 
         var metadata = evaluation.FlagMetadata.Should().BeOfType<DeferredExposureMetadata>().Subject;
-        metadata.DependencyTelemetry.Should().BeEmpty("the prerequisite was short-circuited");
+        metadata.Should().NotContainKey(FeatureFlagMetadataKeys.ExtendedEvaluationDetails, "the prerequisite was short-circuited");
         metadata.IsPending.Should().BeTrue("a provider After hook must decide whether to commit the root exposure");
         module.HasExposureApi.Should().BeFalse("nothing is published before the provider commits");
 
@@ -363,13 +356,12 @@ public class DeferredExposureTests
         var evaluation = module.Evaluate("root", FeatureFlagsValueType.String, "default", "user", null, deferExposure: true);
 
         evaluation.Error.Should().Be("GENERAL");
-        var metadata = evaluation.FlagMetadata.Should().BeOfType<DeferredExposureMetadata>().Subject;
-        metadata.IsPending.Should().BeFalse();
-        var dependency = metadata.DependencyTelemetry.Should().ContainSingle().Subject;
-        dependency["flagKey"].Should().Be("flag");
-        dependency["errorCode"].Should().Be("FLAG_NOT_FOUND");
-        dependency["errorMessage"].Should().Be("prerequisite flag is missing");
-        dependency.Keys.Should().NotContain("exposureEligible");
+        var metadata = evaluation.FlagMetadata!;
+        var dependency = Decode(metadata).ParentEvaluations.Should().ContainSingle().Subject;
+        dependency.FlagKey.Should().Be("flag");
+        dependency.ErrorCode.Should().Be("FLAG_NOT_FOUND");
+        dependency.SanitizedErrorMessage.Should().Be("prerequisite flag is missing");
+        dependency.IsPresentInAssignment.Should().BeFalse();
     }
 
     [Fact]
@@ -385,14 +377,14 @@ public class DeferredExposureTests
         var evaluation = module.Evaluate("root", FeatureFlagsValueType.String, "default", "user", null, deferExposure: true);
 
         evaluation.Error.Should().Be("GENERAL");
-        var dependencies = evaluation.FlagMetadata.Should().BeOfType<DeferredExposureMetadata>().Subject.DependencyTelemetry!;
-        dependencies.Select(dependency => dependency["flagKey"]).Should().BeEquivalentTo(new object?[] { "middle", "flag" });
-        var propagated = dependencies.Single(dependency => Equals(dependency["flagKey"], "middle"));
-        propagated["errorCode"].Should().Be("GENERAL");
-        propagated["errorMessage"].Should().Be("prerequisite flag is missing");
-        var missing = dependencies.Single(dependency => Equals(dependency["flagKey"], "flag"));
-        missing["errorCode"].Should().Be("FLAG_NOT_FOUND");
-        missing["errorMessage"].Should().Be("prerequisite flag is missing");
+        var dependencies = Decode(evaluation.FlagMetadata!).ParentEvaluations;
+        dependencies.Select(dependency => dependency.FlagKey).Should().BeEquivalentTo(new[] { "middle", "flag" });
+        var propagated = dependencies.Single(dependency => dependency.FlagKey == "middle");
+        propagated.ErrorCode.Should().Be("GENERAL");
+        propagated.SanitizedErrorMessage.Should().Be("prerequisite flag is missing");
+        var missing = dependencies.Single(dependency => dependency.FlagKey == "flag");
+        missing.ErrorCode.Should().Be("FLAG_NOT_FOUND");
+        missing.SanitizedErrorMessage.Should().Be("prerequisite flag is missing");
     }
 
     [Fact]
@@ -448,6 +440,9 @@ public class DeferredExposureTests
         module.ApplyConfiguration(new ServerConfiguration { Flags = Flags(doLog: true) }).Should().BeTrue();
         return module;
     }
+
+    private static ExtendedEvaluationDetails Decode(IDictionary<string, string> metadata)
+        => ExtendedEvaluationDetailsCodec.Decode(metadata[FeatureFlagMetadataKeys.ExtendedEvaluationDetails])!;
 
     private static FeatureFlagsModule Module(FlagCollection flags)
     {

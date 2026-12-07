@@ -249,7 +249,8 @@ public class FlagEvaluationModuleTests(ITestOutputHelper output)
             var evaluation = module.Evaluate("root", FeatureFlagsValueType.String, "fallback", "subject", attributes, deferExposure: true, reportRootEvaluation: true);
 
             evaluation.Value.Should().Be("value");
-            attributes.WasEnumerated.Should().BeTrue("the provider consumes the detached dependency batch independently of EVP admission");
+            attributes.WasEnumerated.Should().BeFalse("the stateless parent envelope never contains the customer Evaluation Context");
+            evaluation.FlagMetadata.Should().ContainKey(FeatureFlagMetadataKeys.ExtendedEvaluationDetails);
             evaluation.FlagMetadata!.Should().NotContainKey(FeatureFlagMetadataKeys.PendingExposure);
             module.CommitExposure(evaluation.FlagMetadata).Should().Be(ExposureCommitResult.NothingPending);
         }
