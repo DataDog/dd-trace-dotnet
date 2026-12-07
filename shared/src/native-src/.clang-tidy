@@ -1,0 +1,7 @@
+---
+# Same configuration as profiler/.clang-tidy.
+Checks:            '-*,readability-*,clang-analyzer-*,cppcoreguidelines-*,-clang-analyzer-osx*,-clang-analyzer-optin.osx*,-cppcoreguidelines-avoid-magic-numbers,-cppcoreguidelines-pro-type-vararg,-readability-braces-around-statements'
+WarningsAsErrors:  ''
+# Report only our headers: third-party headers are excluded.
+HeaderFilterRegex: '/(profiler/src|shared/src/native-src)/'
+FormatStyle:       'file'
