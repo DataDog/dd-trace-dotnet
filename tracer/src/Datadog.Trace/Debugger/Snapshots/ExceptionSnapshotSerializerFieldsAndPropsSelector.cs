@@ -21,11 +21,11 @@ namespace Datadog.Trace.Debugger.Snapshots
             nameof(Exception.HelpLink),
             nameof(Exception.Source));
 
-        // Message, StackTrace, Source and HelpLink are virtual. When their getters could run customer code, the message
-        // is read from its field and the other three are left out.
-        private static readonly MemberInfo[] NonVirtualMembers = Redaction.ExceptionMessageField is { } messageField
-            ? [.. GetProperties(nameof(Exception.InnerException), nameof(Exception.HResult)), messageField]
-            : GetProperties(nameof(Exception.InnerException), nameof(Exception.HResult));
+        // When the overridable members could run customer code, the serializer doesn't call them, so the message is also read
+        // from its field.
+        private static readonly MemberInfo[] MembersWithMessageField = Redaction.ExceptionMessageField is { } messageField
+            ? [.. Members, messageField]
+            : Members;
 
         internal override bool IsApplicable(Type type)
         {
@@ -37,7 +37,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             object source,
             CancellationTokenSource cts)
         {
-            var members = source is Exception exception && Redaction.CanCallExceptionMembers(exception) ? Members : NonVirtualMembers;
+            var members = source is Exception exception && Redaction.CanCallExceptionMembers(exception) ? Members : MembersWithMessageField;
 
             // Remove the fields declared on System.Exception - they are not interesting.
             var fields = base.GetFieldsAndProps(type, source, cts)

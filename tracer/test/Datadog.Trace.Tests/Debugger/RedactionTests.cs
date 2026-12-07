@@ -516,6 +516,7 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Theory]
+        [InlineData("<password>k__BackingField", true)]
         [InlineData("<password>5__2", true)]
         [InlineData("<>3__password", true)]
         [InlineData("<password>P", true)]
@@ -525,6 +526,12 @@ namespace Datadog.Trace.Tests.Debugger
         public void IsRedactedKeyword_CompilerGeneratedFieldName_ChecksTheSourceName(string fieldName, bool expected)
         {
             new Redaction().IsRedactedKeyword(fieldName).Should().Be(expected);
+        }
+
+        [Fact]
+        public void IsRedactedDataKey_CompilerGeneratedShape_ChecksTheWholeKey()
+        {
+            new Redaction().IsRedactedDataKey("<password>5__2").Should().BeFalse();
         }
 
         [Fact]

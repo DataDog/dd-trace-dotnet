@@ -511,17 +511,17 @@ namespace Datadog.Trace.Debugger.Snapshots
         /// <summary>
         /// Checks an identifier from probed code, such as a variable, field or property name.
         /// </summary>
-        internal bool IsRedactedKeyword(string name) => IsRedactedName(name, ref _keywordCache);
+        internal bool IsRedactedKeyword(string name) => IsRedactedName(name, ref _keywordCache, isIdentifier: true);
 
         /// <summary>
         /// Checks a key taken from customer data, such as a dictionary key. Data keys have their own cache
         /// so that unique keys cannot keep resetting the identifier cache.
         /// </summary>
-        internal bool IsRedactedDataKey(string? key) => IsRedactedName(key, ref _dataKeyCache);
+        internal bool IsRedactedDataKey(string? key) => IsRedactedName(key, ref _dataKeyCache, isIdentifier: false);
 
         internal bool CheckForRedactedKeyword(string keyword)
         {
-            return TryNormalize(GetSourceName(keyword), _maxKeywordLength, out var result) && _redactKeywords.Contains(result);
+            return TryNormalize(keyword, _maxKeywordLength, out var result) && _redactKeywords.Contains(result);
         }
 
         internal bool ShouldRedact(string name, Type type, out RedactionReason redactionReason)
@@ -545,8 +545,9 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal bool ShouldRedactDataKey(string? key, Type type)
             => IsRedactedDataKey(key) || IsRedactedType(type);
 
-        // C# compiler-generated fields wrap the source name: <password>5__2 (async local), <>3__password (iterator
-        // argument), <password>P (primary constructor parameter) and <password>i__Field (anonymous type property).
+        // C# compiler-generated fields wrap the source name: <password>k__BackingField (auto-property), <password>5__2
+        // (async local), <>3__password (iterator argument), <password>P (primary constructor parameter) and
+        // <password>i__Field (anonymous type property).
         private static string GetSourceName(string name)
         {
             if (name.Length < 3 || name[0] != '<')
@@ -651,7 +652,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             return c is '_' or '-' or '$' or '@';
         }
 
-        private bool IsRedactedName(string? name, ref RedactionCache<string> cacheField)
+        private bool IsRedactedName(string? name, ref RedactionCache<string> cacheField, bool isIdentifier)
         {
             if (StringUtil.IsNullOrEmpty(name))
             {
@@ -665,7 +666,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                     Log.Debug("Name length {Length} exceeds {MaxLength} characters, so its redaction result is not cached. Further occurrences are not logged.", name.Length, property1: MaxCachedNameLength);
                 }
 
-                return CheckForRedactedKeyword(name);
+                return CheckName(name, isIdentifier);
             }
 
             var cache = Volatile.Read(ref cacheField);
@@ -674,9 +675,15 @@ namespace Datadog.Trace.Debugger.Snapshots
                 return redacted;
             }
 
-            redacted = CheckForRedactedKeyword(name);
+            redacted = CheckName(name, isIdentifier);
             cache.AddOrReplace(ref cacheField, name, redacted);
             return redacted;
+        }
+
+        // Data keys come from customer data, so only an identifier is checked by the source name it may wrap.
+        private bool CheckName(string name, bool isIdentifier)
+        {
+            return CheckForRedactedKeyword(isIdentifier ? GetSourceName(name) : name);
         }
 
         internal void SetConfig(HashSet<string> redactedIdentifiers, HashSet<string> redactedExcludedIdentifiers, HashSet<string> redactedTypes)

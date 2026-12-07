@@ -34,6 +34,10 @@
                     "type": "String",
                     "value": "Same length."
                   },
+                  "HelpLink": {
+                    "notCapturedReason": "customerCode",
+                    "type": "String"
+                  },
                   "HResult": {
                     "type": "Int32",
                     "value": "-2146233088"
@@ -41,7 +45,16 @@
                   "InnerException": {
                     "isNull": "true",
                     "type": "Exception"
-                  }
+                  },
+                  "Message": {
+                    "notCapturedReason": "customerCode",
+                    "type": "String"
+                  },
+                  "Source": {
+                    "notCapturedReason": "customerCode",
+                    "type": "String"
+                  },
+                  "StackTrace": "ScrubbedValue"
                 },
                 "type": "IntentionalDebuggerException"
               },

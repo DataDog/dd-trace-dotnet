@@ -241,9 +241,9 @@ namespace Datadog.Trace.Tests.Debugger
             var fields = GetLocalToken(new UriFieldsHolder(subclass))["fields"];
 
             subclass.ToStringCallCount.Should().Be(0);
-            AssertCapturedByFields(fields?["Subclass"], nameof(ToStringSpyUri));
-            AssertCapturedByFields(fields?["SubclassAsObject"], nameof(ToStringSpyUri));
-            var plainValue = fields?["Plain"]?.Value<string>("value");
+            AssertCapturedByFields(fields["Subclass"], nameof(ToStringSpyUri));
+            AssertCapturedByFields(fields["SubclassAsObject"], nameof(ToStringSpyUri));
+            var plainValue = fields["Plain"].Value<string>("value");
             plainValue.Should().Be("https://example.com/plain");
         }
 
@@ -255,9 +255,9 @@ namespace Datadog.Trace.Tests.Debugger
             var fields = GetLocalToken(new StackTraceFieldsHolder(subclass))["fields"];
 
             subclass.ToStringCallCount.Should().Be(0);
-            AssertCapturedByFields(fields?["Subclass"], nameof(ToStringSpyStackTrace));
-            AssertCapturedByFields(fields?["SubclassAsObject"], nameof(ToStringSpyStackTrace));
-            var plain = fields?["Plain"];
+            AssertCapturedByFields(fields["Subclass"], nameof(ToStringSpyStackTrace));
+            AssertCapturedByFields(fields["SubclassAsObject"], nameof(ToStringSpyStackTrace));
+            var plain = fields["Plain"];
             plain.Should().NotBeNull();
             plain["value"].Should().NotBeNull();
             plain["fields"].Should().BeNull();
@@ -271,12 +271,15 @@ namespace Datadog.Trace.Tests.Debugger
             var fields = GetLocalToken(exception)["fields"];
 
             exception.VirtualMemberCallCount.Should().Be(0);
-            fields?["_message"]?.Value<string>("value").Should().Be("constructed-message");
-            fields?["HResult"].Should().NotBeNull();
-            fields?["Message"].Should().BeNull();
-            fields?["StackTrace"].Should().BeNull();
-            fields?["Source"].Should().BeNull();
-            fields?["HelpLink"].Should().BeNull();
+            fields["_message"].Value<string>("value").Should().Be("constructed-message");
+            fields["HResult"].Should().NotBeNull();
+            fields["InnerException"].Should().NotBeNull();
+            fields["InnerException"]["notCapturedReason"].Should().BeNull();
+            string[] skippedMembers = ["Message", "StackTrace", "Source", "HelpLink"];
+            foreach (var member in skippedMembers)
+            {
+                fields[member].Value<string>("notCapturedReason").Should().Be("customerCode");
+            }
         }
 
         [Fact]
@@ -287,8 +290,8 @@ namespace Datadog.Trace.Tests.Debugger
             var capture = GetThrownExceptionCapture(exception);
 
             exception.VirtualMemberCallCount.Should().Be(0);
-            capture?["throwable"]?.Value<string>("message").Should().Be("constructed-message");
-            capture?["locals"]?["@exception"]?["fields"]?["_message"]?.Value<string>("value").Should().Be("constructed-message");
+            capture["throwable"].Value<string>("message").Should().Be("constructed-message");
+            capture["locals"]["@exception"]["fields"]["_message"].Value<string>("value").Should().Be("constructed-message");
         }
 
         [Fact]
@@ -299,8 +302,8 @@ namespace Datadog.Trace.Tests.Debugger
             var fields = GetLocalToken(new ExceptionFieldsHolder(exception))["fields"];
 
             exception.VirtualMemberCallCount.Should().Be(0);
-            AssertCapturedByFields(fields?["AsException"], nameof(SideEffectException));
-            AssertCapturedByFields(fields?["AsObject"], nameof(SideEffectException));
+            AssertCapturedByFields(fields["AsException"], nameof(SideEffectException));
+            AssertCapturedByFields(fields["AsObject"], nameof(SideEffectException));
         }
 
         [Fact]
@@ -311,12 +314,16 @@ namespace Datadog.Trace.Tests.Debugger
             var fields = GetLocalToken(exception)["fields"];
             var capture = GetThrownExceptionCapture(exception);
 
-            fields?["Message"]?.Value<string>("value").Should().StartWith("boom").And.Contain("5");
-            fields?["StackTrace"].Should().NotBeNull();
-            fields?["Source"].Should().NotBeNull();
-            fields?["HelpLink"].Should().NotBeNull();
-            fields?["_message"].Should().BeNull();
-            capture?["throwable"]?.Value<string>("message").Should().Be(exception.Message);
+            fields["Message"].Value<string>("value").Should().StartWith("boom").And.Contain("5");
+            string[] readMembers = ["StackTrace", "Source", "HelpLink", "InnerException"];
+            foreach (var member in readMembers)
+            {
+                fields[member].Should().NotBeNull();
+                fields[member]["notCapturedReason"].Should().BeNull();
+            }
+
+            fields["_message"].Should().BeNull();
+            capture["throwable"].Value<string>("message").Should().Be(exception.Message);
         }
 
         [Fact]
@@ -330,7 +337,7 @@ namespace Datadog.Trace.Tests.Debugger
 
             actualValue.ToStringCallCount.Should().Be(0);
             inner.VirtualMemberCallCount.Should().Be(0);
-            fields?["OutOfRange"]?["fields"]?["_message"]?.Value<string>("value").Should().Be("boom");
+            fields["OutOfRange"]["fields"]["_message"].Value<string>("value").Should().Be("boom");
 
             var loaderException = new SideEffectException();
             GetLocalToken(new ReflectionTypeLoadException([], [loaderException]));
@@ -355,17 +362,17 @@ namespace Datadog.Trace.Tests.Debugger
 
             local.ToString().Should().NotContain("hunter");
             var fields = local["fields"];
-            fields?["Pending"]?.Value<string>("type").Should().Be("Task`1");
-            AssertCapturedAsTypeOnly(fields?["PendingAsObject"], "Object");
-            AssertCapturedAsTypeOnly(fields?["Iterator"], "IEnumerable`1");
-            AssertCapturedAsTypeOnly(fields?["AnonymousAsObject"], "Object");
-            AssertCapturedByFields(fields?["PrimaryConstructorAsObject"], nameof(PrimaryConstructorPassword));
-            AssertCapturedAsTypeOnly(fields?["VisualBasicStateMachineAsObject"], "Object");
+            fields["Pending"].Value<string>("type").Should().Be("Task`1");
+            AssertCapturedAsTypeOnly(fields["PendingAsObject"], "Object");
+            AssertCapturedAsTypeOnly(fields["Iterator"], "IEnumerable`1");
+            AssertCapturedAsTypeOnly(fields["AnonymousAsObject"], "Object");
+            AssertCapturedByFields(fields["PrimaryConstructorAsObject"], nameof(PrimaryConstructorPassword));
+            AssertCapturedAsTypeOnly(fields["VisualBasicStateMachineAsObject"], "Object");
         }
 
 #if NET6_0_OR_GREATER
         [Fact]
-        public async Task Policy_PendingPooledValueTask_RedactsHoistedLocals()
+        public async Task Policy_PendingPooledValueTask_DoesNotExposeItsStateMachine()
         {
             var gate = new TaskCompletionSource<bool>();
             var pending = WaitWithPasswordPooledAsync(gate.Task);
@@ -866,19 +873,19 @@ namespace Datadog.Trace.Tests.Debugger
             var snapshot = JObject.Parse(SnapshotHelper.GenerateSnapshot(new NullableSafeToStringHolder(), prettify: false));
 
             var dateToken = snapshot.SelectToken("debugger.snapshot.captures.return.locals.local0.fields.Date");
-            Assert.NotNull(dateToken);
-            dateToken["type"]?.Value<string>().Should().Be("DateTime");
-            Assert.Equal(expectedDate.ToString(), dateToken["value"]?.Value<string>());
-            Assert.Null(dateToken["fields"]);
+            dateToken.Should().NotBeNull();
+            dateToken["type"].Value<string>().Should().Be("DateTime");
+            dateToken["value"].Value<string>().Should().Be(expectedDate.ToString());
+            dateToken["fields"].Should().BeNull();
 
             var durationToken = snapshot.SelectToken("debugger.snapshot.captures.return.locals.local0.fields.Duration");
-            Assert.NotNull(durationToken);
-            durationToken["type"]?.Value<string>().Should().Be("TimeSpan");
-            Assert.Equal(expectedDuration.ToString(), durationToken["value"]?.Value<string>());
-            Assert.Null(durationToken["fields"]);
+            durationToken.Should().NotBeNull();
+            durationToken["type"].Value<string>().Should().Be("TimeSpan");
+            durationToken["value"].Value<string>().Should().Be(expectedDuration.ToString());
+            durationToken["fields"].Should().BeNull();
 
-            Assert.Equal("Bar", snapshot.SelectToken("logger.name")?.Value<string>());
-            Assert.Equal("Foo", snapshot.SelectToken("logger.method")?.Value<string>());
+            snapshot.SelectToken("logger.name").Value<string>().Should().Be("Bar");
+            snapshot.SelectToken("logger.method").Value<string>().Should().Be("Foo");
         }
 
         [Fact]
@@ -911,12 +918,18 @@ namespace Datadog.Trace.Tests.Debugger
 
 #if NET6_0_OR_GREATER
         [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-        private static async ValueTask<int> WaitWithPasswordPooledAsync(Task gate)
+        private static async ValueTask<int> WaitWithPasswordPooledAsync(Task<bool> gate)
         {
             var password = "hunter-pooled";
-            await gate;
-            return password.Length;
+
+            // The compiler keeps ReadSpilledValue()'s result across the await in a field named like <>s__3, which
+            // doesn't carry a source name for keyword redaction to match.
+            return Combine(ReadSpilledValue(), await gate) + password.Length;
         }
+
+        private static string ReadSpilledValue() => "hunter-spilled";
+
+        private static int Combine(string value, bool include) => include ? value.Length : 0;
 #endif
 
         private static JToken GetLocalToken(object local)

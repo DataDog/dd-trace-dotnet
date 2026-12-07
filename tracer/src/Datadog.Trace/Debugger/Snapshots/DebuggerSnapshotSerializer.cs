@@ -98,8 +98,9 @@ namespace Datadog.Trace.Debugger.Snapshots
                         return true;
                     }
 
-                    // Name and walk the runtime type, as locals and arguments do.
-                    if (CanWalkRuntimeType(source, runtimeType))
+                    // Name and walk the runtime type, as locals and arguments do. A boxed T? is a boxed T, so Nullable<T>'s
+                    // own fields can't be read from it.
+                    if (CanWalkRuntimeType(source, runtimeType) || Nullable.GetUnderlyingType(type) == runtimeType)
                     {
                         type = runtimeType;
                     }
@@ -265,11 +266,29 @@ namespace Datadog.Trace.Debugger.Snapshots
         private static bool CanWalkRuntimeType(object source, Type runtimeType)
         {
             // An async method's task can be a box that holds its state machine, which the Task selector doesn't apply to.
-            // The names of compiler-generated types, such as state machines, iterators, closures and anonymous types,
-            // start with '<' in C# and contain '$' in VB.
-            var name = runtimeType.Name;
-            return source is not Task && name[0] != '<' && name.IndexOf('$') < 0;
+            if (source is Task || IsCompilerGeneratedName(runtimeType.Name))
+            {
+                return false;
+            }
+
+            // A pooled box, such as a ValueTask's, takes the state machine it holds as a type argument.
+            if (runtimeType.IsGenericType)
+            {
+                foreach (var argument in runtimeType.GenericTypeArguments)
+                {
+                    if (IsCompilerGeneratedName(argument.Name))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
         }
+
+        // The names of compiler-generated types, such as state machines, iterators, closures and anonymous types, start
+        // with '<' in C# and contain '$' in VB.
+        private static bool IsCompilerGeneratedName(string typeName) => typeName[0] == '<' || typeName.IndexOf('$') >= 0;
 
         private static void WriteFields(object source, Type type, JsonWriter jsonWriter, CancellationTokenSource cts, int currentDepth, bool writeStaticFields, CaptureLimitInfo limitInfo, HashSet<object> collectionsBeingSerialized, ref uint incompleteReasons)
         {
@@ -619,7 +638,8 @@ namespace Datadog.Trace.Debugger.Snapshots
                     DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.CollectionSize);
                     break;
                 case NotCapturedReason.typeInitializer:
-                    // Skipped to avoid running a customer type initializer, so the capture really is incomplete.
+                case NotCapturedReason.customerCode:
+                    // Skipped to avoid running customer code, such as a type initializer or an override, so the capture really is incomplete.
                     DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Other);
                     break;
 
@@ -746,6 +766,14 @@ namespace Datadog.Trace.Debugger.Snapshots
 
                             if (property.DeclaringType == null || (source != null && !property.DeclaringType.IsInstanceOfType(source)))
                             {
+                                return false;
+                            }
+
+                            // Exception's overridable getters, such as Message, can run customer overrides or call customer code.
+                            // On .NET Framework, InnerException is virtual too, but final, because it implements _Exception.
+                            if (getMethod.IsVirtual && !getMethod.IsFinal && property.DeclaringType == typeof(Exception) && source is Exception exception && !Redaction.CanCallExceptionMembers(exception))
+                            {
+                                notCapturedReason = NotCapturedReason.customerCode;
                                 return false;
                             }
 
