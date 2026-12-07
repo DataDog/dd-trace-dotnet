@@ -14,6 +14,8 @@
 #include "shared/src/native-src/dd_filesystem.hpp"
 // namespace fs is an alias defined in "dd_filesystem.hpp"
 
+#include <array>
+
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
 void StrAppend(std::stringstream& builder, const char* str);
@@ -1296,8 +1298,18 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
             }
             else
             {
-                std::vector<ULONG> bounds(2 * rank, 0);
-                ULONG* lower = bounds.data();
+                // The CLR rejects arrays with more than 32 dimensions (MAX_RANK), so a real
+                // signature fits in this stack buffer. A larger rank only comes from hand-written
+                // or malformed metadata: use the heap then, to avoid a stack overflow.
+                constexpr ULONG MaxClrArrayRank = 32;
+                std::array<ULONG, 2 * MaxClrArrayRank> smallBounds{};
+                std::vector<ULONG> largeBounds;
+                ULONG* lower = smallBounds.data();
+                if (rank > MaxClrArrayRank)
+                {
+                    largeBounds.assign(2 * rank, 0);
+                    lower = largeBounds.data();
+                }
                 ULONG* sizes = &lower[rank];
                 ULONG numsizes;
 
