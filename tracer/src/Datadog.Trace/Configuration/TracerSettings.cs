@@ -409,6 +409,10 @@ namespace Datadog.Trace.Configuration
                                              .WithKeys(ConfigurationKeys.AzureEventGridBatchLinksEnabled)
                                              .AsBool(defaultValue: true);
 
+            AzureMessagingSamplingInheritanceEnabled = config
+                                                       .WithKeys(ConfigurationKeys.AzureMessagingSamplingInheritanceEnabled)
+                                                       .AsBool(defaultValue: true);
+
             AgentFeaturePollingEnabled = config
                                         .WithKeys(ConfigurationKeys.AgentFeaturePollingEnabled)
                                         .AsBool(defaultValue: true);
@@ -556,6 +560,10 @@ namespace Datadog.Trace.Configuration
             IsDataStreamsLegacyHeadersEnabled = config
                                                .WithKeys(ConfigurationKeys.DataStreamsMonitoring.LegacyHeadersEnabled)
                                                .AsBool(!IsDataStreamsMonitoringInDefaultState);
+
+            IsDataStreamsLegacyEncodingBehaviorEnabled = config
+                                                        .WithKeys(ConfigurationKeys.DataStreamsMonitoring.LegacyEncodingBehaviorEnabled)
+                                                        .AsBool(false);
 
             IsRareSamplerEnabled = config
                                   .WithKeys(ConfigurationKeys.RareSamplerEnabled)
@@ -1132,6 +1140,12 @@ namespace Datadog.Trace.Configuration
         public bool AzureEventGridBatchLinksEnabled { get; }
 
         /// <summary>
+        /// Gets a value indicating whether new Azure messaging receive traces inherit sampling decisions from linked producers.
+        /// </summary>
+        /// <seealso cref="ConfigurationKeys.AzureMessagingSamplingInheritanceEnabled"/>
+        internal bool AzureMessagingSamplingInheritanceEnabled { get; }
+
+        /// <summary>
         /// Gets a value indicating whether the agent discovery service is enabled.
         /// When disabled, the tracer will not query the agent for available endpoints.
         /// This is useful in environments where the discovery endpoint is not available (e.g., Azure Functions with Rust agent).
@@ -1376,6 +1390,11 @@ namespace Datadog.Trace.Configuration
         /// Gets a value indicating whether to inject legacy binary headers for Data Streams.
         /// </summary>
         internal bool IsDataStreamsLegacyHeadersEnabled { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether SQS and SNS producers double Base64 encode the Data Streams pathway context.
+        /// </summary>
+        internal bool IsDataStreamsLegacyEncodingBehaviorEnabled { get; }
 
         /// <summary>
         /// Gets a value indicating whether the rare sampler is enabled or not.

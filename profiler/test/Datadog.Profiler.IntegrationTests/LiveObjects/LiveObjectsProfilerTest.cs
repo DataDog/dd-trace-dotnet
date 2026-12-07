@@ -6,6 +6,7 @@
 using Datadog.Profiler.IntegrationTests.Helpers;
 using Datadog.Profiler.IntegrationTests.Helpers.Profiles;
 using FluentAssertions;
+using Xunit;
 using Xunit.Abstractions;
 
 namespace Datadog.Profiler.IntegrationTests.LiveObjects
@@ -13,6 +14,15 @@ namespace Datadog.Profiler.IntegrationTests.LiveObjects
     public class LiveObjectsProfilerTest
     {
         private const string ScenarioGenerics = "--scenario 13";
+        private const string ScenarioFailedAllocations = "--scenario 33";
+
+        private static readonly StackTrace FailedAllocationStack = new(
+            StackFrame.Build()
+                .Module("Samples.Computer01")
+                .Namespace("Samples.Computer01")
+                .Type("FailedAllocations")
+                .Function("OnProcess")
+                .Signature("()"));
 
         private readonly ITestOutputHelper _output;
 
@@ -32,6 +42,32 @@ namespace Datadog.Profiler.IntegrationTests.LiveObjects
             run.UploadCount.Should().BePositive();
             run.Profiles.Profiles.Should().NotBeEmpty().And.OnlyContain(profile => profile.Samples.Count > 0);
             run.Profiles.Samples.Should().OnlyContain(sample => sample.Labels.Has(ProfileLabelNames.ObjectLifetime));
+        }
+
+        // AllocationSampled events exist only on .NET 10+
+        // Linux only: not validated on Windows
+        [Trait("Category", "LinuxOnly")]
+        [TestAppFact(TestApplication.Computer01, MinimumFramework = TestFramework.Net10)]
+        public void ShouldNotTrackFailedAllocations(TestAppContext app)
+        {
+            var runner = app.CreateRunner(_output, commandLine: ScenarioFailedAllocations);
+            runner.Environment.EnableOnly(ProfilerFeature.LiveHeap, ProfilerFeature.Allocations);
+
+            // 64 MB: smaller than the scenario's buffer, so each allocation fails with an OutOfMemoryException
+            runner.Environment.SetVariable("DOTNET_GCHeapHardLimit", "0x4000000");
+
+            // the run fails if the application does not exit normally
+            using var run = runner.Run();
+
+            run.Profiles.WithNonZeroValue(ProfileValue.AllocationCount).Should().Contain(sample => IsFailedAllocation(sample));
+            run.Profiles.WithNonZeroValue(ProfileValue.LiveObjectCount).Should().NotContain(sample => IsFailedAllocation(sample));
+        }
+
+        // when it throws the OutOfMemoryException, the runtime also allocates real objects from OnProcess (the exception, for example):
+        // only the failed allocations are System.Byte[]
+        private static bool IsFailedAllocation(ProfileSample sample)
+        {
+            return sample.AllocationClass() == "System.Byte[]" && sample.CallStack.ContainsSequence(FailedAllocationStack);
         }
     }
 }

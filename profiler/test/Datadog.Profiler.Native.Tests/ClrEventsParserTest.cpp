@@ -96,9 +96,9 @@ public:
 
 TEST(ClrEventsParserTest, ContentionStopV1)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto [contentionListener, mockContentionListener] = CreateMockForUniquePtr<IContentionListener, MockContentionListener>();
-    auto parser = ClrEventsParser(nullptr, contentionListener.get(), nullptr, configuration.get(), nullptr);
+    testing::NiceMock<MockConfiguration> mockConfiguration;
+    testing::NiceMock<MockContentionListener> mockContentionListener;
+    auto parser = ClrEventsParser(nullptr, &mockContentionListener, nullptr, &mockConfiguration, nullptr);
 
     auto expectedDuration = 21ns;
     ContentionStopV1Payload payload{0};
@@ -113,9 +113,9 @@ TEST(ClrEventsParserTest, ContentionStopV1)
 
 TEST(ClrEventsParserTest, DoNothingForContentionStartV1)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto [contentionListener, mockContentionListener] = CreateMockForUniquePtr<IContentionListener, MockContentionListener>();
-    auto parser = ClrEventsParser(nullptr, contentionListener.get(), nullptr, configuration.get(), nullptr);
+    testing::NiceMock<MockConfiguration> mockConfiguration;
+    testing::NiceMock<MockContentionListener> mockContentionListener;
+    auto parser = ClrEventsParser(nullptr, &mockContentionListener, nullptr, &mockConfiguration, nullptr);
 
     EXPECT_CALL(mockContentionListener, SetBlockingThread(_)).Times(0);
 
@@ -124,9 +124,9 @@ TEST(ClrEventsParserTest, DoNothingForContentionStartV1)
 
 TEST(ClrEventsParserTest, ContentionStartV2)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto [contentionListener, mockContentionListener] = CreateMockForUniquePtr<IContentionListener, MockContentionListener>();
-    auto parser = ClrEventsParser(nullptr, contentionListener.get(), nullptr, configuration.get(), nullptr);
+    testing::NiceMock<MockConfiguration> mockConfiguration;
+    testing::NiceMock<MockContentionListener> mockContentionListener;
+    auto parser = ClrEventsParser(nullptr, &mockContentionListener, nullptr, &mockConfiguration, nullptr);
 
     std::uint64_t expectedOwnerThreadId = 43;
 
@@ -189,9 +189,9 @@ std::pair<std::unique_ptr<std::uint8_t[]>, std::size_t> CreateAllocationTickEven
 
 TEST(ClrEventsParserTest, AllocationTickV4)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto [allocationListener, mockAllocationListener] = CreateMockForUniquePtr<IAllocationsListener, MockAllocationListener>();
-    auto parser = ClrEventsParser(allocationListener.get(), nullptr, nullptr, configuration.get(), nullptr);
+    testing::NiceMock<MockConfiguration> mockConfiguration;
+    testing::NiceMock<MockAllocationListener> mockAllocationListener;
+    auto parser = ClrEventsParser(&mockAllocationListener, nullptr, nullptr, &mockConfiguration, nullptr);
 
     auto typeName = WStr("MyType");
     auto [buffer, eventSize] = CreateAllocationTickEvent(typeName, 0x0, 42, 12, 123456789, 999);
@@ -203,11 +203,11 @@ TEST(ClrEventsParserTest, AllocationTickV4)
 
 TEST(ClrEventsParserTest, AllocationTickV4IsProcessedWhenGcLifecycleEventsProcessingIsSkipped)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsHeapSnapshotSkipTraversal()).WillOnce(testing::Return(false));
     mockConfiguration.GcLifecycleEventsProcessingSkipped = true;
-    auto [allocationListener, mockAllocationListener] = CreateMockForUniquePtr<IAllocationsListener, MockAllocationListener>();
-    auto parser = ClrEventsParser(allocationListener.get(), nullptr, nullptr, configuration.get(), nullptr);
+    testing::NiceMock<MockAllocationListener> mockAllocationListener;
+    auto parser = ClrEventsParser(&mockAllocationListener, nullptr, nullptr, &mockConfiguration, nullptr);
 
     auto typeName = WStr("MyType");
     auto [buffer, eventSize] = CreateAllocationTickEvent(typeName, 0x0, 42, 12, 123456789, 999);
@@ -219,9 +219,9 @@ TEST(ClrEventsParserTest, AllocationTickV4IsProcessedWhenGcLifecycleEventsProces
 
 TEST(ClrEventsParserTest, GcLifecycleEventIsProcessedByDefault)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsHeapSnapshotSkipTraversal()).WillOnce(testing::Return(false));
-    auto parser = ClrEventsParser(nullptr, nullptr, nullptr, configuration.get(), nullptr);
+    auto parser = ClrEventsParser(nullptr, nullptr, nullptr, &mockConfiguration, nullptr);
     auto listener = CountingGarbageCollectionsListener{};
     parser.Register(&listener);
 
@@ -234,10 +234,10 @@ TEST(ClrEventsParserTest, GcLifecycleEventIsProcessedByDefault)
 
 TEST(ClrEventsParserTest, GcLifecycleEventIsNotProcessedWhenConfigured)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsHeapSnapshotSkipTraversal()).WillOnce(testing::Return(false));
     mockConfiguration.GcLifecycleEventsProcessingSkipped = true;
-    auto parser = ClrEventsParser(nullptr, nullptr, nullptr, configuration.get(), nullptr);
+    auto parser = ClrEventsParser(nullptr, nullptr, nullptr, &mockConfiguration, nullptr);
     auto listener = CountingGarbageCollectionsListener{};
     parser.Register(&listener);
 

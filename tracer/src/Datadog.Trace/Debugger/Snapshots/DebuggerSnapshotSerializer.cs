@@ -87,6 +87,14 @@ namespace Datadog.Trace.Debugger.Snapshots
                     return true;
                 }
 
+                // A member declared as a base type or object can hold an instance of a redacted type. The entry names
+                // the runtime type, the one that matched the redaction list.
+                if (Redaction.IsRedactedRuntimeValue(source, type))
+                {
+                    WriteRedactedValue(jsonWriter, source.GetType(), variableName, RedactionReason.Type, ref incompleteReasons);
+                    return true;
+                }
+
                 if (source is IEnumerable enumerable &&
                     TryGetSupportedEnumerableInfo(source, out var enumerableInfo))
                 {
@@ -139,12 +147,21 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             try
             {
+                // A member declared as an allowed type, such as Uri, can hold a customer subclass that overrides ToString.
+                var callToString = source is not null &&
+                                   Redaction.IsSafeToCallToString(type) &&
+                                   Redaction.IsSafeToCallToString(source.GetType());
+
                 if (!fieldsOnly)
                 {
-                    objectOpened = WriteTypeAndValue(source, type, jsonWriter, variableName, limitInfo, ref incompleteReasons);
+                    objectOpened = WriteTypeAndValue(source, type, callToString, jsonWriter, variableName, limitInfo, ref incompleteReasons);
                 }
 
-                SerializeInstanceFieldsInternal(source, type, jsonWriter, cts, currentDepth, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+                if (!callToString)
+                {
+                    SerializeInstanceFieldsInternal(source, type, jsonWriter, cts, currentDepth, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+                }
+
                 return true;
             }
             catch (OperationCanceledException)
@@ -170,6 +187,7 @@ namespace Datadog.Trace.Debugger.Snapshots
         private static bool WriteTypeAndValue(
             object source,
             Type type,
+            bool callToString,
             JsonWriter jsonWriter,
             string variableName,
             CaptureLimitInfo limitInfo,
@@ -192,7 +210,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                 jsonWriter.WritePropertyName("isNull");
                 jsonWriter.WriteValue("true");
             }
-            else if (Redaction.IsSafeToCallToString(type))
+            else if (callToString)
             {
                 jsonWriter.WritePropertyName("value");
                 var stringValue = source.ToString();
@@ -222,7 +240,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             HashSet<object> collectionsBeingSerialized,
             ref uint incompleteReasons)
         {
-            if (Redaction.IsSafeToCallToString(type) || source == null)
+            if (source is null)
             {
                 return;
             }

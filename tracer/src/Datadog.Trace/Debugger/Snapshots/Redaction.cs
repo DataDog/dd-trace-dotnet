@@ -242,6 +242,21 @@ namespace Datadog.Trace.Debugger.Snapshots
                    IsAllowedTypeSafeToCallToString(effectiveType);
         }
 
+        /// <summary>
+        /// Whether <paramref name="value"/> is an instance of a redacted type other than <paramref name="declaredType"/>.
+        /// Callers check the declared type themselves, so a value of exactly that type needs no second lookup.
+        /// </summary>
+        internal static bool IsRedactedRuntimeValue(object? value, Type declaredType)
+        {
+            if (value is null)
+            {
+                return false;
+            }
+
+            var runtimeType = value.GetType();
+            return runtimeType != declaredType && Instance.IsRedactedType(runtimeType);
+        }
+
         internal static bool IsSupportedDictionary(object? o)
         {
             if (o == null)

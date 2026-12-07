@@ -85,7 +85,7 @@ public sealed class AmqpConsumerReceiveAsyncIntegration
 
     private static List<SpanLink>? ExtractSpanLinksFromMessages(Tracer tracer, IReadOnlyList<object> eventsList)
     {
-        var extractedContexts = new HashSet<SpanContext>(new SpanContextComparer());
+        var extractedContexts = new Dictionary<SpanContext, SpanContext>(new SpanContextComparer());
 
         try
         {
@@ -95,16 +95,16 @@ public sealed class AmqpConsumerReceiveAsyncIntegration
                     eventData.Properties != null)
                 {
                     var extractedContext = AzureMessagingCommon.ExtractContext(eventData.Properties);
-                    if (extractedContext.SpanContext != null)
+                    if (extractedContext.SpanContext is { } spanContext)
                     {
-                        extractedContexts.Add(extractedContext.SpanContext);
+                        AzureMessagingCommon.AddOrUpdateProducerContext(extractedContexts, spanContext);
                     }
                 }
             }
 
             var spanLinks = new List<SpanLink>(extractedContexts.Count);
 
-            foreach (var ctx in extractedContexts)
+            foreach (var ctx in extractedContexts.Values)
             {
                 spanLinks.Add(new SpanLink(ctx));
             }
@@ -125,7 +125,7 @@ public sealed class AmqpConsumerReceiveAsyncIntegration
         tags.MessagingOperation = OperationName;
 
         var (serviceName, serviceNameSource) = tracer.CurrentTraceSettings.Schema.Messaging.GetServiceNameMetadata(MessagingSchema.ServiceType.AzureEventHubs);
-        var scope = tracer.StartActiveInternal(SpanOperationName, tags: tags, serviceName: serviceName, serviceNameSource: serviceNameSource, links: spanLinks);
+        var scope = AzureMessagingCommon.StartReceiveScope(tracer, SpanOperationName, spanLinks, tags, serviceName, serviceNameSource);
         var span = scope.Span;
 
         var eventHubName = consumerInstance.EventHubName;

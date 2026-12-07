@@ -719,6 +719,17 @@ supportedConfigurations:
     documentation: |-
       Enables data streams monitoring support
       <see cref="Datadog.Trace.Configuration.TracerSettings.IsDataStreamsMonitoringEnabled"/>
+  DD_DATA_STREAMS_LEGACY_ENCODING_BEHAVIOR_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'false'
+    product: DataStreamsMonitoring
+    const_name: LegacyEncodingBehaviorEnabled
+    documentation: |-
+      Configuration key for restoring the legacy double Base64 encoding of the Data Streams pathway context in SQS and SNS messages.
+      Enable while consumers still run a tracer version older than 3.55.0.
+      <see cref="Datadog.Trace.Configuration.TracerSettings.IsDataStreamsLegacyEncodingBehaviorEnabled"/>
   DD_DATA_STREAMS_LEGACY_HEADERS:
   - implementation: A
     scope: managed
@@ -975,6 +986,18 @@ supportedConfigurations:
     documentation: |-
       Configuration key for the interval (in milliseconds) between flushing statuses.
       Default value is 0 (dynamic).
+      Ignored when <see cref="ConfigurationKeys.Debugger.UploadIntervalSeconds"/> is set to a valid value.
+  DD_DYNAMIC_INSTRUMENTATION_UPLOAD_INTERVAL_SECONDS:
+  - implementation: D
+    scope: managed
+    type: decimal
+    default: null
+    product: Debugger
+    const_name: UploadIntervalSeconds
+    documentation: |-
+      Configuration key for the interval (in seconds) between flushing snapshots and statuses.
+      Accepts fractions of a second, for example 0.1. 0 means dynamic. Other values are clamped to 0.1-2 seconds.
+      Takes precedence over <see cref="ConfigurationKeys.Debugger.UploadFlushInterval"/>, which is used when this key is not set or invalid.
   DD_ENV:
   - implementation: B
     scope: managed, native
@@ -1324,10 +1347,10 @@ supportedConfigurations:
       Configuration key for specifying a custom regex to obfuscate source keys.
       Default value is in TracerSettings
   DD_IAST_REDACTION_VALUE_PATTERN:
-  - implementation: C
+  - implementation: J
     scope: managed
     type: string
-    default: (?i)(?:bearer\\s+[a-z0-9\\._\\-]+|glpat-[\\w\\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|ey[I-L][\\w=\\-]+\\.ey[I-L][\\w=\\-]+(?:\\.[\\w.+/=\\-]+)?|(?:[\\-]{5}BEGIN[a-z\\s]+PRIVATE\\sKEY[\\-]{5}[^\\-]+[\\-]{5}END[a-z\\s]+PRIVATE\\sKEY[\\-]{5}|ssh-rsa\\s*[a-z0-9/\\.+]{100,})|[\\w\\.-]+@[a-zA-Z\\d\\.-]+\\.[a-zA-Z]{2,})
+    default: (?:bearer\s+[a-z0-9\._\-]+|glpat-[\w\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|ey[I-L](?:(?!ey[I-L][\w=\-])[\w=\-])+\.ey[I-L][\w=\-]+(?:\.[\w.+/=\-]+)?|(?:[\-]{5}BEGIN[a-z\s]+PRIVATE\sKEY[\-]{5}[^\-]+[\-]{5}END[a-z\s]+PRIVATE\sKEY[\-]{5}|ssh-rsa\s*[a-z0-9/\.+]{100,})|(?<![\w\.-])[\w\.-]+@[a-zA-Z\d\.-]+\.[a-zA-Z]{2,})
     product: Iast
     const_name: RedactionValuesRegex
     documentation: |-
@@ -2905,6 +2928,17 @@ supportedConfigurations:
     documentation: |-
       Controls whether Azure Functions instrumentation is enabled.
       Default is true.
+  DD_TRACE_AZURE_MESSAGING_SAMPLING_INHERITANCE_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'true'
+    const_name: AzureMessagingSamplingInheritanceEnabled
+    documentation: |-
+      Controls whether new Azure Service Bus, Event Hubs, and Event Grid receive traces inherit sampling decisions from linked producer spans.
+      Set to <c>false</c> to sample new receive traces locally while keeping span links.
+      Default value is <c>true</c>.
+      <seealso cref="Datadog.Trace.Configuration.TracerSettings.AzureMessagingSamplingInheritanceEnabled"/>
   DD_TRACE_AZURE_SERVICEBUS_BATCH_LINKS_ENABLED:
   - implementation: A
     scope: managed

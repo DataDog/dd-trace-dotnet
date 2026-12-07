@@ -17,18 +17,20 @@ TEST(pal, EnvironmentVariables)
 #endif
     EXPECT_TRUE(GetEnvironmentValues(WStr("PATH")).size() > 0);
 
-    bool isSet = SetEnvironmentValue(WStr("CUSTOM_ENV_VAR_KEY"), WStr("CUSTOM_ENV_VAR_VALUE"));
-    EXPECT_TRUE(isSet);
-    EXPECT_TRUE(GetEnvironmentValue(WStr("CUSTOM_ENV_VAR_KEY")) == WStr("CUSTOM_ENV_VAR_VALUE"));
+    {
+        EnvironmentVariable env(WStr("CUSTOM_ENV_VAR_KEY"), WStr("CUSTOM_ENV_VAR_VALUE"));
+        EXPECT_EQ(WStr("CUSTOM_ENV_VAR_VALUE"), GetEnvironmentValue(WStr("CUSTOM_ENV_VAR_KEY")));
+    }
 
-    isSet = SetEnvironmentValue(WStr("CUSTOM_ENV_VAR_KEY"),
+    {
+        EnvironmentVariable env(WStr("CUSTOM_ENV_VAR_KEY"),
                                 WStr("CUSTOM_ENV_VAR_VALUE1;CUSTOM_ENV_VAR_VALUE2;CUSTOM_ENV_VAR_VALUE3"));
-    EXPECT_TRUE(isSet);
-    std::vector<WSTRING> values = GetEnvironmentValues(WStr("CUSTOM_ENV_VAR_KEY"), ';');
-    EXPECT_EQ(3, values.size());
-    EXPECT_TRUE(WStr("CUSTOM_ENV_VAR_VALUE1") == values[0]);
-    EXPECT_TRUE(WStr("CUSTOM_ENV_VAR_VALUE2") == values[1]);
-    EXPECT_TRUE(WStr("CUSTOM_ENV_VAR_VALUE3") == values[2]);
+        std::vector<WSTRING> values = GetEnvironmentValues(WStr("CUSTOM_ENV_VAR_KEY"), ';');
+        ASSERT_EQ(3, values.size());
+        EXPECT_EQ(WStr("CUSTOM_ENV_VAR_VALUE1"), values[0]);
+        EXPECT_EQ(WStr("CUSTOM_ENV_VAR_VALUE2"), values[1]);
+        EXPECT_EQ(WStr("CUSTOM_ENV_VAR_VALUE3"), values[2]);
+    }
 }
 
 struct Dummy

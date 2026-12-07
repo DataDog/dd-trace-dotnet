@@ -94,7 +94,25 @@ internal partial class ProbeExpressionParser<T>
         if (Datadog.Trace.Debugger.Helpers.TypeExtensions.IsSimple(expression.Type) ||
             Redaction.AllowedTypesSafeToCallToString.Contains(expression.Type))
         {
-            return Expression.Call(expression, GetMethodByReflection(typeof(object), nameof(object.ToString), Type.EmptyTypes));
+            var toStringMethod = GetMethodByReflection(typeof(object), nameof(object.ToString), Type.EmptyTypes);
+            if (expression.Type.IsValueType || expression.Type.IsSealed)
+            {
+                return Expression.Call(expression, toStringMethod);
+            }
+
+            // Uri and StackTrace are not sealed, so a subclass gets its declared type name instead of a ToString call.
+            // Read the value once so the type check and the ToString call see the same object.
+            var value = Expression.Variable(expression.Type, "allowedTypeValue");
+            return Expression.Block(
+                [value],
+                Expression.Assign(value, expression),
+                Expression.Condition(
+                    Expression.ReferenceEqual(value, Expression.Constant(null)),
+                    Expression.Constant("null"),
+                    Expression.Condition(
+                        Expression.TypeEqual(value, expression.Type),
+                        Expression.Call(value, toStringMethod),
+                        Expression.Constant(expression.Type.FullName))));
         }
 
         var ifNull = Expression.Equal(expression, Expression.Constant(null));
@@ -311,7 +329,8 @@ internal partial class ProbeExpressionParser<T>
                        : $"{name}{ex.GetType().FullName}, {ex.Message}, {ex.StackTrace}";
         }
 
-        return Redaction.IsSafeToCallToString(type) ?
+        // type can be a declared base type, such as Uri, of a subclass that overrides ToString.
+        return Redaction.IsSafeToCallToString(type) && (value is null || Redaction.IsSafeToCallToString(value.GetType())) ?
                    $"{name}{value?.ToString() ?? type.FullName}" :
                    $"{name}{type?.FullName}";
     }
