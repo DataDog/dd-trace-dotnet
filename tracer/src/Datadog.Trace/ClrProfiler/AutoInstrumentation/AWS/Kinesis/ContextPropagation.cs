@@ -26,21 +26,62 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
         private const string KinesisKey = "_datadog";
         private const int MaxKinesisDataSize = 1024 * 1024; // 1MB
         private const int MaxDsmHeaderSize = 34;
+        private const int MaxPutRecordsRequestSize = 5 * 1024 * 1024;
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ContextPropagation));
 
         public static void InjectTraceIntoRecords<TRecordsRequest>(Tracer tracer, TRecordsRequest request, Scope? scope, string? streamName)
             where TRecordsRequest : IContainsRecords
         {
-            // request.Records is not null and has at least one element
-            if (request.Records is not { Count: > 0 })
+            if (request.Records is not { Count: > 0 } records)
             {
                 return;
             }
 
-            if (request.Records[0].DuckCast<IContainsData>() is { } record)
+            long requestSize = 0;
+            foreach (var entry in records)
             {
-                InjectTraceIntoData(tracer, record, scope, streamName);
+                requestSize += GetRecordSize(entry);
             }
+
+            foreach (var entry in records)
+            {
+                if (entry?.DuckCast<IContainsData>() is not { } record)
+                {
+                    continue;
+                }
+
+                var originalData = record.Data;
+                var originalPosition = originalData?.Position ?? 0;
+                var originalLength = originalData?.Length ?? 0;
+
+                InjectTraceIntoData(tracer, record, scope, streamName);
+
+                var growth = (record.Data?.Length ?? 0) - originalLength;
+                if (requestSize + growth > MaxPutRecordsRequestSize)
+                {
+                    record.Data = originalData;
+                    if (originalData is not null)
+                    {
+                        originalData.Position = originalPosition;
+                    }
+
+                    continue;
+                }
+
+                requestSize += growth;
+            }
+        }
+
+        private static long GetRecordSize(object? entry)
+        {
+            if (entry is null)
+            {
+                return 0;
+            }
+
+            var dataLength = entry.DuckCast<IContainsData>().Data?.Length ?? 0;
+            var partitionKey = entry.TryDuckCast<IContainsPartitionKey>(out var keyed) ? keyed.PartitionKey : null;
+            return dataLength + (partitionKey is null ? 0 : Encoding.UTF8.GetByteCount(partitionKey));
         }
 
         public static void InjectTraceIntoData<TRecordRequest>(Tracer tracer, TRecordRequest record, Scope? scope, string? streamName)
