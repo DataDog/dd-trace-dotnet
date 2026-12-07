@@ -138,7 +138,7 @@ internal static class StaticAnalysisReport
             if (!findings.TryGetValue(key, out var finding))
             {
                 finding = new Finding { Tool = tool, Check = check, Severity = severity, File = file, Line = line, Column = column, Message = message };
-                finding.ThirdParty = !OurCode.Any(p => file.StartsWith(p, StringComparison.Ordinal));
+                finding.ThirdParty = !IsOurCode(file);
                 finding.Criticality = CriticalityOf(finding);
                 finding.Fingerprint = FingerprintOf(tool, check, file, message);
                 findings[key] = finding;
@@ -264,8 +264,9 @@ internal static class StaticAnalysisReport
         }
         else if (updateBaseline)
         {
-            var entries = known.Values.Where(e => found.Contains(e.Fingerprint)).ToList();
-            entries.AddRange(all.Where(f => f.Status == New)
+            // Only our code is triaged: third-party findings stay out of the baseline.
+            var entries = known.Values.Where(e => found.Contains(e.Fingerprint) && IsOurCode(e.File)).ToList();
+            entries.AddRange(all.Where(f => f.Status == New && !f.ThirdParty)
                                 .GroupBy(f => f.Fingerprint)
                                 .Select(g => g.First())
                                 .Select(f => new BaselineEntry { Fingerprint = f.Fingerprint, Tool = f.Tool, Check = f.Check, File = f.File, Criticality = f.Criticality, Verdict = Untriaged, Reason = string.Empty }));
@@ -273,6 +274,8 @@ internal static class StaticAnalysisReport
             Logger.Information("Baseline {File} updated: {Count} entries", baselineFile, entries.Count);
         }
     }
+
+    static bool IsOurCode(string file) => OurCode.Any(p => file.StartsWith(p, StringComparison.Ordinal));
 
     static string NormalizePath(string path, IEnumerable<string> roots)
     {
