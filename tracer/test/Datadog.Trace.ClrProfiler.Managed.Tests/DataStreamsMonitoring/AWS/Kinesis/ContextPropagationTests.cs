@@ -312,6 +312,32 @@ public class ContextPropagationTests
     }
 
     [Fact]
+    public async Task InjectTraceIntoRecords_WithSmallAndLargeRecordsInDefaultMode_AddsPathwayOnlyToLargeRecords()
+    {
+        var request = GeneratePutRecordsRequest(
+            new List<MemoryStream>
+            {
+                SmallJsonRecord(),
+                ContextPropagation.DictionaryToMemoryStream(PersonDictionary),
+                SmallJsonRecord(),
+                ContextPropagation.DictionaryToMemoryStream(PokemonDictionary)
+            });
+
+        var proxy = request.DuckCast<IPutRecordsRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecords", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoRecords(tracer, proxy, scope, "streamname");
+
+        var contexts = proxy.Records.Cast<object>().Select(r => ReadInjectedContext(r.DuckCast<IContainsData>())).ToList();
+        contexts.Should().OnlyContain(c => c != null && (string)c["x-datadog-trace-id"] == scope!.Span.TraceId.ToString());
+        contexts[0].Should().NotContainKey("dd-pathway-ctx-base64");
+        contexts[1].Should().ContainKey("dd-pathway-ctx-base64");
+        contexts[2].Should().NotContainKey("dd-pathway-ctx-base64");
+        contexts[3].Should().ContainKey("dd-pathway-ctx-base64");
+    }
+
+    [Fact]
     public async Task InjectTraceIntoRecords_WithMixedRecords_InjectsOnlyJsonRecords()
     {
         var plainData = new MemoryStream(Encoding.UTF8.GetBytes("Jordan Gonzalez"));
