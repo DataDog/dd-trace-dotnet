@@ -11,20 +11,6 @@ using Logger = Serilog.Log;
 
 partial class Build
 {
-    private static readonly HashSet<string> FfeFixtureCopyDisallowList = new(StringComparer.Ordinal)
-    {
-        ".git",
-        ".github",
-        ".gitignore",
-        "ci",
-        "CONTRIBUTING.md",
-        "LICENSE",
-        "LICENSE-3rdparty.csv",
-        "NOTICE",
-        "README.md",
-        "SOURCE.md",
-    };
-
     [Parameter("Branch, tag, or commit to copy from DataDog/ffe-system-test-data")]
     readonly string FfeFixtureRef = "main";
 
@@ -131,30 +117,31 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
 
     private static void CopyFixtureSnapshot(AbsolutePath source, AbsolutePath snapshot)
     {
-        foreach (var entry in new DirectoryInfo(source).EnumerateFileSystemInfos())
-        {
-            if (FfeFixtureCopyDisallowList.Contains(entry.Name))
-            {
-                continue;
-            }
-
-            CopyEntry(entry, Path.Combine(snapshot, entry.Name));
-        }
+        EnsureNotReparsePoint(new DirectoryInfo(source / "flag-selection"));
+        EnsureNotReparsePoint(new DirectoryInfo(source / "evaluation-suites"));
+        CopyEntry(new FileInfo(source / ".gitattributes"), snapshot / ".gitattributes");
+        CopyEntry(new FileInfo(source / "ufc-config.json"), snapshot / "ufc-config.json");
+        CopyEntry(new DirectoryInfo(source / "evaluation-cases"), snapshot / "evaluation-cases");
+        CopyEntry(
+            new FileInfo(source / "flag-selection" / "selection-vectors.json"),
+            snapshot / "flag-selection" / "selection-vectors.json");
+        CopyEntry(
+            new DirectoryInfo(source / "evaluation-suites" / "scale"),
+            snapshot / "evaluation-suites" / "scale");
+        CopyEntry(
+            new DirectoryInfo(source / "evaluation-suites" / "dependent-flags"),
+            snapshot / "evaluation-suites" / "dependent-flags");
     }
 
     private static void CopyEntry(FileSystemInfo source, string destination)
     {
-        if ((source.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            throw new InvalidOperationException($"Refusing to copy symbolic link from FFE fixture repository: {source.FullName}");
-        }
+        EnsureNotReparsePoint(source);
 
         if (source is FileInfo file)
         {
             // The fixture repository's own documentation, at any depth: instructions for working in that
             // repository, not fixtures, and an AGENTS.md would steer agents working in this one.
-            var filesToExclude = new[] { "AGENTS.md", "CONTRIBUTING.md", "README.md" };
-            if (filesToExclude.Contains(file.Name))
+            if (file.Name is "AGENTS.md" or "CONTRIBUTING.md" or "README.md")
             {
                 return;
             }
@@ -171,6 +158,14 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
         }
     }
 
+    private static void EnsureNotReparsePoint(FileSystemInfo source)
+    {
+        if ((source.Attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            throw new InvalidOperationException($"Refusing to copy symbolic link from FFE fixture repository: {source.FullName}");
+        }
+    }
+
     private static int ValidateFixtureSnapshot(AbsolutePath snapshot)
     {
         var configPath = snapshot / "ufc-config.json";
@@ -184,28 +179,10 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
         {
         }
 
-        var caseFiles = Directory.GetFiles(casesDirectory, "*.json").OrderBy(path => path, StringComparer.Ordinal).ToArray();
-        if (caseFiles.Length == 0)
-        {
-            throw new InvalidOperationException("No FFE JSON fixture files found");
-        }
+        var fixtureCount = ValidateCaseDirectory(casesDirectory, "the core evaluation suite");
 
-        var fixtureCount = 0;
-        foreach (var caseFile in caseFiles)
-        {
-            using var cases = JsonDocument.Parse(File.ReadAllText(caseFile));
-            if (cases.RootElement.ValueKind != JsonValueKind.Array)
-            {
-                throw new InvalidOperationException($"{caseFile} must contain a JSON array of test cases");
-            }
-
-            fixtureCount += cases.RootElement.GetArrayLength();
-        }
-
-        if (fixtureCount == 0)
-        {
-            throw new InvalidOperationException("No FFE fixture test cases found");
-        }
+        fixtureCount += ValidateEvaluationSuite(snapshot, "scale");
+        fixtureCount += ValidateEvaluationSuite(snapshot, "dependent-flags");
 
         var selectionVectorsPath = snapshot / "flag-selection" / "selection-vectors.json";
         if (!File.Exists(selectionVectorsPath))
@@ -224,6 +201,51 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
             }
 
             fixtureCount += selectionCases.GetArrayLength();
+        }
+
+        return fixtureCount;
+    }
+
+    private static int ValidateEvaluationSuite(AbsolutePath snapshot, string suiteName)
+    {
+        var suite = snapshot / "evaluation-suites" / suiteName;
+        var configPath = suite / "ufc-config.json";
+        var casesDirectory = suite / "cases";
+        if (!File.Exists(configPath) || !Directory.Exists(casesDirectory))
+        {
+            throw new InvalidOperationException($"FFE fixture repository does not contain the {suiteName} evaluation suite");
+        }
+
+        using (var config = JsonDocument.Parse(File.ReadAllText(configPath)))
+        {
+        }
+
+        return ValidateCaseDirectory(casesDirectory, $"the {suiteName} evaluation suite");
+    }
+
+    private static int ValidateCaseDirectory(AbsolutePath casesDirectory, string suiteDescription)
+    {
+        var caseFiles = Directory.GetFiles(casesDirectory, "*.json").OrderBy(path => path, StringComparer.Ordinal).ToArray();
+        if (caseFiles.Length == 0)
+        {
+            throw new InvalidOperationException($"{suiteDescription} contains no cases");
+        }
+
+        var fixtureCount = 0;
+        foreach (var caseFile in caseFiles)
+        {
+            using var cases = JsonDocument.Parse(File.ReadAllText(caseFile));
+            if (cases.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidOperationException($"{caseFile} must contain a JSON array of test cases");
+            }
+
+            fixtureCount += cases.RootElement.GetArrayLength();
+        }
+
+        if (fixtureCount == 0)
+        {
+            throw new InvalidOperationException($"{suiteDescription} contains no test cases");
         }
 
         return fixtureCount;

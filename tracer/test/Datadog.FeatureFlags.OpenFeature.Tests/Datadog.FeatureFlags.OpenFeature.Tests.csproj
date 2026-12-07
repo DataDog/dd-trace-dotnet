@@ -21,5 +21,7 @@
     <EmbeddedResource Include="../Datadog.Trace.Tests/FeatureFlags/ffe-system-test-data/evaluation-cases/*.json" LogicalName="Fixtures.evaluation-cases.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../Datadog.Trace.Tests/FeatureFlags/ffe-system-test-data/evaluation-suites/scale/ufc-config.json" LogicalName="Fixtures.scale.ufc-config.json" />
     <EmbeddedResource Include="../Datadog.Trace.Tests/FeatureFlags/ffe-system-test-data/evaluation-suites/scale/cases/*.json" LogicalName="Fixtures.scale.cases.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../Datadog.Trace.Tests/FeatureFlags/ffe-system-test-data/evaluation-suites/dependent-flags/ufc-config.json" LogicalName="Fixtures.evaluation-suites.dependent-flags.ufc-config.json" />
+    <EmbeddedResource Include="../Datadog.Trace.Tests/FeatureFlags/ffe-system-test-data/evaluation-suites/dependent-flags/cases/*.json" LogicalName="Fixtures.evaluation-suites.dependent-flags.cases.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
