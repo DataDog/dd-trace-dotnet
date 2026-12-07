@@ -160,7 +160,6 @@ namespace Samples.HttpMessageHandler
             var listener = new ActivityListener
             {
                 ShouldListenTo = source => string.Equals(source.Name, "Datadog.Trace.ActivityBackedSpans", StringComparison.Ordinal),
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
                 ActivityStopped = activity => Console.WriteLine(
                     $"[ActivityBackedSpan] {activity.Source.Name}|{activity.OperationName}|{activity.TraceId}|{activity.SpanId}"),
             };

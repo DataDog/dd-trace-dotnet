@@ -297,7 +297,7 @@ applications for the target framework):
 ```sh
 USE_FULL_TEST_CONFIG=false dotnet test tracer/test/Datadog.Trace.ClrProfiler.IntegrationTests/Datadog.Trace.ClrProfiler.IntegrationTests.csproj \
   -f net8.0 --no-build --no-restore \
-  --filter 'FullyQualifiedName~HttpMessageHandlerTests|FullyQualifiedName~NetActivitySdkTests.SubmitsTraces|FullyQualifiedName~OpenTelemetrySdkTests.SubmitsTraces|FullyQualifiedName~OpenTelemetrySdkTests.IntegrationDisabled'
+  --filter 'FullyQualifiedName~HttpMessageHandlerTests|FullyQualifiedName~NetActivitySdkTests.SubmitsTraces|FullyQualifiedName~OpenTelemetrySdkTests.SubmitsTraces|FullyQualifiedName~OpenTelemetrySdkTests.ActivityBackedSpans_AdoptsOpenTelemetrySdkActivity|FullyQualifiedName~OpenTelemetrySdkTests.IntegrationDisabled'
 ```
 
 ## Current scope and known limits
