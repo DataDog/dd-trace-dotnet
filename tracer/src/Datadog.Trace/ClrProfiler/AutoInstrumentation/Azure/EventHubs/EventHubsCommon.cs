@@ -341,7 +341,7 @@ internal static class EventHubsCommon
 
     private static long GetEventSize(IEventData eventData)
     {
-        long size = eventData.EventBody?.ToMemory().Length ?? 0;
+        var size = GetBodySize(eventData);
 
         if (eventData.Properties is not { } properties)
         {
@@ -355,6 +355,18 @@ internal static class EventHubsCommon
         }
 
         return size;
+    }
+
+    private static long GetBodySize(IEventData eventData)
+    {
+        try
+        {
+            return eventData.EventBody?.ToMemory().Length ?? 0;
+        }
+        catch (NotSupportedException)
+        {
+            return 0;
+        }
     }
 
     private sealed class PendingBatchAdd

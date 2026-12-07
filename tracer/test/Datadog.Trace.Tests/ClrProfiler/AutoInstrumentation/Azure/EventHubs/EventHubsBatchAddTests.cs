@@ -5,6 +5,7 @@
 
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Threading.Tasks;
@@ -48,6 +49,19 @@ public class EventHubsBatchAddTests
         firstHash.Should().NotBeNullOrEmpty();
         retryHash.Should().NotBeNullOrEmpty().And.NotBe(firstHash);
         retryHeader.Should().NotBe(firstHeader);
+    }
+
+    [Fact]
+    public async Task EventWhoseBodyCannotBeReadStillGetsACheckpoint()
+    {
+        await using var tracer = CreateTracer();
+        var eventData = CreateEventData();
+        eventData.Setup(e => e.EventBody).Throws<NotSupportedException>();
+
+        var (hash, header) = AddToBatch(tracer, eventData, "hub-a", accepted: true);
+
+        hash.Should().NotBeNullOrEmpty();
+        header.Should().NotBeNull();
     }
 
     private static (string? Hash, object? Header) AddToBatch(Tracer tracer, Mock<IEventData> eventData, string hub, bool accepted)
