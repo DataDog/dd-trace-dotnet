@@ -9,6 +9,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security;
 using System.Text;
@@ -99,6 +100,14 @@ namespace Datadog.Trace.Debugger.Snapshots
             typeof(StackTrace),
             typeof(StringBuilder)
         ];
+
+        // Reading the field behind Exception.Message runs no override.
+        internal static readonly FieldInfo? ExceptionMessageField = typeof(Exception).GetField("_message", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private static readonly Assembly CoreLibAssembly = typeof(object).Assembly;
+
+        // Its Message formats UnmatchedValue. It's looked up by name because .NET Framework doesn't have it.
+        private static readonly Type? SwitchExpressionExceptionType = CoreLibAssembly.GetType("System.Runtime.CompilerServices.SwitchExpressionException");
 
         private static Redaction _instance = new();
 
@@ -249,6 +258,33 @@ namespace Datadog.Trace.Debugger.Snapshots
         /// never matches, while a member declared as <see cref="object"/> can hold an allowed value.
         /// </summary>
         internal static bool IsValueSafeToCallToString(object? value) => value is not null && IsSafeToCallToString(value.GetType());
+
+        /// <summary>
+        /// Whether the virtual members of <see cref="Exception"/>, such as Message and StackTrace, run no customer code on
+        /// <paramref name="exception"/>: its runtime type is in CoreLib, and its Message doesn't format a customer value.
+        /// </summary>
+        internal static bool CanCallExceptionMembers(Exception exception)
+        {
+            var type = exception.GetType();
+            if (!ReferenceEquals(type.Assembly, CoreLibAssembly) || ReferenceEquals(type, SwitchExpressionExceptionType))
+            {
+                return false;
+            }
+
+            return exception switch
+            {
+                // On .NET Core, Message reads the Message of each loader or inner exception.
+                ReflectionTypeLoadException or AggregateException => false,
+                // Message formats ActualValue.
+                ArgumentOutOfRangeException { ActualValue: { } actualValue } => IsValueSafeToCallToString(actualValue),
+                _ => true,
+            };
+        }
+
+        internal static string? GetExceptionMessage(Exception exception)
+        {
+            return CanCallExceptionMembers(exception) ? exception.Message : ExceptionMessageField?.GetValue(exception) as string;
+        }
 
         /// <summary>
         /// Whether <paramref name="value"/> is an instance of a redacted type other than <paramref name="declaredType"/>.

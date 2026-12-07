@@ -99,7 +99,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                     }
 
                     // Name and walk the runtime type, as locals and arguments do.
-                    if (CanWalkRuntimeType(source, type, runtimeType))
+                    if (CanWalkRuntimeType(source, runtimeType))
                     {
                         type = runtimeType;
                     }
@@ -262,14 +262,8 @@ namespace Datadog.Trace.Debugger.Snapshots
         }
 
         // Walking the runtime type must not reach members that the declared type kept out of the snapshot.
-        private static bool CanWalkRuntimeType(object source, Type declaredType, Type runtimeType)
+        private static bool CanWalkRuntimeType(object source, Type runtimeType)
         {
-            if (source is Exception)
-            {
-                // The exception selector reads virtual properties, such as Message, that a subclass can override.
-                return typeof(Exception).IsAssignableFrom(declaredType);
-            }
-
             // An async method's task can be a box that holds its state machine, which the Task selector doesn't apply to.
             // The names of compiler-generated types, such as state machines, iterators, closures and anonymous types,
             // start with '<' in C# and contain '$' in VB.

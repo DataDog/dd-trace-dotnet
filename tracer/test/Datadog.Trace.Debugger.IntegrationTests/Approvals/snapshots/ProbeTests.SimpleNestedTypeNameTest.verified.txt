@@ -30,9 +30,9 @@
             "locals": {
               "@exception": {
                 "fields": {
-                  "HelpLink": {
-                    "isNull": "true",
-                    "type": "String"
+                  "_message": {
+                    "type": "String",
+                    "value": "Same length."
                   },
                   "HResult": {
                     "type": "Int32",
@@ -41,16 +41,7 @@
                   "InnerException": {
                     "isNull": "true",
                     "type": "Exception"
-                  },
-                  "Message": {
-                    "type": "String",
-                    "value": "Same length."
-                  },
-                  "Source": {
-                    "type": "String",
-                    "value": "Samples.Probes.TestRuns"
-                  },
-                  "StackTrace": "ScrubbedValue"
+                  }
                 },
                 "type": "IntentionalDebuggerException"
               },

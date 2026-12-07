@@ -264,25 +264,83 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void Policy_ExceptionCapture_ReadsSelectedExceptionProperties()
+        public void Policy_CustomerException_DoesNotCallVirtualMembers()
         {
             var exception = new SideEffectException();
 
-            var localJson = GetLocalToken(exception);
+            var fields = GetLocalToken(exception)["fields"];
 
-            Assert.Equal(1, exception.MessageCallCount);
-            Assert.Equal("policy-message", localJson["fields"]?["Message"]?["value"]?.Value<string>());
+            exception.VirtualMemberCallCount.Should().Be(0);
+            fields?["_message"]?.Value<string>("value").Should().Be("constructed-message");
+            fields?["HResult"].Should().NotBeNull();
+            fields?["Message"].Should().BeNull();
+            fields?["StackTrace"].Should().BeNull();
+            fields?["Source"].Should().BeNull();
+            fields?["HelpLink"].Should().BeNull();
         }
 
         [Fact]
-        public void Policy_ExceptionBehindObjectField_DoesNotReadExceptionProperties()
+        public void Policy_ThrownCustomerException_DoesNotCallVirtualMembers()
         {
             var exception = new SideEffectException();
 
-            var fields = GetLocalToken(new ExceptionAsObjectHolder(exception))["fields"];
+            var capture = GetThrownExceptionCapture(exception);
 
-            exception.MessageCallCount.Should().Be(0);
-            AssertCapturedAsTypeOnly(fields?["Error"], "Object");
+            exception.VirtualMemberCallCount.Should().Be(0);
+            capture?["throwable"]?.Value<string>("message").Should().Be("constructed-message");
+            capture?["locals"]?["@exception"]?["fields"]?["_message"]?.Value<string>("value").Should().Be("constructed-message");
+        }
+
+        [Fact]
+        public void Policy_ExceptionBehindMembers_DoesNotCallVirtualMembers()
+        {
+            var exception = new SideEffectException();
+
+            var fields = GetLocalToken(new ExceptionFieldsHolder(exception))["fields"];
+
+            exception.VirtualMemberCallCount.Should().Be(0);
+            AssertCapturedByFields(fields?["AsException"], nameof(SideEffectException));
+            AssertCapturedByFields(fields?["AsObject"], nameof(SideEffectException));
+        }
+
+        [Fact]
+        public void Policy_CoreLibException_ReadsExceptionMembers()
+        {
+            var exception = new ArgumentOutOfRangeException("arg", 5, "boom");
+
+            var fields = GetLocalToken(exception)["fields"];
+            var capture = GetThrownExceptionCapture(exception);
+
+            fields?["Message"]?.Value<string>("value").Should().StartWith("boom").And.Contain("5");
+            fields?["StackTrace"].Should().NotBeNull();
+            fields?["Source"].Should().NotBeNull();
+            fields?["HelpLink"].Should().NotBeNull();
+            fields?["_message"].Should().BeNull();
+            capture?["throwable"]?.Value<string>("message").Should().Be(exception.Message);
+        }
+
+        [Fact]
+        public void Policy_CoreLibExceptionFormattingCustomerValues_DoesNotCallThem()
+        {
+            var actualValue = new ToStringSpyStackTrace();
+            var inner = new SideEffectException();
+            var holder = new CoreLibExceptionsHolder(new ArgumentOutOfRangeException("arg", actualValue, "boom"), new AggregateException(inner));
+
+            var fields = GetLocalToken(holder)["fields"];
+
+            actualValue.ToStringCallCount.Should().Be(0);
+            inner.VirtualMemberCallCount.Should().Be(0);
+            fields?["OutOfRange"]?["fields"]?["_message"]?.Value<string>("value").Should().Be("boom");
+
+            var loaderException = new SideEffectException();
+            GetLocalToken(new ReflectionTypeLoadException([], [loaderException]));
+            loaderException.VirtualMemberCallCount.Should().Be(0);
+
+#if NETCOREAPP3_0_OR_GREATER
+            var unmatchedValue = new ToStringSpyStackTrace();
+            GetLocalToken(new SwitchExpressionException(unmatchedValue));
+            unmatchedValue.ToStringCallCount.Should().Be(0);
+#endif
         }
 
         [Fact]
@@ -867,6 +925,12 @@ namespace Datadog.Trace.Tests.Debugger
             return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return.locals.local0");
         }
 
+        private static JToken GetThrownExceptionCapture(Exception exception)
+        {
+            var snapshot = SnapshotHelper.GenerateSnapshotForThrownException(exception);
+            return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return");
+        }
+
         private static void AssertCapturedByFields(JToken memberJson, string typeName)
         {
             memberJson.Should().NotBeNull();
@@ -1259,9 +1323,18 @@ namespace Datadog.Trace.Tests.Debugger
             public int Length => password.Length;
         }
 
-        private sealed class ExceptionAsObjectHolder(Exception error)
+        private sealed class ExceptionFieldsHolder(Exception exception)
         {
-            public object Error { get; } = error;
+            public Exception AsException { get; } = exception;
+
+            public object AsObject { get; } = exception;
+        }
+
+        private sealed class CoreLibExceptionsHolder(ArgumentOutOfRangeException outOfRange, AggregateException aggregate)
+        {
+            public ArgumentOutOfRangeException OutOfRange { get; } = outOfRange;
+
+            public AggregateException Aggregate { get; } = aggregate;
         }
 
         // Each member holds a value whose compiler-generated field names wrap the keyword "password".
@@ -1311,17 +1384,22 @@ namespace Datadog.Trace.Tests.Debugger
             }
         }
 
-        private sealed class SideEffectException : Exception
+        private sealed class SideEffectException() : Exception("constructed-message")
         {
-            public int MessageCallCount { get; private set; }
+            public int VirtualMemberCallCount { get; private set; }
 
-            public override string Message
+            public override string Message => Count("overridden-message");
+
+            public override string StackTrace => Count("overridden-stack-trace");
+
+            public override string Source => Count("overridden-source");
+
+            public override string HelpLink => Count("overridden-help-link");
+
+            private string Count(string value)
             {
-                get
-                {
-                    MessageCallCount++;
-                    return "policy-message";
-                }
+                VirtualMemberCallCount++;
+                return value;
             }
         }
 
