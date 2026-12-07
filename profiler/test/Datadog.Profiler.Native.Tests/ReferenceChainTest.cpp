@@ -1515,8 +1515,7 @@ TEST_F(TypeReferenceTreeBinarySerializerTest, AllRootCategoriesRoundTrip)
     BinReader reader(Binary());
 
     auto header = reader.ReadHeader();
-    ASSERT_EQ(header.typeCount, RootCategoryCount);
-    ASSERT_EQ(header.rootCount, RootCategoryCount);
+    ASSERT_EQ(header, (BinHeader{.typeCount = RootCategoryCount, .rootCount = RootCategoryCount}));
     reader.ReadStrings(header.typeCount);
 
     std::set<uint8_t> seenCategories;
@@ -1543,7 +1542,7 @@ TEST_F(TypeReferenceTreeBinarySerializerTest, DeepHierarchyRoundTrip)
     BinReader reader(Binary());
 
     auto header = reader.ReadHeader();
-    ASSERT_EQ(header.typeCount, static_cast<uint64_t>(depth + 1));
+    ASSERT_EQ(header, (BinHeader{.typeCount = static_cast<uint64_t>(depth + 1), .rootCount = 1}));
     reader.ReadStrings(header.typeCount);
 
     // Root node
@@ -1565,7 +1564,7 @@ TEST_F(TypeReferenceTreeBinarySerializerTest, LargeInstanceCountEncodesCorrectly
         _tree.AddRoot(typeA, RootCategory::Stack);
 
     BinReader reader(Binary());
-    reader.ReadHeader();
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 1, .rootCount = 1}));
     reader.ReadStrings(1);
 
     auto root = reader.ReadRoot();
@@ -1600,7 +1599,7 @@ TEST_F(TypeReferenceTreeBinarySerializerTest, StaticFieldNameRoundTrip)
     _tree.AddRoot(typeA, RootCategory::StaticVariable, fieldName.c_str());
 
     BinReader reader(Binary());
-    reader.ReadHeader();
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 1, .rootCount = 1}));
     reader.ReadStrings(1);
 
     ASSERT_EQ(reader.ReadRoot().fieldName, "_staticOrders");
