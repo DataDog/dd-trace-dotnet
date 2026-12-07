@@ -38,6 +38,12 @@ namespace Datadog.Trace.Activity
             AgentConvertSpan(activity, span, openTelemetrySemanticsEnabled);
         }
 
+        internal static bool IsReservedSpanAttribute(string key) => key switch
+        {
+            "operation.name" or "service.name" or "resource.name" or "span.type" or "analytics.event" => true,
+            _ => false,
+        };
+
         // See trace agent func convertSpan: https://github.com/DataDog/datadog-agent/blob/67c353cff1a6a275d7ce40059aad30fc6a3a0bc1/pkg/trace/api/otlp.go#L459
         private static void AgentConvertSpan<TInner>(TInner activity, Span span, bool openTelemetrySemanticsEnabled)
             where TInner : IActivity
@@ -53,6 +59,18 @@ namespace Datadog.Trace.Activity
             // Perform activity casts first and check for null when their members need to be accessed
             var activity5 = activity as IActivity5;
             var activity6 = activity as IActivity6;
+            if (activity6 is null && activity.Instance is not null && activity.Instance.TryDuckCast<IActivity6>(out var duckActivity6))
+            {
+                activity6 = duckActivity6;
+                activity5 ??= duckActivity6;
+            }
+
+            var activityStore = span.ActivityBackingStore;
+            if (activityStore is not null && activity6 is not null)
+            {
+                activityStore.RetainStoppedActivity(activity6);
+            }
+
             span.ResourceName = null; // Reset the resource name, it will be repopulated via the Datadog trace agent logic
             span.OperationName = null; // Reset the operation name, it will be repopulated
 
@@ -74,7 +92,21 @@ namespace Datadog.Trace.Activity
             // Starting with .NET 5, Activity can hold tags whose value have type object?
             // For runtimes older than .NET 5, Activity can only hold tags whose values have type string
             // We use the ActivityTagsHelper instead of enumerating the collections directly to avoid allocating
-            if (activity5 is not null)
+            if (activityStore is not null)
+            {
+                // Ordinary tags and events remain in live Activity storage; convert only
+                // reserved Datadog metadata attributes when OTel semantics are disabled.
+                if (!openTelemetrySemanticsEnabled && activity5 is not null && activity5.HasTagObjects())
+                {
+                    var state = new OtelTagsEnumerationState(span, openTelemetrySemanticsEnabled);
+                    ActivityEnumerationHelper.EnumerateTagObjects(activity5, ref state, static (ref s, kvp) =>
+                    {
+                        OtlpHelpers.ApplyReservedActivityMetadataTag(s.Span, kvp.Key, kvp.Value);
+                        return true;
+                    });
+                }
+            }
+            else if (activity5 is not null)
             {
                 if (activity5.HasTagObjects())
                 {
@@ -118,7 +150,7 @@ namespace Datadog.Trace.Activity
             // Later: Support config 'span_name_remappings'
             if (string.IsNullOrEmpty(span.OperationName))
             {
-                span.OperationName = OperationNameMapper.GetOperationName(tags);
+                span.OperationName = OperationNameMapper.GetOperationName(activityStore ?? tags);
             }
 
             // TODO: Add container tags from attributes if the tag isn't already in the span
@@ -157,9 +189,10 @@ namespace Datadog.Trace.Activity
             // Set OTEL status code
             // Also handles short-form tag values ("OK"/"ERROR"/"UNSET") originally set by the OTel API
             // (we don't remap these values when when OTel Semantics are enabled)
-            if (tags.OtelStatusCode is null && activity6 is not null)
+            var statusTags = activityStore ?? tags;
+            if (statusTags.OtelStatusCode is null && activity6 is not null)
             {
-                tags.OtelStatusCode = activity6.Status switch
+                statusTags.OtelStatusCode = activity6.Status switch
                 {
                     ActivityStatusCode.Unset => "STATUS_CODE_UNSET",
                     ActivityStatusCode.Ok => "STATUS_CODE_OK",
@@ -169,7 +202,7 @@ namespace Datadog.Trace.Activity
             }
             else
             {
-                tags.OtelStatusCode = tags.OtelStatusCode switch
+                statusTags.OtelStatusCode = statusTags.OtelStatusCode switch
                 {
                     null => "STATUS_CODE_UNSET",
                     "OK" => "STATUS_CODE_OK",
@@ -194,7 +227,7 @@ namespace Datadog.Trace.Activity
                     AgentStatus2ErrorActivity6(activity6, span, tags);
                 }
             }
-            else if (string.Equals(tags.OtelStatusCode, "STATUS_CODE_ERROR", StringComparison.Ordinal))
+            else if (string.Equals(statusTags.OtelStatusCode, "STATUS_CODE_ERROR", StringComparison.Ordinal))
             {
                 if (openTelemetrySemanticsEnabled)
                 {
@@ -229,9 +262,14 @@ namespace Datadog.Trace.Activity
                 // TODO: Implement resourceFromTags
                 // See: https://github.com/DataDog/datadog-agent/blob/67c353cff1a6a275d7ce40059aad30fc6a3a0bc1/pkg/trace/api/otlp.go#L555
 
-                // Fallback: Use the information provided by Activity
-                if (activity5 is not null)
+                if (activityStore is { OwnsActivity: false })
                 {
+                    // Keep ResourceName live against Activity.DisplayName without mutating the application's Activity.
+                    activityStore.ClearAdoptedResourceNameOverride();
+                }
+                else if (activity5 is not null)
+                {
+                    // Fallback: Use the information provided by Activity
                     span.ResourceName = activity5.DisplayName;
                 }
                 else
@@ -250,7 +288,10 @@ namespace Datadog.Trace.Activity
             if (activity5 is not null)
             {
                 ExtractActivityLinks(span, activity5);
-                ExtractActivityEvents(span, activity5);
+                if (activityStore is null)
+                {
+                    ExtractActivityEvents(span, activity5);
+                }
             }
         }
 
@@ -547,6 +588,84 @@ namespace Datadog.Trace.Activity
                     break;
                 default:
                     span.SetTag(key, value);
+                    break;
+            }
+        }
+
+        private static void ApplyReservedActivityMetadataTag(Span span, string key, object? value)
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            switch (key)
+            {
+                case "operation.name":
+                case "service.name":
+                case "resource.name":
+                case "span.type":
+                case "analytics.event":
+                    break;
+                default:
+                    return;
+            }
+
+            string? stringValue;
+            switch (value)
+            {
+                case string s:
+                    stringValue = s;
+                    break;
+                case bool b:
+                    stringValue = b ? "true" : "false";
+                    break;
+                case char c:
+                    stringValue = c.ToString();
+                    break;
+                case byte or sbyte or short or ushort or int or uint or long or ulong or float or double:
+                    return;
+                case IEnumerable enumerable:
+                    var enumerator = enumerable.GetEnumerator();
+                    try
+                    {
+                        if (enumerator.MoveNext())
+                        {
+                            return;
+                        }
+                    }
+                    finally
+                    {
+                        (enumerator as IDisposable)?.Dispose();
+                    }
+
+                    stringValue = "[]";
+                    break;
+                default:
+                    stringValue = value.ToString();
+                    break;
+            }
+
+            switch (key)
+            {
+                case "operation.name":
+                    span.OperationName = StringUtil.ToLowerInvariant(stringValue);
+                    break;
+                case "service.name":
+                    span.SetService(stringValue, source: null);
+                    break;
+                case "resource.name":
+                    span.ResourceName = stringValue;
+                    break;
+                case "span.type":
+                    span.Type = stringValue;
+                    break;
+                case "analytics.event":
+                    if (GoStrConvParseBool(stringValue) is bool analyticsBool)
+                    {
+                        span.SetMetric(Tags.Analytics, analyticsBool ? 1 : 0);
+                    }
+
                     break;
             }
         }

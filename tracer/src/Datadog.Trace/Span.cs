@@ -55,9 +55,13 @@ namespace Datadog.Trace
             {
                 _startTime = start ?? Context.TraceContext.Clock.UtcNow;
             }
-            else if (start.HasValue)
+            else
             {
-                activityBackingStore.StartTimeUtc = start.Value.UtcDateTime;
+                activityBackingStore.OpenTelemetrySemanticsEnabled = openTelemetrySemanticsEnabled;
+                if (start.HasValue && activityBackingStore.OwnsActivity)
+                {
+                    activityBackingStore.StartTimeUtc = start.Value.UtcDateTime;
+                }
             }
 
             OpenTelemetrySemanticsEnabled = openTelemetrySemanticsEnabled;
@@ -516,23 +520,26 @@ namespace Datadog.Trace
 
                 if (_activityBackingStore is not null)
                 {
-                    // Always clear any execution-flow-local detached restore entry for this backing store
-                    // so finished stores and ambient Activities are never retained in long-lived flows.
-                    var detachedRestore = ActivityBackedFactory.TakeDetachedRestore(_activityBackingStore);
-                    object restoreActivity;
-                    if (hasRestoreOverride)
+                    object restoreActivity = null;
+                    if (_activityBackingStore.OwnsActivity)
                     {
-                        restoreActivity = restoreActivityOverride;
-                    }
-                    else if (Context.TraceContext?.Tracer is Tracer tracer
-                             && tracer.TracerManager.ScopeManager.Active is { } activeScope
-                             && ReferenceEquals(activeScope.Span, this))
-                    {
-                        restoreActivity = activeScope.ResolveRestoreActivity(_activityBackingStore.ActivityObject);
-                    }
-                    else
-                    {
-                        restoreActivity = detachedRestore;
+                        // Always clear any execution-flow-local detached restore entry for this backing store
+                        // so finished stores and ambient Activities are never retained in long-lived flows.
+                        var detachedRestore = ActivityBackedFactory.TakeDetachedRestore(_activityBackingStore);
+                        if (hasRestoreOverride)
+                        {
+                            restoreActivity = restoreActivityOverride;
+                        }
+                        else if (Context.TraceContext?.Tracer is Tracer tracer
+                                 && tracer.TracerManager.ScopeManager.Active is { } activeScope
+                                 && ReferenceEquals(activeScope.Span, this))
+                        {
+                            restoreActivity = activeScope.ResolveRestoreActivity(_activityBackingStore.ActivityObject);
+                        }
+                        else
+                        {
+                            restoreActivity = detachedRestore;
+                        }
                     }
 
                     _activityBackingStore.Finish(duration, restoreActivity);

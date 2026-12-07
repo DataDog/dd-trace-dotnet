@@ -19,18 +19,24 @@ namespace Datadog.Trace.Activity
     /// </summary>
     internal sealed class ActivityEventCollection : IReadOnlyCollection<SpanEvent>
     {
-        private readonly IActivity5 _activity;
+        private readonly ActivityBackingStore _backingStore;
 
-        internal ActivityEventCollection(IActivity5 activity)
+        internal ActivityEventCollection(ActivityBackingStore backingStore)
         {
-            _activity = activity;
+            _backingStore = backingStore;
         }
 
         public int Count
         {
             get
             {
-                var events = _activity.Events;
+                var activity = _backingStore.TryGetActivity();
+                if (activity is null)
+                {
+                    return 0;
+                }
+
+                var events = activity.Events;
                 if (!ActivityBackedFactory.HasEvents(events))
                 {
                     return 0;
@@ -61,7 +67,13 @@ namespace Datadog.Trace.Activity
 
         public IEnumerator<SpanEvent> GetEnumerator()
         {
-            var events = _activity.Events;
+            var activity = _backingStore.TryGetActivity();
+            if (activity is null)
+            {
+                yield break;
+            }
+
+            var events = activity.Events;
             if (!ActivityBackedFactory.HasEvents(events))
             {
                 yield break;

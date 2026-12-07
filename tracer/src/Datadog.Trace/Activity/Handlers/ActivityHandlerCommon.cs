@@ -223,18 +223,22 @@ namespace Datadog.Trace.Activity.Handlers
 
             static Scope CreateScopeFromActivity(IntegrationId integrationId, T activity, OpenTelemetryTags? tags, SpanContext? parent, TraceId traceId, ulong spanId, string? rawTraceId, string? rawSpanId)
             {
-                var span = Tracer.Instance.StartSpan(
-                    activity.OperationName,
-                    tags: tags ?? new OpenTelemetryTags(),
-                    parent: parent,
-                    startTime: (DateTimeOffset)activity.StartTimeUtc,
-                    traceId: traceId,
-                    spanId: spanId,
-                    rawTraceId: rawTraceId,
-                    rawSpanId: rawSpanId);
+                var tracer = Tracer.Instance;
+                var span = tracer.Settings.ExperimentalFeaturesEnabled.Count > 0
+                           && tracer.Settings.ExperimentalFeaturesEnabled.Contains(ActivityBackingStore.FeatureName)
+                    ? tracer.StartSpanFromActivity(activity, parent, traceId, spanId, rawTraceId, rawSpanId, tags)
+                    : tracer.StartSpan(
+                        activity.OperationName,
+                        tags: tags ?? new OpenTelemetryTags(),
+                        parent: parent,
+                        startTime: (DateTimeOffset)activity.StartTimeUtc,
+                        traceId: traceId,
+                        spanId: spanId,
+                        rawTraceId: rawTraceId,
+                        rawSpanId: rawSpanId);
 
-                Tracer.Instance.TracerManager.Telemetry.IntegrationGeneratedSpan(integrationId);
-                return Tracer.Instance.ActivateSpan(span, finishOnClose: false);
+                tracer.TracerManager.Telemetry.IntegrationGeneratedSpan(integrationId);
+                return tracer.ActivateSpan(span, finishOnClose: false);
             }
         }
 
@@ -376,7 +380,7 @@ namespace Datadog.Trace.Activity.Handlers
 
                             if (string.IsNullOrEmpty(span.OperationName))
                             {
-                                span.OperationName = OperationNameMapper.GetOperationName(tags);
+                                span.OperationName = OperationNameMapper.GetOperationName(span.ActivityBackingStore ?? tags);
                             }
 
                             if (string.IsNullOrEmpty(tags.OtelStatusCode))
