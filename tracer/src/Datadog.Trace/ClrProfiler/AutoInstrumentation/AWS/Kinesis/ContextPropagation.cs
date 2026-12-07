@@ -116,10 +116,10 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                         timeInQueueMs: 0);
 
                     var adapter = new KinesisContextAdapter();
-                    // We should not inject context if its size is comparable to the message size itself.
+                    // In default mode, we should not inject context if its size is comparable to the message size itself.
                     // This block doesn't modify the payload, the actual injection will happen later and only if the
                     // payload was parsed to json.
-                    if (payloadSize != 0 && payloadSize > MaxDsmHeaderSize)
+                    if (payloadSize != 0 && (!dataStreamsManager.IsInDefaultState || payloadSize > MaxDsmHeaderSize))
                     {
                         dataStreamsManager.InjectPathwayContextAsBase64String(scope.Span.Context.PathwayContext, adapter);
                     }

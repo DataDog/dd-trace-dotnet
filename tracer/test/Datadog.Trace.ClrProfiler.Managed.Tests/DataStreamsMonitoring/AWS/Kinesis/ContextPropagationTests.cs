@@ -183,6 +183,32 @@ public class ContextPropagationTests
     }
 
     [Fact]
+    public async Task InjectTraceIntoData_WithSmallRecordInDefaultMode_SkipsPathwayContext()
+    {
+        var proxy = new PutRecordRequest { StreamName = StreamName, Data = SmallJsonRecord() }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        var context = ReadInjectedContext(proxy);
+        context.Should().ContainKey("x-datadog-trace-id");
+        context.Should().NotContainKey("dd-pathway-ctx-base64");
+    }
+
+    [Fact]
+    public async Task InjectTraceIntoData_WithSmallRecordAndDsmExplicitlyEnabled_AddsPathwayContext()
+    {
+        var proxy = new PutRecordRequest { StreamName = StreamName, Data = SmallJsonRecord() }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetDsmEnabledTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        ReadInjectedContext(proxy).Should().ContainKey("dd-pathway-ctx-base64");
+    }
+
+    [Fact]
     public async Task InjectTraceIntoRecords_WithMixedRecords_InjectsOnlyJsonRecords()
     {
         var plainData = new MemoryStream(Encoding.UTF8.GetBytes("Jordan Gonzalez"));
@@ -402,6 +428,17 @@ public class ContextPropagationTests
     private static ScopedTracer GetTracer(string schemaVersion = "v1")
     {
         var settings = TracerSettings.Create(new() { { ConfigurationKeys.MetadataSchemaVersion, schemaVersion } });
+        var writerMock = new Mock<IAgentWriter>();
+        var samplerMock = new Mock<ITraceSampler>();
+        return TracerHelper.Create(settings, writerMock.Object, samplerMock.Object);
+    }
+
+    private static MemoryStream SmallJsonRecord()
+        => ContextPropagation.DictionaryToMemoryStream(new Dictionary<string, object> { { "a", 1 } });
+
+    private static ScopedTracer GetDsmEnabledTracer()
+    {
+        var settings = TracerSettings.Create(new() { { ConfigurationKeys.DataStreamsMonitoring.Enabled, true } });
         var writerMock = new Mock<IAgentWriter>();
         var samplerMock = new Mock<ITraceSampler>();
         return TracerHelper.Create(settings, writerMock.Object, samplerMock.Object);
