@@ -1,0 +1,341 @@
+﻿[
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "name": {
+                "type": "String",
+                "value": "Last"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "name": {
+                "type": "String",
+                "value": "Last"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "String",
+                "value": "Hi Last"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "<Run>g__Greet|1_1",
+            "type": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "<Run>g__Greet|1_1",
+      "name": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "text": {
+                "type": "String",
+                "value": "twice"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "text": {
+                "type": "String",
+                "value": "twice"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "String",
+                "value": "twice2"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "<Repeat>g__Twice|3_0",
+            "type": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "<Repeat>g__Twice|3_0",
+      "name": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "this": {
+                "fields": {
+                  "_prefix": {
+                    "type": "String",
+                    "value": "Item"
+                  }
+                },
+                "type": "LocalFunctionMethodProbeTest"
+              },
+              "value": {
+                "type": "Int32",
+                "value": "1"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "this": {
+                "fields": {
+                  "_prefix": {
+                    "type": "String",
+                    "value": "Item"
+                  }
+                },
+                "type": "LocalFunctionMethodProbeTest"
+              },
+              "value": {
+                "type": "Int32",
+                "value": "1"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "Int32",
+                "value": "2"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "Compute",
+            "type": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Compute",
+      "name": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "this": {
+                "fields": {
+                  "_prefix": {
+                    "type": "String",
+                    "value": "Item"
+                  }
+                },
+                "type": "LocalFunctionMethodProbeTest"
+              },
+              "value": {
+                "type": "Int32",
+                "value": "2"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "this": {
+                "fields": {
+                  "_prefix": {
+                    "type": "String",
+                    "value": "Item"
+                  }
+                },
+                "type": "LocalFunctionMethodProbeTest"
+              },
+              "value": {
+                "type": "Int32",
+                "value": "2"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "String",
+                "value": "Item2"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "<Describe>g__Label|2_0",
+            "type": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "<Describe>g__Label|2_0",
+      "name": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "this": {
+                "fields": {
+                  "suffix": {
+                    "type": "String",
+                    "value": "!"
+                  }
+                },
+                "type": "<>c__DisplayClass1_0"
+              },
+              "value": {
+                "type": "String",
+                "value": "name"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "this": {
+                "fields": {
+                  "suffix": {
+                    "type": "String",
+                    "value": "!"
+                  }
+                },
+                "type": "<>c__DisplayClass1_0"
+              },
+              "value": {
+                "type": "String",
+                "value": "name"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "String",
+                "value": "NAME!"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "<Run>g__Shout|2",
+            "type": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest+<>c__DisplayClass1_0"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "<Run>g__Shout|2",
+      "name": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest+<>c__DisplayClass1_0",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes"
+  }
+]

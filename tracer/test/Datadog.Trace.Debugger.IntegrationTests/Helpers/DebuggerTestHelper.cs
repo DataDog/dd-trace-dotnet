@@ -11,6 +11,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Datadog.Trace.Debugger.Configurations.Models;
+using Datadog.Trace.Debugger.Symbols;
 using Datadog.Trace.Pdb;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -187,7 +188,7 @@ internal static class DebuggerTestHelper
             var signature = string.Empty;
             if (probeTestData.ParametersTypeName?.Any() == true)
             {
-                signature = (method != null && !method.IsStatic) ? method.DeclaringType.FullName + "," : string.Empty;
+                signature = (method is not null && ShowsThis(method)) ? GetProbeTarget(method).Type.FullName + "," : string.Empty;
                 signature += string.Join(",", probeTestData.ParametersTypeName);
             }
 
@@ -348,36 +349,36 @@ internal static class DebuggerTestHelper
 
     private static ProbeDefinition CreateMetricMethodProbe(MethodBase method, DeterministicGuidGenerator guidGenerator, int testIndex)
     {
-        var probeTestData = GetProbeTestData<MetricMethodProbeTestDataAttribute>(method, testIndex, out var typeName) as MetricMethodProbeTestDataAttribute;
+        var probeTestData = GetProbeTestData<MetricMethodProbeTestDataAttribute>(method, testIndex, out var typeName, out var methodName) as MetricMethodProbeTestDataAttribute;
 
         if (probeTestData == null || string.IsNullOrEmpty(probeTestData.MetricKind))
         {
             throw new InvalidOperationException("This probe attribute has no metric information");
         }
 
-        return CreateBasicProbe<MetricProbe>(probeTestData.ProbeId ?? guidGenerator.New().ToString()).WithMetric(probeTestData).WithMethodWhere(typeName, method.Name, method, probeTestData);
+        return CreateBasicProbe<MetricProbe>(probeTestData.ProbeId ?? guidGenerator.New().ToString()).WithMetric(probeTestData).WithMethodWhere(typeName, methodName, method, probeTestData);
     }
 
     private static ProbeDefinition CreateSpanMethodProbe(MethodBase method, DeterministicGuidGenerator guidGenerator, int testIndex)
     {
-        var probeTestData = GetProbeTestData<SpanOnMethodProbeTestDataAttribute>(method, testIndex, out var typeName);
+        var probeTestData = GetProbeTestData<SpanOnMethodProbeTestDataAttribute>(method, testIndex, out var typeName, out var methodName);
         if (probeTestData == null)
         {
             throw new InvalidOperationException("Probe attribute is null");
         }
 
-        return CreateBasicProbe<SpanProbe>(probeTestData.ProbeId ?? guidGenerator.New().ToString()).WithMethodWhere(typeName, method.Name, method, probeTestData);
+        return CreateBasicProbe<SpanProbe>(probeTestData.ProbeId ?? guidGenerator.New().ToString()).WithMethodWhere(typeName, methodName, method, probeTestData);
     }
 
     private static ProbeDefinition CreateSpanDecorationMethodProbe(MethodBase method, DeterministicGuidGenerator guidGenerator, int testIndex)
     {
-        var probeTestData = GetProbeTestData<SpanDecorationMethodProbeTestDataAttribute>(method, testIndex, out var typeName) as SpanDecorationMethodProbeTestDataAttribute;
+        var probeTestData = GetProbeTestData<SpanDecorationMethodProbeTestDataAttribute>(method, testIndex, out var typeName, out var methodName) as SpanDecorationMethodProbeTestDataAttribute;
         if (probeTestData == null)
         {
             throw new InvalidOperationException("Probe attribute is null");
         }
 
-        return CreateBasicProbe<SpanDecorationProbe>(probeTestData.ProbeId ?? guidGenerator.New().ToString()).WithSpanDecoration(probeTestData).WithMethodWhere(typeName, method.Name, method, probeTestData);
+        return CreateBasicProbe<SpanDecorationProbe>(probeTestData.ProbeId ?? guidGenerator.New().ToString()).WithSpanDecoration(probeTestData).WithMethodWhere(typeName, methodName, method, probeTestData);
     }
 
     private static bool IsOptimized(Assembly assembly)
@@ -389,16 +390,16 @@ internal static class DebuggerTestHelper
 
     private static ProbeDefinition CreateLogMethodProbe(MethodBase method, DeterministicGuidGenerator guidGenerator, int testIndex)
     {
-        var probeTestData = GetProbeTestData<LogMethodProbeTestDataAttribute>(method, testIndex, out var typeName);
+        var probeTestData = GetProbeTestData<LogMethodProbeTestDataAttribute>(method, testIndex, out var typeName, out var methodName);
         if (probeTestData == null)
         {
             throw new InvalidOperationException("Probe attribute is null");
         }
 
-        return CreateBasicProbe<LogProbe>(probeTestData.ProbeId ?? guidGenerator.New().ToString()).WithCapture(probeTestData.CaptureSnapshot).WithSampling().WithTemplate(probeTestData).WithWhen(probeTestData).WithCaptureExpressions(probeTestData).WithMethodWhere(typeName, method.Name, method, probeTestData);
+        return CreateBasicProbe<LogProbe>(probeTestData.ProbeId ?? guidGenerator.New().ToString()).WithCapture(probeTestData.CaptureSnapshot).WithSampling().WithTemplate(probeTestData).WithWhen(probeTestData).WithCaptureExpressions(probeTestData).WithMethodWhere(typeName, methodName, method, probeTestData);
     }
 
-    private static MethodProbeTestDataAttribute GetProbeTestData<T>(MethodBase method, int testIndex, out string typeName)
+    private static MethodProbeTestDataAttribute GetProbeTestData<T>(MethodBase method, int testIndex, out string typeName, out string methodName)
         where T : MethodProbeTestDataAttribute
     {
         var probeTestData = method.GetCustomAttributes<MethodProbeTestDataAttribute>().ElementAt(testIndex);
@@ -407,7 +408,9 @@ internal static class DebuggerTestHelper
             throw new SkipException($"{typeof(T).Name} has not found for method: {method.DeclaringType?.FullName}.{method.Name}");
         }
 
-        typeName = probeTestData.UseFullTypeName ? method.DeclaringType?.FullName : method.DeclaringType?.Name;
+        var (targetType, targetMethodName) = GetProbeTarget(method);
+        typeName = probeTestData.UseFullTypeName ? targetType?.FullName : targetType?.Name;
+        methodName = targetMethodName;
 
         if (typeName == null)
         {
@@ -416,6 +419,31 @@ internal static class DebuggerTestHelper
 
         return probeTestData;
     }
+
+    // A local function is probed like Symbol Database shows it: by its source name, as a method of the type declaring it,
+    // not of the closure class it may be emitted on
+    private static (Type Type, string MethodName) GetProbeTarget(MethodBase method)
+    {
+        if (!SymbolExtractor.TryGetLocalFunctionName(method.Name, out var localFunctionName))
+        {
+            return (method.DeclaringType, method.Name);
+        }
+
+        var declaringType = method.DeclaringType;
+        return (IsClosureClass(declaringType) ? declaringType.DeclaringType : declaringType, localFunctionName);
+    }
+
+    // Symbol Database shows `this` in the signature of an instance method, except for a closure class method
+    // when the closure doesn't capture the user's `this`
+    private static bool ShowsThis(MethodBase method)
+    {
+        var declaringType = method.DeclaringType;
+        return !method.IsStatic
+            && (!IsClosureClass(declaringType)
+             || declaringType.GetField("<>4__this", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is not null);
+    }
+
+    private static bool IsClosureClass(Type type) => type?.Name.StartsWith("<", StringComparison.Ordinal) == true;
 
     private static IEnumerable<MethodBase> GetAllTestMethods<T>(Type type, string targetFramework, bool unlisted)
         where T : ProbeAttributeBase
