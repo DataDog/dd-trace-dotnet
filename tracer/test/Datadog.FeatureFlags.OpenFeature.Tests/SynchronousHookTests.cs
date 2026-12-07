@@ -164,6 +164,7 @@ public class SynchronousHookTests
 #if NET6_0_OR_GREATER
     [Theory]
     [InlineData(Reason.TargetingMatch, "targeting_match")]
+    [InlineData("targeting_match", "targeting_match")]
     [InlineData("CUSTOM_REASON", "custom_reason")]
     public async Task EvaluationMetricKeepsLowerSnakeCaseReasonTag(string reason, string expected)
     {
