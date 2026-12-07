@@ -84,6 +84,13 @@ namespace Datadog.Trace.TestHelpers
 
         public static Result IsAwsEventBridgeRequest(this MockSpan span) => span.IsAwsEventBridgeOutboundV0();
 
+        public static Result IsAwsEventBridgeV2Request(this MockSpan span, string metadataSchemaVersion) =>
+            metadataSchemaVersion switch
+            {
+                "v1" => span.IsAwsEventBridgeV2RequestV1(),
+                _ => span.IsAwsEventBridgeV2RequestV0(),
+            };
+
         public static Result IsAwsStepFunctionsInbound(this MockSpan span) => span.IsAwsStepFunctionsRequestV0();
 
         public static Result IsAwsStepFunctionsOutbound(this MockSpan span) => span.IsAwsStepFunctionsRequestV0();

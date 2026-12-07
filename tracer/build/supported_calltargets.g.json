@@ -2144,6 +2144,1280 @@
     "InstrumentationCategory": 1
   },
   {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "CreateEventBus",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.CreateEventBusResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.CreateEventBusRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "CreateEventBusAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.CreateEventBusResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.CreateEventBusRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "CreateEventSource",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.CreateEventSourceResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.CreateEventSourceRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "CreateEventSourceAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.CreateEventSourceResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.CreateEventSourceRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "CreateSubscriber",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.CreateSubscriberResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.CreateSubscriberRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "CreateSubscriberAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.CreateSubscriberResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.CreateSubscriberRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DeleteEventBus",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.DeleteEventBusResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DeleteEventBusRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DeleteEventBusAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.DeleteEventBusResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DeleteEventBusRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DeleteEventSource",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.DeleteEventSourceResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DeleteEventSourceRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DeleteEventSourceAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.DeleteEventSourceResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DeleteEventSourceRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DeleteResourcePolicy",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.DeleteResourcePolicyResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DeleteResourcePolicyRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DeleteResourcePolicyAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.DeleteResourcePolicyResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DeleteResourcePolicyRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DeleteSubscriber",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.DeleteSubscriberResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DeleteSubscriberRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DeleteSubscriberAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.DeleteSubscriberResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DeleteSubscriberRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DescribeEventBus",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.DescribeEventBusResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DescribeEventBusRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DescribeEventBusAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.DescribeEventBusResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DescribeEventBusRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DescribeEventSource",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.DescribeEventSourceResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DescribeEventSourceRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DescribeEventSourceAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.DescribeEventSourceResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DescribeEventSourceRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DescribeSubscriber",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.DescribeSubscriberResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DescribeSubscriberRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "DescribeSubscriberAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.DescribeSubscriberResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.DescribeSubscriberRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "GetResourcePolicy",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.GetResourcePolicyResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.GetResourcePolicyRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "GetResourcePolicyAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.GetResourcePolicyResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.GetResourcePolicyRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "ListEventBuses",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.ListEventBusesResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.ListEventBusesRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "ListEventBusesAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.ListEventBusesResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.ListEventBusesRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "ListEventSources",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.ListEventSourcesResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.ListEventSourcesRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "ListEventSourcesAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.ListEventSourcesResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.ListEventSourcesRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "ListResourcePolicies",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.ListResourcePoliciesResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.ListResourcePoliciesRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "ListResourcePoliciesAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.ListResourcePoliciesResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.ListResourcePoliciesRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "ListSubscribers",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.ListSubscribersResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.ListSubscribersRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "ListSubscribersAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.ListSubscribersResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.ListSubscribersRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "ListTagsForResource",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.ListTagsForResourceResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.ListTagsForResourceRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "ListTagsForResourceAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.ListTagsForResourceResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.ListTagsForResourceRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "PutEvents",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.PutEventsResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.PutEventsRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.PutEventsIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "PutEventsAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.PutEventsResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.PutEventsRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.PutEventsAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "PutRawEvents",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.PutRawEventsResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.PutRawEventsRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.PutRawEventsIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "PutRawEventsAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.PutRawEventsResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.PutRawEventsRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.PutRawEventsAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "PutResourcePolicy",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.PutResourcePolicyResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.PutResourcePolicyRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "PutResourcePolicyAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.PutResourcePolicyResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.PutResourcePolicyRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "RevokeResource",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.RevokeResourceResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.RevokeResourceRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "RevokeResourceAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.RevokeResourceResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.RevokeResourceRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "RotateWebhookCredentials",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.RotateWebhookCredentialsResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.RotateWebhookCredentialsRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "RotateWebhookCredentialsAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.RotateWebhookCredentialsResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.RotateWebhookCredentialsRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "TagResource",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.TagResourceResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.TagResourceRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "TagResourceAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.TagResourceResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.TagResourceRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "UntagResource",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.UntagResourceResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.UntagResourceRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "UntagResourceAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.UntagResourceResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.UntagResourceRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "UpdateEventBus",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.UpdateEventBusResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.UpdateEventBusRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "UpdateEventBusAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.UpdateEventBusResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.UpdateEventBusRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "UpdateEventSource",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.UpdateEventSourceResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.UpdateEventSourceRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "UpdateEventSourceAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.UpdateEventSourceResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.UpdateEventSourceRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "UpdateSubscriber",
+    "TargetReturnType": "Amazon.EventBridgeV2.Model.UpdateSubscriberResponse",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.UpdateSubscriberRequest"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
+    "IntegrationName": "AwsEventBridgeV2",
+    "AssemblyName": "AWSSDK.EventBridgeV2",
+    "TargetTypeName": "Amazon.EventBridgeV2.AmazonEventBridgeV2Client",
+    "TargetMethodName": "UpdateSubscriberAsync",
+    "TargetReturnType": "System.Threading.Tasks.Task`1[Amazon.EventBridgeV2.Model.UpdateSubscriberResponse]",
+    "TargetParameterTypes": [
+      "Amazon.EventBridgeV2.Model.UpdateSubscriberRequest",
+      "System.Threading.CancellationToken"
+    ],
+    "MinimumVersion": {
+      "Item1": 4,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.EventBridgeV2OperationAsyncIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
     "IntegrationName": "AwsKinesis",
     "AssemblyName": "AWSSDK.Kinesis",
     "TargetTypeName": "Amazon.Kinesis.AmazonKinesisClient",
