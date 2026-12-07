@@ -25,6 +25,7 @@ internal static class StaticAnalysisReport
     public const string Untriaged = "untriaged";
     const string New = "new";
     const string Known = "known";
+    const string ThirdPartyStatus = "third-party"; // not compared with the baseline: only our code is triaged
     const string Narrowing = "cppcoreguidelines-narrowing-conversions";
 
     // Criticality of a finding: C1 likely bug, C2 risky pattern, C3 style or readability, C4 noise.
@@ -207,7 +208,7 @@ internal static class StaticAnalysisReport
                            ? JsonSerializer.Deserialize<Baseline>(File.ReadAllText(baselineFile), JsonOptions) ?? new Baseline()
                            : null;
         var known = (baseline?.Entries ?? new List<BaselineEntry>())
-                   .Where(e => !string.IsNullOrEmpty(e.Fingerprint))
+                   .Where(e => !string.IsNullOrEmpty(e.Fingerprint) && IsOurCode(e.File))
                    .GroupBy(e => e.Fingerprint)
                    .ToDictionary(g => g.Key, g => g.First());
 
@@ -217,7 +218,11 @@ internal static class StaticAnalysisReport
         foreach (var finding in all)
         {
             finding.Platforms.Sort(StringComparer.Ordinal);
-            if (known.TryGetValue(finding.Fingerprint, out var entry))
+            if (finding.ThirdParty)
+            {
+                finding.Status = ThirdPartyStatus;
+            }
+            else if (known.TryGetValue(finding.Fingerprint, out var entry))
             {
                 finding.Status = Known;
                 finding.Verdict = entry.Verdict;
@@ -233,6 +238,7 @@ internal static class StaticAnalysisReport
         var gone = known.Values.Where(e => !found.Contains(e.Fingerprint)).OrderBy(e => e.Tool, StringComparer.Ordinal).ThenBy(e => e.Check, StringComparer.Ordinal).ThenBy(e => e.File, StringComparer.Ordinal).ToList();
         var newGroups = GroupFindings(all.Where(f => f.Status == New));
         var knownGroups = GroupFindings(all.Where(f => f.Status == Known));
+        var thirdPartyGroups = GroupFindings(all.Where(f => f.Status == ThirdPartyStatus));
 
         var json = new
         {
@@ -251,7 +257,7 @@ internal static class StaticAnalysisReport
             gone,
         };
         File.WriteAllText(outputDirectory / "static-analysis-report.json", JsonSerializer.Serialize(json, new JsonSerializerOptions(JsonOptions) { WriteIndented = true }));
-        File.WriteAllText(outputDirectory / "static-analysis-report.md", FormatMarkdown(inputs, baseline is null ? null : baselineFile, all, newGroups, knownGroups, gone));
+        File.WriteAllText(outputDirectory / "static-analysis-report.md", FormatMarkdown(inputs, baseline is null ? null : baselineFile, all, newGroups, knownGroups, thirdPartyGroups, gone));
 
         Logger.Information("Static analysis report: {Total} findings ({New} new, {Known} known), {Gone} gone baseline entries. Written to {Directory}",
                            all.Count, all.Count(f => f.Status == New), all.Count(f => f.Status == Known), gone.Count, outputDirectory);
@@ -264,9 +270,8 @@ internal static class StaticAnalysisReport
         }
         else if (updateBaseline)
         {
-            // Only our code is triaged: third-party findings stay out of the baseline.
-            var entries = known.Values.Where(e => found.Contains(e.Fingerprint) && IsOurCode(e.File)).ToList();
-            entries.AddRange(all.Where(f => f.Status == New && !f.ThirdParty)
+            var entries = known.Values.Where(e => found.Contains(e.Fingerprint)).ToList();
+            entries.AddRange(all.Where(f => f.Status == New)
                                 .GroupBy(f => f.Fingerprint)
                                 .Select(g => g.First())
                                 .Select(f => new BaselineEntry { Fingerprint = f.Fingerprint, Tool = f.Tool, Check = f.Check, File = f.File, Criticality = f.Criticality, Verdict = Untriaged, Reason = string.Empty }));
@@ -392,7 +397,7 @@ internal static class StaticAnalysisReport
 
     static string ToolName(string tool) => tool == Msvc ? "MSVC code analysis" : tool;
 
-    static string FormatMarkdown(List<string> inputs, AbsolutePath baselineFile, List<Finding> all, List<Group> newGroups, List<Group> knownGroups, List<BaselineEntry> gone)
+    static string FormatMarkdown(List<string> inputs, AbsolutePath baselineFile, List<Finding> all, List<Group> newGroups, List<Group> knownGroups, List<Group> thirdPartyGroups, List<BaselineEntry> gone)
     {
         var sb = new StringBuilder();
         sb.AppendLine("# Profiler static analysis report").AppendLine();
@@ -411,13 +416,16 @@ internal static class StaticAnalysisReport
             sb.AppendLine($"| {ToolName(tool)} | {string.Join(" | ", counts)} | {ofTool.Count} | {ofTool.Count(f => f.Status == New)} |");
         }
 
-        sb.AppendLine().AppendLine($"Findings: {all.Count} ({all.Count(f => f.Status == New)} new, {all.Count(f => f.Status == Known)} known). Gone baseline entries: {gone.Count}.");
+        sb.AppendLine().AppendLine($"Findings: {all.Count} ({all.Count(f => f.Status == New)} new, {all.Count(f => f.Status == Known)} known, {all.Count(f => f.Status == ThirdPartyStatus)} third-party). Gone baseline entries: {gone.Count}.");
 
         sb.AppendLine().AppendLine($"## New findings ({newGroups.Sum(g => g.Findings.Count)})").AppendLine();
         newGroups.ForEach(g => WriteGroup(sb, g, withVerdicts: false));
 
         sb.AppendLine($"## Known findings ({knownGroups.Sum(g => g.Findings.Count)})").AppendLine();
         knownGroups.ForEach(g => WriteGroup(sb, g, withVerdicts: true));
+
+        sb.AppendLine($"## Third-party findings ({thirdPartyGroups.Sum(g => g.Findings.Count)})").AppendLine();
+        thirdPartyGroups.ForEach(g => WriteGroup(sb, g, withVerdicts: false));
 
         sb.AppendLine($"## Gone baseline entries ({gone.Count})").AppendLine();
         if (gone.Count > 0)
