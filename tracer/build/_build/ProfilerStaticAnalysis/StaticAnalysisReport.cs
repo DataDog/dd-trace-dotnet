@@ -1,0 +1,463 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using Nuke.Common.IO;
+using Logger = Serilog.Log;
+
+namespace ProfilerStaticAnalysis;
+
+/// <summary>
+/// Reads the cppcheck and clang-tidy result files of the profiler static analysis jobs and writes
+/// one report, grouped and ordered by criticality, compared with the committed baseline.
+/// </summary>
+internal static class StaticAnalysisReport
+{
+    public const string ClangTidy = "clang-tidy";
+    public const string CppCheck = "cppcheck";
+    public const string Msvc = "msvc";
+    public const string Untriaged = "untriaged";
+    const string New = "new";
+    const string Known = "known";
+    const string Narrowing = "cppcoreguidelines-narrowing-conversions";
+
+    // Criticality of a finding: C1 likely bug, C2 risky pattern, C3 style or readability, C4 noise.
+    // Every finding in third-party code is C4. Otherwise the first matching row wins.
+    // Check: exact id, prefix ending with '*', or "severity:<cppcheck severity>".
+    static readonly (string Tool, string Check, string Criticality)[] CriticalityTable =
+    {
+        (ClangTidy, "clang-diagnostic-error", "C4"), // compilation errors: tool setup
+        (ClangTidy, "clang-analyzer-*", "C1"),
+        (ClangTidy, "cppcoreguidelines-pro-type-member-init", "C1"),
+        (ClangTidy, Narrowing, "C1"), // C2 when no data can be lost
+        (ClangTidy, "cppcoreguidelines-init-variables", "C2"),
+        (ClangTidy, "cppcoreguidelines-special-member-functions", "C2"),
+        (ClangTidy, "cppcoreguidelines-owning-memory", "C2"),
+        (ClangTidy, "cppcoreguidelines-no-malloc", "C2"),
+        (ClangTidy, "cppcoreguidelines-pro-bounds-*", "C2"),
+        (ClangTidy, "cppcoreguidelines-pro-type-reinterpret-cast", "C2"),
+        (ClangTidy, "cppcoreguidelines-explicit-virtual-functions", "C2"), // same as cppcheck missingOverride
+        (ClangTidy, "cppcoreguidelines-virtual-class-destructor", "C2"),
+        (ClangTidy, "clang-diagnostic-*", "C2"),
+        (ClangTidy, "*", "C3"),
+        (CppCheck, "invalidPrintfArgType_*", "C1"),
+        (CppCheck, "missingOverride", "C2"),
+        (CppCheck, "severity:error", "C1"),
+        (CppCheck, "severity:warning", "C1"),
+        (CppCheck, "severity:performance", "C2"),
+        (CppCheck, "severity:portability", "C2"),
+        (CppCheck, "severity:information", "C4"),
+        (CppCheck, "*", "C3"),
+        (Msvc, "C6*", "C1"), // PREfast analyzer (null dereference, buffer overrun...)
+        (Msvc, "C28*", "C1"),
+        (Msvc, "C26495", "C1"), // uninitialized member
+        (Msvc, "C26800", "C1"), // use of a moved-from object
+        (Msvc, "C4244", "C1"), // conversion, possible loss of data
+        (Msvc, "C4267", "C1"),
+        (Msvc, "C4018", "C2"), // signed/unsigned mismatch
+        (Msvc, "C26817", "C2"),
+        (Msvc, "C26819", "C2"),
+        (Msvc, "C5272", "C2"),
+        (Msvc, "*", "C3"),
+    };
+
+    static readonly string[] OurCode = { "profiler/src/", "shared/src/native-src/" };
+    static readonly string[] RequiredPlatforms = { "linux-x64", "windows-x64", "windows-x86" };
+    static readonly string[] CiRoots = { "/project/", "D:/a/_work/1/s/" };
+
+    static readonly Regex ClangTidyLine = new(@"^(?<file>.+?):(?<line>\d+):(?<col>\d+): (?<sev>warning|error): (?<msg>.*) \[(?<check>[^\]]+)\]\s*$", RegexOptions.Compiled);
+    static readonly Regex MsvcLine = new(@"^\s*(?<file>[A-Za-z]:\\[^(]+)\((?<line>\d+)(?:,(?<col>\d+))?\): (?<sev>warning|error) (?<check>C\d+): (?<msg>.*?)(?: \[[^\]]+\])?\s*$", RegexOptions.Compiled);
+    static readonly Regex NarrowingTypes = new(@"from '(?<from>[^']+)'(?: \(aka '(?<fromAka>[^']+)'\))? to (?:signed type )?'(?<to>[^']+)'(?: \(aka '(?<toAka>[^']+)'\))?", RegexOptions.Compiled);
+    static readonly Regex Numbers = new(@"\d+", RegexOptions.Compiled);
+
+    static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public class Finding
+    {
+        public string Tool { get; set; }
+        public string Check { get; set; }
+        public string Severity { get; set; }
+        public string File { get; set; }
+        public int Line { get; set; }
+        public int Column { get; set; }
+        public string Message { get; set; }
+        public bool ThirdParty { get; set; }
+        public string Criticality { get; set; }
+        public string Fingerprint { get; set; }
+        public List<string> Platforms { get; set; } = new();
+        public string Status { get; set; }
+        public string Verdict { get; set; }
+        public string Reason { get; set; }
+    }
+
+    public class BaselineEntry
+    {
+        public string Fingerprint { get; set; }
+        public string Tool { get; set; }
+        public string Check { get; set; }
+        public string File { get; set; }
+        public string Criticality { get; set; }
+        public string Verdict { get; set; }
+        public string Reason { get; set; }
+    }
+
+    public class Baseline
+    {
+        public List<BaselineEntry> Entries { get; set; } = new();
+    }
+
+    public record Group(string Tool, string Check, string Criticality, List<Finding> Findings);
+
+    public static void Generate(
+        IReadOnlyCollection<AbsolutePath> cppcheckFiles,
+        IReadOnlyCollection<AbsolutePath> clangTidyFiles,
+        AbsolutePath rootDirectory,
+        AbsolutePath baselineFile,
+        AbsolutePath outputDirectory,
+        bool updateBaseline)
+    {
+        var roots = CiRoots.Append(rootDirectory.ToString().Replace('\\', '/').TrimEnd('/') + "/").ToArray();
+        var findings = new Dictionary<string, Finding>();
+        var inputs = new List<string>();
+        var platforms = new HashSet<string>();
+
+        void Add(string tool, string check, string severity, string file, int line, int column, string message, string platform)
+        {
+            file = NormalizePath(file, roots);
+            var key = $"{tool}|{check}|{file}|{line}|{column}|{message}";
+            if (!findings.TryGetValue(key, out var finding))
+            {
+                finding = new Finding { Tool = tool, Check = check, Severity = severity, File = file, Line = line, Column = column, Message = message };
+                finding.ThirdParty = !OurCode.Any(p => file.StartsWith(p, StringComparison.Ordinal));
+                finding.Criticality = CriticalityOf(finding);
+                finding.Fingerprint = FingerprintOf(tool, check, file, message);
+                findings[key] = finding;
+            }
+
+            if (!finding.Platforms.Contains(platform))
+            {
+                finding.Platforms.Add(platform);
+            }
+        }
+
+        foreach (var file in cppcheckFiles.OrderBy(f => f.ToString(), StringComparer.Ordinal))
+        {
+            var platform = PlatformOf(file);
+            platforms.Add(platform);
+            var count = 0;
+            foreach (var error in XDocument.Load(file).Descendants("error"))
+            {
+                var location = error.Element("location");
+                Add(CppCheck,
+                    (string)error.Attribute("id"),
+                    (string)error.Attribute("severity"),
+                    (string)location?.Attribute("file") ?? (string)error.Attribute("file0") ?? string.Empty,
+                    (int?)location?.Attribute("line") ?? 0,
+                    (int?)location?.Attribute("column") ?? 0,
+                    (string)error.Attribute("msg"),
+                    platform);
+                count++;
+            }
+
+            inputs.Add($"{Path.GetFileName(file)} ({platform}): {count} cppcheck findings");
+        }
+
+        foreach (var file in clangTidyFiles.OrderBy(f => f.ToString(), StringComparer.Ordinal))
+        {
+            var platform = PlatformOf(file);
+            platforms.Add(platform);
+            var clangTidyCount = 0;
+            var msvcCount = 0;
+            foreach (var line in File.ReadLines(file))
+            {
+                var match = ClangTidyLine.Match(line);
+                if (match.Success)
+                {
+                    // aliases are listed as "check1,check2": the first one is the check id
+                    Add(ClangTidy, match.Groups["check"].Value.Split(',')[0], match.Groups["sev"].Value, match.Groups["file"].Value,
+                        int.Parse(match.Groups["line"].Value), int.Parse(match.Groups["col"].Value), match.Groups["msg"].Value, platform);
+                    clangTidyCount++;
+                    continue;
+                }
+
+                match = MsvcLine.Match(line);
+                if (match.Success)
+                {
+                    Add(Msvc, match.Groups["check"].Value, match.Groups["sev"].Value, match.Groups["file"].Value,
+                        int.Parse(match.Groups["line"].Value), match.Groups["col"].Success ? int.Parse(match.Groups["col"].Value) : 0,
+                        match.Groups["msg"].Value, platform);
+                    msvcCount++;
+                }
+            }
+
+            inputs.Add($"{Path.GetFileName(file)} ({platform}): {clangTidyCount} clang-tidy lines, {msvcCount} MSVC code analysis lines");
+        }
+
+        var baseline = File.Exists(baselineFile)
+                           ? JsonSerializer.Deserialize<Baseline>(File.ReadAllText(baselineFile), JsonOptions) ?? new Baseline()
+                           : null;
+        var known = (baseline?.Entries ?? new List<BaselineEntry>())
+                   .Where(e => !string.IsNullOrEmpty(e.Fingerprint))
+                   .GroupBy(e => e.Fingerprint)
+                   .ToDictionary(g => g.Key, g => g.First());
+
+        var all = findings.Values
+                          .OrderBy(f => f.Criticality, StringComparer.Ordinal).ThenBy(f => f.Tool, StringComparer.Ordinal).ThenBy(f => f.Check, StringComparer.Ordinal).ThenBy(f => f.File, StringComparer.Ordinal).ThenBy(f => f.Line)
+                          .ToList();
+        foreach (var finding in all)
+        {
+            finding.Platforms.Sort(StringComparer.Ordinal);
+            if (known.TryGetValue(finding.Fingerprint, out var entry))
+            {
+                finding.Status = Known;
+                finding.Verdict = entry.Verdict;
+                finding.Reason = entry.Reason;
+            }
+            else
+            {
+                finding.Status = New;
+            }
+        }
+
+        var found = all.Select(f => f.Fingerprint).ToHashSet();
+        var gone = known.Values.Where(e => !found.Contains(e.Fingerprint)).OrderBy(e => e.Tool, StringComparer.Ordinal).ThenBy(e => e.Check, StringComparer.Ordinal).ThenBy(e => e.File, StringComparer.Ordinal).ToList();
+        var newGroups = GroupFindings(all.Where(f => f.Status == New));
+        var knownGroups = GroupFindings(all.Where(f => f.Status == Known));
+
+        var json = new
+        {
+            inputs,
+            baseline = baseline is null ? null : Path.GetFileName(baselineFile),
+            findings = all,
+            groups = GroupFindings(all).Select(g => new
+            {
+                g.Tool,
+                g.Check,
+                g.Criticality,
+                Count = g.Findings.Count,
+                NewCount = g.Findings.Count(f => f.Status == New),
+                TopFiles = TopFiles(g.Findings).Select(t => new { File = t.Key, Count = t.Value }),
+            }),
+            gone,
+        };
+        File.WriteAllText(outputDirectory / "static-analysis-report.json", JsonSerializer.Serialize(json, new JsonSerializerOptions(JsonOptions) { WriteIndented = true }));
+        File.WriteAllText(outputDirectory / "static-analysis-report.md", FormatMarkdown(inputs, baseline is null ? null : baselineFile, all, newGroups, knownGroups, gone));
+
+        Logger.Information("Static analysis report: {Total} findings ({New} new, {Known} known), {Gone} gone baseline entries. Written to {Directory}",
+                           all.Count, all.Count(f => f.Status == New), all.Count(f => f.Status == Known), gone.Count, outputDirectory);
+
+        // Baseline entries have no platform: updating from a partial set of result files would remove the entries of the missing platforms.
+        var missingPlatforms = RequiredPlatforms.Where(p => !platforms.Contains(p)).ToList();
+        if (updateBaseline && missingPlatforms.Count > 0)
+        {
+            Logger.Error("Baseline not updated: no result files for {Platforms}", string.Join(", ", missingPlatforms));
+        }
+        else if (updateBaseline)
+        {
+            var entries = known.Values.Where(e => found.Contains(e.Fingerprint)).ToList();
+            entries.AddRange(all.Where(f => f.Status == New)
+                                .GroupBy(f => f.Fingerprint)
+                                .Select(g => g.First())
+                                .Select(f => new BaselineEntry { Fingerprint = f.Fingerprint, Tool = f.Tool, Check = f.Check, File = f.File, Criticality = f.Criticality, Verdict = Untriaged, Reason = string.Empty }));
+            WriteBaseline(baselineFile, entries);
+            Logger.Information("Baseline {File} updated: {Count} entries", baselineFile, entries.Count);
+        }
+    }
+
+    static string NormalizePath(string path, IEnumerable<string> roots)
+    {
+        var parts = new List<string>();
+        foreach (var part in path.Trim().Replace('\\', '/').Split('/'))
+        {
+            if (part == ".." && parts.Count > 0 && parts[^1] != string.Empty)
+            {
+                parts.RemoveAt(parts.Count - 1);
+            }
+            else if (part != "." && (part != string.Empty || parts.Count == 0))
+            {
+                parts.Add(part);
+            }
+        }
+
+        var normalized = string.Join('/', parts);
+        var root = roots.FirstOrDefault(r => normalized.StartsWith(r, StringComparison.OrdinalIgnoreCase));
+        return root is null ? normalized : normalized.Substring(root.Length);
+    }
+
+    // No line and no numbers: a finding moved by a few lines stays known. Findings of one file with the same
+    // check and message (numbers apart) share one fingerprint, so one baseline entry covers all of them.
+    static string FingerprintOf(string tool, string check, string file, string message)
+    {
+        var text = $"{tool}|{check}|{file}|{Numbers.Replace(message, "#")}";
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)), 0, 8).ToLowerInvariant();
+    }
+
+    static string CriticalityOf(Finding finding)
+    {
+        if (finding.ThirdParty)
+        {
+            return "C4";
+        }
+
+        foreach (var (tool, check, criticality) in CriticalityTable)
+        {
+            if (tool != finding.Tool)
+            {
+                continue;
+            }
+
+            var matches = check.StartsWith("severity:", StringComparison.Ordinal)
+                              ? string.Equals(check.Substring("severity:".Length), finding.Severity, StringComparison.OrdinalIgnoreCase)
+                              : check.EndsWith('*')
+                                  ? finding.Check.StartsWith(check.TrimEnd('*'), StringComparison.Ordinal)
+                                  : finding.Check == check;
+            if (matches)
+            {
+                return check == Narrowing && !NarrowingCanLoseData(finding.Message) ? "C2" : criticality;
+            }
+        }
+
+        return "C3";
+    }
+
+    // A narrowing conversion can lose data when it goes from a floating-point type to an integer,
+    // or to a smaller integer. Sign changes of the same size and integer to floating-point are C2.
+    static bool NarrowingCanLoseData(string message)
+    {
+        var match = NarrowingTypes.Match(message);
+        if (!match.Success)
+        {
+            return true;
+        }
+
+        var from = SizeOf(match.Groups["fromAka"].Success ? match.Groups["fromAka"].Value : match.Groups["from"].Value);
+        var to = SizeOf(match.Groups["toAka"].Success ? match.Groups["toAka"].Value : match.Groups["to"].Value);
+        if (from == 0 || to == 0)
+        {
+            return true; // unknown type
+        }
+
+        // floating-point types have a negative size: double (-8) to float (-4) can lose data
+        return (from < 0 && to > 0) || (from > 0 && to > 0 && to < from) || (from < 0 && to < 0 && to > from);
+    }
+
+    static int SizeOf(string type)
+    {
+        var name = Regex.Replace(type.Replace("std::", string.Empty), @"\b(const|volatile|unsigned|signed)\b", string.Empty).Trim();
+        return name switch
+        {
+            "" => 4, // "unsigned" alone
+            "bool" or "char" => 1,
+            "short" => 2,
+            "int" => 4,
+            "long" or "long long" or "__int64" => 8,
+            "float" => -4,
+            "double" or "long double" => -8,
+            _ => 0,
+        };
+    }
+
+    static string PlatformOf(AbsolutePath file)
+    {
+        var name = Path.GetFileNameWithoutExtension(file);
+        var arch = name.Split('-').Last();
+        return (name.Contains("linux", StringComparison.OrdinalIgnoreCase) ? "linux-" : "windows-") + arch;
+    }
+
+    static List<Group> GroupFindings(IEnumerable<Finding> findings) =>
+        findings.GroupBy(f => (f.Tool, f.Check, f.Criticality))
+                .Select(g => new Group(g.Key.Tool, g.Key.Check, g.Key.Criticality, g.ToList()))
+                .OrderBy(g => g.Criticality, StringComparer.Ordinal).ThenByDescending(g => g.Findings.Count).ThenBy(g => g.Tool, StringComparer.Ordinal).ThenBy(g => g.Check, StringComparer.Ordinal)
+                .ToList();
+
+    static List<KeyValuePair<string, int>> TopFiles(List<Finding> findings) =>
+        findings.GroupBy(f => f.File)
+                .Select(g => new KeyValuePair<string, int>(g.Key, g.Count()))
+                .OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal)
+                .Take(5)
+                .ToList();
+
+    static string ToolName(string tool) => tool == Msvc ? "MSVC code analysis" : tool;
+
+    static string FormatMarkdown(List<string> inputs, AbsolutePath baselineFile, List<Finding> all, List<Group> newGroups, List<Group> knownGroups, List<BaselineEntry> gone)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("# Profiler static analysis report").AppendLine();
+        sb.AppendLine("Inputs:");
+        inputs.ForEach(i => sb.AppendLine($"- {i}"));
+        sb.AppendLine().AppendLine(baselineFile is null ? "Baseline: none" : $"Baseline: `{Path.GetFileName(baselineFile)}`").AppendLine();
+        sb.AppendLine("Criticality: C1 likely bug, C2 risky pattern, C3 style or readability, C4 noise (third-party code, tool setup).").AppendLine();
+
+        sb.AppendLine("## Summary").AppendLine();
+        sb.AppendLine("| Tool | C1 | C2 | C3 | C4 | Total | New |");
+        sb.AppendLine("|---|---|---|---|---|---|---|");
+        foreach (var tool in all.Select(f => f.Tool).Distinct().OrderBy(t => t, StringComparer.Ordinal))
+        {
+            var ofTool = all.Where(f => f.Tool == tool).ToList();
+            var counts = new[] { "C1", "C2", "C3", "C4" }.Select(c => ofTool.Count(f => f.Criticality == c));
+            sb.AppendLine($"| {ToolName(tool)} | {string.Join(" | ", counts)} | {ofTool.Count} | {ofTool.Count(f => f.Status == New)} |");
+        }
+
+        sb.AppendLine().AppendLine($"Findings: {all.Count} ({all.Count(f => f.Status == New)} new, {all.Count(f => f.Status == Known)} known). Gone baseline entries: {gone.Count}.");
+
+        sb.AppendLine().AppendLine($"## New findings ({newGroups.Sum(g => g.Findings.Count)})").AppendLine();
+        newGroups.ForEach(g => WriteGroup(sb, g, withVerdicts: false));
+
+        sb.AppendLine($"## Known findings ({knownGroups.Sum(g => g.Findings.Count)})").AppendLine();
+        knownGroups.ForEach(g => WriteGroup(sb, g, withVerdicts: true));
+
+        sb.AppendLine($"## Gone baseline entries ({gone.Count})").AppendLine();
+        if (gone.Count > 0)
+        {
+            sb.AppendLine("| Criticality | Tool | Check | File | Verdict |");
+            sb.AppendLine("|---|---|---|---|---|");
+            gone.ForEach(e => sb.AppendLine($"| {e.Criticality} | {ToolName(e.Tool)} | `{e.Check}` | `{e.File}` | {e.Verdict} |"));
+        }
+
+        return sb.ToString();
+    }
+
+    static void WriteGroup(StringBuilder sb, Group group, bool withVerdicts)
+    {
+        sb.AppendLine($"### {group.Criticality} {ToolName(group.Tool)} `{group.Check}` ({group.Findings.Count})").AppendLine();
+        if (withVerdicts)
+        {
+            var verdicts = group.Findings.GroupBy(f => (f.Verdict, f.Reason)).OrderByDescending(g => g.Count());
+            sb.AppendLine("Verdicts:");
+            foreach (var verdict in verdicts)
+            {
+                var reason = string.IsNullOrEmpty(verdict.Key.Reason) ? string.Empty : $": {verdict.Key.Reason}";
+                sb.AppendLine($"- {verdict.Key.Verdict} ({verdict.Count()}){reason}");
+            }
+
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("Top files: " + string.Join(", ", TopFiles(group.Findings).Select(t => $"`{t.Key}` ({t.Value})"))).AppendLine();
+        sb.AppendLine("Examples:");
+        foreach (var finding in group.Findings.Take(3))
+        {
+            sb.AppendLine($"- `{finding.File}:{finding.Line}` ({string.Join(", ", finding.Platforms)}): {finding.Message}");
+        }
+
+        sb.AppendLine();
+    }
+
+    // One entry per line, sorted, so that the diffs of the committed baseline stay readable.
+    static void WriteBaseline(AbsolutePath file, List<BaselineEntry> entries)
+    {
+        var lines = entries.OrderBy(e => e.Criticality, StringComparer.Ordinal).ThenBy(e => e.Tool, StringComparer.Ordinal).ThenBy(e => e.Check, StringComparer.Ordinal).ThenBy(e => e.File, StringComparer.Ordinal).ThenBy(e => e.Fingerprint, StringComparer.Ordinal)
+                           .Select(e => "    " + JsonSerializer.Serialize(e, JsonOptions));
+        File.WriteAllText(file, "{\n  \"entries\": [\n" + string.Join(",\n", lines) + "\n  ]\n}\n");
+    }
+}
