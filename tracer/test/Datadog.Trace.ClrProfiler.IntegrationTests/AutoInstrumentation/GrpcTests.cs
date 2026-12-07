@@ -207,6 +207,9 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         {
             _usesAspNetCore = usesAspNetCore;
             SetEnvironmentVariable(ConfigurationKeys.GrpcTags, MetadataHeaders);
+
+            // Enable the Activity listener, so we verify the Grpc.Net.Client activities don't produce extra spans
+            SetEnvironmentVariable("DD_TRACE_OTEL_ENABLED", "true");
         }
 
         /// <summary>
