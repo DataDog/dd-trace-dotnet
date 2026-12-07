@@ -4,9 +4,15 @@
 // </copyright>
 
 using System;
+#if NET6_0_OR_GREATER
+using System.Collections.Generic;
+#endif
 using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
+#if NET6_0_OR_GREATER
+using System.Text.RegularExpressions;
+#endif
 using System.Threading.Tasks;
 using Datadog.Trace.ClrProfiler.IntegrationTests.Helpers;
 using Datadog.Trace.Configuration;
@@ -23,6 +29,12 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
     [CollectionDefinition(nameof(HttpMessageHandlerTests), DisableParallelization = true)]
     public class HttpMessageHandlerTests : TracingIntegrationTest
     {
+#if NET6_0_OR_GREATER
+        private static readonly Regex ActivityBackedSpanRegex = new(
+            @"^\[ActivityBackedSpan\] (?<source>[^|]+)\|(?<operation>[^|]+)\|(?<traceId>[0-9a-fA-F]{32})\|(?<spanId>[0-9a-fA-F]{16})\r?$",
+            RegexOptions.Multiline);
+#endif
+
         public HttpMessageHandlerTests(ITestOutputHelper output)
             : base("HttpMessageHandler", output)
         {
@@ -85,6 +97,9 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 SetEnvironmentVariable("DD_TRACE_128_BIT_TRACEID_GENERATION_ENABLED", traceId128Enabled ? "true" : "false");
                 SetEnvironmentVariable("DD_TRACE_SPAN_ATTRIBUTE_SCHEMA", metadataSchemaVersion);
                 SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
+#if NET6_0_OR_GREATER
+                SetEnvironmentVariable("RECORD_ACTIVITY_BACKED_SPANS", "true");
+#endif
 
                 int? queryStringSize = queryStringSizeAndExpected.Size;
                 string expectedQueryString = queryStringSizeAndExpected.Expectation;
@@ -124,6 +139,24 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 manualSpans.Should().HaveCount((asyncClientCount * (EnvironmentHelper.IsCoreClr() ? 11 : 10)) + (syncClientCount * 7));
                 manualSpans.Count(s => s.ParentId is null or 0).Should().Be(asyncClientCount + syncClientCount);
                 agent.Spans.Select(s => s.SpanId).Should().OnlyHaveUniqueItems();
+
+                // Verify that HTTP spans actually ran with Datadog.Trace.ActivityBackedSpans Activities
+                // when enabled (proving ActivityBackedFactory.TryStart did not silently fall back),
+                // and emitted none when disabled.
+                var observedActivities = ParseObservedActivityBackedSpans(processResult.StandardOutput);
+                if (activityBackedSpansEnabled)
+                {
+                    observedActivities.Should().NotBeEmpty();
+                    foreach (var span in spans)
+                    {
+                        observedActivities.Should().ContainKey(span.SpanId);
+                        observedActivities[span.SpanId].Should().Be(span.TraceId);
+                    }
+                }
+                else
+                {
+                    observedActivities.Should().BeEmpty();
+                }
 #endif
 
                 foreach (var span in spans)
@@ -333,6 +366,25 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             // SocketsHttpHandler instrumentation is on by default
             return IsSocketsHandlerSupported() && (instrumentation.InstrumentSocketHandler ?? true);
         }
+
+#if NET6_0_OR_GREATER
+        private static Dictionary<ulong, ulong> ParseObservedActivityBackedSpans(string standardOutput)
+        {
+            var observed = new Dictionary<ulong, ulong>();
+            foreach (Match match in ActivityBackedSpanRegex.Matches(standardOutput))
+            {
+                var source = match.Groups["source"].Value;
+                source.Should().Be("Datadog.Trace.ActivityBackedSpans");
+
+                var traceIdHex = match.Groups["traceId"].Value;
+                var traceIdLower = ulong.Parse(traceIdHex.Substring(16, 16), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                var spanId = ulong.Parse(match.Groups["spanId"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                observed[spanId] = traceIdLower;
+            }
+
+            return observed;
+        }
+#endif
 
         private static int CalculateExpectedSyncSpans(InstrumentationOptions instrumentation)
         {

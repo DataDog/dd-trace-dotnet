@@ -1,4 +1,7 @@
 using System;
+#if NET6_0_OR_GREATER
+using System.Diagnostics;
+#endif
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -24,6 +27,15 @@ namespace Samples.HttpMessageHandler
 
             string port = args.FirstOrDefault(arg => arg.StartsWith("Port="))?.Split('=')[1] ?? "9000";
             Console.WriteLine($"Port {port}");
+
+#if NET6_0_OR_GREATER
+            using var activityListener = string.Equals(
+                Environment.GetEnvironmentVariable("RECORD_ACTIVITY_BACKED_SPANS"),
+                "true",
+                StringComparison.OrdinalIgnoreCase)
+                ? CreateActivityBackedSpanListener()
+                : null;
+#endif
 
             using (var server = WebServer.Start(port, out var url))
             {
@@ -128,11 +140,35 @@ namespace Samples.HttpMessageHandler
                 Console.WriteLine("Stopping HTTP listener.");
             }
 
+#if NET6_0_OR_GREATER
+            if (activityListener is not null)
+            {
+                activityListener.Dispose();
+                Console.Out.Flush();
+            }
+#endif
+
             // Force process to end, otherwise the background listener thread lives forever in .NET Core.
             // Apparently listener.GetContext() doesn't throw an exception if listener.Stop() is called,
             // like it does in .NET Framework.
             Environment.Exit(0);
         }
+
+#if NET6_0_OR_GREATER
+        private static ActivityListener CreateActivityBackedSpanListener()
+        {
+            var listener = new ActivityListener
+            {
+                ShouldListenTo = source => string.Equals(source.Name, "Datadog.Trace.ActivityBackedSpans", StringComparison.Ordinal),
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+                ActivityStopped = activity => Console.WriteLine(
+                    $"[ActivityBackedSpan] {activity.Source.Name}|{activity.OperationName}|{activity.TraceId}|{activity.SpanId}"),
+            };
+
+            ActivitySource.AddActivityListener(listener);
+            return listener;
+        }
+#endif
 
         private static void HandleHttpRequests(HttpListenerContext context)
         {

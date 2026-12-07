@@ -225,6 +225,46 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             }
         }
 
+#if NET6_0_OR_GREATER
+        [SkippableTheory]
+        [CombinatorialData]
+        [Trait("Category", "EndToEnd")]
+        [Trait("RunOnWindows", "True")]
+        public async Task ActivityBackedSpans_AdoptsOpenTelemetrySdkActivity(bool activityBackedSpansEnabled)
+        {
+            SetEnvironmentVariable("DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED", activityBackedSpansEnabled ? "activity_backed_spans" : string.Empty);
+            SetEnvironmentVariable("VERIFY_ACTIVITY_ADOPTION", "true");
+
+            using var telemetry = this.ConfigureTelemetry();
+            using var agent = EnvironmentHelper.GetMockAgent();
+            using (await RunSampleAndWaitForExit(agent))
+            {
+                const int expectedSpanCount = 39;
+                var spans = await agent.WaitForSpansAsync(expectedSpanCount);
+
+                using var s = new AssertionScope();
+                spans.Should().HaveCount(expectedSpanCount);
+
+                // Post-start Activity.SetStartTime is only observed when ActivityBackingStore adopted
+                // the live OpenTelemetry SDK Activity; copied storage retains the start-time snapshot.
+                var expectedAdoptedStart = new DateTimeOffset(2000, 1, 2, 3, 4, 5, TimeSpan.Zero).ToUnixTimeNanoseconds();
+                var adoptionSpan = spans.Should().ContainSingle(span => span.Resource == "AdoptionProbe").Which;
+
+                if (activityBackedSpansEnabled)
+                {
+                    adoptionSpan.Start.Should().Be(expectedAdoptedStart);
+                    adoptionSpan.Duration.Should().Be(TimeSpan.FromSeconds(1).ToNanoseconds());
+                }
+                else
+                {
+                    adoptionSpan.Start.Should().NotBe(expectedAdoptedStart);
+                }
+
+                await telemetry.AssertIntegrationEnabledAsync(IntegrationId.OpenTelemetry);
+            }
+        }
+#endif
+
         [SkippableTheory]
         [Trait("Category", "EndToEnd")]
         [Trait("RunOnWindows", "True")]

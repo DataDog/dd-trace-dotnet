@@ -157,7 +157,10 @@ When the Activity bridge observes an application-created `Activity` while
    - Numeric `Activity.TagObjects` values (`byte`, `sbyte`, `short`, `ushort`,
      `int`, `uint`, `long`, `ulong`, `float`, `double`) are exposed through
      `GetMetric` / `EnumerateMetrics` and shadow any fallback/integration string
-     tag with the same key.
+     tag with the same key — with one exception when
+     `OpenTelemetrySemanticsEnabled` is `false`: integer (`int`)
+     `http.status_code` and remapped `http.response.status_code` values become
+     string tags instead of metrics, matching `OtlpHelpers.SetTagObject`.
    - Non-empty enumerables unroll to indexed `.0`, `.1`, ... keys (with numeric
      elements exposed as metrics and non-numeric elements as string tags); empty
      enumerables map to `"[]"`. Single-pass or non-collection `IEnumerable`
@@ -165,15 +168,19 @@ When the Activity bridge observes an application-created `Activity` while
      `ConditionalWeakTable<object, MaterializedEnumerableCache>` outside
      `TagsList` locks so repeated tag/metric reads do not re-execute iterators
      or risk deadlocks.
-   - When `OpenTelemetrySemanticsEnabled` is `false`, adopted tag normalization
-     preserves parity with `OtlpHelpers.SetTagObject`: remapping
-     `http.response.status_code` to `http.status_code` (when absent),
-     normalizing `otel.status_code` (`OK`/`ERROR`/`UNSET` to
-     `STATUS_CODE_*`), and applying trace-level directives (`manual.keep`,
-     `manual.drop`, `env`, `version`, etc.) and reserved Datadog metadata
-     attributes (`operation.name`, `service.name`, `resource.name`,
-     `span.type`, `analytics.event`) via
-     `OtlpHelpers.ApplyAdoptedActivitySpecialTag`.
+   - Scalar trace-level directives (`manual.keep`, `manual.drop`, `env`,
+     `version`, etc., matched by `TraceContext.IsTraceContextTag`) apply in
+     **both** OTel-semantics modes via `OtlpHelpers.ApplyAdoptedActivitySpecialTag`
+     (routed through `Span.SetTag` so `IsFinished` is respected without mutating
+     the `Activity`; numeric values and unrollable enumerables remain on the live
+     metric and unrolling paths).
+   - Only when `OpenTelemetrySemanticsEnabled` is `false`, adopted tag
+     normalization also applies reserved Datadog metadata attributes
+     (`operation.name`, `service.name`, `resource.name`, `span.type`,
+     `analytics.event`) via `OtlpHelpers.ApplyAdoptedActivitySpecialTag`, remaps
+     `http.response.status_code` to `http.status_code` (when `http.status_code`
+     is absent, converting `int` status codes to string tags), and normalizes
+     `otel.status_code` (`OK`/`ERROR`/`UNSET` to `STATUS_CODE_*`).
 4. **Resource attributes and global tags (`SetResourceAttribute`)**:
    `ResourceAttributeProcessorHelper` and `Tracer.CreateSpan` (for global tags
    on adopted spans) call `ActivityBackingStore.SetResourceAttribute`, which
@@ -205,12 +212,20 @@ delegate. `ActivityBackingStore.Events` returns a lazily allocated
 non-empty `Activity.Events` sequence (skipping allocation against the runtime's
 cached empty-events singleton).
 
-During MessagePack serialization, `SpanMessagePackFormatter` reserves a
-fixed-width `Array32` header for non-`List<SpanEvent>` collections and
-backpatches the exact number of written events, so concurrent `Activity.AddEvent`
-calls cannot produce an inconsistent array length. Event attributes follow
-`ActivityEvent` semantics (copied on creation, null-valued attributes
-discarded).
+During MessagePack serialization, `SpanMessagePackFormatter` uses two paths:
+for native MessagePack span events (`NativeSpanEventsEnabled == true`), it
+reserves a fixed-width `Array32` header for non-`List<SpanEvent>` collections
+and backpatches the exact number of written events so concurrent
+`Activity.AddEvent` calls cannot produce an inconsistent array length; for the
+compatibility path (`NativeSpanEventsEnabled == false`), it serializes
+`Span.SpanEvents` to a JSON string under the `events` tag in `meta`.
+
+Event attribute handling differs at write vs. read boundaries: Datadog's
+`Span.AddEvent` adapter constructs an `ActivityTagsCollection` (copying the
+supplied attribute pairs into the new `ActivityEvent`, or passing `null` when
+empty), while `ActivityEventCollection` reads `Activity.Events` live and skips
+any tag entry with a null key or null value when projecting owned or adopted
+events to `SpanEvent`.
 
 ## Fallback behavior
 
@@ -271,10 +286,10 @@ End-to-end integration tests under
 
 | Tests | Coverage |
 | --- | --- |
-| `HttpMessageHandlerTests.HttpClient_SubmitsTraces` | Both storage modes on `.NET 6+` across handler, schema, query-string, and 128-bit/64-bit trace-ID settings; verifies manual span counts, HTTP span parenting, unique span IDs (no duplicate bridge spans), and header propagation. |
+| `HttpMessageHandlerTests.HttpClient_SubmitsTraces` | Both storage modes on `.NET 6+` across handler, schema, query-string, and 128-bit/64-bit trace-ID settings; verifies manual span counts, HTTP span parenting, unique span IDs (no duplicate bridge spans), observed `Datadog.Trace.ActivityBackedSpans` Activities matching HTTP spans when enabled, and header propagation. |
 | `HttpMessageHandlerTests.TracingDisabled_DoesNotSubmitsTraces` | Both storage modes on `.NET 6+` with per-request HTTP tracing disabled. |
 | `NetActivitySdkTests.SubmitsTraces` | Both feature-flag values covering adopted W3C Activities, hierarchical fallback, tags, metrics, events, links, and status mapping. Activity-backed mode verifies against `NetActivitySdkTests.ActivityBacked.verified.txt` because shared storage observes `MiscSpan.SetStartTime` to year 2000, changing chronological snapshot order. |
-| `OpenTelemetrySdkTests.SubmitsTraces`, `SubmitsTracesWithActivitySource`, and `IntegrationDisabled` | Both feature-flag values with the OpenTelemetry .NET SDK provider, additional `ActivitySource` registration, resource attributes, and bridge-disabled behavior. |
+| `OpenTelemetrySdkTests.SubmitsTraces`, `SubmitsTracesWithActivitySource`, `ActivityBackedSpans_AdoptsOpenTelemetrySdkActivity`, and `IntegrationDisabled` | Both feature-flag values with the OpenTelemetry .NET SDK provider, additional `ActivitySource` registration, resource attributes, live post-start `Activity.SetStartTime` adoption verification on `.NET 6+`, and bridge-disabled behavior. |
 
 Run the targeted integration tests (after building the monitoring home and sample
 applications for the target framework):
