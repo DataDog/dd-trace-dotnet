@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 
+# This file exists in two places: shared/retry.sh (used by
+# wait-for-pipeline.sh) and macrobenchmarks/steps/retry.sh (used by
+# setup-sut.sh). The two copies must change together.
+
 # Three attempts, with a short delay between failures. Callers must bound each
 # attempt (for example, with timeout) so an unresponsive service cannot hang CI.
 retry() {
