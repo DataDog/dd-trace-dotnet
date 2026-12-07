@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Linq;
 using System.Threading.Tasks;
 using Datadog.Trace.Activity;
 using Datadog.Trace.Activity.DuckTypes;
@@ -44,6 +45,12 @@ namespace Datadog.Trace.Tests.Activity
                 var span = scope.Span;
                 span.ActivityBackingStore.Should().BeNull();
                 span.TagStorage.Should().BeSameAs(span.Tags);
+                span.SpanEvents.Should().BeNull();
+                SD.Activity.Current.Should().BeSameAs(initialCurrent);
+
+                var spanEvent = new SpanEvent("flag.off.event", new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero));
+                span.AddEvent(spanEvent);
+                span.SpanEvents.Should().BeOfType<List<SpanEvent>>().Which.Should().ContainSingle().Which.Should().BeSameAs(spanEvent);
                 SD.Activity.Current.Should().BeSameAs(initialCurrent);
             }
 
@@ -1038,6 +1045,173 @@ namespace Datadog.Trace.Tests.Activity
 
             startedFromBridge.Should().Be(0);
             stoppedFromBridge.Should().Be(0);
+        }
+
+        [Fact]
+        public async Task FlagOn_EventsAreSharedLiveInBothDirections_AndDiscardNullAttributes()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            using var scope = tracer.StartActiveInternal("events.bidirectional");
+            var span = scope.Span;
+            span.ActivityBackingStore.Should().NotBeNull();
+            span.SpanEvents.Should().BeNull();
+
+            var activity = SD.Activity.Current;
+            activity.Should().NotBeNull();
+
+            var timestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var attributes = new List<KeyValuePair<string, object>>
+            {
+                new("key", "value"),
+                new("count", 42),
+                new("empty", null!),
+                new(null!, "ignored_null_key"),
+            };
+
+            span.AddEvent(new SpanEvent("datadog", timestamp, attributes));
+
+            var activityEvent = activity!.Events.Should().ContainSingle().Which;
+            activityEvent.Name.Should().Be("datadog");
+            activityEvent.Timestamp.Should().Be(timestamp);
+            activityEvent.Tags.Should().Equal(
+                new KeyValuePair<string, object?>("key", "value"),
+                new KeyValuePair<string, object?>("count", 42));
+
+            // Capture the IReadOnlyCollection<SpanEvent> reference and verify subsequent Activity.AddEvent
+            // calls are immediately visible through the same cached view without duplicating storage.
+            var events = span.SpanEvents;
+            events.Should().BeOfType<ActivityEventCollection>();
+            events.Should().BeSameAs(span.SpanEvents);
+            events.Should().ContainSingle();
+
+            int[] values = [1, 2];
+            var activityTags = new SD.ActivityTagsCollection
+            {
+                { "values", values },
+                { "null_from_activity", null },
+            };
+            activity.AddEvent(new SD.ActivityEvent("activity", timestamp.AddSeconds(1), activityTags));
+
+            events.Should().HaveCount(2);
+            events!.Select(e => e.Name).Should().Equal("datadog", "activity");
+
+            var secondEvent = events.Last();
+            secondEvent.Timestamp.Should().Be(timestamp.AddSeconds(1));
+            secondEvent.Attributes.Should().ContainSingle()
+                .Which.Should().Be(new KeyValuePair<string, object>("values", values));
+            secondEvent.Attributes![0].Value.Should().BeSameAs(values);
+
+            // Reference-typed array attributes stay live without copying.
+            values[0] = 3;
+            ((int[])events.Last().Attributes![0].Value).Should().Equal(3, 2);
+
+            // Empty/null attributes on Datadog AddEvent succeed cleanly.
+            span.AddEvent(new SpanEvent("no_attrs", timestamp.AddSeconds(2), attributes: []));
+            events.Should().HaveCount(3);
+            events.Last().Attributes.Should().BeNull();
+        }
+
+        [Fact]
+        public async Task FlagOn_EventsFromStartedAndStoppedCallbacksAreVisibleOnSpanEvents()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var timestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            SD.Activity? observedActivity = null;
+
+            using var listener = new SD.ActivityListener
+            {
+                ShouldListenTo = source => string.Equals(source.Name, ActivityBackingStore.SourceName, StringComparison.Ordinal),
+                Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => SD.ActivitySamplingResult.AllData,
+                ActivityStarted = activity =>
+                {
+                    if (string.Equals(activity.OperationName, "events.callbacks", StringComparison.Ordinal))
+                    {
+                        observedActivity = activity;
+                        activity.AddEvent(new SD.ActivityEvent("from_started", timestamp));
+                    }
+                },
+                ActivityStopped = activity =>
+                {
+                    if (ReferenceEquals(activity, observedActivity))
+                    {
+                        activity.AddEvent(new SD.ActivityEvent("from_stopped", timestamp.AddSeconds(2)));
+                    }
+                },
+            };
+            SD.ActivitySource.AddActivityListener(listener);
+
+            var span = tracer.StartSpan("events.callbacks");
+            var events = span.SpanEvents;
+            events.Should().NotBeNull();
+            events.Should().ContainSingle().Which.Name.Should().Be("from_started");
+
+            span.AddEvent(new SpanEvent("from_span", timestamp.AddSeconds(1)));
+            events.Should().HaveCount(2);
+
+            span.Finish();
+
+            events.Should().HaveCount(3);
+            events!.Select(e => e.Name).Should().Equal("from_started", "from_span", "from_stopped");
+            span.SpanEvents.Should().BeSameAs(events);
+        }
+
+        [Fact]
+        public async Task FlagOn_AddEventAfterFinish_IsIgnoredWithoutMutatingActivity()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var span = tracer.StartSpan("events.finished");
+            var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+
+            var initialTimestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            span.AddEvent(new SpanEvent("before_finish", initialTimestamp));
+            span.Finish();
+
+            span.AddEvent(new SpanEvent("after_finish", initialTimestamp.AddSeconds(1)));
+
+            activity.Events.Should().ContainSingle().Which.Name.Should().Be("before_finish");
+            span.SpanEvents.Should().ContainSingle().Which.Name.Should().Be("before_finish");
+        }
+
+        [Fact]
+        public async Task FlagOn_AddEventAfterFinishWithNoPriorEvents_LeavesSpanEventsNull()
+        {
+            await using var tracer = CreateActivityBackedTracer();
+            var span = tracer.StartSpan("events.finished.empty");
+            var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+            span.Finish();
+
+            span.AddEvent(new SpanEvent("after_finish", new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero)));
+
+            activity.Events.Should().BeEmpty();
+            span.SpanEvents.Should().BeNull();
+        }
+
+        [Fact]
+        public async Task FlagOn_SetExceptionWithOtelSemantics_WritesEventToUnderlyingActivity()
+        {
+            var collection = new NameValueCollection
+            {
+                { ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName },
+                { ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled, "true" },
+            };
+            var settings = new TracerSettings(new NameValueConfigurationSource(collection));
+            await using var tracer = TracerHelper.CreateWithFakeAgent(settings);
+            var span = tracer.StartSpan("events.exception");
+
+            var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+            var exception = new InvalidOperationException("boom");
+            span.SetException(exception);
+
+            var activityEvent = activity.Events.Should().ContainSingle().Which;
+            activityEvent.Name.Should().Be("exception");
+            activityEvent.Tags.Should().Contain(new KeyValuePair<string, object?>("exception.message", "boom"));
+            activityEvent.Tags.Should().Contain(new KeyValuePair<string, object?>("exception.type", typeof(InvalidOperationException).ToString()));
+
+            var spanEvent = span.SpanEvents.Should().ContainSingle().Subject;
+            spanEvent.Name.Should().Be("exception");
+            spanEvent.Attributes.Should().Contain(a => a.Key == "exception.message" && (string)a.Value == "boom");
+
+            span.Finish();
         }
 
         private static SD.ActivityListener CreateDatadogSourceObserver(HashSet<SD.Activity> stoppedActivities)

@@ -6,6 +6,7 @@
 #nullable enable
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
@@ -35,6 +36,12 @@ namespace Datadog.Trace.Activity
             bool isRemote,
             DateTimeOffset startTime);
 
+        private delegate void AddEventDelegate(
+            object activity,
+            string name,
+            DateTimeOffset timestamp,
+            IEnumerable<KeyValuePair<string, object>>? attributes);
+
         public static bool OnShouldListenTo<T>(T source)
             where T : ISource
             => string.Equals(source.Name, ActivityBackingStore.SourceName, StringComparison.Ordinal);
@@ -48,6 +55,30 @@ namespace Datadog.Trace.Activity
 
         internal static bool IsActivityStopped(object activity)
             => Runtime.Value is { } runtime && runtime.IsActivityStopped(activity);
+
+        internal static bool HasEvents(IActivity5 activity)
+            => HasEvents(activity.Events);
+
+        internal static bool HasEvents([NotNullWhen(true)] IEnumerable? events)
+        {
+            if (events is null or Array { Length: 0 })
+            {
+                return false;
+            }
+
+            if (Runtime.Value is { EmptyEvents: { } emptyEvents } && ReferenceEquals(events, emptyEvents))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        internal static void AddEvent(object activity, SpanEvent spanEvent)
+        {
+            var attributes = spanEvent.Attributes is { Count: > 0 } ? spanEvent.Attributes : null;
+            Runtime.Value?.AddEvent(activity, spanEvent.Name, spanEvent.Timestamp, attributes);
+        }
 
         internal static void PushDetachedRestore(ActivityBackingStore store, object? restoreActivity)
         {
@@ -383,6 +414,8 @@ namespace Datadog.Trace.Activity
                 var sampleActivityType = assembly.GetType("System.Diagnostics.SampleActivity`1", throwOnError: false);
                 var activityKindType = assembly.GetType("System.Diagnostics.ActivityKind", throwOnError: false);
                 var activityLinkType = assembly.GetType("System.Diagnostics.ActivityLink", throwOnError: false);
+                var activityEventType = assembly.GetType("System.Diagnostics.ActivityEvent", throwOnError: false);
+                var activityTagsCollectionType = assembly.GetType("System.Diagnostics.ActivityTagsCollection", throwOnError: false);
 
                 if (activitySourceType is null
                     || activityListenerType is null
@@ -391,7 +424,9 @@ namespace Datadog.Trace.Activity
                     || activityContextType is null
                     || sampleActivityType is null
                     || activityKindType is null
-                    || activityLinkType is null)
+                    || activityLinkType is null
+                    || activityEventType is null
+                    || activityTagsCollectionType is null)
                 {
                     return null;
                 }
@@ -401,11 +436,14 @@ namespace Datadog.Trace.Activity
                 var getParent = BuildGetParentDelegate(activityType);
                 var isStopped = BuildIsStoppedDelegate(activityType);
                 var startActivity = BuildStartActivityDelegate(activitySourceType, activityKindType, activityContextType, activityLinkType);
+                var addEvent = BuildAddEventDelegate(activityType, activityEventType, activityTagsCollectionType);
 
-                if (getCurrent is null || setCurrent is null || getParent is null || isStopped is null || startActivity is null)
+                if (getCurrent is null || setCurrent is null || getParent is null || isStopped is null || startActivity is null || addEvent is null)
                 {
                     return null;
                 }
+
+                var emptyEvents = CaptureSharedEmptyEvents(activityType);
 
                 var listener = Activator.CreateInstance(activityListenerType);
                 if (listener is null || !listener.TryDuckCast<IActivityListener>(out var listenerProxy))
@@ -453,7 +491,7 @@ namespace Datadog.Trace.Activity
                     return null;
                 }
 
-                return new ActivityRuntime(source, listener, getCurrent, setCurrent, getParent, isStopped, startActivity);
+                return new ActivityRuntime(source, listener, getCurrent, setCurrent, getParent, isStopped, startActivity, addEvent, emptyEvents);
             }
             catch (Exception ex)
             {
@@ -722,6 +760,91 @@ namespace Datadog.Trace.Activity
             return (StartActivityDelegate)dynMethod.CreateDelegate(typeof(StartActivityDelegate));
         }
 
+        private static AddEventDelegate? BuildAddEventDelegate(
+            Type activityType,
+            Type activityEventType,
+            Type activityTagsCollectionType)
+        {
+            var activityTagsCollectionCtor = activityTagsCollectionType.GetConstructor(
+                BindingFlags.Public | BindingFlags.Instance,
+                binder: null,
+                [typeof(IEnumerable<KeyValuePair<string, object?>>)],
+                modifiers: null);
+            var activityEventCtor = activityEventType.GetConstructor(
+                BindingFlags.Public | BindingFlags.Instance,
+                binder: null,
+                [typeof(string), typeof(DateTimeOffset), activityTagsCollectionType],
+                modifiers: null);
+            var addEventMethod = activityType.GetMethod(
+                "AddEvent",
+                BindingFlags.Public | BindingFlags.Instance,
+                binder: null,
+                [activityEventType],
+                modifiers: null);
+
+            if (activityTagsCollectionCtor is null || activityEventCtor is null || addEventMethod is null)
+            {
+                return null;
+            }
+
+            var dynMethod = new DynamicMethod(
+                "ActivityBackedAddEvent",
+                typeof(void),
+                [typeof(object), typeof(string), typeof(DateTimeOffset), typeof(IEnumerable<KeyValuePair<string, object>>)],
+                typeof(ActivityBackedFactory).Module,
+                skipVisibility: true);
+
+            var il = dynMethod.GetILGenerator();
+            var nullTagsLabel = il.DefineLabel();
+            var createEventLabel = il.DefineLabel();
+
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Castclass, activityType);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Ldarg_2);
+
+            il.Emit(OpCodes.Ldarg_3);
+            il.Emit(OpCodes.Brfalse_S, nullTagsLabel);
+
+            il.Emit(OpCodes.Ldarg_3);
+            il.Emit(OpCodes.Newobj, activityTagsCollectionCtor);
+            il.Emit(OpCodes.Br_S, createEventLabel);
+
+            il.MarkLabel(nullTagsLabel);
+            il.Emit(OpCodes.Ldnull);
+
+            il.MarkLabel(createEventLabel);
+            il.Emit(OpCodes.Newobj, activityEventCtor);
+            il.EmitCall(OpCodes.Callvirt, addEventMethod, null);
+
+            if (addEventMethod.ReturnType != typeof(void))
+            {
+                il.Emit(OpCodes.Pop);
+            }
+
+            il.Emit(OpCodes.Ret);
+
+            return (AddEventDelegate)dynMethod.CreateDelegate(typeof(AddEventDelegate));
+        }
+
+        private static object? CaptureSharedEmptyEvents(Type activityType)
+        {
+            const string probeOperationName = "Datadog.Trace.EmptyEventsProbe";
+            var probe1 = Activator.CreateInstance(activityType, [probeOperationName]);
+            var probe2 = Activator.CreateInstance(activityType, [probeOperationName]);
+            if (probe1 is null
+                || probe2 is null
+                || !probe1.TryDuckCast<IActivity5>(out var activity1)
+                || !probe2.TryDuckCast<IActivity5>(out var activity2))
+            {
+                return null;
+            }
+
+            var events1 = activity1.Events;
+            var events2 = activity2.Events;
+            return events1 is not null && ReferenceEquals(events1, events2) ? events1 : null;
+        }
+
         private static DetachedRestoreEntry? PruneDetachedRestoreEntries(
             DetachedRestoreEntry? node,
             ActivityBackingStore removeStore,
@@ -782,7 +905,9 @@ namespace Datadog.Trace.Activity
                 Action<object?> setCurrentActivity,
                 Func<object, object?> getParentActivity,
                 Func<object, bool> isActivityStopped,
-                StartActivityDelegate startActivity)
+                StartActivityDelegate startActivity,
+                AddEventDelegate addEvent,
+                object? emptyEvents)
             {
                 Source = source;
                 Listener = listener;
@@ -791,6 +916,8 @@ namespace Datadog.Trace.Activity
                 GetParentActivity = getParentActivity;
                 IsActivityStopped = isActivityStopped;
                 StartActivity = startActivity;
+                AddEvent = addEvent;
+                EmptyEvents = emptyEvents;
             }
 
             internal object Source { get; }
@@ -806,6 +933,10 @@ namespace Datadog.Trace.Activity
             internal Func<object, bool> IsActivityStopped { get; }
 
             internal StartActivityDelegate StartActivity { get; }
+
+            internal AddEventDelegate AddEvent { get; }
+
+            internal object? EmptyEvents { get; }
         }
 
         private sealed class DetachedRestoreEntry

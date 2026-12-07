@@ -4,6 +4,7 @@
 // </copyright>
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Diagnostics;
@@ -11,10 +12,13 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Datadog.Trace.Activity;
+using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.DuckTyping;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Tagging;
@@ -24,9 +28,11 @@ using Datadog.Trace.TestHelpers.Stats;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Tests.Util;
 using Datadog.Trace.Util;
+using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using FluentAssertions;
 using Moq;
 using Xunit;
+using SD = System.Diagnostics;
 
 namespace Datadog.Trace.Tests.Agent.MessagePack;
 
@@ -806,6 +812,176 @@ public class SpanMessagePackFormatterTests
         }
     }
 
+#if NET6_0_OR_GREATER
+    [Theory]
+    [CombinatorialData]
+    public async Task ActivityBackedSpan_LiveEventsFromBothApisAndStopCallback_AreSerialized(bool nativeSpanEventsEnabled)
+    {
+        var discoveryService = new DiscoveryServiceMock();
+        var mockApi = new MockApi();
+        var collection = new NameValueCollection
+        {
+            { ConfigurationKeys.ExperimentalFeaturesEnabled, ActivityBackingStore.FeatureName },
+        };
+        var settings = new TracerSettings(new NameValueConfigurationSource(collection));
+        var agentWriter = AgentWriterHelper.CreateWithManualFlush(mockApi);
+        await using var tracer = TracerHelper.Create(
+            settings,
+            agentWriter,
+            sampler: null,
+            scopeManager: null,
+            statsd: null,
+            NullTelemetryController.Instance,
+            discoveryService: discoveryService);
+
+        tracer.TracerManager.Start();
+        discoveryService.TriggerChange(spanEvents: nativeSpanEventsEnabled);
+
+        var timestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        int[] values = [1, 2];
+        SD.Activity targetActivity = null;
+
+        using var listener = new SD.ActivityListener
+        {
+            ShouldListenTo = source => string.Equals(source.Name, ActivityBackingStore.SourceName, StringComparison.Ordinal),
+            Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => SD.ActivitySamplingResult.AllData,
+            ActivityStopped = stoppedActivity =>
+            {
+                if (ReferenceEquals(stoppedActivity, targetActivity))
+                {
+                    values[0] = 3;
+                    stoppedActivity.AddEvent(new SD.ActivityEvent("stopped", timestamp.AddSeconds(2)));
+                }
+            },
+        };
+        SD.ActivitySource.AddActivityListener(listener);
+
+        var span = tracer.StartSpan("activity.backed.events");
+        span.ActivityBackingStore.Should().NotBeNull();
+        targetActivity = (SD.Activity)span.ActivityBackingStore.ActivityObject;
+
+        span.AddEvent(new SpanEvent(
+            "datadog",
+            timestamp,
+            [
+                new KeyValuePair<string, object>("source", "span"),
+                new KeyValuePair<string, object>("dropped_null", null),
+            ]));
+
+        var activityTags = new SD.ActivityTagsCollection
+        {
+            { "state", "initial" },
+            { "count", 42 },
+            { "enabled", true },
+            { "values", values },
+        };
+        targetActivity.AddEvent(new SD.ActivityEvent("activity", timestamp.AddSeconds(1), activityTags));
+
+        span.Finish(TimeSpan.FromMilliseconds(100));
+
+        await tracer.FlushAsync();
+        var traceChunks = mockApi.Wait(TimeSpan.FromSeconds(5));
+        traceChunks.Should().ContainSingle();
+        var exported = traceChunks[0].Should().ContainSingle().Which;
+
+        if (nativeSpanEventsEnabled)
+        {
+            exported.SpanEvents.Select(e => e.Name).Should().Equal("datadog", "activity", "stopped");
+            exported.SpanEvents[0].Timestamp.Should().Be(timestamp.ToUnixTimeNanoseconds());
+            exported.SpanEvents[0].Attributes["source"].StringValue.Should().Be("span");
+            exported.SpanEvents[0].Attributes.Should().NotContainKey("dropped_null");
+
+            exported.SpanEvents[1].Timestamp.Should().Be(timestamp.AddSeconds(1).ToUnixTimeNanoseconds());
+            exported.SpanEvents[1].Attributes["state"].StringValue.Should().Be("initial");
+            exported.SpanEvents[1].Attributes["count"].IntValue.Should().Be(42);
+            exported.SpanEvents[1].Attributes["enabled"].BoolValue.Should().BeTrue();
+            exported.SpanEvents[1].Attributes["values"].ArrayValue.Values.Select(v => v.IntValue).Should().Equal(3, 2);
+
+            exported.SpanEvents[2].Timestamp.Should().Be(timestamp.AddSeconds(2).ToUnixTimeNanoseconds());
+            exported.SpanEvents[2].Attributes.Should().BeNullOrEmpty();
+        }
+        else
+        {
+            exported.SpanEvents.Should().BeNullOrEmpty();
+            exported.Tags.Should().ContainKey("events");
+            var exportedEvents = JArray.Parse(exported.GetTag("events"));
+            exportedEvents.Select(e => (string)e["name"]).Should().Equal("datadog", "activity", "stopped");
+            ((long)exportedEvents[0]["time_unix_nano"]).Should().Be(timestamp.ToUnixTimeNanoseconds());
+            ((string)exportedEvents[0]["attributes"]["source"]).Should().Be("span");
+            ((JObject)exportedEvents[0]["attributes"]).ContainsKey("dropped_null").Should().BeFalse();
+
+            ((long)exportedEvents[1]["time_unix_nano"]).Should().Be(timestamp.AddSeconds(1).ToUnixTimeNanoseconds());
+            ((string)exportedEvents[1]["attributes"]["state"]).Should().Be("initial");
+            ((int)exportedEvents[1]["attributes"]["count"]).Should().Be(42);
+            ((bool)exportedEvents[1]["attributes"]["enabled"]).Should().BeTrue();
+            exportedEvents[1]["attributes"]["values"].Select(v => (int)v).Should().Equal(3, 2);
+
+            ((long)exportedEvents[2]["time_unix_nano"]).Should().Be(timestamp.AddSeconds(2).ToUnixTimeNanoseconds());
+        }
+    }
+
+    [Fact]
+    public async Task ActivityBackedSpan_ConcurrentActivityAddEventDuringNativeSerialization_PreservesMessagePackFraming()
+    {
+        var discoveryService = new DiscoveryServiceMock();
+        var mockApi = new MockApi();
+        var settings = TracerSettings.Create(new());
+        var agentWriter = AgentWriterHelper.CreateWithManualFlush(mockApi);
+        await using var tracer = TracerHelper.Create(
+            settings,
+            agentWriter,
+            sampler: null,
+            scopeManager: null,
+            statsd: null,
+            NullTelemetryController.Instance,
+            discoveryService: discoveryService);
+
+        tracer.TracerManager.Start();
+        discoveryService.TriggerChange(spanEvents: true);
+
+        var timestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        using var activity = new SD.Activity("concurrent.events");
+        activity.SetStartTime(timestamp.UtcDateTime);
+        activity.SetEndTime(timestamp.AddMilliseconds(50).UtcDateTime);
+        activity.AddEvent(new SD.ActivityEvent("initial_1", timestamp));
+        activity.AddEvent(new SD.ActivityEvent("initial_2", timestamp.AddSeconds(1)));
+
+        var proxy = new AppendOnEnumerationActivityProxy(
+            activity,
+            activity.DuckCast<IActivity6>(),
+            new SD.ActivityEvent("concurrent_append", timestamp.AddSeconds(2)));
+        var backingStore = new ActivityBackingStore(proxy);
+
+        var traceContext = new TraceContext(tracer);
+        var parentContext = new SpanContext(new TraceId(0, 1), 2, (int)SamplingPriority.UserKeep, "ServiceName1", "origin1");
+        var spanContext = new SpanContext(parentContext, traceContext, "ServiceName1");
+        var activitySpan = new Span(spanContext, timestamp, tags: backingStore, links: null, openTelemetrySemanticsEnabled: false, activityBackingStore: backingStore);
+        activitySpan.OperationName = "first.span";
+
+        var trailingSpanContext = new SpanContext(parentContext, traceContext, "ServiceName1");
+        var trailingSpan = new Span(trailingSpanContext, timestamp);
+        trailingSpan.OperationName = "trailing.span";
+        trailingSpan.SetDuration(TimeSpan.FromMilliseconds(25));
+
+        var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
+        var traceChunk = new TraceChunkModel(new SpanCollection([activitySpan, trailingSpan]));
+        byte[] bytes = [];
+        var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
+
+        var deserialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
+        deserialized.Should().HaveCount(2);
+
+        deserialized[0].Name.Should().Be("first.span");
+        deserialized[0].SpanEvents.Select(e => e.Name).Should().Equal("initial_1", "initial_2", "concurrent_append");
+        deserialized[0].SpanEvents[0].Timestamp.Should().Be(timestamp.ToUnixTimeNanoseconds());
+        deserialized[0].SpanEvents[1].Timestamp.Should().Be(timestamp.AddSeconds(1).ToUnixTimeNanoseconds());
+        deserialized[0].SpanEvents[2].Timestamp.Should().Be(timestamp.AddSeconds(2).ToUnixTimeNanoseconds());
+
+        deserialized[1].Name.Should().Be("trailing.span");
+        deserialized[1].Duration.Should().Be(TimeSpan.FromMilliseconds(25).ToNanoseconds());
+    }
+#endif
+
     private readonly struct TagsProcessor : IItemProcessor<string>, IItemProcessor<int>
     {
         private readonly Dictionary<string, string> _expectedTags;
@@ -848,4 +1024,178 @@ public class SpanMessagePackFormatterTests
             _expectedMetrics.Remove(item.Key);
         }
     }
+
+#if NET6_0_OR_GREATER
+    private sealed class AppendOnEnumerationActivityProxy : IActivity6
+    {
+        private readonly SD.Activity _activity;
+        private readonly IActivity6 _inner;
+        private readonly SD.ActivityEvent _eventToAppend;
+        private bool _appended;
+
+        public AppendOnEnumerationActivityProxy(SD.Activity activity, IActivity6 inner, SD.ActivityEvent eventToAppend)
+        {
+            _activity = activity;
+            _inner = inner;
+            _eventToAppend = eventToAppend;
+        }
+
+        public object Instance => _inner.Instance;
+
+        public Type Type => _inner.Type;
+
+        public string Id => _inner.Id;
+
+        public DateTime StartTimeUtc => _inner.StartTimeUtc;
+
+        public TimeSpan Duration => _inner.Duration;
+
+        public string OperationName => _inner.OperationName;
+
+        public IActivity Parent => _inner.Parent;
+
+        public string ParentId => _inner.ParentId;
+
+        public string RootId => _inner.RootId;
+
+        public IEnumerable<KeyValuePair<string, string>> Tags => _inner.Tags;
+
+        public IEnumerable<KeyValuePair<string, string>> Baggage => _inner.Baggage;
+
+        public string DisplayName
+        {
+            get => _inner.DisplayName;
+            set => _inner.DisplayName = value;
+        }
+
+        public bool IsAllDataRequested
+        {
+            get => _inner.IsAllDataRequested;
+            set => _inner.IsAllDataRequested = value;
+        }
+
+        public Datadog.Trace.Activity.DuckTypes.ActivityKind Kind => _inner.Kind;
+
+        public IEnumerable<KeyValuePair<string, object>> TagObjects => _inner.TagObjects;
+
+        public Datadog.Trace.Activity.DuckTypes.ActivitySource Source => _inner.Source;
+
+        public IEnumerable Events => new AppendOnCurrentReadEnumerable(this);
+
+        public IEnumerable Links => _inner.Links;
+
+        public Datadog.Trace.Activity.DuckTypes.ActivityStatusCode Status => _inner.Status;
+
+        public string StatusDescription => _inner.StatusDescription;
+
+        public Datadog.Trace.Activity.DuckTypes.ActivityTraceFlags ActivityTraceFlags => _inner.ActivityTraceFlags;
+
+        public string TraceId
+        {
+            get => _inner.TraceId;
+            set => _inner.TraceId = value;
+        }
+
+        public string SpanId
+        {
+            get => _inner.SpanId;
+            set => _inner.SpanId = value;
+        }
+
+        public string RawParentSpanId
+        {
+            get => _inner.RawParentSpanId;
+            set => _inner.RawParentSpanId = value;
+        }
+
+        public string RawId
+        {
+            get => _inner.RawId;
+            set => _inner.RawId = value;
+        }
+
+        public string RawParentId
+        {
+            get => _inner.RawParentId;
+            set => _inner.RawParentId = value;
+        }
+
+        public string TraceStateString
+        {
+            get => _inner.TraceStateString;
+            set => _inner.TraceStateString = value;
+        }
+
+        public ref TReturn GetInternalDuckTypedInstance<TReturn>() => ref _inner.GetInternalDuckTypedInstance<TReturn>();
+
+        public object AddBaggage(string key, string value) => _inner.AddBaggage(key, value);
+
+        public object AddTag(string key, string value) => _inner.AddTag(key, value);
+
+        public object AddTag(string key, object value) => _inner.AddTag(key, value);
+
+        public string GetBaggageItem(string key) => _inner.GetBaggageItem(key);
+
+        public object GetTagItem(string key) => _inner.GetTagItem(key);
+
+        public object SetTag(string key, object value) => _inner.SetTag(key, value);
+
+        public object SetParentId(string parentId) => _inner.SetParentId(parentId);
+
+        public object SetStartTime(DateTime startTimeUtc) => _inner.SetStartTime(startTimeUtc);
+
+        public object SetEndTime(DateTime endTimeUtc) => _inner.SetEndTime(endTimeUtc);
+
+        public void Stop() => _inner.Stop();
+
+        private void AppendOnce()
+        {
+            if (!_appended)
+            {
+                _appended = true;
+                _activity.AddEvent(_eventToAppend);
+            }
+        }
+
+        private sealed class AppendOnCurrentReadEnumerable : IEnumerable
+        {
+            private readonly AppendOnEnumerationActivityProxy _owner;
+
+            public AppendOnCurrentReadEnumerable(AppendOnEnumerationActivityProxy owner)
+            {
+                _owner = owner;
+            }
+
+            public IEnumerator GetEnumerator() => new AppendOnCurrentReadEnumerator(_owner, _owner._inner.Events.GetEnumerator());
+        }
+
+        private sealed class AppendOnCurrentReadEnumerator : IEnumerator, IDisposable
+        {
+            private readonly AppendOnEnumerationActivityProxy _owner;
+            private readonly IEnumerator _inner;
+
+            public AppendOnCurrentReadEnumerator(AppendOnEnumerationActivityProxy owner, IEnumerator inner)
+            {
+                _owner = owner;
+                _inner = inner;
+            }
+
+            public object Current
+            {
+                get
+                {
+                    var current = _inner.Current;
+                    _owner.AppendOnce();
+                    return current;
+                }
+            }
+
+            public bool MoveNext() => _inner.MoveNext();
+
+            public void Reset() => _inner.Reset();
+
+            public void Dispose() => (_inner as IDisposable)?.Dispose();
+        }
+    }
+#endif
 }

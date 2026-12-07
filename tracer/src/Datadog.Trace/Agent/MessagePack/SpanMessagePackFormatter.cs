@@ -350,10 +350,10 @@ namespace Datadog.Trace.Agent.MessagePack
             var spanEvents = spanModel.Span.SpanEvents;
 
             offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, SpanEventBytes);
-            offset += MessagePackBinary.WriteArrayHeader(ref bytes, offset, spanEvents.Count);
 
             if (spanEvents is List<SpanEvent> eventList)
             {
+                offset += MessagePackBinary.WriteArrayHeader(ref bytes, offset, eventList.Count);
                 foreach (var spanEvent in eventList)
                 {
                     offset += WriteSpanEvent(ref bytes, offset, spanEvent);
@@ -361,10 +361,19 @@ namespace Datadog.Trace.Agent.MessagePack
             }
             else
             {
+                // Live views (such as ActivityEventCollection) can grow concurrently via Activity.AddEvent.
+                // Reserve a fixed-width Array32 header and backpatch the exact count of written events.
+                int arrayHeaderOffset = offset;
+                offset += MessagePackBinary.WriteArrayHeaderForceArray32Block(ref bytes, offset, 0);
+
+                uint writtenCount = 0;
                 foreach (var spanEvent in spanEvents)
                 {
                     offset += WriteSpanEvent(ref bytes, offset, spanEvent);
+                    writtenCount++;
                 }
+
+                MessagePackBinary.WriteArrayHeaderForceArray32Block(ref bytes, arrayHeaderOffset, writtenCount);
             }
 
             return offset - originalOffset;

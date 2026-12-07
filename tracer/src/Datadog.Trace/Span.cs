@@ -165,7 +165,7 @@ namespace Datadog.Trace
 
         internal List<SpanLink> SpanLinks { get; private set; }
 
-        internal IReadOnlyCollection<SpanEvent> SpanEvents => _spanEvents;
+        internal IReadOnlyCollection<SpanEvent> SpanEvents => _activityBackingStore is not null ? _activityBackingStore.Events : _spanEvents;
 
         internal DateTimeOffset StartTime
         {
@@ -625,6 +625,12 @@ namespace Datadog.Trace
             if (IsFinished)
             {
                 Log.Warning("Attempted to add an event to a finished span");
+                return;
+            }
+
+            if (_activityBackingStore is not null)
+            {
+                _activityBackingStore.AddEvent(spanEvent);
                 return;
             }
 
