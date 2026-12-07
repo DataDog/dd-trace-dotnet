@@ -42,6 +42,8 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
 
         public static IEnumerable<object[]> AwsEventBridge => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.AwsEventBridge : PackageVersionsLatestSpecific.AwsEventBridge;
 
+        public static IEnumerable<object[]> AwsEventBridgeV2 => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.AwsEventBridgeV2 : PackageVersionsLatestSpecific.AwsEventBridgeV2;
+
         public static IEnumerable<object[]> AwsS3 => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.AwsS3 : PackageVersionsLatestSpecific.AwsS3;
 
         public static IEnumerable<object[]> AwsStepFunctions => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.AwsStepFunctions : PackageVersionsLatestSpecific.AwsStepFunctions;
