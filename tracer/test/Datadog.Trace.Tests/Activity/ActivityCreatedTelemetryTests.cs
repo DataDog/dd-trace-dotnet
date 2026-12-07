@@ -45,7 +45,7 @@ public class ActivityCreatedTelemetryTests
         // Inject the tracer and collector rather than replacing the global instances, so Activities started
         // by tests running in parallel (e.g. via the global ActivityListener) aren't counted here
         IActivityHandler handler = handlerKind == HandlerKind.Ignore
-                                       ? new IgnoreActivityHandler(tracer, collector)
+                                       ? new IgnoreActivityHandler(IgnoreActivityHandler.UnsampledSourceNames, sampleActivities: false, tracer, collector)
                                        : new DefaultActivityHandler(tracer, collector);
         var activity = new SD.Activity(operationName);
         activity.SetIdFormat(idFormat);

@@ -41,6 +41,20 @@ public class ActivityHandlersRegisterTests
     }
 
     [Theory]
+    [InlineData("Npgsql", false)]
+    [InlineData("RabbitMQ.Client.Publisher", false)]
+    [InlineData("Microsoft.AspNetCore", true)]
+    [InlineData("Grpc.Net.Client", true)]
+    public void GetHandler_OnlySamplesTheIgnoredSourcesThatFallBackToCreatingAnActivity(string sourceName, bool expected)
+    {
+        var handler = ActivityHandlersRegister.GetHandler(Handlers, sourceName, version: null);
+
+        handler.Should().BeOfType<IgnoreActivityHandler>();
+        handler!.SampleActivities.Should().Be(expected);
+        IgnoreActivityHandler.IsIgnoredSource(sourceName).Should().BeTrue();
+    }
+
+    [Theory]
     [MemberData(nameof(SourceHandlers))]
     public void ShouldHandlerListenTo_ExactlyOneListenerClaimsEachSource(string sourceName, Type expectedHandler)
     {
