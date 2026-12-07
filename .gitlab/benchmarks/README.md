@@ -26,6 +26,13 @@ GitLab CI configuration for the benchmarks that run on the
   [apm-sdks-benchmarks](https://github.com/DataDog/apm-sdks-benchmarks/tree/main/.gitlab).
     - Change them there.
 
+## The "Benchmarks" PR comment
+
+The "Benchmarks" PR comment (`microbenchmarks/scripts/post-pr-comment.sh`) reports `allocated_mem`
+changes only, via `--metrics='["allocated_mem"]'` on `benchmark_analyzer compare pairwise`.
+`execution_time` and `throughput` changes are covered by "Execution-Time Benchmarks Report" comments.
+`check-big-regressions` still checks every metric; only the comment is filtered.
+
 ## Marking a benchmark as flaky
 
 Add it to `FLAKY_BENCHMARKS_REGEX` in the suite's file:
