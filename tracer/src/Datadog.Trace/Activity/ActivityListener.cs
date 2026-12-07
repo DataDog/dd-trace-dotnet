@@ -6,6 +6,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Threading;
@@ -26,7 +27,7 @@ namespace Datadog.Trace.Activity
 
         private static int _initializationRetries = 5;
 
-        private static object? _activityListenerInstance;
+        private static object[]? _activityListenerInstances;
         private static Func<object>? _getCurrentActivity;
 
         private static int _initialized;
@@ -190,16 +191,16 @@ namespace Datadog.Trace.Activity
         {
             ActivityHandlerCommon.StopReconciliationLoop();
 
-            // If there's an activity listener instance we dispose the instance and clear it.
-            if (_activityListenerInstance is IDisposable disposableListener)
+            // If there are activity listener instances we dispose the instances and clear them. There are none on the
+            // DiagnosticListener path, or if the listeners were already stopped.
+            if (Interlocked.Exchange(ref _activityListenerInstances, null) is { } listeners)
             {
-                _activityListenerInstance = null;
-                disposableListener.Dispose();
+                foreach (var listener in listeners)
+                {
+                    (listener as IDisposable)?.Dispose();
+                }
+
                 Interlocked.Exchange(ref _stopped, 1);
-            }
-            else
-            {
-                Log.Error("ActivityListener cannot be cast as IDisposable.");
             }
         }
 
@@ -218,30 +219,69 @@ namespace Datadog.Trace.Activity
 
             Log.Information("Activity listener: {ActivityListenerType}", activityListenerType!.AssemblyQualifiedName ?? "(null)");
 
-            // Create the ActivityListener instance
-            var activityListener = Activator.CreateInstance(activityListenerType);
-            var activityListenerProxy = activityListener.DuckCast<IActivityListener>();
-            if (activityListenerProxy is null)
-            {
-                ThrowHelper.ThrowNullReferenceException($"Resulting proxy type after ducktyping {activityListenerType} is null");
-            }
-
-            activityListenerProxy.ActivityStarted = ActivityListenerDelegatesBuilder.CreateOnActivityStartedDelegate(activityType, shape);
-            activityListenerProxy.ActivityStopped = ActivityListenerDelegatesBuilder.CreateOnActivityStoppedDelegate(activityType, shape);
-            activityListenerProxy.Sample = ActivityListenerDelegatesBuilder.CreateOnSampleDelegate(activitySamplingResultType, activityCreationOptionsType, activityContextType, sampleActivityType, onSampleMethodInfo);
-            activityListenerProxy.SampleUsingParentId = ActivityListenerDelegatesBuilder.CreateOnSampleUsingParentIdDelegate(activitySamplingResultType, activityCreationOptionsType, sampleActivityType, onSampleUsingParentIdMethodInfo);
-            activityListenerProxy.ShouldListenTo = ActivityListenerDelegatesBuilder.CreateOnShouldListenToDelegate(activitySourceType, onShouldListenToMethodInfo);
-
             var addActivityListenerMethodInfo = activitySourceType!.GetMethod("AddActivityListener", BindingFlags.Static | BindingFlags.Public);
             if (addActivityListenerMethodInfo is null)
             {
                 ThrowHelper.ThrowNullReferenceException("ActivitySource.AddActivityListener method cannot be found.");
             }
 
-            addActivityListenerMethodInfo.Invoke(null, new[] { activityListener });
+            // Each method is emitted once, then bound to each listener's handler
+            var onStartedMethod = ActivityListenerDelegatesBuilder.CreateOnActivityStartedMethod(activityType, shape);
+            var onStoppedMethod = ActivityListenerDelegatesBuilder.CreateOnActivityStoppedMethod(activityType, shape);
+            var onShouldListenToMethod = ActivityListenerDelegatesBuilder.CreateOnShouldListenToMethod(activitySourceType, onShouldListenToMethodInfo);
+            var sampleDelegate = ActivityListenerDelegatesBuilder.CreateOnSampleDelegate(activitySamplingResultType, activityCreationOptionsType, activityContextType, sampleActivityType, onSampleMethodInfo);
+            var sampleUsingParentIdDelegate = ActivityListenerDelegatesBuilder.CreateOnSampleUsingParentIdDelegate(activitySamplingResultType, activityCreationOptionsType, sampleActivityType, onSampleUsingParentIdMethodInfo);
+
+            // One ActivityListener per handler (disabled sources aren't listened to at all). The runtime only invokes
+            // the listeners that claimed a source in ShouldListenTo, and each source is claimed by at most one of
+            // them, so callbacks go straight to the right handler, and each handler can choose how it's sampled.
+            var listeners = new List<object>(ActivityHandlersRegister.Handlers.Length);
+            try
+            {
+                foreach (var handler in ActivityHandlersRegister.Handlers)
+                {
+                    if (handler is DisableActivityHandler)
+                    {
+                        continue;
+                    }
+
+                    var activityListener = Activator.CreateInstance(activityListenerType)!;
+                    listeners.Add(activityListener);
+
+                    var activityListenerProxy = activityListener.DuckCast<IActivityListener>()!;
+                    activityListenerProxy.ActivityStarted = ActivityListenerDelegatesBuilder.BindActivityCallback(onStartedMethod, activityType, handler);
+
+                    if (handler.HandlesActivityStopped)
+                    {
+                        activityListenerProxy.ActivityStopped = ActivityListenerDelegatesBuilder.BindActivityCallback(onStoppedMethod, activityType, handler);
+                    }
+
+                    // A listener without sample callbacks contributes ActivitySamplingResult.None, so it never causes
+                    // an Activity to be created, but still observes it if another listener does
+                    if (handler.SampleActivities)
+                    {
+                        activityListenerProxy.Sample = sampleDelegate;
+                        activityListenerProxy.SampleUsingParentId = sampleUsingParentIdDelegate;
+                    }
+
+                    activityListenerProxy.ShouldListenTo = ActivityListenerDelegatesBuilder.BindShouldListenTo(onShouldListenToMethod, activitySourceType, handler);
+
+                    addActivityListenerMethodInfo.Invoke(null, [activityListener]);
+                }
+            }
+            catch
+            {
+                // Don't leave a partially-wired set of listeners behind
+                foreach (var listener in listeners)
+                {
+                    (listener as IDisposable)?.Dispose();
+                }
+
+                throw;
+            }
 
             // Set the global field after calling the `AddActivityListener` method
-            _activityListenerInstance = activityListener;
+            _activityListenerInstances = listeners.ToArray();
         }
 
         private static void CreateDiagnosticSourceListenerInstance(Type diagnosticListenerType)

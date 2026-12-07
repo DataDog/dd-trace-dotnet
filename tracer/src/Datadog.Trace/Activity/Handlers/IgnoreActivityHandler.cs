@@ -39,6 +39,11 @@ namespace Datadog.Trace.Activity.Handlers
             "Experimental.System.Net.Sockets",
         };
 
+        public bool SampleActivities => true;
+
+        // Ignored activities are only reparented when they start
+        public bool HandlesActivityStopped => false;
+
         public static bool ShouldIgnoreByOperationName(string? operationName)
         {
             // We only have two ignored operation names for now, if we get more, we can be more

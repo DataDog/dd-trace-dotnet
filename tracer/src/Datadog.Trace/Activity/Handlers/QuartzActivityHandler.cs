@@ -32,6 +32,10 @@ namespace Datadog.Trace.Activity.Handlers
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<QuartzActivityHandler>();
         private static readonly DefaultActivityHandler DefaultHandler = new();
 
+        public bool SampleActivities => true;
+
+        public bool HandlesActivityStopped => true;
+
         public bool ShouldListenTo(string sourceName, string? version)
         {
             // Listen to Quartz diagnostic source

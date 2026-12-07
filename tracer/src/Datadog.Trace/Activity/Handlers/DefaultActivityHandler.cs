@@ -16,6 +16,10 @@ namespace Datadog.Trace.Activity.Handlers
     /// </summary>
     internal sealed class DefaultActivityHandler : IActivityHandler
     {
+        public bool SampleActivities => true;
+
+        public bool HandlesActivityStopped => true;
+
         public bool ShouldListenTo(string sourceName, string? version)
         {
             return true;
