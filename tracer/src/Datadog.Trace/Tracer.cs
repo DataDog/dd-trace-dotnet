@@ -9,6 +9,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Activity;
+using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Activity.Handlers;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
@@ -475,6 +476,41 @@ namespace Datadog.Trace
 
             var spanContext = CreateSpanContext(parent, serviceName, traceId, spanId, rawTraceId, rawSpanId, serviceNameSource);
 
+            return CreateSpan(spanContext, operationName, startTime, tags, links, activityBackingStore, addToTraceContext);
+        }
+
+        internal Span StartSpanFromActivity(
+            IActivity activity,
+            SpanContext parent,
+            TraceId traceId,
+            ulong spanId,
+            string rawTraceId,
+            string rawSpanId,
+            OpenTelemetryTags tags)
+        {
+            var spanContext = CreateSpanContext(parent, serviceName: null, traceId, spanId, rawTraceId, rawSpanId, serviceNameSource: null);
+            var activityBackingStore = ActivityBackingStore.TryAdopt(activity, spanContext);
+            ITags spanTags = activityBackingStore is not null ? tags : (tags ?? new OpenTelemetryTags());
+
+            return CreateSpan(
+                spanContext,
+                activity.OperationName,
+                startTime: (DateTimeOffset)activity.StartTimeUtc,
+                tags: spanTags,
+                links: null,
+                activityBackingStore: activityBackingStore,
+                addToTraceContext: true);
+        }
+
+        private Span CreateSpan(
+            SpanContext spanContext,
+            string operationName,
+            DateTimeOffset? startTime,
+            ITags tags,
+            IEnumerable<SpanLink> links,
+            ActivityBackingStore activityBackingStore,
+            bool addToTraceContext)
+        {
             var span = new Span(spanContext, startTime, tags, links, Settings.OtelSemanticsEnabled, activityBackingStore)
             {
                 OperationName = operationName,
@@ -486,9 +522,22 @@ namespace Datadog.Trace
                 // if DD_TAGS contained "env", "version", "git.commit.sha", or "git.repository.url",  they were used to set
                 // ImmutableTracerSettings.Environment, ImmutableTracerSettings.ServiceVersion, ImmutableTracerSettings.GitCommitSha, and ImmutableTracerSettings.GitRepositoryUrl
                 // and removed from Settings.GlobalTags
-                foreach (var entry in globalTags)
+                if (activityBackingStore is { OwnsActivity: false })
                 {
-                    span.SetTag(entry.Key, entry.Value);
+                    foreach (var entry in globalTags)
+                    {
+                        if (!TraceContext.TrySetTag(spanContext.TraceContext, entry.Key, entry.Value, out _))
+                        {
+                            activityBackingStore.SetResourceAttribute(entry.Key, entry.Value);
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (var entry in globalTags)
+                    {
+                        span.SetTag(entry.Key, entry.Value);
+                    }
                 }
             }
 

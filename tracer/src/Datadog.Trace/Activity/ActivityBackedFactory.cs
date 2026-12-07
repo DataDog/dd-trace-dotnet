@@ -57,6 +57,9 @@ namespace Datadog.Trace.Activity
         internal static object? GetParentActivity(object activity)
             => Runtime.Value?.GetParentActivity(activity);
 
+        internal static bool IsActivityInstance([NotNullWhen(true)] object? instance)
+            => Runtime.Value is { } runtime && instance is not null && runtime.ActivityType.IsInstanceOfType(instance);
+
         internal static bool IsActivityStopped(object activity)
             => Runtime.Value is { } runtime && runtime.IsActivityStopped(activity);
 
@@ -831,7 +834,7 @@ namespace Datadog.Trace.Activity
                     activityLinkType,
                     activityIdFormatType);
 
-                return new ActivityRuntime(source, listener, getCurrent, setCurrent, getParent, isStopped, startActivity, reservedSpanIdStarter, addEvent, emptyEvents);
+                return new ActivityRuntime(activityType, source, listener, getCurrent, setCurrent, getParent, isStopped, startActivity, reservedSpanIdStarter, addEvent, emptyEvents);
             }
             catch (Exception ex)
             {
@@ -1109,7 +1112,9 @@ namespace Datadog.Trace.Activity
             }
 
             var next = PruneDetachedRestoreEntries(node.Next, removeStore, depth + 1);
-            if (ReferenceEquals(node.Store, removeStore) || IsActivityStopped(node.Store.ActivityObject))
+            if (ReferenceEquals(node.Store, removeStore)
+                || node.Store.ActivityObject is not { } activityObject
+                || IsActivityStopped(activityObject))
             {
                 return next;
             }
@@ -1139,7 +1144,7 @@ namespace Datadog.Trace.Activity
             }
 
             var next = RemoveAndPruneDetachedRestoreEntries(node.Next, targetStore, depth + 1, ref matched, ref found);
-            if (IsActivityStopped(node.Store.ActivityObject))
+            if (node.Store.ActivityObject is not { } activityObject || IsActivityStopped(activityObject))
             {
                 return next;
             }
@@ -1152,6 +1157,7 @@ namespace Datadog.Trace.Activity
         private sealed class ActivityRuntime
         {
             internal ActivityRuntime(
+                Type activityType,
                 object source,
                 object listener,
                 Func<object?> getCurrentActivity,
@@ -1163,6 +1169,7 @@ namespace Datadog.Trace.Activity
                 AddEventDelegate addEvent,
                 object? emptyEvents)
             {
+                ActivityType = activityType;
                 Source = source;
                 Listener = listener;
                 GetCurrentActivity = getCurrentActivity;
@@ -1174,6 +1181,8 @@ namespace Datadog.Trace.Activity
                 AddEvent = addEvent;
                 EmptyEvents = emptyEvents;
             }
+
+            internal Type ActivityType { get; }
 
             internal object Source { get; }
 

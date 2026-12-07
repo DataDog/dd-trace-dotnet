@@ -51,7 +51,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
                         var span = activityMapping.Scope.Span;
                         foreach (var attribute in resource.Attributes)
                         {
-                            span.SetTag(attribute.Key, attribute.Value?.ToString());
+                            SetResourceAttribute(span, attribute.Key, attribute.Value?.ToString());
 
                             // In addition to copying the attribute as a tag, update span fields for specific keys
                             if (attribute.Value is not null)
@@ -68,7 +68,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
                                     {
                                         resourceServiceName = Tracer.Instance.DefaultServiceName;
 
-                                        span.SetTag(attribute.Key, resourceServiceName);
+                                        SetResourceAttribute(span, attribute.Key, resourceServiceName);
                                     }
 
                                     span.SetService(resourceServiceName, null);
@@ -81,6 +81,21 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
                         }
                     }
                 }
+            }
+        }
+
+        internal static void SetResourceAttribute(Span span, string key, string? value)
+        {
+            if (span.ActivityBackingStore is { } backingStore)
+            {
+                if (!span.IsFinished)
+                {
+                    backingStore.SetResourceAttribute(key, value);
+                }
+            }
+            else
+            {
+                span.SetTag(key, value);
             }
         }
 

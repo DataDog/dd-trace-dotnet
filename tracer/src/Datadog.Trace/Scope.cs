@@ -65,18 +65,22 @@ namespace Datadog.Trace
         internal void Close()
         {
             var wasActive = ReferenceEquals(_scopeManager.Active, this);
-            var backingStore = wasActive ? Span.ActivityBackingStore : null;
-            var wasOwnedCurrent = backingStore is not null
-                                  && ReferenceEquals(ActivityBackedFactory.GetCurrentActivity(), backingStore.ActivityObject);
+            var backingStore = wasActive && Span.ActivityBackingStore is { OwnsActivity: true } ownedStore
+                ? ownedStore
+                : null;
+            var ownedActivity = backingStore?.ActivityObject;
+            var wasOwnedCurrent = ownedActivity is not null
+                                  && ReferenceEquals(ActivityBackedFactory.GetCurrentActivity(), ownedActivity);
             var resolvedRestore = backingStore is not null
-                ? ResolveRestoreActivity(_finishOnClose ? backingStore.ActivityObject : null)
+                ? ResolveRestoreActivity(_finishOnClose ? ownedActivity : null)
                 : null;
 
             if (backingStore is not null
+                && ownedActivity is not null
                 && !wasOwnedCurrent
                 && !_finishOnClose
                 && !Span.IsFinished
-                && !ActivityBackedFactory.IsActivityStopped(backingStore.ActivityObject))
+                && !ActivityBackedFactory.IsActivityStopped(ownedActivity))
             {
                 ActivityBackedFactory.PushDetachedRestore(backingStore, resolvedRestore);
             }
@@ -98,7 +102,7 @@ namespace Datadog.Trace
             if (wasOwnedCurrent)
             {
                 var currentAfter = ActivityBackedFactory.GetCurrentActivity();
-                if (ReferenceEquals(currentAfter, backingStore!.ActivityObject) || (_finishOnClose && currentAfter is null))
+                if (ReferenceEquals(currentAfter, ownedActivity) || (_finishOnClose && currentAfter is null))
                 {
                     var safeRestore = ActivityBackedFactory.FindRunningActivityOrNull(resolvedRestore);
                     if (!ReferenceEquals(currentAfter, safeRestore))
@@ -111,7 +115,7 @@ namespace Datadog.Trace
 
         internal void OnActivated()
         {
-            if (Span.ActivityBackingStore is { } backingStore)
+            if (Span.ActivityBackingStore is { OwnsActivity: true } backingStore)
             {
                 _previousActivity = ActivityBackedFactory.GetCurrentActivity();
                 if (!ReferenceEquals(_previousActivity, backingStore.ActivityObject))
@@ -174,7 +178,8 @@ namespace Datadog.Trace
             var depth = 0;
             while (scope is not null && depth < ActivityBackedFactory.MaxParentWalkDepth)
             {
-                if (ReferenceEquals(scope.Span.ActivityBackingStore?.ActivityObject, activity))
+                if (scope.Span.ActivityBackingStore is { OwnsActivity: true } ownedStore
+                    && ReferenceEquals(ownedStore.ActivityObject, activity))
                 {
                     return scope;
                 }

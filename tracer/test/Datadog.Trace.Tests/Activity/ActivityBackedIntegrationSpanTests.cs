@@ -162,7 +162,7 @@ namespace Datadog.Trace.Tests.Activity
             {
                 span.ActivityBackingStore.Should().NotBeNull();
                 span.Tags.Should().BeSameAs(httpTags);
-                var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+                var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
 
                 // Activity attributes (both string and integer values) take precedence over typed integration tags.
                 activity.SetTag("http.method", "POST");
@@ -235,7 +235,7 @@ namespace Datadog.Trace.Tests.Activity
                 {
                     span.OpenTelemetrySemanticsEnabled.Should().BeTrue();
                     span.ActivityBackingStore.Should().NotBeNull();
-                    var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+                    var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
 
                     // Override the typed int HttpStatusCode (200) via the Activity using the OTel attribute key.
                     activity.SetTag(Tags.HttpResponseStatusCode, 204);
@@ -368,11 +368,31 @@ namespace Datadog.Trace.Tests.Activity
                 using var listener = Listen(activities, startedSpanIds: startedIds);
 
                 var uri = new Uri("http://localhost/downstream/1");
-                var reserved = ScopeFactory.CreateOutboundHttpContext(tracer, uri, IntegrationId.HttpMessageHandler);
+
+                // Azure Functions tests in this assembly mutate the process-wide static
+                // PlatformStrategy.ShouldSkipClientSpan callback to skip parentless outbound HTTP spans.
+                // Exercise ScopeFactory when a parent scope is active, and exercise root (parentless)
+                // reservation directly through Tracer.CreateReservedSpanContext.
+                var reserved = hasParent
+                    ? ScopeFactory.CreateOutboundHttpContext(tracer, uri, IntegrationId.HttpMessageHandler)
+                    : tracer.CreateReservedSpanContext(serviceName: "downstream-http-client");
                 reserved.Should().NotBeNull();
                 activities.Should().BeEmpty();
 
-                using (var scope = ScopeFactory.CreateOutboundHttpScope(tracer, "GET", uri, IntegrationId.HttpMessageHandler, out var httpTags, reserved!.TraceId128, reserved.SpanId))
+                HttpTags? httpTags;
+                Scope? scope;
+                if (hasParent)
+                {
+                    scope = ScopeFactory.CreateOutboundHttpScope(tracer, "GET", uri, IntegrationId.HttpMessageHandler, out httpTags, reserved!.TraceId128, reserved.SpanId);
+                }
+                else
+                {
+                    httpTags = new HttpTags();
+                    var span = tracer.StartSpan("http.request", tags: httpTags, traceId: reserved!.TraceId128, spanId: reserved.SpanId);
+                    scope = tracer.ActivateSpan(span);
+                }
+
+                using (scope)
                 {
                     scope.Should().NotBeNull();
                     scope!.Span.Tags.Should().BeSameAs(httpTags);
@@ -846,7 +866,7 @@ namespace Datadog.Trace.Tests.Activity
             try
             {
                 span.ActivityBackingStore.Should().NotBeNull();
-                var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+                var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
 
                 var thread1 = new Thread(() =>
                 {
