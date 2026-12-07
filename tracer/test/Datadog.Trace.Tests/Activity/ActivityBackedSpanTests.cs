@@ -80,7 +80,7 @@ namespace Datadog.Trace.Tests.Activity
 #if NET6_0_OR_GREATER
                 span.ActivityBackingStore.Should().NotBeNull();
                 span.TagStorage.Should().BeSameAs(span.ActivityBackingStore);
-                ((SD.Activity)span.ActivityBackingStore!.ActivityObject).SpanId.ToHexString().Should().Be(span.Context.RawSpanId);
+                ((SD.Activity)span.ActivityBackingStore!.ActivityObject!).SpanId.ToHexString().Should().Be(span.Context.RawSpanId);
 #else
                 span.ActivityBackingStore.Should().BeNull();
                 span.TagStorage.Should().BeSameAs(span.Tags);
@@ -104,7 +104,7 @@ namespace Datadog.Trace.Tests.Activity
                 span.TraceId128.Should().Be(explicitTraceId);
 #if NET6_0_OR_GREATER
                 span.ActivityBackingStore.Should().NotBeNull();
-                ((SD.Activity)span.ActivityBackingStore!.ActivityObject).TraceId.ToHexString().Should().Be(span.Context.RawTraceId);
+                ((SD.Activity)span.ActivityBackingStore!.ActivityObject!).TraceId.ToHexString().Should().Be(span.Context.RawTraceId);
 #else
                 span.ActivityBackingStore.Should().BeNull();
 #endif
@@ -253,7 +253,7 @@ namespace Datadog.Trace.Tests.Activity
             using var observer = CreateDatadogSourceObserver(stoppedActivities);
 
             var zeroSpan = tracer.StartSpan("zero.duration");
-            var zeroActivity = (SD.Activity)zeroSpan.ActivityBackingStore!.ActivityObject;
+            var zeroActivity = (SD.Activity)zeroSpan.ActivityBackingStore!.ActivityObject!;
             zeroSpan.Finish(TimeSpan.Zero);
             stoppedActivities.Should().Contain(zeroActivity);
 #if NET7_0_OR_GREATER
@@ -263,7 +263,7 @@ namespace Datadog.Trace.Tests.Activity
             zeroActivity.Duration.Should().Be(TimeSpan.FromTicks(1));
 
             var negativeSpan = tracer.StartSpan("negative.duration");
-            var negativeActivity = (SD.Activity)negativeSpan.ActivityBackingStore!.ActivityObject;
+            var negativeActivity = (SD.Activity)negativeSpan.ActivityBackingStore!.ActivityObject!;
             negativeSpan.Finish(TimeSpan.FromMilliseconds(-50));
             stoppedActivities.Should().Contain(negativeActivity);
 #if NET7_0_OR_GREATER
@@ -329,7 +329,7 @@ namespace Datadog.Trace.Tests.Activity
                 SD.Activity ownedFromNull;
                 using (var scope = tracer.StartActiveInternal("active.from.null", finishOnClose: true))
                 {
-                    ownedFromNull = (SD.Activity)scope.Span.ActivityBackingStore!.ActivityObject;
+                    ownedFromNull = (SD.Activity)scope.Span.ActivityBackingStore!.ActivityObject!;
                     SD.Activity.Current.Should().BeSameAs(ownedFromNull);
                     stoppedActivities.Should().NotContain(ownedFromNull);
                 }
@@ -342,7 +342,7 @@ namespace Datadog.Trace.Tests.Activity
                 SD.Activity ownedFromExternal;
                 using (var scope = tracer.StartActiveInternal("active.from.external", finishOnClose: true))
                 {
-                    ownedFromExternal = (SD.Activity)scope.Span.ActivityBackingStore!.ActivityObject;
+                    ownedFromExternal = (SD.Activity)scope.Span.ActivityBackingStore!.ActivityObject!;
                     SD.Activity.Current.Should().BeSameAs(ownedFromExternal);
                 }
 
@@ -371,7 +371,7 @@ namespace Datadog.Trace.Tests.Activity
                 using (var scope = tracer.StartActiveInternal("long.lived", finishOnClose: false))
                 {
                     span = scope.Span;
-                    ownedActivity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+                    ownedActivity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
                     SD.Activity.Current.Should().BeSameAs(ownedActivity);
                 }
 
@@ -405,7 +405,7 @@ namespace Datadog.Trace.Tests.Activity
 
                 // 1. Span created detached, activated twice, finished on second scope
                 var span = tracer.StartSpan("reactivated.span");
-                var ownedActivity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+                var ownedActivity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
                 SD.Activity.Current.Should().BeNull();
 
                 using (tracer.ActivateSpan(span, finishOnClose: false))
@@ -428,7 +428,7 @@ namespace Datadog.Trace.Tests.Activity
                 // 2. Early span.Finish() before scope.Dispose()
                 using (var earlyScope = tracer.StartActiveInternal("early.finish", finishOnClose: true))
                 {
-                    var earlyActivity = (SD.Activity)earlyScope.Span.ActivityBackingStore!.ActivityObject;
+                    var earlyActivity = (SD.Activity)earlyScope.Span.ActivityBackingStore!.ActivityObject!;
                     SD.Activity.Current.Should().BeSameAs(earlyActivity);
 
                     earlyScope.Span.Finish();
@@ -485,7 +485,7 @@ namespace Datadog.Trace.Tests.Activity
                 var ambientChild = tracer.StartSpan("child.of.ambient");
                 try
                 {
-                    var childActivity = (SD.Activity)ambientChild.ActivityBackingStore!.ActivityObject;
+                    var childActivity = (SD.Activity)ambientChild.ActivityBackingStore!.ActivityObject!;
                     childActivity.TraceId.Should().Be(ambient.TraceId);
                     childActivity.ParentSpanId.Should().Be(ambient.SpanId);
                     childActivity.TraceStateString.Should().Be("vendor=abc");
@@ -515,7 +515,7 @@ namespace Datadog.Trace.Tests.Activity
                     try
                     {
                         childOfStandardActive.ActivityBackingStore.Should().NotBeNull();
-                        var childActivity = (SD.Activity)childOfStandardActive.ActivityBackingStore!.ActivityObject;
+                        var childActivity = (SD.Activity)childOfStandardActive.ActivityBackingStore!.ActivityObject!;
                         childActivity.TraceId.ToString().Should().Be(standardParent.Context.RawTraceId);
                         childActivity.TraceId.Should().NotBe(ambient.TraceId);
                         childActivity.ParentSpanId.ToString().Should().Be(standardParent.Context.RawSpanId);
@@ -551,7 +551,7 @@ namespace Datadog.Trace.Tests.Activity
                     var childOfExplicit = tracer.StartSpan("child.of.explicit", parent: explicitParent);
                     try
                     {
-                        var childActivity = (SD.Activity)childOfExplicit.ActivityBackingStore!.ActivityObject;
+                        var childActivity = (SD.Activity)childOfExplicit.ActivityBackingStore!.ActivityObject!;
                         childActivity.TraceId.ToString().Should().Be(explicitParent.RawTraceId);
                         childActivity.ParentSpanId.ToString().Should().Be(explicitParent.RawSpanId);
 #if NET7_0_OR_GREATER
@@ -573,7 +573,7 @@ namespace Datadog.Trace.Tests.Activity
                     var forcedRoot = tracer.StartSpan("forced.root", parent: SpanContext.None);
                     try
                     {
-                        var rootActivity = (SD.Activity)forcedRoot.ActivityBackingStore!.ActivityObject;
+                        var rootActivity = (SD.Activity)forcedRoot.ActivityBackingStore!.ActivityObject!;
                         rootActivity.TraceId.ToString().Should().NotBe(activeParent.Context.RawTraceId);
                         rootActivity.TraceId.Should().NotBe(ambient.TraceId);
                         rootActivity.ParentSpanId.Should().Be(default(SD.ActivitySpanId));
@@ -585,7 +585,7 @@ namespace Datadog.Trace.Tests.Activity
                     }
 
                     // Active scope's owned Activity is still current
-                    SD.Activity.Current.Should().BeSameAs(activeParent.ActivityBackingStore!.ActivityObject);
+                    SD.Activity.Current.Should().BeSameAs(activeParent.ActivityBackingStore!.ActivityObject!);
                 }
             }
             finally
@@ -643,7 +643,7 @@ namespace Datadog.Trace.Tests.Activity
                 // Branch A must restore A's ambient Activity (never B's).
                 var detachedSpan = tracer.StartSpan("detached.shared.competing");
                 detachedSpan.ActivityBackingStore.Should().NotBeNull();
-                var detachedActivity = (SD.Activity)detachedSpan.ActivityBackingStore!.ActivityObject;
+                var detachedActivity = (SD.Activity)detachedSpan.ActivityBackingStore!.ActivityObject!;
 
                 var branchAActivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var branchBClosedUnderNewer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -704,7 +704,7 @@ namespace Datadog.Trace.Tests.Activity
                 // 2. Concurrent non-finishing activations restore each branch's own ambient Activity independently
                 var sharedNonFinishing = tracer.StartSpan("detached.shared.nonfinishing");
                 sharedNonFinishing.ActivityBackingStore.Should().NotBeNull();
-                var sharedActivity = (SD.Activity)sharedNonFinishing.ActivityBackingStore!.ActivityObject;
+                var sharedActivity = (SD.Activity)sharedNonFinishing.ActivityBackingStore!.ActivityObject!;
 
                 var nonFinishAActivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var nonFinishBActivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -777,7 +777,7 @@ namespace Datadog.Trace.Tests.Activity
 
                 var detachedSpan = tracer.StartSpan("detached.nested.same.span");
                 detachedSpan.ActivityBackingStore.Should().NotBeNull();
-                var ownedActivity = (SD.Activity)detachedSpan.ActivityBackingStore!.ActivityObject;
+                var ownedActivity = (SD.Activity)detachedSpan.ActivityBackingStore!.ActivityObject!;
 
                 using (tracer.ActivateSpan(detachedSpan, finishOnClose: false))
                 {
@@ -814,7 +814,7 @@ namespace Datadog.Trace.Tests.Activity
 
                 using (var outerScope = tracer.StartActiveInternal("backed.outer", finishOnClose: true))
                 {
-                    var outerActivity = (SD.Activity)outerScope.Span.ActivityBackingStore!.ActivityObject;
+                    var outerActivity = (SD.Activity)outerScope.Span.ActivityBackingStore!.ActivityObject!;
                     SD.Activity.Current.Should().BeSameAs(outerActivity);
 
                     // Intervening standard (non-Activity-backed) scope
@@ -828,7 +828,7 @@ namespace Datadog.Trace.Tests.Activity
 
                         using (var innerScope = tracer.StartActiveInternal("backed.inner", finishOnClose: true))
                         {
-                            var innerActivity = (SD.Activity)innerScope.Span.ActivityBackingStore!.ActivityObject;
+                            var innerActivity = (SD.Activity)innerScope.Span.ActivityBackingStore!.ActivityObject!;
                             SD.Activity.Current.Should().BeSameAs(innerActivity);
 
                             // Backed outer finishes early while standard middle and backed inner are still active
@@ -876,13 +876,13 @@ namespace Datadog.Trace.Tests.Activity
                 Span innerSpan;
                 using (var outerScope = tracer.StartActiveInternal("outer.span", finishOnClose: true))
                 {
-                    var outerActivity = (SD.Activity)outerScope.Span.ActivityBackingStore!.ActivityObject;
+                    var outerActivity = (SD.Activity)outerScope.Span.ActivityBackingStore!.ActivityObject!;
                     SD.Activity.Current.Should().BeSameAs(outerActivity);
 
                     using (var innerScope = tracer.StartActiveInternal("inner.span", finishOnClose: innerFinishOnClose))
                     {
                         innerSpan = innerScope.Span;
-                        var innerActivity = (SD.Activity)innerSpan.ActivityBackingStore!.ActivityObject;
+                        var innerActivity = (SD.Activity)innerSpan.ActivityBackingStore!.ActivityObject!;
                         SD.Activity.Current.Should().BeSameAs(innerActivity);
 
                         // Outer span finishes while inner span is still active
@@ -944,7 +944,7 @@ namespace Datadog.Trace.Tests.Activity
             try
             {
                 child.ActivityBackingStore.Should().NotBeNull();
-                var childActivity = (SD.Activity)child.ActivityBackingStore!.ActivityObject;
+                var childActivity = (SD.Activity)child.ActivityBackingStore!.ActivityObject!;
 
                 child.TraceId128.Should().Be(new TraceId(0, 0x0123456789abcdefUL));
                 child.Context.ParentId.Should().Be(0xfedcba9876543210UL);
@@ -1174,7 +1174,7 @@ namespace Datadog.Trace.Tests.Activity
         {
             await using var tracer = CreateActivityBackedTracer();
             var span = tracer.StartSpan("events.finished");
-            var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+            var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
 
             var initialTimestamp = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
             span.AddEvent(new SpanEvent("before_finish", initialTimestamp));
@@ -1191,7 +1191,7 @@ namespace Datadog.Trace.Tests.Activity
         {
             await using var tracer = CreateActivityBackedTracer();
             var span = tracer.StartSpan("events.finished.empty");
-            var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+            var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
             span.Finish();
 
             span.AddEvent(new SpanEvent("after_finish", new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero)));
@@ -1212,7 +1212,7 @@ namespace Datadog.Trace.Tests.Activity
             await using var tracer = TracerHelper.CreateWithFakeAgent(settings);
             var span = tracer.StartSpan("events.exception");
 
-            var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+            var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
             var exception = new InvalidOperationException("boom");
             span.SetException(exception);
 

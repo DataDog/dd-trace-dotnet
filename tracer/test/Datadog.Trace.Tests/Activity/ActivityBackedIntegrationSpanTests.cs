@@ -162,7 +162,7 @@ namespace Datadog.Trace.Tests.Activity
             {
                 span.ActivityBackingStore.Should().NotBeNull();
                 span.Tags.Should().BeSameAs(httpTags);
-                var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+                var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
 
                 // Activity attributes (both string and integer values) take precedence over typed integration tags.
                 activity.SetTag("http.method", "POST");
@@ -235,7 +235,7 @@ namespace Datadog.Trace.Tests.Activity
                 {
                     span.OpenTelemetrySemanticsEnabled.Should().BeTrue();
                     span.ActivityBackingStore.Should().NotBeNull();
-                    var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+                    var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
 
                     // Override the typed int HttpStatusCode (200) via the Activity using the OTel attribute key.
                     activity.SetTag(Tags.HttpResponseStatusCode, 204);
@@ -846,7 +846,7 @@ namespace Datadog.Trace.Tests.Activity
             try
             {
                 span.ActivityBackingStore.Should().NotBeNull();
-                var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject;
+                var activity = (SD.Activity)span.ActivityBackingStore!.ActivityObject!;
 
                 var thread1 = new Thread(() =>
                 {
