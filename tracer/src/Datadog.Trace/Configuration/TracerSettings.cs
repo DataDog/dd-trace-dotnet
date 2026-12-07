@@ -133,12 +133,7 @@ namespace Datadog.Trace.Configuration
                                          .AsBoolResult();
             IsActivityListenerEnabled = otelSdkDisabled
                                             ? DisableIfOtelSdkDisabled(activityListenerEnabled.ConfigurationResult is { IsValid: true, Result: true }, ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled)
-                                            : activityListenerEnabled.OverrideWith(in otelSdkDisabledResult, ErrorLog, defaultValue: false);
-
-            if (otelSdkModeSignalDefaults)
-            {
-                IsActivityListenerEnabled = WithSdkModeDefault(in activityListenerEnabled, otelSdkMode: true);
-            }
+                                            : activityListenerEnabled.OverrideWith(in otelSdkDisabledResult, ErrorLog, defaultValue: otelSdkModeSignalDefaults);
 
             PeerServiceTagsEnabled = config
                .WithKeys(ConfigurationKeys.PeerServiceDefaultsEnabled)
@@ -315,9 +310,9 @@ namespace Datadog.Trace.Configuration
                 ErrorLog.LogInvalidConfiguration(ConfigurationKeys.OpenTelemetry.LogsExporter);
             }
 
-            OpenTelemetryLogsEnabled = WithSdkModeDefault(
-                config.WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled).AsBoolResult(),
-                otelSdkModeSignalDefaults);
+            OpenTelemetryLogsEnabled = config
+                                    .WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled)
+                                    .AsBool(defaultValue: otelSdkModeSignalDefaults);
 
             OpenTelemetryLogsEnabled = DisableIfOtelSdkDisabled(OpenTelemetryLogsEnabled, ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled) && OtelLogsExporterEnabled;
 
@@ -365,9 +360,9 @@ namespace Datadog.Trace.Configuration
                                 .AsInt32(defaultTraceBatchInterval);
 
             // Parse the OpenTelemetry semantics mode early because it affects the RouteTemplateResourceNamesEnabled and SingleSpanAspNetCoreEnabled settings.
-            OtelSemanticsEnabled = WithSdkModeDefault(
-                config.WithKeys(ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled).AsBoolResult(),
-                otelSdkMode);
+            OtelSemanticsEnabled = config
+                .WithKeys(ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled)
+                .AsBool(defaultValue: otelSdkMode);
 
             RouteTemplateResourceNamesEnabled = config
                                                .WithKeys(ConfigurationKeys.FeatureFlags.RouteTemplateResourceNamesEnabled)
@@ -774,7 +769,7 @@ namespace Datadog.Trace.Configuration
             }
 
             OpenTelemetryMetricsEnabled = DisableIfOtelSdkDisabled(
-                WithSdkModeDefault(config.WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryMetricsEnabled).AsBoolResult(), otelSdkModeSignalDefaults),
+                config.WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryMetricsEnabled).AsBool(defaultValue: otelSdkModeSignalDefaults),
                 ConfigurationKeys.FeatureFlags.OpenTelemetryMetricsEnabled);
 
             var enabledMeters = config.WithKeys(ConfigurationKeys.FeatureFlags.OpenTelemetryMeterNames).AsString();
@@ -1328,7 +1323,8 @@ namespace Datadog.Trace.Configuration
 
         /// <summary>
         /// Gets the mode the SDK runs in: <see cref="SdkModeValues.Datadog"/> (the default) or <see cref="SdkModeValues.Otel"/>.
-        /// The OpenTelemetry mode only changes the defaults of the settings that enable it: see <see cref="WithSdkModeDefault"/>.
+        /// The OpenTelemetry mode only changes the defaults of the settings that enable it, so explicit values still win,
+        /// and telemetry reports the values it sets with the default origin.
         /// </summary>
         /// <seealso cref="ConfigurationKeys.SdkMode"/>
         internal string SdkMode { get; }
@@ -1636,22 +1632,6 @@ namespace Datadog.Trace.Configuration
             }
 
             return ParsingResult<string>.Failure();
-        }
-
-        /// <summary>
-        /// Resolves a setting that <see cref="ConfigurationKeys.SdkMode"/> enables by default. A valid explicit value wins.
-        /// Otherwise, the value is <c>true</c> in OpenTelemetry mode, recorded with the calculated origin,
-        /// and <c>false</c> in Datadog mode.
-        /// </summary>
-        internal static bool WithSdkModeDefault(in ConfigurationBuilder.StructConfigurationResultWithKey<bool> result, bool otelSdkMode)
-        {
-            if (!otelSdkMode || result.ConfigurationResult is { IsValid: true })
-            {
-                return result.WithDefault(false);
-            }
-
-            result.Telemetry.Record(result.Key, true, ConfigurationOrigins.Calculated);
-            return true;
         }
 
         internal static ReadOnlyDictionary<string, string>? TrimConfigKeysValues(ConfigurationBuilder.HasKeys key)

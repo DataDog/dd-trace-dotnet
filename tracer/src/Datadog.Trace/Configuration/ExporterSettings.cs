@@ -629,23 +629,8 @@ namespace Datadog.Trace.Configuration
 
                 // OpenTelemetry semantics mode and DD_SDK_MODE=otel make OTLP the default traces exporter
                 var otelSdkMode = TracerSettings.GetSdkMode(in config, out _) == SdkModeValues.Otel;
-                var otelSemanticsEnabled = TracerSettings.WithSdkModeDefault(
-                    config.WithKeys(ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled).AsBoolResult(),
-                    otelSdkMode);
-                var otelTracesExporterResult = config.WithKeys(ConfigurationKeys.OpenTelemetry.TracesExporter).AsStringResult();
-                if (otelTracesExporterResult.ConfigurationResult is { IsValid: true, Result: { } otelTracesExporter })
-                {
-                    OtelTracesExporter = otelTracesExporter.Trim();
-                }
-                else if (otelSdkMode)
-                {
-                    OtelTracesExporter = "otlp";
-                    telemetry.Record(ConfigurationKeys.OpenTelemetry.TracesExporter, OtelTracesExporter, recordValue: true, ConfigurationOrigins.Calculated);
-                }
-                else if (otelSemanticsEnabled)
-                {
-                    OtelTracesExporter = otelTracesExporterResult.WithDefault(new DefaultResult<string>("otlp", "otlp"));
-                }
+                var otelSemanticsEnabled = config.WithKeys(ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled).AsBool(defaultValue: otelSdkMode);
+                OtelTracesExporter = config.WithKeys(ConfigurationKeys.OpenTelemetry.TracesExporter).AsString(otelSemanticsEnabled || otelSdkMode ? () => "otlp" : null, validator: null)?.Trim();
 
                 OtlpProtocol = config.WithKeys(ConfigurationKeys.OpenTelemetry.ExporterOtlpProtocol).AsString()?.Trim();
                 OtlpEndpoint = config.WithKeys(ConfigurationKeys.OpenTelemetry.ExporterOtlpEndpoint).AsString()?.Trim();

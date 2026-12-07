@@ -562,8 +562,8 @@ namespace Datadog.Trace.Tests.Configuration
         }
 
         [Theory]
-        [InlineData("otel", null, ConfigurationOrigins.Calculated)]
-        [InlineData("opentelemetry", null, ConfigurationOrigins.Calculated)]
+        [InlineData("otel", null, ConfigurationOrigins.Default)]
+        [InlineData("opentelemetry", null, ConfigurationOrigins.Default)]
         [InlineData("otel", "otlp", ConfigurationOrigins.Code)] // NameValueConfigurationSource reports the code origin
         public void TracesExporter_RecordsItsOriginInOtelSdkMode(string sdkMode, string tracesExporter, object expectedOrigin)
         {

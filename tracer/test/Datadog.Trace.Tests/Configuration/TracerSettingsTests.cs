@@ -845,8 +845,8 @@ namespace Datadog.Trace.Tests.Configuration
             settings.OpenTelemetryLogsEnabled.Should().Be(expectedOtelMode);
             settings.Manager.InitialExporterSettings.IsOtlpTraceExport.Should().Be(expectedOtelMode);
 
-            // Telemetry reports the defaults derived from DD_SDK_MODE=otel with the calculated origin
-            string[] derivedKeys =
+            // DD_SDK_MODE changes the defaults, so telemetry reports the values it sets with the default origin
+            string[] modeKeys =
             [
                 ConfigurationKeys.FeatureFlags.OpenTelemetryEnabled,
                 ConfigurationKeys.OpenTelemetry.OtelSemanticsEnabled,
@@ -855,16 +855,22 @@ namespace Datadog.Trace.Tests.Configuration
             ];
 
             var entries = telemetry.GetQueueForTesting().ToList();
-            foreach (var key in derivedKeys)
+            foreach (var key in modeKeys)
             {
-                entries.Any(e => e.Key == key && e is { Origin: ConfigurationOrigins.Calculated, BoolValue: true })
-                       .Should()
-                       .Be(expectedOtelMode, $"{key} should only be recorded as calculated when DD_SDK_MODE=otel");
+                var entry = entries.Where(e => e.Key == key).OrderByDescending(e => e.SeqId).First();
+                entry.Origin.Should().Be(ConfigurationOrigins.Default, key);
+                entry.BoolValue.Should().Be(expectedOtelMode, key);
             }
 
-            entries.Any(e => e.Key == ConfigurationKeys.OpenTelemetry.TracesExporter && e is { Origin: ConfigurationOrigins.Calculated, StringValue: "otlp" })
-                   .Should()
-                   .Be(expectedOtelMode);
+            var tracesExporter = entries.Where(e => e.Key == ConfigurationKeys.OpenTelemetry.TracesExporter).OrderByDescending(e => e.SeqId).FirstOrDefault();
+            if (expectedOtelMode)
+            {
+                tracesExporter.Should().BeEquivalentTo(new { Origin = ConfigurationOrigins.Default, StringValue = "otlp" });
+            }
+            else
+            {
+                tracesExporter.Should().BeNull();
+            }
         }
 
         [Fact]
@@ -930,7 +936,7 @@ namespace Datadog.Trace.Tests.Configuration
                 ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled,
             ];
             telemetry.GetQueueForTesting()
-                     .Any(e => signalKeys.Contains(e.Key) && e is { Origin: ConfigurationOrigins.Calculated, BoolValue: true })
+                     .Any(e => signalKeys.Contains(e.Key) && e is { BoolValue: true })
                      .Should()
                      .BeFalse();
         }
