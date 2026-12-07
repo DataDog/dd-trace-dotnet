@@ -1296,14 +1296,10 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
             }
             else
             {
-                ULONG* lower;
-                ULONG* sizes;
+                std::vector<ULONG> bounds(2 * rank, 0);
+                ULONG* lower = bounds.data();
+                ULONG* sizes = &lower[rank];
                 ULONG numsizes;
-                ULONG arraysize = (sizeof(ULONG) * 2 * rank);
-
-                lower = (ULONG*)_alloca(arraysize);
-                memset(lower, 0, arraysize);
-                sizes = &lower[rank];
 
                 numsizes = CorSigUncompressData(signature);
                 if (numsizes <= rank)

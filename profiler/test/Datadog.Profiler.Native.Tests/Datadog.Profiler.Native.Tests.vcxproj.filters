@@ -161,6 +161,9 @@
     <ClCompile Include="TagsTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="TimerCreateCpuProfilerTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="ExporterTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>

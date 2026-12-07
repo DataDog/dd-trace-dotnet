@@ -104,6 +104,7 @@
     <ClCompile Include="StackSamplerLoopManagerTest.cpp" />
     <ClCompile Include="StackSnapshotResultBufferTest.cpp" />
     <ClCompile Include="TagsTest.cpp" />
+    <ClCompile Include="TimerCreateCpuProfilerTest.cpp" />
     <ClCompile Include="TagsHelperTest.cpp" />
     <ClCompile Include="ProviderTest.cpp" />
     <ClCompile Include="ReferenceChainTest.cpp" />
