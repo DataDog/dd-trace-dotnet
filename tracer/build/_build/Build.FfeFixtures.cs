@@ -117,11 +117,15 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
 
     private static void CopyFixtureSnapshot(AbsolutePath source, AbsolutePath snapshot)
     {
+        CopyEntry(new FileInfo(source / ".gitattributes"), snapshot / ".gitattributes");
         CopyEntry(new FileInfo(source / "ufc-config.json"), snapshot / "ufc-config.json");
         CopyEntry(new DirectoryInfo(source / "evaluation-cases"), snapshot / "evaluation-cases");
         CopyEntry(
             new FileInfo(source / "flag-selection" / "selection-vectors.json"),
             snapshot / "flag-selection" / "selection-vectors.json");
+        CopyEntry(
+            new DirectoryInfo(source / "evaluation-suites" / "scale"),
+            snapshot / "evaluation-suites" / "scale");
         CopyEntry(
             new DirectoryInfo(source / "evaluation-suites" / "dependent-flags"),
             snapshot / "evaluation-suites" / "dependent-flags");
@@ -192,6 +196,9 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
             throw new InvalidOperationException("No FFE fixture test cases found");
         }
 
+        fixtureCount += ValidateEvaluationSuite(snapshot, "scale");
+        fixtureCount += ValidateEvaluationSuite(snapshot, "dependent-flags");
+
         var selectionVectorsPath = snapshot / "flag-selection" / "selection-vectors.json";
         if (!File.Exists(selectionVectorsPath))
         {
@@ -209,6 +216,46 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
             }
 
             fixtureCount += selectionCases.GetArrayLength();
+        }
+
+        return fixtureCount;
+    }
+
+    private static int ValidateEvaluationSuite(AbsolutePath snapshot, string suiteName)
+    {
+        var suite = snapshot / "evaluation-suites" / suiteName;
+        var configPath = suite / "ufc-config.json";
+        var casesDirectory = suite / "cases";
+        if (!File.Exists(configPath) || !Directory.Exists(casesDirectory))
+        {
+            throw new InvalidOperationException($"FFE fixture repository does not contain the {suiteName} evaluation suite");
+        }
+
+        using (var config = JsonDocument.Parse(File.ReadAllText(configPath)))
+        {
+        }
+
+        var caseFiles = Directory.GetFiles(casesDirectory, "*.json").OrderBy(path => path, StringComparer.Ordinal).ToArray();
+        if (caseFiles.Length == 0)
+        {
+            throw new InvalidOperationException($"The {suiteName} evaluation suite contains no cases");
+        }
+
+        var fixtureCount = 0;
+        foreach (var caseFile in caseFiles)
+        {
+            using var cases = JsonDocument.Parse(File.ReadAllText(caseFile));
+            if (cases.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidOperationException($"{caseFile} must contain a JSON array of test cases");
+            }
+
+            fixtureCount += cases.RootElement.GetArrayLength();
+        }
+
+        if (fixtureCount == 0)
+        {
+            throw new InvalidOperationException($"The {suiteName} evaluation suite contains no test cases");
         }
 
         return fixtureCount;
