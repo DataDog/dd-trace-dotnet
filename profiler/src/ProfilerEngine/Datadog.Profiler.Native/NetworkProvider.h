@@ -92,7 +92,6 @@ private:
 
     ICorProfilerInfo4* _pCorProfilerInfo;
     IManagedThreadList* _pManagedThreadList;
-    IFrameStore* _pFrameStore;
     IConfiguration const* const _pConfiguration;
     CallstackProvider _callstackProvider;
     MetricsRegistry& _metricsRegistry;
