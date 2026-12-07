@@ -93,6 +93,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     }
 
     // Canonical tests can inject the real evaluation hook while routing its events to an isolated writer.
+    [TestingAndPrivateOnly]
     internal DatadogProvider(FeatureFlagsSdk.EvaluationCallback evaluate, FeatureFlagsSdk.EvaluationCallback evaluateDeferred, Func<bool> canDeferExposures, Func<IDictionary<string, string>, int> commitExposure, FlagEvalEVPHook? evaluationEventsHook)
         : this(new DatadogProviderOptions(), FeatureFlagsSdk.SetFlagSelection, FeatureFlagsSdk.ReleaseFlagSelection, canDeferExposures, commitExposure)
     {

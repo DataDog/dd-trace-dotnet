@@ -120,6 +120,9 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
         CopyEntry(new FileInfo(source / "ufc-config.json"), snapshot / "ufc-config.json");
         CopyEntry(new DirectoryInfo(source / "evaluation-cases"), snapshot / "evaluation-cases");
         CopyEntry(
+            new FileInfo(source / "flag-selection" / "selection-vectors.json"),
+            snapshot / "flag-selection" / "selection-vectors.json");
+        CopyEntry(
             new DirectoryInfo(source / "evaluation-suites" / "dependent-flags"),
             snapshot / "evaluation-suites" / "dependent-flags");
     }
