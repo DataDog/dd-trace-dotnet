@@ -20,6 +20,7 @@ using Logger = Serilog.Log;
 
 partial class Build
 {
+    // Windows only: on Linux, the checks are read from profiler/.clang-tidy.
     const string ClangTidyChecks = "clang-analyzer-*,-clang-analyzer-osx*,-clang-analyzer-optin.osx*,-cppcoreguidelines-avoid-magic-numbers,-cppcoreguidelines-pro-type-vararg,-readability-braces-around-statements";
 
     AbsolutePath ProfilerDeployDirectory => ProfilerOutputDirectory / "DDProf-Deploy";
@@ -577,7 +578,9 @@ partial class Build
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
 
-            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -checks=\"{ClangTidyChecks}\" -p {NativeBuildDirectory}", logOutput: false);
+            // The checks and the header filter are defined in profiler/.clang-tidy.
+            // The file regexes limit the analysis to our translation units.
+            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -p {NativeBuildDirectory} /profiler/src/ /shared/src/native-src/", logOutput: false);
 
             await using var file = new StreamWriter(outputFile);
 
