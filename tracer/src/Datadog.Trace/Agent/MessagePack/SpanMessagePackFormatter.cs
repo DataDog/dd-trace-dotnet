@@ -516,7 +516,7 @@ namespace Datadog.Trace.Agent.MessagePack
             // Write span tags
             var tagWriter = new TagWriter(this, tagProcessors, bytes, offset);
             span.Tags.EnumerateTags(ref tagWriter, span.OpenTelemetrySemanticsEnabled);
-            if (span.ErrorMessage is { } errorMessage)
+            if (span.Status.Description is { } errorMessage)
             {
                 tagWriter.Process(new TagItem<string>(Trace.Tags.ErrorMsg, errorMessage, default));
             }

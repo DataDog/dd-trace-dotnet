@@ -829,16 +829,20 @@ public class SpanMessagePackFormatterTests
 
         var unsetSpan = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
 
-        var spans = new[] { errorWithMsg, errorWithLongMsg, okSpan, unsetSpan };
+        var nonErrorWithMsg = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
+        nonErrorWithMsg.SetTag(Tags.ErrorMsg, "non-error msg");
+        nonErrorWithMsg.SetStatus(Status.Ok);
+
+        var spans = new[] { errorWithMsg, errorWithLongMsg, okSpan, unsetSpan, nonErrorWithMsg };
         var traceChunk = new TraceChunkModel(new(spans));
         var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
 
         byte[] bytes = [];
         var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
-        CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(2);
+        CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(3);
         var result = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
 
-        result.Should().HaveCount(4);
+        result.Should().HaveCount(5);
 
         result[0].Error.Should().Be(1);
         result[0].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("failure reason");
@@ -851,6 +855,9 @@ public class SpanMessagePackFormatterTests
 
         result[3].Error.Should().Be(0);
         result[3].Tags.Should().NotContainKey(Tags.ErrorMsg);
+
+        result[4].Error.Should().Be(0);
+        result[4].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("non-error msg");
     }
 
     [Fact]
@@ -863,13 +870,19 @@ public class SpanMessagePackFormatterTests
         var longDescription = new string('y', TruncatorTagsProcessor.MaxMetaValLen + 100);
 
         var errorSpan = new Span(new SpanContext(null, traceContext, "ci-svc"), DateTimeOffset.UtcNow);
+        errorSpan.SetTag(Tags.ErrorMsg, "prior");
         errorSpan.SetStatus(Status.Error, longDescription);
 
         var okSpan = new Span(new SpanContext(null, traceContext, "ci-svc"), DateTimeOffset.UtcNow);
         okSpan.SetStatus(Status.Ok);
 
+        var nonErrorWithMsg = new Span(new SpanContext(null, traceContext, "ci-svc"), DateTimeOffset.UtcNow);
+        nonErrorWithMsg.SetTag(Tags.ErrorMsg, "ci non-error msg");
+        nonErrorWithMsg.SetStatus(Status.Ok);
+
         byte[] errorBytes = [];
         var errorLen = formatter.Serialize(ref errorBytes, 0, errorSpan, SpanFormatterResolver.Instance);
+        CountSingleSpanMetaKeyOccurrences(errorBytes, errorLen, Tags.ErrorMsg).Should().Be(1);
         var actualError = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(errorBytes, 0, errorLen));
 
         actualError.Error.Should().Be(1);
@@ -877,10 +890,19 @@ public class SpanMessagePackFormatterTests
 
         byte[] okBytes = [];
         var okLen = formatter.Serialize(ref okBytes, 0, okSpan, SpanFormatterResolver.Instance);
+        CountSingleSpanMetaKeyOccurrences(okBytes, okLen, Tags.ErrorMsg).Should().Be(0);
         var actualOk = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(okBytes, 0, okLen));
 
         actualOk.Error.Should().Be(0);
         actualOk.Tags.Should().NotContainKey(Tags.ErrorMsg);
+
+        byte[] nonErrorBytes = [];
+        var nonErrorLen = formatter.Serialize(ref nonErrorBytes, 0, nonErrorWithMsg, SpanFormatterResolver.Instance);
+        CountSingleSpanMetaKeyOccurrences(nonErrorBytes, nonErrorLen, Tags.ErrorMsg).Should().Be(1);
+        var actualNonError = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(nonErrorBytes, 0, nonErrorLen));
+
+        actualNonError.Error.Should().Be(0);
+        actualNonError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("ci non-error msg");
     }
 
     [Fact]
@@ -926,36 +948,52 @@ public class SpanMessagePackFormatterTests
 
         for (var s = 0; s < spanCount; s++)
         {
-            var fieldCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadMapHeader(bytes, offset, out readSize);
-            offset += readSize;
-            for (var f = 0; f < fieldCount; f++)
-            {
-                var fieldName = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadString(bytes, offset, out readSize);
-                offset += readSize;
-                if (fieldName == "meta")
-                {
-                    var metaCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadMapHeader(bytes, offset, out readSize);
-                    offset += readSize;
-                    for (var m = 0; m < metaCount; m++)
-                    {
-                        var metaKey = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadString(bytes, offset, out readSize);
-                        offset += readSize;
-                        if (metaKey == targetKey)
-                        {
-                            occurrences++;
-                        }
-
-                        offset += Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadNextBlock(bytes, offset);
-                    }
-                }
-                else
-                {
-                    offset += Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadNextBlock(bytes, offset);
-                }
-            }
+            occurrences += CountSpanMapMetaKeyOccurrences(bytes, ref offset, targetKey);
         }
 
         offset.Should().Be(length);
+        return occurrences;
+    }
+
+    private static int CountSingleSpanMetaKeyOccurrences(byte[] bytes, int length, string targetKey)
+    {
+        var offset = 0;
+        var occurrences = CountSpanMapMetaKeyOccurrences(bytes, ref offset, targetKey);
+        offset.Should().Be(length);
+        return occurrences;
+    }
+
+    private static int CountSpanMapMetaKeyOccurrences(byte[] bytes, ref int offset, string targetKey)
+    {
+        var occurrences = 0;
+        var fieldCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadMapHeader(bytes, offset, out var readSize);
+        offset += readSize;
+        for (var f = 0; f < fieldCount; f++)
+        {
+            var fieldName = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadString(bytes, offset, out readSize);
+            offset += readSize;
+            if (fieldName == "meta")
+            {
+                var metaCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadMapHeader(bytes, offset, out readSize);
+                offset += readSize;
+                for (var m = 0; m < metaCount; m++)
+                {
+                    var metaKey = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadString(bytes, offset, out readSize);
+                    offset += readSize;
+                    if (metaKey == targetKey)
+                    {
+                        occurrences++;
+                    }
+
+                    offset += Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadNextBlock(bytes, offset);
+                }
+            }
+            else
+            {
+                offset += Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadNextBlock(bytes, offset);
+            }
+        }
+
         return occurrences;
     }
 

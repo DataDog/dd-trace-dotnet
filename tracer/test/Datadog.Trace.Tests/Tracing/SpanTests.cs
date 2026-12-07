@@ -444,7 +444,7 @@ namespace Datadog.Trace.Tests
             span.Error.Should().Be(markAsError);
             span.Status.Should().Be(markAsError ? Status.Error.WithDescription(exception.Message) : Status.Unset);
             span.GetTag(Tags.ErrorMsg).Should().Be(exception.Message);
-            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(markAsError ? null : exception.Message);
 
             span.GetTag(Tags.ErrorType).Should().Be(exception.GetType().ToString());
             span.GetTag(Tags.ErrorStack).Should().Be(exception.ToString());
@@ -522,10 +522,10 @@ namespace Datadog.Trace.Tests
             var span = CreateSpan();
             ISpan ispan = span;
 
-            // Pre-existing error.msg tag on non-error span gets promoted into Status.Description
+            // Pre-existing error.msg tag on non-error span is stored in Tags until promoted into Status.Description
             ispan.SetTag(Tags.ErrorMsg, "prior message");
             span.Status.Should().Be(Status.Unset);
-            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("prior message");
             span.GetTag(Tags.ErrorMsg).Should().Be("prior message");
 
             ispan.Error = true;
@@ -597,7 +597,7 @@ namespace Datadog.Trace.Tests
                 promotedSpan.SetException(new InvalidOperationException("bad request"), markAsError: false);
                 promotedSpan.Status.Should().Be(Status.Unset);
                 promotedSpan.GetTag(Tags.ErrorMsg).Should().Be("bad request");
-                promotedSpan.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+                promotedSpan.Tags.GetTag(Tags.ErrorMsg).Should().Be("bad request");
 
                 promotedSpan.SetHttpStatusCode(400, isServer: false, settings);
                 promotedSpan.Status.Should().Be(Status.Error.WithDescription("bad request"));

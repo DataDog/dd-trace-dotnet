@@ -35,7 +35,6 @@ namespace Datadog.Trace
         private static readonly bool IsLogLevelDebugEnabled = Log.IsEnabled(LogEventLevel.Debug);
 
         private int _isFinished;
-        private string _fallbackErrorMsg;
 
         internal Span(SpanContext context, DateTimeOffset? start)
             : this(context, start, null)
@@ -85,9 +84,9 @@ namespace Datadog.Trace
 
         /// <summary>
         /// Gets the effective error message for this span, preferring <see cref="Status.Description"/>
-        /// and falling back to any non-error <c>error.msg</c> tag value.
+        /// and falling back to any non-error <c>error.msg</c> tag stored in <see cref="Tags"/>.
         /// </summary>
-        internal string ErrorMessage => Status.Description ?? _fallbackErrorMsg;
+        internal string ErrorMessage => Status.Description ?? Tags.GetTag(Trace.Tags.ErrorMsg);
 
         /// <summary>
         /// Gets a value indicating whether this span represents an error.
@@ -103,14 +102,12 @@ namespace Datadog.Trace
                 {
                     if (Status.StatusCode != StatusCode.Error)
                     {
-                        Status = Status.Error.WithDescription(_fallbackErrorMsg);
-                        _fallbackErrorMsg = null;
+                        SetStatus(Status.Error, Tags.GetTag(Trace.Tags.ErrorMsg));
                     }
                 }
                 else if (Status.StatusCode == StatusCode.Error)
                 {
-                    Status = Status.Unset;
-                    _fallbackErrorMsg = null;
+                    SetStatus(Status.Unset);
                 }
             }
         }
@@ -203,8 +200,13 @@ namespace Datadog.Trace
         /// <param name="description">Optional error description (only applied when status is <see cref="StatusCode.Error"/>).</param>
         internal void SetStatus(Status status, string description = null)
         {
-            Status = description is not null ? status.WithDescription(description) : status;
-            _fallbackErrorMsg = null;
+            var nextStatus = description is not null ? status.WithDescription(description) : status;
+            Status = nextStatus;
+
+            if (nextStatus.StatusCode == StatusCode.Error)
+            {
+                Tags.SetTag(Trace.Tags.ErrorMsg, null);
+            }
         }
 
         /// <summary>
@@ -626,11 +628,10 @@ namespace Datadog.Trace
             if (Status.StatusCode == StatusCode.Error)
             {
                 Status = Status.WithDescription(value);
-                _fallbackErrorMsg = null;
             }
             else
             {
-                _fallbackErrorMsg = value;
+                Tags.SetTag(Trace.Tags.ErrorMsg, value);
             }
         }
 

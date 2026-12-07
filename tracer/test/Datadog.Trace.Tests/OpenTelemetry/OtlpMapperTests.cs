@@ -742,6 +742,29 @@ public class OtlpMapperTests
         attributes.Should().NotContain(kv => kv.Key == Trace.Tags.ErrorMsg);
     }
 
+    [Fact]
+    public void EmitAttributesFromSpan_NonErrorSpanWithErrorMsgTag_EmitsErrorMsgOnce()
+    {
+        var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: false);
+        ddSpan.SetTag(Trace.Tags.ErrorMsg, "non-error msg");
+        ddSpan.SetStatus(Status.Ok);
+
+        var ddAttributes = new List<KeyValue>();
+        OtlpMapper.EmitAttributesFromSpan(kv => ddAttributes.Add(kv), CreateSpanModel(ddSpan), limit: 128);
+
+        ddAttributes.Should().ContainSingle(kv => kv.Key == Trace.Tags.ErrorMsg)
+                    .Which.Value.Should().Be("non-error msg");
+
+        var otelSpan = CreateSpan(openTelemetrySemanticsEnabled: true);
+        otelSpan.SetTag(Trace.Tags.ErrorMsg, "non-error msg");
+        otelSpan.SetStatus(Status.Ok);
+
+        var otelAttributes = new List<KeyValue>();
+        OtlpMapper.EmitAttributesFromSpan(kv => otelAttributes.Add(kv), CreateSpanModel(otelSpan), limit: 128);
+
+        otelAttributes.Should().NotContain(kv => kv.Key == Trace.Tags.ErrorMsg);
+    }
+
     private static Span CreateSpan(string? origin = null, bool openTelemetrySemanticsEnabled = false)
     {
         var traceContext = new TraceContext(new StubDatadogTracer());

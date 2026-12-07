@@ -503,7 +503,7 @@ namespace Datadog.Trace.Tests
             span.Status.Description.Should().BeNull();
             span.Error.Should().BeFalse();
             span.GetTag(Tags.ErrorMsg).Should().Be(expectedErrorMsg);
-            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(expectedErrorMsg);
 
             var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
             var traceChunk = new TraceChunkModel(new SpanCollection([span]));
