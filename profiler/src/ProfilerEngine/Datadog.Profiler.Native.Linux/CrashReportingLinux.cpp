@@ -74,6 +74,7 @@ int32_t CrashReportingLinux::Initialize()
             lines.push_back(libdatadog::to_char_slice(mapping));
         }
 
+        // "/proc/self/maps" is only the name in the report: the lines come from /proc/<pid>/maps (GetMappings).
         auto attachResult = ddog_crasht_CrashInfoBuilder_with_file_and_contents(
             &_builder, libdatadog::to_char_slice("/proc/self/maps"), {lines.data(), lines.size()});
 
