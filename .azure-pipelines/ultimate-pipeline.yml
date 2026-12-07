@@ -2092,6 +2092,11 @@ stages:
     - script: tracer\build.cmd CheckProfilerStaticAnalysisResults
       displayName: Check static analyzers results for errors
 
+    - script: tracer\build.cmd ProfilerStaticAnalysisReport
+      displayName: Write the static analysis report
+      condition: succeededOrFailed()
+      continueOnError: true
+
     - publish: profiler/build_data
       displayName: Publish Static Analysis Results
       artifact: _$(System.StageName)_$(Agent.JobName)_logs_$(System.JobAttempt)
@@ -2120,6 +2125,14 @@ stages:
         build: false
         target: builder
         command: "CheckProfilerStaticAnalysisResults"
+
+    - template: steps/run-in-docker.yml
+      parameters:
+        build: false
+        target: builder
+        command: "ProfilerStaticAnalysisReport"
+        condition: succeededOrFailed()
+        continueOnError: true
 
     - publish: profiler/build_data
       displayName: Publish Static Analysis Results
