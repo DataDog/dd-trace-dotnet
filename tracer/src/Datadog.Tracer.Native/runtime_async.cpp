@@ -10,7 +10,7 @@ namespace
     //
     // This has static storage duration on purpose. A TypeSignature only borrows its blob, and the
     // one we hand back outlives this function by a long way - it is held across the whole of
-    // TracerMethodRewriter::Rewrite. A function-local array would dangle.
+    // the calling rewriter's Rewrite. A function-local array would dangle.
     //
     // It is also a bare ELEMENT_TYPE_VOID with no PTR/PINNED/BYREF prefix, because
     // TypeSignature::GetElementTypeAndFlags ORs a flag per prefix and callers such as
