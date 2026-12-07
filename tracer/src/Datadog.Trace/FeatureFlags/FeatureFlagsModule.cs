@@ -180,6 +180,10 @@ namespace Datadog.Trace.FeatureFlags
             }
         }
 
+        [TestingOnly]
+        internal void SetEvaluationWriterForTesting(FlagEvaluationWriter? writer)
+            => Volatile.Write(ref _availableEvaluationWriter, writer);
+
         public static FeatureFlagsModule? Create(
             TracerSettings settings,
             IRcmSubscriptionManager rcmSubscriptionManager,
@@ -616,11 +620,16 @@ namespace Datadog.Trace.FeatureFlags
         }
 
         internal Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes)
-            => Evaluate(flagKey, resultType, defaultValue, targetingKey, attributes, deferExposure: false);
+            => Evaluate(flagKey, resultType, defaultValue, targetingKey, attributes, deferExposure: false, reportRootEvaluation: false);
+
+        internal Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes, bool deferExposure)
+            => Evaluate(flagKey, resultType, defaultValue, targetingKey, attributes, deferExposure, reportRootEvaluation: !deferExposure);
 
         // With deferExposure, the exposure waits for CommitExposure instead of being recorded and sent.
-        internal Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes, bool deferExposure)
+        internal Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes, bool deferExposure, bool reportRootEvaluation, int contextOmissionReasons = 0)
         {
+            var evaluationTime = DateTime.UtcNow;
+            var context = new EvaluationContext(targetingKey, attributes, (ContextOmissionReason)contextOmissionReasons);
             var evaluator = Volatile.Read(ref _evaluator);
             if (evaluator is null)
             {
@@ -631,26 +640,129 @@ namespace Datadog.Trace.FeatureFlags
                     error: "PROVIDER_NOT_READY",
                     metadata: new Dictionary<string, string>
                     {
+                        [FeatureFlagsEvaluator.MetadataErrorCode] = "PROVIDER_NOT_READY",
                         [FeatureFlagMetadataKeys.ObserveFullEvaluationData] = "false"
                     });
+
+                if (reportRootEvaluation)
+                {
+                    ReportEvaluation(notReady, evaluationTime, context);
+                }
 
                 LogEvaluation(notReady, resultType, defaultValue, targetingKey, attributes, configuration: null);
 
                 return notReady;
             }
 
-            var context = new EvaluationContext(targetingKey, attributes);
-            var evaluation = deferExposure
-                                 ? evaluator.EvaluateWithDeferredExposure(flagKey, resultType, defaultValue, context)
-                                 : evaluator.Evaluate(flagKey, resultType, defaultValue, context);
-            if (evaluation.FlagMetadata is DeferredExposureMetadata { IsPending: true })
+            if (evaluator.TryEvaluateIndependent(flagKey, resultType, defaultValue, context, out var independent) && independent is not null)
             {
-                WarnIfExposuresStayUncommitted();
+                if (reportRootEvaluation)
+                {
+                    ReportEvaluation(independent, evaluationTime, context);
+                }
+
+                if (independent.PendingExposure is { } exposure)
+                {
+                    independent.PendingExposure = null;
+                    if (deferExposure && independent.FlagMetadata is { } independentMetadata)
+                    {
+                        var deferred = new DeferredExposureMetadata(independentMetadata)
+                        {
+                            [FeatureFlagMetadataKeys.PendingExposure] = "true",
+                        };
+                        deferred.SetPendingExposure(in exposure);
+                        independent.FlagMetadata = deferred;
+                        WarnIfExposuresStayUncommitted();
+                    }
+                    else
+                    {
+                        try
+                        {
+                            var result = ReportExposure(in exposure);
+                            if (result != ExposureRecordResult.NotRecorded
+                             && independent.FlagMetadata is { } immediateMetadata)
+                            {
+                                immediateMetadata[FeatureFlagMetadataKeys.ExposureCacheHit] = result == ExposureRecordResult.Repeat ? "true" : "false";
+                            }
+                        }
+                        catch
+                        {
+                            // Exposure delivery is best effort and must not affect resolution.
+                        }
+                    }
+                }
+
+                LogEvaluation(independent, resultType, defaultValue, targetingKey, attributes, evaluator.Configuration);
+                return independent;
+            }
+
+            var evaluationWriter = Volatile.Read(ref _availableEvaluationWriter);
+            var collectDependencyTelemetry = deferExposure || evaluationWriter?.CanAdmit() == true;
+            var trace = collectDependencyTelemetry
+                            ? evaluator.EvaluateWithTrace(flagKey, resultType, defaultValue, context)
+                            : evaluator.EvaluateWithoutDependencyTelemetry(flagKey, resultType, defaultValue, context);
+
+            // SDKs without the OpenFeature deferred-result bridge publish parent evaluations here.
+            // Deferred OpenFeature evaluations carry the stateless envelope to the hook instead.
+            if (collectDependencyTelemetry && !deferExposure)
+            {
+                ReportDependencyEvaluations(trace.DependencyEvaluations, evaluationTime, context, evaluationWriter);
+            }
+            else if (evaluationWriter is not null && trace.UncollectedDependencyEvaluations > 0)
+            {
+                evaluationWriter.CountUnadmitted(trace.UncollectedDependencyEvaluations);
+            }
+
+            var evaluation = trace.Details;
+            AttachExtendedEvaluationDetails(evaluation, trace.DependencyEvaluations, trace.DependencyExposures);
+            if (reportRootEvaluation)
+            {
+                ReportEvaluation(evaluation, evaluationTime, context);
+            }
+
+            if (deferExposure && evaluation.FlagMetadata is { } metadata)
+            {
+                var deferred = new DeferredExposureMetadata(metadata);
+                if (trace.DependencyExposures.Count > 0)
+                {
+                    // This private marker crosses the profiler boundary so the provider retains a
+                    // dependency exposure batch even when the root allocation has doLog disabled.
+                    deferred[FeatureFlagMetadataKeys.PendingExposure] = "true";
+                    deferred.SetPendingExposureBatch(flagKey, trace.DependencyExposures);
+                    WarnIfExposuresStayUncommitted();
+                }
+
+                evaluation.FlagMetadata = deferred;
+            }
+            else
+            {
+                ReportExposures(trace.DependencyExposures);
             }
 
             LogEvaluation(evaluation, resultType, defaultValue, targetingKey, attributes, evaluator.Configuration);
 
             return evaluation;
+
+            void ReportExposures(IReadOnlyList<ExposureEvent> exposures)
+            {
+                foreach (var exposure in exposures)
+                {
+                    try
+                    {
+                        var result = ReportExposure(in exposure);
+                        if (result != ExposureRecordResult.NotRecorded
+                         && exposure.Flag.Key == flagKey
+                         && evaluation.FlagMetadata is { } rootMetadata)
+                        {
+                            rootMetadata[FeatureFlagMetadataKeys.ExposureCacheHit] = result == ExposureRecordResult.Repeat ? "true" : "false";
+                        }
+                    }
+                    catch
+                    {
+                        // Exposure delivery is best effort and must not affect resolution.
+                    }
+                }
+            }
         }
 
         [TestingAndPrivateOnly]
@@ -712,14 +824,7 @@ namespace Datadog.Trace.FeatureFlags
         }
 
         private static Dictionary<string, string> CreateEvaluationContext(MutableSettings settings)
-        {
-            return new Dictionary<string, string>
-            {
-                ["service"] = settings.DefaultServiceName,
-                ["env"] = settings.Environment ?? "unknown",
-                ["version"] = settings.ServiceVersion ?? "unknown",
-            };
-        }
+            => FeatureFlagEvaluationContext.Create(settings);
 
         private void SubscribeToEvaluationDelivery()
         {
@@ -1085,12 +1190,56 @@ namespace Datadog.Trace.FeatureFlags
             }
 
             if (evaluationMetadata is not DeferredExposureMetadata deferred
-                || !deferred.TryTakePendingExposure(out var pending))
+                || !deferred.TryTakePendingExposureBatch(out var pending))
             {
                 return ExposureCommitResult.NothingPending;
             }
 
-            return ReportExposure(in pending) switch
+            var result = ExposureRecordResult.NotRecorded;
+            if (pending.Exposures is not { } exposures)
+            {
+                try
+                {
+                    result = ReportExposure(in pending.Root);
+                }
+                catch
+                {
+                    // Exposure delivery is best effort.
+                }
+            }
+            else
+            {
+                Dictionary<string, bool>? dependencyCacheHits = null;
+                for (var i = 0; i < exposures.Count; i++)
+                {
+                    var exposure = exposures[i];
+                    try
+                    {
+                        var exposureResult = ReportExposure(in exposure);
+                        if (exposure.Flag.Key == pending.RootFlagKey)
+                        {
+                            result = exposureResult;
+                        }
+                        else if (exposureResult != ExposureRecordResult.NotRecorded)
+                        {
+                            (dependencyCacheHits ??= new Dictionary<string, bool>(StringComparer.Ordinal))[exposure.Flag.Key]
+                                = exposureResult == ExposureRecordResult.Repeat;
+                        }
+                    }
+                    catch
+                    {
+                        // Exposure delivery is best effort. A failed prerequisite must not prevent later
+                        // candidates, including the root, from being attempted.
+                    }
+                }
+
+                if (dependencyCacheHits is not null)
+                {
+                    ExtendedEvaluationDetailsCodec.UpdateExposureCacheVerdicts(deferred, dependencyCacheHits);
+                }
+            }
+
+            return result switch
             {
                 ExposureRecordResult.New => ExposureCommitResult.New,
                 ExposureRecordResult.Repeat => ExposureCommitResult.Repeat,
@@ -1128,6 +1277,286 @@ namespace Datadog.Trace.FeatureFlags
             return ExposureRecordResult.NotRecorded;
         }
 
+        private void ReportDependencyEvaluations(
+            IReadOnlyList<DependencyEvaluation> dependencies,
+            DateTime evaluationTime,
+            EvaluationContext context,
+            FlagEvaluationWriter? writer)
+        {
+            if (writer is null || dependencies.Count == 0)
+            {
+                return;
+            }
+
+            var evaluationTimeMs = new DateTimeOffset(evaluationTime).ToUnixTimeMilliseconds();
+            IReadOnlyDictionary<string, object?>? attributes = null;
+            var contextPrepared = false;
+            for (var i = 0; i < dependencies.Count; i++)
+            {
+                var dependency = dependencies[i];
+                // Avoid context flattening and event construction when admission is already closed or
+                // saturated. TryEnqueue remains authoritative if capacity changes after this check.
+                if (!writer.HasCapacity())
+                {
+                    // HasCapacity already counted the current row; account for the remaining tail.
+                    writer.CountUnadmitted(dependencies.Count - i - 1);
+                    break;
+                }
+
+                try
+                {
+                    var evaluation = dependency.Evaluation;
+                    var consent = HasFullEvaluationDataConsent(evaluation);
+                    if (consent && !contextPrepared)
+                    {
+                        attributes = AsReadOnly(FeatureFlagsEvaluator.FlattenContext(context));
+                        contextPrepared = true;
+                    }
+
+                    ReportDependencyEvaluation(
+                        writer,
+                        evaluation,
+                        evaluationTimeMs,
+                        context.TargetingKey,
+                        consent,
+                        consent ? attributes : null,
+                        context.ContextOmissions);
+                }
+                catch
+                {
+                    // Dependency evaluation telemetry is best effort and must not affect resolution.
+                }
+            }
+        }
+
+#pragma warning disable SA1204 // Static telemetry helpers stay beside their instance callers.
+        private static void AttachExtendedEvaluationDetails(
+            Evaluation root,
+            IReadOnlyList<DependencyEvaluation> dependencies,
+            IReadOnlyList<ExposureEvent> exposures)
+        {
+            if (dependencies.Count == 0 || root.FlagMetadata is null)
+            {
+                return;
+            }
+
+            HashSet<string>? selected = null;
+            Dictionary<string, ExposureEvent>? exposureByFlag = null;
+            for (var i = 0; i < exposures.Count; i++)
+            {
+                var exposure = exposures[i];
+                (selected ??= new HashSet<string>(StringComparer.Ordinal)).Add(exposure.Flag.Key);
+                (exposureByFlag ??= new Dictionary<string, ExposureEvent>(StringComparer.Ordinal))[exposure.Flag.Key] = exposure;
+            }
+
+            var details = new ExtendedEvaluationDetails();
+            for (var i = 0; i < dependencies.Count; i++)
+            {
+                var evaluation = dependencies[i].Evaluation;
+                var errorCode = FeatureFlagsEvaluator.ErrorCode(evaluation);
+                var succeeded = evaluation.Reason != EvaluationReason.Error && errorCode is null;
+                var exposure = default(ExposureEvent);
+                var hasExposure = exposureByFlag is not null && exposureByFlag.TryGetValue(evaluation.FlagKey, out exposure);
+                var hookFeatures = FeatureValues(evaluation, FeatureFlagMetadataKeys.FeaturePrefix);
+                var exposureFeatures = FeatureValues(evaluation, FeatureFlagMetadataKeys.ExposureFeaturePrefix);
+                var evaluationFeatures = FeatureValues(evaluation, FeatureFlagMetadataKeys.EvaluationFeaturePrefix);
+                details.ParentEvaluations.Add(
+                    new ParentEvaluationDetails
+                    {
+                        FlagKey = evaluation.FlagKey,
+                        Value = succeeded ? evaluation.Value : null,
+                        ValueType = succeeded ? ValueTypeName(evaluation.Value) : null,
+                        Variant = evaluation.Variant,
+                        Reason = ReasonName(evaluation.Reason),
+                        ErrorCode = errorCode,
+                        SanitizedErrorMessage = SanitizedDependencyError(evaluation),
+                        AllocationKey = FeatureFlagsEvaluator.AllocationKey(evaluation),
+                        SerialId = hasExposure ? exposure.SerialId : null,
+                        DoLog = evaluation.FlagMetadata?.TryGetValue(FeatureFlagMetadataKeys.DoLog, out var doLog) == true && doLog == "true",
+                        IsPresentInAssignment = selected?.Contains(evaluation.FlagKey) == true,
+                        Features = RoutedFeatures(hookFeatures, exposureFeatures, evaluationFeatures),
+                    });
+            }
+
+            if (ExtendedEvaluationDetailsCodec.Encode(details) is { } encoded)
+            {
+                root.FlagMetadata[FeatureFlagMetadataKeys.ExtendedEvaluationDetails] = encoded;
+            }
+
+            static string? ValueTypeName(object? value) => value switch
+            {
+                bool => "boolean",
+                byte or sbyte or short or ushort or int or uint or long or ulong => "integer",
+                float or double or decimal => "double",
+                string => "string",
+                null => null,
+                _ => "object",
+            };
+
+            static string ReasonName(EvaluationReason reason) => reason switch
+            {
+                EvaluationReason.TargetingMatch => "TARGETING_MATCH",
+                EvaluationReason.Default => "DEFAULT",
+                EvaluationReason.Static => "STATIC",
+                EvaluationReason.Split => "SPLIT",
+                EvaluationReason.Disabled => "DISABLED",
+                EvaluationReason.Cached => "CACHED",
+                EvaluationReason.Error => "ERROR",
+                _ => "UNKNOWN",
+            };
+
+            static RoutedEvaluationFeatures? RoutedFeatures(
+                Dictionary<string, object?>? hook,
+                Dictionary<string, object?>? exposure,
+                Dictionary<string, object?>? evaluation)
+            {
+                if (hook is null && exposure is null && evaluation is null)
+                {
+                    return null;
+                }
+
+                var result = new RoutedEvaluationFeatures();
+                result.PublicHook = Add(hook);
+                result.ExposureEvent = Add(exposure);
+                result.EvaluationEvent = Add(evaluation);
+                return result;
+
+                List<int>? Add(Dictionary<string, object?>? route)
+                {
+                    if (route is null)
+                    {
+                        return null;
+                    }
+
+                    var indexes = new List<int>(route.Count);
+                    foreach (var pair in route)
+                    {
+                        var index = result.Values.FindIndex(entry => entry.Key == pair.Key && Equals(entry.Value, pair.Value));
+                        if (index < 0)
+                        {
+                            index = result.Values.Count;
+                            result.Values.Add(new RoutedFeatureValue { Key = pair.Key, Value = pair.Value });
+                        }
+
+                        indexes.Add(index);
+                    }
+
+                    return indexes;
+                }
+            }
+
+            static string? SanitizedDependencyError(Evaluation evaluation)
+            {
+                var message = evaluation.FlagMetadata?.TryGetValue("message", out var metadataMessage) == true
+                                  ? metadataMessage
+                                  : evaluation.Error;
+                if (message is null)
+                {
+                    return null;
+                }
+
+                return message.EndsWith("prerequisite flag is missing", StringComparison.Ordinal)
+                    || message.EndsWith("prerequisite flag evaluation failed", StringComparison.Ordinal)
+                    || message.EndsWith("prerequisite flag evaluation returned no variant", StringComparison.Ordinal)
+                    || message.EndsWith("maximum flag dependency depth exceeded", StringComparison.Ordinal)
+                    || message.EndsWith("flag dependency cycle detected", StringComparison.Ordinal)
+                    || message.EndsWith("Targeting key is required for split evaluation", StringComparison.Ordinal)
+                        ? message
+                        : null;
+            }
+        }
+
+        private static void ReportDependencyEvaluation(
+            FlagEvaluationWriter writer,
+            Evaluation evaluation,
+            long evaluationTimeMs,
+            string? targetingKey,
+            bool consent,
+            IReadOnlyDictionary<string, object?>? attributes,
+            ContextOmissionReason contextOmissions)
+        {
+            writer.TryEnqueue(
+                new FlagEvalEvent(
+                    evaluation.FlagKey,
+                    evaluation.Variant,
+                    FeatureFlagsEvaluator.AllocationKey(evaluation),
+                    targetingKey,
+                    evaluationTimeMs,
+                    attributes,
+                    FeatureFlagsEvaluator.ErrorCode(evaluation),
+                    consent,
+                    EvaluationFeatures(evaluation)),
+                (int)contextOmissions);
+        }
+
+        private void ReportEvaluation(Evaluation evaluation, DateTime evaluationTime, EvaluationContext context)
+        {
+            // Legacy SDKs rely on this compatibility path for their root event. Avoid flattening a
+            // consented context when delivery is unavailable.
+            var writer = Volatile.Read(ref _availableEvaluationWriter);
+            if (writer?.HasCapacity() != true)
+            {
+                return;
+            }
+
+            try
+            {
+                var consent = HasFullEvaluationDataConsent(evaluation);
+                var attributes = consent ? AsReadOnly(FeatureFlagsEvaluator.FlattenContext(context)) : null;
+                ReportDependencyEvaluation(
+                    writer,
+                    evaluation,
+                    new DateTimeOffset(evaluationTime).ToUnixTimeMilliseconds(),
+                    context.TargetingKey,
+                    consent,
+                    attributes,
+                    context.ContextOmissions);
+            }
+            catch
+            {
+                // Compatibility telemetry for an SDK without its own evaluation hook is best effort.
+            }
+        }
+
+        private static bool HasFullEvaluationDataConsent(Evaluation evaluation)
+            => evaluation.FlagMetadata?.TryGetValue(FeatureFlagMetadataKeys.ObserveFullEvaluationData, out var value) == true
+            && value == "true";
+
+        private static IReadOnlyDictionary<string, object?> AsReadOnly(IDictionary<string, object?> attributes)
+            => attributes as IReadOnlyDictionary<string, object?> ?? new Dictionary<string, object?>(attributes);
+
+        private static Dictionary<string, object?>? EvaluationFeatures(Evaluation evaluation)
+            => FeatureValues(evaluation, FeatureFlagMetadataKeys.EvaluationFeaturePrefix);
+
+        private static Dictionary<string, object?>? FeatureValues(Evaluation evaluation, string prefix)
+        {
+            if (evaluation.FlagMetadata is not { } metadata)
+            {
+                return null;
+            }
+
+            var featureTypes = metadata.TryGetValue(FeatureFlagMetadataKeys.FeatureTypes, out var encodedTypes)
+                                   ? FeatureFlagTypeCodec.Parse(encodedTypes)
+                                   : null;
+            Dictionary<string, object?>? features = null;
+            foreach (var pair in metadata)
+            {
+                if (!pair.Key.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var key = pair.Key.Substring(prefix.Length);
+                var type = featureTypes is not null && featureTypes.TryGetValue(key, out var encodedType) ? encodedType : '\0';
+                var value = FeatureFlagTypeCodec.DecodeValue(pair.Value, type);
+                (features ??= new Dictionary<string, object?>(StringComparer.Ordinal))[key] = value;
+            }
+
+            return features;
+        }
+
+#pragma warning restore SA1204
+
         // Created on first use because most applications never evaluate a flag, and under the lock
         // because the evaluation path races disposal. Only the very first exposure takes the lock:
         // afterwards the field is read directly, keeping the exposure path lock-free.
@@ -1159,5 +1588,9 @@ namespace Datadog.Trace.FeatureFlags
                 return exposureApi;
             }
         }
+
+        [TestingOnly]
+        internal void SetExposureApiForTesting(ExposureApi exposureApi)
+            => Volatile.Write(ref _exposureApi, exposureApi);
     }
 }

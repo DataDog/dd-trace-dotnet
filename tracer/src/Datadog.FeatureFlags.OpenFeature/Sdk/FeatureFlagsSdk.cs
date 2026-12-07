@@ -200,17 +200,55 @@ internal static class FeatureFlagsSdk
             return null;
         }
 
-        return context.AsDictionary().Select(p => new KeyValuePair<string, object?>(p.Key, ToObject(p.Value))).ToDictionary(p => p.Key, p => p.Value);
+        var convertedContainers = new Dictionary<object, object?>(ObjectReferenceComparer.Instance);
+        return context.AsDictionary().Select(p => new KeyValuePair<string, object?>(p.Key, ToObject(p.Value, convertedContainers))).ToDictionary(p => p.Key, p => p.Value);
     }
 
-    private static object? ToObject(Value value) => value switch
+    private static object? ToObject(Value value, Dictionary<object, object?> convertedContainers) => value switch
     {
         null => null,
         { IsBoolean: true } => value.AsBoolean,
         { IsString: true } => value.AsString,
         { IsNumber: true } => value.AsDouble,
+        { IsStructure: true } => ConvertStructure(value.AsStructure!, convertedContainers),
+        { IsList: true } => ConvertList(value.AsList!, convertedContainers),
         _ => value.AsObject,
     };
+
+    private static Dictionary<string, object?> ConvertStructure(Structure structure, Dictionary<object, object?> convertedContainers)
+    {
+        if (convertedContainers.TryGetValue(structure, out var existing))
+        {
+            return (Dictionary<string, object?>)existing!;
+        }
+
+        var source = structure.AsDictionary();
+        var result = new Dictionary<string, object?>(source.Count);
+        convertedContainers.Add(structure, result);
+        foreach (var pair in source)
+        {
+            result[pair.Key] = ToObject(pair.Value, convertedContainers);
+        }
+
+        return result;
+    }
+
+    private static object?[] ConvertList(IReadOnlyList<Value> list, Dictionary<object, object?> convertedContainers)
+    {
+        if (convertedContainers.TryGetValue(list, out var existing))
+        {
+            return (object?[])existing!;
+        }
+
+        var result = new object?[list.Count];
+        convertedContainers.Add(list, result);
+        for (var i = 0; i < list.Count; i++)
+        {
+            result[i] = ToObject(list[i], convertedContainers);
+        }
+
+        return result;
+    }
 
     /// <summary>
     /// The selected split's HOOK-destination features associated with a result's metadata, for
@@ -326,10 +364,10 @@ internal static class FeatureFlagsSdk
         Dictionary<string, object?>? evaluationFeatures = null;
         if (metadata is not null)
         {
-            var featureTypes = metadata.TryGetValue(FeatureFlagMetadataKeys.FeatureTypes, out var encodedTypes) ? ParseFeatureTypes(encodedTypes) : null;
+            var featureTypes = metadata.TryGetValue(FeatureFlagMetadataKeys.FeatureTypes, out var encodedTypes) ? FeatureFlagTypeCodec.Parse(encodedTypes) : null;
             foreach (var pair in metadata)
             {
-                if (pair.Key == FeatureFlagMetadataKeys.FeatureTypes)
+                if (pair.Key == FeatureFlagMetadataKeys.FeatureTypes || pair.Key == FeatureFlagMetadataKeys.PendingExposure)
                 {
                     continue;
                 }
@@ -372,7 +410,9 @@ internal static class FeatureFlagsSdk
 
         var immutable = new ImmutableMetadata(dic);
         // Keeps the tracer's own dictionary instance, not a copy, for CommitExposure.
-        var pendingExposure = deferredExposure && metadata is not null && metadata.TryGetValue(FeatureFlagMetadataKeys.DoLog, out var doLog) && doLog == "true"
+        var pendingExposure = deferredExposure && metadata is not null
+                           && ((metadata.TryGetValue(FeatureFlagMetadataKeys.PendingExposure, out var pending) && pending == "true")
+                            || (metadata.TryGetValue(FeatureFlagMetadataKeys.DoLog, out var doLog) && doLog == "true"))
                                   ? metadata
                                   : null;
         if (hookFeatures is not null || evaluationFeatures is not null || pendingExposure is not null)
@@ -430,36 +470,6 @@ internal static class FeatureFlagsSdk
         _ => value,
     };
 
-    // Reads FeatureFlagMetadataKeys.FeatureTypes. A malformed item never fails the evaluation: an
-    // unknown type letter skips that item, and a broken length prefix ends parsing, so the remaining
-    // values stay strings.
-    private static Dictionary<string, char>? ParseFeatureTypes(string encoded)
-    {
-        Dictionary<string, char>? types = null;
-        var position = 0;
-        while (position < encoded.Length)
-        {
-            var colon = encoded.IndexOf(':', position);
-            if (colon <= position
-                || !int.TryParse(encoded.Substring(position, colon - position), NumberStyles.None, CultureInfo.InvariantCulture, out var length)
-                || length > encoded.Length - colon - 2)
-            {
-                break;
-            }
-
-            var key = encoded.Substring(colon + 1, length);
-            var type = encoded[colon + 1 + length];
-            position = colon + 2 + length;
-            if (type is 'b' or 'n')
-            {
-                types ??= new Dictionary<string, char>(StringComparer.Ordinal);
-                types[key] = type;
-            }
-        }
-
-        return types;
-    }
-
     public static Value JsonToValue(object? obj)
     {
         try
@@ -499,6 +509,15 @@ internal static class FeatureFlagsSdk
     private static Value ConvertArray(object?[] array)
     {
         return new Value(array.Select(ConvertObject).ToList());
+    }
+
+    private sealed class ObjectReferenceComparer : IEqualityComparer<object>
+    {
+        internal static readonly ObjectReferenceComparer Instance = new();
+
+        public new bool Equals(object? x, object? y) => ReferenceEquals(x, y);
+
+        public int GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
     }
 
     internal sealed class ResultState(IReadOnlyDictionary<string, object>? hookFeatures, IReadOnlyDictionary<string, object?>? evaluationFeatures, IDictionary<string, string>? pendingExposure)

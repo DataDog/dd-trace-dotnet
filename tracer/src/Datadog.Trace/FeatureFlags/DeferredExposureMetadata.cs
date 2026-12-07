@@ -5,9 +5,13 @@
 
 #nullable enable
 
+using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
+using Datadog.Trace.FeatureFlags.Exposure;
 using Datadog.Trace.FeatureFlags.Exposure.Model;
+using Datadog.Trace.SourceGenerators;
 
 namespace Datadog.Trace.FeatureFlags
 {
@@ -21,7 +25,13 @@ namespace Datadog.Trace.FeatureFlags
         private const int Taken = 2;
 
         private ExposureEvent _exposure;
+        private PendingExposureBatch? _batch;
         private int _state; // 0 until an exposure is pending
+
+        [TestingOnly]
+        internal DeferredExposureMetadata()
+        {
+        }
 
         internal DeferredExposureMetadata(IDictionary<string, string> metadata)
             : base(metadata)
@@ -36,6 +46,12 @@ namespace Datadog.Trace.FeatureFlags
             Volatile.Write(ref _state, Pending);
         }
 
+        internal void SetPendingExposureBatch(string rootFlagKey, IReadOnlyList<ExposureEvent> exposures)
+        {
+            _batch = new PendingExposureBatch(rootFlagKey, exposures);
+            Volatile.Write(ref _state, Pending);
+        }
+
         /// <summary>Takes the pending exposure, at most once.</summary>
         internal bool TryTakePendingExposure(out ExposureEvent exposure)
         {
@@ -47,6 +63,20 @@ namespace Datadog.Trace.FeatureFlags
 
             exposure = _exposure;
             // Free the context attributes now, not with the metadata.
+            _exposure = default;
+            return true;
+        }
+
+        internal bool TryTakePendingExposureBatch([NotNullWhen(true)] out PendingExposureBatch? batch)
+        {
+            if (Interlocked.CompareExchange(ref _state, Taken, Pending) != Pending)
+            {
+                batch = null;
+                return false;
+            }
+
+            batch = _batch ?? new PendingExposureBatch(_exposure.Flag.Key, in _exposure);
+            _batch = null;
             _exposure = default;
             return true;
         }

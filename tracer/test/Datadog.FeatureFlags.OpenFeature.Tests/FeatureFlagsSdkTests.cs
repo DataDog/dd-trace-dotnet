@@ -7,15 +7,102 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Datadog.Trace.FeatureFlags;
 using FluentAssertions;
 using OpenFeature.Constant;
+using OpenFeature.Model;
 using Xunit;
 
 namespace Datadog.FeatureFlags.OpenFeature.Tests;
 
 public class FeatureFlagsSdkTests
 {
+    [Fact]
+    public void ResolveNormalizesNestedOpenFeatureContextForTracerEvaluation()
+    {
+        IDictionary<string, object?>? received = null;
+        var context = EvaluationContext.Builder()
+                                       .SetTargetingKey("subject")
+                                       .Set("profile", new Value(new Structure(new Dictionary<string, Value>
+                                       {
+                                           ["country"] = new("US"),
+                                           ["roles"] = new(new List<Value> { new("admin"), new("reader") }),
+                                       })))
+                                       .Build();
+
+        FeatureFlagsSdk.Resolve(
+            "flag",
+            Trace.FeatureFlags.ValueType.Boolean,
+            false,
+            context,
+            (_, _, _, _, attributes) =>
+            {
+                received = attributes;
+                return new TestEvaluation(null);
+            },
+            evaluationEventsHook: null,
+            deferredExposure: false);
+
+        received.Should().NotBeNull();
+        received!["profile"].Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            ["country"] = "US",
+            ["roles"] = new object?[] { "admin", "reader" },
+        });
+    }
+
+    [Fact]
+    public void ResolveReusesSharedNestedOpenFeatureContainers()
+    {
+        IDictionary<string, object?>? received = null;
+        var leaves = Enumerable.Repeat(new Value("leaf"), 256).ToList();
+        var sharedLeaves = new Value(leaves);
+        var branches = Enumerable.Repeat(sharedLeaves, 256).ToList();
+        var sharedBranches = new Value(branches);
+        var roots = Enumerable.Repeat(sharedBranches, 256).ToList();
+        var context = EvaluationContext.Builder().Set("shared", new Value(roots)).Build();
+
+        FeatureFlagsSdk.Resolve(
+            "flag",
+            Trace.FeatureFlags.ValueType.Boolean,
+            false,
+            context,
+            evaluate: (_, _, _, _, attributes) =>
+            {
+                received = attributes;
+                return new TestEvaluation(null);
+            },
+            evaluationEventsHook: null,
+            deferredExposure: false);
+
+        var normalizedRoots = (object?[])received!["shared"]!;
+        normalizedRoots[1].Should().BeSameAs(normalizedRoots[0]);
+        var normalizedBranches = (object?[])normalizedRoots[0]!;
+        normalizedBranches[1].Should().BeSameAs(normalizedBranches[0]);
+    }
+
+    [Fact]
+    public void PrivatePendingMarkerRetainsDependencyOnlyExposureBatch()
+    {
+        var metadata = new Dictionary<string, string>
+        {
+            [FeatureFlagMetadataKeys.PendingExposure] = "true",
+            [FeatureFlagMetadataKeys.DoLog] = "false",
+        };
+        var commits = 0;
+
+        var result = FeatureFlagsSdk.GetResolutionDetails("root", false, new TestEvaluation(metadata), null, deferredExposure: true);
+        FeatureFlagsSdk.CommitPendingExposure(result.FlagMetadata, _ =>
+        {
+            commits++;
+            return ExposureCommitResult.New;
+        });
+
+        commits.Should().Be(1);
+        result.FlagMetadata!.GetString(FeatureFlagMetadataKeys.PendingExposure).Should().BeNull();
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData("false", false)]
