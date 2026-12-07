@@ -6,54 +6,34 @@
 #nullable enable
 
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Globalization;
-using Datadog.Trace.FeatureFlags.FlagEvaluation;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 
 namespace Datadog.Trace.FeatureFlags;
 
-internal sealed class DependencyEvaluation(
-    Evaluation evaluation,
-    DateTime evaluationTime,
-    string? targetingKey,
-    IReadOnlyDictionary<string, object?>? contextAttributes,
-    ContextOmissionReason contextOmissions)
+internal sealed class DependencyEvaluation(Evaluation evaluation)
 {
     public Evaluation Evaluation { get; } = evaluation;
 
-    public DateTime EvaluationTime { get; } = evaluationTime;
-
-    public string? TargetingKey { get; } = targetingKey;
-
-    public IReadOnlyDictionary<string, object?>? ContextAttributes { get; } = contextAttributes;
-
-    public ContextOmissionReason ContextOmissions { get; } = contextOmissions;
-
-    public static DependencyEvaluation Snapshot(
-        Evaluation evaluation,
-        DateTime evaluationTime,
-        string? targetingKey,
-        IReadOnlyDictionary<string, object?>? contextAttributes,
-        ContextOmissionReason contextOmissions)
+    public static DependencyEvaluation Snapshot(Evaluation evaluation)
     {
         try
         {
             var metadata = evaluation.FlagMetadata is null ? null : new Dictionary<string, string>(evaluation.FlagMetadata);
+            var remainingNodes = 2_048;
             var detached = new Evaluation(
                 evaluation.FlagKey,
-                null,
+                DetachValue(evaluation.Value, 0, ref remainingNodes),
                 evaluation.Reason,
                 evaluation.Variant,
                 evaluation.Error,
                 metadata);
-            return new DependencyEvaluation(detached, evaluationTime, targetingKey, contextAttributes, contextOmissions);
+            return new DependencyEvaluation(detached);
         }
         catch
         {
-            // Telemetry detachment is best effort. Retain the dependency result without potentially
-            // unsafe values or attributes so instrumentation cannot affect flag resolution.
+            // Detachment is best effort. Retain the dependency result without potentially unsafe
+            // values so instrumentation cannot affect flag resolution.
             var metadata = new Dictionary<string, string>();
             CopyMetadata(FeatureFlagMetadataKeys.ObserveFullEvaluationData);
             CopyMetadata(FeatureFlagsEvaluator.MetadataAllocationKey);
@@ -65,7 +45,7 @@ internal sealed class DependencyEvaluation(
                 evaluation.Variant,
                 evaluation.Error,
                 metadata);
-            return new DependencyEvaluation(detached, evaluationTime, targetingKey, null, contextOmissions | ContextOmissionReason.SnapshotError);
+            return new DependencyEvaluation(detached);
 
             void CopyMetadata(string key)
             {
@@ -85,340 +65,46 @@ internal sealed class DependencyEvaluation(
         }
     }
 
-    public static IReadOnlyDictionary<string, object?>? SnapshotContext(EvaluationContext? context, bool includeContext, out ContextOmissionReason omissions)
+    private static object? DetachValue(object? value, int depth, ref int remainingNodes)
     {
-        omissions = ContextOmissionReason.None;
-        if (!includeContext || context is null)
+        if (remainingNodes-- <= 0 || depth >= 16)
         {
-            return null;
-        }
-
-        try
-        {
-            omissions = context.ContextOmissions;
-            var remainingNodes = ContextSnapshotLimits.Visits;
-            var attributes = new Dictionary<string, object?>();
-            const string targetingKey = "targetingKey";
-            var attributeCount = context.Attributes.Count - (context.Attributes.ContainsKey(targetingKey) ? 1 : 0);
-            if (attributeCount > ContextSnapshotLimits.ContainerItems)
-            {
-                omissions |= ContextOmissionReason.MaxContextFields;
-            }
-
-            var remainingAttributes = Math.Min(attributeCount, ContextSnapshotLimits.ContainerItems);
-            foreach (var pair in context.Attributes)
-            {
-                // OpenFeature exposes the root targeting key in AsDictionary(), but dependency
-                // telemetry reports it separately and it must not consume the attribute budget.
-                if (pair.Key == targetingKey)
-                {
-                    continue;
-                }
-
-                if (remainingAttributes-- <= 0)
-                {
-                    break;
-                }
-
-                if (remainingNodes <= 0)
-                {
-                    omissions |= ContextOmissionReason.MaxVisitedNodes;
-                    break;
-                }
-
-                if (pair.Key.Length > ContextSnapshotLimits.TextLength)
-                {
-                    omissions |= ContextOmissionReason.MaxKeyLength;
-                    remainingNodes--;
-                    continue;
-                }
-
-                attributes[pair.Key] = Detach(pair.Value, 0, ref remainingNodes, ref omissions);
-            }
-
-            return attributes;
-        }
-        catch
-        {
-            omissions |= ContextOmissionReason.SnapshotError;
-            return null;
-        }
-    }
-
-    internal static IReadOnlyDictionary<string, object?>? FlattenContext(IReadOnlyDictionary<string, object?>? attributes, out ContextOmissionReason omissions)
-    {
-        var reasons = ContextOmissionReason.None;
-        if (attributes is null)
-        {
-            omissions = reasons;
-            return null;
-        }
-
-        var flattened = new Dictionary<string, object?>();
-        var remainingNodes = ContextSnapshotLimits.Visits;
-        try
-        {
-            VisitDictionary(attributes, string.Empty, 0);
-        }
-        catch
-        {
-            reasons |= ContextOmissionReason.SnapshotError;
-            // The context was already detached, but telemetry construction must remain best effort.
-        }
-
-        omissions = reasons;
-        return flattened;
-
-        void VisitDictionary(IEnumerable<KeyValuePair<string, object?>> dictionary, string prefix, int depth)
-        {
-            var count = 0;
-            foreach (var pair in dictionary)
-            {
-                if (count++ >= ContextSnapshotLimits.ContainerItems)
-                {
-                    reasons |= depth == 0 ? ContextOmissionReason.MaxContextFields : ContextOmissionReason.MaxStructureProperties;
-                    break;
-                }
-
-                if (remainingNodes-- <= 0)
-                {
-                    reasons |= ContextOmissionReason.MaxVisitedNodes;
-                    break;
-                }
-
-                if (flattened.Count >= ContextSnapshotLimits.Fields)
-                {
-                    reasons |= ContextOmissionReason.MaxContextFields;
-                    break;
-                }
-
-                var separatorLength = prefix.Length == 0 ? 0 : 1;
-                if (pair.Key.Length > ContextSnapshotLimits.TextLength
-                 || prefix.Length > ContextSnapshotLimits.TextLength - separatorLength - pair.Key.Length)
-                {
-                    reasons |= ContextOmissionReason.MaxKeyLength;
-                    continue;
-                }
-
-                var key = prefix.Length == 0 ? pair.Key : prefix + "." + pair.Key;
-                VisitValue(key, pair.Value, depth + 1);
-            }
-        }
-
-        void VisitValue(string key, object? value, int depth)
-        {
-            if (depth > ContextSnapshotLimits.Depth || flattened.Count >= ContextSnapshotLimits.Fields)
-            {
-                reasons |= depth > ContextSnapshotLimits.Depth ? ContextOmissionReason.MaxSnapshotDepth : ContextOmissionReason.MaxContextFields;
-                return;
-            }
-
-            switch (value)
-            {
-                case IReadOnlyDictionary<string, object?> dictionary:
-                    VisitDictionary(dictionary, key, depth);
-                    break;
-                case object?[] array:
-                    if (array.Length > ContextSnapshotLimits.ContainerItems)
-                    {
-                        reasons |= ContextOmissionReason.MaxListElements;
-                    }
-
-                    var count = Math.Min(array.Length, ContextSnapshotLimits.ContainerItems);
-                    for (var i = 0; i < count; i++)
-                    {
-                        if (remainingNodes-- <= 0)
-                        {
-                            reasons |= ContextOmissionReason.MaxVisitedNodes;
-                            break;
-                        }
-
-                        if (flattened.Count >= ContextSnapshotLimits.Fields)
-                        {
-                            reasons |= ContextOmissionReason.MaxContextFields;
-                            break;
-                        }
-
-                        var index = i.ToString(CultureInfo.InvariantCulture);
-                        if (key.Length > ContextSnapshotLimits.TextLength - 1 - index.Length)
-                        {
-                            reasons |= ContextOmissionReason.MaxKeyLength;
-                            continue;
-                        }
-
-                        VisitValue(key + "." + index, array[i], depth + 1);
-                    }
-
-                    break;
-                default:
-                    flattened[key] = value;
-                    break;
-            }
-        }
-    }
-
-    private static object? Detach(object? value, int depth, ref int remainingNodes, ref ContextOmissionReason omissions)
-    {
-        if (remainingNodes-- <= 0)
-        {
-            omissions |= ContextOmissionReason.MaxVisitedNodes;
-            return null;
-        }
-
-        if (depth >= 32)
-        {
-            omissions |= ContextOmissionReason.MaxSnapshotDepth;
             return null;
         }
 
         return value switch
         {
-            null or string or bool or byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal or char or DateTime or DateTimeOffset or Guid => value,
-            JValue valueToken => Detach(valueToken.Value, depth + 1, ref remainingNodes, ref omissions),
-            JObject objectToken => DetachObject(objectToken, depth, ref remainingNodes, ref omissions),
-            JArray arrayToken => DetachEnumerable(arrayToken, depth, ref remainingNodes, ref omissions),
-            JToken => Unsupported(ref omissions),
-            IDictionary<string, object?> dictionary => DetachDictionary(dictionary, depth, ref remainingNodes, ref omissions),
-            IDictionary dictionary => DetachDictionary(dictionary, depth, ref remainingNodes, ref omissions),
-            IEnumerable enumerable => DetachEnumerable(enumerable, depth, ref remainingNodes, ref omissions),
-            _ => Unsupported(ref omissions),
+            null or string or bool or byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal => value,
+            JValue token => DetachValue(token.Value, depth + 1, ref remainingNodes),
+            JObject token => DetachObject(token, depth, ref remainingNodes),
+            JArray token => DetachArray(token, depth, ref remainingNodes),
+            _ => null,
         };
     }
 
-    private static object? Unsupported(ref ContextOmissionReason omissions)
-    {
-        omissions |= ContextOmissionReason.UnsupportedValue;
-        return null;
-    }
-
-    private static Dictionary<string, object?> DetachDictionary(
-        IEnumerable<KeyValuePair<string, object?>> dictionary,
-        int depth,
-        ref int remainingNodes,
-        ref ContextOmissionReason omissions)
+    private static Dictionary<string, object?> DetachObject(JObject value, int depth, ref int remainingNodes)
     {
         var detached = new Dictionary<string, object?>();
-        var count = 0;
-        foreach (var pair in dictionary)
-        {
-            if (count++ >= ContextSnapshotLimits.ContainerItems)
-            {
-                omissions |= ContextOmissionReason.MaxStructureProperties;
-                break;
-            }
-
-            if (remainingNodes <= 0)
-            {
-                omissions |= ContextOmissionReason.MaxVisitedNodes;
-                break;
-            }
-
-            if (pair.Key.Length > ContextSnapshotLimits.TextLength)
-            {
-                omissions |= ContextOmissionReason.MaxKeyLength;
-                remainingNodes--;
-                continue;
-            }
-
-            detached[pair.Key] = Detach(pair.Value, depth + 1, ref remainingNodes, ref omissions);
-        }
-
-        return detached;
-    }
-
-    private static Dictionary<string, object?> DetachDictionary(IDictionary dictionary, int depth, ref int remainingNodes, ref ContextOmissionReason omissions)
-    {
-        var detached = new Dictionary<string, object?>();
-        var count = 0;
-        foreach (var item in dictionary)
-        {
-            if (count++ >= ContextSnapshotLimits.ContainerItems)
-            {
-                omissions |= ContextOmissionReason.MaxStructureProperties;
-                break;
-            }
-
-            if (item is not DictionaryEntry entry)
-            {
-                continue;
-            }
-
-            if (remainingNodes <= 0)
-            {
-                omissions |= ContextOmissionReason.MaxVisitedNodes;
-                break;
-            }
-
-            if (entry.Key is not string key)
-            {
-                omissions |= ContextOmissionReason.UnsupportedValue;
-                remainingNodes--;
-                continue;
-            }
-
-            if (key.Length > ContextSnapshotLimits.TextLength)
-            {
-                omissions |= ContextOmissionReason.MaxKeyLength;
-                remainingNodes--;
-                continue;
-            }
-
-            detached[key] = Detach(entry.Value, depth + 1, ref remainingNodes, ref omissions);
-        }
-
-        return detached;
-    }
-
-    private static object?[] DetachEnumerable(IEnumerable enumerable, int depth, ref int remainingNodes, ref ContextOmissionReason omissions)
-    {
-        var detached = new List<object?>();
-        var count = 0;
-        foreach (var item in enumerable)
-        {
-            if (count++ >= ContextSnapshotLimits.ContainerItems)
-            {
-                omissions |= ContextOmissionReason.MaxListElements;
-                break;
-            }
-
-            if (remainingNodes <= 0)
-            {
-                omissions |= ContextOmissionReason.MaxVisitedNodes;
-                break;
-            }
-
-            detached.Add(Detach(item, depth + 1, ref remainingNodes, ref omissions));
-        }
-
-        return detached.ToArray();
-    }
-
-    private static Dictionary<string, object?> DetachObject(JObject value, int depth, ref int remainingNodes, ref ContextOmissionReason omissions)
-    {
-        var detached = new Dictionary<string, object?>();
-        var count = 0;
         foreach (var property in value.Properties())
         {
-            if (count++ >= ContextSnapshotLimits.ContainerItems)
+            if (detached.Count >= 128 || remainingNodes <= 0 || property.Name.Length > 2_048)
             {
-                omissions |= ContextOmissionReason.MaxStructureProperties;
                 break;
             }
 
-            if (remainingNodes <= 0)
-            {
-                omissions |= ContextOmissionReason.MaxVisitedNodes;
-                break;
-            }
+            detached[property.Name] = DetachValue(property.Value, depth + 1, ref remainingNodes);
+        }
 
-            if (property.Name.Length > ContextSnapshotLimits.TextLength)
-            {
-                omissions |= ContextOmissionReason.MaxKeyLength;
-                remainingNodes--;
-                continue;
-            }
+        return detached;
+    }
 
-            detached[property.Name] = Detach(property.Value, depth + 1, ref remainingNodes, ref omissions);
+    private static object?[] DetachArray(JArray value, int depth, ref int remainingNodes)
+    {
+        var count = Math.Min(value.Count, 128);
+        var detached = new object?[count];
+        for (var i = 0; i < count && remainingNodes > 0; i++)
+        {
+            detached[i] = DetachValue(value[i], depth + 1, ref remainingNodes);
         }
 
         return detached;

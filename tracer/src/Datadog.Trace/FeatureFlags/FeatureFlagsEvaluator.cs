@@ -1250,8 +1250,6 @@ namespace Datadog.Trace.FeatureFlags
             private readonly string _consent;
             private readonly bool _collectDependencyEvaluations;
             private readonly string _rootFlagKey;
-            private readonly string? _targetingKey;
-            private readonly bool _includeContext;
             private HashSet<string>? _exposureKeys;
             private List<ExposureCandidate>? _exposures;
             private Dictionary<string, MemoizedDependency>? _memo;
@@ -1259,9 +1257,6 @@ namespace Datadog.Trace.FeatureFlags
             private HashSet<string>? _active;
             private List<DependencyFrame>? _frames;
             private List<EvaluationSlot>? _evaluationOrder;
-            private IReadOnlyDictionary<string, object?>? _contextAttributes;
-            private ContextOmissionReason _contextOmissions;
-            private bool _contextSnapshotted;
             private int _uncollectedEvaluations;
 
             public DependencyEvaluationSession(
@@ -1280,8 +1275,6 @@ namespace Datadog.Trace.FeatureFlags
                 _consent = consent;
                 _collectDependencyEvaluations = collectDependencyEvaluations;
                 _rootFlagKey = rootFlagKey;
-                _targetingKey = context?.TargetingKey;
-                _includeContext = collectDependencyEvaluations && consent == "true";
             }
 
             public ExposureCheckpoint Checkpoint()
@@ -1512,13 +1505,7 @@ namespace Datadog.Trace.FeatureFlags
                     return;
                 }
 
-                if (!_contextSnapshotted)
-                {
-                    _contextAttributes = DependencyEvaluation.SnapshotContext(_context, _includeContext, out _contextOmissions);
-                    _contextSnapshotted = true;
-                }
-
-                slot.Complete(DependencyEvaluation.Snapshot(evaluation, _evaluationTime, _targetingKey, _contextAttributes, _contextOmissions));
+                slot.Complete(DependencyEvaluation.Snapshot(evaluation));
             }
 
             private EvaluationSlot? ReserveEvaluation(string flagKey)
