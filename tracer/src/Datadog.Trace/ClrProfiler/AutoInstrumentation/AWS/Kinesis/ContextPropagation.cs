@@ -177,7 +177,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
             // Convert the MemoryStream to a string
             // Default values for StreamReader, but with leaveOpen:true
             using var streamReader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true,  bufferSize: 1024, leaveOpen: true);
-            using var reader = new JsonTextReader(streamReader) { ArrayPool = JsonArrayPool.Shared };
+            using var reader = new JsonTextReader(streamReader) { ArrayPool = JsonArrayPool.Shared, DateParseHandling = DateParseHandling.None };
             var serializer = new JsonSerializer();
 
             // Deserialize the JSON string into a Dictionary<string, object>

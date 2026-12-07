@@ -183,6 +183,25 @@ public class ContextPropagationTests
     }
 
     [Fact]
+    public async Task InjectTraceIntoData_WithDateStrings_LeavesThemUnchanged()
+    {
+        const string timestamp = "2026-12-07T10:15:30.1234567+02:00";
+        var proxy = new PutRecordRequest
+        {
+            StreamName = StreamName,
+            Data = new MemoryStream(Encoding.UTF8.GetBytes($"{{\"ts\":\"{timestamp}\",\"name\":\"Jordan Gonzalez\"}}"))
+        }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        var json = Encoding.UTF8.GetString(proxy.Data!.ToArray());
+        json.Should().Contain($"\"ts\":\"{timestamp}\"");
+        json.Should().Contain($"\"{DatadogKey}\"");
+    }
+
+    [Fact]
     public async Task InjectTraceIntoData_WithSmallRecordInDefaultMode_SkipsPathwayContext()
     {
         var proxy = new PutRecordRequest { StreamName = StreamName, Data = SmallJsonRecord() }.DuckCast<IPutRecordRequest>();
