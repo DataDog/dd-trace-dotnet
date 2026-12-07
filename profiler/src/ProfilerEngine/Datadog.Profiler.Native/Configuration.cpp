@@ -55,7 +55,6 @@ Configuration::Configuration()
     _debugLogEnabled = GetEnvironmentValue(EnvironmentVariables::DebugLogEnabled, GetDefaultDebugLogEnabled());
     _logDirectory = ExtractLogDirectory();
     _pprofDirectory = ExtractPprofDirectory();
-    _isOperationalMetricsEnabled = GetEnvironmentValue(EnvironmentVariables::OperationalMetricsEnabled, false);
     _isNativeFrameEnabled = GetEnvironmentValue(EnvironmentVariables::NativeFramesEnabled, false);
     _isCpuProfilingEnabled = GetEnvironmentValue(EnvironmentVariables::CpuProfilingEnabled, true, true);
     _isWallTimeProfilingEnabled = GetEnvironmentValue(EnvironmentVariables::WallTimeProfilingEnabled, true, true);
@@ -182,11 +181,6 @@ fs::path Configuration::ExtractPprofDirectory()
 fs::path const& Configuration::GetProfilesOutputDirectory() const
 {
     return _pprofDirectory;
-}
-
-bool Configuration::IsOperationalMetricsEnabled() const
-{
-    return _isOperationalMetricsEnabled;
 }
 
 bool Configuration::IsNativeFramesEnabled() const

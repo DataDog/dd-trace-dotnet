@@ -122,9 +122,8 @@ TEST(SamplesCollectorTest, MustCollectSamplesFromTwoProviders)
     std::list<std::shared_ptr<Sample>> exportedSamples;
 
     auto exporter = CreateTransparentExporter(pendingSamples, exportedSamples);
-    auto metricsSender = MockMetricsSender();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, exporter.get(), &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, exporter.get());
     collector.Register(&samplesProvider);
     collector.Register(&samplesProvider2);
 
@@ -187,9 +186,8 @@ TEST(SamplesCollectorTest, MustCollectSamplesFromProviderAndBatchedProvider)
     std::list<std::shared_ptr<Sample>> exportedSamples;
 
     auto exporter = CreateTransparentExporter(pendingSamples, exportedSamples);
-    auto metricsSender = MockMetricsSender();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, exporter.get(), &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, exporter.get());
     collector.Register(&samplesProvider);
     collector.RegisterBatchedProvider(&batchedSamplesProvider);
 
@@ -247,9 +245,8 @@ TEST(SamplesCollectorTest, MustStopCollectingSamples)
     EXPECT_CALL(mockConfiguration, GetUploadInterval()).Times(1).WillOnce(Return(1000s));
 
     testing::NiceMock<MockExporter> mockExporter;
-    auto metricsSender = MockMetricsSender();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
     collector.Register(&samplesProvider);
 
     collector.Start();
@@ -281,12 +278,9 @@ TEST(SamplesCollectorTest, MustNotFailWhenSendingProfileThrows)
     const std::string runtimeId = "MyRid";
     FakeSamplesProvider<ISamplesProvider> samplesProvider(runtimeId, 1);
 
-    auto metricsSender = MockMetricsSender();
-    ASSERT_FALSE(metricsSender.WasCounterCalled());
-    ASSERT_EQ(metricsSender.GetCounterCallCount(), 0u);
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
 
     collector.Register(&samplesProvider);
 
@@ -294,8 +288,6 @@ TEST(SamplesCollectorTest, MustNotFailWhenSendingProfileThrows)
     std::this_thread::sleep_for(1s);
     collector.Export();
     collector.Stop();
-
-    ASSERT_TRUE(metricsSender.WasCounterCalled());
 }
 
 TEST(SamplesCollectorTest, MustExportAfterStop)
@@ -320,33 +312,21 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
             return true;
         }));
 
-    auto metricsSender = MockMetricsSender();
-    ASSERT_FALSE(metricsSender.WasCounterCalled());
-    ASSERT_EQ(metricsSender.GetCounterCallCount(), 0u);
-    ASSERT_FALSE(metricsSender.WasGaugeCalled());
-    ASSERT_EQ(metricsSender.GetGaugeCallCount(), 0u);
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
 
     const std::string runtimeId = "MyRid";
     FakeSamplesProvider<ISamplesProvider> samplesProvider(runtimeId, 1);
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
 
     collector.Register(&samplesProvider);
 
     collector.Start();
 
     std::this_thread::sleep_for(100ms);
-    ASSERT_FALSE(metricsSender.WasCounterCalled());
-    ASSERT_EQ(metricsSender.GetCounterCallCount(), 0u);
-
     collector.Stop();
 
     ASSERT_EQ(exportCount, 1);
-    ASSERT_TRUE(metricsSender.WasCounterCalled());
-    ASSERT_EQ(metricsSender.GetCounterCallCount(), 1u);
-    ASSERT_FALSE(metricsSender.WasGaugeCalled());
-    ASSERT_EQ(metricsSender.GetGaugeCallCount(), 0u);
 
     auto addCountAfterStop = addCount;
     auto exportCountAfterStop = exportCount;
@@ -370,10 +350,9 @@ TEST(SamplesCollectorTest, MustNotFailWhenAddingSampleThrows)
     EXPECT_CALL(mockExporter, Add(_)).Times(AtLeast(3)).WillOnce(Return()).WillRepeatedly(Throw(std::exception()));
     EXPECT_CALL(mockExporter, Export(_)).Times(1); // Called once when stopping
 
-    auto metricsSender = MockMetricsSender();
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
 
     collector.Register(&samplesProvider);
 
@@ -410,10 +389,9 @@ TEST(SamplesCollectorTest, MustdNotAddSampleInExporterIfEmptyCallstack)
     testing::NiceMock<MockExporter> mockExporter;
     EXPECT_CALL(mockExporter, Add(_)).Times(0);
 
-    auto metricsSender = MockMetricsSender();
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
 
     collector.Register(&mockSamplesProvider);
 

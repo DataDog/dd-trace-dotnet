@@ -25,7 +25,6 @@ public:
     virtual fs::path const& GetLogDirectory() const = 0;
     virtual fs::path const& GetProfilesOutputDirectory() const = 0;
     virtual bool IsNativeFramesEnabled() const = 0;
-    virtual bool IsOperationalMetricsEnabled() const = 0;
     virtual std::chrono::seconds GetUploadInterval() const = 0;
     virtual std::string const& GetVersion() const = 0;
     virtual std::string const& GetEnvironment() const = 0;

@@ -114,34 +114,6 @@ TEST_F(ConfigurationTest, CheckIfNativeFramesIsEnabledWhenVariableIsNotSet)
     ASSERT_FALSE(configuration.IsNativeFramesEnabled());
 }
 
-TEST_F(ConfigurationTest, CheckIfOperationalMetricsIsEnabledWhenEnvVariableIsSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::OperationalMetricsEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_TRUE(configuration.IsOperationalMetricsEnabled());
-}
-
-TEST_F(ConfigurationTest, CheckIfOperationalMetricsIsEnabledWhenEnvVariableIsSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::OperationalMetricsEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_FALSE(configuration.IsOperationalMetricsEnabled());
-}
-
-TEST_F(ConfigurationTest, CheckIfOperationalMetricsIsEnabledWhenEnvVariableIsSetEmptyString)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::OperationalMetricsEnabled, WStr(""));
-    auto configuration = Configuration{};
-    ASSERT_FALSE(configuration.IsOperationalMetricsEnabled());
-}
-
-TEST_F(ConfigurationTest, CheckIfOperationalMetricsIsNotEnabledWhenVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::OperationalMetricsEnabled);
-    auto configuration = Configuration{};
-    ASSERT_FALSE(configuration.IsOperationalMetricsEnabled());
-}
-
 TEST_F(ConfigurationTest, CheckDefaultLogDirectoryWhenVariableIsNotSet)
 {
     unsetenv(EnvironmentVariables::LogDirectory);

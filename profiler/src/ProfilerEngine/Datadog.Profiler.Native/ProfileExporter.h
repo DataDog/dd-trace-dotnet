@@ -19,7 +19,6 @@
 
 // forward declarations
 class Sample;
-class IMetricsSender;
 class IApplicationStore;
 class IRuntimeInfo;
 class IEnabledProfilers;
