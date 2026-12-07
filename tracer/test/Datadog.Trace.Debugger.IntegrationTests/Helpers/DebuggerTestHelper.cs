@@ -188,7 +188,7 @@ internal static class DebuggerTestHelper
             var signature = string.Empty;
             if (probeTestData.ParametersTypeName?.Any() == true)
             {
-                signature = (method != null && ShowsThis(method)) ? GetProbeTarget(method).Type.FullName + "," : string.Empty;
+                signature = (method is not null && ShowsThis(method)) ? GetProbeTarget(method).Type.FullName + "," : string.Empty;
                 signature += string.Join(",", probeTestData.ParametersTypeName);
             }
 
@@ -420,10 +420,8 @@ internal static class DebuggerTestHelper
         return probeTestData;
     }
 
-    /// <summary>
-    /// A local function is probed like Symbol Database shows it: by its source name, as a method of the type declaring it,
-    /// not of the closure class it may be emitted on.
-    /// </summary>
+    // A local function is probed like Symbol Database shows it: by its source name, as a method of the type declaring it,
+    // not of the closure class it may be emitted on
     private static (Type Type, string MethodName) GetProbeTarget(MethodBase method)
     {
         if (!SymbolExtractor.TryGetLocalFunctionName(method.Name, out var localFunctionName))
@@ -432,29 +430,20 @@ internal static class DebuggerTestHelper
         }
 
         var declaringType = method.DeclaringType;
-        if (declaringType?.Name.StartsWith("<", StringComparison.Ordinal) == true)
-        {
-            declaringType = declaringType.DeclaringType;
-        }
-
-        return (declaringType, localFunctionName);
+        return (IsClosureClass(declaringType) ? declaringType.DeclaringType : declaringType, localFunctionName);
     }
 
-    /// <summary>
-    /// Symbol Database shows `this` in the signature of an instance method, except for a closure class method
-    /// when the closure doesn't capture the user's `this`.
-    /// </summary>
+    // Symbol Database shows `this` in the signature of an instance method, except for a closure class method
+    // when the closure doesn't capture the user's `this`
     private static bool ShowsThis(MethodBase method)
     {
-        if (method.IsStatic)
-        {
-            return false;
-        }
-
         var declaringType = method.DeclaringType;
-        return declaringType?.Name.StartsWith("<", StringComparison.Ordinal) != true
-            || declaringType.GetField("<>4__this", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is not null;
+        return !method.IsStatic
+            && (!IsClosureClass(declaringType)
+             || declaringType.GetField("<>4__this", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is not null);
     }
+
+    private static bool IsClosureClass(Type type) => type?.Name.StartsWith("<", StringComparison.Ordinal) == true;
 
     private static IEnumerable<MethodBase> GetAllTestMethods<T>(Type type, string targetFramework, bool unlisted)
         where T : ProbeAttributeBase
