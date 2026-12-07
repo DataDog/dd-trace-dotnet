@@ -30,6 +30,7 @@ namespace Datadog.Trace.Activity
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<ActivityBackingStore>();
         private static readonly object UnsetAdoptedResourceName = new();
         private static readonly ConditionalWeakTable<object, IActivity6> AdoptedActivityProxies = new();
+        private static readonly ConditionalWeakTable<object, MaterializedEnumerableCache> AdoptedEnumerableCaches = new();
 
         private static readonly bool IsDotNet10
 #if NET10_0_OR_GREATER
@@ -50,7 +51,6 @@ namespace Datadog.Trace.Activity
         private long _fallbackDurationTicks;
         private int _durationWasClamped;
         private ActivityEventCollection? _events;
-        private MaterializedEnumerableCache? _materializedEnumerables;
 
         internal ActivityBackingStore(IActivity6 activity)
         {
@@ -595,25 +595,11 @@ namespace Datadog.Trace.Activity
 
         /// <summary>
         /// Returns <paramref name="enumerable"/> unchanged when it already exposes a repeatable
-        /// collection count, or materializes non-collection/single-pass iterators once into a
-        /// span-scoped repeatable snapshot under a per-span lock.
+        /// collection count, or materializes non-collection/single-pass iterators once into an
+        /// Activity-scoped repeatable snapshot keyed weakly by the Activity instance.
         /// </summary>
         internal IEnumerable GetRepeatableEnumerable(IEnumerable enumerable)
-        {
-            if (OtlpHelpers.TryGetNonEnumeratedCount(enumerable, out _))
-            {
-                return enumerable;
-            }
-
-            var cache = Volatile.Read(ref _materializedEnumerables);
-            if (cache is null)
-            {
-                var created = new MaterializedEnumerableCache();
-                cache = Interlocked.CompareExchange(ref _materializedEnumerables, created, null) ?? created;
-            }
-
-            return cache.GetOrMaterialize(enumerable);
-        }
+            => GetRepeatableEnumerable(ActivityObject, enumerable);
 
         internal void SetResourceAttribute(string key, string? value)
         {
@@ -841,6 +827,21 @@ namespace Datadog.Trace.Activity
             _ => value.ToString(),
         };
 
+        private static IEnumerable GetRepeatableEnumerable(object? activityObject, IEnumerable enumerable)
+        {
+            if (OtlpHelpers.TryGetNonEnumeratedCount(enumerable, out _))
+            {
+                return enumerable;
+            }
+
+            if (activityObject is null)
+            {
+                return MaterializedEnumerableEntry.MaterializeEnumerable(enumerable);
+            }
+
+            return AdoptedEnumerableCaches.GetOrCreateValue(activityObject).GetOrMaterialize(enumerable);
+        }
+
         private bool HasActivityTag(IActivity6 activity, string key, bool remapOtelKeys)
         {
             if (OwnsActivity)
@@ -869,7 +870,7 @@ namespace Datadog.Trace.Activity
 
             key = rawKey;
             value = rawValue is not string and IEnumerable rawEnumerable
-                ? GetRepeatableEnumerable(rawEnumerable)
+                ? GetRepeatableEnumerable(activity.Instance, rawEnumerable)
                 : rawValue;
 
             // Trace-level directives (e.g. manual.keep, manual.drop, env, version) are applied
@@ -1558,27 +1559,47 @@ namespace Datadog.Trace.Activity
 
         private sealed class MaterializedEnumerableCache
         {
-            private readonly List<KeyValuePair<IEnumerable, object?[]>> _entries = new();
+            private readonly List<KeyValuePair<IEnumerable, MaterializedEnumerableEntry>> _entries = new();
 
             public object?[] GetOrMaterialize(IEnumerable enumerable)
             {
+                MaterializedEnumerableEntry? entry = null;
                 lock (_entries)
                 {
                     for (var i = 0; i < _entries.Count; i++)
                     {
                         if (ReferenceEquals(_entries[i].Key, enumerable))
                         {
-                            return _entries[i].Value;
+                            entry = _entries[i].Value;
+                            break;
                         }
                     }
 
-                    var materialized = MaterializeEnumerable(enumerable);
-                    _entries.Add(new KeyValuePair<IEnumerable, object?[]>(enumerable, materialized));
-                    return materialized;
+                    if (entry is null)
+                    {
+                        entry = new MaterializedEnumerableEntry(enumerable);
+                        _entries.Add(new KeyValuePair<IEnumerable, MaterializedEnumerableEntry>(enumerable, entry));
+                    }
                 }
+
+                // Evaluate per-enumerable entries outside the cache lock so concurrent reads of
+                // unrelated lazy tags on the same Activity never block each other.
+                return entry.GetValue();
+            }
+        }
+
+        private sealed class MaterializedEnumerableEntry
+        {
+            private readonly object _evalLock = new();
+            private IEnumerable? _source;
+            private object?[]? _materialized;
+
+            public MaterializedEnumerableEntry(IEnumerable source)
+            {
+                _source = source;
             }
 
-            private static object?[] MaterializeEnumerable(IEnumerable enumerable)
+            public static object?[] MaterializeEnumerable(IEnumerable enumerable)
             {
                 List<object?>? items = null;
                 foreach (var item in enumerable)
@@ -1588,6 +1609,30 @@ namespace Datadog.Trace.Activity
                 }
 
                 return items is null ? Array.Empty<object?>() : items.ToArray();
+            }
+
+            public object?[] GetValue()
+            {
+                var materialized = Volatile.Read(ref _materialized);
+                if (materialized is not null)
+                {
+                    return materialized;
+                }
+
+                lock (_evalLock)
+                {
+                    materialized = _materialized;
+                    if (materialized is not null)
+                    {
+                        return materialized;
+                    }
+
+                    var source = _source;
+                    materialized = source is null ? Array.Empty<object?>() : MaterializeEnumerable(source);
+                    Volatile.Write(ref _materialized, materialized);
+                    _source = null;
+                    return materialized;
+                }
             }
         }
     }

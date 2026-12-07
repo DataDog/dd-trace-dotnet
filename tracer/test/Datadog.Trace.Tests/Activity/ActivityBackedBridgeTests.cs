@@ -1292,16 +1292,20 @@ namespace Datadog.Trace.Tests.Activity
                 var span = (Span)tracer.ActiveScope!.Span;
                 activity1.SetTag("nums", singlePass);
 
+                const int readerCount = 8;
+                using var allReady = new CountdownEvent(readerCount);
                 using var startGate = new ManualResetEventSlim(false);
-                var tasks = Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+                var tasks = Enumerable.Range(0, readerCount).Select(_ => Task.Run(() =>
                 {
-                    startGate.Wait();
+                    allReady.Signal();
+                    startGate.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
                     return (
                         M0: span.Tags.GetMetric("nums.0"),
                         M1: span.Tags.GetMetric("nums.1"),
                         M2: span.Tags.GetMetric("nums.2"));
                 })).ToArray();
 
+                allReady.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
                 startGate.Set();
                 var results = await Task.WhenAll(tasks);
 
@@ -1313,6 +1317,43 @@ namespace Datadog.Trace.Tests.Activity
                     r.M2.Should().Be(33d);
                 }
 
+                // Materializing one blocked lazy tag must not block another thread reading an
+                // unrelated lazy tag on the same Activity.
+                using var tagAEntered = new ManualResetEventSlim(false);
+                using var releaseTagA = new ManualResetEventSlim(false);
+
+                IEnumerable<int> BlockingTagA()
+                {
+                    tagAEntered.Set();
+                    releaseTagA.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+                    yield return 100;
+                }
+
+                static IEnumerable<int> UnrelatedTagB()
+                {
+                    yield return 200;
+                }
+
+                activity1.SetTag("lazy.a", BlockingTagA());
+                activity1.SetTag("lazy.b", UnrelatedTagB());
+
+                var readTagATask = Task.Run(() => span.Tags.GetMetric("lazy.a.0"));
+                try
+                {
+                    tagAEntered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+
+                    var readTagBTask = Task.Run(() => span.Tags.GetMetric("lazy.b.0"));
+                    var tagBCompleted = await Task.WhenAny(readTagBTask, Task.Delay(TimeSpan.FromSeconds(5))) == readTagBTask;
+                    tagBCompleted.Should().BeTrue("evaluating tag A must not hold the cache lock while another thread reads unrelated lazy tag B");
+                    (await readTagBTask).Should().Be(200d);
+                }
+                finally
+                {
+                    releaseTagA.Set();
+                }
+
+                (await readTagATask).Should().Be(100d);
+
                 activity1.Stop();
                 handler.ActivityStopped("App.Source", duck);
 
@@ -1320,6 +1361,8 @@ namespace Datadog.Trace.Tests.Activity
                 exported.Metrics["nums.0"].Should().Be(11d);
                 exported.Metrics["nums.1"].Should().Be(22d);
                 exported.Metrics["nums.2"].Should().Be(33d);
+                exported.Metrics["lazy.a.0"].Should().Be(100d);
+                exported.Metrics["lazy.b.0"].Should().Be(200d);
                 singlePass.EnumerationCount.Should().Be(1);
             }
             finally
@@ -1507,6 +1550,17 @@ namespace Datadog.Trace.Tests.Activity
                 tags: null);
 
             ResourceAttributeProcessorHelper.SetResourceAttribute(span, "service.namespace", "payments");
+
+            // Attach and read a self-capturing lazy enumerable whose iterator and materialized snapshot
+            // reference the Activity itself, proving the ephemeron cache does not pin an abandoned Activity.
+            static IEnumerable<object> SelfCapturingLazy(SD.Activity captured)
+            {
+                yield return captured.DisplayName.Length;
+                yield return captured;
+            }
+
+            activity.SetTag("lazy", SelfCapturingLazy(activity));
+            span.Tags.GetMetric("lazy.0").Should().Be("Abandoned Display Name".Length);
 
             // Access SpanEvents while the Activity is live to verify ActivityEventCollection does not pin it.
             var eventsView = span.SpanEvents!;
