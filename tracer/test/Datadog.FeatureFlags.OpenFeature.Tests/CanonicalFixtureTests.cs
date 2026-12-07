@@ -139,13 +139,14 @@ public class CanonicalFixtureTests
     [Fact]
     public async Task PublicProviderMatchesDependentFlagCanonicalSuite()
     {
-        var configuration = Json.JsonConvert.DeserializeObject<TracerModel.ServerConfiguration>(ReadResource(DependentConfigResource))!;
+        var configuration = Json.JsonConvert.DeserializeObject<TracerModel.ServerConfiguration>(ReadResource(DependentConfigResource))
+                         ?? throw new InvalidOperationException($"{DependentConfigResource} must contain a server configuration");
         var resources = typeof(CanonicalFixtureTests).Assembly.GetManifestResourceNames()
                                                         .Where(name => name.StartsWith(DependentCasesPrefix, StringComparison.Ordinal))
                                                         .OrderBy(name => name, StringComparer.Ordinal)
                                                         .ToArray();
         resources.Should().NotBeEmpty();
-        var cases = resources.SelectMany(resource => ((JsonLinq.JArray)ParseFixture(ReadResource(resource))).Children())
+        var cases = resources.SelectMany(resource => RequiredArray(ParseFixture(ReadResource(resource)), resource).Children())
                              .OfType<JsonLinq.JObject>()
                              .Where(RunsOnDotnet)
                              .ToArray();
@@ -178,8 +179,8 @@ public class CanonicalFixtureTests
                     new Mock<Tracer::Datadog.Trace.RemoteConfigurationManagement.IRcmSubscriptionManager>().Object);
                 module.SetEvaluationWriterForTesting(writer);
                 module.ApplyConfiguration(configuration).Should().BeTrue();
-                var context = EvaluationContext.Builder().SetTargetingKey(testCase["targetingKey"]!.Value<string>()!);
-                foreach (var attribute in ((JsonLinq.JObject)testCase["attributes"]!).Properties())
+                var context = EvaluationContext.Builder().SetTargetingKey(RequiredString(testCase, "targetingKey"));
+                foreach (var attribute in RequiredObject(testCase, "attributes").Properties())
                 {
                     context.Set(attribute.Name, ToOpenFeatureValue(attribute.Value));
                 }
@@ -202,7 +203,7 @@ public class CanonicalFixtureTests
                 client.AddHooks(
                     new ExposureHook(evaluation =>
                     {
-                        if (evaluation.IsExposure)
+                        if (evaluation.ShouldSend)
                         {
                             exposures.Add(
                                 new JsonLinq.JObject
@@ -214,8 +215,8 @@ public class CanonicalFixtureTests
                         }
                     }));
                 var resolution = await client.GetStringDetailsAsync(
-                    testCase["flag"]!.Value<string>()!,
-                    testCase["defaultValue"]!.Value<string>()!,
+                    RequiredString(testCase, "flag"),
+                    RequiredString(testCase, "defaultValue"),
                     context.Build());
 
                 AssertResolution<string>(testCase, resolution);
@@ -357,9 +358,13 @@ public class CanonicalFixtureTests
             {
                 var index = remaining.FindIndex(actual => expected.Properties()
                     .Where(property => property.Name is not ("_count" or "_skip" or "_include"))
-                    .All(property => property.Value.Type == JsonLinq.JTokenType.Null
-                                         ? actual[property.Name] is null || actual[property.Name]!.Type == JsonLinq.JTokenType.Null
-                                         : JsonLinq.JToken.DeepEquals(actual[property.Name], property.Value)));
+                    .All(property =>
+                    {
+                        var actualValue = actual[property.Name];
+                        return property.Value.Type == JsonLinq.JTokenType.Null
+                                   ? actualValue is null || actualValue.Type == JsonLinq.JTokenType.Null
+                                   : JsonLinq.JToken.DeepEquals(actualValue, property.Value);
+                    }));
                 index.Should().BeGreaterThanOrEqualTo(0);
                 remaining.RemoveAt(index);
             }
@@ -374,15 +379,17 @@ public class CanonicalFixtureTests
     private static List<JsonLinq.JObject> EvaluationEvents(IEnumerable<byte[]> payloads)
     {
         var events = new List<JsonLinq.JObject>();
-        foreach (var row in payloads.SelectMany(payload => (JsonLinq.JArray)JsonLinq.JObject.Parse(Encoding.UTF8.GetString(payload))["flagEvaluations"]!))
+        foreach (var row in payloads.SelectMany(payload => RequiredArray(JsonLinq.JObject.Parse(Encoding.UTF8.GetString(payload)), "flagEvaluations"))
+                                    .OfType<JsonLinq.JObject>())
         {
-            var count = row["evaluation_count"]!.Value<int>();
+            var count = RequiredValue<int>(row, "evaluation_count");
+            var flag = RequiredObject(row, "flag");
             for (var i = 0; i < count; i++)
             {
                 events.Add(
                     new JsonLinq.JObject
                     {
-                        ["flag"] = row["flag"]!["key"]!.Value<string>(),
+                        ["flag"] = RequiredString(flag, "key"),
                         ["errorCode"] = row["error"]?["message"]?.DeepClone() ?? JsonLinq.JValue.CreateNull(),
                     });
             }
@@ -393,14 +400,15 @@ public class CanonicalFixtureTests
 
     private static byte[] Decompress(ArraySegment<byte> compressed)
     {
-        using var input = new MemoryStream(compressed.Array!, compressed.Offset, compressed.Count);
+        var buffer = compressed.Array ?? throw new InvalidOperationException("Compressed evaluation payload must have a backing buffer");
+        using var input = new MemoryStream(buffer, compressed.Offset, compressed.Count);
         using var gzip = new GZipStream(input, CompressionMode.Decompress);
         using var output = new MemoryStream();
         gzip.CopyTo(output);
         return output.ToArray();
     }
 
-#pragma warning disable SA1202 // This pre-existing public fixture test remains grouped with public tests.
+#pragma warning disable SA1202 // Keep the private corpus helpers together before this public targeting regression.
     [Fact]
     public async Task ProviderTargetingPreservesScalarsAfterLargeAndBudgetHeavyAttributes()
     {
@@ -461,8 +469,9 @@ public class CanonicalFixtureTests
             var resolution = await provider.ResolveStringValueAsync("flag", "caller-default", context);
 
             resolution.Value.Should().Be("matched");
-            captured!["match"].Should().Be("paid");
-            captured.Count.Should().Be(expectedCount);
+            var observed = captured ?? throw new InvalidOperationException("Provider did not capture the targeting attributes");
+            observed["match"].Should().Be("paid");
+            observed.Count.Should().Be(expectedCount);
         }
 
         static EvaluationContext CreateContext(bool includeBudgetHeavyNestedValue)
@@ -485,6 +494,26 @@ public class CanonicalFixtureTests
         }
     }
 #pragma warning restore SA1202
+
+    private static JsonLinq.JArray RequiredArray(JsonLinq.JToken parent, string propertyName)
+    {
+        var value = parent is JsonLinq.JObject objectParent ? objectParent[propertyName] : parent;
+        return value as JsonLinq.JArray
+            ?? throw new InvalidOperationException($"Fixture field '{propertyName}' must be a JSON array");
+    }
+
+    private static JsonLinq.JObject RequiredObject(JsonLinq.JObject parent, string propertyName)
+        => parent[propertyName] as JsonLinq.JObject
+        ?? throw new InvalidOperationException($"Fixture field '{propertyName}' must be a JSON object");
+
+    private static string RequiredString(JsonLinq.JObject parent, string propertyName)
+        => parent[propertyName]?.Value<string>()
+        ?? throw new InvalidOperationException($"Fixture field '{propertyName}' must be a string");
+
+    private static T RequiredValue<T>(JsonLinq.JObject parent, string propertyName)
+        where T : struct
+        => parent[propertyName]?.Value<T>()
+        ?? throw new InvalidOperationException($"Fixture field '{propertyName}' must be a {typeof(T).Name}");
 
     private static void AssertResolution<T>(JsonLinq.JObject testCase, ResolutionDetails<T> actual)
     {

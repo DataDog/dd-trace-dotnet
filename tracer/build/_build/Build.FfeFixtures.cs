@@ -117,6 +117,8 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
 
     private static void CopyFixtureSnapshot(AbsolutePath source, AbsolutePath snapshot)
     {
+        EnsureNotReparsePoint(new DirectoryInfo(source / "flag-selection"));
+        EnsureNotReparsePoint(new DirectoryInfo(source / "evaluation-suites"));
         CopyEntry(new FileInfo(source / ".gitattributes"), snapshot / ".gitattributes");
         CopyEntry(new FileInfo(source / "ufc-config.json"), snapshot / "ufc-config.json");
         CopyEntry(new DirectoryInfo(source / "evaluation-cases"), snapshot / "evaluation-cases");
@@ -133,17 +135,13 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
 
     private static void CopyEntry(FileSystemInfo source, string destination)
     {
-        if ((source.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            throw new InvalidOperationException($"Refusing to copy symbolic link from FFE fixture repository: {source.FullName}");
-        }
+        EnsureNotReparsePoint(source);
 
         if (source is FileInfo file)
         {
             // The fixture repository's own documentation, at any depth: instructions for working in that
             // repository, not fixtures, and an AGENTS.md would steer agents working in this one.
-            var filesToExclude = new[] { "AGENTS.md", "CONTRIBUTING.md", "README.md" };
-            if (filesToExclude.Contains(file.Name))
+            if (file.Name is "AGENTS.md" or "CONTRIBUTING.md" or "README.md")
             {
                 return;
             }
@@ -160,6 +158,14 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
         }
     }
 
+    private static void EnsureNotReparsePoint(FileSystemInfo source)
+    {
+        if ((source.Attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            throw new InvalidOperationException($"Refusing to copy symbolic link from FFE fixture repository: {source.FullName}");
+        }
+    }
+
     private static int ValidateFixtureSnapshot(AbsolutePath snapshot)
     {
         var configPath = snapshot / "ufc-config.json";
@@ -173,28 +179,7 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
         {
         }
 
-        var caseFiles = Directory.GetFiles(casesDirectory, "*.json").OrderBy(path => path, StringComparer.Ordinal).ToArray();
-        if (caseFiles.Length == 0)
-        {
-            throw new InvalidOperationException("No FFE JSON fixture files found");
-        }
-
-        var fixtureCount = 0;
-        foreach (var caseFile in caseFiles)
-        {
-            using var cases = JsonDocument.Parse(File.ReadAllText(caseFile));
-            if (cases.RootElement.ValueKind != JsonValueKind.Array)
-            {
-                throw new InvalidOperationException($"{caseFile} must contain a JSON array of test cases");
-            }
-
-            fixtureCount += cases.RootElement.GetArrayLength();
-        }
-
-        if (fixtureCount == 0)
-        {
-            throw new InvalidOperationException("No FFE fixture test cases found");
-        }
+        var fixtureCount = ValidateCaseDirectory(casesDirectory, "the core evaluation suite");
 
         fixtureCount += ValidateEvaluationSuite(snapshot, "scale");
         fixtureCount += ValidateEvaluationSuite(snapshot, "dependent-flags");
@@ -235,10 +220,15 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
         {
         }
 
+        return ValidateCaseDirectory(casesDirectory, $"the {suiteName} evaluation suite");
+    }
+
+    private static int ValidateCaseDirectory(AbsolutePath casesDirectory, string suiteDescription)
+    {
         var caseFiles = Directory.GetFiles(casesDirectory, "*.json").OrderBy(path => path, StringComparer.Ordinal).ToArray();
         if (caseFiles.Length == 0)
         {
-            throw new InvalidOperationException($"The {suiteName} evaluation suite contains no cases");
+            throw new InvalidOperationException($"{suiteDescription} contains no cases");
         }
 
         var fixtureCount = 0;
@@ -255,7 +245,7 @@ The weekly update workflow runs `./tracer/build.sh UpdateFfeFixtures` and opens 
 
         if (fixtureCount == 0)
         {
-            throw new InvalidOperationException($"The {suiteName} evaluation suite contains no test cases");
+            throw new InvalidOperationException($"{suiteDescription} contains no test cases");
         }
 
         return fixtureCount;
