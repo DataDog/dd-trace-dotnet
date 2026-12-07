@@ -86,8 +86,7 @@ public class FeatureFlagsSdkTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [CombinatorialData]
     public void ResolveCachesSharedContainersByTraversalDepth(bool shallowFirst)
     {
         IDictionary<string, object?>? received = null;
