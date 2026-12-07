@@ -10,8 +10,15 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Datadog.Trace.Activity;
+#if NET6_0_OR_GREATER
+using Datadog.Trace.Activity.DuckTypes;
+#endif
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
+#if NET6_0_OR_GREATER
+using Datadog.Trace.DuckTyping;
+#endif
 using Datadog.Trace.Sampling;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Tagging;
@@ -22,6 +29,9 @@ using Datadog.Trace.Util;
 using FluentAssertions;
 using Moq;
 using Xunit;
+#if NET6_0_OR_GREATER
+using SD = System.Diagnostics;
+#endif
 
 namespace Datadog.Trace.Tests.Tagging
 {
@@ -354,10 +364,15 @@ namespace Datadog.Trace.Tests.Tagging
                     continue;
                 }
 
+                if (!TryGetTagsInstanceFactory(type, out var instanceFactory))
+                {
+                    continue;
+                }
+
                 var random = new Random();
 
-                ValidateProperties(type, setTag, getTag, () => Guid.NewGuid().ToString());
-                ValidateProperties(type, setMetric, getMetric, () => random.NextDouble());
+                ValidateProperties(type, instanceFactory, setTag, getTag, () => Guid.NewGuid().ToString());
+                ValidateProperties(type, instanceFactory, setMetric, getMetric, () => random.NextDouble());
             }
         }
 
@@ -563,9 +578,32 @@ namespace Datadog.Trace.Tests.Tagging
             }
         }
 
-        private static void ValidateProperties<T>(Type type, Action<ITags, string, T> setTagValue, Func<ITags, string, T> getTagValue, Func<T> valueGenerator)
+        private static bool TryGetTagsInstanceFactory(Type type, out Func<ITags> instanceFactory)
         {
-            var instance = (ITags)Activator.CreateInstance(type);
+            if (type == typeof(ActivityBackingStore))
+            {
+#if NET6_0_OR_GREATER
+                instanceFactory = () =>
+                {
+                    var activity = new SD.Activity("TagsListTests.CheckProperties");
+                    var activity6 = DuckType.Create<IActivity6>(activity);
+                    return new ActivityBackingStore(activity6);
+                };
+                return true;
+#else
+                // ActivityBackingStore wraps a DiagnosticSource 6+ Activity and is only instantiated on DS 6+ runtimes.
+                instanceFactory = null;
+                return false;
+#endif
+            }
+
+            instanceFactory = () => (ITags)Activator.CreateInstance(type);
+            return true;
+        }
+
+        private static void ValidateProperties<T>(Type type, Func<ITags> instanceFactory, Action<ITags, string, T> setTagValue, Func<ITags, string, T> getTagValue, Func<T> valueGenerator)
+        {
+            var instance = instanceFactory();
             var isTag = typeof(T) == typeof(string);
 
             var allProperties = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
