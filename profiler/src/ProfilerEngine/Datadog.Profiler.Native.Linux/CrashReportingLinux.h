@@ -36,6 +36,6 @@ private:
     std::vector<ModuleInfo> GetModules();
     std::string GetThreadName(int32_t tid);
 
-    unw_addr_space_t _addressSpace;
+    unw_addr_space_t _addressSpace = nullptr;
     std::vector<ModuleInfo> _modules;
 };
