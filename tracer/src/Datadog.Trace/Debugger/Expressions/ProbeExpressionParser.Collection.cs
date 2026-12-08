@@ -662,7 +662,7 @@ internal partial class ProbeExpressionParser<T>
             return false;
         }
 
-        if (TryGetGuardedMember(itParameter, propertyName, out member))
+        if (TryGetMemoizedMember(itParameter, propertyName, out member))
         {
             return true;
         }
@@ -672,7 +672,7 @@ internal partial class ProbeExpressionParser<T>
             return false;
         }
 
-        member = MemoizeGuardedMember(itParameter, propertyName, RedactByType(member, null, readerValue, CurrentRedactionGuardScope));
+        member = MemoizeMember(itParameter, propertyName, RedactByType(member, null, readerValue, CurrentRedactionGuardScope));
         return true;
     }
 

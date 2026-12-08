@@ -120,8 +120,6 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         private RedactionCache<string> _dataKeyCache = new(MaxCachedDataKeys);
 
-        private volatile bool _hasRedactedTypePrefixes;
-
         [TestingAndPrivateOnly]
         internal Redaction()
         {
@@ -231,7 +229,7 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal int CachedDataKeysCount => Volatile.Read(ref _dataKeyCache).Count;
 #pragma warning restore DD0002
 
-        internal bool HasConfiguredRedactedTypes => _redactedTypes.Count > 0 || _hasRedactedTypePrefixes;
+        private bool HasConfiguredRedactedTypes => _redactedTypes.Count > 0 || !_typeTrie.IsEmpty();
 
         internal static bool IsSafeToCallToString(Type? type)
         {
@@ -409,6 +407,7 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         // A runtime type, from GetType(), is never Nullable. Without configured redacted types only a denied type is
         // redacted, so the cache lookup is skipped.
+        [TestingAndPrivateOnly]
         internal bool IsRedactedRuntimeType(Type runtimeType)
         {
             return HasConfiguredRedactedTypes ? IsRedactedType(runtimeType) : IsDeniedRuntimeType(runtimeType);
@@ -674,7 +673,6 @@ namespace Datadog.Trace.Debugger.Snapshots
             {
                 if (type.EndsWith('*'))
                 {
-                    _hasRedactedTypePrefixes = true;
 #if NETCOREAPP3_1_OR_GREATER
                     _typeTrie.Insert(type[..^1]);
 #else
