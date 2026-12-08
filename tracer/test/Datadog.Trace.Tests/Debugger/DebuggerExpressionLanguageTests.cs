@@ -3012,6 +3012,8 @@ namespace Datadog.Trace.Tests.Debugger
         [InlineData(@"{""getmember"":[{""ref"":""PiiLocal""},""password""]}")]
         [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},""password""]}")]
         [InlineData(@"{""len"":{""ref"":""password""}}")]
+        [InlineData(@"{""eq"":[{""ref"":""pin""},1234]}")]
+        [InlineData(@"{""getmember"":[{""ref"":""session""},""Id""]}")]
         public void ProbeExpressionEvaluator_TemplateRedaction_PreservesRenderedPlaceholderAndError(string json)
         {
             var scopeMembers = CreateScopeMembers();
@@ -3088,6 +3090,7 @@ namespace Datadog.Trace.Tests.Debugger
         [Theory]
         [InlineData(@"{""ref"":""password""}")]
         [InlineData(@"{""len"":{""ref"":""password""}}")]
+        [InlineData(@"{""getmember"":[{""ref"":""session""},""Id""]}")]
         public void ProbeExpressionEvaluator_CaptureExpressionRedaction_CapturesPlaceholder(string json)
         {
             var scopeMembers = CreateScopeMembers();
@@ -3106,6 +3109,31 @@ namespace Datadog.Trace.Tests.Debugger
             var error = result.Errors.Should().ContainSingle().Subject;
             error.IsRedaction.Should().BeTrue();
             result.HasConditionError.Should().BeFalse();
+        }
+
+        [Theory]
+        [InlineData(@"{""len"":{""ref"":""password""}}")]
+        [InlineData(@"{""getmember"":[{""ref"":""session""},""Id""]}")]
+        public void ProbeExpressionEvaluator_SpanDecorationRedaction_TagsPlaceholder(string json)
+        {
+            var scopeMembers = CreateScopeMembers();
+            var evaluator = CreateEvaluator(
+                templates: null,
+                condition: null,
+                metric: null,
+                spanDecorations:
+                [
+                    new KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]>(
+                        null,
+                        [new KeyValuePair<string, DebuggerExpression?[]>("tag", [new DebuggerExpression(string.Empty, json, null)])])
+                ],
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            var decoration = result.Decorations.Should().ContainSingle().Subject;
+            decoration.Value.Should().Be("{redacted}");
+            decoration.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
         }
 
         [Fact]
