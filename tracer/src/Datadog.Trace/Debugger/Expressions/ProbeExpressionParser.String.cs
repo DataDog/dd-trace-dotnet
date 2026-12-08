@@ -79,7 +79,7 @@ internal partial class ProbeExpressionParser<T>
 
         var lengthExpr = Expression.Subtract(endIndex, startIndex);
         return RedactOperationWithCheck(
-            CombineRedactionChecks(CombineRedactionChecks(CombineRedactionChecks(null, source), startIndex), endIndex),
+            CombineRedactionChecks(source, startIndex, endIndex),
             Expression.Block(
                 BudgetCheck(),
                 Expression.Call(source, substringMethod, startIndex, lengthExpr)));
