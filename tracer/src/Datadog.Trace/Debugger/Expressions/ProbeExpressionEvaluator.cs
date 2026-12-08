@@ -394,8 +394,8 @@ internal sealed class ProbeExpressionEvaluator
 
             var condition = InvokeAndReport(budgetedDelegate, compiledExpression.RawExpression, scopeMembers, ref result.EvaluationBudget, ref result.Errors, out var isRedacted);
 
-            // Like a compile-time redaction, a value of a redacted runtime type makes the condition false, even when an
-            // operator such as not inverted the redacted default.
+            // Like a compile-time redaction, a value redacted at runtime, by its runtime type or its dictionary key, makes
+            // the condition false, even when an operator such as not inverted the redacted default.
             result.Condition = condition && !isRedacted;
             if (compiledExpression.Errors != null)
             {

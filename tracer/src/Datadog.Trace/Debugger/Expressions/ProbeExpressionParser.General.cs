@@ -563,6 +563,12 @@ internal partial class ProbeExpressionParser<T>
 
             if (TryGetDictionaryEntryMember(expression, propertyOrFieldValue, out var dictionaryEntryMember))
             {
+                // The entry's guard reported a key of a redacted type already.
+                if (propertyOrFieldValue == nameof(KeyValuePair<int, int>.Key) && Redaction.Instance.IsRedactedType(dictionaryEntryMember.Type) && IsGuardedDictionaryEntry(expression))
+                {
+                    return RedactedValue();
+                }
+
                 if (TryGetRedactionGuard(expression, out var entryGuard))
                 {
                     DeriveRedactionCheck(dictionaryEntryMember, entryGuard.SourceCheck);
