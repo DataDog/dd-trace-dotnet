@@ -4447,8 +4447,6 @@ namespace Datadog.Trace.Tests.Debugger
             }
         }
 
-        // The capture filter's predicate is compiled once and embedded as a constant, instead of closing over the outer
-        // block on every evaluation.
         private static void AssertCaptureFilterPredicateIsConstant(Expression expression)
         {
             var filter = new CallFinder(nameof(FilterEvaluationHelpers.FilterForCapture));
@@ -5939,30 +5937,9 @@ namespace Datadog.Trace.Tests.Debugger
             {
             }
 
-            private sealed class NodeCounter : ExpressionVisitor
-            {
-                internal int Nodes { get; private set; }
-
-                internal HashSet<string> Names { get; } = [];
-
-                public override Expression Visit(Expression node)
-                {
-                    if (node is not null)
-                    {
-                        Nodes++;
-                        if (node is ParameterExpression { Name: { } name })
-                        {
-                            Names.Add(name);
-                        }
-                    }
-
-                    return base.Visit(node);
-                }
-            }
-
             // Counts the runtime type checks that memoized guards run, which are the ones assigned to a check state variable:
-            // a guard shared by nested operations is one check. Dumping a value runs the same check outside a guard, and key
-            // guards run other checks.
+            // a guard shared by nested operations is one check. Dumping a value runs the same check outside a guard, and
+            // string, enum and object key guards run other checks.
             private sealed class RuntimeGuardCounter : ExpressionVisitor
             {
                 private readonly HashSet<MethodCallExpression> _guards = [];
@@ -6220,7 +6197,7 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Collection(nameof(RedactionTests))]
-        public class DictionaryKeyRedactionTests
+        public class DictionaryKeyRedactionTests : IDisposable
         {
             private const string Secret = "TOP_SECRET_VALUE";
             private const string Redacted = "{redacted}";
@@ -6229,6 +6206,11 @@ namespace Datadog.Trace.Tests.Debugger
             private const string IsRedactedEntryKey = nameof(ProbeExpressionParser<object>.IsRedactedEntryKey);
 
             private readonly DebuggerExpressionLanguageTests _tests = new();
+
+            public DictionaryKeyRedactionTests()
+            {
+                Redaction.Instance.ResetInstance();
+            }
 
             private enum CredentialKind
             {
@@ -6257,6 +6239,12 @@ namespace Datadog.Trace.Tests.Debugger
                 Token = Login
             }
 
+            private enum SingleKeywordKind
+            {
+                Public,
+                Password
+            }
+
             public static IEnumerable<object[]> RuntimeKeyRedactedOperations()
             {
                 const string value = """{ "index": [ { "ref": "SafeDictionaryLocal" }, { "ref": "KeyLocal" } ] }""";
@@ -6283,6 +6271,13 @@ namespace Datadog.Trace.Tests.Debugger
                 yield return [$$"""{ "any": [ {{entries}}, { "not": { "all": [ "@value", { "ne": [ "@it", "TOP_SECRET_VALUE" ] } ] } } ] }"""];
                 yield return [$$"""{ "gt": [ { "len": { "filter": [ {{entries}}, { "eq": [ { "index": [ "@value", 0 ] }, "TOP_SECRET_VALUE" ] } ] } }, 0 ] }"""];
                 yield return [$$"""{ "gt": [ { "len": { "filter": [ {{entries}}, { "any": [ "@value", { "eq": [ "@it", "TOP_SECRET_VALUE" ] } ] } ] } }, 0 ] }"""];
+
+                // Bool values, which a predicate can return as they are.
+                const string boolEntries = """{ "filter": [ { "ref": "BoolDictionaryLocal" }, { "eq": [ "@key", "__KEY__" ] } ] }""";
+                const string boolListEntries = """{ "filter": [ { "ref": "BoolListDictionaryLocal" }, { "eq": [ "@key", "__KEY__" ] } ] }""";
+                yield return [$$"""{ "any": [ {{boolEntries}}, "@value" ] }"""];
+                yield return [$$"""{ "any": [ {{boolEntries}}, { "eq": [ "@value", true ] } ] }"""];
+                yield return [$$"""{ "any": [ {{boolListEntries}}, { "index": [ "@value", 0 ] } ] }"""];
             }
 
             public static IEnumerable<object[]> KeysWithoutRuntimeCheck()
@@ -6323,7 +6318,7 @@ namespace Datadog.Trace.Tests.Debugger
                 yield return EnumKeyed(CredentialFlags.Password, Redacted);
                 yield return EnumKeyed(CredentialFlags.Login, Redacted);
 
-                // The name of a combination ("Other, Password") is never a keyword.
+                // The name of a combination ("Password, Other") is never a keyword.
                 yield return EnumKeyed(CredentialFlags.Public | CredentialFlags.Other, "combination");
                 yield return EnumKeyed(CredentialFlags.Password | CredentialFlags.Other, "combination");
                 yield return EnumKeyed((CredentialFlags)16, "undefined");
@@ -6356,7 +6351,15 @@ namespace Datadog.Trace.Tests.Debugger
                 yield return [new Dictionary<object, string> { { CredentialKind.Password, Secret } }, true, IsRedactedEntryKey];
                 yield return [new Dictionary<object, string> { { new SecureString(), Secret } }, true, IsRedactedEntryKey];
                 yield return [new Dictionary<object, string> { { 42, Secret } }, false, IsRedactedEntryKey];
+
+                // With no redacted types configured, these key types can't hold a redacted runtime type, so they are checked
+                // only by name.
+                yield return [new Dictionary<StringBuilder, string> { { new StringBuilder("password"), Secret } }, true, IsRedactedObjectKey];
+                yield return [new Dictionary<Enum, string> { { CredentialKind.Password, Secret } }, true, IsRedactedObjectKey];
+
                 yield return [new Dictionary<CredentialKind, string> { { CredentialKind.Login, Secret } }, true, null];
+                yield return [new Dictionary<SingleKeywordKind, string> { { SingleKeywordKind.Password, Secret } }, true, null];
+                yield return [new Dictionary<SingleKeywordKind, string> { { SingleKeywordKind.Public, Secret } }, false, null];
                 yield return [new Dictionary<CredentialKind, string> { { CredentialKind.Public, Secret } }, false, null];
                 yield return [new Dictionary<CredentialKind?, string> { { CredentialKind.Password, Secret } }, true, null];
                 yield return [new Dictionary<CredentialFlags, string> { { CredentialFlags.Password, Secret } }, true, null];
@@ -6380,6 +6383,11 @@ namespace Datadog.Trace.Tests.Debugger
                     yield return [isHashtable, filter, true, "0"];
                     yield return [isHashtable, value, true, Redacted];
                 }
+            }
+
+            public void Dispose()
+            {
+                Redaction.Instance.ResetInstance();
             }
 
             [Theory]
@@ -6416,26 +6424,18 @@ namespace Datadog.Trace.Tests.Debugger
             [Fact]
             public void ProbeExpressionEvaluator_UniqueRuntimeKeys_GrowTheDataKeyCacheAndNotTheIdentifierCache()
             {
-                try
-                {
-                    Redaction.Instance.ResetInstance();
-                    var evaluator = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""ref"":""KeyLocal""}]}", condition: null);
-                    evaluator.Evaluate(CreateScopeMembers("warm-up"));
-                    var keywords = Redaction.Instance.CachedKeywordsCount;
-                    var dataKeys = Redaction.Instance.CachedDataKeysCount;
+                var evaluator = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""ref"":""KeyLocal""}]}", condition: null);
+                evaluator.Evaluate(CreateScopeMembers("warm-up"));
+                var keywords = Redaction.Instance.CachedKeywordsCount;
+                var dataKeys = Redaction.Instance.CachedDataKeysCount;
 
-                    for (var i = 0; i < 10; i++)
-                    {
-                        evaluator.Evaluate(CreateScopeMembers($"unique-key-{i}"));
-                    }
-
-                    Redaction.Instance.CachedKeywordsCount.Should().Be(keywords);
-                    Redaction.Instance.CachedDataKeysCount.Should().Be(dataKeys + 10);
-                }
-                finally
+                for (var i = 0; i < 10; i++)
                 {
-                    Redaction.Instance.ResetInstance();
+                    evaluator.Evaluate(CreateScopeMembers($"unique-key-{i}"));
                 }
+
+                Redaction.Instance.CachedKeywordsCount.Should().Be(keywords);
+                Redaction.Instance.CachedDataKeysCount.Should().Be(dataKeys + 10);
             }
 
             [Theory]
@@ -6456,19 +6456,6 @@ namespace Datadog.Trace.Tests.Debugger
             }
 
             [Theory]
-            [InlineData(@"{""any"":[{""ref"":""KeysLocal""},{""eq"":[{""index"":[{""ref"":""SafeDictionaryLocal""},""@it""]},""TOP_SECRET_VALUE""]}]}")]
-            [InlineData(@"{""any"":[{""ref"":""SafeDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""OtherDictionaryLocal""},""@key""]},""TOP_SECRET_VALUE""]}]}")]
-            [InlineData(@"{""any"":[{""ref"":""WrappedKeysLocal""},{""eq"":[{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""@it"",1,9]}]},""TOP_SECRET_VALUE""]}]}")]
-            public void ProbeExpressionEvaluator_IteratorKey_SkipsSensitiveKeysWithoutError(string json)
-            {
-                var result = _tests.CreateTemplateEvaluator(template: null, condition: json).Evaluate(CreateScopeMembers());
-
-                result.Condition.Should().BeFalse();
-                result.HasConditionError.Should().BeFalse();
-                AssertRedactionError(result, isReported: false);
-            }
-
-            [Theory]
             [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},""public""]}", "hello")]
             [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpublicx"",1,7]}]}", "hello")]
             [InlineData(@"{""index"":[{""ref"":""CollectionLocal""},{""ref"":""IndexLocal""}]}", "1st Item")]
@@ -6486,13 +6473,13 @@ namespace Datadog.Trace.Tests.Debugger
 
             [Theory]
             [MemberData(nameof(KeysWithoutRuntimeCheck))]
-            public void ProbeExpressionParser_KeyTypeThatCannotBeAKeyword_AddsNoKeyCheck(object dictionary, object key, Type keyType)
+            public void ProbeExpressionParser_KeyTypeThatCannotBeAKeyword_AddsNoKeyCheck(object dictionary, object keyHolder)
             {
                 var scopeMembers = CreateScopeMembers();
                 AddLocal(scopeMembers, "KeyedDictionaryLocal", dictionary);
-                AddLocal(scopeMembers, "TypedKeyLocal", key, keyType);
+                AddLocal(scopeMembers, "KeyHolderLocal", keyHolder);
 
-                var compiled = ProbeExpressionParser<string>.ParseExpression(@"{""index"":[{""ref"":""KeyedDictionaryLocal""},{""ref"":""TypedKeyLocal""}]}", scopeMembers);
+                var compiled = ProbeExpressionParser<string>.ParseExpression(@"{""index"":[{""ref"":""KeyedDictionaryLocal""},{""getmember"":[{""ref"":""KeyHolderLocal""},""Key""]}]}", scopeMembers);
 
                 EvaluateCompiledWithRedaction(compiled, scopeMembers).Should().Be(("found", false));
                 compiled.Errors.Should().BeNullOrEmpty();
@@ -6504,36 +6491,46 @@ namespace Datadog.Trace.Tests.Debugger
             [InlineData(@"{""index"":[{""ref"":""IntKeyDictionaryLocal""},{""len"":""a""}]}", false, "one")]
             [InlineData(@"{""any"":[{""ref"":""IntKeyDictionaryLocal""},{""eq"":[""@value"",""one""]}]}", true, Redacted)]
             [InlineData(@"{""any"":[{""ref"":""IntKeyDictionaryLocal""},{""eq"":[""@value"",""one""]}]}", false, "True")]
+
+            // An entry read from a list is reported once, whichever member is read.
+            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""IntKeyPairListLocal""},0]},""Key""]}", true, Redacted)]
+            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""IntKeyPairListLocal""},0]},""Key""]}", false, "1")]
+            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""IntKeyPairListLocal""},0]},""Value""]}", true, Redacted)]
+            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""IntKeyPairListLocal""},0]},""Value""]}", false, "one")]
             public void ProbeExpressionEvaluator_RedactedKeyType_RedactsIndexAndIteratorValues(string json, bool isRedactedType, string expected)
             {
-                Redaction.Instance.ResetInstance();
-                try
+                if (isRedactedType)
                 {
-                    if (isRedactedType)
-                    {
-                        Redaction.Instance.SetConfig([], [], [typeof(int).FullName]);
-                    }
-
-                    var result = _tests.CreateTemplateEvaluator(json, condition: null).Evaluate(CreateScopeMembers());
-
-                    result.Template.Should().Be("value=" + expected);
-                    AssertRedactionError(result, isRedactedType);
+                    Redaction.Instance.SetConfig([], [], [typeof(int).FullName]);
                 }
-                finally
-                {
-                    Redaction.Instance.ResetInstance();
-                }
+
+                var result = _tests.CreateTemplateEvaluator(json, condition: null).Evaluate(CreateScopeMembers());
+
+                result.Template.Should().Be("value=" + expected);
+                AssertRedactionError(result, isRedactedType);
+            }
+
+            [Theory]
+            [InlineData(@"{""any"":[{""ref"":""IntKeyDictionaryLocal""},{""eq"":[""@value"",""one""]}]}", "@it.Key")]
+            [InlineData(@"{""getmember"":[{""ref"":""IntKeyPairLocal""},""Value""]}", "IntKeyPairLocal.Key")]
+            public void ProbeExpressionEvaluator_ValueUnderRedactedKeyType_ReportsTheEntryKey(string json, string redactedExpression)
+            {
+                Redaction.Instance.SetConfig([], [], [typeof(int).FullName]);
+
+                var result = _tests.CreateTemplateEvaluator(json, condition: null).Evaluate(CreateScopeMembers());
+
+                result.Errors.Should().ContainSingle().Which.Expression.Should().Be(redactedExpression);
             }
 
             // Decided at compile time: the key is compared with the members named like a keyword, without a runtime call.
             [Theory]
             [MemberData(nameof(EnumKeys))]
-            public void ProbeExpressionEvaluator_EnumKey_IsComparedWithSensitiveMembersWithoutRuntimeCall(object dictionary, object key, Type keyType, string expected)
+            public void ProbeExpressionEvaluator_EnumKey_IsComparedWithSensitiveMembersWithoutRuntimeCall(object dictionary, object keyHolder, string expected)
             {
                 var scopeMembers = CreateScopeMembers();
                 AddLocal(scopeMembers, "EnumKeyDictionaryLocal", dictionary);
-                AddLocal(scopeMembers, "KindLocal", key, keyType);
-                var evaluator = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""EnumKeyDictionaryLocal""},{""ref"":""KindLocal""}]}", condition: null);
+                AddLocal(scopeMembers, "KeyHolderLocal", keyHolder);
+                var evaluator = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""EnumKeyDictionaryLocal""},{""getmember"":[{""ref"":""KeyHolderLocal""},""Key""]}]}", condition: null);
 
                 var result = evaluator.Evaluate(scopeMembers);
 
@@ -6550,7 +6547,7 @@ namespace Datadog.Trace.Tests.Debugger
             {
                 var scopeMembers = CreateScopeMembers();
                 AddLocal(scopeMembers, "ObjectKeyDictionaryLocal", new Dictionary<object, string> { { key, expected == Redacted ? Secret : expected } });
-                AddLocal(scopeMembers, "KeyHolderLocal", new KeyHolder { Key = key });
+                AddLocal(scopeMembers, "KeyHolderLocal", new KeyHolder<object> { Key = key });
                 var evaluator = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""ObjectKeyDictionaryLocal""},{""getmember"":[{""ref"":""KeyHolderLocal""},""Key""]}]}", condition: null);
 
                 var result = evaluator.Evaluate(scopeMembers);
@@ -6603,6 +6600,25 @@ namespace Datadog.Trace.Tests.Debugger
                 countedKeys.Reads.Should().Be(1);
             }
 
+            [Fact]
+            public void ProbeExpressionParser_KeysComputedFromPreviousLookups_GrowLinearly()
+            {
+                // Each key is an operation over the previous lookup, so it carries that lookup's checks into its own.
+                var key = @"{""ref"":""KeyLocal""}";
+                List<int> sizes = [];
+                for (var level = 0; level < 6; level++)
+                {
+                    key = @"{""substring"":[{""index"":[{""ref"":""SafeDictionaryLocal""}," + key + @"]},0,1]}";
+                    var compiled = ProbeExpressionParser<string>.ParseExpression(@"{""index"":[{""ref"":""SafeDictionaryLocal""}," + key + "]}", CreateScopeMembers());
+                    compiled.Errors.Should().BeNullOrEmpty();
+                    var counter = new NodeCounter();
+                    counter.Visit(compiled.ParsedExpression);
+                    sizes.Add(counter.Nodes);
+                }
+
+                sizes.Zip(sizes.Skip(1), (smaller, larger) => larger - smaller).Distinct().Should().ContainSingle();
+            }
+
             [Theory]
             [MemberData(nameof(RedactedDictionaryValueHoles))]
             public void ProbeExpressionParser_DictionaryIteratorValue_RedactsIndexAndNestedPredicates(string json)
@@ -6616,10 +6632,11 @@ namespace Datadog.Trace.Tests.Debugger
                 EvaluateCompiledWithRedaction(sensitiveCompiled, scopeMembers).Should().Be((false, false));
                 publicCompiled.Errors.Should().BeNullOrEmpty();
                 sensitiveCompiled.Errors.Should().BeNullOrEmpty();
+                KeyCheckCounter.Count(sensitiveCompiled.ParsedExpression).CallsTo(IsRedactedStringKey).Should().Be(1);
             }
 
             // @value is guarded by its key, checked as an index key of the declared key type, an object key also by its
-            // runtime type.
+            // runtime type when its declared type can hold a redacted one.
             [Theory]
             [MemberData(nameof(IteratedDictionaries))]
             public void ProbeExpressionParser_IteratorValue_IsGuardedByTheCheckOfItsDeclaredKeyType(object dictionary, bool isRedacted, string keyCheck)
@@ -6634,7 +6651,7 @@ namespace Datadog.Trace.Tests.Debugger
                 var counter = KeyCheckCounter.Count(compiled.ParsedExpression);
                 counter.CallsTo(IsRedactedStringKey).Should().Be(keyCheck == IsRedactedStringKey ? 1 : 0);
                 counter.CallsTo(IsRedactedEntryKey).Should().Be(keyCheck == IsRedactedEntryKey ? 1 : 0);
-                counter.CallsTo(IsRedactedObjectKey).Should().Be(0);
+                counter.CallsTo(IsRedactedObjectKey).Should().Be(keyCheck == IsRedactedObjectKey ? 1 : 0);
             }
 
             // A key type that can't be matched by name adds no name check, but an iterated key of that type can still have a
@@ -6643,29 +6660,21 @@ namespace Datadog.Trace.Tests.Debugger
             [CombinatorialData]
             public void ProbeExpressionParser_IteratorValueUnderCustomKeyType_IsGuardedOnlyByTheKeyRuntimeType(bool isRedactedKeyType)
             {
-                Redaction.Instance.ResetInstance();
-                try
-                {
-                    Redaction.Instance.SetConfig([], [], [typeof(SecretKey).FullName]);
-                    var scopeMembers = CreateScopeMembers();
-                    var key = isRedactedKeyType ? new SecretKey() : new CustomKey();
-                    AddLocal(scopeMembers, "CustomKeyDictionaryLocal", new Dictionary<CustomKey, string> { { key, Secret } });
+                Redaction.Instance.SetConfig([], [], [typeof(SecretKey).FullName]);
+                var scopeMembers = CreateScopeMembers();
+                var key = isRedactedKeyType ? new SecretKey() : new CustomKey();
+                AddLocal(scopeMembers, "CustomKeyDictionaryLocal", new Dictionary<CustomKey, string> { { key, Secret } });
 
-                    var compiled = ProbeExpressionParser<bool>.ParseExpression(@"{""any"":[{""ref"":""CustomKeyDictionaryLocal""},{""eq"":[""@value"",""TOP_SECRET_VALUE""]}]}", scopeMembers);
+                var compiled = ProbeExpressionParser<bool>.ParseExpression(@"{""any"":[{""ref"":""CustomKeyDictionaryLocal""},{""eq"":[""@value"",""TOP_SECRET_VALUE""]}]}", scopeMembers);
 
-                    EvaluateCompiledWithRedaction(compiled, scopeMembers).Should().Be((!isRedactedKeyType, false));
-                    compiled.Errors.Should().BeNullOrEmpty();
-                    var counter = KeyCheckCounter.Count(compiled.ParsedExpression);
-                    counter.CallsTo(IsRedactedEntryKey).Should().Be(0);
-                    counter.CallsTo(IsRedactedObjectKey).Should().Be(0);
+                EvaluateCompiledWithRedaction(compiled, scopeMembers).Should().Be((!isRedactedKeyType, false));
+                compiled.Errors.Should().BeNullOrEmpty();
+                var counter = KeyCheckCounter.Count(compiled.ParsedExpression);
+                counter.CallsTo(IsRedactedEntryKey).Should().Be(0);
+                counter.CallsTo(IsRedactedObjectKey).Should().Be(0);
 
-                    // The key's runtime type is checked.
-                    counter.HasCheckState.Should().BeTrue();
-                }
-                finally
-                {
-                    Redaction.Instance.ResetInstance();
-                }
+                // The key's runtime type is checked.
+                counter.HasCheckState.Should().BeTrue();
             }
 
             [Theory]
@@ -6682,76 +6691,63 @@ namespace Datadog.Trace.Tests.Debugger
                 AssertRedactionError(result, expected == Redacted);
             }
 
+            // A boxed value type under an object key is checked by its runtime type. A key that is exactly an object can
+            // only be redacted by its declared type, which is checked when the expression compiles.
             [Theory]
-            [InlineData("BoolDictionaryLocal", @"""@value""")]
-            [InlineData("BoolDictionaryLocal", @"{""eq"":[""@value"",true]}")]
-            [InlineData("BoolListDictionaryLocal", @"{""index"":[""@value"",0]}")]
-            public void ProbeExpressionParser_BoolDictionaryValuePredicate_IsGuardedOnce(string dictionaryName, string predicateJson)
+            [CombinatorialData]
+            public void ProbeExpressionEvaluator_EntryUnderObjectKeyOfConfiguredType_IsRedacted(bool isPlainObjectKey, bool isKeyTypeRedacted)
             {
+                var key = isPlainObjectKey ? new object() : 1;
                 var scopeMembers = CreateScopeMembers();
-                var json = $$"""{ "any": [ { "filter": [ { "ref": "{{dictionaryName}}" }, { "eq": [ "@key", "__KEY__" ] } ] }, {{predicateJson}} ] }""";
+                AddLocal(scopeMembers, "EntryKeyDictionaryLocal", new Dictionary<object, string> { { key, Secret } });
+                if (isKeyTypeRedacted)
+                {
+                    Redaction.Instance.SetConfig([], [], [key.GetType().FullName]);
+                }
 
-                var publicCompiled = ProbeExpressionParser<bool>.ParseExpression(json.Replace("__KEY__", "public"), scopeMembers);
-                var sensitiveCompiled = ProbeExpressionParser<bool>.ParseExpression(json.Replace("__KEY__", "password"), scopeMembers);
+                var result = _tests.CreateTemplateEvaluator(
+                                       @"{""eq"":[{""getmember"":[{""index"":[{""filter"":[{""ref"":""EntryKeyDictionaryLocal""},{""isDefined"":""@it""}]},0]},""Value""]},""TOP_SECRET_VALUE""]}",
+                                       condition: null)
+                                   .Evaluate(scopeMembers);
 
-                EvaluateCompiledWithRedaction(publicCompiled, scopeMembers).Should().Be((true, false));
-                EvaluateCompiledWithRedaction(sensitiveCompiled, scopeMembers).Should().Be((false, false));
-                publicCompiled.Errors.Should().BeNullOrEmpty();
-                KeyCheckCounter.Count(sensitiveCompiled.ParsedExpression).CallsTo(IsRedactedStringKey).Should().Be(1);
+                result.Template.Should().Be("value=" + (isKeyTypeRedacted ? Redacted : "True"));
+                AssertRedactionError(result, isKeyTypeRedacted);
             }
 
-            // Nothing runs on a redacted value: a regex parse error, an out-of-range bound or index, or a missing key error
-            // would reveal it.
+            // Nothing runs on a value under a sensitive key: a regex parse error, an out-of-range bound or index, or a missing
+            // key error would reveal it.
             [Theory]
-            [InlineData(@"{""matches"":[""x"",{""index"":[{""ref"":""RegexDictionaryLocal""},{""ref"":""KeyLocal""}]}]}")]
-            [InlineData(@"{""startsWith"":[""TOP_SECRET_VALUE"",{""index"":[{""ref"":""PrefixDictionaryLocal""},{""ref"":""KeyLocal""}]}]}")]
-            [InlineData(@"{""eq"":[{""getmember"":[{""index"":[{""index"":[{""ref"":""EntryListDictionaryLocal""},{""ref"":""KeyLocal""}]},0]},""Key""]},""inner""]}")]
-            public void ProbeExpressionEvaluator_ConditionOnRedactedValue_ReportsOnlyTheRedaction(string json)
-            {
-                var result = _tests.CreateTemplateEvaluator(template: null, condition: json).Evaluate(CreateLeakScopeMembers());
+            [InlineData(@"{""matches"":[""x"",{""index"":[{""ref"":""RegexDictionaryLocal""},{""ref"":""KeyLocal""}]}]}", false, true)]
+            [InlineData(@"{""startsWith"":[""TOP_SECRET_VALUE"",{""index"":[{""ref"":""PrefixDictionaryLocal""},{""ref"":""KeyLocal""}]}]}", false, true)]
+            [InlineData(@"{""eq"":[{""getmember"":[{""index"":[{""index"":[{""ref"":""EntryListDictionaryLocal""},{""ref"":""KeyLocal""}]},0]},""Key""]},""inner""]}", false, true)]
 
-                result.Condition.Should().BeFalse();
-                result.HasConditionError.Should().BeTrue();
-                AssertRedactionError(result, isReported: true);
-            }
+            // In a predicate, such an entry doesn't match and isn't reported.
+            [InlineData(@"{""any"":[{""ref"":""RegexDictionaryLocal""},{""matches"":[""x"",""@value""]}]}", true, false)]
+            [InlineData(@"{""any"":[{""ref"":""BoolValueDictionaryLocal""},{""and"":[{""eq"":[""@key"",""password""]},""@value""]}]}", false, false)]
+            [InlineData(@"{""any"":[{""ref"":""BoolValueDictionaryLocal""},{""or"":[{""eq"":[""@key"",""none""]},""@value""]}]}", false, false)]
+            [InlineData(@"{""any"":[{""ref"":""PrefixDictionaryLocal""},{""startsWith"":[""TOP_SECRET_VALUE"",""@value""]}]}", false, false)]
+            [InlineData(@"{""any"":[{""ref"":""OutOfRangeDictionaryLocal""},{""eq"":[{""substring"":[""0123456789"",0,""@value""]},""012""]}]}", true, false)]
+            [InlineData(@"{""any"":[{""ref"":""InRangeDictionaryLocal""},{""eq"":[{""substring"":[""0123456789"",0,""@value""]},""""]}]}", false, false)]
+            [InlineData(@"{""any"":[{""ref"":""OutOfRangeDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""CollectionLocal""},""@value""]},""3rd item""]}]}", true, false)]
+            [InlineData(@"{""any"":[{""ref"":""InRangeDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""CollectionLocal""},""@value""]},""hello""]}]}", false, false)]
+            [InlineData(@"{""any"":[{""ref"":""KeyDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""MapLocal""},""@value""]},""v""]}]}", true, false)]
+            [InlineData(@"{""any"":[{""ref"":""KeyDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""SecretMapLocal""},""@value""]},""v""]}]}", false, false)]
+            [InlineData(@"{""any"":[{""ref"":""EntryListDictionaryLocal""},{""eq"":[{""getmember"":[{""index"":[""@value"",0]},""Key""]},""inner""]}]}", false, false)]
+            [InlineData(@"{""any"":[{""ref"":""EntryListDictionaryLocal""},{""eq"":[{""getmember"":[{""index"":[""@value"",0]},""Value""]},""TOP_SECRET_VALUE""]}]}", false, false)]
+            [InlineData(@"{""any"":[{""ref"":""EntryDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""Value""]},""TOP_SECRET_VALUE""]}]}", false, false)]
 
-            // In a predicate, an entry under a sensitive key doesn't match, and nothing that would reveal its value runs
-            // or is reported.
-            [Theory]
-            [InlineData(@"{""any"":[{""ref"":""RegexDictionaryLocal""},{""matches"":[""x"",""@value""]}]}", true)]
-            [InlineData(@"{""any"":[{""ref"":""BoolValueDictionaryLocal""},{""and"":[{""eq"":[""@key"",""password""]},""@value""]}]}", false)]
-            [InlineData(@"{""any"":[{""ref"":""BoolValueDictionaryLocal""},{""or"":[{""eq"":[""@key"",""none""]},""@value""]}]}", false)]
-            [InlineData(@"{""any"":[{""ref"":""PrefixDictionaryLocal""},{""startsWith"":[""TOP_SECRET_VALUE"",""@value""]}]}", false)]
-            [InlineData(@"{""any"":[{""ref"":""OutOfRangeDictionaryLocal""},{""eq"":[{""substring"":[""0123456789"",0,""@value""]},""012""]}]}", true)]
-            [InlineData(@"{""any"":[{""ref"":""InRangeDictionaryLocal""},{""eq"":[{""substring"":[""0123456789"",0,""@value""]},""""]}]}", false)]
-            [InlineData(@"{""any"":[{""ref"":""OutOfRangeDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""CollectionLocal""},""@value""]},""3rd item""]}]}", true)]
-            [InlineData(@"{""any"":[{""ref"":""InRangeDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""CollectionLocal""},""@value""]},""hello""]}]}", false)]
-            [InlineData(@"{""any"":[{""ref"":""KeyDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""MapLocal""},""@value""]},""v""]}]}", true)]
-            [InlineData(@"{""any"":[{""ref"":""KeyDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""SecretMapLocal""},""@value""]},""v""]}]}", false)]
-            [InlineData(@"{""any"":[{""ref"":""EntryListDictionaryLocal""},{""eq"":[{""getmember"":[{""index"":[""@value"",0]},""Key""]},""inner""]}]}", false)]
-            [InlineData(@"{""any"":[{""ref"":""EntryListDictionaryLocal""},{""eq"":[{""getmember"":[{""index"":[""@value"",0]},""Value""]},""TOP_SECRET_VALUE""]}]}", false)]
-            [InlineData(@"{""any"":[{""ref"":""EntryDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""Value""]},""TOP_SECRET_VALUE""]}]}", false)]
-            public void ProbeExpressionEvaluator_ConditionOverEntriesUnderSensitiveKeys_SkipsThemWithoutError(string json, bool expected)
+            // Values under public keys are unchanged.
+            [InlineData(@"{""matches"":[""x"",{""index"":[{""ref"":""RegexDictionaryLocal""},{""ref"":""PublicKeyLocal""}]}]}", true, false)]
+            [InlineData(@"{""startsWith"":[""nomatch_suffix"",{""index"":[{""ref"":""PrefixDictionaryLocal""},{""ref"":""PublicKeyLocal""}]}]}", true, false)]
+            [InlineData(@"{""eq"":[{""getmember"":[{""index"":[{""index"":[{""ref"":""EntryListDictionaryLocal""},{""ref"":""PublicKeyLocal""}]},0]},""Key""]},""other""]}", true, false)]
+            [InlineData(@"{""any"":[{""ref"":""PublicEntryDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""Value""]},""TOP_SECRET_VALUE""]}]}", true, false)]
+            public void ProbeExpressionEvaluator_ConditionOverValueThatAnErrorWouldReveal_RunsNothingOnItWhenRedacted(string json, bool expected, bool isReported)
             {
                 var result = _tests.CreateTemplateEvaluator(template: null, condition: json).Evaluate(CreateLeakScopeMembers());
 
                 result.Condition.Should().Be(expected);
-                result.HasConditionError.Should().BeFalse();
-                AssertRedactionError(result, isReported: false);
-            }
-
-            [Theory]
-            [InlineData(@"{""matches"":[""x"",{""index"":[{""ref"":""RegexDictionaryLocal""},{""ref"":""PublicKeyLocal""}]}]}")]
-            [InlineData(@"{""startsWith"":[""nomatch_suffix"",{""index"":[{""ref"":""PrefixDictionaryLocal""},{""ref"":""PublicKeyLocal""}]}]}")]
-            [InlineData(@"{""eq"":[{""getmember"":[{""index"":[{""index"":[{""ref"":""EntryListDictionaryLocal""},{""ref"":""PublicKeyLocal""}]},0]},""Key""]},""other""]}")]
-            [InlineData(@"{""any"":[{""ref"":""PublicEntryDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""Value""]},""TOP_SECRET_VALUE""]}]}")]
-            public void ProbeExpressionEvaluator_ConditionOnNonRedactedValue_IsUnchanged(string json)
-            {
-                var result = _tests.CreateTemplateEvaluator(template: null, condition: json).Evaluate(CreateLeakScopeMembers());
-
-                result.Condition.Should().BeTrue();
-                result.HasConditionError.Should().BeFalse();
-                AssertRedactionError(result, isReported: false);
+                result.HasConditionError.Should().Be(isReported);
+                AssertRedactionError(result, isReported);
             }
 
             [Theory]
@@ -6763,7 +6759,6 @@ namespace Datadog.Trace.Tests.Debugger
                 var result = _tests.CreateTemplateEvaluator(json, condition: null).Evaluate(CreateScopeMembers());
 
                 result.Template.Should().Be("value=" + expected);
-                result.HasConditionError.Should().BeFalse();
                 AssertRedactionError(result, expected == Redacted);
             }
 
@@ -6771,6 +6766,15 @@ namespace Datadog.Trace.Tests.Debugger
             [InlineData(@"{""any"":[{""ref"":""SafeDictionaryLocal""},{""eq"":[""@value"",""TOP_SECRET_VALUE""]}]}", false, false)]
             [InlineData(@"{""eq"":[{""getmember"":[{""index"":[{""filter"":[{""ref"":""SafeDictionaryLocal""},{""eq"":[""@key"",""password""]}]},0]},""Value""]},""TOP_SECRET_VALUE""]}", false, true)]
             [InlineData(@"{""any"":[{""filter"":[{""ref"":""SafeDictionaryLocal""},{""eq"":[""@key"",""public""]}]},{""eq"":[""@value"",""hello""]}]}", true, false)]
+
+            // Index keys read from the item.
+            [InlineData(@"{""any"":[{""ref"":""KeysLocal""},{""eq"":[{""index"":[{""ref"":""SafeDictionaryLocal""},""@it""]},""TOP_SECRET_VALUE""]}]}", false, false)]
+            [InlineData(@"{""any"":[{""ref"":""SafeDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""OtherDictionaryLocal""},""@key""]},""TOP_SECRET_VALUE""]}]}", false, false)]
+            [InlineData(@"{""any"":[{""ref"":""WrappedKeysLocal""},{""eq"":[{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""@it"",1,9]}]},""TOP_SECRET_VALUE""]}]}", false, false)]
+
+            // not doesn't turn the redacted default into a match.
+            [InlineData(@"{""not"":{""eq"":[{""index"":[{""ref"":""SafeDictionaryLocal""},{""index"":[{""ref"":""KeysLocal""},1]}]},""x""]}}", false, true)]
+            [InlineData(@"{""all"":[{""ref"":""SafeDictionaryLocal""},{""not"":{""eq"":[""@value"",""x""]}}]}", false, false)]
             public void ProbeExpressionEvaluator_ConditionOverSensitiveKeyValue_ReportsOnlyOutsidePredicates(string json, bool expected, bool isReported)
             {
                 var result = _tests.CreateTemplateEvaluator(template: null, condition: json).Evaluate(CreateScopeMembers());
@@ -6807,14 +6811,15 @@ namespace Datadog.Trace.Tests.Debugger
                 AssertCaptureFilterPredicateIsConstant(compiled.ParsedExpression);
             }
 
+            // The key is read through a member of its type: a local compiles with its value's runtime type, which drops Nullable.
             private static object[] Keyed<TKey>(TKey key)
             {
-                return [new Dictionary<TKey, string> { { key, "found" } }, key, typeof(TKey)];
+                return [new Dictionary<TKey, string> { { key, "found" } }, new KeyHolder<TKey> { Key = key }];
             }
 
             private static object[] EnumKeyed<TKey>(TKey key, string expected)
             {
-                return [new Dictionary<TKey, string> { { key, expected == Redacted ? Secret : expected } }, key, typeof(TKey), expected];
+                return [new Dictionary<TKey, string> { { key, expected == Redacted ? Secret : expected } }, new KeyHolder<TKey> { Key = key }, expected];
             }
 
             private static void AddLocal(MethodScopeMembers scopeMembers, string name, object value, Type type = null)
@@ -6823,7 +6828,7 @@ namespace Datadog.Trace.Tests.Debugger
             }
 
             // Constant keys, list indexes and keys that can't be a keyword add no runtime key check.
-            private static void AssertNoKeyCheck(System.Linq.Expressions.Expression expression)
+            private static void AssertNoKeyCheck(Expression expression)
             {
                 var counter = KeyCheckCounter.Count(expression);
                 counter.CallsTo(IsRedactedStringKey).Should().Be(0);
@@ -6839,6 +6844,8 @@ namespace Datadog.Trace.Tests.Debugger
                 AddLocal(scopeMembers, "HashtableLocal", new Hashtable { { "password", Secret }, { "public", publicValue } });
                 AddLocal(scopeMembers, "NestedDictionaryLocal", new Dictionary<string, List<string>> { { "password", [Secret] }, { "public", [publicValue] } });
                 AddLocal(scopeMembers, "IntKeyDictionaryLocal", new Dictionary<int, string> { { 1, "one" } });
+                AddLocal(scopeMembers, "IntKeyPairListLocal", new List<KeyValuePair<int, string>> { new(1, "one") });
+                AddLocal(scopeMembers, "IntKeyPairLocal", new KeyValuePair<int, string>(1, "one"));
                 AddLocal(scopeMembers, "KindDictionaryLocal", new Dictionary<CredentialKind, string> { { CredentialKind.Password, Secret } });
                 AddLocal(scopeMembers, "ObjectDictionaryLocal", new Dictionary<object, string> { { "password", Secret } });
                 AddLocal(scopeMembers, "BoolDictionaryLocal", new Dictionary<string, bool> { { "password", true }, { "public", true } });
@@ -6850,10 +6857,10 @@ namespace Datadog.Trace.Tests.Debugger
                 AddLocal(scopeMembers, "IndexLocal", 1);
                 AddLocal(scopeMembers, "NullKeyLocal", null, typeof(string));
                 AddLocal(scopeMembers, "NullKindLocal", null, typeof(CredentialKind?));
-                AddLocal(scopeMembers, "NullKeyHolderLocal", new KeyHolder());
+                AddLocal(scopeMembers, "NullKeyHolderLocal", new KeyHolder<object>());
                 AddLocal(scopeMembers, "MissingKeyLocal", "missing");
                 AddLocal(scopeMembers, "MissingKindLocal", CredentialKind.Public);
-                AddLocal(scopeMembers, "MissingKeyHolderLocal", new KeyHolder { Key = "missing" });
+                AddLocal(scopeMembers, "MissingKeyHolderLocal", new KeyHolder<object> { Key = "missing" });
                 return scopeMembers;
             }
 
@@ -6888,9 +6895,9 @@ namespace Datadog.Trace.Tests.Debugger
                 public int Id;
             }
 
-            private class KeyHolder
+            private class KeyHolder<TKey>
             {
-                public object Key { get; set; }
+                public TKey Key { get; set; }
             }
 
             private class CustomKey
@@ -6903,13 +6910,13 @@ namespace Datadog.Trace.Tests.Debugger
             }
 
             // Counts the distinct call sites of the runtime key checks, and finds whether a block declares a check state.
-            private sealed class KeyCheckCounter : System.Linq.Expressions.ExpressionVisitor
+            private sealed class KeyCheckCounter : ExpressionVisitor
             {
-                private readonly HashSet<System.Linq.Expressions.MethodCallExpression> _calls = [];
+                private readonly HashSet<MethodCallExpression> _calls = [];
 
                 internal bool HasCheckState { get; private set; }
 
-                internal static KeyCheckCounter Count(System.Linq.Expressions.Expression expression)
+                internal static KeyCheckCounter Count(Expression expression)
                 {
                     var counter = new KeyCheckCounter();
                     counter.Visit(expression);
@@ -6918,7 +6925,7 @@ namespace Datadog.Trace.Tests.Debugger
 
                 internal int CallsTo(string methodName) => _calls.Count(call => call.Method.Name == methodName);
 
-                protected override System.Linq.Expressions.Expression VisitMethodCall(System.Linq.Expressions.MethodCallExpression node)
+                protected override Expression VisitMethodCall(MethodCallExpression node)
                 {
                     if (node.Method.DeclaringType is { IsGenericType: true } declaringType &&
                         declaringType.GetGenericTypeDefinition() == typeof(ProbeExpressionParser<>))
@@ -6929,7 +6936,7 @@ namespace Datadog.Trace.Tests.Debugger
                     return base.VisitMethodCall(node);
                 }
 
-                protected override System.Linq.Expressions.Expression VisitBlock(System.Linq.Expressions.BlockExpression node)
+                protected override Expression VisitBlock(BlockExpression node)
                 {
                     HasCheckState |= node.Variables.Any(variable => variable.Name == ProbeExpressionParserHelper.RedactionCheckStateVariableName);
                     return base.VisitBlock(node);
@@ -7089,6 +7096,27 @@ namespace Datadog.Trace.Tests.Debugger
                 }
 
                 return base.VisitMethodCall(node);
+            }
+        }
+
+        private sealed class NodeCounter : ExpressionVisitor
+        {
+            internal int Nodes { get; private set; }
+
+            internal HashSet<string> Names { get; } = [];
+
+            public override Expression Visit(Expression node)
+            {
+                if (node is not null)
+                {
+                    Nodes++;
+                    if (node is ParameterExpression { Name: { } name })
+                    {
+                        Names.Add(name);
+                    }
+                }
+
+                return base.Visit(node);
             }
         }
 
