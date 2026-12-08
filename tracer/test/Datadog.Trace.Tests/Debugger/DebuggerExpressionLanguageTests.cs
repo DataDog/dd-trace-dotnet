@@ -3117,6 +3117,25 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
+        public void ProbeExpressionParser_ConstantKeyOutsideFoldAllowlist_IsEvaluatedAtRuntime()
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(
+                new ScopeMember(
+                    "SafeDictionaryLocal",
+                    typeof(Dictionary<string, string>),
+                    new Dictionary<string, string> { { typeof(string).FullName, "hello" } },
+                    ScopeMemberKind.Local));
+            const string json = @"{""index"":[{""ref"":""SafeDictionaryLocal""},{""typeof"":""abc""}]}";
+
+            var compiled = ProbeExpressionParser<string>.ParseExpression(json, scopeMembers);
+
+            EvaluateCompiled(compiled, scopeMembers).Should().Be("hello");
+            compiled.Errors.Should().BeNullOrEmpty();
+            compiled.ParsedExpression.ToReadableString().Should().Contain(@"""abc""");
+        }
+
+        [Fact]
         public void ProbeExpressionParser_RuntimeComputedKey_IsEvaluatedOnEachCall()
         {
             const string json = @"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[{""ref"":""KeyLocal""},1,7]}]}";
