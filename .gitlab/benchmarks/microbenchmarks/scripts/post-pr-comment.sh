@@ -10,7 +10,7 @@
 #
 # Optional:
 #   ARTIFACTS_DIR - Directory containing converted results (default: ./artifacts)
-#   UNCONFIDENCE_THRESHOLD - Threshold for flagging uncertain results (default: 5.0%)
+#   SIGNIFICANT_IMPACT_THRESHOLD - Threshold for flagging uncertain results (default: 5.0%)
 
 set -e
 
@@ -20,7 +20,7 @@ if [ "$CI_COMMIT_REF_NAME" = "master" ]; then
 fi
 
 ARTIFACTS_DIR="${ARTIFACTS_DIR:-./artifacts}"
-UNCONFIDENCE_THRESHOLD="${UNCONFIDENCE_THRESHOLD:-5.0}"
+SIGNIFICANT_IMPACT_THRESHOLD="${SIGNIFICANT_IMPACT_THRESHOLD:-5.0}"
 
 red='\033[1;91m'
 normal='\033[0m'
@@ -86,10 +86,13 @@ if [ ${#missing_baselines[@]} -gt 0 ]; then
 fi
 
 # Run comparison
-export UNCONFIDENCE_THRESHOLD
+export SIGNIFICANT_IMPACT_THRESHOLD
 
 echo "Comparing benchmark results..."
+# Improvement/regression PR comments cover allocated_mem only.
+# execution_time and throughput are covered by "Execution-Time Benchmarks Report" comments.
 benchmark_analyzer compare pairwise \
+    --metrics='["allocated_mem"]' \
     --baseline='{"baseline_or_candidate":"baseline"}' \
     --candidate='{"baseline_or_candidate":"candidate"}' \
     --format='md-nodejs' \

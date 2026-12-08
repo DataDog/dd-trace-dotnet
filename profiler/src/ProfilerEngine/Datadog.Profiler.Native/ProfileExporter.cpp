@@ -867,8 +867,8 @@ std::string ProfileExporter::GetMetadataJson() const
 //
 std::string ProfileExporter::GetInfoJson(std::string& runtimeId) const
 {
-    // in tests, the metadata provider might be null
-    if (_ssiManager == nullptr)
+    // in tests, the ssi manager or metadata provider might be null
+    if ((_ssiManager == nullptr) || (_metadataProvider == nullptr))
     {
         return "";
     }

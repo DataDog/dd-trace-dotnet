@@ -98,6 +98,9 @@
     <ClCompile Include="AdaptiveSamplerTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="AllocationsProviderTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="OpSysToolsTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
@@ -140,6 +143,15 @@
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\WindowsThreadInfo.cpp">
       <Filter>External Sources</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\WindowsThreadsCpuManager.cpp">
+      <Filter>External Sources</Filter>
+    </ClCompile>
+    <ClCompile Include="FrameStoreTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="StackSamplerLoopManagerTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="EnabledProfilersTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
@@ -167,6 +179,9 @@
       <Filter>Helpers</Filter>
     </ClCompile>
     <ClCompile Include="LinkedListTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="LiveObjectsProviderTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
     <ClCompile Include="CallstackTest.cpp">

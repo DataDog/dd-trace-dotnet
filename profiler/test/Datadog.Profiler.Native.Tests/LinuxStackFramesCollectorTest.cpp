@@ -32,6 +32,7 @@
 #include <signal.h>
 #include <sys/syscall.h>
 #include <thread>
+#include <unistd.h>
 #define _GNU_SOURCE
 #include <dlfcn.h>
 
@@ -166,8 +167,8 @@ public:
         _workerThread = std::make_unique<WorkerThread>(_stopWorker);
 
 #ifdef ARM64
-        _pMockProfilerInfo = new MockProfilerInfo();
-        _pManagedCodeCache = std::make_unique<ManagedCodeCache>(_pMockProfilerInfo, _metricsRegistry);
+        _pMockProfilerInfo = std::make_unique<testing::NiceMock<MockProfilerInfo>>();
+        _pManagedCodeCache = std::make_unique<ManagedCodeCache>(_pMockProfilerInfo.get(), _metricsRegistry);
         ASSERT_TRUE(_pManagedCodeCache->Initialize());
         _pUnwinder = std::make_unique<HybridUnwinder>(_pManagedCodeCache.get());
 #else
@@ -180,9 +181,7 @@ public:
         SignalHandlerForTest::_instance = std::make_unique<SignalHandlerForTest>();
         inside_wrapped_functions = 0;
 
-        auto [configuration, mockConfiguration] = CreateConfiguration();
-        _configuration = std::move(configuration);
-        _librariesInfoCache = std::make_unique<LibrariesInfoCache>(_configuration.get(), MemoryResourceManager::GetDefault(), _metricsRegistry);
+        _librariesInfoCache = std::make_unique<LibrariesInfoCache>(&_configuration, MemoryResourceManager::GetDefault(), _metricsRegistry);
         _librariesInfoCache->Start();
     }
 
@@ -197,14 +196,11 @@ public:
         sigaction(SIGUSR1, &_oldAction, nullptr);
         inside_wrapped_functions = 0;
         _librariesInfoCache->Stop();
+        _librariesInfoCache.reset();
         _pUnwinder.reset();
 #ifdef ARM64
         _pManagedCodeCache.reset();
-        if (_pMockProfilerInfo != nullptr)
-        {
-            _pMockProfilerInfo->Release();
-            _pMockProfilerInfo = nullptr;
-        }
+        _pMockProfilerInfo.reset();
 #endif
     }
 
@@ -376,11 +372,11 @@ private:
     std::promise<void> _callbackCalledPromise;
     std::future<void> _callbackCalledFuture;
     std::unique_ptr<WorkerThread> _workerThread;
-    std::unique_ptr<LibrariesInfoCache> _librariesInfoCache;
-    std::unique_ptr<IConfiguration> _configuration;
+    testing::NiceMock<MockConfiguration> _configuration;
     MetricsRegistry _metricsRegistry;
+    std::unique_ptr<LibrariesInfoCache> _librariesInfoCache;
 #ifdef ARM64
-    MockProfilerInfo* _pMockProfilerInfo = nullptr;
+    std::unique_ptr<testing::NiceMock<MockProfilerInfo>> _pMockProfilerInfo;
     std::unique_ptr<ManagedCodeCache> _pManagedCodeCache;
 #endif
     std::unique_ptr<IUnwinder> _pUnwinder;
@@ -391,11 +387,11 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckSamplingThreadCollectCallStack)
 {
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     auto* threadInfo = GetWorkerThreadInfo();
 
@@ -415,11 +411,11 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckSamplingThreadCollectCallStackWith
 {
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     auto* threadInfo = GetWorkerThreadInfo();
 
@@ -441,11 +437,11 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckCollectionAbortIfInPthreadCreateCa
 
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     auto* threadInfo = GetWorkerThreadInfo();
 
@@ -462,11 +458,11 @@ TEST_F(LinuxStackFramesCollectorFixture, MustNotCollectIfUnknownThreadId)
 {
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     // Unknown thread
     auto threadInfo = ManagedThreadInfo((ThreadID)0, nullptr);
@@ -486,11 +482,11 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckProfilerSignalHandlerIsRestoredIfA
     // 1st setup the signal handler
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     // Validate the profiler is working correctly
     auto* threadInfo = GetWorkerThreadInfo();
@@ -550,11 +546,11 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckProfilerHandlerIsInstalledCorrectl
     // 2nd install profiler handler
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     std::uint32_t hr;
     StackSnapshotResultBuffer* buffer;
@@ -592,11 +588,11 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckProfilerHandlerIsInstalledCorrectl
     // 2nd install profiler handler
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     std::uint32_t hr;
     StackSnapshotResultBuffer* buffer;
@@ -634,11 +630,11 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckProfilerHandlerIsInstalledCorrectl
     // 2nd install profiler handler
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     std::uint32_t hr;
     StackSnapshotResultBuffer* buffer;
@@ -674,20 +670,19 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckNoCrashIfPreviousHandlerWasMarkedA
     // create collector to setup profiler signal handler
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     EXPECT_EQ(sigaction(SIGUSR1, nullptr, &currentAction), 0) << "Unable to get current action.";
     EXPECT_NE(currentAction.sa_handler, SIG_DFL);
     EXPECT_NE(currentAction.sa_handler, SIG_IGN);
 
     SendSignal();
-    // safe to release the pointer on the configuration
-    // This prevents the GTest leak detector to fail the test
-    EXPECT_EXIT(configuration.reset(); exit(WasCallbackCalled() ? 1 : 0), testing::ExitedWithCode(0), "");
+    // Use _exit so the death-test child skips parent GMock atexit leak verification
+    EXPECT_EXIT(_exit(WasCallbackCalled() ? 1 : 0), testing::ExitedWithCode(0), "");
 }
 
 TEST_F(LinuxStackFramesCollectorFixture, CheckThatProfilerHandlerAndOtherHandlerStopCallingEachOther)
@@ -698,11 +693,11 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckThatProfilerHandlerAndOtherHandler
     // 2nd setup the signal handler (which will points to the custom handler)
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     // 3rd now point to the profiler handler
     InstallHandler(SA_SIGINFO, true);
@@ -735,31 +730,30 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckNoCrashIfNoPreviousHandlerInstalle
     // create collector to setup profiler signal handler
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     EXPECT_EQ(sigaction(SIGUSR1, nullptr, &currentAction), 0) << "Unable to get current action.";
     EXPECT_NE(currentAction.sa_handler, SIG_DFL);
     EXPECT_NE(currentAction.sa_handler, SIG_IGN);
 
     SendSignal();
-    // safe to release the pointer on the configuration
-    // This prevents the GTest leak detector to fail the test
-    EXPECT_EXIT(configuration.reset(); exit(WasCallbackCalled() ? 1 : 0), testing::ExitedWithCode(0), "");
+    // Use _exit so the death-test child skips parent GMock atexit leak verification
+    EXPECT_EXIT(_exit(WasCallbackCalled() ? 1 : 0), testing::ExitedWithCode(0), "");
 }
 
 TEST_F(LinuxStackFramesCollectorFixture, CheckTheProfilerStopWorkingIfSignalHandlerKeepsChanging)
 {
     auto* signalManager = GetSignalManager();
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> configuration;
 
     CallstackProvider p(MemoryResourceManager::GetDefault());
     MetricsRegistry metricsRegistry;
-    auto collector = CreateStackFramesCollector(signalManager, configuration.get(), &p, metricsRegistry, GetUnwinder());
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
 
     auto* threadInfo = GetWorkerThreadInfo();
     std::uint32_t hr;
@@ -806,6 +800,42 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckTheProfilerStopWorkingIfSignalHand
         ASSERT_DURATION_LE(100ms, buffer = collector.CollectStackSample(threadInfo, &hr));
         EXPECT_EQ(hr, E_FAIL);
     }
+}
+
+TEST_F(LinuxStackFramesCollectorFixture, AllowSelfCollectWhenSignalProfilingDisabled)
+{
+    auto* signalManager = GetSignalManager();
+    testing::NiceMock<MockConfiguration> configuration;
+
+    CallstackProvider p(MemoryResourceManager::GetDefault());
+    MetricsRegistry metricsRegistry;
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
+
+    // Install a custom SIGUSR1 handler after collector setup so any SIGUSR1 sent would trigger WasCallbackCalled().
+    InstallHandler(SA_SIGINFO);
+
+    // Self-collection (synchronous unwinding on the current thread, e.g. ExceptionsProvider) must still work.
+    auto selfThreadInfo = ManagedThreadInfo::CreateForTest(OpSysTools::GetThreadId());
+    pthread_attr_t attr;
+    if (pthread_getattr_np(pthread_self(), &attr) == 0)
+    {
+        void* stackAddr = nullptr;
+        size_t stackSize = 0;
+        if (pthread_attr_getstack(&attr, &stackAddr, &stackSize) == 0)
+        {
+            auto stackBase = reinterpret_cast<std::uintptr_t>(stackAddr);
+            selfThreadInfo->SetStackBounds(stackBase, stackBase + stackSize);
+        }
+        pthread_attr_destroy(&attr);
+    }
+    selfThreadInfo->DisableSignalProfiling();
+
+    std::uint32_t hr = E_FAIL;
+    collector.PrepareForNextCollection();
+    auto* buffer = collector.CollectStackSample(selfThreadInfo.get(), &hr);
+    EXPECT_EQ(hr, S_OK);
+    EXPECT_GT(buffer->GetFramesCount(), 0);
+    EXPECT_FALSE(WasCallbackCalled());
 }
 
 #endif

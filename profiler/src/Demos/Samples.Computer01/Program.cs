@@ -46,6 +46,7 @@ namespace Samples.Computer01
         AppDomainCrash,
         ReferenceChain,  // parameter = scenario number (1-7)
         TieredCompilation,
+        FailedAllocations,
     }
 
     public class Program
@@ -88,6 +89,7 @@ namespace Samples.Computer01
             // 30: appdomain crash (.NET Framework)
             // 31: reference chain scenarios
             // 32: tiered compilation hot worker (Tier 1)
+            // 33: allocations that fail with a caught OutOfMemoryException (needs a GC heap hard limit)
             //
             Console.WriteLine($"{Environment.NewLine}Usage:{Environment.NewLine} > {Process.GetCurrentProcess().ProcessName} " +
             $"[--service] [--iterations <number of iterations to execute>] " +

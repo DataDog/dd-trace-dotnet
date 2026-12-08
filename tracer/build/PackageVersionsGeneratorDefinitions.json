@@ -510,6 +510,17 @@
     ]
   },
   {
+    "IntegrationName": "SystemDataSqlite",
+    "SampleProjectName": "Samples.SQLite.Core",
+    "NugetPackageSearchName": "System.Data.SQLite",
+    "MinVersion": "1.0.117",
+    "MaxVersionExclusive": "3.0.0",
+    "SpecificVersions": [
+      "1.0.117",
+      "2.*.*"
+    ]
+  },
+  {
     "IntegrationName": "XUnit",
     "SampleProjectName": "Samples.XUnitTests",
     "NugetPackageSearchName": "xunit",
