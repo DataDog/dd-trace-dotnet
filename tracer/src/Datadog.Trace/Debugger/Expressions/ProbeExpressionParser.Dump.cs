@@ -73,6 +73,11 @@ internal partial class ProbeExpressionParser<T>
         return definition == typeof(IDictionary<,>) || definition == typeof(IReadOnlyDictionary<,>);
     }
 
+    private static bool IsDictionaryEntryEnumerable(Type type)
+    {
+        return type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>) && IsDictionaryEntryType(type.GetGenericArguments()[0]);
+    }
+
     // Message and StackTrace are virtual, so they run only on a CoreLib runtime type. AggregateException and
     // ArgumentOutOfRangeException also format values in their Message and are still called.
     private static bool CanCallExceptionMembers(Type exceptionType)
@@ -154,7 +159,7 @@ internal partial class ProbeExpressionParser<T>
             return DumpRuntimeValueExpression(
                 expression,
                 nullDump,
-                value => DumpIfRuntimeTypeAllows(Expression.TypeEqual(value, type), Expression.Call(value, toStringMethod), value, scopeMembers),
+                value => Expression.Condition(Expression.TypeEqual(value, type), Expression.Call(value, toStringMethod), DumpFieldsOrKeyValueExpression(value, type, scopeMembers)),
                 scopeMembers);
         }
 
@@ -171,16 +176,7 @@ internal partial class ProbeExpressionParser<T>
         if (IsDictionaryDumpType(type))
         {
             // The declared type may be an interface over a customer dictionary, or a wrapper such as ReadOnlyDictionary.
-            var dumpEntriesMethod = GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(DumpCollection), [typeof(object), typeof(Type)]);
-            return DumpRuntimeValueExpression(
-                expression,
-                nullDump,
-                value => DumpIfRuntimeTypeAllows(
-                    Expression.Call(GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsSupportedDictionary), [typeof(object)]), value),
-                    Expression.Call(Expression.Constant(this), dumpEntriesMethod, value, Expression.Constant(typeof(IDictionary))),
-                    value,
-                    scopeMembers),
-                scopeMembers);
+            return DumpRuntimeValueExpression(expression, nullDump, value => DumpFieldsOrKeyValueExpression(value, type, scopeMembers), scopeMembers);
         }
 
         if (type.IsArray)
@@ -195,11 +191,10 @@ internal partial class ProbeExpressionParser<T>
             return DumpRuntimeValueExpression(
                 expression,
                 nullDump,
-                value => DumpIfRuntimeTypeAllows(
+                value => Expression.Condition(
                     Expression.Call(GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsSupportedCollection), [typeof(object)]), value),
                     DumpCollectionExpression(value, type, scopeMembers),
-                    value,
-                    scopeMembers),
+                    DumpFieldsOrKeyValueExpression(value, type, scopeMembers)),
                 scopeMembers);
         }
 
@@ -211,21 +206,54 @@ internal partial class ProbeExpressionParser<T>
             return DumpRuntimeValueExpression(
                 expression,
                 nullDump,
-                value => Expression.Condition(Expression.Call(isRedactedEntryMethod, value), Expression.Constant(RedactedValueDump), DumpFieldsExpression(value, scopeMembers)),
+                value => Expression.Condition(Expression.Call(isRedactedEntryMethod, value), Expression.Constant(RedactedValueDump), DumpFieldsOrKeyValueExpression(value, type, scopeMembers)),
                 scopeMembers);
         }
 
-        return DumpRuntimeValueExpression(expression, nullDump, value => DumpFieldsExpression(value, scopeMembers), scopeMembers);
+        return DumpRuntimeValueExpression(expression, nullDump, value => DumpFieldsOrKeyValueExpression(value, type, scopeMembers), scopeMembers);
     }
 
-    // Any runtime type that isAllowed rejects gets its fields dumped, the same output a root local of that type gets.
-    private ConditionalExpression DumpIfRuntimeTypeAllows(Expression isAllowed, Expression dumpAllowed, Expression value, List<ParameterExpression> scopeMembers)
+    private Expression DumpFieldsOrKeyValueExpression(ParameterExpression value, Type declaredType, List<ParameterExpression> scopeMembers)
     {
-        return Expression.Condition(isAllowed, dumpAllowed, DumpFieldsExpression(value, scopeMembers));
+        // A sealed declared type is the runtime type, except that a Nullable holds its underlying type.
+        var type = Nullable.GetUnderlyingType(declaredType) ?? declaredType;
+        if (type.IsSealed && !IsMicrosoftKeyValueCollection(type))
+        {
+            return DumpFieldsExpression(value, scopeMembers);
+        }
+
+        var dumpKeyValueCollection = Expression.Call(
+            Expression.Constant(this),
+            GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(DumpKeyValueCollection), [typeof(object), typeof(Type)]),
+            value,
+            Expression.Constant(type, typeof(Type)));
+        return Expression.Coalesce(dumpKeyValueCollection, DumpFieldsExpression(value, scopeMembers));
+    }
+
+    // A dictionary snapshot capture supports is enumerated, and another Microsoft key-value collection shows the
+    // declared type name. Any other runtime type returns null and gets its fields dumped.
+    private string DumpKeyValueCollection(object value, Type declaredType)
+    {
+        if (Redaction.IsSupportedDictionary(value))
+        {
+            return DumpCollection(value, typeof(IDictionary));
+        }
+
+        return IsMicrosoftKeyValueCollection(value.GetType()) ? declaredType.FullName : null;
+    }
+
+    // A field dump can print a key-value collection's values apart from their keys, so key redaction can't apply:
+    // SortedList and FrozenDictionary keep their values in arrays, and the state of a log call in an object array.
+    // Every one is IEnumerable, which skips the interface scan for most other types.
+    private bool IsMicrosoftKeyValueCollection(Type type)
+    {
+        return IsMicrosoftType(type) &&
+               typeof(IEnumerable).IsAssignableFrom(type) &&
+               (typeof(IDictionary).IsAssignableFrom(type) || type.GetInterfaces().Any(IsDictionaryEntryEnumerable));
     }
 
     // DumpCollectionExpression takes the first generic argument as the item type, which is the key type for a
-    // dictionary, so any declared dictionary type is dumped by DumpCollection instead.
+    // dictionary, so a dictionary type never goes through it.
     private bool IsDictionaryDumpType(Type type)
     {
         return IsSafeNonGenericDictionary(type) ||
