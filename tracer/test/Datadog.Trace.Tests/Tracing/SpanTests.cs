@@ -18,6 +18,7 @@ using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
+using Datadog.Trace.Tests.Agent.MessagePack;
 using Datadog.Trace.Tests.Util;
 using FluentAssertions;
 using Moq;
@@ -552,14 +553,14 @@ namespace Datadog.Trace.Tests
             {
                 span.GetTag(Tags.ErrorMsg).Should().BeNull();
                 span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
-                CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(0);
+                SpanMessagePackFormatterTests.CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(0);
                 serialized[0].Tags.Should().NotContainKey(Tags.ErrorMsg);
             }
             else
             {
                 span.GetTag(Tags.ErrorMsg).Should().Be("boom");
                 span.Tags.GetTag(Tags.ErrorMsg).Should().Be("boom");
-                CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(1);
+                SpanMessagePackFormatterTests.CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(1);
                 serialized[0].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("boom");
             }
         }
@@ -722,48 +723,6 @@ namespace Datadog.Trace.Tests
             ev.Attributes.Should().Contain(a => a.Key == "exception.type" && (string)a.Value == exception.GetType().ToString());
             ev.Attributes.Should().Contain(a => a.Key == "exception.message" && (string)a.Value == exception.Message);
             ev.Attributes.Should().Contain(a => a.Key == "exception.stacktrace" && (string)a.Value == exception.ToString());
-        }
-
-        private static int CountMetaKeyOccurrences(byte[] bytes, int length, string targetKey)
-        {
-            var offset = 0;
-            var spanCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadArrayHeader(bytes, offset, out var readSize);
-            offset += readSize;
-            var occurrences = 0;
-
-            for (var s = 0; s < spanCount; s++)
-            {
-                var fieldCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadMapHeader(bytes, offset, out readSize);
-                offset += readSize;
-                for (var f = 0; f < fieldCount; f++)
-                {
-                    var fieldName = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadString(bytes, offset, out readSize);
-                    offset += readSize;
-                    if (fieldName == "meta")
-                    {
-                        var metaCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadMapHeader(bytes, offset, out readSize);
-                        offset += readSize;
-                        for (var m = 0; m < metaCount; m++)
-                        {
-                            var metaKey = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadString(bytes, offset, out readSize);
-                            offset += readSize;
-                            if (metaKey == targetKey)
-                            {
-                                occurrences++;
-                            }
-
-                            offset += Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadNextBlock(bytes, offset);
-                        }
-                    }
-                    else
-                    {
-                        offset += Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadNextBlock(bytes, offset);
-                    }
-                }
-            }
-
-            offset.Should().Be(length);
-            return occurrences;
         }
 
         private static Span CreateSpan(bool openTelemetrySemanticsEnabled = false)

@@ -939,7 +939,7 @@ public class SpanMessagePackFormatterTests
         ciKeyCapture.ObservedKeys.Should().Contain(Tags.ErrorMsg);
     }
 
-    private static int CountMetaKeyOccurrences(byte[] bytes, int length, string targetKey)
+    internal static int CountMetaKeyOccurrences(byte[] bytes, int length, string targetKey)
     {
         var offset = 0;
         var spanCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadArrayHeader(bytes, offset, out var readSize);
