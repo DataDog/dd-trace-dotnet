@@ -45,6 +45,11 @@ namespace Datadog.Trace.Debugger.Snapshots
         // Captured types are usually a few hundred per process, so 2048 leaves ample headroom.
         private const int MaxCachedTypes = 2048;
 
+        // Captured exception types are far fewer than captured types.
+        private const int MaxCachedExceptionTypes = 256;
+
+        private const int MessageGetterIndex = 0;
+
         // Longer names are still checked but never cached, so large customer strings are not retained.
         [TestingAndPrivateOnly]
         internal const int MaxCachedNameLength = 512;
@@ -108,6 +113,17 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         // Its Message formats UnmatchedValue. It's looked up by name because .NET Framework doesn't have it.
         private static readonly Type? SwitchExpressionExceptionType = CoreLibAssembly.GetType("System.Runtime.CompilerServices.SwitchExpressionException");
+
+        private static readonly MethodInfo[] ExceptionGetters =
+        [
+            typeof(Exception).GetProperty(nameof(Exception.Message))!.GetMethod!,
+            typeof(Exception).GetProperty(nameof(Exception.StackTrace))!.GetMethod!,
+            typeof(Exception).GetProperty(nameof(Exception.Source))!.GetMethod!,
+            typeof(Exception).GetProperty(nameof(Exception.HelpLink))!.GetMethod!
+        ];
+
+        // For each of ExceptionGetters, whether an exception type's override of that getter is declared outside CoreLib.
+        private static readonly RedactionCache<Type>[] ExceptionGetterOverrideCaches = Array.ConvertAll(ExceptionGetters, _ => new RedactionCache<Type>(MaxCachedExceptionTypes));
 
         private static Redaction _instance = new();
 
@@ -260,30 +276,82 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal static bool IsValueSafeToCallToString(object? value) => value is not null && IsSafeToCallToString(value.GetType());
 
         /// <summary>
-        /// Whether the virtual members of <see cref="Exception"/>, such as Message and StackTrace, run no customer code on
-        /// <paramref name="exception"/>: its runtime type is in CoreLib, and its Message doesn't format a customer value.
+        /// Whether calling <paramref name="getter"/>, an overridable getter of <see cref="Exception"/> such as get_Message,
+        /// on <paramref name="exception"/> runs no customer code: the override that runs is CoreLib's, and doesn't format a
+        /// customer value. Getters other than Message, StackTrace, Source and HelpLink are refused.
         /// </summary>
-        internal static bool CanCallExceptionMembers(Exception exception)
+        internal static bool CanCallExceptionGetter(Exception exception, MethodInfo getter)
         {
-            var type = exception.GetType();
-            if (!ReferenceEquals(type.Assembly, CoreLibAssembly) || ReferenceEquals(type, SwitchExpressionExceptionType))
+            for (var i = 0; i < ExceptionGetters.Length; i++)
+            {
+                if (ExceptionGetters[i].Name == getter.Name)
+                {
+                    return CanCallExceptionGetter(exception, i);
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool CanCallExceptionMessage(Exception exception) => CanCallExceptionGetter(exception, MessageGetterIndex);
+
+        internal static string? GetExceptionMessage(Exception exception)
+        {
+            return CanCallExceptionMessage(exception) ? exception.Message : ExceptionMessageField?.GetValue(exception) as string;
+        }
+
+        private static bool CanCallExceptionGetter(Exception exception, int getterIndex)
+        {
+            if (IsGetterOverriddenOutsideCoreLib(exception, getterIndex))
             {
                 return false;
+            }
+
+            if (getterIndex != MessageGetterIndex)
+            {
+                return true;
             }
 
             return exception switch
             {
                 // On .NET Core, Message reads the Message of each loader or inner exception.
                 ReflectionTypeLoadException or AggregateException => false,
-                // Message formats ActualValue.
-                ArgumentOutOfRangeException { ActualValue: { } actualValue } => IsValueSafeToCallToString(actualValue),
-                _ => true,
+                // Message formats the actual value. A subclass can override ActualValue, so it's read only on CoreLib's type.
+                ArgumentOutOfRangeException outOfRange => ReferenceEquals(outOfRange.GetType().Assembly, CoreLibAssembly) &&
+                                                          (outOfRange.ActualValue is not { } actualValue || IsValueSafeToCallToString(actualValue)),
+                _ => !ReferenceEquals(exception.GetType(), SwitchExpressionExceptionType),
             };
         }
 
-        internal static string? GetExceptionMessage(Exception exception)
+        private static bool IsGetterOverriddenOutsideCoreLib(Exception exception, int getterIndex)
         {
-            return CanCallExceptionMembers(exception) ? exception.Message : ExceptionMessageField?.GetValue(exception) as string;
+            var type = exception.GetType();
+            ref var cacheField = ref ExceptionGetterOverrideCaches[getterIndex];
+            var cache = Volatile.Read(ref cacheField);
+            if (cache.TryGetValue(type, out var overridden))
+            {
+                return overridden;
+            }
+
+            // A delegate binds to the method that a virtual call reaches, without running it. That finds an override even
+            // when it has another name in IL.
+            var target = Delegate.CreateDelegate(typeof(Func<string>), exception, ExceptionGetters[getterIndex]).Method;
+            overridden = !ReferenceEquals(target.DeclaringType?.Assembly, CoreLibAssembly);
+            AddUnlessCollectible(cache, ref cacheField, type, overridden);
+            return overridden;
+        }
+
+        private static void AddUnlessCollectible(RedactionCache<Type> cache, ref RedactionCache<Type> cacheField, Type type, bool value)
+        {
+#if NETCOREAPP3_1_OR_GREATER
+            // Caching a collectible type would keep its AssemblyLoadContext from unloading.
+            if (type.IsCollectible)
+            {
+                return;
+            }
+#endif
+
+            cache.AddOrReplace(ref cacheField, type, value);
         }
 
         /// <summary>
@@ -430,15 +498,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             }
 
             redacted = inherited ? CheckForInheritedRedactedType(type) : CheckForRedactedType(type);
-#if NETCOREAPP3_1_OR_GREATER
-            // Caching a collectible type would keep its AssemblyLoadContext from unloading.
-            if (type.IsCollectible)
-            {
-                return redacted;
-            }
-#endif
-
-            cache.AddOrReplace(ref cacheField, type, redacted);
+            AddUnlessCollectible(cache, ref cacheField, type, redacted);
             return redacted;
         }
 

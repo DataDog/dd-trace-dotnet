@@ -41,7 +41,7 @@ Some debugger features exist to evaluate live runtime values, so they may execut
 - Special system-type selectors may read documented BCL properties, such as selected `System.Exception` and `System.Lazy<T>` properties.
 - Safe BCL `ToString()` calls may be used only for types allowed by `Redaction.IsSafeToCallToString()`.
 
-**Runtime type, not declared type.** Before enumerating a value, formatting it with `ToString()`, or reading `Exception.Message` or `Exception.StackTrace`, check its runtime type against the existing allowlists, such as `Redaction.IsSupportedCollection`, `Redaction.IsSafeToCallToString` and `Redaction.CanCallExceptionMembers`. Values read through members, fields, indexes, or interfaces keep their declared type, which can hide a customer subclass or implementation. The declared type settles the question only when it is sealed or a value type.
+**Runtime type, not declared type.** Before enumerating a value, formatting it with `ToString()`, or reading `Exception.Message` or `Exception.StackTrace`, check its runtime type with the existing helpers, such as `Redaction.IsSupportedCollection`, `Redaction.IsSafeToCallToString` and `Redaction.CanCallExceptionGetter`. Values read through members, fields, indexes, or interfaces keep their declared type, which can hide a customer subclass or implementation. The declared type settles the question only when it is sealed or a value type.
 
 Capture paths must not silently broaden default capture to execute customer code. When a value is useful but would require disallowed customer-code execution, prefer omitting that value and reporting a `notCapturedReason` over executing the code.
 

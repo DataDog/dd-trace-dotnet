@@ -21,11 +21,11 @@ namespace Datadog.Trace.Debugger.Snapshots
             nameof(Exception.HelpLink),
             nameof(Exception.Source));
 
-        // When the overridable members could run customer code, the serializer doesn't call them, so the message is also read
-        // from its field.
         private static readonly MemberInfo[] MembersWithMessageField = Redaction.ExceptionMessageField is { } messageField
             ? [.. Members, messageField]
             : Members;
+
+        private static readonly string MessageFieldName = Redaction.ExceptionMessageField?.Name;
 
         internal override bool IsApplicable(Type type)
         {
@@ -37,11 +37,15 @@ namespace Datadog.Trace.Debugger.Snapshots
             object source,
             CancellationTokenSource cts)
         {
-            var members = source is Exception exception && Redaction.CanCallExceptionMembers(exception) ? Members : MembersWithMessageField;
-
             // Remove the fields declared on System.Exception - they are not interesting.
             var fields = base.GetFieldsAndProps(type, source, cts)
                              .Where(b => b.DeclaringType != typeof(Exception));
+
+            // When Message could run customer code, the serializer doesn't call it, so the message is also read from its
+            // field, unless a subclass declares an instance field of that name.
+            var members = source is Exception exception && !Redaction.CanCallExceptionMessage(exception) && !fields.Any(field => field is FieldInfo { IsStatic: false } && field.Name == MessageFieldName)
+                              ? MembersWithMessageField
+                              : Members;
 
             return members.Concat(fields);
         }

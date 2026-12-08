@@ -543,7 +543,7 @@ namespace Datadog.Trace.Tests.Debugger
             redaction.SetConfig([], [], [typeof(IRedactedMarker).FullName]);
 
             redaction.IsRedactedTypeOrInherited(typeof(MarkedSecret)).Should().BeTrue();
-            redaction.CachedTypesCount.Should().Be(0);
+            redaction.IsRedactedType(typeof(MarkedSecret)).Should().BeFalse();
         }
 
         [Fact]

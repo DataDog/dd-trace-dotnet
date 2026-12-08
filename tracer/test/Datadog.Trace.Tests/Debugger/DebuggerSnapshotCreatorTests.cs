@@ -6,14 +6,19 @@
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
+#if NET8_0_OR_GREATER
+using System.Collections.Frozen;
+#endif
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Dynamic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Debugger;
@@ -63,6 +68,18 @@ namespace Datadog.Trace.Tests.Debugger
             yield return [new SortedDictionary<string, int> { { "one", 1 } }, "SortedDictionary`2", 1];
             yield return [new ConcurrentDictionary<string, int>(new[] { new KeyValuePair<string, int>("one", 1) }), "ConcurrentDictionary`2", 1];
             yield return [new Hashtable { { "one", 1 } }, "Hashtable", 1];
+        }
+
+        public static IEnumerable<object[]> ExceptionsWithoutOverrides()
+        {
+            yield return [new ArgumentOutOfRangeException("arg", 5, "boom")];
+            yield return [new PlainCustomerException()];
+        }
+
+        public static IEnumerable<object[]> ExceptionsDeclaringMessageFields()
+        {
+            yield return [new OwnMessageFieldException(), "own-message"];
+            yield return [new StaticMessageFieldException(), "constructed-message"];
         }
 
         [Fact]
@@ -306,24 +323,86 @@ namespace Datadog.Trace.Tests.Debugger
             AssertCapturedByFields(fields["AsObject"], nameof(SideEffectException));
         }
 
-        [Fact]
-        public void Policy_CoreLibException_ReadsExceptionMembers()
+        [Theory]
+        [MemberData(nameof(ExceptionsWithoutOverrides))]
+        public void Policy_ExceptionWithoutOverrides_ReadsExceptionMembers(Exception exception)
         {
-            var exception = new ArgumentOutOfRangeException("arg", 5, "boom");
+            var fields = GetLocalToken(exception)["fields"];
+            var capture = GetThrownExceptionCapture(exception);
+
+            fields["Message"].Value<string>("value").Should().Be(exception.Message);
+            AssertMembersRead(fields, "StackTrace", "Source", "HelpLink", "InnerException");
+            fields["_message"].Should().BeNull();
+            capture["throwable"].Value<string>("message").Should().Be(exception.Message);
+        }
+
+        [Fact]
+        public void Policy_InheritedMessageOverride_SkipsOnlyMessage()
+        {
+            var exception = new DerivedMessageOverrideException();
+
+            var fields = GetLocalToken(exception)["fields"];
+
+            exception.MessageCallCount.Should().Be(0);
+            fields["Message"].Value<string>("notCapturedReason").Should().Be("customerCode");
+            fields["_message"].Value<string>("value").Should().Be("constructed-message");
+            AssertMembersRead(fields, "StackTrace", "Source", "HelpLink");
+        }
+
+        [Fact]
+        public void Policy_RenamedMessageOverride_IsNotCalled()
+        {
+            var exception = CreateRenamedMessageOverrideException();
 
             var fields = GetLocalToken(exception)["fields"];
             var capture = GetThrownExceptionCapture(exception);
 
-            fields["Message"].Value<string>("value").Should().StartWith("boom").And.Contain("5");
-            string[] readMembers = ["StackTrace", "Source", "HelpLink", "InnerException"];
-            foreach (var member in readMembers)
-            {
-                fields[member].Should().NotBeNull();
-                fields[member]["notCapturedReason"].Should().BeNull();
-            }
+            fields["Message"].Value<string>("notCapturedReason").Should().Be("customerCode");
+            capture["throwable"].Value<string>("message").Should().BeNull();
+        }
 
-            fields["_message"].Should().BeNull();
-            capture["throwable"].Value<string>("message").Should().Be(exception.Message);
+        [Theory]
+        [MemberData(nameof(ExceptionsDeclaringMessageFields))]
+        public void Policy_ExceptionDeclaringMessageField_WritesOneMessageField(Exception exception, string expectedMessage)
+        {
+            var snapshot = SnapshotHelper.GenerateSnapshot(exception, prettify: false);
+
+            Regex.Matches(snapshot, "\"_message\"").Count.Should().Be(1);
+            snapshot.Should().Contain(expectedMessage);
+        }
+
+        [Fact]
+        public void Policy_CustomerSubclassOfCoreLibException_DoesNotCallMessage()
+        {
+            var inner = new SideEffectException();
+            var aggregate = new CustomerAggregateException(inner);
+            var outOfRange = new CustomerArgumentOutOfRangeException();
+
+            var aggregateFields = GetLocalToken(aggregate)["fields"];
+            var outOfRangeFields = GetLocalToken(outOfRange)["fields"];
+
+            inner.VirtualMemberCallCount.Should().Be(0);
+            outOfRange.ActualValueCallCount.Should().Be(0);
+            aggregateFields["Message"].Value<string>("notCapturedReason").Should().Be("customerCode");
+            outOfRangeFields["Message"].Value<string>("notCapturedReason").Should().Be("customerCode");
+        }
+
+        [Fact]
+        public void Policy_UnsupportedDictionaryBehindMembers_IsNotWalked()
+        {
+            var local = GetLocalToken(new DictionaryValuesHolder());
+
+            local.ToString().Should().NotContain("hunter");
+            var fields = local["fields"];
+            AssertCapturedAsTypeOnly(fields["Subclass"], "IDictionary`2");
+            AssertCapturedAsTypeOnly(fields["KeyValuePairAsObject"], "Object");
+            AssertCapturedAsTypeOnly(fields["DictionaryEntryAsObject"], "Object");
+            AssertCapturedAsTypeOnly(fields["ExpandoAsObject"], "Object");
+            AssertCapturedAsTypeOnly(fields["ArrayBacked"], "IReadOnlyDictionary`2");
+            AssertCapturedAsTypeOnly(fields["Enumerator"], "IEnumerator`1");
+#if NET8_0_OR_GREATER
+            AssertCapturedAsTypeOnly(fields["Frozen"], "IReadOnlyDictionary`2");
+#endif
         }
 
         [Fact]
@@ -384,6 +463,16 @@ namespace Datadog.Trace.Tests.Debugger
             local.ToString().Should().NotContain("hunter");
         }
 #endif
+
+        [Fact]
+        public void Policy_TaskSubclassBehindObjectMember_IsNotWalked()
+        {
+            // Stands for a box whose state machine has a name the compiler-generated check doesn't know, such as an F# task's.
+            var local = GetLocalToken(new ObjectHolder(new StateHoldingTask("hunter-task")));
+
+            local.ToString().Should().NotContain("hunter");
+            AssertCapturedAsTypeOnly(local["fields"]["Value"], "Object");
+        }
 
         [Fact]
         public void Policy_UnsupportedCollectionCapture_DoesNotReadCountOrEnumerate()
@@ -938,6 +1027,18 @@ namespace Datadog.Trace.Tests.Debugger
             return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return.locals.local0");
         }
 
+        // Overrides Exception.Message with a method of another name, as C++/CLI and IL rewriters can. It throws if called.
+        private static Exception CreateRenamedMessageOverrideException()
+        {
+            var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("RenamedMessageOverride"), AssemblyBuilderAccess.Run);
+            var typeBuilder = assembly.DefineDynamicModule("Main").DefineType("RenamedMessageOverrideException", TypeAttributes.Public | TypeAttributes.Sealed, typeof(Exception));
+            var getter = typeBuilder.DefineMethod("Renamed", MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.HideBySig | MethodAttributes.NewSlot, typeof(string), Type.EmptyTypes);
+            getter.GetILGenerator().ThrowException(typeof(InvalidOperationException));
+            typeBuilder.DefineMethodOverride(getter, typeof(Exception).GetProperty(nameof(Exception.Message)).GetMethod);
+            typeBuilder.DefineDefaultConstructor(MethodAttributes.Public);
+            return (Exception)Activator.CreateInstance(typeBuilder.CreateTypeInfo());
+        }
+
         private static JToken GetThrownExceptionCapture(Exception exception)
         {
             var snapshot = SnapshotHelper.GenerateSnapshotForThrownException(exception);
@@ -958,6 +1059,15 @@ namespace Datadog.Trace.Tests.Debugger
             memberJson.Value<string>("type").Should().Be(typeName);
             memberJson["value"].Should().BeNull();
             memberJson["fields"].Should().BeNull();
+        }
+
+        private static void AssertMembersRead(JToken fields, params string[] members)
+        {
+            foreach (var member in members)
+            {
+                fields[member].Should().NotBeNull();
+                fields[member]["notCapturedReason"].Should().BeNull();
+            }
         }
 
         private static void DummyMethod()
@@ -1414,6 +1524,147 @@ namespace Datadog.Trace.Tests.Debugger
                 VirtualMemberCallCount++;
                 return value;
             }
+        }
+
+        private sealed class PlainCustomerException() : Exception("plain-message")
+        {
+        }
+
+        private sealed class ObjectHolder(object value)
+        {
+            public object Value { get; } = value;
+        }
+
+        private sealed class StateHoldingTask(string state) : Task<int>(() => 0)
+        {
+            public string State { get; } = state;
+        }
+
+        private class MessageOverrideException() : Exception("constructed-message")
+        {
+            public int MessageCallCount { get; private set; }
+
+            public override string Message
+            {
+                get
+                {
+                    MessageCallCount++;
+                    return "overridden-message";
+                }
+            }
+        }
+
+        private sealed class DerivedMessageOverrideException : MessageOverrideException
+        {
+        }
+
+        private sealed class CustomerAggregateException(Exception inner) : AggregateException(inner)
+        {
+        }
+
+        private sealed class CustomerArgumentOutOfRangeException() : ArgumentOutOfRangeException("arg", 5, "boom")
+        {
+            public int ActualValueCallCount { get; private set; }
+
+            public override object ActualValue
+            {
+                get
+                {
+                    ActualValueCallCount++;
+                    return "overridden-actual-value";
+                }
+            }
+        }
+
+        private sealed class CustomerDictionary : Dictionary<string, string>
+        {
+        }
+
+        // Each member holds a password under a key that only a supported dictionary redacts.
+        private sealed class DictionaryValuesHolder
+        {
+            public IDictionary<string, string> Subclass { get; } = new CustomerDictionary { ["password"] = "hunter-subclass" };
+
+            public object KeyValuePairAsObject { get; } = new KeyValuePair<string, string>("password", "hunter-pair");
+
+            public object DictionaryEntryAsObject { get; } = new DictionaryEntry("password", "hunter-entry");
+
+            public object ExpandoAsObject { get; } = CreateExpando();
+
+            public IReadOnlyDictionary<string, string> ArrayBacked { get; } = new ArrayBackedDictionary("password", "hunter-array");
+
+            public IEnumerator<KeyValuePair<string, string>> Enumerator { get; } = CreateEnumerator();
+
+#if NET8_0_OR_GREATER
+            public IReadOnlyDictionary<string, string> Frozen { get; } = new Dictionary<string, string> { ["password"] = "hunter-frozen" }.ToFrozenDictionary();
+#endif
+
+            private static object CreateExpando()
+            {
+                IDictionary<string, object> expando = new ExpandoObject();
+                expando["password"] = "hunter-expando";
+                return expando;
+            }
+
+            private static IEnumerator<KeyValuePair<string, string>> CreateEnumerator()
+            {
+                IEnumerator<KeyValuePair<string, string>> enumerator = new Dictionary<string, string> { ["password"] = "hunter-enumerator" }.GetEnumerator();
+                enumerator.MoveNext();
+                return enumerator;
+            }
+        }
+
+        private sealed class ArrayBackedDictionary : IReadOnlyDictionary<string, string>
+        {
+            private readonly string[] _keys;
+            private readonly string[] _values;
+
+            public ArrayBackedDictionary(string entryKey, string entryValue)
+            {
+                _keys = [entryKey];
+                _values = [entryValue];
+            }
+
+            public int Count => _keys.Length;
+
+            public IEnumerable<string> Keys => _keys;
+
+            public IEnumerable<string> Values => _values;
+
+            public string this[string key] => TryGetValue(key, out var value) ? value : throw new KeyNotFoundException(key);
+
+            public bool ContainsKey(string key) => Array.IndexOf(_keys, key) >= 0;
+
+            public bool TryGetValue(string key, out string value)
+            {
+                var index = Array.IndexOf(_keys, key);
+                value = index >= 0 ? _values[index] : null;
+                return index >= 0;
+            }
+
+            public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => _keys.Select((key, i) => new KeyValuePair<string, string>(key, _values[i])).GetEnumerator();
+
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+
+        private sealed class StaticMessageFieldException() : Exception("constructed-message")
+        {
+            private static string _message = "static-message";
+
+            public override string Message => _message;
+        }
+
+        private sealed class OwnMessageFieldException : Exception
+        {
+            private readonly string _message;
+
+            public OwnMessageFieldException()
+                : base("constructed-message")
+            {
+                _message = "own-message";
+            }
+
+            public override string Message => _message;
         }
 
         private sealed class SideEffectCollection : ICollection

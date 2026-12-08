@@ -271,9 +271,18 @@ namespace Datadog.Trace.Debugger.Snapshots
                 return false;
             }
 
-            // A pooled box, such as a ValueTask's, takes the state machine it holds as a type argument.
+            // Data keys are redacted only in supported dictionaries, so the runtime type of an entry, an enumerator or another
+            // collection isn't walked.
+            if (source is DictionaryEntry or IEnumerator ||
+                (runtimeType.IsGenericType && runtimeType.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)) ||
+                (source is IEnumerable and not string && !Redaction.IsSupportedCollection(runtimeType) && !Redaction.IsSupportedDictionary(runtimeType)))
+            {
+                return false;
+            }
+
             if (runtimeType.IsGenericType)
             {
+                // A pooled box, such as a ValueTask's, takes the state machine it holds as a type argument.
                 foreach (var argument in runtimeType.GenericTypeArguments)
                 {
                     if (IsCompilerGeneratedName(argument.Name))
@@ -771,7 +780,7 @@ namespace Datadog.Trace.Debugger.Snapshots
 
                             // Exception's overridable getters, such as Message, can run customer overrides or call customer code.
                             // On .NET Framework, InnerException is virtual too, but final, because it implements _Exception.
-                            if (getMethod.IsVirtual && !getMethod.IsFinal && property.DeclaringType == typeof(Exception) && source is Exception exception && !Redaction.CanCallExceptionMembers(exception))
+                            if (getMethod.IsVirtual && !getMethod.IsFinal && property.DeclaringType == typeof(Exception) && source is Exception exception && !Redaction.CanCallExceptionGetter(exception, getMethod))
                             {
                                 notCapturedReason = NotCapturedReason.customerCode;
                                 return false;

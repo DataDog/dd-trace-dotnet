@@ -30,12 +30,8 @@
             "locals": {
               "@exception": {
                 "fields": {
-                  "_message": {
-                    "type": "String",
-                    "value": "Same length."
-                  },
                   "HelpLink": {
-                    "notCapturedReason": "customerCode",
+                    "isNull": "true",
                     "type": "String"
                   },
                   "HResult": {
@@ -47,12 +43,12 @@
                     "type": "Exception"
                   },
                   "Message": {
-                    "notCapturedReason": "customerCode",
-                    "type": "String"
+                    "type": "String",
+                    "value": "Same length."
                   },
                   "Source": {
-                    "notCapturedReason": "customerCode",
-                    "type": "String"
+                    "type": "String",
+                    "value": "Samples.Probes.TestRuns"
                   },
                   "StackTrace": "ScrubbedValue"
                 },
