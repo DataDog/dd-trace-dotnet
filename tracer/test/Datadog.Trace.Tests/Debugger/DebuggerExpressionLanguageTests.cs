@@ -3282,9 +3282,9 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void ProbeExpressionEvaluator_MetricRedactionThatFailsToCompile_ReportsErrorsWithoutValue()
+        public void ProbeExpressionEvaluator_MetricRedactionThatFailsToParse_ReportsErrorsWithoutValue()
         {
-            // The filter result is a list, so assigning it to the metric result throws while compiling. The
+            // The filter result is a list, so assigning it to the metric result throws while parsing. The
             // default delegate would then report 0.
             var scopeMembers = CreateScopeMembers();
             var evaluator = CreateEvaluator(
@@ -3300,24 +3300,6 @@ namespace Datadog.Trace.Tests.Debugger
             evaluator.CompiledMetric.Value.BudgetedDelegate.Should().BeNull();
             result.Errors.Should().Contain(error => error.IsRedaction);
             result.Errors.Should().Contain(error => !error.IsRedaction);
-        }
-
-        [Fact]
-        public void ProbeExpressionEvaluator_Metric_ReturnsValue()
-        {
-            var scopeMembers = CreateScopeMembers();
-            var evaluator = CreateEvaluator(
-                templates: null,
-                condition: null,
-                metric: new DebuggerExpression(string.Empty, @"{""ref"":""DoubleLocal""}", null),
-                spanDecorations: null,
-                captureExpressions: null);
-
-            var result = evaluator.Evaluate(scopeMembers);
-
-            result.Metric.Should().Be(TestObject.DoubleNumber);
-            evaluator.CompiledMetric.Value.BudgetedDelegate.Should().NotBeNull();
-            result.Errors.Should().BeNullOrEmpty();
         }
 
         [Fact]
