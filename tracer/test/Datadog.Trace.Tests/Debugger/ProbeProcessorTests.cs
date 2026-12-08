@@ -32,6 +32,10 @@ public class ProbeProcessorTests
 
     private const string FalseConditionJson = @"{ ""eq"": [1, 0] }";
 
+    private const string TrueConditionJson = @"{ ""eq"": [1, 1] }";
+
+    private const string CompileTimeRedactedTemplateJson = @"{""ref"":""password""}";
+
     private const string UpdatedInvalidConditionJson = @"{
     ""gt"": [
       {""ref"": ""updatedUndefined""},
@@ -207,6 +211,81 @@ public class ProbeProcessorTests
         Assert.True(ProcessEntryStart(processor, secondSnapshotCreator, in probeData, method));
         Assert.True(ProcessEntryEnd(processor, secondSnapshotCreator, in probeData, method));
 
+        Assert.Equal(0, sampler.SampleCalls);
+    }
+
+    [Fact]
+    public void ConditionalProbeWithFalseConditionAndRedactedTemplateSendsNoSnapshot()
+    {
+        // A redaction isn't an evaluation error, so the false condition still drops the snapshot.
+        var probe = CreateConditionalLogProbe("probe-id", FalseConditionJson, captureSnapshot: false);
+        probe.Segments = CreateRedactedTemplateSegments(CompileTimeRedactedTemplateJson);
+        var processor = CreateProbeProcessor(probe);
+        var sampler = new TestAdaptiveSampler(true);
+        var probeData = new ProbeData(probe.Id, sampler, processor);
+        var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
+
+        var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
+        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
+        Assert.False(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
+        Assert.Equal(0, sampler.SampleCalls);
+    }
+
+    [Fact]
+    public void ConditionalProbeWithFalseConditionAndTemplateErrorSendsErrorSnapshot()
+    {
+        // Any other template error is still an evaluation error, so it's reported even though the condition is false.
+        var probe = CreateConditionalLogProbe("probe-id", FalseConditionJson, captureSnapshot: false);
+        probe.Segments =
+        [
+            .. CreateRedactedTemplateSegments(CompileTimeRedactedTemplateJson),
+            new SnapshotSegment(dsl: string.Empty, json: @"{""ref"":""undefinedLocal""}", str: null)
+        ];
+        var processor = CreateProbeProcessor(probe);
+        var sampler = new TestAdaptiveSampler(true);
+        var probeData = new ProbeData(probe.Id, sampler, processor);
+        var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
+
+        var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
+        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
+        Assert.True(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
+        Assert.Equal(0, sampler.SampleCalls);
+    }
+
+    [Fact]
+    public void ConditionalProbeWithTrueConditionAndRedactedTemplateIsSampledLikeAnyHit()
+    {
+        // A redaction isn't an evaluation error, so the snapshot goes through the sampler instead of the
+        // evaluation-error path and keeps its rendered message.
+        var probe = CreateConditionalLogProbe("probe-id", TrueConditionJson, captureSnapshot: true);
+        probe.Segments = CreateRedactedTemplateSegments(CompileTimeRedactedTemplateJson);
+        var processor = CreateProbeProcessor(probe, new GlobalRateLimiterMock(true));
+        var sampler = new TestAdaptiveSampler(true);
+        var probeData = new ProbeData(probe.Id, sampler, processor);
+        var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
+
+        var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
+        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
+        Assert.True(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
+        Assert.Equal(1, sampler.SampleCalls);
+
+        var snapshot = JObject.Parse(FinalizeMethodSnapshot(snapshotCreator, probe.Id, method));
+        Assert.Equal("value={redacted}", snapshot["message"]?.Value<string>());
+    }
+
+    [Fact]
+    public void ConditionalProbeWithRedactedConditionSendsErrorSnapshotWithoutSampler()
+    {
+        // A redaction in the condition is still a condition error, so the condition isn't evaluated on the placeholder.
+        var probe = CreateConditionalLogProbe("probe-id", @"{""eq"":[{""ref"":""password""},""TOP_SECRET_VALUE""]}", captureSnapshot: false);
+        var processor = CreateProbeProcessor(probe);
+        var sampler = new TestAdaptiveSampler(true);
+        var probeData = new ProbeData(probe.Id, sampler, processor);
+        var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
+
+        var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
+        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
+        Assert.True(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
         Assert.Equal(0, sampler.SampleCalls);
     }
 
@@ -531,6 +610,15 @@ public class ProbeProcessorTests
         var probe = CreateLogProbe(probeId, captureSnapshot);
         probe.When = new SnapshotSegment(dsl: string.Empty, json: conditionJson, str: null);
         return probe;
+    }
+
+    private static SnapshotSegment[] CreateRedactedTemplateSegments(string templateJson)
+    {
+        return
+        [
+            new SnapshotSegment(dsl: null, json: null, str: "value="),
+            new SnapshotSegment(dsl: string.Empty, json: templateJson, str: null)
+        ];
     }
 
     private static CaptureInfo<object> CreateAsyncEvaluateCaptureInfo()
