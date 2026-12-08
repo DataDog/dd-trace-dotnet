@@ -69,6 +69,10 @@ namespace Datadog.Trace.Activity.Handlers
                 if (CreateScope(tracer, activeScope, integrationId, sourceName, activity, tags, parent) is { } scope)
                 {
                     ActivityScopeStore.Attach(activity, scope);
+                    if (tracer.TracerManager.ActivityLeakDetector is { } leakDetector && activity.Instance is { } instance)
+                    {
+                        leakDetector.Register(scope, instance);
+                    }
                 }
             }
             catch (Exception ex)
@@ -121,6 +125,7 @@ namespace Datadog.Trace.Activity.Handlers
                 if (CreateScope(tracer, activeScope, integrationId, sourceName, activity, tags, parent) is { } scope)
                 {
                     ActivityScopeStore.AttachLegacy(instance, scope);
+                    tracer.TracerManager.ActivityLeakDetector?.Register(scope, instance);
                 }
             }
             catch (Exception ex)
@@ -368,7 +373,7 @@ namespace Datadog.Trace.Activity.Handlers
             {
                 if (!IsIgnoredStop(activity))
                 {
-                    if (ActivityScopeStore.TryTake(activity, out var scope))
+                    if (TryTakeScope(activity, out var scope))
                     {
                         LogStopped(sourceName, activity, foundScope: true);
                         CloseActivityScope(activity, scope, in status);
@@ -393,7 +398,7 @@ namespace Datadog.Trace.Activity.Handlers
             {
                 if (!IsIgnoredStop(activity) && activity.Instance is { } instance)
                 {
-                    if (ActivityScopeStore.TryTakeLegacy(instance, out var scope))
+                    if (TryTakeLegacyScope(instance, out var scope))
                     {
                         LogStopped(sourceName, activity, foundScope: true);
                         CloseLegacyActivityScope(activity, scope);
@@ -409,6 +414,29 @@ namespace Datadog.Trace.Activity.Handlers
                 Log.Error(ex, "Error processing the DefaultActivityHandler.ActivityStopped callback");
             }
         }
+
+        /// <summary>
+        /// Removes and returns the scope stored for a stopped Activity (DiagnosticSource 5.0+), claiming it from the
+        /// <see cref="ActivityLeakDetector"/> if leak detection is enabled.
+        /// </summary>
+        /// <returns><c>true</c> if the caller should close the scope.</returns>
+        internal static bool TryTakeScope<T>(T activity, [NotNullWhen(true)] out Scope? scope)
+            where T : IActivity5
+            => ActivityScopeStore.TryTake(activity, out scope) && TryClaimFromLeakDetector(scope);
+
+        /// <summary>
+        /// Removes and returns the scope stored for a stopped legacy Activity (DiagnosticSource [4.0.4, 5.0)), claiming it
+        /// from the <see cref="ActivityLeakDetector"/> if leak detection is enabled.
+        /// </summary>
+        /// <returns><c>true</c> if the caller should close the scope.</returns>
+        internal static bool TryTakeLegacyScope(object activity, [NotNullWhen(true)] out Scope? scope)
+            => ActivityScopeStore.TryTakeLegacy(activity, out scope) && TryClaimFromLeakDetector(scope);
+
+        // If leak detection is enabled, the scope is only ours to close if the sweep hasn't already closed it.
+        // We use the detector of the tracer that created the span, which is the one the Activity was registered with.
+        private static bool TryClaimFromLeakDetector(Scope scope)
+            => (scope.Span.Context.TraceContext?.Tracer as Tracer)?.TracerManager.ActivityLeakDetector is not { } leakDetector
+            || leakDetector.TryUnregister(scope);
 
         // Stops we don't create spans for, so there's no scope to take
         private static bool IsIgnoredStop<T>(T activity)
@@ -441,14 +469,14 @@ namespace Datadog.Trace.Activity.Handlers
             }
         }
 
-        private static void CloseActivityScope<TInner>(TInner activity, Scope scope, in ActivityStatus status)
+        internal static void CloseActivityScope<TInner>(TInner activity, Scope scope, in ActivityStatus status)
             where TInner : IActivity5
         {
             OtlpHelpers.UpdateSpanFromActivity(activity, scope.Span, in status, openTelemetrySemanticsEnabled: scope.Span.OpenTelemetrySemanticsEnabled);
             FinishActivityScope(activity, scope);
         }
 
-        private static void CloseLegacyActivityScope<TInner>(TInner activity, Scope scope)
+        internal static void CloseLegacyActivityScope<TInner>(TInner activity, Scope scope)
             where TInner : IActivity
         {
             OtlpHelpers.UpdateSpanFromLegacyActivity(activity, scope.Span, openTelemetrySemanticsEnabled: scope.Span.OpenTelemetrySemanticsEnabled);
