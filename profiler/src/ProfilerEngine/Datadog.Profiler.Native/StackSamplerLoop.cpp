@@ -330,7 +330,7 @@ void StackSamplerLoop::CpuProfilingIteration()
         if (_targetThread != nullptr)
         {
 #ifdef LINUX
-            if (!_targetThread->CanBeInterrupted())
+            if (_targetThread->IsSignalProfilingDisabled())
             {
                 _targetThread.reset();
                 continue;
