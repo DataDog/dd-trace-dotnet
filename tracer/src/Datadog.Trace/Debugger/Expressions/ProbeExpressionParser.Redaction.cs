@@ -16,10 +16,9 @@ namespace Datadog.Trace.Debugger.Expressions;
 // Runtime redaction guards. A guard is a bool check attached to an expression that is true when a value the
 // expression depends on is redacted at runtime: a value under a sensitive dictionary key, or a value whose runtime type
 // is redacted. An operation over a guarded expression yields the redacted default when the check is true, and a member
-// or item read from it carries the check on. Every check runs once per entry of its block: the block of the innermost
-// predicate whose item the value is read from, or the root block for a value read from outside every item. A check of the
-// root block that redacts sets a flag on the evaluation budget that the evaluator reports, and one of a predicate's block
-// only makes that item not match. Compile-time redaction (RedactedValue) is handled separately.
+// or item read from it carries the check on. Every check runs once per entry of its block. A check of the root block that
+// redacts sets a flag on the evaluation budget that the evaluator reports, and one of a predicate's block only makes that
+// item not match. Compile-time redaction (RedactedValue) is handled separately.
 internal partial class ProbeExpressionParser<T>
 {
     // States of a memoized check: the first guard to run stores the result, the others read it.
@@ -670,8 +669,8 @@ internal partial class ProbeExpressionParser<T>
     }
 
     // Declares the predicate's guard variables in a block that resets their checks on every item: a block that a loop
-    // re-enters keeps its variables' values. An item whose predicate used a value redacted at runtime doesn't match,
-    // even when an operator such as not inverted the redacted default.
+    // re-enters keeps its variables' values. An item for which a check of this block found a redacted value doesn't
+    // match, even when an operator such as not inverted the redacted default.
     private Expression ScopePredicateRedactionGuards(Expression predicate)
     {
         var scope = _predicateRedactionGuardScope;
@@ -731,10 +730,10 @@ internal partial class ProbeExpressionParser<T>
         private readonly List<ParameterExpression> _checkStates = [];
         private readonly ParameterExpression _evaluationBudget = evaluationBudget;
 
-        internal RedactionGuardScope Parent { get; } = parent;
-
         // The predicate's item (@it), null for the root block.
-        internal ParameterExpression Item { get; } = item;
+        private readonly ParameterExpression _item = item;
+
+        internal RedactionGuardScope Parent { get; } = parent;
 
         internal IReadOnlyList<ParameterExpression> Variables => _variables;
 
@@ -794,28 +793,10 @@ internal partial class ProbeExpressionParser<T>
         }
 
         // Whether an expression that reads these parameters reads the predicate's item, itself or through a variable of
-        // this block, which holds a value read from it.
+        // this block. Every value this block binds per item is one of those.
         internal bool IsReadFromItem(HashSet<ParameterExpression> parameters)
         {
-            if (parameters.Count == 0)
-            {
-                return false;
-            }
-
-            if (Item is not null && parameters.Contains(Item))
-            {
-                return true;
-            }
-
-            foreach (var variable in _variables)
-            {
-                if (parameters.Contains(variable))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return parameters.Contains(_item) || parameters.Overlaps(_variables);
         }
     }
 
