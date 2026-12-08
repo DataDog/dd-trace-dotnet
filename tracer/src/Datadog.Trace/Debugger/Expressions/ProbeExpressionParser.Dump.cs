@@ -61,18 +61,6 @@ internal partial class ProbeExpressionParser<T>
         return definition == typeof(IDictionary<,>) || definition == typeof(IReadOnlyDictionary<,>);
     }
 
-    // The declared type was already checked, so only a different runtime type needs another lookup.
-    private static bool IsRedactedRuntimeValue(object value, Type declaredType)
-    {
-        if (value is null)
-        {
-            return false;
-        }
-
-        var runtimeType = value.GetType();
-        return runtimeType != declaredType && ShouldRedactValue(null, runtimeType);
-    }
-
     private Expression DumpExpression(Expression expression, List<ParameterExpression> scopeMembers)
     {
         if (ShouldRedactValue(null, expression.Type))
@@ -158,7 +146,7 @@ internal partial class ProbeExpressionParser<T>
         var assignValue = Expression.Assign(value, Expression.Convert(dictionary, typeof(object)));
         var isNull = Expression.ReferenceEqual(value, Expression.Constant(null));
         var isRedacted = Expression.Call(
-            GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedRuntimeValue), [typeof(object), typeof(Type)]),
+            GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]),
             value,
             Expression.Constant(dictionary.Type, typeof(Type)));
         var isSupportedDictionary = Expression.Call(
@@ -358,7 +346,7 @@ internal partial class ProbeExpressionParser<T>
             assignableFrom ??= typeof(IDictionary);
 
             // The declared type may be an interface. Redact from the runtime type before enumerating.
-            if (IsRedactedRuntimeValue(value, type))
+            if (Redaction.IsRedactedRuntimeValue(value, type))
             {
                 return hasName ? $"{name}={RedactedValueDump}" : RedactedValueDump;
             }
