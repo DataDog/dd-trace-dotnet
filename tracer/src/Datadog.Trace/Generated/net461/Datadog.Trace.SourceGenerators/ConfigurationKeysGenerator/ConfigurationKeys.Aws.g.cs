@@ -34,5 +34,12 @@ internal static partial class ConfigurationKeys
         /// Default value is false.
         /// </summary>
         public const string LambdaStripContextEnabled = "DD_TRACE_AWS_LAMBDA_STRIP_CONTEXT_ENABLED";
+
+        /// <summary>
+        /// When true, injects the Datadog trace context into AWS EventBridgeV2 PutEvents and
+        /// PutRawEvents entries. Disabling it turns off only trace context injection; the client
+        /// span is still created. Default value is true.
+        /// </summary>
+        public const string EventBridgeV2InjectDatadogAttributeEnabled = "DD_TRACE_EVENTBRIDGEV2_INJECT_DATADOG_ATTRIBUTE_ENABLED";
     }
 }

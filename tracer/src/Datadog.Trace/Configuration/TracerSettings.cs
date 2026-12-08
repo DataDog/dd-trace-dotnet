@@ -134,6 +134,10 @@ namespace Datadog.Trace.Configuration
                .WithKeys(ConfigurationKeys.Aws.LambdaStripContextEnabled)
                .AsBool(defaultValue: false);
 
+            AwsEventBridgeV2InjectDatadogAttributeEnabled = config
+               .WithKeys(ConfigurationKeys.Aws.EventBridgeV2InjectDatadogAttributeEnabled)
+               .AsBool(defaultValue: true);
+
             PeerServiceNameMappings = TrimConfigKeysValues(config.WithKeys(ConfigurationKeys.PeerServiceNameMappings));
 
             MetadataSchemaVersion = config
@@ -1500,6 +1504,13 @@ namespace Datadog.Trace.Configuration
         /// </summary>
         /// <seealso cref="ConfigurationKeys.Aws.LambdaStripContextEnabled"/>
         internal bool AwsLambdaStripContextEnabled { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether the tracer injects trace context into
+        /// AWS EventBridgeV2 PutEvents and PutRawEvents entries.
+        /// </summary>
+        /// <seealso cref="ConfigurationKeys.Aws.EventBridgeV2InjectDatadogAttributeEnabled"/>
+        internal bool AwsEventBridgeV2InjectDatadogAttributeEnabled { get; }
 
         /// <summary>
         /// Gets the metadata schema version
