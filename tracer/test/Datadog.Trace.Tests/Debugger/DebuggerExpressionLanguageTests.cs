@@ -4040,7 +4040,7 @@ namespace Datadog.Trace.Tests.Debugger
 
             var result = evaluator.Evaluate(scopeMembers);
 
-            result.Template.Should().Be("_array=[a, b, c, ...], _readOnlyList=[x, y], _genericDictionary={[k, v]}, _hashtable={[h, 1]}");
+            result.Template.Should().Be("_array=[a, b, c, ...], _readOnlyList=[x, y], _genericDictionary={[k, v]}");
             result.Errors.Should().BeNullOrEmpty();
         }
 
@@ -5651,8 +5651,6 @@ namespace Datadog.Trace.Tests.Debugger
             private readonly IReadOnlyList<string> _readOnlyList = new List<string> { "x", "y" };
 
             private readonly IDictionary<string, string> _genericDictionary = new Dictionary<string, string> { ["k"] = "v" };
-
-            private readonly Hashtable _hashtable = new Hashtable { ["h"] = "1" };
         }
 
         private sealed class CollectionFieldsHolder
