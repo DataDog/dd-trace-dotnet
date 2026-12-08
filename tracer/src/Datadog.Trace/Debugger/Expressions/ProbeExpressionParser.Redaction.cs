@@ -43,7 +43,7 @@ internal partial class ProbeExpressionParser<T>
         RedactedOperation
     }
 
-    private RedactionGuardScope RootRedactionGuardScope => _rootRedactionGuardScope ??= new RedactionGuardScope(parent: null);
+    private RedactionGuardScope RootRedactionGuardScope => _rootRedactionGuardScope ??= new RedactionGuardScope(parent: null, _evaluationBudgetParameterExpression);
 
     private RedactionGuardScope CurrentRedactionGuardScope => _predicateRedactionGuardScope ?? RootRedactionGuardScope;
 
@@ -79,6 +79,19 @@ internal partial class ProbeExpressionParser<T>
             IsRedactedRuntimeValueMethod,
             declaredType == typeof(object) ? read : Expression.Convert(read, typeof(object)),
             Expression.Constant(declaredType, typeof(Type)));
+    }
+
+    // Errors about a member of the value name the value, so a chain of members of a variable keeps its text. The text of
+    // any other value can hold the checks it was read through, so those values share a fixed name.
+    private static string GuardVariableName(Expression value)
+    {
+        var source = value;
+        while (source is MemberExpression { Expression: { } inner })
+        {
+            source = inner;
+        }
+
+        return source is ParameterExpression ? value.ToString() : "$dd_el_value";
     }
 
     private bool TryGetRedactionGuard(Expression expression, out RedactionGuard guard)
@@ -129,21 +142,25 @@ internal partial class ProbeExpressionParser<T>
         (_redactionGuards ??= [])[expression] = new RedactionGuard(check, expression, kind, sourceCheck);
     }
 
-    private Expression CombineRedactionChecks(Expression check, Expression operand)
+    private Expression CombineRedactionChecks(params Expression[] operands)
     {
-        if (!TryGetRedactionGuard(operand, out var guard))
+        Expression check = null;
+        foreach (var operand in operands)
         {
-            return check;
+            if (TryGetRedactionGuard(operand, out var guard))
+            {
+                check = check is null || ReferenceEquals(check, guard.Check) ? guard.Check : Expression.OrElse(check, guard.Check);
+            }
         }
 
-        return check is null || ReferenceEquals(check, guard.Check) ? guard.Check : Expression.OrElse(check, guard.Check);
+        return check;
     }
 
     // A value read from guarded values without an operation, such as a member or an item, is only evaluated after their
     // checks, so it carries them on, before its own.
     private void DeriveRedactionGuard(Expression derived, Expression source, Expression other)
     {
-        DeriveRedactionCheck(derived, CombineRedactionChecks(CombineRedactionChecks(null, source), other));
+        DeriveRedactionCheck(derived, CombineRedactionChecks(source, other));
     }
 
     private void DeriveRedactionCheck(Expression derived, Expression sourceCheck)
@@ -159,7 +176,8 @@ internal partial class ProbeExpressionParser<T>
             return;
         }
 
-        var check = Expression.OrElse(sourceCheck, derivedGuard.Check);
+        // A copy of the source check inside the derived one would double the tree with every nested read.
+        var check = Expression.OrElse(sourceCheck, new PassedRedactionCheckRemover(_redactionGuards, sourceCheck).Visit(derivedGuard.Check));
         if (derivedGuard.Kind != RedactionGuardKind.DictionaryEntry)
         {
             TrackRedactionGuard(derived, check);
@@ -174,12 +192,12 @@ internal partial class ProbeExpressionParser<T>
 
     private Expression RedactOperation(Expression source, Expression operation)
     {
-        return RedactOperationWithCheck(CombineRedactionChecks(null, source), operation);
+        return RedactOperationWithCheck(CombineRedactionChecks(source), operation);
     }
 
     private Expression RedactOperation(Expression first, Expression second, Expression operation)
     {
-        return RedactOperationWithCheck(CombineRedactionChecks(CombineRedactionChecks(null, first), second), operation);
+        return RedactOperationWithCheck(CombineRedactionChecks(first, second), operation);
     }
 
     private Expression RedactUndefinedOperation(Expression source)
@@ -292,7 +310,7 @@ internal partial class ProbeExpressionParser<T>
     }
 
     // Compile-time check: exact for this, arguments and locals (compiled per runtime type), declared type for anything
-    // read from them, including @exception. GuardRedactedRuntimeType covers the runtime type of the latter.
+    // read from them, including @exception and @return. GuardRedactedRuntimeType covers the runtime type of the latter.
     private Expression RedactIfRedactedType(Expression value, Expression source, string name)
     {
         if (!Redaction.Instance.IsRedactedType(value.Type))
@@ -342,84 +360,63 @@ internal partial class ProbeExpressionParser<T>
             // A parameter is only ever guarded by its own check, which is shared within its scope.
             if (scope.ParameterChecks is null || !scope.ParameterChecks.ContainsKey(parameter))
             {
-                (scope.ParameterChecks ??= []).Add(parameter, MemoizedRedactionCheck(scope, RuntimeTypeCheck(parameter, parameter.Type)));
+                (scope.ParameterChecks ??= []).Add(parameter, scope.MemoizeCheck(RuntimeTypeCheck(parameter, parameter.Type)));
             }
 
             return parameter;
         }
 
         var hasParentGuard = TryGetRedactionGuard(value, out var parent);
-        var variable = DeclareRedactionGuardVariable(scope, value.Type, "$dd_el_value");
-        var check = MemoizedRedactionCheck(scope, RuntimeTypeCheck(Expression.Assign(variable, value), value.Type));
+        var variable = scope.DeclareVariable(value.Type, GuardVariableName(value));
+
+        // The value is read only after the parent check passed, so its operations drop the checks that one implies.
+        // Each would copy the parent check into this one, doubling the tree with every nested guard.
+        var read = hasParentGuard ? new PassedRedactionCheckRemover(_redactionGuards, parent.Check).Visit(value) : value;
+        var check = scope.MemoizeCheck(RuntimeTypeCheck(Expression.Assign(variable, read), value.Type));
         TrackRedactionGuard(variable, hasParentGuard ? Expression.OrElse(parent.Check, check) : check);
         return variable;
     }
 
-    private ParameterExpression DeclareRedactionGuardVariable(RedactionGuardScope scope, Type type, string name)
-    {
-        var variable = Expression.Variable(type, name);
-        scope.Variables.Add(variable);
-        return variable;
-    }
-
-    // Wraps a check so it runs once per entry of its block: consumers are nested, and and/or short-circuits, so which
-    // guard runs first isn't known at compile time. A redaction in the root block is reported through the evaluation
-    // budget. One in a predicate only makes that item not match, so any skips it, filter drops it and all is false.
-    private BinaryExpression MemoizedRedactionCheck(RedactionGuardScope scope, Expression check)
-    {
-        var state = DeclareRedactionGuardVariable(scope, typeof(int), ProbeExpressionParserHelper.RedactionCheckStateVariableName);
-        scope.Resets.Add(Expression.Assign(state, Expression.Constant(CheckPending)));
-        Expression redacted = Expression.Constant(CheckedRedacted);
-        if (scope.Parent is null)
-        {
-            redacted = Expression.Block(Expression.Call(MarkRuntimeRedactionMethod, _evaluationBudgetParameterExpression), redacted);
-        }
-
-        return Expression.Equal(
-            Expression.Condition(
-                Expression.Equal(state, Expression.Constant(CheckPending)),
-                Expression.Assign(state, Expression.Condition(check, redacted, Expression.Constant(CheckedNotRedacted))),
-                state),
-            Expression.Constant(CheckedRedacted));
-    }
-
     // Values read from a parameter, such as @value, @key or @it.Name, are memoized per block, so repeated reads share
     // one guard. Values redacted at compile time are not, so each read still reports its redaction.
-    private bool TryGetGuardedMember(ParameterExpression source, string member, out Expression value)
+    private bool TryGetMemoizedMember(ParameterExpression source, string member, out Expression value)
     {
         value = null;
-        return CurrentRedactionGuardScope.Members?.TryGetValue(new GuardedMemberKey(source, member), out value) == true;
+        return CurrentRedactionGuardScope.Members?.TryGetValue(new MemoizedMemberKey(source, member), out value) == true;
     }
 
-    private Expression MemoizeGuardedMember(ParameterExpression source, string member, Expression value)
+    private Expression MemoizeMember(ParameterExpression source, string member, Expression value)
     {
         if (value is GotoExpression || IsRedactedValue(value) || value.Type == ProbeExpressionParserHelper.UndefinedValueType)
         {
             return value;
         }
 
-        (CurrentRedactionGuardScope.Members ??= [])[new GuardedMemberKey(source, member)] = value;
+        (CurrentRedactionGuardScope.Members ??= [])[new MemoizedMemberKey(source, member)] = value;
         return value;
     }
 
     private RedactionGuardScope EnterPredicateRedactionGuardScope()
     {
         var outerScope = _predicateRedactionGuardScope;
-        _predicateRedactionGuardScope = new RedactionGuardScope(CurrentRedactionGuardScope);
+        _predicateRedactionGuardScope = new RedactionGuardScope(CurrentRedactionGuardScope, evaluationBudget: null);
         return outerScope;
     }
 
     // Declares the predicate's guard variables in a block that resets their checks on every item: a block that a loop
-    // re-enters keeps its variables' values.
+    // re-enters keeps its variables' values. An item whose predicate used a value of a redacted runtime type doesn't
+    // match, even when an operator such as not inverted the redacted default.
     private Expression ScopePredicateRedactionGuards(Expression predicate)
     {
         var scope = _predicateRedactionGuardScope;
-        if (predicate is null || scope.Variables.Count == 0)
+        if (predicate is null || !scope.HasCheckStates)
         {
             return predicate;
         }
 
-        List<Expression> expressions = [.. scope.Resets, predicate];
+        List<Expression> expressions = [];
+        scope.AddResets(expressions);
+        expressions.Add(predicate.Type == typeof(bool) ? Expression.AndAlso(predicate, Expression.Not(scope.AnyCheckRedacted())) : predicate);
         return Expression.Block(scope.Variables, expressions);
     }
 
@@ -436,7 +433,7 @@ internal partial class ProbeExpressionParser<T>
         }
 
         scopeMembers.AddRange(_rootRedactionGuardScope.Variables);
-        expressions.AddRange(_rootRedactionGuardScope.Resets);
+        _rootRedactionGuardScope.AddResets(expressions);
     }
 
     private readonly struct RedactionGuard(Expression check, Expression value, RedactionGuardKind kind, Expression sourceCheck = null)
@@ -458,20 +455,108 @@ internal partial class ProbeExpressionParser<T>
         }
     }
 
-    private readonly record struct GuardedMemberKey(ParameterExpression Source, string Member);
+    private readonly record struct MemoizedMemberKey(ParameterExpression Source, string Member);
 
-    // The guard variables of one block (the root block or a predicate's) and the resets of their checks. A predicate's
+    // The guard variables of one block (the root block or a predicate's) and the states of their checks. A predicate's
     // scope is nested in the scope of the block that encloses it.
-    private sealed class RedactionGuardScope(RedactionGuardScope parent)
+    private sealed class RedactionGuardScope(RedactionGuardScope parent, ParameterExpression evaluationBudget)
     {
+        private readonly List<ParameterExpression> _variables = [];
+        private readonly List<ParameterExpression> _checkStates = [];
+        private readonly ParameterExpression _evaluationBudget = evaluationBudget;
+
         internal RedactionGuardScope Parent { get; } = parent;
 
-        internal List<ParameterExpression> Variables { get; } = [];
+        internal IReadOnlyList<ParameterExpression> Variables => _variables;
 
-        internal List<Expression> Resets { get; } = [];
+        internal bool HasCheckStates => _checkStates.Count > 0;
 
         internal Dictionary<ParameterExpression, Expression> ParameterChecks { get; set; }
 
-        internal Dictionary<GuardedMemberKey, Expression> Members { get; set; }
+        internal Dictionary<MemoizedMemberKey, Expression> Members { get; set; }
+
+        internal ParameterExpression DeclareVariable(Type type, string name)
+        {
+            var variable = Expression.Variable(type, name);
+            _variables.Add(variable);
+            return variable;
+        }
+
+        // Wraps a check so it runs once per entry of the block: consumers are nested, and and/or short-circuits, so which
+        // guard runs first isn't known at compile time. Only a redaction in the root block is reported, through the
+        // evaluation budget.
+        internal BinaryExpression MemoizeCheck(Expression check)
+        {
+            var state = DeclareVariable(typeof(int), ProbeExpressionParserHelper.RedactionCheckStateVariableName);
+            _checkStates.Add(state);
+            Expression redacted = Expression.Constant(CheckedRedacted);
+            if (_evaluationBudget is not null)
+            {
+                redacted = Expression.Block(Expression.Call(MarkRuntimeRedactionMethod, _evaluationBudget), redacted);
+            }
+
+            return Expression.Equal(
+                Expression.Condition(
+                    Expression.Equal(state, Expression.Constant(CheckPending)),
+                    Expression.Assign(state, Expression.Condition(check, redacted, Expression.Constant(CheckedNotRedacted))),
+                    state),
+                Expression.Constant(CheckedRedacted));
+        }
+
+        internal void AddResets(List<Expression> expressions)
+        {
+            foreach (var state in _checkStates)
+            {
+                expressions.Add(Expression.Assign(state, Expression.Constant(CheckPending)));
+            }
+        }
+
+        // True after a check of the block found its value redacted. A check that hasn't run is still pending.
+        internal Expression AnyCheckRedacted()
+        {
+            Expression redacted = null;
+            foreach (var state in _checkStates)
+            {
+                var isRedacted = Expression.Equal(state, Expression.Constant(CheckedRedacted));
+                redacted = redacted is null ? isRedacted : Expression.OrElse(redacted, isRedacted);
+            }
+
+            return redacted ?? Expression.Constant(false);
+        }
+    }
+
+    // Drops each conditional that yields the redacted default when the passed check, or one of its or operands, is true,
+    // keeping the operation it guards. Use it only on code that runs after that check was false.
+    private sealed class PassedRedactionCheckRemover : ExpressionVisitor
+    {
+        private readonly Dictionary<Expression, RedactionGuard> _guards;
+        private readonly HashSet<Expression> _passedChecks = [];
+
+        internal PassedRedactionCheckRemover(Dictionary<Expression, RedactionGuard> guards, Expression passedCheck)
+        {
+            _guards = guards;
+            AddPassedCheck(passedCheck);
+        }
+
+        protected override Expression VisitConditional(ConditionalExpression node)
+        {
+            if (_passedChecks.Contains(node.Test) && _guards is not null && _guards.TryGetValue(node, out var guard) && guard.YieldsRedactedDefault(node))
+            {
+                return Visit(node.IfFalse);
+            }
+
+            return base.VisitConditional(node);
+        }
+
+        // An or that is false has false operands.
+        private void AddPassedCheck(Expression check)
+        {
+            _passedChecks.Add(check);
+            if (check is BinaryExpression { NodeType: ExpressionType.OrElse } orElse)
+            {
+                AddPassedCheck(orElse.Left);
+                AddPassedCheck(orElse.Right);
+            }
+        }
     }
 }

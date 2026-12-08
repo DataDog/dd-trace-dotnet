@@ -178,7 +178,7 @@ internal sealed class ProbeExpressionEvaluator
 
     private static void ReportRuntimeRedaction([NotNull] ref List<EvaluationError>? errors, string? rawExpression)
     {
-        (errors ??= new List<EvaluationError>()).Add(new EvaluationError { Expression = rawExpression, Message = RuntimeRedactionMessage, IsRedaction = true });
+        (errors ??= []).Add(new EvaluationError { Expression = rawExpression, Message = RuntimeRedactionMessage, IsRedaction = true });
     }
 
     // Like the compile-time collapse, a segment that used a redacted value renders as {redacted} as a whole, so an
@@ -189,14 +189,12 @@ internal sealed class ProbeExpressionEvaluator
         builder.Append(ProbeExpressionParserHelper.RedactedPlaceholder);
     }
 
-    private static void AddCompiledErrors<T>(ref ExpressionEvaluationResult result, CompiledExpression<T> compiledExpression)
+    private static void AddCompiledErrors<T>(ref List<EvaluationError>? errors, CompiledExpression<T> compiledExpression)
     {
-        if (compiledExpression.Errors is not { } errors)
+        if (compiledExpression.Errors is { } compiledErrors)
         {
-            return;
+            (errors ??= []).AddRange(compiledErrors);
         }
-
-        (result.Errors ??= new List<EvaluationError>()).AddRange(errors);
     }
 
     // After a redaction the exception text may include the redacted value, so a fixed message replaces it.
@@ -205,11 +203,6 @@ internal sealed class ProbeExpressionEvaluator
         return e is EvaluationTimeBudgetExceededException ? EvaluationTimeBudgetExceededException.ErrorMessage
                : afterRedaction ? FailureAfterRedactionMessage
                : e.Message;
-    }
-
-    private static void AddError(ref ExpressionEvaluationResult result, EvaluationError error)
-    {
-        (result.Errors ??= new List<EvaluationError>()).Add(error);
     }
 
     internal ExpressionEvaluationResult Evaluate(MethodScopeMembers scopeMembers)
@@ -348,7 +341,7 @@ internal sealed class ProbeExpressionEvaluator
                             CollapseRedactedSegment(resultBuilder, segmentStart);
                         }
 
-                        AddCompiledErrors(ref result, compiledExpression);
+                        AddCompiledErrors(ref result.Errors, compiledExpression);
                     }
                     else
                     {
@@ -370,7 +363,7 @@ internal sealed class ProbeExpressionEvaluator
         catch (Exception e)
         {
             result.Template = e.Message;
-            AddError(ref result, new EvaluationError { Expression = null, Message = e.Message });
+            (result.Errors ??= new List<EvaluationError>()).Add(new EvaluationError { Expression = null, Message = e.Message });
         }
         finally
         {
@@ -400,10 +393,13 @@ internal sealed class ProbeExpressionEvaluator
             }
 
             var condition = InvokeAndReport(budgetedDelegate, compiledExpression.RawExpression, scopeMembers, ref result.EvaluationBudget, ref result.Errors, out var isRedacted);
-            result.Condition = condition;
+
+            // Like a compile-time redaction, a value of a redacted runtime type makes the condition false, even when an
+            // operator such as not inverted the redacted default.
+            result.Condition = condition && !isRedacted;
             if (compiledExpression.Errors != null)
             {
-                AddCompiledErrors(ref result, compiledExpression);
+                AddCompiledErrors(ref result.Errors, compiledExpression);
                 result.HasConditionError = true;
             }
 
@@ -439,7 +435,7 @@ internal sealed class ProbeExpressionEvaluator
             if (compiledExpression.BudgetedDelegate is not { } budgetedDelegate)
             {
                 // See CompiledExpression<T>.WithoutDelegate: report the errors and no value.
-                AddCompiledErrors(ref result, compiledExpression);
+                AddCompiledErrors(ref result.Errors, compiledExpression);
                 return;
             }
 
@@ -450,7 +446,7 @@ internal sealed class ProbeExpressionEvaluator
                 result.Metric = metric;
             }
 
-            AddCompiledErrors(ref result, compiledExpression);
+            AddCompiledErrors(ref result.Errors, compiledExpression);
         }
         catch (Exception e)
         {
@@ -488,12 +484,6 @@ internal sealed class ProbeExpressionEvaluator
                         }
 
                         var when = InvokeAndReport(whenDelegate, current.Key.RawExpression, scopeMembers, ref result.EvaluationBudget, ref result.Errors, out var isRedacted);
-                        if (isRedacted)
-                        {
-                            Log.Debug("{Class}.{Method}: Skipping span decoration because the `when` expression used a redacted value. {Expression}", nameof(ProbeExpressionEvaluator), nameof(EvaluateSpanDecorations), current.Key.RawExpression);
-                            continue;
-                        }
-
                         if (current.Key.Errors is { } whenErrors)
                         {
                             if (Log.IsEnabled(LogEventLevel.Debug))
@@ -501,7 +491,13 @@ internal sealed class ProbeExpressionEvaluator
                                 Log.Debug("{Class}.{Method}: Error when evaluating an expression. {Errors}", nameof(ProbeExpressionEvaluator), nameof(EvaluateSpanDecorations), string.Join(';', whenErrors));
                             }
 
-                            AddCompiledErrors(ref result, current.Key);
+                            AddCompiledErrors(ref result.Errors, current.Key);
+                            continue;
+                        }
+
+                        if (isRedacted)
+                        {
+                            // Like a condition, a `when` that used a redacted value is false.
                             continue;
                         }
 
@@ -577,20 +573,10 @@ internal sealed class ProbeExpressionEvaluator
                             catch (Exception e)
                             {
                                 var afterRedaction = result.EvaluationBudget.TakeRuntimeRedaction();
-                                (errors ??= new List<EvaluationError>()).Add(new() { Message = GetErrorMessage(e, afterRedaction), Expression = GetRelevantExpression(compiledExpression) });
-                                if (afterRedaction)
-                                {
-                                    ReportRuntimeRedaction(ref errors, compiledExpression.RawExpression);
-                                }
-
-                                if (compiledExpression.Errors != null)
-                                {
-                                    errors.AddRange(compiledExpression.Errors);
-                                }
-
+                                AddExceptionErrors(ref errors, compiledExpression, e, afterRedaction);
                                 if (result.EvaluationBudget.TimedOut)
                                 {
-                                    HandleException(ref result, compiledExpression, e);
+                                    AddExceptionErrors(ref result.Errors, compiledExpression, e, afterRedaction);
                                     break;
                                 }
 
@@ -627,7 +613,7 @@ internal sealed class ProbeExpressionEvaluator
         }
         catch (Exception e)
         {
-            AddError(ref result, new EvaluationError { Expression = null, Message = e.Message });
+            (result.Errors ??= new List<EvaluationError>()).Add(new EvaluationError { Expression = null, Message = e.Message });
             if (Log.IsEnabled(LogEventLevel.Debug))
             {
                 Log.Debug("{Class}.{Method}: Error when evaluating an expression. {Errors}", nameof(ProbeExpressionEvaluator), nameof(EvaluateSpanDecorations), e.Message);
@@ -666,13 +652,12 @@ internal sealed class ProbeExpressionEvaluator
                 var value = InvokeAndReport(budgetedDelegate, compiledExpression.RawExpression, scopeMembers, ref result.EvaluationBudget, ref result.Errors, out var isRedacted);
                 if (isRedacted)
                 {
-                    // Like the compile-time collapse, a value computed from a redacted value is captured as {redacted},
-                    // so an operator over the value can't capture a made-up result.
+                    // Captured as a whole, like a rendered segment (see CollapseRedactedSegment).
                     value = ProbeExpressionParserHelper.RedactedPlaceholder;
                 }
                 else if (value is UndefinedValue)
                 {
-                    AddCompiledErrors(ref result, compiledExpression);
+                    AddCompiledErrors(ref result.Errors, compiledExpression);
                     continue;
                 }
 
@@ -684,7 +669,7 @@ internal sealed class ProbeExpressionEvaluator
                     value?.GetType() ?? typeof(object),
                     captureExpression.CaptureLimitInfo);
 
-                AddCompiledErrors(ref result, compiledExpression);
+                AddCompiledErrors(ref result.Errors, compiledExpression);
             }
             catch (Exception e)
             {
@@ -872,15 +857,19 @@ internal sealed class ProbeExpressionEvaluator
 
     private void HandleException<T>(ref ExpressionEvaluationResult result, CompiledExpression<T> compiledExpression, Exception e)
     {
-        // A guard that redacted a value before the exception is still reported.
-        var afterRedaction = result.EvaluationBudget.TakeRuntimeRedaction();
+        AddExceptionErrors(ref result.Errors, compiledExpression, e, result.EvaluationBudget.TakeRuntimeRedaction());
+    }
+
+    // A guard that redacted a value before the exception is still reported.
+    private void AddExceptionErrors<T>([NotNull] ref List<EvaluationError>? errors, CompiledExpression<T> compiledExpression, Exception e, bool afterRedaction)
+    {
         if (afterRedaction)
         {
-            ReportRuntimeRedaction(ref result.Errors, compiledExpression.RawExpression);
+            ReportRuntimeRedaction(ref errors, compiledExpression.RawExpression);
         }
 
-        AddCompiledErrors(ref result, compiledExpression);
-        AddError(ref result, new EvaluationError { Expression = GetRelevantExpression(compiledExpression), Message = GetErrorMessage(e, afterRedaction) });
+        AddCompiledErrors(ref errors, compiledExpression);
+        (errors ??= []).Add(new EvaluationError { Expression = GetRelevantExpression(compiledExpression), Message = GetErrorMessage(e, afterRedaction) });
     }
 
     private EvaluationBudget CreateBudget()

@@ -14,6 +14,7 @@ using Datadog.Trace.Debugger.Instrumentation.Collections;
 using Datadog.Trace.Debugger.RateLimiting;
 using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.Tests.Telemetry;
+using FluentAssertions;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -227,17 +228,34 @@ public class ProbeProcessorTests
         // A redaction isn't an evaluation error, so the false condition still drops the snapshot.
         using var secureString = new SecureString();
         var probe = CreateConditionalLogProbe("probe-id", FalseConditionJson, captureSnapshot: false);
-        probe.Segments = CreateRedactedTemplateSegments(templateJson);
+        probe.Segments = CreateTemplateSegments(templateJson);
         var processor = CreateProbeProcessor(probe);
         var sampler = new TestAdaptiveSampler(true);
         var probeData = new ProbeData(probe.Id, sampler, processor);
         var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
 
         var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
-        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
-        Assert.True(ProcessLogArg(processor, snapshotCreator, in probeData, method, "holder", new ValueHolder { Value = secureString }));
-        Assert.False(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
-        Assert.Equal(0, sampler.SampleCalls);
+        ProcessEntryStart(processor, snapshotCreator, in probeData, method).Should().BeTrue();
+        ProcessLogArg(processor, snapshotCreator, in probeData, method, "holder", new ValueHolder { Value = secureString }).Should().BeTrue();
+        ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeFalse();
+        sampler.SampleCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public void ConditionalProbeWithFalseConditionAndTemplateErrorTakesTheEvaluationErrorPath()
+    {
+        // An error other than a redaction still takes the evaluation-error path, whatever the condition.
+        var probe = CreateConditionalLogProbe("probe-id", FalseConditionJson, captureSnapshot: false);
+        probe.Segments = CreateTemplateSegments(@"{""ref"":""undefinedTemplateValue""}");
+        var processor = CreateProbeProcessor(probe);
+        var sampler = new TestAdaptiveSampler(true);
+        var probeData = new ProbeData(probe.Id, sampler, processor);
+        var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
+
+        var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
+        ProcessEntryStart(processor, snapshotCreator, in probeData, method).Should().BeTrue();
+        ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeTrue();
+        sampler.SampleCalls.Should().Be(0);
     }
 
     [Theory]
@@ -249,20 +267,20 @@ public class ProbeProcessorTests
         // evaluation-error path and keeps its rendered message.
         using var secureString = new SecureString();
         var probe = CreateConditionalLogProbe("probe-id", TrueConditionJson, captureSnapshot: true);
-        probe.Segments = CreateRedactedTemplateSegments(templateJson);
+        probe.Segments = CreateTemplateSegments(templateJson);
         var processor = CreateProbeProcessor(probe, new GlobalRateLimiterMock(true));
         var sampler = new TestAdaptiveSampler(true);
         var probeData = new ProbeData(probe.Id, sampler, processor);
         var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
 
         var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
-        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
-        Assert.True(ProcessLogArg(processor, snapshotCreator, in probeData, method, "holder", new ValueHolder { Value = secureString }));
-        Assert.True(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
-        Assert.Equal(1, sampler.SampleCalls);
+        ProcessEntryStart(processor, snapshotCreator, in probeData, method).Should().BeTrue();
+        ProcessLogArg(processor, snapshotCreator, in probeData, method, "holder", new ValueHolder { Value = secureString }).Should().BeTrue();
+        ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeTrue();
+        sampler.SampleCalls.Should().Be(1);
 
         var snapshot = JObject.Parse(FinalizeMethodSnapshot(snapshotCreator, probe.Id, method));
-        Assert.Equal("value={redacted}", snapshot["message"]?.Value<string>());
+        snapshot.Value<string>("message").Should().Be("value={redacted}");
     }
 
     [Theory]
@@ -308,7 +326,7 @@ public class ProbeProcessorTests
         var probe = CreateConditionalLogProbe("probe-id", FalseConditionJson, captureSnapshot: false);
         probe.Segments =
         [
-            .. CreateRedactedTemplateSegments(CompileTimeRedactedTemplateJson),
+            .. CreateTemplateSegments(CompileTimeRedactedTemplateJson),
             new SnapshotSegment(dsl: string.Empty, json: @"{""ref"":""undefinedLocal""}", str: null)
         ];
         var processor = CreateProbeProcessor(probe);
@@ -679,7 +697,7 @@ public class ProbeProcessorTests
         return probe;
     }
 
-    private static SnapshotSegment[] CreateRedactedTemplateSegments(string templateJson)
+    private static SnapshotSegment[] CreateTemplateSegments(string templateJson)
     {
         return
         [

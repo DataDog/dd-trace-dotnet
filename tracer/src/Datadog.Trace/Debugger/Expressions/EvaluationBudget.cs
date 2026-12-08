@@ -12,8 +12,6 @@ using System.Runtime.CompilerServices;
 
 namespace Datadog.Trace.Debugger.Expressions;
 
-// Besides the time budget, the budget carries whether a runtime redaction guard redacted a value. Every compiled
-// expression already receives it by reference, so the flag costs a store only when a guard fires.
 internal struct EvaluationBudget
 {
     private const int OperationsBeforeTimeCheck = 32;
@@ -25,6 +23,8 @@ internal struct EvaluationBudget
     private int _operationsUntilTimeCheck;
     private EvaluationBudgetState _state;
 
+    // Set when a runtime redaction guard of the root block redacts a value. It travels here because every compiled
+    // expression already receives the budget by reference.
     private bool _hasRuntimeRedaction;
 
     private EvaluationBudget(long deadlineTimestamp)

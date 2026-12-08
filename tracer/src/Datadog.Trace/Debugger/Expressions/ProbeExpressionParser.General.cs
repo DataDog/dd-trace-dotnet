@@ -546,9 +546,9 @@ internal partial class ProbeExpressionParser<T>
             return ResolveMemberPath(expression, propertyOrFieldValue);
         }
 
-        return TryGetGuardedMember(parameter, propertyOrFieldValue, out var member)
+        return TryGetMemoizedMember(parameter, propertyOrFieldValue, out var member)
                    ? member
-                   : MemoizeGuardedMember(parameter, propertyOrFieldValue, ResolveMemberPath(expression, propertyOrFieldValue));
+                   : MemoizeMember(parameter, propertyOrFieldValue, ResolveMemberPath(expression, propertyOrFieldValue));
     }
 
     private Expression ResolveMemberPath(Expression expression, string propertyOrFieldValue)

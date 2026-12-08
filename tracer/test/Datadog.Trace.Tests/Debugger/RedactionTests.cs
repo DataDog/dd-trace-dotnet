@@ -4,6 +4,7 @@
 // </copyright>
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -208,12 +209,13 @@ namespace Datadog.Trace.Tests.Debugger
         [Theory]
         [InlineData(null, typeof(object), true)]
         [InlineData(null, typeof(IDisposable), true)]
-        [InlineData(null, typeof(System.Collections.IEnumerable), false)]
+        [InlineData(null, typeof(IEnumerable), false)]
         [InlineData(null, typeof(Exception), false)]
         [InlineData(null, typeof(object[]), false)]
         [InlineData(null, typeof(int), false)]
+        [InlineData("Namespace.Sensitive", typeof(Exception), true)]
         [InlineData("Namespace.Sensitive*", typeof(Exception), true)]
-        [InlineData("Namespace.Sensitive*", typeof(System.Collections.IEnumerable), true)]
+        [InlineData("Namespace.Sensitive*", typeof(IEnumerable), true)]
         [InlineData("Namespace.Sensitive*", typeof(Exception[]), true)]
         [InlineData("Namespace.Sensitive*", typeof(object[][]), true)]
         [InlineData("Namespace.Sensitive*", typeof(string[]), false)]
@@ -225,22 +227,22 @@ namespace Datadog.Trace.Tests.Debugger
         {
             if (redactedType is not null)
             {
-                Redaction.Instance.SetConfig(new HashSet<string>(), new HashSet<string>(), new HashSet<string> { redactedType });
+                Redaction.Instance.SetConfig([], [], [redactedType]);
             }
 
             Redaction.Instance.CanHaveRedactedRuntimeType(declaredType).Should().Be(expected);
         }
 
         [Theory]
-        [InlineData(null, typeof(System.Security.SecureString), true)]
+        [InlineData(null, typeof(SecureString), true)]
         [InlineData(null, typeof(string), false)]
-        [InlineData("System.Security.*", typeof(System.Security.SecureString), true)]
+        [InlineData("System.Security.*", typeof(SecureString), true)]
         [InlineData("Namespace.Sensitive*", typeof(string), false)]
         public void IsRedactedRuntimeType_Test(string redactedType, Type runtimeType, bool expected)
         {
             if (redactedType is not null)
             {
-                Redaction.Instance.SetConfig(new HashSet<string>(), new HashSet<string>(), new HashSet<string> { redactedType });
+                Redaction.Instance.SetConfig([], [], [redactedType]);
             }
 
             Redaction.Instance.IsRedactedRuntimeType(runtimeType).Should().Be(expected);
@@ -522,6 +524,16 @@ namespace Datadog.Trace.Tests.Debugger
             var member = GetCapturedValue(new ValueHolder<object>(new RedactedSecret()));
 
             AssertRedactedType(member, nameof(RedactedSecret));
+        }
+
+        [Fact]
+        public void Snapshot_ObjectTypedMemberHoldingDeniedType_IsRedactedWithoutConfiguredTypes()
+        {
+            using var secureString = new SecureString();
+
+            var member = GetCapturedValue(new ValueHolder<object>(secureString));
+
+            AssertRedactedType(member, nameof(SecureString));
         }
 
         [Fact]
