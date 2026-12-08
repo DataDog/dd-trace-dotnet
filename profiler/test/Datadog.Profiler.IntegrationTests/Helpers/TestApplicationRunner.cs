@@ -74,7 +74,10 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
         public string ServiceName { get; set; }
 
-        public int TestDurationInSeconds { get; set; } = 10;
+        // Null omits --timeout for applications that terminate on their own.
+        public int? TestDurationInSeconds { get; set; } = 10;
+
+        public int ExpectedExitCode { get; set; }
 
         public double TotalTestDurationInMilliseconds { get; set; } = 0;
 
@@ -204,7 +207,12 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
                 throw new Exception($"Unable to find executing assembly at {applicationPath}");
             }
 
-            var arguments = $"--timeout {TestDurationInSeconds} --urls http://127.0.0.1:0";
+            var arguments = "--urls http://127.0.0.1:0";
+            if (TestDurationInSeconds is { } duration)
+            {
+                arguments = $"--timeout {duration} {arguments}";
+            }
+
             if (!string.IsNullOrEmpty(_commandLine))
             {
                 arguments += $" {_commandLine}";
@@ -286,14 +294,14 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
                 throw new XunitException("An error occured during the test. See the error output above.");
             }
 
-            if (process.ExitCode != 0)
+            if (process.ExitCode != ExpectedExitCode)
             {
                 _output.WriteLine($"[TestRunner] Process exited with code {process.ExitCode} (0x{process.ExitCode:X})");
                 _output.WriteLine($"[TestRunner] Standard output:\n{standardOutput}");
                 _output.WriteLine($"[TestRunner] Error output:\n{errorOutput}");
 
                 Execute.Assertion.FailWith(
-                    $"Exit code of {{0}} should be 0 instead of {{1}} (= 0x{process.ExitCode:X})",
+                    $"Exit code of {{0}} should be {ExpectedExitCode} instead of {{1}} (= 0x{process.ExitCode:X})",
                     Path.GetFileName(process.StartInfo?.FileName ?? string.Empty),
                     process.ExitCode);
             }

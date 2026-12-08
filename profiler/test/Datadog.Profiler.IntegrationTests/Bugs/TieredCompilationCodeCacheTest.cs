@@ -18,7 +18,9 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
 {
     public class TieredCompilationCodeCacheTest
     {
-        private const string ScenarioTieredCompilation = "--scenario 32";
+        private const string ScenarioTieredCompilation = "--scenario 32 --iterations 1";
+        private const string StrictTieredCompilation = "SAMPLES_COMPUTER01_TEST_TIERED_COMPILATION";
+        private const string SamplingCompleted = "TieredCompilation post-promotion sampling completed";
 
         private static readonly StackTrace ExpectedTieredStack = new(
             StackFrame.Build()
@@ -100,11 +102,53 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
                 "CallTarget must ReJIT all three [Trace]-annotated methods in the tiered call chain");
         }
 
+        [TestAppFact(TestApplication.Computer01, TestFramework.Net11)]
+        public void ShouldFailStrictWarmupWithoutTier1Promotion(TestAppContext app)
+        {
+            var runner = app.CreateRunner(_output, commandLine: ScenarioTieredCompilation, enableProfiler: false);
+            runner.TestDurationInSeconds = null;
+            runner.ExpectedExitCode = 1;
+            runner.Environment.SetVariable(StrictTieredCompilation, "1");
+            DisableTieredCompilation(runner);
+
+            using var agent = MockDatadogAgent.CreateHttpAgent(runner.XUnitLogger);
+            runner.Run(agent);
+
+            runner.ProcessOutput.Should().ContainAll(
+                "TieredCompilation timed out waiting for Tier 1",
+                "OuterTieredCaller=",
+                "MiddleTieredCaller=",
+                "HotTier1Worker=",
+                "AllPromoted=False");
+            runner.ProcessOutput.Should().NotContain(SamplingCompleted);
+        }
+
+        [TestAppFact(TestApplication.Computer01, TestFramework.Net11)]
+        public void ShouldFinishOrdinaryOneShotWithoutTier1Promotion(TestAppContext app)
+        {
+            var runner = app.CreateRunner(_output, commandLine: ScenarioTieredCompilation, enableProfiler: false);
+            runner.TestDurationInSeconds = null;
+            runner.Environment.SetVariable(StrictTieredCompilation, "0");
+            DisableTieredCompilation(runner);
+
+            using var agent = MockDatadogAgent.CreateHttpAgent(runner.XUnitLogger);
+            runner.Run(agent);
+
+            runner.ProcessOutput.Should().ContainAll("AllPromoted=False", "End of 1 iterations of TieredCompilation");
+            runner.ProcessOutput.Should().NotContain(SamplingCompleted);
+        }
+
+        private static void DisableTieredCompilation(TestApplicationRunner runner)
+        {
+            runner.Environment.SetVariable("COMPlus_TieredCompilation", "0");
+            runner.Environment.SetVariable("DOTNET_TieredCompilation", "0");
+        }
+
         private static void ConfigureTieredCpuCodeCacheRun(TestApplicationRunner runner)
         {
-            // The sample's --timeout includes worker startup and initial calls, up to 20s of
-            // promotion polling, and at least 6s of CPU work after promotion (two export intervals).
-            runner.TestDurationInSeconds = 35;
+            // The one-shot owns its warmup and sampling windows. Only the runner's outer watchdog applies.
+            runner.TestDurationInSeconds = null;
+            runner.Environment.SetVariable(StrictTieredCompilation, "1");
             runner.Environment.EnableOnly(ProfilerFeature.Cpu, ProfilerFeature.ManagedCodeCache);
             runner.Environment.SetVariable("COMPlus_TieredCompilation", "1");
             runner.Environment.SetVariable("DOTNET_TieredCompilation", "1");
@@ -126,7 +170,7 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
                 "AllPromoted=True",
                 "the worker call chain must be promoted to Tier 1 before CPU profiling assertions");
             run.ProcessOutput.Should().Contain(
-                "TieredCompilation post-promotion sampling completed",
+                SamplingCompleted,
                 "the sample must complete its CPU sampling window before shutting down");
             run.Logs.NativeProfiler.Should().ContainLine("ManagedCodeCache initialized successfully");
             run.Profiles.Should().HaveSampleTypes(ProfileValue.CpuTime, ProfileValue.CpuSampleCount);

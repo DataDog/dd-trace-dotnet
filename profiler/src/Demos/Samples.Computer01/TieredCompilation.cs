@@ -17,38 +17,59 @@ namespace Samples.Computer01
         private const int WarmupCallCount = 60;
         private const int HotWorkIterations = 25_000_000;
 
-        private static readonly TimeSpan WarmupTimeout = TimeSpan.FromSeconds(20);
+        private static readonly TimeSpan DemoWarmupTimeout = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan TestWarmupTimeout = TimeSpan.FromSeconds(20);
         private static readonly TimeSpan SamplingDuration = TimeSpan.FromSeconds(6);
 
-        private Stopwatch _sampling;
+        private bool _warmedUp;
         private volatile int _callerIterations = 4;
         private volatile int _workIterations;
         private long _sink;
 
-        public override void OnProcess()
+        public override void Run()
         {
-            if (_sampling == null)
+            // Only the integration test's synchronous one-shot opts into strict promotion
+            // and owns the entire sampling window. The timed demo still uses OnProcess.
+            if (Environment.GetEnvironmentVariable("SAMPLES_COMPUTER01_TEST_TIERED_COMPILATION") != "1")
             {
-                if (!WarmUpToTier1())
-                {
-                    return;
-                }
-
-                _workIterations = HotWorkIterations;
-                RunAfterTier1Promotion();
-                _sampling = Stopwatch.StartNew();
+                base.Run();
                 return;
             }
 
-            RunAfterTier1Promotion();
-            if (_sampling.IsRunning && _sampling.Elapsed >= SamplingDuration)
+            if (!WarmUpToTier1(TestWarmupTimeout))
             {
-                _sampling.Stop();
-                Console.WriteLine($"TieredCompilation post-promotion sampling completed after {_sampling.ElapsedMilliseconds}ms");
+                Environment.ExitCode = 1;
+                return;
+            }
+
+            _workIterations = HotWorkIterations;
+            RunAfterTier1Promotion();
+            var sampling = Stopwatch.StartNew();
+            do
+            {
+                RunAfterTier1Promotion();
+            }
+            while (sampling.Elapsed < SamplingDuration);
+
+            Console.WriteLine($"TieredCompilation post-promotion sampling completed after {sampling.ElapsedMilliseconds}ms");
+        }
+
+        public override void OnProcess()
+        {
+            if (!_warmedUp)
+            {
+                WarmUpToTier1(DemoWarmupTimeout);
+                _warmedUp = true;
+            }
+
+            if (!IsEventSet())
+            {
+                _workIterations = HotWorkIterations;
+                OuterTieredCaller();
             }
         }
 
-        private bool WarmUpToTier1()
+        private bool WarmUpToTier1(TimeSpan pollBudget)
         {
             _workIterations = 1;
 
@@ -61,12 +82,12 @@ namespace Samples.Computer01
 
                 // Start the polling budget after the initial call loop so one-time tracer
                 // cold-start on the first [Trace] call does not consume the Tier-1 deadline.
-                // Burst 35 calls only when observed method loads advance (so a newly activated
-                // InstrumentedTier CallCountingStub reaches threshold immediately) and otherwise
-                // poke lightly so [Trace] spans do not starve the background Tiered JIT thread.
-                var pollSw = Stopwatch.StartNew();
+                // Burst only when method loads advance to help a newly activated call-counting
+                // stub reach its threshold. Otherwise poke lightly to avoid competing with tiered JIT.
+                var pollStarted = listener.Elapsed;
+                var deadline = pollStarted + pollBudget;
                 var lastObservedLoads = listener.TotalLoads;
-                while (!listener.AllPromoted && pollSw.Elapsed < WarmupTimeout && !IsEventSet())
+                while (!listener.AllPromoted && listener.Elapsed < deadline && !IsEventSet())
                 {
                     Thread.Sleep(50);
 
@@ -78,31 +99,28 @@ namespace Samples.Computer01
                         callBatch = 35;
                     }
 
-                    for (var i = 0; i < callBatch && !listener.AllPromoted && pollSw.Elapsed < WarmupTimeout && !IsEventSet(); i++)
+                    for (var i = 0; i < callBatch && !listener.AllPromoted && listener.Elapsed < deadline && !IsEventSet(); i++)
                     {
                         OuterTieredCaller();
                     }
                 }
 
                 var (outer, middle, worker) = listener.GetSnapshot();
-                var allPromoted = outer.Promoted && middle.Promoted && worker.Promoted;
+                var allPromoted = outer.PromotedBy(deadline) && middle.PromotedBy(deadline) && worker.PromotedBy(deadline);
+                var elapsed = listener.Elapsed;
                 var diagnostic =
-                    $"elapsed={listener.ElapsedMilliseconds}ms, poll={pollSw.ElapsedMilliseconds}ms, " +
+                    $"elapsed={elapsed.TotalMilliseconds:F0}ms, poll={(elapsed - pollStarted).TotalMilliseconds:F0}ms, " +
                     $"OuterTieredCaller={outer}, MiddleTieredCaller={middle}, HotTier1Worker={worker}, AllPromoted={allPromoted}";
 
                 if (IsEventSet())
                 {
-                    Console.WriteLine($"TieredCompilation stopped before post-promotion sampling: {diagnostic}");
+                    Console.WriteLine($"TieredCompilation warmup stopped: {diagnostic}");
                     return false;
                 }
 
-                if (!allPromoted)
-                {
-                    throw new TimeoutException($"TieredCompilation timed out waiting for Tier 1: {diagnostic}");
-                }
-
-                Console.WriteLine($"TieredCompilation warmup finished: {diagnostic}");
-                return true;
+                var outcome = allPromoted ? "warmup finished" : "timed out waiting for Tier 1";
+                Console.WriteLine($"TieredCompilation {outcome}: {diagnostic}");
+                return allPromoted;
             }
         }
 
@@ -183,7 +201,7 @@ namespace Samples.Computer01
                 InstrumentedTierOptimized = 7,
             }
 
-            public long ElapsedMilliseconds => _clock.ElapsedMilliseconds;
+            public TimeSpan Elapsed => _clock.Elapsed;
 
             public int TotalLoads
             {
@@ -248,52 +266,59 @@ namespace Samples.Computer01
                     }
                 }
 
-                if (methodName != nameof(OuterTieredCaller) &&
-                    methodName != nameof(MiddleTieredCaller) &&
-                    methodName != nameof(HotTier1Worker))
-                {
-                    return;
-                }
-
                 var tier = (JitOptimizationTier)((methodFlags >> MethodFlagsJitOptimizationTierShift) & MethodFlagsJitOptimizationTierMask);
+                switch (methodName)
+                {
+                    case nameof(OuterTieredCaller):
+                        Record(ref _outer, tier);
+                        break;
+                    case nameof(MiddleTieredCaller):
+                        Record(ref _middle, tier);
+                        break;
+                    case nameof(HotTier1Worker):
+                        Record(ref _worker, tier);
+                        break;
+                }
+            }
+
+            private void Record(ref MethodLoad load, JitOptimizationTier tier)
+            {
+                // Timestamp when this observation enters the same state read by GetSnapshot.
                 lock (_gate)
                 {
-                    switch (methodName)
-                    {
-                        case nameof(OuterTieredCaller):
-                            _outer.Record(tier, ElapsedMilliseconds);
-                            break;
-                        case nameof(MiddleTieredCaller):
-                            _middle.Record(tier, ElapsedMilliseconds);
-                            break;
-                        case nameof(HotTier1Worker):
-                            _worker.Record(tier, ElapsedMilliseconds);
-                            break;
-                    }
+                    load.Record(tier, Elapsed);
                 }
             }
 
             public struct MethodLoad
             {
                 private JitOptimizationTier _tier;
-                private long _observedAtMs;
+                private TimeSpan _observedAt;
+                private TimeSpan? _firstPromotion;
 
                 public int Count { get; private set; }
 
-                public bool Promoted { get; private set; }
+                public bool Promoted => _firstPromotion.HasValue;
 
-                public void Record(JitOptimizationTier tier, long elapsedMs)
+                public bool PromotedBy(TimeSpan deadline) => _firstPromotion <= deadline;
+
+                public void Record(JitOptimizationTier tier, TimeSpan observedAt)
                 {
                     Count++;
                     _tier = tier;
-                    _observedAtMs = elapsedMs;
-                    Promoted |= tier == JitOptimizationTier.OptimizedTier1 ||
-                                tier == JitOptimizationTier.OptimizedTier1OSR ||
-                                tier == JitOptimizationTier.InstrumentedTierOptimized;
+                    _observedAt = observedAt;
+                    if (tier == JitOptimizationTier.OptimizedTier1 ||
+                        tier == JitOptimizationTier.OptimizedTier1OSR ||
+                        tier == JitOptimizationTier.InstrumentedTierOptimized)
+                    {
+                        _firstPromotion = _firstPromotion ?? observedAt;
+                    }
                 }
 
                 public override string ToString() =>
-                    Count == 0 ? "no loads observed" : $"{_tier} at {_observedAtMs}ms ({Count} loads, promoted={Promoted})";
+                    Count == 0
+                        ? "no loads observed"
+                        : $"{_tier} at {_observedAt.TotalMilliseconds:F0}ms ({Count} loads, firstTier1Ms={_firstPromotion?.TotalMilliseconds.ToString("F0") ?? "not observed"})";
             }
         }
     }
