@@ -9,6 +9,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security;
 using System.Text;
@@ -43,6 +44,11 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         // Captured types are usually a few hundred per process, so 2048 leaves ample headroom.
         private const int MaxCachedTypes = 2048;
+
+        // Captured exception types are far fewer than captured types.
+        private const int MaxCachedExceptionTypes = 256;
+
+        private const int MessageGetterIndex = 0;
 
         // Longer names are still checked but never cached, so large customer strings are not retained.
         [TestingAndPrivateOnly]
@@ -100,6 +106,25 @@ namespace Datadog.Trace.Debugger.Snapshots
             typeof(StringBuilder)
         ];
 
+        // Reading the field behind Exception.Message runs no override.
+        internal static readonly FieldInfo? ExceptionMessageField = typeof(Exception).GetField("_message", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private static readonly Assembly CoreLibAssembly = typeof(object).Assembly;
+
+        // Its Message formats UnmatchedValue. It's looked up by name because .NET Framework doesn't have it.
+        private static readonly Type? SwitchExpressionExceptionType = CoreLibAssembly.GetType("System.Runtime.CompilerServices.SwitchExpressionException");
+
+        private static readonly MethodInfo[] ExceptionGetters =
+        [
+            typeof(Exception).GetProperty(nameof(Exception.Message))!.GetMethod!,
+            typeof(Exception).GetProperty(nameof(Exception.StackTrace))!.GetMethod!,
+            typeof(Exception).GetProperty(nameof(Exception.Source))!.GetMethod!,
+            typeof(Exception).GetProperty(nameof(Exception.HelpLink))!.GetMethod!
+        ];
+
+        // For each of ExceptionGetters, whether an exception type's override of that getter is declared outside CoreLib.
+        private static readonly RedactionCache<Type>[] ExceptionGetterOverrideCaches = Array.ConvertAll(ExceptionGetters, _ => new RedactionCache<Type>(MaxCachedExceptionTypes));
+
         private static Redaction _instance = new();
 
         private static int _longNameLogged;
@@ -115,6 +140,8 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         // Replaced, not cleared, by SetConfig so a lookup racing with it cannot store a stale result in the new cache.
         private RedactionCache<Type> _typeCache = new(MaxCachedTypes);
+
+        private RedactionCache<Type> _inheritedTypeCache = new(MaxCachedTypes);
 
         private RedactionCache<string> _keywordCache = new(MaxCachedKeywords);
 
@@ -243,6 +270,91 @@ namespace Datadog.Trace.Debugger.Snapshots
         }
 
         /// <summary>
+        /// Decides from the runtime type only: the allowlist matches exact types, so a customer subclass of <see cref="Uri"/>
+        /// never matches, while a member declared as <see cref="object"/> can hold an allowed value.
+        /// </summary>
+        internal static bool IsValueSafeToCallToString(object? value) => value is not null && IsSafeToCallToString(value.GetType());
+
+        /// <summary>
+        /// Whether calling <paramref name="getter"/>, an overridable getter of <see cref="Exception"/> such as get_Message,
+        /// on <paramref name="exception"/> runs no customer code: the override that runs is CoreLib's, and doesn't format a
+        /// customer value. Getters other than Message, StackTrace, Source and HelpLink are refused.
+        /// </summary>
+        internal static bool CanCallExceptionGetter(Exception exception, MethodInfo getter)
+        {
+            for (var i = 0; i < ExceptionGetters.Length; i++)
+            {
+                if (ExceptionGetters[i].Name == getter.Name)
+                {
+                    return CanCallExceptionGetter(exception, i);
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool CanCallExceptionMessage(Exception exception) => CanCallExceptionGetter(exception, MessageGetterIndex);
+
+        internal static string? GetExceptionMessage(Exception exception)
+        {
+            return CanCallExceptionMessage(exception) ? exception.Message : ExceptionMessageField?.GetValue(exception) as string;
+        }
+
+        private static bool CanCallExceptionGetter(Exception exception, int getterIndex)
+        {
+            if (IsGetterOverriddenOutsideCoreLib(exception, getterIndex))
+            {
+                return false;
+            }
+
+            if (getterIndex != MessageGetterIndex)
+            {
+                return true;
+            }
+
+            return exception switch
+            {
+                // On .NET Core, Message reads the Message of each loader or inner exception.
+                ReflectionTypeLoadException or AggregateException => false,
+                // Message formats the actual value. A subclass can override ActualValue, so it's read only on CoreLib's type.
+                ArgumentOutOfRangeException outOfRange => ReferenceEquals(outOfRange.GetType().Assembly, CoreLibAssembly) &&
+                                                          (outOfRange.ActualValue is not { } actualValue || IsValueSafeToCallToString(actualValue)),
+                _ => !ReferenceEquals(exception.GetType(), SwitchExpressionExceptionType),
+            };
+        }
+
+        private static bool IsGetterOverriddenOutsideCoreLib(Exception exception, int getterIndex)
+        {
+            var type = exception.GetType();
+            ref var cacheField = ref ExceptionGetterOverrideCaches[getterIndex];
+            var cache = Volatile.Read(ref cacheField);
+            if (cache.TryGetValue(type, out var overridden))
+            {
+                return overridden;
+            }
+
+            // A delegate binds to the method that a virtual call reaches, without running it. That finds an override even
+            // when it has another name in IL.
+            var target = Delegate.CreateDelegate(typeof(Func<string>), exception, ExceptionGetters[getterIndex]).Method;
+            overridden = !ReferenceEquals(target.DeclaringType?.Assembly, CoreLibAssembly);
+            AddUnlessCollectible(cache, ref cacheField, type, overridden);
+            return overridden;
+        }
+
+        private static void AddUnlessCollectible(RedactionCache<Type> cache, ref RedactionCache<Type> cacheField, Type type, bool value)
+        {
+#if NETCOREAPP3_1_OR_GREATER
+            // Caching a collectible type would keep its AssemblyLoadContext from unloading.
+            if (type.IsCollectible)
+            {
+                return;
+            }
+#endif
+
+            cache.AddOrReplace(ref cacheField, type, value);
+        }
+
+        /// <summary>
         /// Whether <paramref name="value"/> is an instance of a redacted type other than <paramref name="declaredType"/>.
         /// Callers check the declared type themselves, so a value of exactly that type needs no second lookup.
         /// </summary>
@@ -365,28 +477,50 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal bool IsRedactedType(Type? type)
         {
-            if (type is null)
-            {
-                return false;
-            }
+            return type is not null && IsRedactedTypeCached(ref _typeCache, type, inherited: false);
+        }
 
-            var cache = Volatile.Read(ref _typeCache);
+        /// <summary>
+        /// Whether <paramref name="type"/>, one of its base types or one of its interfaces is redacted. Type redaction
+        /// matches names only, so a value walked by its runtime type is also checked against what that type inherits.
+        /// </summary>
+        internal bool IsRedactedTypeOrInherited(Type type)
+        {
+            return IsRedactedTypeCached(ref _inheritedTypeCache, type, inherited: true);
+        }
+
+        private bool IsRedactedTypeCached(ref RedactionCache<Type> cacheField, Type type, bool inherited)
+        {
+            var cache = Volatile.Read(ref cacheField);
             if (cache.TryGetValue(type, out var redacted))
             {
                 return redacted;
             }
 
-            redacted = CheckForRedactedType(type);
-#if NETCOREAPP3_1_OR_GREATER
-            // Caching a collectible type would keep its AssemblyLoadContext from unloading.
-            if (type.IsCollectible)
-            {
-                return redacted;
-            }
-#endif
-
-            cache.AddOrReplace(ref _typeCache, type, redacted);
+            redacted = inherited ? CheckForInheritedRedactedType(type) : CheckForRedactedType(type);
+            AddUnlessCollectible(cache, ref cacheField, type, redacted);
             return redacted;
+        }
+
+        private bool CheckForInheritedRedactedType(Type type)
+        {
+            for (var current = type; current is not null && current != typeof(object); current = current.BaseType)
+            {
+                if (CheckForRedactedType(current))
+                {
+                    return true;
+                }
+            }
+
+            foreach (var implemented in type.GetInterfaces())
+            {
+                if (CheckForRedactedType(implemented))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private bool CheckForRedactedType(Type type)
@@ -437,13 +571,13 @@ namespace Datadog.Trace.Debugger.Snapshots
         /// <summary>
         /// Checks an identifier from probed code, such as a variable, field or property name.
         /// </summary>
-        internal bool IsRedactedKeyword(string name) => IsRedactedName(name, ref _keywordCache);
+        internal bool IsRedactedKeyword(string name) => IsRedactedName(name, ref _keywordCache, isIdentifier: true);
 
         /// <summary>
         /// Checks a key taken from customer data, such as a dictionary key. Data keys have their own cache
         /// so that unique keys cannot keep resetting the identifier cache.
         /// </summary>
-        internal bool IsRedactedDataKey(string? key) => IsRedactedName(key, ref _dataKeyCache);
+        internal bool IsRedactedDataKey(string? key) => IsRedactedName(key, ref _dataKeyCache, isIdentifier: false);
 
         internal bool CheckForRedactedKeyword(string keyword)
         {
@@ -470,6 +604,26 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal bool ShouldRedactDataKey(string? key, Type type)
             => IsRedactedDataKey(key) || IsRedactedType(type);
+
+        // C# compiler-generated fields wrap the source name: <password>k__BackingField (auto-property), <password>5__2
+        // (async local), <>3__password (iterator argument), <password>P (primary constructor parameter) and
+        // <password>i__Field (anonymous type property).
+        private static string GetSourceName(string name)
+        {
+            if (name.Length < 3 || name[0] != '<')
+            {
+                return name;
+            }
+
+            var end = name.IndexOf('>');
+            if (end > 1)
+            {
+                return name.Substring(1, end - 1);
+            }
+
+            var start = end == 1 ? name.IndexOf("__", 2, StringComparison.Ordinal) : -1;
+            return start > 0 ? name.Substring(start + 2) : name;
+        }
 
         private static string Normalize(string identifier)
         {
@@ -558,7 +712,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             return c is '_' or '-' or '$' or '@';
         }
 
-        private bool IsRedactedName(string? name, ref RedactionCache<string> cacheField)
+        private bool IsRedactedName(string? name, ref RedactionCache<string> cacheField, bool isIdentifier)
         {
             if (StringUtil.IsNullOrEmpty(name))
             {
@@ -572,7 +726,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                     Log.Debug("Name length {Length} exceeds {MaxLength} characters, so its redaction result is not cached. Further occurrences are not logged.", name.Length, property1: MaxCachedNameLength);
                 }
 
-                return CheckForRedactedKeyword(name);
+                return CheckName(name, isIdentifier);
             }
 
             var cache = Volatile.Read(ref cacheField);
@@ -581,9 +735,15 @@ namespace Datadog.Trace.Debugger.Snapshots
                 return redacted;
             }
 
-            redacted = CheckForRedactedKeyword(name);
+            redacted = CheckName(name, isIdentifier);
             cache.AddOrReplace(ref cacheField, name, redacted);
             return redacted;
+        }
+
+        // Data keys come from customer data, so only an identifier is checked by the source name it may wrap.
+        private bool CheckName(string name, bool isIdentifier)
+        {
+            return CheckForRedactedKeyword(isIdentifier ? GetSourceName(name) : name);
         }
 
         internal void SetConfig(HashSet<string> redactedIdentifiers, HashSet<string> redactedExcludedIdentifiers, HashSet<string> redactedTypes)
@@ -622,6 +782,7 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             // Results cached under the previous configuration may be stale.
             Volatile.Write(ref _typeCache, new RedactionCache<Type>(MaxCachedTypes));
+            Volatile.Write(ref _inheritedTypeCache, new RedactionCache<Type>(MaxCachedTypes));
             Volatile.Write(ref _keywordCache, new RedactionCache<string>(MaxCachedKeywords));
             Volatile.Write(ref _dataKeyCache, new RedactionCache<string>(MaxCachedDataKeys));
         }

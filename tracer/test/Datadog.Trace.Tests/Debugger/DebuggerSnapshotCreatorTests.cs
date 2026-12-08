@@ -6,12 +6,19 @@
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
+#if NET8_0_OR_GREATER
+using System.Collections.Frozen;
+#endif
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Dynamic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Debugger;
@@ -61,6 +68,18 @@ namespace Datadog.Trace.Tests.Debugger
             yield return [new SortedDictionary<string, int> { { "one", 1 } }, "SortedDictionary`2", 1];
             yield return [new ConcurrentDictionary<string, int>(new[] { new KeyValuePair<string, int>("one", 1) }), "ConcurrentDictionary`2", 1];
             yield return [new Hashtable { { "one", 1 } }, "Hashtable", 1];
+        }
+
+        public static IEnumerable<object[]> ExceptionsWithoutOverrides()
+        {
+            yield return [new ArgumentOutOfRangeException("arg", 5, "boom")];
+            yield return [new PlainCustomerException()];
+        }
+
+        public static IEnumerable<object[]> ExceptionsDeclaringMessageFields()
+        {
+            yield return [new OwnMessageFieldException(), "own-message"];
+            yield return [new StaticMessageFieldException(), "constructed-message"];
         }
 
         [Fact]
@@ -232,42 +251,227 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void Policy_UriTypedField_DoesNotInvokeSubclassToString()
+        public void Policy_UriSubclass_DoesNotInvokeToString()
         {
             var subclass = new ToStringSpyUri();
 
             var fields = GetLocalToken(new UriFieldsHolder(subclass))["fields"];
 
             subclass.ToStringCallCount.Should().Be(0);
-            AssertCapturedByFields(fields?["Subclass"], "Uri");
-            var plainValue = fields?["Plain"]?.Value<string>("value");
+            AssertCapturedByFields(fields["Subclass"], nameof(ToStringSpyUri));
+            AssertCapturedByFields(fields["SubclassAsObject"], nameof(ToStringSpyUri));
+            var plainValue = fields["Plain"].Value<string>("value");
             plainValue.Should().Be("https://example.com/plain");
         }
 
         [Fact]
-        public void Policy_StackTraceTypedField_DoesNotInvokeSubclassToString()
+        public void Policy_StackTraceSubclass_DoesNotInvokeToString()
         {
             var subclass = new ToStringSpyStackTrace();
 
             var fields = GetLocalToken(new StackTraceFieldsHolder(subclass))["fields"];
 
             subclass.ToStringCallCount.Should().Be(0);
-            AssertCapturedByFields(fields?["Subclass"], "StackTrace");
-            var plain = fields?["Plain"];
+            AssertCapturedByFields(fields["Subclass"], nameof(ToStringSpyStackTrace));
+            AssertCapturedByFields(fields["SubclassAsObject"], nameof(ToStringSpyStackTrace));
+            var plain = fields["Plain"];
             plain.Should().NotBeNull();
             plain["value"].Should().NotBeNull();
             plain["fields"].Should().BeNull();
         }
 
         [Fact]
-        public void Policy_ExceptionCapture_ReadsSelectedExceptionProperties()
+        public void Policy_CustomerException_DoesNotCallVirtualMembers()
         {
             var exception = new SideEffectException();
 
-            var localJson = GetLocalToken(exception);
+            var fields = GetLocalToken(exception)["fields"];
 
-            Assert.Equal(1, exception.MessageCallCount);
-            Assert.Equal("policy-message", localJson["fields"]?["Message"]?["value"]?.Value<string>());
+            exception.VirtualMemberCallCount.Should().Be(0);
+            fields["_message"].Value<string>("value").Should().Be("constructed-message");
+            fields["HResult"].Should().NotBeNull();
+            fields["InnerException"].Should().NotBeNull();
+            fields["InnerException"]["notCapturedReason"].Should().BeNull();
+            string[] skippedMembers = ["Message", "StackTrace", "Source", "HelpLink"];
+            foreach (var member in skippedMembers)
+            {
+                fields[member].Value<string>("notCapturedReason").Should().Be("customerCode");
+            }
+        }
+
+        [Fact]
+        public void Policy_ThrownCustomerException_DoesNotCallVirtualMembers()
+        {
+            var exception = new SideEffectException();
+
+            var capture = GetThrownExceptionCapture(exception);
+
+            exception.VirtualMemberCallCount.Should().Be(0);
+            capture["throwable"].Value<string>("message").Should().Be("constructed-message");
+            capture["locals"]["@exception"]["fields"]["_message"].Value<string>("value").Should().Be("constructed-message");
+        }
+
+        [Fact]
+        public void Policy_ExceptionBehindMembers_DoesNotCallVirtualMembers()
+        {
+            var exception = new SideEffectException();
+
+            var fields = GetLocalToken(new ExceptionFieldsHolder(exception))["fields"];
+
+            exception.VirtualMemberCallCount.Should().Be(0);
+            AssertCapturedByFields(fields["AsException"], nameof(SideEffectException));
+            AssertCapturedByFields(fields["AsObject"], nameof(SideEffectException));
+        }
+
+        [Theory]
+        [MemberData(nameof(ExceptionsWithoutOverrides))]
+        public void Policy_ExceptionWithoutOverrides_ReadsExceptionMembers(Exception exception)
+        {
+            var fields = GetLocalToken(exception)["fields"];
+            var capture = GetThrownExceptionCapture(exception);
+
+            fields["Message"].Value<string>("value").Should().Be(exception.Message);
+            AssertMembersRead(fields, "StackTrace", "Source", "HelpLink", "InnerException");
+            fields["_message"].Should().BeNull();
+            capture["throwable"].Value<string>("message").Should().Be(exception.Message);
+        }
+
+        [Fact]
+        public void Policy_InheritedMessageOverride_SkipsOnlyMessage()
+        {
+            var exception = new DerivedMessageOverrideException();
+
+            var fields = GetLocalToken(exception)["fields"];
+
+            exception.MessageCallCount.Should().Be(0);
+            fields["Message"].Value<string>("notCapturedReason").Should().Be("customerCode");
+            fields["_message"].Value<string>("value").Should().Be("constructed-message");
+            AssertMembersRead(fields, "StackTrace", "Source", "HelpLink");
+        }
+
+        [Fact]
+        public void Policy_RenamedMessageOverride_IsNotCalled()
+        {
+            var exception = CreateRenamedMessageOverrideException();
+
+            var fields = GetLocalToken(exception)["fields"];
+            var capture = GetThrownExceptionCapture(exception);
+
+            fields["Message"].Value<string>("notCapturedReason").Should().Be("customerCode");
+            capture["throwable"].Value<string>("message").Should().BeNull();
+        }
+
+        [Theory]
+        [MemberData(nameof(ExceptionsDeclaringMessageFields))]
+        public void Policy_ExceptionDeclaringMessageField_WritesOneMessageField(Exception exception, string expectedMessage)
+        {
+            var snapshot = SnapshotHelper.GenerateSnapshot(exception, prettify: false);
+
+            Regex.Matches(snapshot, "\"_message\"").Count.Should().Be(1);
+            snapshot.Should().Contain(expectedMessage);
+        }
+
+        [Fact]
+        public void Policy_CustomerSubclassOfCoreLibException_DoesNotCallMessage()
+        {
+            var inner = new SideEffectException();
+            var aggregate = new CustomerAggregateException(inner);
+            var outOfRange = new CustomerArgumentOutOfRangeException();
+
+            var aggregateFields = GetLocalToken(aggregate)["fields"];
+            var outOfRangeFields = GetLocalToken(outOfRange)["fields"];
+
+            inner.VirtualMemberCallCount.Should().Be(0);
+            outOfRange.ActualValueCallCount.Should().Be(0);
+            aggregateFields["Message"].Value<string>("notCapturedReason").Should().Be("customerCode");
+            outOfRangeFields["Message"].Value<string>("notCapturedReason").Should().Be("customerCode");
+        }
+
+        [Fact]
+        public void Policy_UnsupportedDictionaryBehindMembers_IsNotWalked()
+        {
+            var local = GetLocalToken(new DictionaryValuesHolder());
+
+            local.ToString().Should().NotContain("hunter");
+            var fields = local["fields"];
+            AssertCapturedAsTypeOnly(fields["Subclass"], "IDictionary`2");
+            AssertCapturedAsTypeOnly(fields["KeyValuePairAsObject"], "Object");
+            AssertCapturedAsTypeOnly(fields["DictionaryEntryAsObject"], "Object");
+            AssertCapturedAsTypeOnly(fields["ExpandoAsObject"], "Object");
+            AssertCapturedAsTypeOnly(fields["ArrayBacked"], "IReadOnlyDictionary`2");
+            AssertCapturedAsTypeOnly(fields["Enumerator"], "IEnumerator`1");
+#if NET8_0_OR_GREATER
+            AssertCapturedAsTypeOnly(fields["Frozen"], "IReadOnlyDictionary`2");
+#endif
+        }
+
+        [Fact]
+        public void Policy_CoreLibExceptionFormattingCustomerValues_DoesNotCallThem()
+        {
+            var actualValue = new ToStringSpyStackTrace();
+            var inner = new SideEffectException();
+            var holder = new CoreLibExceptionsHolder(new ArgumentOutOfRangeException("arg", actualValue, "boom"), new AggregateException(inner));
+
+            var fields = GetLocalToken(holder)["fields"];
+
+            actualValue.ToStringCallCount.Should().Be(0);
+            inner.VirtualMemberCallCount.Should().Be(0);
+            fields["OutOfRange"]["fields"]["_message"].Value<string>("value").Should().Be("boom");
+
+            var loaderException = new SideEffectException();
+            GetLocalToken(new ReflectionTypeLoadException([], [loaderException]));
+            loaderException.VirtualMemberCallCount.Should().Be(0);
+
+#if NETCOREAPP3_0_OR_GREATER
+            var unmatchedValue = new ToStringSpyStackTrace();
+            GetLocalToken(new SwitchExpressionException(unmatchedValue));
+            unmatchedValue.ToStringCallCount.Should().Be(0);
+#endif
+        }
+
+        [Fact]
+        public async Task Policy_CompilerGeneratedValuesBehindMembers_AreNotExposed()
+        {
+            var gate = new TaskCompletionSource<bool>();
+            var holder = new CompilerGeneratedValuesHolder(gate.Task);
+
+            var local = GetLocalToken(holder);
+            gate.SetResult(true);
+            await holder.Pending;
+
+            local.ToString().Should().NotContain("hunter");
+            var fields = local["fields"];
+            fields["Pending"].Value<string>("type").Should().Be("Task`1");
+            AssertCapturedAsTypeOnly(fields["PendingAsObject"], "Object");
+            AssertCapturedAsTypeOnly(fields["Iterator"], "IEnumerable`1");
+            AssertCapturedAsTypeOnly(fields["AnonymousAsObject"], "Object");
+            AssertCapturedByFields(fields["PrimaryConstructorAsObject"], nameof(PrimaryConstructorPassword));
+            AssertCapturedAsTypeOnly(fields["VisualBasicStateMachineAsObject"], "Object");
+        }
+
+#if NET6_0_OR_GREATER
+        [Fact]
+        public async Task Policy_PendingPooledValueTask_DoesNotExposeItsStateMachine()
+        {
+            var gate = new TaskCompletionSource<bool>();
+            var pending = WaitWithPasswordPooledAsync(gate.Task);
+
+            var local = GetLocalToken(pending);
+            gate.SetResult(true);
+            await pending;
+
+            local.ToString().Should().NotContain("hunter");
+        }
+#endif
+
+        [Fact]
+        public void Policy_TaskSubclassBehindObjectMember_IsNotWalked()
+        {
+            // Stands for a box whose state machine has a name the compiler-generated check doesn't know, such as an F# task's.
+            var local = GetLocalToken(new ObjectHolder(new StateHoldingTask("hunter-task")));
+
+            local.ToString().Should().NotContain("hunter");
+            AssertCapturedAsTypeOnly(local["fields"]["Value"], "Object");
         }
 
         [Fact]
@@ -301,6 +505,28 @@ namespace Datadog.Trace.Tests.Debugger
         public async Task ObjectStructure_EmptyList()
         {
             await ValidateSingleValue(new List<int>());
+        }
+
+        [Fact]
+        public async Task ObjectStructure_AllowedValuesBehindObjectAndInterfaceMembers()
+        {
+            // DateTime.ToString uses the current culture.
+            var culture = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            try
+            {
+                await ValidateSingleValue(new AllowedValuesBehindObjectAndInterface());
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = culture;
+            }
+        }
+
+        [Fact]
+        public async Task ObjectStructure_MembersHoldingAnotherRuntimeType()
+        {
+            await ValidateSingleValue(new MembersHoldingAnotherRuntimeType());
         }
 
         [Fact]
@@ -736,19 +962,19 @@ namespace Datadog.Trace.Tests.Debugger
             var snapshot = JObject.Parse(SnapshotHelper.GenerateSnapshot(new NullableSafeToStringHolder(), prettify: false));
 
             var dateToken = snapshot.SelectToken("debugger.snapshot.captures.return.locals.local0.fields.Date");
-            Assert.NotNull(dateToken);
-            Assert.Equal("Nullable`1", dateToken["type"]?.Value<string>());
-            Assert.Equal(expectedDate.ToString(), dateToken["value"]?.Value<string>());
-            Assert.Null(dateToken["fields"]);
+            dateToken.Should().NotBeNull();
+            dateToken["type"].Value<string>().Should().Be("DateTime");
+            dateToken["value"].Value<string>().Should().Be(expectedDate.ToString());
+            dateToken["fields"].Should().BeNull();
 
             var durationToken = snapshot.SelectToken("debugger.snapshot.captures.return.locals.local0.fields.Duration");
-            Assert.NotNull(durationToken);
-            Assert.Equal("Nullable`1", durationToken["type"]?.Value<string>());
-            Assert.Equal(expectedDuration.ToString(), durationToken["value"]?.Value<string>());
-            Assert.Null(durationToken["fields"]);
+            durationToken.Should().NotBeNull();
+            durationToken["type"].Value<string>().Should().Be("TimeSpan");
+            durationToken["value"].Value<string>().Should().Be(expectedDuration.ToString());
+            durationToken["fields"].Should().BeNull();
 
-            Assert.Equal("Bar", snapshot.SelectToken("logger.name")?.Value<string>());
-            Assert.Equal("Foo", snapshot.SelectToken("logger.method")?.Value<string>());
+            snapshot.SelectToken("logger.name").Value<string>().Should().Be("Bar");
+            snapshot.SelectToken("logger.method").Value<string>().Should().Be("Foo");
         }
 
         [Fact]
@@ -779,18 +1005,69 @@ namespace Datadog.Trace.Tests.Debugger
             await Verifier.Verify(localVariableAsJson, verifierSettings);
         }
 
+#if NET6_0_OR_GREATER
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+        private static async ValueTask<int> WaitWithPasswordPooledAsync(Task<bool> gate)
+        {
+            var password = "hunter-pooled";
+
+            // The compiler keeps ReadSpilledValue()'s result across the await in a field named like <>s__3, which
+            // doesn't carry a source name for keyword redaction to match.
+            return Combine(ReadSpilledValue(), await gate) + password.Length;
+        }
+
+        private static string ReadSpilledValue() => "hunter-spilled";
+
+        private static int Combine(string value, bool include) => include ? value.Length : 0;
+#endif
+
         private static JToken GetLocalToken(object local)
         {
             var snapshot = SnapshotHelper.GenerateSnapshot(local, prettify: false);
             return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return.locals.local0");
         }
 
-        private static void AssertCapturedByFields(JToken memberJson, string declaredTypeName)
+        // Overrides Exception.Message with a method of another name, as C++/CLI and IL rewriters can. It throws if called.
+        private static Exception CreateRenamedMessageOverrideException()
+        {
+            var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("RenamedMessageOverride"), AssemblyBuilderAccess.Run);
+            var typeBuilder = assembly.DefineDynamicModule("Main").DefineType("RenamedMessageOverrideException", TypeAttributes.Public | TypeAttributes.Sealed, typeof(Exception));
+            var getter = typeBuilder.DefineMethod("Renamed", MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.HideBySig | MethodAttributes.NewSlot, typeof(string), Type.EmptyTypes);
+            getter.GetILGenerator().ThrowException(typeof(InvalidOperationException));
+            typeBuilder.DefineMethodOverride(getter, typeof(Exception).GetProperty(nameof(Exception.Message)).GetMethod);
+            typeBuilder.DefineDefaultConstructor(MethodAttributes.Public);
+            return (Exception)Activator.CreateInstance(typeBuilder.CreateTypeInfo());
+        }
+
+        private static JToken GetThrownExceptionCapture(Exception exception)
+        {
+            var snapshot = SnapshotHelper.GenerateSnapshotForThrownException(exception);
+            return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return");
+        }
+
+        private static void AssertCapturedByFields(JToken memberJson, string typeName)
         {
             memberJson.Should().NotBeNull();
-            memberJson.Value<string>("type").Should().Be(declaredTypeName);
+            memberJson.Value<string>("type").Should().Be(typeName);
             memberJson["value"].Should().BeNull();
             memberJson["fields"].Should().NotBeNull();
+        }
+
+        private static void AssertCapturedAsTypeOnly(JToken memberJson, string typeName)
+        {
+            memberJson.Should().NotBeNull();
+            memberJson.Value<string>("type").Should().Be(typeName);
+            memberJson["value"].Should().BeNull();
+            memberJson["fields"].Should().BeNull();
+        }
+
+        private static void AssertMembersRead(JToken fields, params string[] members)
+        {
+            foreach (var member in members)
+            {
+                fields[member].Should().NotBeNull();
+                fields[member]["notCapturedReason"].Should().BeNull();
+            }
         }
 
         private static void DummyMethod()
@@ -983,6 +1260,13 @@ namespace Datadog.Trace.Tests.Debugger
             _staticCaptureInitializedCount = 0;
         }
 
+        private readonly struct CustomerValue(int amount) : IComparable
+        {
+            public int Amount { get; } = amount;
+
+            public int CompareTo(object obj) => 0;
+        }
+
         private sealed class CancelingCollection : ICollection
         {
             private readonly object[] _items;
@@ -1095,6 +1379,8 @@ namespace Datadog.Trace.Tests.Debugger
             public Uri Plain { get; } = new("https://example.com/plain");
 
             public Uri Subclass { get; } = subclass;
+
+            public object SubclassAsObject { get; } = subclass;
         }
 
         private sealed class StackTraceFieldsHolder(StackTrace subclass)
@@ -1102,9 +1388,159 @@ namespace Datadog.Trace.Tests.Debugger
             public StackTrace Plain { get; } = new();
 
             public StackTrace Subclass { get; } = subclass;
+
+            public object SubclassAsObject { get; } = subclass;
         }
 
-        private sealed class SideEffectException : Exception
+        private sealed class AllowedValuesBehindObjectAndInterface
+        {
+            public object ObjectInt { get; } = 42;
+
+            public object ObjectString { get; } = "hello";
+
+            public object ObjectDateTime { get; } = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+            public object ObjectUri { get; } = new Uri("https://example.com/object");
+
+            public object NullObject { get; }
+
+            public IComparable ComparableInt { get; } = 42;
+
+            public IComparable ComparableDateTime { get; } = new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        }
+
+        private sealed class MembersHoldingAnotherRuntimeType
+        {
+            public object CustomerObject { get; } = new CustomerPoint(1, 2);
+
+            public CustomerShape BaseTyped { get; } = new CustomerCircle("circle", 3);
+
+            public IComparable InterfaceTyped { get; } = new CustomerValue(7);
+
+            public object ObjectList { get; } = new List<int> { 1, 2 };
+
+            public int? NullableInt { get; } = 5;
+
+            public int? NullNullableInt { get; }
+        }
+
+        private sealed class CustomerPoint(int x, int y)
+        {
+            public int X { get; } = x;
+
+            public int Y { get; } = y;
+        }
+
+        private class CustomerShape(string name)
+        {
+            public string Name { get; } = name;
+        }
+
+        private sealed class CustomerCircle(string name, int radius) : CustomerShape(name)
+        {
+            public int Radius { get; } = radius;
+        }
+
+        private sealed class PrimaryConstructorPassword(string password)
+        {
+            public int Length => password.Length;
+        }
+
+        private sealed class ExceptionFieldsHolder(Exception exception)
+        {
+            public Exception AsException { get; } = exception;
+
+            public object AsObject { get; } = exception;
+        }
+
+        private sealed class CoreLibExceptionsHolder(ArgumentOutOfRangeException outOfRange, AggregateException aggregate)
+        {
+            public ArgumentOutOfRangeException OutOfRange { get; } = outOfRange;
+
+            public AggregateException Aggregate { get; } = aggregate;
+        }
+
+        // Each member holds a value whose compiler-generated field names wrap the keyword "password".
+        private sealed class CompilerGeneratedValuesHolder
+        {
+            public CompilerGeneratedValuesHolder(Task gate)
+            {
+                Pending = WaitWithPasswordAsync(gate);
+                PendingAsObject = Pending;
+            }
+
+            public Task<int> Pending { get; }
+
+            public object PendingAsObject { get; }
+
+            public IEnumerable<int> Iterator { get; } = YieldPassword("hunter-iterator");
+
+            public object AnonymousAsObject { get; } = new { password = "hunter-anonymous" };
+
+            public object PrimaryConstructorAsObject { get; } = new PrimaryConstructorPassword("hunter-primary");
+
+            public object VisualBasicStateMachineAsObject { get; } = CreateVisualBasicStateMachine("hunter-vb");
+
+            // Names a type and a hoisted local the way the VB compiler does.
+            private static object CreateVisualBasicStateMachine(string password)
+            {
+                const string fieldName = "$VB$ResumableLocal_password$0";
+                var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("VisualBasicStateMachine"), AssemblyBuilderAccess.Run);
+                var typeBuilder = assembly.DefineDynamicModule("Main").DefineType("VB$StateMachine_1_WaitAsync", TypeAttributes.Public | TypeAttributes.Sealed);
+                typeBuilder.DefineField(fieldName, typeof(string), FieldAttributes.Public);
+                var type = typeBuilder.CreateTypeInfo();
+                var stateMachine = Activator.CreateInstance(type);
+                type.GetField(fieldName).SetValue(stateMachine, password);
+                return stateMachine;
+            }
+
+            private static async Task<int> WaitWithPasswordAsync(Task gate)
+            {
+                var password = "hunter-async";
+                await gate;
+                return password.Length;
+            }
+
+            private static IEnumerable<int> YieldPassword(string password)
+            {
+                yield return password.Length;
+            }
+        }
+
+        private sealed class SideEffectException() : Exception("constructed-message")
+        {
+            public int VirtualMemberCallCount { get; private set; }
+
+            public override string Message => Count("overridden-message");
+
+            public override string StackTrace => Count("overridden-stack-trace");
+
+            public override string Source => Count("overridden-source");
+
+            public override string HelpLink => Count("overridden-help-link");
+
+            private string Count(string value)
+            {
+                VirtualMemberCallCount++;
+                return value;
+            }
+        }
+
+        private sealed class PlainCustomerException() : Exception("plain-message")
+        {
+        }
+
+        private sealed class ObjectHolder(object value)
+        {
+            public object Value { get; } = value;
+        }
+
+        private sealed class StateHoldingTask(string state) : Task<int>(() => 0)
+        {
+            public string State { get; } = state;
+        }
+
+        private class MessageOverrideException() : Exception("constructed-message")
         {
             public int MessageCallCount { get; private set; }
 
@@ -1113,9 +1549,122 @@ namespace Datadog.Trace.Tests.Debugger
                 get
                 {
                     MessageCallCount++;
-                    return "policy-message";
+                    return "overridden-message";
                 }
             }
+        }
+
+        private sealed class DerivedMessageOverrideException : MessageOverrideException
+        {
+        }
+
+        private sealed class CustomerAggregateException(Exception inner) : AggregateException(inner)
+        {
+        }
+
+        private sealed class CustomerArgumentOutOfRangeException() : ArgumentOutOfRangeException("arg", 5, "boom")
+        {
+            public int ActualValueCallCount { get; private set; }
+
+            public override object ActualValue
+            {
+                get
+                {
+                    ActualValueCallCount++;
+                    return "overridden-actual-value";
+                }
+            }
+        }
+
+        private sealed class CustomerDictionary : Dictionary<string, string>
+        {
+        }
+
+        // Each member holds a password under a key that only a supported dictionary redacts.
+        private sealed class DictionaryValuesHolder
+        {
+            public IDictionary<string, string> Subclass { get; } = new CustomerDictionary { ["password"] = "hunter-subclass" };
+
+            public object KeyValuePairAsObject { get; } = new KeyValuePair<string, string>("password", "hunter-pair");
+
+            public object DictionaryEntryAsObject { get; } = new DictionaryEntry("password", "hunter-entry");
+
+            public object ExpandoAsObject { get; } = CreateExpando();
+
+            public IReadOnlyDictionary<string, string> ArrayBacked { get; } = new ArrayBackedDictionary("password", "hunter-array");
+
+            public IEnumerator<KeyValuePair<string, string>> Enumerator { get; } = CreateEnumerator();
+
+#if NET8_0_OR_GREATER
+            public IReadOnlyDictionary<string, string> Frozen { get; } = new Dictionary<string, string> { ["password"] = "hunter-frozen" }.ToFrozenDictionary();
+#endif
+
+            private static object CreateExpando()
+            {
+                IDictionary<string, object> expando = new ExpandoObject();
+                expando["password"] = "hunter-expando";
+                return expando;
+            }
+
+            private static IEnumerator<KeyValuePair<string, string>> CreateEnumerator()
+            {
+                IEnumerator<KeyValuePair<string, string>> enumerator = new Dictionary<string, string> { ["password"] = "hunter-enumerator" }.GetEnumerator();
+                enumerator.MoveNext();
+                return enumerator;
+            }
+        }
+
+        private sealed class ArrayBackedDictionary : IReadOnlyDictionary<string, string>
+        {
+            private readonly string[] _keys;
+            private readonly string[] _values;
+
+            public ArrayBackedDictionary(string entryKey, string entryValue)
+            {
+                _keys = [entryKey];
+                _values = [entryValue];
+            }
+
+            public int Count => _keys.Length;
+
+            public IEnumerable<string> Keys => _keys;
+
+            public IEnumerable<string> Values => _values;
+
+            public string this[string key] => TryGetValue(key, out var value) ? value : throw new KeyNotFoundException(key);
+
+            public bool ContainsKey(string key) => Array.IndexOf(_keys, key) >= 0;
+
+            public bool TryGetValue(string key, out string value)
+            {
+                var index = Array.IndexOf(_keys, key);
+                value = index >= 0 ? _values[index] : null;
+                return index >= 0;
+            }
+
+            public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => _keys.Select((key, i) => new KeyValuePair<string, string>(key, _values[i])).GetEnumerator();
+
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+
+        private sealed class StaticMessageFieldException() : Exception("constructed-message")
+        {
+            private static string _message = "static-message";
+
+            public override string Message => _message;
+        }
+
+        private sealed class OwnMessageFieldException : Exception
+        {
+            private readonly string _message;
+
+            public OwnMessageFieldException()
+                : base("constructed-message")
+            {
+                _message = "own-message";
+            }
+
+            public override string Message => _message;
         }
 
         private sealed class SideEffectCollection : ICollection

@@ -75,7 +75,8 @@ namespace Datadog.Trace.Tests.Debugger
                 NullableNotNullValue = new Guid("{00000000-0000-0000-0000-000000000000}"),
                 Nested = new TestStruct.NestedObject { NestedString = "Hello from nested object", Nested = new TestStruct.NestedObject { NestedString = "Hello from another nested object" } },
                 ChildNested = new TestStruct.ChildNestedObject(),
-                ParentAsChildNested = new TestStruct.ChildNestedObject()
+                ParentAsChildNested = new TestStruct.ChildNestedObject(),
+                AllowedValues = new TestStruct.AllowedValuesBehindObjectAndInterface()
             };
 
             TestObject.Nested.CreateCircleRef();
@@ -3294,6 +3295,8 @@ namespace Datadog.Trace.Tests.Debugger
 
         [Theory]
         [InlineData(@"{""ref"":""HolderLocal""}", "_uri=System.Uri, _stackTrace=System.Diagnostics.StackTrace")]
+        [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri=System.Object, _stackTrace=System.Object")]
+        [InlineData(@"{""ref"":""ObjectListLocal""}", "[System.Object, System.Object]")]
         [InlineData(@"{""ref"":""UriListLocal""}", "[System.Uri]")]
         [InlineData(@"{""ref"":""StackTraceListLocal""}", "[System.Diagnostics.StackTrace]")]
         [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "System.Uri")]
@@ -3315,6 +3318,8 @@ namespace Datadog.Trace.Tests.Debugger
 
         [Theory]
         [InlineData(@"{""ref"":""HolderLocal""}", "_uri={0}, _stackTrace={1}")]
+        [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri={0}, _stackTrace={1}")]
+        [InlineData(@"{""ref"":""ObjectListLocal""}", "[{0}, {1}]")]
         [InlineData(@"{""ref"":""UriListLocal""}", "[{0}]")]
         [InlineData(@"{""ref"":""StackTraceListLocal""}", "[{1}]")]
         [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "{0}")]
@@ -3333,15 +3338,18 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Theory]
-        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}")]
-        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}")]
-        [InlineData(@"{""index"":[{""ref"":""UriListLocal""},0]}")]
-        [InlineData(@"{""index"":[{""ref"":""StackTraceListLocal""},0]}")]
-        public void ProbeExpressionEvaluator_TemplateDump_DumpsNullForNullAllowedNonSealedType(string json)
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "null")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}", "null")]
+        [InlineData(@"{""index"":[{""ref"":""UriListLocal""},0]}", "null")]
+        [InlineData(@"{""index"":[{""ref"":""StackTraceListLocal""},0]}", "null")]
+        [InlineData(@"{""ref"":""HolderLocal""}", "_uri=System.Uri, _stackTrace=System.Diagnostics.StackTrace")]
+        [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri=System.Object, _stackTrace=System.Object")]
+        [InlineData(@"{""ref"":""ObjectListLocal""}", "[System.Object, System.Object]")]
+        public void ProbeExpressionEvaluator_TemplateDump_NullAllowedTypeValue_DumpsNullOrDeclaredTypeName(string json, string expectedTemplate)
         {
             var result = EvaluateAllowedToStringTypesTemplate(json, uri: null, stackTrace: null);
 
-            result.Template.Should().Be("null");
+            result.Template.Should().Be(expectedTemplate);
             result.Errors.Should().BeNullOrEmpty();
         }
 
@@ -3698,6 +3706,8 @@ namespace Datadog.Trace.Tests.Debugger
         {
             var scopeMembers = CreateScopeMembers();
             scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(AllowedToStringTypesHolder), new AllowedToStringTypesHolder(uri, stackTrace), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("ObjectHolderLocal", typeof(AllowedToStringTypesAsObjectHolder), new AllowedToStringTypesAsObjectHolder(uri, stackTrace), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("ObjectListLocal", typeof(List<object>), new List<object> { uri, stackTrace }, ScopeMemberKind.Local));
             scopeMembers.AddMember(new ScopeMember("UriListLocal", typeof(List<Uri>), new List<Uri> { uri }, ScopeMemberKind.Local));
             scopeMembers.AddMember(new ScopeMember("StackTraceListLocal", typeof(List<StackTrace>), new List<StackTrace> { stackTrace }, ScopeMemberKind.Local));
 
@@ -3908,7 +3918,26 @@ namespace Datadog.Trace.Tests.Debugger
 
             public Guid? NullableNotNullValue;
 
+            public AllowedValuesBehindObjectAndInterface AllowedValues;
+
             public string EmptyString { get; set; }
+
+            // A dump shows only the first few fields (see DumpFieldsExpression), so keep this type within that limit.
+            internal class AllowedValuesBehindObjectAndInterface
+            {
+#pragma warning disable SA1401 // Fields should be private
+                public object ObjectString = "hello";
+
+                // TimeSpan.ToString doesn't depend on the culture, unlike DateTime.ToString.
+                public object ObjectTimeSpan = TimeSpan.FromSeconds(90);
+
+                public object ObjectUri = new Uri("https://example.com/object");
+
+                public object NullObject = null;
+
+                public IComparable ComparableInt = 42;
+#pragma warning restore SA1401
+            }
 
             internal class NestedObject
             {
@@ -4261,6 +4290,19 @@ namespace Datadog.Trace.Tests.Debugger
             private readonly StackTrace _stackTrace;
 
             public AllowedToStringTypesHolder(Uri uri, StackTrace stackTrace)
+            {
+                _uri = uri;
+                _stackTrace = stackTrace;
+            }
+        }
+
+        private class AllowedToStringTypesAsObjectHolder
+        {
+            private readonly object _uri;
+
+            private readonly object _stackTrace;
+
+            public AllowedToStringTypesAsObjectHolder(object uri, object stackTrace)
             {
                 _uri = uri;
                 _stackTrace = stackTrace;

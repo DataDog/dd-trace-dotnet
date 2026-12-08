@@ -638,7 +638,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             JsonWriter.WritePropertyName("throwable");
             JsonWriter.WriteStartObject();
             JsonWriter.WritePropertyName("message");
-            JsonWriter.WriteValue(ex.Message);
+            JsonWriter.WriteValue(Redaction.GetExceptionMessage(ex));
             JsonWriter.WritePropertyName("type");
             JsonWriter.WriteValue(ex.GetType().FullName);
             JsonWriter.WritePropertyName("stacktrace");
