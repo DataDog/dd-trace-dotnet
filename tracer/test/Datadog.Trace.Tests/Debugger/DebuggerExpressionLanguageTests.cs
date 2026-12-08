@@ -153,6 +153,7 @@ namespace Datadog.Trace.Tests.Debugger
             yield return [new PrimaryConstructorHolder("TOP_SECRET_VALUE"), "<password>P"];
             yield return [new { Password = "TOP_SECRET_VALUE" }, "<Password>i__Field"];
             yield return [CompilerGeneratedFieldTargets.StartedIteratorWithHoistedPassword(), "<password>5__"];
+            yield return [CompilerGeneratedFieldTargets.IteratorWithPasswordParameter("TOP_SECRET_VALUE"), "<>3__"];
         }
 
         public static IEnumerable<object[]> TemplatesResources()
@@ -3192,15 +3193,24 @@ namespace Datadog.Trace.Tests.Debugger
         [MemberData(nameof(CompilerGeneratedSensitiveFields))]
         public void ProbeExpressionEvaluator_TemplateCompilerGeneratedFieldOfSensitiveName_IsRedacted(object target, string fieldNamePrefix)
         {
-            var fieldName = target.GetType()
-                                  .GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                                  .Single(field => field.Name.StartsWith(fieldNamePrefix, StringComparison.Ordinal))
-                                  .Name;
+            var fieldName = GetFieldName(target, fieldNamePrefix);
 
             var result = EvaluateTemplateOnTarget(target, @"{""getmember"":[{""ref"":""TargetLocal""},""" + fieldName + @"""]}");
 
             result.Template.Should().Be("value={redacted}");
             result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+        }
+
+        [Theory]
+        [MemberData(nameof(CompilerGeneratedSensitiveFields))]
+        public void ProbeExpressionEvaluator_TemplateDumpOfCompilerGeneratedFieldOfSensitiveName_IsRedacted(object target, string fieldNamePrefix)
+        {
+            var fieldName = GetFieldName(target, fieldNamePrefix);
+
+            var result = EvaluateTemplateOnTarget(target, @"{""ref"":""TargetLocal""}");
+
+            result.Template.Should().Contain(fieldName + "={redacted}").And.NotContain("TOP_SECRET_VALUE");
+            result.Errors.Should().BeNullOrEmpty();
         }
 
         [Fact]
@@ -4057,6 +4067,14 @@ namespace Datadog.Trace.Tests.Debugger
             return new SensitiveAutoPropertyHolder { Password = "TOP_SECRET_VALUE", ApiKey = "TOP_SECRET_VALUE", Data = "PUBLIC_VALUE" };
         }
 
+        private string GetFieldName(object target, string fieldNamePrefix)
+        {
+            return target.GetType()
+                         .GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                         .Single(field => field.Name.StartsWith(fieldNamePrefix, StringComparison.Ordinal))
+                         .Name;
+        }
+
         private ExpressionEvaluationResult EvaluateTemplateOnTarget(object target, string json)
         {
             var scopeMembers = CreateScopeMembers();
@@ -4385,6 +4403,8 @@ namespace Datadog.Trace.Tests.Debugger
             [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""eq"":[{""getmember"":[""@it"",""CustomKey""]},""TOP_SECRET_VALUE""]}]}")]
             [InlineData(@"{""any"":[{""ref"":""PiiDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""CustomKey""]},""TOP_SECRET_VALUE""]}]}")]
             [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""eq"":[{""getmember"":[""@key"",""CustomKey""]},""TOP_SECRET_VALUE""]}]}")]
+            [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""isDefined"":{""getmember"":[""@it"",""Key""]}}]}")]
+            [InlineData(@"{""any"":[{""ref"":""HolderDictionaryLocal""},{""isDefined"":{""getmember"":[""@value"",""Redacted""]}}]}")]
             [InlineData(@"{""getmember"":[{""ref"":""this""},""CustomKey""]}")]
             [InlineData(@"{""ref"":""CustomKey""}")]
             [InlineData(@"{""getmember"":[{""ref"":""@return""},""CustomKey""]}")]
@@ -4404,6 +4424,7 @@ namespace Datadog.Trace.Tests.Debugger
             [InlineData(@"{""eq"":[{""ref"":""CustomKey""},""TOP_SECRET_VALUE""]}")]
             [InlineData(@"{""gt"":[{""len"":{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}},0]}")]
             [InlineData(@"{""or"":[{""eq"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""x""]},true]}")]
+            [InlineData(@"{""instanceof"":[{""ref"":""@exception""},""System.InvalidCastException""]}")]
             public void ProbeExpressionEvaluator_ConditionReadingRedactedType_IsRedactionError(string json)
             {
                 var result = Evaluate(new RedactedTarget { TestValue = Secret, CustomKey = Secret }, template: null, condition: json);
@@ -4442,15 +4463,19 @@ namespace Datadog.Trace.Tests.Debugger
             [InlineData(@"{""isEmpty"":{""ref"":""RedactedListLocal""}}")]
             [InlineData(@"{""index"":[{""ref"":""RedactedListLocal""},0]}")]
             [InlineData(@"{""index"":[{""ref"":""PublicDictionaryLocal""},{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}]}")]
+            [InlineData(@"{""index"":[{""ref"":""PublicListLocal""},{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]}")]
             [InlineData(@"{""contains"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""SECRET""]}")]
             [InlineData(@"{""contains"":[""TOP_SECRET_VALUE"",{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}]}")]
             [InlineData(@"{""matches"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""TOP_.*""]}")]
+            [InlineData(@"{""matches"":[""TOP_SECRET_VALUE"",{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}]}")]
             [InlineData(@"{""substring"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},0,3]}")]
             [InlineData(@"{""substring"":[""abcdef"",0,{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]}")]
+            [InlineData(@"{""substring"":[""abcdef"",{""getmember"":[{""ref"":""PiiLocal""},""Age""]},3]}")]
             [InlineData(@"{""gt"":[{""getmember"":[{""ref"":""PiiLocal""},""Age""]},30]}")]
             [InlineData(@"{""not"":{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]}}")]
             [InlineData(@"{""and"":[{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]},true]}")]
             [InlineData(@"{""and"":[{""any"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
+            [InlineData(@"{""and"":[{""any"":[{""getmember"":[{""ref"":""HolderLocal""},""Redacted""]},""#comment"",{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
             [InlineData(@"{""or"":[{""all"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
             [InlineData(@"{""eq"":[{""len"":{""filter"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]}},3]}")]
             [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}")]
@@ -4484,7 +4509,8 @@ namespace Datadog.Trace.Tests.Debugger
                 Redaction.Instance.ResetInstance();
                 try
                 {
-                    Redaction.Instance.SetConfig([], [], [typeof(RedactedTarget).FullName, typeof(List<RedactedListItem>).FullName]);
+                    // The scope's @exception is an InvalidCastException, declared as Exception.
+                    Redaction.Instance.SetConfig([], [], [typeof(RedactedTarget).FullName, typeof(List<RedactedListItem>).FullName, typeof(Exception).FullName]);
 
                     DebuggerExpression?[] templates = template is null
                                                           ? [new DebuggerExpression(null, null, "value=")]
@@ -4520,7 +4546,9 @@ namespace Datadog.Trace.Tests.Debugger
                 scopeMembers.AddMember(new ScopeMember("PublicLocal", typeof(PublicTarget), @public, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PublicListLocal", typeof(List<PublicTarget>), new List<PublicTarget> { @public }, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PublicDictionaryLocal", typeof(Dictionary<string, PublicTarget>), new Dictionary<string, PublicTarget> { { "first", @public } }, ScopeMemberKind.Local));
-                scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(TargetHolder), new TargetHolder { Redacted = redacted, Public = @public, AsBase = redacted }, ScopeMemberKind.Local));
+                var holder = new TargetHolder { Redacted = redacted, Public = @public, AsBase = redacted };
+                scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(TargetHolder), holder, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("HolderDictionaryLocal", typeof(Dictionary<string, TargetHolder>), new Dictionary<string, TargetHolder> { { "first", holder } }, ScopeMemberKind.Local));
                 return scopeMembers;
             }
 
@@ -4663,6 +4691,12 @@ namespace Datadog.Trace.Tests.Debugger
                 var enumerator = IteratorWithHoistedPassword().GetEnumerator();
                 enumerator.MoveNext();
                 return enumerator;
+            }
+
+            // Not enumerated yet, so only <>3__password holds the argument.
+            internal static IEnumerable<string> IteratorWithPasswordParameter(string password)
+            {
+                yield return password;
             }
 
             private static IEnumerable<string> IteratorWithHoistedPassword()

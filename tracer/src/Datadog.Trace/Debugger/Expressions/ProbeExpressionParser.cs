@@ -74,6 +74,8 @@ internal partial class ProbeExpressionParser<T>
         return default;
     }
 
+    private static bool IsComment(JsonTextReader reader) => reader is { TokenType: JsonToken.String, Value: string value } && value.StartsWith('#');
+
     private Expression ParseRoot(
         JsonTextReader reader,
         List<ParameterExpression> parameters,
@@ -355,7 +357,7 @@ internal partial class ProbeExpressionParser<T>
 
                     case JsonToken.String:
                         {
-                            if (readerValue?.StartsWith('#') == true)
+                            if (IsComment(reader))
                             {
                                 // skip comment
                                 return ParseTree(reader, parameters, itParameter);

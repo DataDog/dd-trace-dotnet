@@ -93,14 +93,14 @@ internal partial class ProbeExpressionParser<T>
         }
     }
 
-    // Skips the predicate of an operation over a redacted value by its JSON structure. Parsing it would stop early
-    // at the first operator whose operand is the placeholder, and leave tokens for the enclosing operator to read.
+    // Skips the predicate of an operation over a redacted value by its JSON structure. Parsing it without @it would
+    // add non-redaction errors, stop at the first undefined operand, and leave tokens for the enclosing operator to read.
     private void SkipPredicateOfRedactedSource(JsonTextReader reader)
     {
-        // The source leaves its closing tokens unread. Count the arrays they close, as ParseTree does.
+        // The source leaves its closing tokens unread. Count the arrays they close, and skip comments, as ParseTree does.
         while (reader.Read())
         {
-            if (reader.TokenType == JsonToken.EndObject)
+            if (reader.TokenType == JsonToken.EndObject || IsComment(reader))
             {
                 continue;
             }
@@ -582,11 +582,6 @@ internal partial class ProbeExpressionParser<T>
             if (source.Type == ProbeExpressionParserHelper.UndefinedValueType)
             {
                 return ReturnDefaultValueExpression();
-            }
-
-            if (IsRedactedValue(source))
-            {
-                return source;
             }
 
             return RedactDictionaryOperation(source, CollectionAndStringLengthExpression(source));
