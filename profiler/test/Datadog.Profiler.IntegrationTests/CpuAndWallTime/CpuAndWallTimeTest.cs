@@ -117,6 +117,7 @@ namespace Datadog.Profiler.IntegrationTests.CpuProfiler
             var managedThreadsCount = run.Profiles.Samples.DistinctLabelValues(ProfileLabelNames.ThreadId).Count;
             var totalDuration = (run.Duration.TotalMilliseconds * 1000000L) * managedThreadsCount;
             ((double)walltimeDuration).Should().BeLessThanOrEqualTo(totalDuration);
+            FinalizerSignalProfilingHelper.AssertSignalProfilerBehavior(app, run);
         }
 
         [TestAppFact(TestApplication.Computer01, TestFramework.Net48, MinimumFramework = TestFramework.NetCoreApp31)]
@@ -128,6 +129,7 @@ namespace Datadog.Profiler.IntegrationTests.CpuProfiler
             using var run = runner.Run();
 
             run.Profiles.Should().HaveSampleTypes(ProfileValue.WallTime);
+            FinalizerSignalProfilingHelper.AssertSignalProfilerBehavior(app, run);
         }
     }
 }

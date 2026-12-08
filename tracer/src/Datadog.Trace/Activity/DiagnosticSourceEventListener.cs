@@ -92,11 +92,11 @@ namespace Datadog.Trace.Activity
 
                 if (value.Key.Length == dotIndex + 5 + 1 && value.Key.LastIndexOf("Start", StringComparison.Ordinal) == dotIndex + 1 && activity.Instance is not null)
                 {
-                    ActivityListenerHandler.OnActivityWithSourceStarted(sourceName, activity);
+                    ActivityListenerHandler.OnLegacyActivityWithSourceStarted(sourceName, activity);
                 }
                 else if (value.Key.Length == dotIndex + 4 + 1 && value.Key.LastIndexOf("Stop", StringComparison.Ordinal) == dotIndex + 1 && activity.Instance is not null)
                 {
-                    ActivityListenerHandler.OnActivityWithSourceStopped(sourceName, activity);
+                    ActivityListenerHandler.OnLegacyActivityWithSourceStopped(sourceName, activity);
                 }
             }
             catch (Exception ex)

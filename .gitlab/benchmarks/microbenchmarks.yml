@@ -98,7 +98,8 @@ run-benchmarks:
     # Benchmarks matching this regex are marked as flaky by benchmark_analyzer
     # and excluded from the check-big-regressions job.
     # See https://datadoghq.atlassian.net/wiki/spaces/APMINT/pages/7223313012/Flaky+Benchmarks+Monitoring for more details.
-    FLAKY_BENCHMARKS_REGEX: "ActivityBenchmark|SpanBenchmark|TraceAnnotationsBenchmark|StringAspectsBenchmark|CharSliceBenchmark|AppSecWafBenchmark|AppSecBodyBenchmark|AppSecEncoderBenchmark|CIVisibilityProtocolWriterBenchmark|AgentWriterBenchmark|AspNetCoreBenchmark|SingleSpanAspNetCoreBenchmark|ElasticsearchBenchmark|GraphQLBenchmark|Log4netBenchmark|SerilogBenchmark|RedisBenchmark|ILoggerBenchmark|NLogBenchmark|OpenTelemetry\\.(Instrumented)?Api\\.Trace\\.TracerBenchmark"
+    # Covers only the benchmarks the Flaky Benchmarks Monitoring page detects as flaky on the same CPU.
+    FLAKY_BENCHMARKS_REGEX: "StringConcatAspectBenchmark (net6\\.0|netcoreapp3\\.1)$|StringAspectsBenchmark\\.StringConcatBenchmark netcoreapp3\\.1$|CharSliceBenchmark\\.OptimizedCharSlice (netcoreapp3\\.1|net472)$|CharSliceBenchmark\\.OriginalCharSlice netcoreapp3\\.1$|AppSecEncoderBenchmark\\.EncodeLegacyArgs (net6\\.0|netcoreapp3\\.1)$|CIVisibilityProtocolWriterBenchmark\\.WriteAndFlushEnrichedTraces net472$"
 
     # Scope for dd-octo-sts to get GitHub token for cloning dd-trace-dotnet
     DDOCTOSTS_SCOPE: "DataDog/dd-trace-dotnet"

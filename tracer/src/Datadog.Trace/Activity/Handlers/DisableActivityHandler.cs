@@ -18,12 +18,24 @@ namespace Datadog.Trace.Activity.Handlers
         private bool _disableAll;
 
         public void ActivityStarted<T>(string sourceName, T activity)
+            where T : IActivity5
+        {
+            // do nothing; this should not be called
+        }
+
+        public void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity
         {
             // do nothing; this should not be called
         }
 
-        public void ActivityStopped<T>(string sourceName, T activity)
+        public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
+            where T : IActivity5
+        {
+            // do nothing; this should not be called
+        }
+
+        public void LegacyActivityStopped<T>(string sourceName, T activity)
             where T : IActivity
         {
             // do nothing; this should not be called

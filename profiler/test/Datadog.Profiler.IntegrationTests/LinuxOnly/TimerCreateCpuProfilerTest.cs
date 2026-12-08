@@ -40,6 +40,7 @@ namespace Datadog.Profiler.IntegrationTests.LinuxOnly
                 .And.NotContainLine("Manual Cpu profiler is enabled");
 
             run.Profiles.Samples.Should().NotBeEmpty("No samples were found");
+            FinalizerSignalProfilingHelper.AssertSignalProfilerBehavior(app, run, checkTimerNotCreated: true);
         }
 
         [Flaky("Manual CPU profiling intermittently produces no samples in CI")]
@@ -126,6 +127,7 @@ namespace Datadog.Profiler.IntegrationTests.LinuxOnly
             }
 
             AssertTimestampInProfile(run.Profiles, runner.ProfilingExportsIntervalInSeconds);
+            FinalizerSignalProfilingHelper.AssertSignalProfilerBehavior(app, run, checkTimerNotCreated: true);
         }
 
         private static void AssertTimestampInProfile(ProfileOutput profiles, int exportIntervalSec)
