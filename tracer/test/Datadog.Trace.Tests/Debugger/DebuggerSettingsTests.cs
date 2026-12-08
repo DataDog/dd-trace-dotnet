@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Debugger;
@@ -305,6 +306,66 @@ namespace Datadog.Trace.Tests.Debugger
                 NullConfigurationTelemetry.Instance);
 
             settings.UploadFlushIntervalMilliseconds.Should().Be(0);
+        }
+
+        [Theory]
+        [InlineData("0", 0)]
+        [InlineData("0.1", 100)]
+        [InlineData("1", 1000)]
+        [InlineData("2.5", 2500)]
+        [InlineData("0.0001", 1)]
+        [InlineData("2147483.647", int.MaxValue)]
+        public void UploadIntervalSeconds_ConvertedToMilliseconds(string value, int expected)
+        {
+            var settings = new DebuggerSettings(
+                new NameValueConfigurationSource(new() { { ConfigurationKeys.Debugger.UploadIntervalSeconds, value }, }),
+                NullConfigurationTelemetry.Instance);
+
+            settings.UploadFlushIntervalMilliseconds.Should().Be(expected);
+        }
+
+        [Theory]
+        [InlineData("0.5", 500)]
+        [InlineData("0", 0)]
+        public void UploadIntervalSeconds_TakesPrecedenceOverUploadFlushInterval(string seconds, int expected)
+        {
+            var telemetry = new ConfigurationTelemetry();
+            var settings = new DebuggerSettings(
+                new NameValueConfigurationSource(new()
+                {
+                    { ConfigurationKeys.Debugger.UploadIntervalSeconds, seconds },
+                    { ConfigurationKeys.Debugger.UploadFlushInterval, "1500" },
+                }),
+                telemetry);
+
+            settings.UploadFlushIntervalMilliseconds.Should().Be(expected);
+            var entry = telemetry.GetQueueForTesting()
+                                 .Where(e => e.Key == ConfigurationKeys.Debugger.UploadFlushInterval)
+                                 .OrderByDescending(e => e.SeqId)
+                                 .First();
+            entry.IntValue.Should().Be(expected);
+            entry.Origin.Should().Be(ConfigurationOrigins.Calculated);
+        }
+
+        [Theory]
+        [InlineData("-0.1")]
+        [InlineData("2147483.648")]
+        [InlineData("NaN")]
+        [InlineData("Infinity")]
+        [InlineData("abc")]
+        [InlineData("")]
+        [InlineData(null)]
+        public void InvalidUploadIntervalSeconds_FallsBackToUploadFlushInterval(string value)
+        {
+            var settings = new DebuggerSettings(
+                new NameValueConfigurationSource(new()
+                {
+                    { ConfigurationKeys.Debugger.UploadIntervalSeconds, value },
+                    { ConfigurationKeys.Debugger.UploadFlushInterval, "1500" },
+                }),
+                NullConfigurationTelemetry.Instance);
+
+            settings.UploadFlushIntervalMilliseconds.Should().Be(1500);
         }
 
         [Fact]

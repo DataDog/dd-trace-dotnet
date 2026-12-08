@@ -22,35 +22,4 @@ internal sealed class ServerConfiguration
 
     [JsonConverter(typeof(FlagCollectionJsonConverter))]
     public FlagCollection? Flags { get; set; }
-
-    internal void Merge(ServerConfiguration other)
-    {
-        // One nonconsenting file protects every flag retained in the merged configuration.
-        ObserveFullEvaluationData &= other.ObserveFullEvaluationData;
-
-        if (other.CreatedAt is not null)
-        {
-            CreatedAt = other.CreatedAt;
-        }
-
-        if (other.Format is not null)
-        {
-            Format = other.Format;
-        }
-
-        if (other.Environment is not null)
-        {
-            Environment = other.Environment;
-        }
-
-        if (Flags is null)
-        {
-            Flags = new FlagCollection();
-        }
-
-        if (other.Flags is not null)
-        {
-            Flags.Merge(other.Flags);
-        }
-    }
 }

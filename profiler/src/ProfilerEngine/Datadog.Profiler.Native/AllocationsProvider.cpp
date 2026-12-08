@@ -177,6 +177,13 @@ void AllocationsProvider::OnAllocationSampled(
     uint64_t objectSize,
     uint64_t allocationByteOffset)
 {
+    // The CLR raises AllocationSampled with an address of 0 for a failed allocation,
+    // just before it throws an OutOfMemoryException: nothing was allocated, so there is nothing to count.
+    if (address == 0)
+    {
+        return;
+    }
+
     // TODO: deal with .NET+ AllocationSampled event and find a way to upscale the values
     // look at https://github.com/DataDog/dd-trace-dotnet/pull/4236
 
