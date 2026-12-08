@@ -397,7 +397,8 @@ namespace Datadog.Trace.Debugger.Expressions
         {
             var evaluationResult = EvaluateCore(state, probeInfo, snapshotCreator, out shouldStopCapture, sampler);
 
-            if (evaluationResult.HasError &&
+            if (!shouldStopCapture &&
+                evaluationResult.HasError &&
                 probeInfo.ProbeType is ProbeType.Metric or ProbeType.SpanDecoration)
             {
                 snapshotCreator.SetActiveSpanContext(GetActiveScope()?.Span.Context);
@@ -502,6 +503,7 @@ namespace Datadog.Trace.Debugger.Expressions
             {
                 // Condition evaluation errors bypass the per-probe sampler and global limiter, and metric probes have
                 // no sampler. A hard one-per-5-min cap allows one diagnostic snapshot per window without flooding.
+                // Only an error snapshot that would be sent takes the slot.
                 if (!shouldStopCapture &&
                     (probeInfo.HasCondition || probeInfo.ProbeType == ProbeType.Metric) &&
                     !state.ShouldSampleEvaluationErrorSnapshot())
