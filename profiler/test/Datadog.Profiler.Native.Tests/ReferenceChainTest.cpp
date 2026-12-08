@@ -1,6 +1,7 @@
 // Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
 
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
 #include "VisitedAddressBitmap.h"
@@ -10,10 +11,14 @@
 #include "IFrameStore.h"
 
 #include <cstdint>
-#include <cstring>
+#include <iterator>
+#include <set>
+#include <sstream>
 #include <string>
 #include <unordered_map>
-#include <sstream>
+#include <vector>
+
+using ::testing::HasSubstr;
 
 // ============================================================================
 // Fake IFrameStore for unit tests
@@ -102,6 +107,340 @@ private:
     std::unordered_map<ClassID, std::string> _typeNames;
     std::unordered_map<ClassID, std::string> _shortTypeNames;
 };
+
+// ============================================================================
+// Test helpers
+// ============================================================================
+
+// Adds one instance of `classId` under `parent` (creating the child if needed) and returns it.
+TypeTreeNode* AddChild(TypeTreeNode* parent, ClassID classId)
+{
+    TypeTreeNode* child = parent->GetOrCreateChild(classId);
+    child->AddInstance();
+    return child;
+}
+
+// Checks the type, the instance count and the reserved total size (always 0) of a tree node.
+::testing::AssertionResult IsNode(const TypeTreeNode* node, ClassID typeId, uint64_t instanceCount)
+{
+    if (node == nullptr)
+    {
+        return ::testing::AssertionFailure() << "node is null";
+    }
+
+    if (node->typeID != typeId || node->instanceCount != instanceCount || node->totalSize != 0)
+    {
+        return ::testing::AssertionFailure()
+               << "expected {type " << typeId << ", instances " << instanceCount << ", total size 0} but got {type "
+               << node->typeID << ", instances " << node->instanceCount << ", total size " << node->totalSize << "}";
+    }
+
+    return ::testing::AssertionSuccess();
+}
+
+size_t CountOccurrences(const std::string& text, const std::string& needle)
+{
+    size_t count = 0;
+    for (auto pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + 1))
+    {
+        count++;
+    }
+    return count;
+}
+
+// Every '{' / '[' is closed, and never closed before it is opened.
+::testing::AssertionResult IsBalanced(const std::string& json)
+{
+    int braces = 0;
+    int brackets = 0;
+    for (char c : json)
+    {
+        braces += (c == '{') - (c == '}');
+        brackets += (c == '[') - (c == ']');
+        if (braces < 0 || brackets < 0)
+        {
+            return ::testing::AssertionFailure() << "Unbalanced closing brace or bracket in: " << json;
+        }
+    }
+
+    if (braces != 0 || brackets != 0)
+    {
+        return ::testing::AssertionFailure() << "Unclosed brace or bracket in: " << json;
+    }
+    return ::testing::AssertionSuccess();
+}
+
+// Every name appears in the JSON as a quoted string.
+::testing::AssertionResult ContainsTypeNames(const std::string& json, const std::vector<std::string>& typeNames)
+{
+    for (const auto& typeName : typeNames)
+    {
+        if (json.find("\"" + typeName + "\"") == std::string::npos)
+        {
+            return ::testing::AssertionFailure() << "Missing type " << typeName << " in JSON: " << json;
+        }
+    }
+    return ::testing::AssertionSuccess();
+}
+
+struct CategoryCode
+{
+    RootCategory category;
+    const char* jsonCode;
+};
+
+// One entry per RootCategory, with the code the JSON serializer emits for it.
+constexpr CategoryCode AllCategories[] = {
+    {RootCategory::Stack, "K"},
+    {RootCategory::StaticVariable, "S"},
+    {RootCategory::Finalizer, "F"},
+    {RootCategory::Handle, "H"},
+    {RootCategory::Pinning, "P"},
+    {RootCategory::ConditionalWeakTable, "W"},
+    {RootCategory::COM, "R"},
+    {RootCategory::Other, "O"},
+    {RootCategory::Unknown, "?"},
+};
+
+static_assert(std::size(AllCategories) == RootCategoryCount, "AllCategories must list every RootCategory value");
+
+// Reads the binary format written by TypeReferenceTreeBinarySerializer.
+// The structs mirror the wire layout; the defaults are the values most tests expect.
+struct BinHeader
+{
+    std::string magic = "DDRT";
+    uint64_t version = 1;
+    uint64_t typeCount = 0;
+    uint64_t rootCount = 0;
+
+    bool operator==(const BinHeader&) const = default;
+    friend std::ostream& operator<<(std::ostream& os, const BinHeader& h)
+    {
+        return os << "{magic " << h.magic << ", version " << h.version << ", types " << h.typeCount << ", roots "
+                  << h.rootCount << "}";
+    }
+};
+
+struct BinNode
+{
+    uint64_t typeIndex = 0;
+    uint64_t instanceCount = 1;
+    uint64_t totalSize = 0;
+    uint64_t childCount = 0;
+
+    bool operator==(const BinNode&) const = default;
+    friend std::ostream& operator<<(std::ostream& os, const BinNode& n)
+    {
+        return os << "{type " << n.typeIndex << ", instances " << n.instanceCount << ", total size " << n.totalSize
+                  << ", children " << n.childCount << "}";
+    }
+};
+
+struct BinRoot
+{
+    uint64_t typeIndex = 0;
+    RootCategory category = RootCategory::Stack;
+    uint64_t instanceCount = 1;
+    uint64_t totalSize = 0;
+    std::string fieldName;
+    uint64_t childCount = 0;
+
+    bool operator==(const BinRoot&) const = default;
+    friend std::ostream& operator<<(std::ostream& os, const BinRoot& r)
+    {
+        return os << "{type " << r.typeIndex << ", category " << static_cast<int>(r.category) << ", instances "
+                  << r.instanceCount << ", total size " << r.totalSize << ", field '" << r.fieldName << "', children "
+                  << r.childCount << "}";
+    }
+};
+
+class BinReader
+{
+public:
+    explicit BinReader(std::vector<uint8_t> data) : _data(std::move(data)), _pos(0) {}
+
+    uint64_t ReadVarint()
+    {
+        uint64_t value = 0;
+        int shift = 0;
+        while (_pos < _data.size() && shift < 64)
+        {
+            uint8_t byte = _data[_pos++];
+            value |= static_cast<uint64_t>(byte & 0x7F) << shift;
+            if ((byte & 0x80) == 0)
+                return value;
+            shift += 7;
+        }
+        ADD_FAILURE() << "Truncated or malformed varint at pos " << _pos << " (size " << _data.size() << ")";
+        return 0;
+    }
+
+    uint8_t ReadByte()
+    {
+        if (_pos >= _data.size())
+        {
+            ADD_FAILURE() << "ReadByte past end at pos " << _pos << " (size " << _data.size() << ")";
+            return 0;
+        }
+        return _data[_pos++];
+    }
+
+    std::string ReadString()
+    {
+        auto len = static_cast<size_t>(ReadVarint());
+        if (_pos + len > _data.size())
+        {
+            ADD_FAILURE() << "ReadString needs " << len << " bytes at pos " << _pos << " (size " << _data.size() << ")";
+            _pos = _data.size();
+            return {};
+        }
+        std::string s(reinterpret_cast<const char*>(_data.data() + _pos), len);
+        _pos += len;
+        return s;
+    }
+
+    std::vector<std::string> ReadStrings(size_t count)
+    {
+        std::vector<std::string> strings;
+        for (size_t i = 0; i < count; i++)
+        {
+            strings.push_back(ReadString());
+        }
+        return strings;
+    }
+
+    // magic, version, type_count, root_count
+    BinHeader ReadHeader()
+    {
+        BinHeader header;
+        if (_pos + 4 > _data.size())
+        {
+            ADD_FAILURE() << "ReadHeader needs 4 magic bytes at pos " << _pos << " (size " << _data.size() << ")";
+            _pos = _data.size();
+            return header;
+        }
+        header.magic.assign(reinterpret_cast<const char*>(_data.data() + _pos), 4);
+        _pos += 4;
+        header.version = ReadVarint();
+        header.typeCount = ReadVarint();
+        header.rootCount = ReadVarint();
+        return header;
+    }
+
+    // type_index, category, ic, ts, field name, child_count
+    BinRoot ReadRoot()
+    {
+        BinRoot root;
+        root.typeIndex = ReadVarint();
+        root.category = static_cast<RootCategory>(ReadByte());
+        root.instanceCount = ReadVarint();
+        root.totalSize = ReadVarint();
+        root.fieldName = ReadString();
+        root.childCount = ReadVarint();
+        return root;
+    }
+
+    // type_index, ic, ts, child_count
+    BinNode ReadNode()
+    {
+        BinNode node;
+        node.typeIndex = ReadVarint();
+        node.instanceCount = ReadVarint();
+        node.totalSize = ReadVarint();
+        node.childCount = ReadVarint();
+        return node;
+    }
+
+    bool AtEnd() const { return _pos == _data.size(); }
+
+private:
+    std::vector<uint8_t> _data;
+    size_t _pos;
+};
+
+// ============================================================================
+// Fixture shared by the tree and serializer tests
+// ============================================================================
+
+// Owns the tree under test and the fake frame store that names its types.
+class ReferenceChainTestFixture : public ::testing::Test
+{
+protected:
+    // Registers the name of a type and returns its id, so a test can declare and name a type in one line.
+    ClassID Register(ClassID classId, const std::string& typeName)
+    {
+        _frameStore.RegisterType(classId, typeName);
+        return classId;
+    }
+
+    std::string Json()
+    {
+        return TypeReferenceTreeJsonSerializer::Serialize(_tree, &_frameStore);
+    }
+
+    std::vector<uint8_t> Binary()
+    {
+        return TypeReferenceTreeBinarySerializer::Serialize(_tree, &_frameStore);
+    }
+
+    // Builds MyApp.Root -> MyApp.Middle -> MyApp.Leaf. The JSON and the binary serializers are
+    // checked against the same chain.
+    void BuildRootMiddleLeafChain()
+    {
+        TypeTreeNode* root = _tree.AddRoot(Register(100, "MyApp.Root"), RootCategory::Stack);
+        TypeTreeNode* middle = AddChild(root, Register(200, "MyApp.Middle"));
+        AddChild(middle, Register(300, "MyApp.Leaf"));
+    }
+
+    // Builds KnownType -> <type that was never registered in the frame store>.
+    void BuildKnownRootWithUnresolvableChild()
+    {
+        TypeTreeNode* root = _tree.AddRoot(Register(100, "KnownType"), RootCategory::Stack);
+        AddChild(root, 999);
+    }
+
+    // Builds Dictionary<String,Order> -> Customer, both with namespace-qualified names.
+    void BuildQualifiedNamesTree()
+    {
+        ClassID dictionary = Register(100, QualifiedDictionaryName);
+        ClassID customer = Register(200, QualifiedCustomerName);
+        AddChild(_tree.AddRoot(dictionary, RootCategory::StaticVariable), customer);
+    }
+
+    // Adds one root per RootCategory, of types Type0, Type1...
+    void AddOneRootPerCategory()
+    {
+        for (size_t i = 0; i < RootCategoryCount; i++)
+        {
+            _tree.AddRoot(Register(100 + i, "Type" + std::to_string(i)), AllCategories[i].category);
+        }
+    }
+
+    static constexpr const char* QualifiedDictionaryName = "System.Collections.Generic.Dictionary<System.String,MyApp.Order>";
+    static constexpr const char* QualifiedCustomerName = "MyApp.Nested.Customer";
+
+    FakeFrameStore _frameStore;
+    TypeReferenceTree _tree;
+};
+
+class TypeReferenceTreeTest : public ReferenceChainTestFixture
+{
+};
+
+class TypeReferenceTreeJsonSerializerTest : public ReferenceChainTestFixture
+{
+};
+
+class TypeReferenceTreeBinarySerializerTest : public ReferenceChainTestFixture
+{
+};
+
+using VisitResult = VisitedAddressBitmap::VisitResult;
+
+constexpr uintptr_t PageAddress(size_t pageIndex)
+{
+    return VisitedAddressBitmap::HeapBytesPerPage * pageIndex;
+}
 } // namespace
 
 // ============================================================================
@@ -113,31 +452,21 @@ TEST(VisitedAddressBitmapTest, MarksFirstAndDuplicateVisits)
     VisitedAddressBitmap visited(VisitedAddressBitmap::PageStorageBytes);
     constexpr uintptr_t address = 0x1000;
 
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(address),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(address),
-        VisitedAddressBitmap::VisitResult::AlreadyVisited);
+    ASSERT_EQ(visited.TryMarkFirstVisit(address), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(address), VisitResult::AlreadyVisited);
     ASSERT_EQ(visited.Size(), 1u);
 }
 
 TEST(VisitedAddressBitmapTest, TracksAddressesInSameAndDifferentPages)
 {
     VisitedAddressBitmap visited(VisitedAddressBitmap::PageStorageBytes * 2);
-    constexpr uintptr_t firstPage = VisitedAddressBitmap::HeapBytesPerPage * 4;
+    constexpr uintptr_t firstPage = PageAddress(4);
     constexpr uintptr_t samePage = firstPage + sizeof(void*);
-    constexpr uintptr_t differentPage = firstPage + VisitedAddressBitmap::HeapBytesPerPage;
+    constexpr uintptr_t differentPage = PageAddress(5);
 
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(firstPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(samePage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(differentPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(firstPage), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(samePage), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(differentPage), VisitResult::FirstVisit);
     ASSERT_EQ(visited.Size(), 3u);
     ASSERT_EQ(visited.GetAllocatedPageCount(), 2u);
 }
@@ -145,46 +474,32 @@ TEST(VisitedAddressBitmapTest, TracksAddressesInSameAndDifferentPages)
 TEST(VisitedAddressBitmapTest, ClearForRootStartsNewEpoch)
 {
     VisitedAddressBitmap visited(VisitedAddressBitmap::PageStorageBytes);
-    constexpr uintptr_t address = VisitedAddressBitmap::HeapBytesPerPage * 8;
+    constexpr uintptr_t address = PageAddress(8);
 
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(address),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(address), VisitResult::FirstVisit);
 
     // ClearForRoot is an O(1) logical clear: old-epoch bits are ignored.
     visited.ClearForRoot();
 
     ASSERT_EQ(visited.Size(), 0u);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(address),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(address),
-        VisitedAddressBitmap::VisitResult::AlreadyVisited);
+    ASSERT_EQ(visited.TryMarkFirstVisit(address), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(address), VisitResult::AlreadyVisited);
 }
 
 TEST(VisitedAddressBitmapTest, ReusesAllocatedPagesAcrossRoots)
 {
     VisitedAddressBitmap visited(VisitedAddressBitmap::PageStorageBytes * 2);
-    constexpr uintptr_t firstPage = VisitedAddressBitmap::HeapBytesPerPage * 10;
-    constexpr uintptr_t secondPage = firstPage + VisitedAddressBitmap::HeapBytesPerPage;
+    constexpr uintptr_t firstPage = PageAddress(10);
+    constexpr uintptr_t secondPage = PageAddress(11);
 
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(firstPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(secondPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(firstPage), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(secondPage), VisitResult::FirstVisit);
     ASSERT_EQ(visited.GetPageAllocationCount(), 2u);
 
     visited.ClearForRoot();
 
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(secondPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(firstPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(secondPage), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(firstPage), VisitResult::FirstVisit);
     ASSERT_EQ(visited.GetPageAllocationCount(), 2u);
     ASSERT_EQ(visited.GetAllocatedPageCount(), 2u);
 }
@@ -192,23 +507,15 @@ TEST(VisitedAddressBitmapTest, ReusesAllocatedPagesAcrossRoots)
 TEST(VisitedAddressBitmapTest, RetainsPeakEntryCountAcrossRoots)
 {
     VisitedAddressBitmap visited(VisitedAddressBitmap::PageStorageBytes);
-    constexpr uintptr_t page = VisitedAddressBitmap::HeapBytesPerPage * 12;
+    constexpr uintptr_t page = PageAddress(12);
 
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(page),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(page + sizeof(void*)),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(page + (2 * sizeof(void*))),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(page), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(page + sizeof(void*)), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(page + (2 * sizeof(void*))), VisitResult::FirstVisit);
     ASSERT_EQ(visited.GetPeakEntryCount(), 3u);
 
     visited.ClearForRoot();
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(page),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(page), VisitResult::FirstVisit);
 
     ASSERT_EQ(visited.Size(), 1u);
     ASSERT_EQ(visited.GetPeakEntryCount(), 3u);
@@ -217,44 +524,30 @@ TEST(VisitedAddressBitmapTest, RetainsPeakEntryCountAcrossRoots)
 TEST(VisitedAddressBitmapTest, MarkPossiblyInconsistentForcesFullReset)
 {
     VisitedAddressBitmap visited(VisitedAddressBitmap::PageStorageBytes * 2);
-    constexpr uintptr_t firstPage = VisitedAddressBitmap::HeapBytesPerPage * 14;
-    constexpr uintptr_t secondPage = firstPage + VisitedAddressBitmap::HeapBytesPerPage;
+    constexpr uintptr_t firstPage = PageAddress(14);
+    constexpr uintptr_t secondPage = PageAddress(15);
 
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(firstPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(secondPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(firstPage), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(secondPage), VisitResult::FirstVisit);
 
     visited.MarkPossiblyInconsistent();
     visited.ClearForRoot();
 
     ASSERT_EQ(visited.Size(), 0u);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(firstPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(secondPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(firstPage), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(secondPage), VisitResult::FirstVisit);
     ASSERT_EQ(visited.GetPageAllocationCount(), 2u);
 }
 
 TEST(VisitedAddressBitmapTest, OnePageBudgetReportsCapacityExceeded)
 {
     VisitedAddressBitmap visited(VisitedAddressBitmap::PageStorageBytes);
-    constexpr uintptr_t firstPage = VisitedAddressBitmap::HeapBytesPerPage * 16;
-    constexpr uintptr_t secondPage = firstPage + VisitedAddressBitmap::HeapBytesPerPage;
+    constexpr uintptr_t firstPage = PageAddress(16);
+    constexpr uintptr_t secondPage = PageAddress(17);
 
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(firstPage),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(firstPage + sizeof(void*)),
-        VisitedAddressBitmap::VisitResult::FirstVisit);
-    ASSERT_EQ(
-        visited.TryMarkFirstVisit(secondPage),
-        VisitedAddressBitmap::VisitResult::CapacityExceeded);
+    ASSERT_EQ(visited.TryMarkFirstVisit(firstPage), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(firstPage + sizeof(void*)), VisitResult::FirstVisit);
+    ASSERT_EQ(visited.TryMarkFirstVisit(secondPage), VisitResult::CapacityExceeded);
     ASSERT_EQ(visited.Size(), 2u);
     ASSERT_EQ(visited.GetAllocatedPageCount(), 1u);
     ASSERT_EQ(visited.GetCapacityExceededCount(), 1u);
@@ -263,8 +556,8 @@ TEST(VisitedAddressBitmapTest, OnePageBudgetReportsCapacityExceeded)
 TEST(VisitedAddressBitmapTest, BenchmarkStatsDistinguishLastPageHitsFromIndexProbes)
 {
     VisitedAddressBitmap visited(VisitedAddressBitmap::PageStorageBytes * 2, true);
-    constexpr uintptr_t firstPage = VisitedAddressBitmap::HeapBytesPerPage * 18;
-    constexpr uintptr_t secondPage = firstPage + VisitedAddressBitmap::HeapBytesPerPage;
+    constexpr uintptr_t firstPage = PageAddress(18);
+    constexpr uintptr_t secondPage = PageAddress(19);
 
     visited.TryMarkFirstVisit(firstPage);
     visited.TryMarkFirstVisit(firstPage + sizeof(void*));
@@ -279,7 +572,7 @@ TEST(VisitedAddressBitmapTest, BenchmarkStatsDistinguishLastPageHitsFromIndexPro
 TEST(VisitedAddressBitmapTest, BenchmarkStatsAreDisabledByDefault)
 {
     VisitedAddressBitmap visited(VisitedAddressBitmap::PageStorageBytes);
-    constexpr uintptr_t page = VisitedAddressBitmap::HeapBytesPerPage * 20;
+    constexpr uintptr_t page = PageAddress(20);
 
     visited.TryMarkFirstVisit(page);
     visited.TryMarkFirstVisit(page + sizeof(void*));
@@ -296,9 +589,7 @@ TEST(VisitedAddressBitmapTest, BenchmarkStatsAreDisabledByDefault)
 TEST(TypeTreeNodeTest, InitialState)
 {
     TypeTreeNode node(100);
-    ASSERT_EQ(node.typeID, 100);
-    ASSERT_EQ(node.instanceCount, 0);
-    ASSERT_EQ(node.totalSize, 0);
+    ASSERT_TRUE(IsNode(&node, 100, 0));
     ASSERT_FALSE(node.HasChildren());
 }
 
@@ -308,8 +599,7 @@ TEST(TypeTreeNodeTest, AddInstance)
     node.AddInstance();
     node.AddInstance();
 
-    ASSERT_EQ(node.instanceCount, 2);
-    ASSERT_EQ(node.totalSize, 0);
+    ASSERT_TRUE(IsNode(&node, 100, 2));
 }
 
 TEST(TypeTreeNodeTest, GetOrCreateChildCreatesNew)
@@ -317,10 +607,8 @@ TEST(TypeTreeNodeTest, GetOrCreateChildCreatesNew)
     TypeTreeNode node(100);
     TypeTreeNode* child = node.GetOrCreateChild(200);
 
-    ASSERT_NE(child, nullptr);
-    ASSERT_EQ(child->typeID, 200);
-    ASSERT_EQ(child->instanceCount, 0);
-    ASSERT_EQ(node.GetChildCount(), 1);
+    ASSERT_TRUE(IsNode(child, 200, 0));
+    ASSERT_EQ(node.GetChildCount(), 1u);
 }
 
 TEST(TypeTreeNodeTest, GetOrCreateChildReturnsExisting)
@@ -332,8 +620,8 @@ TEST(TypeTreeNodeTest, GetOrCreateChildReturnsExisting)
     TypeTreeNode* child2 = node.GetOrCreateChild(200);
 
     ASSERT_EQ(child1, child2); // Same pointer
-    ASSERT_EQ(child2->instanceCount, 1); // Still has the instance we added
-    ASSERT_EQ(node.GetChildCount(), 1); // Still only one child
+    ASSERT_EQ(child2->instanceCount, 1u); // Still has the instance we added
+    ASSERT_EQ(node.GetChildCount(), 1u); // Still only one child
 }
 
 TEST(TypeTreeNodeTest, MultipleChildrenCreated)
@@ -343,9 +631,9 @@ TEST(TypeTreeNodeTest, MultipleChildrenCreated)
     TypeTreeNode* childB = node.GetOrCreateChild(300);
 
     ASSERT_NE(childA, childB);
-    ASSERT_EQ(childA->typeID, 200);
-    ASSERT_EQ(childB->typeID, 300);
-    ASSERT_EQ(node.GetChildCount(), 2);
+    ASSERT_EQ(childA->typeID, 200u);
+    ASSERT_EQ(childB->typeID, 300u);
+    ASSERT_EQ(node.GetChildCount(), 2u);
 }
 
 TEST(TypeTreeNodeTest, OverflowChildrenPreserveInlineChildPointers)
@@ -359,7 +647,7 @@ TEST(TypeTreeNodeTest, OverflowChildrenPreserveInlineChildPointers)
     TypeTreeNode* firstOverflowChild = node.GetOrCreateChild(204);
     TypeTreeNode* secondOverflowChild = node.GetOrCreateChild(205);
 
-    ASSERT_EQ(node.GetChildCount(), 6);
+    ASSERT_EQ(node.GetChildCount(), 6u);
     ASSERT_EQ(node.GetOrCreateChild(200), firstChild);
     ASSERT_EQ(node.GetOrCreateChild(204), firstOverflowChild);
     ASSERT_EQ(node.GetOrCreateChild(205), secondOverflowChild);
@@ -368,12 +656,9 @@ TEST(TypeTreeNodeTest, OverflowChildrenPreserveInlineChildPointers)
 TEST(TypeTreeNodeTest, GetChildReturnsExisting)
 {
     TypeTreeNode node(100);
-    node.GetOrCreateChild(200)->AddInstance();
+    AddChild(&node, 200);
 
-    const TypeTreeNode* child = node.GetChild(200);
-    ASSERT_NE(child, nullptr);
-    ASSERT_EQ(child->typeID, 200);
-    ASSERT_EQ(child->instanceCount, 1);
+    ASSERT_TRUE(IsNode(node.GetChild(200), 200, 1));
 }
 
 TEST(TypeTreeNodeTest, GetChildReturnsNullForMissing)
@@ -383,10 +668,9 @@ TEST(TypeTreeNodeTest, GetChildReturnsNullForMissing)
     ASSERT_EQ(child, nullptr);
 }
 
-TEST(TypeReferenceTreeTest, StatisticsGroupNodesByChildFanout)
+TEST_F(TypeReferenceTreeTest, StatisticsGroupNodesByChildFanout)
 {
-    TypeReferenceTree tree;
-    TypeTreeNode* root = tree.AddRoot(100, RootCategory::Stack);
+    TypeTreeNode* root = _tree.AddRoot(100, RootCategory::Stack);
 
     TypeTreeNode* oneChild = root->GetOrCreateChild(200);
     oneChild->GetOrCreateChild(201);
@@ -397,7 +681,7 @@ TEST(TypeReferenceTreeTest, StatisticsGroupNodesByChildFanout)
         fiveChildren->GetOrCreateChild(classID);
     }
 
-    auto statistics = tree.GetStatistics();
+    auto statistics = _tree.GetStatistics();
 
     ASSERT_EQ(statistics.nodeCount, 9u);
     ASSERT_EQ(statistics.leafCount, 6u);
@@ -415,8 +699,7 @@ TEST(TypeReferenceTreeTest, StatisticsGroupNodesByChildFanout)
 TEST(TypeRootNodeTest, InitialState)
 {
     TypeRootNode root(100, RootCategory::Stack);
-    ASSERT_EQ(root.node.typeID, 100);
-    ASSERT_EQ(root.node.instanceCount, 0);
+    ASSERT_TRUE(IsNode(&root.node, 100, 0));
     ASSERT_EQ(root.category, RootCategory::Stack);
 }
 
@@ -425,8 +708,7 @@ TEST(TypeRootNodeTest, AddInstanceUpdatesCounts)
     TypeRootNode root(100, RootCategory::Stack);
     root.AddInstance();
 
-    ASSERT_EQ(root.node.instanceCount, 1);
-    ASSERT_EQ(root.node.totalSize, 0);
+    ASSERT_TRUE(IsNode(&root.node, 100, 1));
 }
 
 TEST(TypeRootNodeTest, SameTypeDifferentCategoriesCreateSeparateNodes)
@@ -436,117 +718,103 @@ TEST(TypeRootNodeTest, SameTypeDifferentCategoriesCreateSeparateNodes)
     rootStack.AddInstance();
     rootHandle.AddInstance();
 
-    ASSERT_EQ(rootStack.node.instanceCount, 1);
-    ASSERT_EQ(rootStack.node.totalSize, 0);
-    ASSERT_EQ(rootHandle.node.instanceCount, 1);
-    ASSERT_EQ(rootHandle.node.totalSize, 0);
+    ASSERT_TRUE(IsNode(&rootStack.node, 100, 1));
+    ASSERT_TRUE(IsNode(&rootHandle.node, 100, 1));
 }
 
 // ============================================================================
 // TypeReferenceTree Tests
 // ============================================================================
 
-TEST(TypeReferenceTreeTest, InitialStateIsEmpty)
+TEST_F(TypeReferenceTreeTest, InitialStateIsEmpty)
 {
-    TypeReferenceTree tree;
-    ASSERT_TRUE(tree.IsEmpty());
+    ASSERT_TRUE(_tree.IsEmpty());
 }
 
-TEST(TypeReferenceTreeTest, AddRootMakesNonEmpty)
+TEST_F(TypeReferenceTreeTest, AddRootMakesNonEmpty)
 {
-    TypeReferenceTree tree;
-    TypeTreeNode* node = tree.AddRoot(100, RootCategory::Stack);
+    TypeTreeNode* node = _tree.AddRoot(100, RootCategory::Stack);
 
-    ASSERT_FALSE(tree.IsEmpty());
-    ASSERT_NE(node, nullptr);
-    ASSERT_EQ(node->typeID, 100);
-    ASSERT_EQ(node->instanceCount, 1);
-    ASSERT_EQ(node->totalSize, 0);
+    ASSERT_FALSE(_tree.IsEmpty());
+    ASSERT_TRUE(IsNode(node, 100, 1));
 }
 
-TEST(TypeReferenceTreeTest, AddRootSameTypeDifferentCategoriesCreatesSeparateRoots)
+// Adding a second root to a tree that already has (type 100, Stack): the tree merges it with the first root
+// only when both the type and the category are the same.
+namespace
 {
-    TypeReferenceTree tree;
-    TypeTreeNode* node1 = tree.AddRoot(100, RootCategory::Stack);
-    TypeTreeNode* node2 = tree.AddRoot(100, RootCategory::Handle);
+struct AddRootCase
+{
+    const char* name;
+    ClassID secondType;
+    RootCategory secondCategory;
+    bool mergesWithFirst;
+};
 
-    // Different categories => separate root entries
-    ASSERT_NE(node1, node2);
-    ASSERT_EQ(node1->instanceCount, 1);
-    ASSERT_EQ(node1->totalSize, 0);
-    ASSERT_EQ(node2->instanceCount, 1);
-    ASSERT_EQ(node2->totalSize, 0);
-    ASSERT_EQ(tree._roots.size(), 2);
+void PrintTo(const AddRootCase& param, std::ostream* os)
+{
+    *os << param.name;
 }
 
-TEST(TypeReferenceTreeTest, AddRootSameTypeSameCategoryMerges)
+class TypeReferenceTreeAddRootTest : public ::testing::TestWithParam<AddRootCase>
 {
-    TypeReferenceTree tree;
-    TypeTreeNode* node1 = tree.AddRoot(100, RootCategory::Stack);
-    TypeTreeNode* node2 = tree.AddRoot(100, RootCategory::Stack);
+};
+} // namespace
 
-    // Same (type, category) => merged
-    ASSERT_EQ(node1, node2);
-    ASSERT_EQ(node1->instanceCount, 2);
-    ASSERT_EQ(node1->totalSize, 0);
-    ASSERT_EQ(tree._roots.size(), 1);
+TEST_P(TypeReferenceTreeAddRootTest, MergesOnlySameTypeAndCategory)
+{
+    const AddRootCase& param = GetParam();
+    TypeReferenceTree tree;
+
+    TypeTreeNode* first = tree.AddRoot(100, RootCategory::Stack);
+    TypeTreeNode* second = tree.AddRoot(param.secondType, param.secondCategory);
+
+    ASSERT_EQ(first == second, param.mergesWithFirst);
+    ASSERT_TRUE(IsNode(first, 100, param.mergesWithFirst ? 2 : 1));
+    ASSERT_TRUE(IsNode(second, param.secondType, param.mergesWithFirst ? 2 : 1));
+    ASSERT_EQ(tree._roots.size(), param.mergesWithFirst ? 1u : 2u);
 }
 
-TEST(TypeReferenceTreeTest, AddRootDifferentTypesCreatesSeparateRoots)
-{
-    TypeReferenceTree tree;
-    TypeTreeNode* nodeA = tree.AddRoot(100, RootCategory::Stack);
-    TypeTreeNode* nodeB = tree.AddRoot(200, RootCategory::Handle);
+INSTANTIATE_TEST_SUITE_P(
+    AddRoot,
+    TypeReferenceTreeAddRootTest,
+    ::testing::Values(
+        AddRootCase{"SameTypeDifferentCategoriesCreatesSeparateRoots", 100, RootCategory::Handle, false},
+        AddRootCase{"SameTypeSameCategoryMerges", 100, RootCategory::Stack, true},
+        AddRootCase{"DifferentTypesCreatesSeparateRoots", 200, RootCategory::Handle, false},
+        AddRootCase{"DifferentTypesSameCategoryCreatesSeparateRoots", 200, RootCategory::Stack, false}),
+    [](const ::testing::TestParamInfo<AddRootCase>& info) { return std::string(info.param.name); });
 
-    ASSERT_NE(nodeA, nodeB);
-    ASSERT_EQ(tree._roots.size(), 2);
+TEST_F(TypeReferenceTreeTest, ClearRemovesAll)
+{
+    _tree.AddRoot(100, RootCategory::Stack);
+    _tree.AddRoot(200, RootCategory::Handle);
+
+    _tree.Clear();
+    ASSERT_TRUE(_tree.IsEmpty());
+    ASSERT_TRUE(_tree._roots.empty());
 }
 
-TEST(TypeReferenceTreeTest, ClearRemovesAll)
-{
-    TypeReferenceTree tree;
-    tree.AddRoot(100, RootCategory::Stack);
-    tree.AddRoot(200, RootCategory::Handle);
-
-    tree.Clear();
-    ASSERT_TRUE(tree.IsEmpty());
-    ASSERT_TRUE(tree._roots.empty());
-}
-
-TEST(TypeReferenceTreeTest, TreeStructurePreservesPath)
+TEST_F(TypeReferenceTreeTest, TreeStructurePreservesPath)
 {
     // Simulate: TypeA (root) -> TypeB -> TypeA -> TypeC
-    TypeReferenceTree tree;
-    TypeTreeNode* rootA = tree.AddRoot(100, RootCategory::Stack);
+    TypeTreeNode* rootA = _tree.AddRoot(100, RootCategory::Stack);
+    TypeTreeNode* childB = AddChild(rootA, 200);
+    TypeTreeNode* childA2 = AddChild(childB, 100); // TypeA again, at a different position in the tree!
+    AddChild(childA2, 300);
 
-    // Root TypeA -> TypeB
-    TypeTreeNode* childB = rootA->GetOrCreateChild(200);
-    childB->AddInstance();
-
-    // TypeB -> TypeA (different position in tree!)
-    TypeTreeNode* childA2 = childB->GetOrCreateChild(100);
-    childA2->AddInstance();
-
-    // TypeA (child of B) -> TypeC
-    TypeTreeNode* childC = childA2->GetOrCreateChild(300);
-    childC->AddInstance();
-
-    // Verify the tree structure
-    ASSERT_EQ(rootA->GetChildCount(), 1);
+    ASSERT_EQ(rootA->GetChildCount(), 1u);
 
     const TypeTreeNode* b = rootA->GetChild(200);
-    ASSERT_NE(b, nullptr);
-    ASSERT_EQ(b->instanceCount, 1);
-    ASSERT_EQ(b->GetChildCount(), 1);
+    ASSERT_TRUE(IsNode(b, 200, 1));
+    ASSERT_EQ(b->GetChildCount(), 1u);
 
     const TypeTreeNode* a2 = b->GetChild(100);
-    ASSERT_NE(a2, nullptr);
-    ASSERT_EQ(a2->instanceCount, 1);
-    ASSERT_EQ(a2->GetChildCount(), 1);
+    ASSERT_TRUE(IsNode(a2, 100, 1));
+    ASSERT_EQ(a2->GetChildCount(), 1u);
 
     const TypeTreeNode* c = a2->GetChild(300);
-    ASSERT_NE(c, nullptr);
-    ASSERT_EQ(c->instanceCount, 1);
+    ASSERT_TRUE(IsNode(c, 300, 1));
     ASSERT_FALSE(c->HasChildren());
 }
 
@@ -557,7 +825,7 @@ TEST(TypeReferenceTreeTest, TreeStructurePreservesPath)
 TEST(RootInfoTest, Construction)
 {
     RootInfo info(0x1000, RootCategory::Stack, 0, 0);
-    ASSERT_EQ(info.address, 0x1000);
+    ASSERT_EQ(info.address, 0x1000u);
     ASSERT_EQ(info.category, RootCategory::Stack);
 }
 
@@ -565,347 +833,190 @@ TEST(RootInfoTest, Construction)
 // TypeReferenceTreeJsonSerializer Tests
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, EmptyTreeReturnsEmptyJson)
+TEST_F(TypeReferenceTreeJsonSerializerTest, EmptyTreeReturnsEmptyJson)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // Should have version and empty roots
-    ASSERT_NE(json.find("\"v\":1"), std::string::npos);
-    ASSERT_NE(json.find("\"r\":[]"), std::string::npos);
+    ASSERT_THAT(json, HasSubstr("\"v\":1"));
+    ASSERT_THAT(json, HasSubstr("\"r\":[]"));
 }
 
-TEST(TypeReferenceTreeJsonSerializerTest, NullFrameStoreReturnsEmptyObject)
+TEST_F(TypeReferenceTreeJsonSerializerTest, NullFrameStoreReturnsEmptyObject)
 {
-    TypeReferenceTree tree;
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, nullptr);
+    auto json = TypeReferenceTreeJsonSerializer::Serialize(_tree, nullptr);
     ASSERT_EQ(json, "{}");
 }
 
-TEST(TypeReferenceTreeJsonSerializerTest, SingleRootSerializes)
+TEST_F(TypeReferenceTreeJsonSerializerTest, SingleRootSerializes)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    _tree.AddRoot(Register(100, "System.String"), RootCategory::Stack);
 
-    ClassID typeA = 100;
-    frameStore.RegisterType(typeA, "System.String");
-
-    tree.AddRoot(typeA, RootCategory::Stack);
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // Check version
-    ASSERT_NE(json.find("\"v\":1"), std::string::npos);
+    ASSERT_THAT(json, HasSubstr("\"v\":1"));
 
     // Check type table contains System.String
-    ASSERT_NE(json.find("\"System.String\""), std::string::npos);
+    ASSERT_THAT(json, HasSubstr("\"System.String\""));
 
     // Check root entry exists with category "K" (stacK / locals)
-    ASSERT_NE(json.find("\"c\":\"K\""), std::string::npos);
+    ASSERT_THAT(json, HasSubstr("\"c\":\"K\""));
 
     // Check instance count
-    ASSERT_NE(json.find("\"ic\":1"), std::string::npos);
+    ASSERT_THAT(json, HasSubstr("\"ic\":1"));
 
     // Check the reserved total-size field remains present and zero
-    ASSERT_NE(json.find("\"ts\":0"), std::string::npos);
+    ASSERT_THAT(json, HasSubstr("\"ts\":0"));
 }
 
-TEST(TypeReferenceTreeJsonSerializerTest, RootWithChildrenSerializes)
+TEST_F(TypeReferenceTreeJsonSerializerTest, RootWithChildrenSerializes)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    ClassID typeA = Register(100, "MyApp.Order");
+    ClassID typeB = Register(200, "MyApp.Customer");
 
-    ClassID typeA = 100;
-    ClassID typeB = 200;
-    frameStore.RegisterType(typeA, "MyApp.Order");
-    frameStore.RegisterType(typeB, "MyApp.Customer");
+    // Root: typeA (Order) -> child: typeB (Customer)
+    TypeTreeNode* rootNode = _tree.AddRoot(typeA, RootCategory::StaticVariable);
+    AddChild(rootNode, typeB);
 
-    // Root: typeA (Order)
-    TypeTreeNode* rootNode = tree.AddRoot(typeA, RootCategory::StaticVariable);
-
-    // Add child: Order -> Customer
-    TypeTreeNode* childNode = rootNode->GetOrCreateChild(typeB);
-    childNode->AddInstance();
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // Check both types are in the type table
-    ASSERT_NE(json.find("\"MyApp.Order\""), std::string::npos);
-    ASSERT_NE(json.find("\"MyApp.Customer\""), std::string::npos);
+    ASSERT_TRUE(ContainsTypeNames(json, {"MyApp.Order", "MyApp.Customer"}));
 
     // Check that children array exists
-    ASSERT_NE(json.find("\"ch\":["), std::string::npos);
+    ASSERT_THAT(json, HasSubstr("\"ch\":["));
 
     // Check root category "S" (Static)
-    ASSERT_NE(json.find("\"c\":\"S\""), std::string::npos);
+    ASSERT_THAT(json, HasSubstr("\"c\":\"S\""));
 }
 
-TEST(TypeReferenceTreeJsonSerializerTest, MultipleRootsSerialize)
+TEST_F(TypeReferenceTreeJsonSerializerTest, MultipleRootsSerialize)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    _tree.AddRoot(Register(100, "TypeA"), RootCategory::Stack);
+    _tree.AddRoot(Register(200, "TypeB"), RootCategory::Handle);
 
-    ClassID typeA = 100;
-    ClassID typeB = 200;
-    frameStore.RegisterType(typeA, "TypeA");
-    frameStore.RegisterType(typeB, "TypeB");
+    auto json = Json();
 
-    tree.AddRoot(typeA, RootCategory::Stack);
-    tree.AddRoot(typeB, RootCategory::Handle);
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
-
-    ASSERT_NE(json.find("\"TypeA\""), std::string::npos);
-    ASSERT_NE(json.find("\"TypeB\""), std::string::npos);
+    ASSERT_TRUE(ContainsTypeNames(json, {"TypeA", "TypeB"}));
 
     // Count roots in the JSON
-    size_t rootCount = 0;
-    size_t pos = 0;
-    while ((pos = json.find("\"c\":", pos)) != std::string::npos)
-    {
-        rootCount++;
-        pos++;
-    }
-    ASSERT_GE(rootCount, 2);
+    ASSERT_GE(CountOccurrences(json, "\"c\":"), 2u);
 }
 
-TEST(TypeReferenceTreeJsonSerializerTest, JsonEscapingWorks)
+TEST_F(TypeReferenceTreeJsonSerializerTest, JsonEscapingWorks)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    // Quotes, backslash, and control chars exercise AppendEscapedJson's slow path.
+    _tree.AddRoot(Register(100, "Name\"With\\Quotes\b\f\n\r\t\x01"), RootCategory::Stack);
 
-    ClassID typeA = 100;
-    frameStore.RegisterType(typeA, "Namespace.Type<System.String>");
-
-    tree.AddRoot(typeA, RootCategory::Stack);
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
-
-    ASSERT_NE(json.find("Namespace.Type<System.String>"), std::string::npos);
+    auto json = Json();
+    ASSERT_THAT(json, HasSubstr("Name\\\"With\\\\Quotes\\b\\f\\n\\r\\t\\u0001"));
+    ASSERT_TRUE(IsBalanced(json));
 }
 
-TEST(TypeReferenceTreeJsonSerializerTest, AllRootCategoriesProduceValidCodes)
+TEST_F(TypeReferenceTreeJsonSerializerTest, StaticFieldNameSerializes)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    ClassID typeA = Register(100, "System.Collections.Generic.List`1");
+    auto fieldName = shared::ToWSTRING("field\"name");
+    _tree.AddRoot(typeA, RootCategory::StaticVariable, fieldName.c_str());
 
-    ClassID typeBase = 100;
-    RootCategory categories[] = {
-        RootCategory::Stack,
-        RootCategory::StaticVariable,
-        RootCategory::Finalizer,
-        RootCategory::Handle,
-        RootCategory::Pinning,
-        RootCategory::ConditionalWeakTable,
-        RootCategory::COM,
-        RootCategory::Other,
-        RootCategory::Unknown
-    };
+    auto json = Json();
+    ASSERT_THAT(json, HasSubstr("\"fn\":\"field\\\"name\""));
+    ASSERT_TRUE(IsBalanced(json));
 
-    const char* expectedCodes[] = {"K", "S", "F", "H", "P", "W", "R", "O", "?"};
+    _tree.Clear();
+    _tree.AddRoot(typeA, RootCategory::StaticVariable);
+    ASSERT_EQ(CountOccurrences(Json(), "\"fn\":"), 0u);
+}
 
-    static_assert(sizeof(categories) / sizeof(categories[0]) == RootCategoryCount,
-                  "categories[] must list every RootCategory value");
-    static_assert(sizeof(expectedCodes) / sizeof(expectedCodes[0]) == RootCategoryCount,
-                  "expectedCodes[] must match categories[] length");
+TEST_F(TypeReferenceTreeJsonSerializerTest, AllRootCategoriesProduceValidCodes)
+{
+    AddOneRootPerCategory();
 
-    for (size_t i = 0; i < RootCategoryCount; i++)
+    auto json = Json();
+
+    for (const auto& [category, code] : AllCategories)
     {
-        ClassID typeId = typeBase + static_cast<ClassID>(i);
-        std::string typeName = "Type" + std::to_string(i);
-        frameStore.RegisterType(typeId, typeName);
-        tree.AddRoot(typeId, categories[i]);
-    }
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
-
-    for (size_t i = 0; i < RootCategoryCount; i++)
-    {
-        std::string expectedCode = std::string("\"c\":\"") + expectedCodes[i] + "\"";
-        ASSERT_NE(json.find(expectedCode), std::string::npos)
-            << "Category code " << expectedCodes[i] << " not found in JSON: " << json;
+        ASSERT_THAT(json, HasSubstr(std::string("\"c\":\"") + code + "\"")) << "Category code " << code << " not found";
     }
 }
 
-TEST(TypeReferenceTreeJsonSerializerTest, DeepHierarchySerializes)
+TEST_F(TypeReferenceTreeJsonSerializerTest, DeepHierarchySerializes)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    ClassID typeRoot = 100;
-    ClassID typeL0 = 200;
-    ClassID typeL1 = 300;
-    ClassID typeL2 = 400;
-
-    frameStore.RegisterType(typeRoot, "Root");
-    frameStore.RegisterType(typeL0, "Level0");
-    frameStore.RegisterType(typeL1, "Level1");
-    frameStore.RegisterType(typeL2, "Level2");
-
     // Build tree: Root -> Level0 -> Level1 -> Level2
-    TypeTreeNode* rootNode = tree.AddRoot(typeRoot, RootCategory::Stack);
+    TypeTreeNode* rootNode = _tree.AddRoot(Register(100, "Root"), RootCategory::Stack);
+    TypeTreeNode* l0 = AddChild(rootNode, Register(200, "Level0"));
+    TypeTreeNode* l1 = AddChild(l0, Register(300, "Level1"));
+    AddChild(l1, Register(400, "Level2"));
 
-    TypeTreeNode* l0 = rootNode->GetOrCreateChild(typeL0);
-    l0->AddInstance();
-
-    TypeTreeNode* l1 = l0->GetOrCreateChild(typeL1);
-    l1->AddInstance();
-
-    TypeTreeNode* l2 = l1->GetOrCreateChild(typeL2);
-    l2->AddInstance();
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // Verify all types are present
-    ASSERT_NE(json.find("\"Root\""), std::string::npos);
-    ASSERT_NE(json.find("\"Level0\""), std::string::npos);
-    ASSERT_NE(json.find("\"Level1\""), std::string::npos);
-    ASSERT_NE(json.find("\"Level2\""), std::string::npos);
+    ASSERT_TRUE(ContainsTypeNames(json, {"Root", "Level0", "Level1", "Level2"}));
 
     // Verify nested "ch" arrays exist
-    size_t chCount = 0;
-    size_t pos = 0;
-    while ((pos = json.find("\"ch\":[", pos)) != std::string::npos)
-    {
-        chCount++;
-        pos++;
-    }
-    ASSERT_GE(chCount, 3); // Root->L0, L0->L1, L1->L2
+    ASSERT_GE(CountOccurrences(json, "\"ch\":["), 3u); // Root->L0, L0->L1, L1->L2
 }
 
-TEST(TypeReferenceTreeJsonSerializerTest, ValidJsonStructure)
+TEST_F(TypeReferenceTreeJsonSerializerTest, ParentAndChildProduceBalancedJson)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    TypeTreeNode* rootNode = _tree.AddRoot(Register(100, "TypeA"), RootCategory::Stack);
+    AddChild(rootNode, Register(200, "TypeB"));
 
-    ClassID typeA = 100;
-    ClassID typeB = 200;
-    frameStore.RegisterType(typeA, "TypeA");
-    frameStore.RegisterType(typeB, "TypeB");
-
-    TypeTreeNode* rootNode = tree.AddRoot(typeA, RootCategory::Stack);
-    TypeTreeNode* childNode = rootNode->GetOrCreateChild(typeB);
-    childNode->AddInstance();
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // Verify the JSON starts with { and ends with }
     ASSERT_FALSE(json.empty());
     ASSERT_EQ(json.front(), '{');
     ASSERT_EQ(json.back(), '}');
 
-    // Verify balanced braces and brackets
-    int braces = 0;
-    int brackets = 0;
-    for (char c : json)
-    {
-        if (c == '{') braces++;
-        if (c == '}') braces--;
-        if (c == '[') brackets++;
-        if (c == ']') brackets--;
-        ASSERT_GE(braces, 0) << "Unbalanced braces at: " << json;
-        ASSERT_GE(brackets, 0) << "Unbalanced brackets at: " << json;
-    }
-    ASSERT_EQ(braces, 0) << "Unclosed braces in: " << json;
-    ASSERT_EQ(brackets, 0) << "Unclosed brackets in: " << json;
+    ASSERT_TRUE(IsBalanced(json));
 }
 
 // Verify that the tree correctly represents A -> B -> A -> C
 // (the key scenario that motivated the tree refactoring)
-TEST(TypeReferenceTreeJsonSerializerTest, SameTypeAtDifferentPositions)
+TEST_F(TypeReferenceTreeJsonSerializerTest, SameTypeAtDifferentPositions)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    ClassID typeA = 100;
-    ClassID typeB = 200;
-    ClassID typeC = 300;
-    frameStore.RegisterType(typeA, "TypeA");
-    frameStore.RegisterType(typeB, "TypeB");
-    frameStore.RegisterType(typeC, "TypeC");
+    ClassID typeA = Register(100, "TypeA");
+    ClassID typeB = Register(200, "TypeB");
+    ClassID typeC = Register(300, "TypeC");
 
     // Build tree: TypeA (root) -> TypeB -> TypeA -> TypeC
-    TypeTreeNode* rootA = tree.AddRoot(typeA, RootCategory::Stack);
+    TypeTreeNode* rootA = _tree.AddRoot(typeA, RootCategory::Stack);
+    TypeTreeNode* childB = AddChild(rootA, typeB);
+    TypeTreeNode* childA2 = AddChild(childB, typeA);
+    AddChild(childA2, typeC);
 
-    TypeTreeNode* childB = rootA->GetOrCreateChild(typeB);
-    childB->AddInstance();
-
-    TypeTreeNode* childA2 = childB->GetOrCreateChild(typeA);
-    childA2->AddInstance();
-
-    TypeTreeNode* childC = childA2->GetOrCreateChild(typeC);
-    childC->AddInstance();
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // All three types must be present
-    ASSERT_NE(json.find("\"TypeA\""), std::string::npos);
-    ASSERT_NE(json.find("\"TypeB\""), std::string::npos);
-    ASSERT_NE(json.find("\"TypeC\""), std::string::npos);
+    ASSERT_TRUE(ContainsTypeNames(json, {"TypeA", "TypeB", "TypeC"}));
 
     // The chain should produce nested "ch" arrays at 3 levels:
     // root A -> ch[B -> ch[A -> ch[C]]]
-    size_t chCount = 0;
-    size_t pos = 0;
-    while ((pos = json.find("\"ch\":[", pos)) != std::string::npos)
-    {
-        chCount++;
-        pos++;
-    }
-    ASSERT_GE(chCount, 3) << "Expected at least 3 nested ch arrays in: " << json;
+    ASSERT_GE(CountOccurrences(json, "\"ch\":["), 3u) << "Expected at least 3 nested ch arrays in: " << json;
 
-    // Verify balanced structure
-    int braces = 0, brackets = 0;
-    for (char c : json)
-    {
-        if (c == '{') braces++;
-        if (c == '}') braces--;
-        if (c == '[') brackets++;
-        if (c == ']') brackets--;
-    }
-    ASSERT_EQ(braces, 0) << "Unclosed braces in: " << json;
-    ASSERT_EQ(brackets, 0) << "Unclosed brackets in: " << json;
+    ASSERT_TRUE(IsBalanced(json));
 }
 
-// Verify that type-level cycles in the tree (which shouldn't occur
-// since the tree is built with instance-level cycle detection) would
-// still be bounded by the tree's finite structure
-TEST(TypeReferenceTreeJsonSerializerTest, TreeHasNoInfiniteRecursion)
+// A type-level cycle (A -> A -> B) is bounded by the tree's finite structure: the tree is built with
+// instance-level cycle detection, so serializing it must terminate.
+TEST_F(TypeReferenceTreeJsonSerializerTest, SelfTypeEdgeSerializesAndTerminates)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    ClassID typeA = 100;
-    ClassID typeB = 200;
-    frameStore.RegisterType(typeA, "SelfRef");
-    frameStore.RegisterType(typeB, "TypeB");
+    ClassID typeA = Register(100, "SelfRef");
+    ClassID typeB = Register(200, "TypeB");
 
     // Build a tree: A (root) -> A -> B (simulates A1 -> A2 -> B,
     // where A2 was stopped by VisitedAddressBitmap before cycling back)
-    TypeTreeNode* rootA = tree.AddRoot(typeA, RootCategory::Handle);
-    TypeTreeNode* childA = rootA->GetOrCreateChild(typeA);
-    childA->AddInstance();
-    TypeTreeNode* childB = childA->GetOrCreateChild(typeB);
-    childB->AddInstance();
+    TypeTreeNode* rootA = _tree.AddRoot(typeA, RootCategory::Handle);
+    TypeTreeNode* childA = AddChild(rootA, typeA);
+    AddChild(childA, typeB);
 
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     ASSERT_FALSE(json.empty());
-    ASSERT_NE(json.find("\"SelfRef\""), std::string::npos);
-    ASSERT_NE(json.find("\"TypeB\""), std::string::npos);
-
-    int braces = 0, brackets = 0;
-    for (char c : json)
-    {
-        if (c == '{') braces++;
-        if (c == '}') braces--;
-        if (c == '[') brackets++;
-        if (c == ']') brackets--;
-    }
-    ASSERT_EQ(braces, 0) << "Unclosed braces in: " << json;
-    ASSERT_EQ(brackets, 0) << "Unclosed brackets in: " << json;
+    ASSERT_TRUE(ContainsTypeNames(json, {"SelfRef", "TypeB"}));
+    ASSERT_TRUE(IsBalanced(json));
 }
 
 // ============================================================================
@@ -914,47 +1025,37 @@ TEST(TypeReferenceTreeJsonSerializerTest, TreeHasNoInfiniteRecursion)
 
 // When two root instances of TypeA are added and both have TypeB children,
 // the tree merges them: one TypeB child node under root TypeA with combined counts.
-TEST(TypeReferenceTreeTest, MergedRootsShareChildren)
+TEST_F(TypeReferenceTreeTest, MergedRootsShareChildren)
 {
-    TypeReferenceTree tree;
-
     // First root instance of TypeA
-    TypeTreeNode* rootA1 = tree.AddRoot(100, RootCategory::Stack);
-    TypeTreeNode* childB1 = rootA1->GetOrCreateChild(200);
-    childB1->AddInstance();
+    TypeTreeNode* rootA1 = _tree.AddRoot(100, RootCategory::Stack);
+    TypeTreeNode* childB1 = AddChild(rootA1, 200);
 
     // Second root instance of TypeA (merges into same root node)
-    TypeTreeNode* rootA2 = tree.AddRoot(100, RootCategory::Stack);
+    TypeTreeNode* rootA2 = _tree.AddRoot(100, RootCategory::Stack);
     ASSERT_EQ(rootA1, rootA2); // Same root node pointer
 
     // Adding TypeB child again returns the existing child
-    TypeTreeNode* childB2 = rootA2->GetOrCreateChild(200);
+    TypeTreeNode* childB2 = AddChild(rootA2, 200);
     ASSERT_EQ(childB1, childB2); // Same child node
-    childB2->AddInstance();
 
     // Verify merged counts
-    ASSERT_EQ(rootA1->instanceCount, 2);
-    ASSERT_EQ(rootA1->totalSize, 0);
-    ASSERT_EQ(childB1->instanceCount, 2);
-    ASSERT_EQ(childB1->totalSize, 0);
-    ASSERT_EQ(rootA1->GetChildCount(), 1);
+    ASSERT_TRUE(IsNode(rootA1, 100, 2));
+    ASSERT_TRUE(IsNode(childB1, 200, 2));
+    ASSERT_EQ(rootA1->GetChildCount(), 1u);
 }
 
 // When two root instances of TypeA each add different child types,
 // the root should have both child types.
-TEST(TypeReferenceTreeTest, MergedRootsHaveDifferentChildren)
+TEST_F(TypeReferenceTreeTest, MergedRootsHaveDifferentChildren)
 {
-    TypeReferenceTree tree;
+    TypeTreeNode* rootA1 = _tree.AddRoot(100, RootCategory::Stack);
+    AddChild(rootA1, 200);
 
-    TypeTreeNode* rootA1 = tree.AddRoot(100, RootCategory::Stack);
-    TypeTreeNode* childB = rootA1->GetOrCreateChild(200);
-    childB->AddInstance();
+    TypeTreeNode* rootA2 = _tree.AddRoot(100, RootCategory::Stack);
+    AddChild(rootA2, 300);
 
-    TypeTreeNode* rootA2 = tree.AddRoot(100, RootCategory::Stack);
-    TypeTreeNode* childC = rootA2->GetOrCreateChild(300);
-    childC->AddInstance();
-
-    ASSERT_EQ(rootA1->GetChildCount(), 2);
+    ASSERT_EQ(rootA1->GetChildCount(), 2u);
     ASSERT_NE(rootA1->GetChild(200), nullptr);
     ASSERT_NE(rootA1->GetChild(300), nullptr);
 }
@@ -965,32 +1066,21 @@ TEST(TypeReferenceTreeTest, MergedRootsHaveDifferentChildren)
 
 // Root -> TypeB and Root -> TypeC, both TypeB and TypeC -> TypeD.
 // TypeD should appear as a separate child node under both TypeB and TypeC.
-TEST(TypeReferenceTreeTest, DiamondPattern)
+TEST_F(TypeReferenceTreeTest, DiamondPattern)
 {
-    TypeReferenceTree tree;
-    TypeTreeNode* root = tree.AddRoot(100, RootCategory::Stack);
+    TypeTreeNode* root = _tree.AddRoot(100, RootCategory::Stack);
 
-    TypeTreeNode* childB = root->GetOrCreateChild(200);
-    childB->AddInstance();
-
-    TypeTreeNode* childC = root->GetOrCreateChild(300);
-    childC->AddInstance();
+    TypeTreeNode* childB = AddChild(root, 200);
+    TypeTreeNode* childC = AddChild(root, 300);
 
     // Both B and C have a TypeD child
-    TypeTreeNode* dUnderB = childB->GetOrCreateChild(400);
-    dUnderB->AddInstance();
-
-    TypeTreeNode* dUnderC = childC->GetOrCreateChild(400);
-    dUnderC->AddInstance();
+    TypeTreeNode* dUnderB = AddChild(childB, 400);
+    TypeTreeNode* dUnderC = AddChild(childC, 400);
 
     // TypeD appears as SEPARATE nodes under B and C
     ASSERT_NE(dUnderB, dUnderC);
-    ASSERT_EQ(dUnderB->typeID, 400);
-    ASSERT_EQ(dUnderC->typeID, 400);
-    ASSERT_EQ(dUnderB->instanceCount, 1);
-    ASSERT_EQ(dUnderB->totalSize, 0);
-    ASSERT_EQ(dUnderC->instanceCount, 1);
-    ASSERT_EQ(dUnderC->totalSize, 0);
+    ASSERT_TRUE(IsNode(dUnderB, 400, 1));
+    ASSERT_TRUE(IsNode(dUnderC, 400, 1));
 }
 
 // ============================================================================
@@ -1004,10 +1094,8 @@ TEST(TypeReferenceTreeTest, DiamondPattern)
 // Because SharedPayload is visited first via _sharedPayloads, it's already in the
 // visited bitmap when reached via SharedHolder. The traverser still records the
 // type-level edge SharedHolder -> SharedPayload using the object's MethodTable ClassID.
-TEST(TypeReferenceTreeTest, SharedObjectEdgeRecordedFromMultipleParents)
+TEST_F(TypeReferenceTreeTest, SharedObjectEdgeRecordedFromMultipleParents)
 {
-    TypeReferenceTree tree;
-
     ClassID typeRoot = 1;
     ClassID typeListPayload = 2;
     ClassID typePayloadArray = 3;
@@ -1016,41 +1104,29 @@ TEST(TypeReferenceTreeTest, SharedObjectEdgeRecordedFromMultipleParents)
     ClassID typeHolderArray = 6;
     ClassID typeHolder = 7;
 
-    TypeTreeNode* root = tree.AddRoot(typeRoot, RootCategory::Stack);
+    TypeTreeNode* root = _tree.AddRoot(typeRoot, RootCategory::Stack);
 
     // Path 1 (visited first): Root -> List<Payload> -> Payload[] -> Payload
-    TypeTreeNode* listPayload = root->GetOrCreateChild(typeListPayload);
-    listPayload->AddInstance();
-    TypeTreeNode* payloadArr = listPayload->GetOrCreateChild(typePayloadArray);
-    payloadArr->AddInstance();
-    TypeTreeNode* payloadUnderArr = payloadArr->GetOrCreateChild(typePayload);
-    payloadUnderArr->AddInstance();
+    TypeTreeNode* listPayload = AddChild(root, typeListPayload);
+    TypeTreeNode* payloadArr = AddChild(listPayload, typePayloadArray);
+    TypeTreeNode* payloadUnderArr = AddChild(payloadArr, typePayload);
 
     // Path 2: Root -> List<Holder> -> Holder[] -> Holder -> Payload (revisit)
-    TypeTreeNode* listHolder = root->GetOrCreateChild(typeListHolder);
-    listHolder->AddInstance();
-    TypeTreeNode* holderArr = listHolder->GetOrCreateChild(typeHolderArray);
-    holderArr->AddInstance();
-    TypeTreeNode* holder = holderArr->GetOrCreateChild(typeHolder);
-    holder->AddInstance();
+    TypeTreeNode* listHolder = AddChild(root, typeListHolder);
+    TypeTreeNode* holderArr = AddChild(listHolder, typeHolderArray);
+    TypeTreeNode* holder = AddChild(holderArr, typeHolder);
 
     // The traverser records the type edge even though the Payload object was
     // already visited. Simulate that by adding a Payload child under Holder.
-    TypeTreeNode* payloadUnderHolder = holder->GetOrCreateChild(typePayload);
-    payloadUnderHolder->AddInstance();
+    TypeTreeNode* payloadUnderHolder = AddChild(holder, typePayload);
 
-    // Payload appears as a SEPARATE tree node under both parents
+    // Payload appears as a SEPARATE tree node under both parents, each with the correct type and count
     ASSERT_NE(payloadUnderArr, payloadUnderHolder);
-
-    // Both have the correct type and counts
-    ASSERT_EQ(payloadUnderArr->typeID, typePayload);
-    ASSERT_EQ(payloadUnderHolder->typeID, typePayload);
-    ASSERT_EQ(payloadUnderArr->instanceCount, 1);
-    ASSERT_EQ(payloadUnderHolder->instanceCount, 1);
+    ASSERT_TRUE(IsNode(payloadUnderArr, typePayload, 1));
+    ASSERT_TRUE(IsNode(payloadUnderHolder, typePayload, 1));
 
     // Holder has Payload as a child
-    ASSERT_NE(holder->GetChild(typePayload), nullptr);
-    ASSERT_EQ(holder->GetChild(typePayload)->instanceCount, 1);
+    ASSERT_TRUE(IsNode(holder->GetChild(typePayload), typePayload, 1));
 }
 
 // ============================================================================
@@ -1059,16 +1135,11 @@ TEST(TypeReferenceTreeTest, SharedObjectEdgeRecordedFromMultipleParents)
 
 // A linked list: A1 -> A2 -> A3 -> null
 // At the type level: TypeA -> TypeA -> TypeA (each level is a distinct node)
-TEST(TypeReferenceTreeTest, SelfReferencingTypeChain)
+TEST_F(TypeReferenceTreeTest, SelfReferencingTypeChain)
 {
-    TypeReferenceTree tree;
-    TypeTreeNode* rootA = tree.AddRoot(100, RootCategory::Stack);
-
-    TypeTreeNode* a2 = rootA->GetOrCreateChild(100);
-    a2->AddInstance();
-
-    TypeTreeNode* a3 = a2->GetOrCreateChild(100);
-    a3->AddInstance();
+    TypeTreeNode* rootA = _tree.AddRoot(100, RootCategory::Stack);
+    TypeTreeNode* a2 = AddChild(rootA, 100);
+    TypeTreeNode* a3 = AddChild(a2, 100);
 
     // All three are distinct nodes despite having the same typeID
     ASSERT_NE(rootA, a2);
@@ -1076,63 +1147,54 @@ TEST(TypeReferenceTreeTest, SelfReferencingTypeChain)
     ASSERT_NE(rootA, a3);
 
     // Each has the correct structure
-    ASSERT_EQ(rootA->GetChildCount(), 1);
-    ASSERT_EQ(a2->GetChildCount(), 1);
+    ASSERT_EQ(rootA->GetChildCount(), 1u);
+    ASSERT_EQ(a2->GetChildCount(), 1u);
     ASSERT_FALSE(a3->HasChildren());
 
-    ASSERT_EQ(rootA->typeID, 100);
-    ASSERT_EQ(a2->typeID, 100);
-    ASSERT_EQ(a3->typeID, 100);
+    ASSERT_EQ(rootA->typeID, 100u);
+    ASSERT_EQ(a2->typeID, 100u);
+    ASSERT_EQ(a3->typeID, 100u);
 }
 
 // ============================================================================
 // Edge Case: TypeReferenceTree — Deep chain at MaxTreeDepth levels
 // ============================================================================
 
-TEST(TypeReferenceTreeTest, DeepChainBeyondMaxTreeDepth)
+TEST_F(TypeReferenceTreeTest, DeepChainBeyondMaxTreeDepth)
 {
     // The tree structure itself has no depth limit (only the traverser does).
     // Verify we can build a chain deeper than MaxTreeDepth.
-    TypeReferenceTree tree;
-    TypeTreeNode* current = tree.AddRoot(1, RootCategory::Stack);
+    TypeTreeNode* current = _tree.AddRoot(1, RootCategory::Stack);
 
     for (uint32_t depth = 1; depth <= MaxTreeDepth + 10; depth++)
     {
-        ClassID childType = static_cast<ClassID>(depth + 1);
-        TypeTreeNode* child = current->GetOrCreateChild(childType);
-        child->AddInstance();
-        current = child;
+        current = AddChild(current, static_cast<ClassID>(depth + 1));
     }
 
     // The tree should be fully built (no limit in the tree structure)
     ASSERT_FALSE(current->HasChildren());
-    ASSERT_EQ(current->instanceCount, 1);
+    ASSERT_EQ(current->instanceCount, 1u);
 }
 
 // ============================================================================
 // Edge Case: TypeReferenceTree — Wide tree with many children
 // ============================================================================
 
-TEST(TypeReferenceTreeTest, WideTreeWithManyChildren)
+TEST_F(TypeReferenceTreeTest, WideTreeWithManyChildren)
 {
-    TypeReferenceTree tree;
-    TypeTreeNode* root = tree.AddRoot(1, RootCategory::Stack);
+    TypeTreeNode* root = _tree.AddRoot(1, RootCategory::Stack);
 
     const int childCount = 50;
     for (int i = 0; i < childCount; i++)
     {
-        ClassID childType = static_cast<ClassID>(100 + i);
-        TypeTreeNode* child = root->GetOrCreateChild(childType);
-        child->AddInstance();
+        AddChild(root, static_cast<ClassID>(100 + i));
     }
 
-    ASSERT_EQ(root->GetChildCount(), childCount);
+    ASSERT_EQ(root->GetChildCount(), static_cast<size_t>(childCount));
 
     for (int i = 0; i < childCount; i++)
     {
-        const TypeTreeNode* child = root->GetChild(static_cast<ClassID>(100 + i));
-        ASSERT_NE(child, nullptr);
-        ASSERT_EQ(child->instanceCount, 1);
+        ASSERT_TRUE(IsNode(root->GetChild(static_cast<ClassID>(100 + i)), static_cast<ClassID>(100 + i), 1));
     }
 }
 
@@ -1140,53 +1202,36 @@ TEST(TypeReferenceTreeTest, WideTreeWithManyChildren)
 // Edge Case: Serializer — Leaf root omits children array
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, LeafRootOmitsChildrenArray)
+TEST_F(TypeReferenceTreeJsonSerializerTest, LeafRootOmitsChildrenArray)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    _tree.AddRoot(Register(100, "LeafType"), RootCategory::Stack);
 
-    ClassID typeA = 100;
-    frameStore.RegisterType(typeA, "LeafType");
+    auto json = Json();
 
-    tree.AddRoot(typeA, RootCategory::Stack);
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
-
-    ASSERT_NE(json.find("\"LeafType\""), std::string::npos);
-    ASSERT_NE(json.find("\"ic\":1"), std::string::npos);
+    ASSERT_THAT(json, HasSubstr("\"LeafType\""));
+    ASSERT_THAT(json, HasSubstr("\"ic\":1"));
 
     // No "ch" key should be present since there are no children
-    ASSERT_EQ(json.find("\"ch\""), std::string::npos)
-        << "Leaf root should not have children array. JSON: " << json;
+    ASSERT_THAT(json, ::testing::Not(HasSubstr("\"ch\""))) << "Leaf root should not have children array";
 }
 
 // ============================================================================
 // Edge Case: Serializer — Unresolvable type name
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, UnresolvableTypeIsNamedQuestionMark)
+TEST_F(TypeReferenceTreeJsonSerializerTest, UnresolvableTypeIsNamedQuestionMark)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    BuildKnownRootWithUnresolvableChild();
 
-    ClassID typeA = 100;
-    ClassID typeUnknown = 999;
-    frameStore.RegisterType(typeA, "KnownType");
-    // typeUnknown is NOT registered in frameStore
-
-    TypeTreeNode* root = tree.AddRoot(typeA, RootCategory::Stack);
-    TypeTreeNode* child = root->GetOrCreateChild(typeUnknown);
-    child->AddInstance();
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // The unresolvable type is not skipped: it takes a type table slot like any other,
     // named "?". Asserting the whole table also catches a missing separator, which a
     // brace-balance check would not.
-    ASSERT_NE(json.find("\"tt\":[\"KnownType\",\"?\"]"), std::string::npos) << json;
+    ASSERT_THAT(json, HasSubstr("\"tt\":[\"KnownType\",\"?\"]"));
 
     // ...and the child node points at that slot rather than at the known type.
-    ASSERT_NE(json.find("\"ch\":[{\"t\":1,"), std::string::npos) << json;
+    ASSERT_THAT(json, HasSubstr("\"ch\":[{\"t\":1,"));
 }
 
 // ============================================================================
@@ -1197,851 +1242,454 @@ TEST(TypeReferenceTreeJsonSerializerTest, UnresolvableTypeIsNamedQuestionMark)
 // unordered), so the DFS registration order can be asserted exactly. Nothing else
 // checks that a "t" index and the type table agree: swapping them would still produce
 // structurally valid output.
-TEST(TypeReferenceTreeJsonSerializerTest, NodeTypeIndexMatchesTypeTablePosition)
+TEST_F(TypeReferenceTreeJsonSerializerTest, NodeTypeIndexMatchesTypeTablePosition)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    ClassID rootType = 100, middleType = 200, leafType = 300;
-    frameStore.RegisterType(rootType, "MyApp.Root");
-    frameStore.RegisterType(middleType, "MyApp.Middle");
-    frameStore.RegisterType(leafType, "MyApp.Leaf");
-
-    TypeTreeNode* root = tree.AddRoot(rootType, RootCategory::Stack);
-    TypeTreeNode* middle = root->GetOrCreateChild(middleType);
-    middle->AddInstance();
-    TypeTreeNode* leaf = middle->GetOrCreateChild(leafType);
-    leaf->AddInstance();
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    BuildRootMiddleLeafChain();
 
     ASSERT_EQ(
-        json,
+        Json(),
         "{\"v\":1,\"tt\":[\"MyApp.Root\",\"MyApp.Middle\",\"MyApp.Leaf\"],"
         "\"r\":[{\"t\":0,\"c\":\"K\",\"ic\":1,\"ts\":0,"
         "\"ch\":[{\"t\":1,\"ic\":1,"
-        "\"ch\":[{\"t\":2,\"ic\":1}]}]}]}")
-        << json;
+        "\"ch\":[{\"t\":2,\"ic\":1}]}]}]}");
 }
-
-// The binary counterparts of the two tests above live with the other binary tests,
-// after the BinReader helper they need.
 
 // ============================================================================
 // Edge Case: Serializer — Wide tree with many children types
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, WideTreeWithManyChildrenSerializes)
+TEST_F(TypeReferenceTreeJsonSerializerTest, WideTreeWithManyChildrenSerializes)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    ClassID rootType = 1;
-    frameStore.RegisterType(rootType, "Root");
-
-    TypeTreeNode* root = tree.AddRoot(rootType, RootCategory::Handle);
+    TypeTreeNode* root = _tree.AddRoot(Register(1, "Root"), RootCategory::Handle);
 
     const int childCount = 20;
+    std::vector<std::string> childNames;
     for (int i = 0; i < childCount; i++)
     {
-        ClassID childType = static_cast<ClassID>(100 + i);
-        std::string name = "Child" + std::to_string(i);
-        frameStore.RegisterType(childType, name);
-
-        TypeTreeNode* child = root->GetOrCreateChild(childType);
-        child->AddInstance();
+        childNames.push_back("Child" + std::to_string(i));
+        AddChild(root, Register(100 + i, childNames.back()));
     }
 
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
-    // Verify all child types are present
-    for (int i = 0; i < childCount; i++)
-    {
-        std::string name = "Child" + std::to_string(i);
-        ASSERT_NE(json.find(name), std::string::npos)
-            << "Missing child type " << name << " in JSON: " << json;
-    }
-
-    // Verify there is a "ch" array with entries
-    ASSERT_NE(json.find("\"ch\":["), std::string::npos);
-
-    // Verify balanced structure
-    int braces = 0, brackets = 0;
-    for (char c : json)
-    {
-        if (c == '{') braces++;
-        if (c == '}') braces--;
-        if (c == '[') brackets++;
-        if (c == ']') brackets--;
-    }
-    ASSERT_EQ(braces, 0) << "Unclosed braces in: " << json;
-    ASSERT_EQ(brackets, 0) << "Unclosed brackets in: " << json;
+    // Verify all child types are present, and that there is a "ch" array with entries
+    ASSERT_TRUE(ContainsTypeNames(json, childNames));
+    ASSERT_THAT(json, HasSubstr("\"ch\":["));
+    ASSERT_TRUE(IsBalanced(json));
 }
 
 // ============================================================================
 // Edge Case: Serializer — Diamond pattern serializes correctly
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, DiamondPatternSerializes)
+TEST_F(TypeReferenceTreeJsonSerializerTest, DiamondPatternSerializes)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    ClassID typeRoot = Register(1, "Root");
+    ClassID typeB = Register(2, "TypeB");
+    ClassID typeC = Register(3, "TypeC");
+    ClassID typeD = Register(4, "TypeD");
 
-    ClassID typeRoot = 1;
-    ClassID typeB = 2;
-    ClassID typeC = 3;
-    ClassID typeD = 4;
-    frameStore.RegisterType(typeRoot, "Root");
-    frameStore.RegisterType(typeB, "TypeB");
-    frameStore.RegisterType(typeC, "TypeC");
-    frameStore.RegisterType(typeD, "TypeD");
+    TypeTreeNode* root = _tree.AddRoot(typeRoot, RootCategory::Stack);
+    TypeTreeNode* b = AddChild(root, typeB);
+    TypeTreeNode* c = AddChild(root, typeC);
 
-    TypeTreeNode* root = tree.AddRoot(typeRoot, RootCategory::Stack);
+    // D under B, and D under C (separate node, same type)
+    AddChild(b, typeD);
+    AddChild(c, typeD);
 
-    TypeTreeNode* b = root->GetOrCreateChild(typeB);
-    b->AddInstance();
-    TypeTreeNode* c = root->GetOrCreateChild(typeC);
-    c->AddInstance();
-
-    // D under B
-    TypeTreeNode* dB = b->GetOrCreateChild(typeD);
-    dB->AddInstance();
-
-    // D under C (separate node, same type)
-    TypeTreeNode* dC = c->GetOrCreateChild(typeD);
-    dC->AddInstance();
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // All types present
-    ASSERT_NE(json.find("\"Root\""), std::string::npos);
-    ASSERT_NE(json.find("\"TypeB\""), std::string::npos);
-    ASSERT_NE(json.find("\"TypeC\""), std::string::npos);
-    ASSERT_NE(json.find("\"TypeD\""), std::string::npos);
+    ASSERT_TRUE(ContainsTypeNames(json, {"Root", "TypeB", "TypeC", "TypeD"}));
 
-    // TypeD appears twice in the JSON (once under B, once under C)
-    // The type table has TypeD once, but it's referenced by two nodes
-    // Count occurrences of the TypeD's type index in "t": entries
-    // (TypeD has only 1 entry in type table but appears as 2 nodes)
-
+    // The type table has TypeD once, but it is referenced by two nodes.
     // Verify 3 "ch" arrays: Root->children, B->children, C->children
-    size_t chCount = 0;
-    size_t pos = 0;
-    while ((pos = json.find("\"ch\":[", pos)) != std::string::npos)
-    {
-        chCount++;
-        pos++;
-    }
-    ASSERT_EQ(chCount, 3) << "Expected 3 ch arrays (Root, B, C). JSON: " << json;
+    ASSERT_EQ(CountOccurrences(json, "\"ch\":["), 3u) << "Expected 3 ch arrays (Root, B, C). JSON: " << json;
 
-    // Verify balanced
-    int braces = 0, brackets = 0;
-    for (char c2 : json)
-    {
-        if (c2 == '{') braces++;
-        if (c2 == '}') braces--;
-        if (c2 == '[') brackets++;
-        if (c2 == ']') brackets--;
-    }
-    ASSERT_EQ(braces, 0);
-    ASSERT_EQ(brackets, 0);
+    ASSERT_TRUE(IsBalanced(json));
 }
 
 // ============================================================================
 // Edge Case: Serializer — Large instance counts serialize correctly
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, LargeInstanceCountsSerialize)
+TEST_F(TypeReferenceTreeJsonSerializerTest, LargeInstanceCountsSerialize)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    ClassID typeA = Register(100, "HeavyType");
 
-    ClassID typeA = 100;
-    frameStore.RegisterType(typeA, "HeavyType");
-
-    TypeTreeNode* root = tree.AddRoot(typeA, RootCategory::Stack);
-
-    // Add many more instances to simulate large counts
-    for (uint64_t i = 1; i < 1000; i++)
+    // Add many instances to simulate large counts
+    for (uint64_t i = 0; i < 1000; i++)
     {
-        tree.AddRoot(typeA, RootCategory::Stack);
+        _tree.AddRoot(typeA, RootCategory::Stack);
     }
 
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // Verify the large instance count and reserved total-size field
-    ASSERT_NE(json.find("\"ic\":1000"), std::string::npos)
-        << "Expected ic:1000 in JSON: " << json;
-    ASSERT_NE(json.find("\"ts\":0"), std::string::npos)
-        << "Expected ts:0 in JSON: " << json;
+    ASSERT_THAT(json, HasSubstr("\"ic\":1000"));
+    ASSERT_THAT(json, HasSubstr("\"ts\":0"));
 }
 
 // ============================================================================
-// Edge Case: Serializer — Root with multiple categories shows first
+// Edge Case: Serializer — Same type with multiple categories emits separate roots
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, RootWithMultipleCategoriesShowsFirst)
+TEST_F(TypeReferenceTreeJsonSerializerTest, SameTypeWithMultipleCategoriesEmitsSeparateRoots)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    ClassID typeA = Register(100, "MultiCatType");
 
-    ClassID typeA = 100;
-    frameStore.RegisterType(typeA, "MultiCatType");
+    _tree.AddRoot(typeA, RootCategory::Handle);
+    _tree.AddRoot(typeA, RootCategory::Stack);
 
-    // Add root via Handle first, then Stack
-    tree.AddRoot(typeA, RootCategory::Handle);
-    tree.AddRoot(typeA, RootCategory::Stack);
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
-
-    // The serializer picks the first category in the bitmask iteration (0..7).
-    // Stack = 0, Handle = 3 → Stack is found first.
-    ASSERT_NE(json.find("\"c\":\"K\""), std::string::npos)
-        << "Expected Stack category (first in bitmask). JSON: " << json;
+    auto json = Json();
+    ASSERT_THAT(json, HasSubstr("\"c\":\"H\""));
+    ASSERT_THAT(json, HasSubstr("\"c\":\"K\""));
+    ASSERT_EQ(CountOccurrences(json, "\"c\":"), 2u);
+    ASSERT_THAT(json, HasSubstr("\"tt\":[\"MultiCatType\"]"));
 }
 
 // ============================================================================
 // Edge Case: Serializer — Zero instance count is omitted from child nodes
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, ZeroInstanceCountOmittedFromJson)
+TEST_F(TypeReferenceTreeJsonSerializerTest, ZeroInstanceCountOmittedFromJson)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    ClassID typeA = 100;
-    ClassID typeB = 200;
-    frameStore.RegisterType(typeA, "ParentType");
-    frameStore.RegisterType(typeB, "EmptyChild");
-
-    TypeTreeNode* root = tree.AddRoot(typeA, RootCategory::Stack);
+    TypeTreeNode* root = _tree.AddRoot(Register(100, "ParentType"), RootCategory::Stack);
 
     // Create a child but never call AddInstance (ic=0, ts=0)
-    root->GetOrCreateChild(typeB);
+    root->GetOrCreateChild(Register(200, "EmptyChild"));
 
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // The child node should exist but without "ic" or "ts" keys
     // (the serializer only emits these if > 0)
-    ASSERT_NE(json.find("\"EmptyChild\""), std::string::npos);
+    ASSERT_TRUE(ContainsTypeNames(json, {"EmptyChild"}));
 
-    // Find the child node in JSON and verify it doesn't have ic/ts
-    // The child should be: {"t":INDEX} (no ic, no ts, no ch)
-    // Since the child's type index varies, just check that the JSON is valid
-    int braces = 0, brackets = 0;
-    for (char c : json)
-    {
-        if (c == '{') braces++;
-        if (c == '}') braces--;
-        if (c == '[') brackets++;
-        if (c == ']') brackets--;
-    }
-    ASSERT_EQ(braces, 0);
-    ASSERT_EQ(brackets, 0);
+    // The child should be: {"t":INDEX} (no ic, no ts, no ch); here it is the second type of the table.
+    ASSERT_THAT(json, HasSubstr("\"ch\":[{\"t\":1}]"));
+    ASSERT_TRUE(IsBalanced(json));
 }
 
 // ============================================================================
 // Edge Case: Serializer — Self-referencing chain serializes without recursion
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, SelfReferencingChainSerializes)
+TEST_F(TypeReferenceTreeJsonSerializerTest, SelfReferencingChainSerializes)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    ClassID typeNode = 100;
-    frameStore.RegisterType(typeNode, "LinkedNode");
+    ClassID typeNode = Register(100, "LinkedNode");
 
     // Simulate a linked list: Node1 -> Node2 -> Node3
     // At the type level: LinkedNode (root) -> LinkedNode -> LinkedNode
-    TypeTreeNode* root = tree.AddRoot(typeNode, RootCategory::Stack);
+    TypeTreeNode* root = _tree.AddRoot(typeNode, RootCategory::Stack);
+    TypeTreeNode* level2 = AddChild(root, typeNode);
+    AddChild(level2, typeNode);
 
-    TypeTreeNode* level2 = root->GetOrCreateChild(typeNode);
-    level2->AddInstance();
+    auto json = Json();
 
-    TypeTreeNode* level3 = level2->GetOrCreateChild(typeNode);
-    level3->AddInstance();
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
-
-    ASSERT_NE(json.find("\"LinkedNode\""), std::string::npos);
+    ASSERT_TRUE(ContainsTypeNames(json, {"LinkedNode"}));
 
     // Should have 2 nested "ch" arrays (root->level2, level2->level3)
-    size_t chCount = 0;
-    size_t pos = 0;
-    while ((pos = json.find("\"ch\":[", pos)) != std::string::npos)
-    {
-        chCount++;
-        pos++;
-    }
-    ASSERT_EQ(chCount, 2) << "Expected 2 nested ch arrays. JSON: " << json;
+    ASSERT_EQ(CountOccurrences(json, "\"ch\":["), 2u) << "Expected 2 nested ch arrays. JSON: " << json;
 
     // Verify no infinite recursion and balanced JSON
-    int braces = 0, brackets = 0;
-    for (char c : json)
-    {
-        if (c == '{') braces++;
-        if (c == '}') braces--;
-        if (c == '[') brackets++;
-        if (c == ']') brackets--;
-    }
-    ASSERT_EQ(braces, 0);
-    ASSERT_EQ(brackets, 0);
+    ASSERT_TRUE(IsBalanced(json));
 }
 
 // ============================================================================
 // Edge Case: Serializer — Merged children from multiple root traversals
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, MergedChildrenCountsSerialize)
+TEST_F(TypeReferenceTreeJsonSerializerTest, MergedChildrenCountsSerialize)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    ClassID typeRoot = 100;
-    ClassID typeChild = 200;
-    frameStore.RegisterType(typeRoot, "RootType");
-    frameStore.RegisterType(typeChild, "ChildType");
+    ClassID typeRoot = Register(100, "RootType");
+    ClassID typeChild = Register(200, "ChildType");
 
     // First root traversal: Root -> Child (count=1)
-    TypeTreeNode* root1 = tree.AddRoot(typeRoot, RootCategory::Stack);
-    TypeTreeNode* child1 = root1->GetOrCreateChild(typeChild);
-    child1->AddInstance();
+    TypeTreeNode* root1 = _tree.AddRoot(typeRoot, RootCategory::Stack);
+    TypeTreeNode* child1 = AddChild(root1, typeChild);
 
     // Second root traversal of same type: Root -> Child (count=1)
-    TypeTreeNode* root2 = tree.AddRoot(typeRoot, RootCategory::Stack);
-    TypeTreeNode* child2 = root2->GetOrCreateChild(typeChild);
-    child2->AddInstance();
+    TypeTreeNode* root2 = _tree.AddRoot(typeRoot, RootCategory::Stack);
+    TypeTreeNode* child2 = AddChild(root2, typeChild);
 
     // child1 and child2 are the same node (merged)
     ASSERT_EQ(child1, child2);
 
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
+    auto json = Json();
 
     // Root and child each serialize ic=2; the root's reserved ts field remains zero.
-    ASSERT_NE(json.find("\"ic\":2"), std::string::npos);
-
-    int braces = 0, brackets = 0;
-    for (char c : json)
-    {
-        if (c == '{') braces++;
-        if (c == '}') braces--;
-        if (c == '[') brackets++;
-        if (c == ']') brackets--;
-    }
-    ASSERT_EQ(braces, 0);
-    ASSERT_EQ(brackets, 0);
+    ASSERT_THAT(json, HasSubstr("\"ic\":2"));
+    ASSERT_TRUE(IsBalanced(json));
 }
 
 // ============================================================================
 // Edge Case: Serializer — Only unresolvable types produces minimal JSON
 // ============================================================================
 
-TEST(TypeReferenceTreeJsonSerializerTest, AllUnresolvableTypesStillProduceRoots)
+TEST_F(TypeReferenceTreeJsonSerializerTest, AllUnresolvableTypesStillProduceRoots)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-    // No types registered in frameStore
+    // No types registered in the frame store
+    _tree.AddRoot(100, RootCategory::Stack);
+    _tree.AddRoot(200, RootCategory::Handle);
 
-    tree.AddRoot(100, RootCategory::Stack);
-    tree.AddRoot(200, RootCategory::Handle);
+    auto json = Json();
 
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
-
-    ASSERT_NE(json.find("\"v\":1"), std::string::npos) << json;
+    ASSERT_THAT(json, HasSubstr("\"v\":1"));
 
     // Roots whose type name cannot be resolved are NOT dropped: each type still gets its
     // own table slot, named "?", and both roots are emitted. Only the names are lost.
-    ASSERT_NE(json.find("\"tt\":[\"?\",\"?\"]"), std::string::npos) << json;
-    ASSERT_NE(json.find("\"c\":\"K\""), std::string::npos) << json;
-    ASSERT_NE(json.find("\"c\":\"H\""), std::string::npos) << json;
-    ASSERT_EQ(json.find("\"r\":[]"), std::string::npos) << json;
+    ASSERT_THAT(json, HasSubstr("\"tt\":[\"?\",\"?\"]"));
+    ASSERT_THAT(json, HasSubstr("\"c\":\"K\""));
+    ASSERT_THAT(json, HasSubstr("\"c\":\"H\""));
+    ASSERT_THAT(json, ::testing::Not(HasSubstr("\"r\":[]")));
 }
-
-// ============================================================================
-// Binary varint reader helper for test validation
-// ============================================================================
-
-namespace
-{
-class BinReader
-{
-public:
-    BinReader(const std::vector<uint8_t>& data) : _data(data), _pos(0) {}
-
-    uint64_t ReadVarint()
-    {
-        uint64_t value = 0;
-        int shift = 0;
-        while (_pos < _data.size())
-        {
-            uint8_t byte = _data[_pos++];
-            value |= static_cast<uint64_t>(byte & 0x7F) << shift;
-            if ((byte & 0x80) == 0)
-                return value;
-            shift += 7;
-        }
-        return value;
-    }
-
-    uint8_t ReadByte() { return _data[_pos++]; }
-
-    std::string ReadString()
-    {
-        auto len = static_cast<size_t>(ReadVarint());
-        std::string s(reinterpret_cast<const char*>(&_data[_pos]), len);
-        _pos += len;
-        return s;
-    }
-
-    void ReadFixedBytes(uint8_t* out, size_t count)
-    {
-        memcpy(out, &_data[_pos], count);
-        _pos += count;
-    }
-
-    bool AtEnd() const { return _pos >= _data.size(); }
-
-private:
-    const std::vector<uint8_t>& _data;
-    size_t _pos;
-};
-} // namespace
 
 // ============================================================================
 // TypeReferenceTreeBinarySerializer Tests
 // ============================================================================
 
-TEST(TypeReferenceTreeBinarySerializerTest, NullFrameStoreReturnsEmpty)
+TEST_F(TypeReferenceTreeBinarySerializerTest, NullFrameStoreReturnsEmpty)
 {
-    TypeReferenceTree tree;
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, nullptr);
+    auto bin = TypeReferenceTreeBinarySerializer::Serialize(_tree, nullptr);
     ASSERT_TRUE(bin.empty());
 }
 
-TEST(TypeReferenceTreeBinarySerializerTest, EmptyTreeHasMagicAndZeroCounts)
+TEST_F(TypeReferenceTreeBinarySerializerTest, EmptyTreeHasMagicAndZeroCounts)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    BinReader reader(Binary());
 
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
-
-    ASSERT_GE(bin.size(), 4u);
-    ASSERT_EQ(bin[0], 'D');
-    ASSERT_EQ(bin[1], 'D');
-    ASSERT_EQ(bin[2], 'R');
-    ASSERT_EQ(bin[3], 'T');
-
-    BinReader reader(bin);
-    uint8_t magic[4];
-    reader.ReadFixedBytes(magic, 4);
-
-    ASSERT_EQ(reader.ReadVarint(), 1u);  // version
-    ASSERT_EQ(reader.ReadVarint(), 0u);  // type_count
-    ASSERT_EQ(reader.ReadVarint(), 0u);  // root_count
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 0, .rootCount = 0}));
     ASSERT_TRUE(reader.AtEnd());
 }
 
-TEST(TypeReferenceTreeBinarySerializerTest, SingleRootRoundTrip)
+TEST_F(TypeReferenceTreeBinarySerializerTest, SingleRootRoundTrip)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    _tree.AddRoot(Register(100, "System.String"), RootCategory::Stack);
 
-    ClassID typeA = 100;
-    frameStore.RegisterType(typeA, "System.String");
-    tree.AddRoot(typeA, RootCategory::Stack);
+    BinReader reader(Binary());
 
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
-    BinReader reader(bin);
-
-    uint8_t magic[4];
-    reader.ReadFixedBytes(magic, 4);
-    ASSERT_EQ(magic[0], 'D');
-    ASSERT_EQ(magic[3], 'T');
-
-    ASSERT_EQ(reader.ReadVarint(), 1u);  // version
-    ASSERT_EQ(reader.ReadVarint(), 1u);  // type_count
-    ASSERT_EQ(reader.ReadVarint(), 1u);  // root_count
-
-    ASSERT_EQ(reader.ReadString(), "System.String");
-
-    ASSERT_EQ(reader.ReadVarint(), 0u);  // type_index
-    ASSERT_EQ(reader.ReadByte(), static_cast<uint8_t>(RootCategory::Stack));
-    ASSERT_EQ(reader.ReadVarint(), 1u); // ic
-    ASSERT_EQ(reader.ReadVarint(), 0u); // ts
-    ASSERT_EQ(reader.ReadVarint(), 0u); // field_len
-    ASSERT_EQ(reader.ReadVarint(), 0u); // child_count
-
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 1, .rootCount = 1}));
+    ASSERT_EQ(reader.ReadStrings(1), (std::vector<std::string>{"System.String"}));
+    ASSERT_EQ(reader.ReadRoot(), (BinRoot{.typeIndex = 0, .category = RootCategory::Stack}));
     ASSERT_TRUE(reader.AtEnd());
 }
 
-TEST(TypeReferenceTreeBinarySerializerTest, RootWithChildrenRoundTrip)
+TEST_F(TypeReferenceTreeBinarySerializerTest, RootWithChildrenRoundTrip)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    ClassID typeA = Register(100, "MyApp.Order");
+    ClassID typeB = Register(200, "MyApp.Customer");
 
-    ClassID typeA = 100, typeB = 200;
-    frameStore.RegisterType(typeA, "MyApp.Order");
-    frameStore.RegisterType(typeB, "MyApp.Customer");
+    TypeTreeNode* rootNode = _tree.AddRoot(typeA, RootCategory::StaticVariable);
+    AddChild(rootNode, typeB);
 
-    TypeTreeNode* rootNode = tree.AddRoot(typeA, RootCategory::StaticVariable);
-    TypeTreeNode* childNode = rootNode->GetOrCreateChild(typeB);
-    childNode->AddInstance();
+    BinReader reader(Binary());
 
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
-    BinReader reader(bin);
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 2, .rootCount = 1}));
+    ASSERT_EQ(reader.ReadStrings(2), (std::vector<std::string>{"MyApp.Order", "MyApp.Customer"}));
 
-    uint8_t magic[4];
-    reader.ReadFixedBytes(magic, 4);
-    reader.ReadVarint(); // version
-    ASSERT_EQ(reader.ReadVarint(), 2u); // type_count
-    ASSERT_EQ(reader.ReadVarint(), 1u); // root_count
-
-    ASSERT_EQ(reader.ReadString(), "MyApp.Order");
-    ASSERT_EQ(reader.ReadString(), "MyApp.Customer");
-
-    // Root
-    ASSERT_EQ(reader.ReadVarint(), 0u); // type_index
-    ASSERT_EQ(reader.ReadByte(), static_cast<uint8_t>(RootCategory::StaticVariable));
-    ASSERT_EQ(reader.ReadVarint(), 1u); // ic
-    ASSERT_EQ(reader.ReadVarint(), 0u); // ts
-    ASSERT_EQ(reader.ReadVarint(), 0u); // field_len
-    ASSERT_EQ(reader.ReadVarint(), 1u); // child_count
-
-    // Child (inline DFS)
-    ASSERT_EQ(reader.ReadVarint(), 1u);  // type_index
-    ASSERT_EQ(reader.ReadVarint(), 1u);  // ic
-    ASSERT_EQ(reader.ReadVarint(), 0u);  // ts
-    ASSERT_EQ(reader.ReadVarint(), 0u);  // child_count
-
+    // Root, then its child (inline DFS)
+    ASSERT_EQ(
+        reader.ReadRoot(),
+        (BinRoot{.typeIndex = 0, .category = RootCategory::StaticVariable, .childCount = 1}));
+    ASSERT_EQ(reader.ReadNode(), (BinNode{.typeIndex = 1}));
     ASSERT_TRUE(reader.AtEnd());
 }
 
-TEST(TypeReferenceTreeBinarySerializerTest, UnresolvableTypeIsNamedQuestionMark)
+TEST_F(TypeReferenceTreeBinarySerializerTest, UnresolvableTypeIsNamedQuestionMark)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    BuildKnownRootWithUnresolvableChild();
 
-    ClassID typeA = 100;
-    ClassID typeUnknown = 999;
-    frameStore.RegisterType(typeA, "KnownType");
-    // typeUnknown is NOT registered in frameStore
+    BinReader reader(Binary());
 
-    TypeTreeNode* root = tree.AddRoot(typeA, RootCategory::Stack);
-    TypeTreeNode* child = root->GetOrCreateChild(typeUnknown);
-    child->AddInstance();
+    // type_count: the unresolvable type still gets a slot
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 2, .rootCount = 1}));
+    ASSERT_EQ(reader.ReadStrings(2), (std::vector<std::string>{"KnownType", "?"}));
 
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
-    BinReader reader(bin);
-
-    uint8_t magic[4];
-    reader.ReadFixedBytes(magic, 4);
-    reader.ReadVarint();                // version
-    ASSERT_EQ(reader.ReadVarint(), 2u); // type_count: the unresolvable type still gets a slot
-    ASSERT_EQ(reader.ReadVarint(), 1u); // root_count
-
-    ASSERT_EQ(reader.ReadString(), "KnownType");
-    ASSERT_EQ(reader.ReadString(), "?");
-
-    ASSERT_EQ(reader.ReadVarint(), 0u); // root type_index
-    ASSERT_EQ(reader.ReadByte(), static_cast<uint8_t>(RootCategory::Stack));
-    ASSERT_EQ(reader.ReadVarint(), 1u);  // ic
-    ASSERT_EQ(reader.ReadVarint(), 0u);  // ts
-    ASSERT_EQ(reader.ReadVarint(), 0u);  // field_len
-    ASSERT_EQ(reader.ReadVarint(), 1u);  // child_count
-
-    ASSERT_EQ(reader.ReadVarint(), 1u);  // child type_index -> "?"
-    ASSERT_EQ(reader.ReadVarint(), 1u);  // ic
-    ASSERT_EQ(reader.ReadVarint(), 0u);  // ts
-    ASSERT_EQ(reader.ReadVarint(), 0u);  // child_count
-
+    ASSERT_EQ(reader.ReadRoot(), (BinRoot{.typeIndex = 0, .category = RootCategory::Stack, .childCount = 1}));
+    ASSERT_EQ(reader.ReadNode(), (BinNode{.typeIndex = 1})); // the child's type_index -> "?"
     ASSERT_TRUE(reader.AtEnd());
 }
 
 // Binary counterpart of NodeTypeIndexMatchesTypeTablePosition: a node's type index must
 // resolve to that node's own name in the string table.
-TEST(TypeReferenceTreeBinarySerializerTest, NodeTypeIndexMatchesStringTablePosition)
+TEST_F(TypeReferenceTreeBinarySerializerTest, NodeTypeIndexMatchesStringTablePosition)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    BuildRootMiddleLeafChain();
 
-    ClassID rootType = 100, middleType = 200, leafType = 300;
-    frameStore.RegisterType(rootType, "MyApp.Root");
-    frameStore.RegisterType(middleType, "MyApp.Middle");
-    frameStore.RegisterType(leafType, "MyApp.Leaf");
+    BinReader reader(Binary());
 
-    TypeTreeNode* root = tree.AddRoot(rootType, RootCategory::Stack);
-    TypeTreeNode* middle = root->GetOrCreateChild(middleType);
-    middle->AddInstance();
-    TypeTreeNode* leaf = middle->GetOrCreateChild(leafType);
-    leaf->AddInstance();
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 3, .rootCount = 1}));
+    auto stringTable = reader.ReadStrings(3);
+    ASSERT_EQ(stringTable, (std::vector<std::string>{"MyApp.Root", "MyApp.Middle", "MyApp.Leaf"}));
 
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
-    BinReader reader(bin);
+    auto root = reader.ReadRoot();
+    ASSERT_EQ(root.category, RootCategory::Stack);
+    ASSERT_EQ(root.childCount, 1u);
+    ASSERT_EQ(stringTable.at(root.typeIndex), "MyApp.Root");
 
-    uint8_t magic[4];
-    reader.ReadFixedBytes(magic, 4);
-    reader.ReadVarint();                // version
-    ASSERT_EQ(reader.ReadVarint(), 3u); // type_count
-    ASSERT_EQ(reader.ReadVarint(), 1u); // root_count
+    auto middle = reader.ReadNode();
+    ASSERT_EQ(middle.childCount, 1u);
+    ASSERT_EQ(stringTable.at(middle.typeIndex), "MyApp.Middle");
 
-    std::vector<std::string> stringTable{reader.ReadString(), reader.ReadString(), reader.ReadString()};
-    ASSERT_EQ(stringTable[0], "MyApp.Root");
-    ASSERT_EQ(stringTable[1], "MyApp.Middle");
-    ASSERT_EQ(stringTable[2], "MyApp.Leaf");
-
-    auto rootIndex = static_cast<size_t>(reader.ReadVarint());
-    ASSERT_EQ(reader.ReadByte(), static_cast<uint8_t>(RootCategory::Stack));
-    reader.ReadVarint();                // ic
-    reader.ReadVarint();                // ts
-    reader.ReadVarint();                // field_len
-    ASSERT_EQ(reader.ReadVarint(), 1u); // child_count
-    ASSERT_EQ(stringTable[rootIndex], "MyApp.Root");
-
-    auto middleIndex = static_cast<size_t>(reader.ReadVarint());
-    reader.ReadVarint();                // ic
-    reader.ReadVarint();                // ts
-    ASSERT_EQ(reader.ReadVarint(), 1u); // child_count
-    ASSERT_EQ(stringTable[middleIndex], "MyApp.Middle");
-
-    auto leafIndex = static_cast<size_t>(reader.ReadVarint());
-    reader.ReadVarint();                // ic
-    reader.ReadVarint();                // ts
-    ASSERT_EQ(reader.ReadVarint(), 0u); // child_count
-    ASSERT_EQ(stringTable[leafIndex], "MyApp.Leaf");
+    auto leaf = reader.ReadNode();
+    ASSERT_EQ(leaf.childCount, 0u);
+    ASSERT_EQ(stringTable.at(leaf.typeIndex), "MyApp.Leaf");
 
     ASSERT_TRUE(reader.AtEnd());
 }
 
-TEST(TypeReferenceTreeBinarySerializerTest, AllRootCategoriesRoundTrip)
+// Same ClassID at multiple tree positions must reuse one string-table slot (RegisterType inserted==false).
+TEST_F(TypeReferenceTreeBinarySerializerTest, SameTypeAtDifferentPositionsReusesStringTableSlot)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    ClassID typeA = Register(100, "TypeA");
+    ClassID typeB = Register(200, "TypeB");
+    ClassID typeC = Register(300, "TypeC");
 
-    RootCategory categories[] = {
-        RootCategory::Stack, RootCategory::StaticVariable, RootCategory::Finalizer,
-        RootCategory::Handle, RootCategory::Pinning, RootCategory::ConditionalWeakTable,
-        RootCategory::COM, RootCategory::Other, RootCategory::Unknown
-    };
+    TypeTreeNode* rootA = _tree.AddRoot(typeA, RootCategory::Stack);
+    TypeTreeNode* childB = AddChild(rootA, typeB);
+    TypeTreeNode* childA2 = AddChild(childB, typeA);
+    AddChild(childA2, typeC);
 
-    for (size_t i = 0; i < RootCategoryCount; i++)
-    {
-        ClassID typeId = static_cast<ClassID>(100 + i);
-        frameStore.RegisterType(typeId, "Type" + std::to_string(i));
-        tree.AddRoot(typeId, categories[i]);
-    }
+    BinReader reader(Binary());
 
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
-    BinReader reader(bin);
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 3, .rootCount = 1}));
+    auto stringTable = reader.ReadStrings(3);
+    ASSERT_EQ(stringTable, (std::vector<std::string>{"TypeA", "TypeB", "TypeC"}));
 
-    uint8_t magic[4];
-    reader.ReadFixedBytes(magic, 4);
-    reader.ReadVarint(); // version
-    auto typeCount = reader.ReadVarint();
-    ASSERT_EQ(typeCount, RootCategoryCount);
-    auto rootCount = reader.ReadVarint();
-    ASSERT_EQ(rootCount, RootCategoryCount);
+    auto root = reader.ReadRoot();
+    ASSERT_EQ(root.childCount, 1u);
+    ASSERT_EQ(stringTable.at(root.typeIndex), "TypeA");
 
-    for (size_t i = 0; i < typeCount; i++)
-        reader.ReadString();
+    auto middle = reader.ReadNode();
+    ASSERT_EQ(middle.childCount, 1u);
+    ASSERT_EQ(stringTable.at(middle.typeIndex), "TypeB");
+
+    auto nestedA = reader.ReadNode();
+    ASSERT_EQ(nestedA.childCount, 1u);
+    ASSERT_EQ(stringTable.at(nestedA.typeIndex), "TypeA");
+    ASSERT_EQ(nestedA.typeIndex, root.typeIndex);
+
+    auto leaf = reader.ReadNode();
+    ASSERT_EQ(leaf.childCount, 0u);
+    ASSERT_EQ(stringTable.at(leaf.typeIndex), "TypeC");
+
+    ASSERT_TRUE(reader.AtEnd());
+}
+
+TEST_F(TypeReferenceTreeBinarySerializerTest, AllRootCategoriesRoundTrip)
+{
+    AddOneRootPerCategory();
+
+    BinReader reader(Binary());
+
+    auto header = reader.ReadHeader();
+    ASSERT_EQ(header, (BinHeader{.typeCount = RootCategoryCount, .rootCount = RootCategoryCount}));
+    reader.ReadStrings(header.typeCount);
 
     std::set<uint8_t> seenCategories;
-    for (size_t i = 0; i < rootCount; i++)
+    for (size_t i = 0; i < header.rootCount; i++)
     {
-        reader.ReadVarint(); // typeIndex
-        seenCategories.insert(reader.ReadByte());
-        reader.ReadVarint(); // ic
-        reader.ReadVarint(); // ts
-        auto fl = reader.ReadVarint();
-        if (fl > 0) reader.ReadString();
-        reader.ReadVarint(); // childCount
+        seenCategories.insert(static_cast<uint8_t>(reader.ReadRoot().category));
     }
 
     for (uint8_t i = 0; i < static_cast<uint8_t>(RootCategoryCount); i++)
     {
-        ASSERT_TRUE(seenCategories.count(i) > 0)
-            << "Missing category ordinal " << static_cast<int>(i);
+        ASSERT_TRUE(seenCategories.count(i) > 0) << "Missing category ordinal " << static_cast<int>(i);
     }
 }
 
-TEST(TypeReferenceTreeBinarySerializerTest, DeepHierarchyRoundTrip)
+TEST_F(TypeReferenceTreeBinarySerializerTest, DeepHierarchyRoundTrip)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
     const int depth = 5;
-    for (int i = 0; i <= depth; i++)
-    {
-        frameStore.RegisterType(static_cast<ClassID>(100 + i), "Level" + std::to_string(i));
-    }
-
-    TypeTreeNode* current = tree.AddRoot(100, RootCategory::Stack);
+    TypeTreeNode* current = _tree.AddRoot(Register(100, "Level0"), RootCategory::Stack);
     for (int i = 1; i <= depth; i++)
     {
-        TypeTreeNode* child = current->GetOrCreateChild(static_cast<ClassID>(100 + i));
-        child->AddInstance();
-        current = child;
+        current = AddChild(current, Register(100 + i, "Level" + std::to_string(i)));
     }
 
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
-    BinReader reader(bin);
+    BinReader reader(Binary());
 
-    uint8_t magic[4];
-    reader.ReadFixedBytes(magic, 4);
-    reader.ReadVarint(); // version
-    auto typeCount = reader.ReadVarint();
-    ASSERT_EQ(typeCount, static_cast<uint64_t>(depth + 1));
-    reader.ReadVarint(); // rootCount
-
-    for (size_t i = 0; i < typeCount; i++)
-        reader.ReadString();
+    auto header = reader.ReadHeader();
+    ASSERT_EQ(header, (BinHeader{.typeCount = static_cast<uint64_t>(depth + 1), .rootCount = 1}));
+    reader.ReadStrings(header.typeCount);
 
     // Root node
-    reader.ReadVarint(); // typeIndex
-    reader.ReadByte();   // category
-    reader.ReadVarint(); // ic
-    reader.ReadVarint(); // ts
-    reader.ReadVarint(); // fieldLen
-    ASSERT_EQ(reader.ReadVarint(), 1u); // childCount
+    ASSERT_EQ(reader.ReadRoot().childCount, 1u);
 
     for (int i = 1; i <= depth; i++)
     {
-        reader.ReadVarint(); // typeIndex
-        reader.ReadVarint(); // ic
-        reader.ReadVarint(); // ts
-        auto cc = reader.ReadVarint();
-        ASSERT_EQ(cc, (i < depth) ? 1u : 0u) << "Unexpected child count at level " << i;
+        ASSERT_EQ(reader.ReadNode().childCount, (i < depth) ? 1u : 0u) << "Unexpected child count at level " << i;
     }
 
     ASSERT_TRUE(reader.AtEnd());
 }
 
-TEST(TypeReferenceTreeBinarySerializerTest, LargeInstanceCountEncodesCorrectly)
+TEST_F(TypeReferenceTreeBinarySerializerTest, LargeInstanceCountEncodesCorrectly)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    ClassID typeA = 100;
-    frameStore.RegisterType(typeA, "HeavyType");
+    ClassID typeA = Register(100, "HeavyType");
 
     for (uint64_t i = 0; i < 1000; i++)
-        tree.AddRoot(typeA, RootCategory::Stack);
+        _tree.AddRoot(typeA, RootCategory::Stack);
 
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
-    BinReader reader(bin);
+    BinReader reader(Binary());
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 1, .rootCount = 1}));
+    reader.ReadStrings(1);
 
-    uint8_t magic[4];
-    reader.ReadFixedBytes(magic, 4);
-    reader.ReadVarint(); // version
-    reader.ReadVarint(); // typeCount
-    reader.ReadVarint(); // rootCount
-    reader.ReadString();
-
-    reader.ReadVarint(); // typeIndex
-    reader.ReadByte();   // category
-    ASSERT_EQ(reader.ReadVarint(), 1000u); // ic
-    ASSERT_EQ(reader.ReadVarint(), 0u);    // ts
+    auto root = reader.ReadRoot();
+    ASSERT_EQ(root.instanceCount, 1000u);
+    ASSERT_EQ(root.totalSize, 0u);
 }
 
-TEST(TypeReferenceTreeBinarySerializerTest, BinarySmallerThanJson)
+TEST_F(TypeReferenceTreeBinarySerializerTest, BinarySmallerThanJson)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
     for (int i = 0; i < 50; i++)
     {
-        ClassID typeId = static_cast<ClassID>(100 + i);
-        frameStore.RegisterType(typeId, "Namespace.Type" + std::to_string(i));
-        TypeTreeNode* root = tree.AddRoot(typeId, RootCategory::Stack);
+        ClassID typeId = Register(100 + i, "Namespace.Type" + std::to_string(i));
+        TypeTreeNode* root = _tree.AddRoot(typeId, RootCategory::Stack);
 
         for (int j = 0; j < 3; j++)
         {
-            ClassID childType = static_cast<ClassID>(1000 + i * 10 + j);
-            frameStore.RegisterType(childType, "Child" + std::to_string(i) + "_" + std::to_string(j));
-            TypeTreeNode* child = root->GetOrCreateChild(childType);
-            child->AddInstance();
+            AddChild(root, Register(1000 + i * 10 + j, "Child" + std::to_string(i) + "_" + std::to_string(j)));
         }
     }
 
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
+    auto json = Json();
+    auto bin = Binary();
 
     ASSERT_GT(json.size(), bin.size())
         << "Binary (" << bin.size() << " bytes) should be smaller than JSON (" << json.size() << " bytes)";
 }
 
-TEST(TypeReferenceTreeBinarySerializerTest, StaticFieldNameRoundTrip)
+TEST_F(TypeReferenceTreeBinarySerializerTest, StaticFieldNameRoundTrip)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
-
-    ClassID typeA = 100;
-    frameStore.RegisterType(typeA, "System.Collections.Generic.List`1");
+    ClassID typeA = Register(100, "System.Collections.Generic.List`1");
     auto fieldName = shared::ToWSTRING("_staticOrders");
-    tree.AddRoot(typeA, RootCategory::StaticVariable, fieldName.c_str());
+    _tree.AddRoot(typeA, RootCategory::StaticVariable, fieldName.c_str());
 
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
-    BinReader reader(bin);
+    BinReader reader(Binary());
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 1, .rootCount = 1}));
+    reader.ReadStrings(1);
 
-    uint8_t magic[4];
-    reader.ReadFixedBytes(magic, 4);
-    reader.ReadVarint(); // version
-    reader.ReadVarint(); // typeCount
-    reader.ReadVarint(); // rootCount
-    reader.ReadString(); // type table entry
-
-    reader.ReadVarint(); // typeIndex
-    reader.ReadByte();   // category
-    reader.ReadVarint(); // ic
-    reader.ReadVarint(); // ts
-
-    ASSERT_EQ(reader.ReadString(), "_staticOrders");
+    ASSERT_EQ(reader.ReadRoot().fieldName, "_staticOrders");
 }
 
 // The type names must stay namespace qualified so they can be matched against the
 // ones emitted in histogram.json for the same snapshot.
-TEST(TypeReferenceTreeBinarySerializerTest, TypeNamesAreNamespaceQualified)
+TEST_F(TypeReferenceTreeBinarySerializerTest, TypeNamesAreNamespaceQualified)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    BuildQualifiedNamesTree();
 
-    ClassID typeA = 100;
-    ClassID typeB = 200;
-    frameStore.RegisterType(typeA, "System.Collections.Generic.Dictionary<System.String,MyApp.Order>");
-    frameStore.RegisterType(typeB, "MyApp.Nested.Customer");
+    BinReader reader(Binary());
 
-    TypeTreeNode* rootNode = tree.AddRoot(typeA, RootCategory::StaticVariable);
-    rootNode->GetOrCreateChild(typeB)->AddInstance();
-
-    auto bin = TypeReferenceTreeBinarySerializer::Serialize(tree, &frameStore);
-    BinReader reader(bin);
-
-    uint8_t magic[4];
-    reader.ReadFixedBytes(magic, 4);
-    reader.ReadVarint(); // version
-    ASSERT_EQ(reader.ReadVarint(), 2u);
-    ASSERT_EQ(reader.ReadVarint(), 1u);
-
-    ASSERT_EQ(reader.ReadString(), "System.Collections.Generic.Dictionary<System.String,MyApp.Order>");
-    ASSERT_EQ(reader.ReadString(), "MyApp.Nested.Customer");
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 2, .rootCount = 1}));
+    ASSERT_EQ(reader.ReadStrings(2), (std::vector<std::string>{QualifiedDictionaryName, QualifiedCustomerName}));
 }
 
-TEST(TypeReferenceTreeJsonSerializerTest, TypeNamesAreNamespaceQualified)
+TEST_F(TypeReferenceTreeJsonSerializerTest, TypeNamesAreNamespaceQualified)
 {
-    TypeReferenceTree tree;
-    FakeFrameStore frameStore;
+    BuildQualifiedNamesTree();
 
-    ClassID typeA = 100;
-    ClassID typeB = 200;
-    frameStore.RegisterType(typeA, "System.Collections.Generic.Dictionary<System.String,MyApp.Order>");
-    frameStore.RegisterType(typeB, "MyApp.Nested.Customer");
-
-    TypeTreeNode* rootNode = tree.AddRoot(typeA, RootCategory::StaticVariable);
-    rootNode->GetOrCreateChild(typeB)->AddInstance();
-
-    auto json = TypeReferenceTreeJsonSerializer::Serialize(tree, &frameStore);
-
-    ASSERT_NE(json.find("\"tt\":[\"System.Collections.Generic.Dictionary<System.String,MyApp.Order>\",\"MyApp.Nested.Customer\"]"),
-              std::string::npos)
-        << json;
+    ASSERT_THAT(
+        Json(),
+        HasSubstr(std::string("\"tt\":[\"") + QualifiedDictionaryName + "\",\"" + QualifiedCustomerName + "\"]"));
 }
