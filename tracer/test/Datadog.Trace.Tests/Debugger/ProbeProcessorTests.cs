@@ -214,6 +214,42 @@ public class ProbeProcessorTests
         Assert.Equal(0, sampler.SampleCalls);
     }
 
+    [Theory]
+    [InlineData(@"{""ref"":""password""}")] // redacted, so it has no delegate
+    [InlineData(@"{""substring"":[""hello"",0,2]}")] // converting "he" to a number throws on every evaluation
+    public void MetricEvaluationErrorsAreRateLimited(string metricJson)
+    {
+        var probe = CreateMetricProbe(metricJson);
+        var processor = CreateProbeProcessor(probe);
+        var sampler = new TestAdaptiveSampler(true, true);
+        var probeData = new ProbeData(probe.Id, sampler, processor);
+        var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
+
+        var firstSnapshotCreator = CreateSnapshotCreator(processor, in probeData);
+        Assert.True(ProcessEntryStart(processor, firstSnapshotCreator, in probeData, method));
+        Assert.True(ProcessEntryEnd(processor, firstSnapshotCreator, in probeData, method));
+
+        var secondSnapshotCreator = CreateSnapshotCreator(processor, in probeData);
+        Assert.True(ProcessEntryStart(processor, secondSnapshotCreator, in probeData, method));
+        Assert.False(ProcessEntryEnd(processor, secondSnapshotCreator, in probeData, method));
+    }
+
+    [Fact]
+    public void MetricSentWithErrorsKeepsTheErrorSnapshotSlot()
+    {
+        // The member doesn't exist, so the metric sends the default value along with the parse error.
+        var probe = CreateMetricProbe(@"{""getmember"":[{""ref"":""this""},""Missing""]}");
+        var processor = CreateProbeProcessor(probe);
+        var probeData = new ProbeData(probe.Id, new TestAdaptiveSampler(true), processor);
+        var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
+
+        var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
+        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
+        Assert.False(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
+
+        Assert.True(snapshotCreator.ProbeProcessorState!.ShouldSampleEvaluationErrorSnapshot());
+    }
+
     [Fact]
     public void ConditionalProbeWithFalseConditionAndRedactedTemplateSendsNoSnapshot()
     {
@@ -587,6 +623,24 @@ public class ProbeProcessorTests
     private static ProbeProcessor CreateProbeProcessor(ProbeDefinition probe, IDebuggerGlobalRateLimiter globalRateLimiter)
     {
         return new ProbeProcessor(probe, TestMaxEvaluationTimeInMilliseconds, globalRateLimiter);
+    }
+
+    private static MetricProbe CreateMetricProbe(string valueJson)
+    {
+        return new MetricProbe
+        {
+            Id = "metric-probe",
+            MetricName = "metric",
+            Kind = MetricKind.GAUGE,
+            EvaluateAt = EvaluateAt.Entry,
+            Value = new SnapshotSegment(dsl: string.Empty, json: valueJson, str: null),
+            Where = new Where
+            {
+                TypeName = typeof(SampleTarget).FullName!,
+                MethodName = nameof(SampleTarget.Execute)
+            },
+            Tags = [],
+        };
     }
 
     private static LogProbe CreateLogProbe(string probeId, bool captureSnapshot)

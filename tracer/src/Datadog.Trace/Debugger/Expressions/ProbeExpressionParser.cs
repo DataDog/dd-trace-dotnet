@@ -758,6 +758,12 @@ internal partial class ProbeExpressionParser<T>
         try
         {
             parsedExpression = parser.ParseProbeExpression(expressionJson, scopeMembers, thisTypeOverride);
+            if (parser._hasRedaction && typeof(T).IsNumeric())
+            {
+                // A number computed from a redacted value, such as len(password), would be made up.
+                return CompiledExpression<T>.WithoutDelegate(expressionJson, parser._errors.ToArray());
+            }
+
             var expression = Expression.Lambda<CompiledExpressionDelegate<T>>(
                 parsedExpression.ExpressionBody,
                 parsedExpression.ThisParameterExpression,
@@ -773,6 +779,12 @@ internal partial class ProbeExpressionParser<T>
         {
             Log.Error(e, "Expression was: {Expression}", expressionJson);
             parser.AddError(parsedExpression.ExpressionBody?.ToString() ?? expressionJson, e.Message);
+            if (parser._hasRedaction && typeof(T).IsNumeric())
+            {
+                // Parsing failed after the redaction: the default delegate would report a made-up 0.
+                return CompiledExpression<T>.WithoutDelegate(expressionJson, parser._errors.ToArray());
+            }
+
             return new CompiledExpression<T>(
                 DefaultDelegate,
                 parsedExpression.ExpressionBody ?? Expression.Constant("N/A"),
