@@ -263,7 +263,7 @@ public:
     {
         uint64_t value = 0;
         int shift = 0;
-        while (_pos < _data.size())
+        while (_pos < _data.size() && shift < 64)
         {
             uint8_t byte = _data[_pos++];
             value |= static_cast<uint64_t>(byte & 0x7F) << shift;
@@ -271,15 +271,30 @@ public:
                 return value;
             shift += 7;
         }
-        return value;
+        ADD_FAILURE() << "Truncated or malformed varint at pos " << _pos << " (size " << _data.size() << ")";
+        return 0;
     }
 
-    uint8_t ReadByte() { return _data[_pos++]; }
+    uint8_t ReadByte()
+    {
+        if (_pos >= _data.size())
+        {
+            ADD_FAILURE() << "ReadByte past end at pos " << _pos << " (size " << _data.size() << ")";
+            return 0;
+        }
+        return _data[_pos++];
+    }
 
     std::string ReadString()
     {
         auto len = static_cast<size_t>(ReadVarint());
-        std::string s(reinterpret_cast<const char*>(&_data[_pos]), len);
+        if (_pos + len > _data.size())
+        {
+            ADD_FAILURE() << "ReadString needs " << len << " bytes at pos " << _pos << " (size " << _data.size() << ")";
+            _pos = _data.size();
+            return {};
+        }
+        std::string s(reinterpret_cast<const char*>(_data.data() + _pos), len);
         _pos += len;
         return s;
     }
@@ -298,7 +313,13 @@ public:
     BinHeader ReadHeader()
     {
         BinHeader header;
-        header.magic.assign(reinterpret_cast<const char*>(&_data[_pos]), 4);
+        if (_pos + 4 > _data.size())
+        {
+            ADD_FAILURE() << "ReadHeader needs 4 magic bytes at pos " << _pos << " (size " << _data.size() << ")";
+            _pos = _data.size();
+            return header;
+        }
+        header.magic.assign(reinterpret_cast<const char*>(_data.data() + _pos), 4);
         _pos += 4;
         header.version = ReadVarint();
         header.typeCount = ReadVarint();
@@ -330,7 +351,7 @@ public:
         return node;
     }
 
-    bool AtEnd() const { return _pos >= _data.size(); }
+    bool AtEnd() const { return _pos == _data.size(); }
 
 private:
     std::vector<uint8_t> _data;
@@ -760,7 +781,8 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         AddRootCase{"SameTypeDifferentCategoriesCreatesSeparateRoots", 100, RootCategory::Handle, false},
         AddRootCase{"SameTypeSameCategoryMerges", 100, RootCategory::Stack, true},
-        AddRootCase{"DifferentTypesCreatesSeparateRoots", 200, RootCategory::Handle, false}),
+        AddRootCase{"DifferentTypesCreatesSeparateRoots", 200, RootCategory::Handle, false},
+        AddRootCase{"DifferentTypesSameCategoryCreatesSeparateRoots", 200, RootCategory::Stack, false}),
     [](const ::testing::TestParamInfo<AddRootCase>& info) { return std::string(info.param.name); });
 
 TEST_F(TypeReferenceTreeTest, ClearRemovesAll)
@@ -884,9 +906,27 @@ TEST_F(TypeReferenceTreeJsonSerializerTest, MultipleRootsSerialize)
 
 TEST_F(TypeReferenceTreeJsonSerializerTest, JsonEscapingWorks)
 {
-    _tree.AddRoot(Register(100, "Namespace.Type<System.String>"), RootCategory::Stack);
+    // Quotes, backslash, and control chars exercise AppendEscapedJson's slow path.
+    _tree.AddRoot(Register(100, "Name\"With\\Quotes\b\f\n\r\t\x01"), RootCategory::Stack);
 
-    ASSERT_THAT(Json(), HasSubstr("Namespace.Type<System.String>"));
+    auto json = Json();
+    ASSERT_THAT(json, HasSubstr("Name\\\"With\\\\Quotes\\b\\f\\n\\r\\t\\u0001"));
+    ASSERT_TRUE(IsBalanced(json));
+}
+
+TEST_F(TypeReferenceTreeJsonSerializerTest, StaticFieldNameSerializes)
+{
+    ClassID typeA = Register(100, "System.Collections.Generic.List`1");
+    auto fieldName = shared::ToWSTRING("field\"name");
+    _tree.AddRoot(typeA, RootCategory::StaticVariable, fieldName.c_str());
+
+    auto json = Json();
+    ASSERT_THAT(json, HasSubstr("\"fn\":\"field\\\"name\""));
+    ASSERT_TRUE(IsBalanced(json));
+
+    _tree.Clear();
+    _tree.AddRoot(typeA, RootCategory::StaticVariable);
+    ASSERT_EQ(CountOccurrences(Json(), "\"fn\":"), 0u);
 }
 
 TEST_F(TypeReferenceTreeJsonSerializerTest, AllRootCategoriesProduceValidCodes)
@@ -1291,20 +1331,21 @@ TEST_F(TypeReferenceTreeJsonSerializerTest, LargeInstanceCountsSerialize)
 }
 
 // ============================================================================
-// Edge Case: Serializer — Root with multiple categories shows first
+// Edge Case: Serializer — Same type with multiple categories emits separate roots
 // ============================================================================
 
-TEST_F(TypeReferenceTreeJsonSerializerTest, RootWithMultipleCategoriesShowsFirst)
+TEST_F(TypeReferenceTreeJsonSerializerTest, SameTypeWithMultipleCategoriesEmitsSeparateRoots)
 {
     ClassID typeA = Register(100, "MultiCatType");
 
-    // Add root via Handle first, then Stack
     _tree.AddRoot(typeA, RootCategory::Handle);
     _tree.AddRoot(typeA, RootCategory::Stack);
 
-    // The serializer picks the first category in the bitmask iteration (0..7).
-    // Stack = 0, Handle = 3 → Stack is found first.
-    ASSERT_THAT(Json(), HasSubstr("\"c\":\"K\"")) << "Expected Stack category (first in bitmask)";
+    auto json = Json();
+    ASSERT_THAT(json, HasSubstr("\"c\":\"H\""));
+    ASSERT_THAT(json, HasSubstr("\"c\":\"K\""));
+    ASSERT_EQ(CountOccurrences(json, "\"c\":"), 2u);
+    ASSERT_THAT(json, HasSubstr("\"tt\":[\"MultiCatType\"]"));
 }
 
 // ============================================================================
@@ -1415,11 +1456,7 @@ TEST_F(TypeReferenceTreeBinarySerializerTest, NullFrameStoreReturnsEmpty)
 
 TEST_F(TypeReferenceTreeBinarySerializerTest, EmptyTreeHasMagicAndZeroCounts)
 {
-    auto bin = Binary();
-
-    ASSERT_GE(bin.size(), 4u); // ReadHeader reads the 4 magic bytes without a bounds check
-
-    BinReader reader(bin);
+    BinReader reader(Binary());
 
     ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 0, .rootCount = 0}));
     ASSERT_TRUE(reader.AtEnd());
@@ -1497,6 +1534,44 @@ TEST_F(TypeReferenceTreeBinarySerializerTest, NodeTypeIndexMatchesStringTablePos
     auto leaf = reader.ReadNode();
     ASSERT_EQ(leaf.childCount, 0u);
     ASSERT_EQ(stringTable.at(leaf.typeIndex), "MyApp.Leaf");
+
+    ASSERT_TRUE(reader.AtEnd());
+}
+
+// Same ClassID at multiple tree positions must reuse one string-table slot (RegisterType inserted==false).
+TEST_F(TypeReferenceTreeBinarySerializerTest, SameTypeAtDifferentPositionsReusesStringTableSlot)
+{
+    ClassID typeA = Register(100, "TypeA");
+    ClassID typeB = Register(200, "TypeB");
+    ClassID typeC = Register(300, "TypeC");
+
+    TypeTreeNode* rootA = _tree.AddRoot(typeA, RootCategory::Stack);
+    TypeTreeNode* childB = AddChild(rootA, typeB);
+    TypeTreeNode* childA2 = AddChild(childB, typeA);
+    AddChild(childA2, typeC);
+
+    BinReader reader(Binary());
+
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 3, .rootCount = 1}));
+    auto stringTable = reader.ReadStrings(3);
+    ASSERT_EQ(stringTable, (std::vector<std::string>{"TypeA", "TypeB", "TypeC"}));
+
+    auto root = reader.ReadRoot();
+    ASSERT_EQ(root.childCount, 1u);
+    ASSERT_EQ(stringTable.at(root.typeIndex), "TypeA");
+
+    auto middle = reader.ReadNode();
+    ASSERT_EQ(middle.childCount, 1u);
+    ASSERT_EQ(stringTable.at(middle.typeIndex), "TypeB");
+
+    auto nestedA = reader.ReadNode();
+    ASSERT_EQ(nestedA.childCount, 1u);
+    ASSERT_EQ(stringTable.at(nestedA.typeIndex), "TypeA");
+    ASSERT_EQ(nestedA.typeIndex, root.typeIndex);
+
+    auto leaf = reader.ReadNode();
+    ASSERT_EQ(leaf.childCount, 0u);
+    ASSERT_EQ(stringTable.at(leaf.typeIndex), "TypeC");
 
     ASSERT_TRUE(reader.AtEnd());
 }
