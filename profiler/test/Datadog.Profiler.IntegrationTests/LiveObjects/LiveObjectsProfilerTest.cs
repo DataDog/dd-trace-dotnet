@@ -56,15 +56,19 @@ namespace Datadog.Profiler.IntegrationTests.LiveObjects
             // 64 MB: smaller than the scenario's buffer, so each allocation fails with an OutOfMemoryException
             runner.Environment.SetVariable("DOTNET_GCHeapHardLimit", "0x4000000");
 
-            // the run fails if the application does not exit normally
+            // the run fails if the process does not exit with 0
             using var run = runner.Run();
 
-            run.Profiles.WithNonZeroValue(ProfileValue.AllocationCount).Should().Contain(sample => IsFailedAllocation(sample));
+            // the samples of the real allocations of OnProcess show that the scenario ran and that its frames are symbolized
+            var allocationSamples = run.Profiles.WithNonZeroValue(ProfileValue.AllocationCount);
+            allocationSamples.Should()
+                .Contain(sample => sample.CallStack.ContainsSequence(FailedAllocationStack))
+                .And.NotContain(sample => IsFailedAllocation(sample));
             run.Profiles.WithNonZeroValue(ProfileValue.LiveObjectCount).Should().NotContain(sample => IsFailedAllocation(sample));
         }
 
-        // when it throws the OutOfMemoryException, the runtime also allocates real objects from OnProcess (the exception, for example):
-        // only the failed allocations are System.Byte[]
+        // OnProcess also allocates real objects after each failed allocation: the runtime when it throws the OutOfMemoryException
+        // (the exception, for example), and the scenario (an int[]). Only the failed allocations are System.Byte[]
         private static bool IsFailedAllocation(ProfileSample sample)
         {
             return sample.AllocationClass() == "System.Byte[]" && sample.CallStack.ContainsSequence(FailedAllocationStack);
