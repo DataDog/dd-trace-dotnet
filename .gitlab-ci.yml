@@ -26,29 +26,29 @@ include:
     ref: 'main'
   # Manual, allowed-to-fail Speedlab macrobenchmarks measuring this pipeline's build.
   - project: 'DataDog/apm-reliability/speedlab'
-    ref: 'fayssal/sdk-ci-dd-trace-dotnet'
+    ref: 'a66a5d18ef5669bbd6ec100dfac7a0d2a583734b'
     file: '.gitlab/ci-sdk-dotnet-aspnet-realworld.yml'
     inputs:
       stage: benchmarks
-      speedlab_ref: 'fayssal/sdk-ci-dd-trace-dotnet'
+      speedlab_ref: 'a66a5d18ef5669bbd6ec100dfac7a0d2a583734b'
   - project: 'DataDog/apm-reliability/speedlab'
-    ref: 'fayssal/sdk-ci-dd-trace-dotnet'
+    ref: 'a66a5d18ef5669bbd6ec100dfac7a0d2a583734b'
     file: '.gitlab/ci-sdk-dotnet-aspnet-simplecontroller-tracer.yml'
     inputs:
       stage: benchmarks
-      speedlab_ref: 'fayssal/sdk-ci-dd-trace-dotnet'
+      speedlab_ref: 'a66a5d18ef5669bbd6ec100dfac7a0d2a583734b'
   - project: 'DataDog/apm-reliability/speedlab'
-    ref: 'fayssal/sdk-ci-dd-trace-dotnet'
+    ref: 'a66a5d18ef5669bbd6ec100dfac7a0d2a583734b'
     file: '.gitlab/ci-sdk-dotnet-aspnet-simplecontroller-profiler.yml'
     inputs:
       stage: benchmarks
-      speedlab_ref: 'fayssal/sdk-ci-dd-trace-dotnet'
+      speedlab_ref: 'a66a5d18ef5669bbd6ec100dfac7a0d2a583734b'
   - project: 'DataDog/apm-reliability/speedlab'
-    ref: 'fayssal/sdk-ci-dd-trace-dotnet'
+    ref: 'a66a5d18ef5669bbd6ec100dfac7a0d2a583734b'
     file: '.gitlab/ci-sdk-dotnet-kafka-dsm.yml'
     inputs:
       stage: benchmarks
-      speedlab_ref: 'fayssal/sdk-ci-dd-trace-dotnet'
+      speedlab_ref: 'a66a5d18ef5669bbd6ec100dfac7a0d2a583734b'
 
 variables:
   DOTNET_PACKAGE_VERSION:
