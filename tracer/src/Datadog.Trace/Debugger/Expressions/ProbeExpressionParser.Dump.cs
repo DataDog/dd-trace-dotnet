@@ -97,6 +97,11 @@ internal partial class ProbeExpressionParser<T>
                         Expression.Constant(expression.Type.FullName))));
         }
 
+        if (IsDictionaryDumpType(expression.Type))
+        {
+            return DumpDictionaryExpression(expression, scopeMembers);
+        }
+
         var ifNull = Expression.Equal(expression, Expression.Constant(null));
 
         if (IsSafeException(expression.Type))
@@ -118,28 +123,17 @@ internal partial class ProbeExpressionParser<T>
             return Expression.Condition(ifNull, typeNameExpression, exceptionAsString);
         }
 
-        Expression dumpExpression;
-        if (IsDictionaryDumpType(expression.Type))
-        {
-            dumpExpression = DumpDictionaryExpression(expression, scopeMembers);
-        }
-        else if (IsSafeCollection(expression.Type))
-        {
-            dumpExpression = DumpCollectionExpression(expression, scopeMembers);
-        }
-        else
-        {
-            dumpExpression = DumpFieldsExpression(expression, scopeMembers);
-        }
+        var dumpExpression = IsSafeCollection(expression.Type) ?
+                                 DumpCollectionExpression(expression, scopeMembers) :
+                                 DumpFieldsExpression(expression, scopeMembers);
 
         return Expression.Condition(ifNull, Expression.Constant("null"), dumpExpression);
     }
 
     private BlockExpression DumpDictionaryExpression(Expression dictionary, List<ParameterExpression> scopeMembers)
     {
-        // The declared type may be an interface over a customer dictionary, a wrapper such as ReadOnlyDictionary,
-        // or a redacted type. Copy the value to a variable, redact from the runtime type, then enumerate only the
-        // dictionary types snapshot capture supports.
+        // The declared type may be an interface or a wrapper over a customer or redacted dictionary, so the value is
+        // read once and its runtime type decides. Only the dictionary types snapshot capture supports are enumerated.
         var value = Expression.Variable(typeof(object), "dictionaryDumpValue");
         scopeMembers.Add(value);
 
@@ -157,8 +151,18 @@ internal partial class ProbeExpressionParser<T>
             GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(DumpCollection), [typeof(object), typeof(Type)]),
             value,
             Expression.Constant(typeof(IDictionary)));
-        var dumpFields = DumpFieldsExpression(Expression.Convert(value, dictionary.Type), scopeMembers);
-        var dump = Expression.Condition(isSupportedDictionary, dumpEntries, dumpFields);
+
+        // Other Microsoft dictionaries can keep their values in fields that a field dump prints without key
+        // redaction (FrozenDictionary keeps them in an array), so only a customer dictionary gets its fields dumped.
+        var isMicrosoftType = Expression.Call(
+            Expression.Constant(this),
+            GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsMicrosoftType), [typeof(Type)]),
+            Expression.Call(value, GetMethodByReflection(typeof(object), nameof(object.GetType), Type.EmptyTypes)));
+        var fallback = Expression.Condition(
+            isMicrosoftType,
+            Expression.Constant(dictionary.Type.FullName, typeof(string)),
+            DumpFieldsExpression(value, scopeMembers));
+        var dump = Expression.Condition(isSupportedDictionary, dumpEntries, fallback);
 
         return Expression.Block(
             assignValue,
@@ -345,7 +349,6 @@ internal partial class ProbeExpressionParser<T>
         {
             assignableFrom ??= typeof(IDictionary);
 
-            // The declared type may be an interface. Redact from the runtime type before enumerating.
             if (Redaction.IsRedactedRuntimeValue(value, type))
             {
                 return hasName ? $"{name}={RedactedValueDump}" : RedactedValueDump;
