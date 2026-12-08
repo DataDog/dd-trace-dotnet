@@ -5,9 +5,11 @@
 
 #if NET11_0_OR_GREATER
 
+using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Datadog.Trace.Debugger.Symbols;
 using Datadog.Trace.Debugger.Symbols.Model;
@@ -19,6 +21,10 @@ using Xunit.Abstractions;
 
 namespace Datadog.Trace.Debugger.IntegrationTests;
 
+// Tests such as LineProbeResolverTest look up source files in every loaded assembly, so they must not run
+// while the second copy of Samples.Probes.TestRuns is loaded.
+[CollectionDefinition(nameof(RuntimeAsyncSymbolsTests), DisableParallelization = true)]
+[Collection(nameof(RuntimeAsyncSymbolsTests))]
 public class RuntimeAsyncSymbolsTests : TestHelper
 {
     public RuntimeAsyncSymbolsTests(ITestOutputHelper output)
@@ -32,7 +38,21 @@ public class RuntimeAsyncSymbolsTests : TestHelper
     [Trait("RunOnWindows", "True")]
     public void AsyncMethodIsAnnotatedAsyncInBothBuilds()
     {
-        var path = Path.Combine(EnvironmentHelper.GetSampleApplicationOutputDirectory(), "Samples.Probes.TestRuns.dll");
+        GetAnnotations(typeof(AsyncInstanceMethod).Assembly).Should().Contain("async");
+
+        var contextReference = CheckRuntimeAsyncBuild(Path.Combine(EnvironmentHelper.GetSampleApplicationOutputDirectory(), "Samples.Probes.TestRuns.dll"));
+        for (var i = 0; contextReference.IsAlive && i < 10; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        contextReference.IsAlive.Should().BeFalse();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference CheckRuntimeAsyncBuild(string path)
+    {
         var context = new AssemblyLoadContext(nameof(RuntimeAsyncSymbolsTests), isCollectible: true);
         try
         {
@@ -41,13 +61,14 @@ public class RuntimeAsyncSymbolsTests : TestHelper
                                                          .GetMethod(nameof(AsyncInstanceMethod.Method));
             runtimeAsyncMethod.MethodImplementationFlags.Should().HaveFlag(MethodImplAttributes.Async);
 
-            GetAnnotations(typeof(AsyncInstanceMethod).Assembly).Should().Contain("async");
             GetAnnotations(runtimeAsyncAssembly).Should().Contain("async");
         }
         finally
         {
             context.Unload();
         }
+
+        return new WeakReference(context);
     }
 
     private static string[] GetAnnotations(Assembly assembly)
