@@ -744,5 +744,61 @@ namespace Datadog.Trace.Tests.Debugger
 
             _sink.HasGeneration(probeId).Should().BeFalse();
         }
+
+        [Theory]
+        [CombinatorialData]
+        public void PollerMarksTrackedProbeAsEmittingOnce(bool explicitInstalled)
+        {
+            var probeId = Guid.NewGuid().ToString();
+            using var poller = ProbeStatusPoller.Create(_sink, _settings);
+            var trackedProbeStatus = explicitInstalled
+                                         ? new FetchProbeStatus(probeId, 1, new NativeProbeStatus(probeId, Status.INSTALLED))
+                                         : new FetchProbeStatus(probeId, 1);
+            poller.UpdateProbe(probeId, trackedProbeStatus);
+            _sink.GetDiagnostics();
+
+            poller.TryMarkEmitting(probeId, 1).Should().BeTrue();
+            poller.TryMarkEmitting(probeId, 1).Should().BeFalse();
+
+            _sink.GetDiagnostics().Should().Equal([new ProbeStatus(nameof(ProbeStatusSinkTests), probeId, Status.EMITTING, probeVersion: 1)]);
+            poller.GetBoundedProbes().Should().Equal(probeId);
+        }
+
+        [Fact]
+        public void PollerIgnoresLateEmittingForRemovedProbe()
+        {
+            _timeLord.StopTime();
+            var probeId = Guid.NewGuid().ToString();
+            using var poller = ProbeStatusPoller.Create(_sink, _settings);
+            poller.UpdateProbe(probeId, new FetchProbeStatus(probeId, 1));
+            poller.TryMarkEmitting(probeId, 1);
+            poller.RemoveProbes([probeId]);
+            _sink.GetDiagnostics();
+
+            poller.TryMarkEmitting(probeId, 1).Should().BeFalse();
+
+            _sink.GetDiagnostics().Should().BeEmpty();
+            poller.GetBoundedProbes().Should().BeEmpty();
+            _timeLord.TravelTo(_timeLord.UtcNow.AddSeconds(_settings.DiagnosticsIntervalSeconds));
+            _sink.GetDiagnostics().Should().BeEmpty();
+        }
+
+        [Fact]
+        public void PollerIgnoresLateEmittingFromPreviousProbeVersion()
+        {
+            _timeLord.StopTime();
+            var probeId = Guid.NewGuid().ToString();
+            using var poller = ProbeStatusPoller.Create(_sink, _settings);
+            var installedV2 = new ProbeStatus(nameof(ProbeStatusSinkTests), probeId, Status.INSTALLED, probeVersion: 2);
+            poller.UpdateProbe(probeId, new FetchProbeStatus(probeId, 1, new NativeProbeStatus(probeId, Status.EMITTING)));
+            poller.UpdateProbe(probeId, new FetchProbeStatus(probeId, 2, new NativeProbeStatus(probeId, Status.INSTALLED)));
+            _sink.GetDiagnostics().Should().Equal([installedV2]);
+
+            poller.TryMarkEmitting(probeId, 1).Should().BeFalse();
+
+            _sink.GetDiagnostics().Should().BeEmpty();
+            _timeLord.TravelTo(_timeLord.UtcNow.AddSeconds(_settings.DiagnosticsIntervalSeconds));
+            _sink.GetDiagnostics().Should().Equal([installedV2]);
+        }
     }
 }
