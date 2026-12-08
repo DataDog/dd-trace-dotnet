@@ -24,10 +24,6 @@ namespace Datadog.Trace.Debugger.Expressions
             Errors = errors;
         }
 
-        /// <summary>
-        /// Gets the compiled delegate. It is null for a literal and for an expression created with
-        /// <see cref="WithoutDelegate"/>.
-        /// </summary>
         internal CompiledExpressionDelegate<T>? BudgetedDelegate { get; }
 
         internal Expression? ParsedExpression { get; }

@@ -754,7 +754,6 @@ internal partial class ProbeExpressionParser<T>
         parser._parserContext = parserContext;
         parser._captureLimitInfo = captureLimitInfo;
 
-        CompiledExpression<T> compiledExpression;
         ExpressionBodyAndParameters parsedExpression = default;
         try
         {
@@ -774,25 +773,23 @@ internal partial class ProbeExpressionParser<T>
                 parsedExpression.ArgsAndLocalsParameterExpression,
                 parsedExpression.EvaluationBudgetParameterExpression);
             var compiled = expression.Compile();
-            compiledExpression = new CompiledExpression<T>(compiled, expression, expressionJson, parser._errors?.ToArray());
+            return new CompiledExpression<T>(compiled, expression, expressionJson, parser._errors?.ToArray());
         }
         catch (Exception e)
         {
             Log.Error(e, "Expression was: {Expression}", expressionJson);
             parser.AddError(parsedExpression.ExpressionBody?.ToString() ?? expressionJson, e.Message);
-            compiledExpression = new CompiledExpression<T>(
+            if (parser._hasRedaction && typeof(T).IsNumeric())
+            {
+                // Parsing failed after the redaction: the default delegate would report a made-up 0.
+                return CompiledExpression<T>.WithoutDelegate(expressionJson, parser._errors.ToArray());
+            }
+
+            return new CompiledExpression<T>(
                 DefaultDelegate,
                 parsedExpression.ExpressionBody ?? Expression.Constant("N/A"),
                 expressionJson,
                 parser._errors.ToArray());
         }
-
-        if (parser._hasRedaction && typeof(T).IsNumeric())
-        {
-            // Parsing failed after the redaction: the default delegate would report a made-up 0.
-            return CompiledExpression<T>.WithoutDelegate(expressionJson, compiledExpression.Errors);
-        }
-
-        return compiledExpression;
     }
 }
