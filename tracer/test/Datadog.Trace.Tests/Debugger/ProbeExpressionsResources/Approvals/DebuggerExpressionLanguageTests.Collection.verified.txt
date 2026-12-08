@@ -49,9 +49,9 @@ Expressions: (
 
         return (dumpValue == null)
             ? "null"
-            : ProbeExpressionParser<string>.IsRedactedRuntimeValue(dumpValue, typeof(List<string>))
+            : Redaction.IsRedactedRuntimeValue(dumpValue, typeof(List<string>))
                 ? "{redacted}"
-                : (dumpValue.GetType() == typeof(List<string>))
+                : Redaction.IsSupportedCollection(dumpValue)
                     ? {
                         enumerator = ((List<string>)dumpValue).GetEnumerator();
                         index = 0;

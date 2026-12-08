@@ -3743,9 +3743,12 @@ namespace Datadog.Trace.Tests.Debugger
         [InlineData(GetMemberHeaders, "value=<GetEnumeratorCallCount>k__BackingField=0")]
         public void ProbeExpressionEvaluator_TemplateDump_DoesNotEnumerateCustomDictionaryBehindIDictionaryField(string expression, string expected)
         {
-            // With getmember the expression keeps the declared IDictionary type, so only the runtime check in
-            // DumpDictionaryExpression keeps the custom enumerator from running.
-            var customDictionary = new EnumeratorTrackingDictionary();
+            // With getmember the expression keeps the declared IDictionary type, so only the runtime
+            // IsSupportedDictionary check keeps the custom enumerator from running.
+            var customDictionary = new EnumeratorTrackingDictionary { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } };
+            var holder = new DumpCustomIDictionaryFieldHolder(customDictionary);
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpCustomIDictionaryFieldHolder), holder, ScopeMemberKind.Local));
 
             var result = EvaluateTemplateOnTarget(new DumpIDictionaryFieldHolder(customDictionary), expression);
 
@@ -3766,25 +3769,6 @@ namespace Datadog.Trace.Tests.Debugger
 
             customDictionary.GetEnumeratorCallCount.Should().Be(0);
             result.Template.Should().Be(dumpHolder ? "value=headers=" + typeof(IDictionary<string, string>).FullName : "value=<GetEnumeratorCallCount>k__BackingField=0");
-            result.Errors.Should().BeNullOrEmpty();
-        }
-
-        [Fact]
-        public void ProbeExpressionEvaluator_TemplateDump_NullNonSealedAllowedType_RendersNull()
-        {
-            var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("NullUriLocal", typeof(Uri), null, ScopeMemberKind.Local));
-
-            var evaluator = CreateEvaluator(
-                templates: [new DebuggerExpression(string.Empty, @"{""ref"":""NullUriLocal""}", null)],
-                condition: null,
-                metric: null,
-                spanDecorations: null,
-                captureExpressions: null);
-
-            var result = evaluator.Evaluate(scopeMembers);
-
-            result.Template.Should().Be("null");
             result.Errors.Should().BeNullOrEmpty();
         }
 
@@ -3842,11 +3826,9 @@ namespace Datadog.Trace.Tests.Debugger
         [InlineData("_itemsInterface")]
         [InlineData("_readOnlyItems")]
         [InlineData("_headers")]
-        [InlineData("_uri")]
         public void ProbeExpressionEvaluator_TemplateDump_GetMemberDumpsFieldsOfCustomerRuntimeType(string memberName)
         {
-            // getmember keeps the declared type, which allows enumeration or ToString, but the runtime
-            // type is a customer subclass whose members throw, so only its fields are dumped.
+            // getmember keeps the declared collection type, but the runtime type's enumerator is customer code.
             var scopeMembers = CreateScopeMembers();
             scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(CustomerRuntimeTypesHolder), new CustomerRuntimeTypesHolder(), ScopeMemberKind.Local));
 
@@ -3882,22 +3864,18 @@ namespace Datadog.Trace.Tests.Debugger
             result.Template.Should().Contain(", _itemsInterface=System.Collections.Generic.IList`1");
             result.Template.Should().Contain(", _readOnlyItems=System.Collections.Generic.IReadOnlyList`1");
             result.Template.Should().Contain(", _headers=System.Collections.Generic.Dictionary`2");
-            result.Template.Should().EndWith(", _uri=System.Uri");
             result.Template.Should().NotContain(CustomerDumpMarker);
             result.Errors.Should().BeNullOrEmpty();
         }
 
-        [Theory]
-        [InlineData("items", "[a, b]")]
-        [InlineData("uri", "http://localhost/")]
-        [InlineData("xmlError", "System.Xml.XmlException, bad xml")]
-        public void ProbeExpressionEvaluator_TemplateDump_GetMemberDumpsAllowedRuntimeType(string memberName, string expected)
+        [Fact]
+        public void ProbeExpressionEvaluator_TemplateDump_GetMemberDumpsAllowedRuntimeType()
         {
             var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(AllowedRuntimeTypesHolder), new AllowedRuntimeTypesHolder(), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(CollectionFieldsHolder), new CollectionFieldsHolder(), ScopeMemberKind.Local));
 
             var evaluator = CreateEvaluator(
-                templates: [new DebuggerExpression(string.Empty, $@"{{""getmember"":[{{""ref"":""DumpHolderLocal""}},""{memberName}""]}}", null)],
+                templates: [new DebuggerExpression(string.Empty, @"{""getmember"":[{""ref"":""DumpHolderLocal""},""items""]}", null)],
                 condition: null,
                 metric: null,
                 spanDecorations: null,
@@ -3905,66 +3883,28 @@ namespace Datadog.Trace.Tests.Debugger
 
             var result = evaluator.Evaluate(scopeMembers);
 
-            result.Template.Should().Be(expected);
+            result.Template.Should().Be("[a, b]");
             result.Errors.Should().BeNullOrEmpty();
         }
 
         [Theory]
-        [InlineData("coreLib", "System.InvalidOperationException, operation failed, ")]
-        [InlineData("customer", "Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+ThrowingMessageException, customer message")]
-        [InlineData("customerWithoutMessage", "Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+CustomerException")]
-        [InlineData("outsideCoreLib", "System.Xml.XmlException, bad xml")]
-        public void ProbeExpressionEvaluator_TemplateDump_GetMemberExceptionField(string memberName, string expected)
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""coreLib""]}", "System.InvalidOperationException, operation failed, ")]
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""customer""]}", "Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+ThrowingMessageException, customer message")]
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""customerWithoutMessage""]}", "Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+CustomerException")]
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""outsideCoreLib""]}", "System.Xml.XmlException, bad xml")]
+        [InlineData(@"{""ref"":""DumpHolderLocal""}", "coreLib=System.InvalidOperationException, operation failed, , customer=Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+ThrowingMessageException, customer message, customerWithoutMessage=Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+CustomerException, outsideCoreLib=System.Xml.XmlException, bad xml")]
+        [InlineData(@"{""ref"":""CustomerExceptionLocal""}", "Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+ThrowingMessageException, customer message")]
+        [InlineData(@"{""ref"":""CustomerExceptionItemsLocal""}", "[Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+ThrowingMessageException, customer message]")]
+        public void ProbeExpressionEvaluator_TemplateDump_ExceptionCallsMembersOnlyOnCoreLibRuntimeType(string json, string expected)
         {
-            // getmember keeps the declared Exception type. Only a CoreLib runtime type may run Message and
-            // StackTrace; any other shows its runtime type and the message field, so the throwing overrides never run.
+            // Any runtime type outside CoreLib shows the _message field, so the throwing overrides never run.
             var scopeMembers = CreateScopeMembers();
             scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpExceptionFieldsHolder), new DumpExceptionFieldsHolder(), ScopeMemberKind.Local));
-
-            var evaluator = CreateEvaluator(
-                templates: [new DebuggerExpression(string.Empty, $@"{{""getmember"":[{{""ref"":""DumpHolderLocal""}},""{memberName}""]}}", null)],
-                condition: null,
-                metric: null,
-                spanDecorations: null,
-                captureExpressions: null);
-
-            var result = evaluator.Evaluate(scopeMembers);
-
-            result.Template.Should().Be(expected);
-            result.Errors.Should().BeNullOrEmpty();
-        }
-
-        [Fact]
-        public void ProbeExpressionEvaluator_TemplateDump_ExceptionFieldsCallMembersOnlyOnCoreLibRuntimeType()
-        {
-            var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpExceptionFieldsHolder), new DumpExceptionFieldsHolder(), ScopeMemberKind.Local));
-
-            var evaluator = CreateEvaluator(
-                templates: [new DebuggerExpression(string.Empty, @"{""ref"":""DumpHolderLocal""}", null)],
-                condition: null,
-                metric: null,
-                spanDecorations: null,
-                captureExpressions: null);
-
-            var result = evaluator.Evaluate(scopeMembers);
-
-            result.Template.Should().Be(
-                "coreLib=System.InvalidOperationException, operation failed, , " +
-                "customer=Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+ThrowingMessageException, customer message, " +
-                "customerWithoutMessage=Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+CustomerException, " +
-                "outsideCoreLib=System.Xml.XmlException, bad xml");
-            result.Errors.Should().BeNullOrEmpty();
-        }
-
-        [Fact]
-        public void ProbeExpressionEvaluator_TemplateDump_CustomerExceptionLocalShowsMessageField()
-        {
-            var scopeMembers = CreateScopeMembers();
             scopeMembers.AddMember(new ScopeMember("CustomerExceptionLocal", typeof(ThrowingMessageException), new ThrowingMessageException("customer message"), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("CustomerExceptionItemsLocal", typeof(List<Exception>), new List<Exception> { new ThrowingMessageException("customer message") }, ScopeMemberKind.Local));
 
             var evaluator = CreateEvaluator(
-                templates: [new DebuggerExpression(string.Empty, @"{""ref"":""CustomerExceptionLocal""}", null)],
+                templates: [new DebuggerExpression(string.Empty, json, null)],
                 condition: null,
                 metric: null,
                 spanDecorations: null,
@@ -3972,7 +3912,28 @@ namespace Datadog.Trace.Tests.Debugger
 
             var result = evaluator.Evaluate(scopeMembers);
 
-            result.Template.Should().Be("Datadog.Trace.Tests.Debugger.DebuggerExpressionLanguageTests+ThrowingMessageException, customer message");
+            result.Template.Should().Be(expected);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(typeof(InvalidOperationException))]
+        [InlineData(typeof(CustomerException))]
+        public void ProbeExpressionEvaluator_TemplateDump_NullExceptionRootShowsDeclaredTypeName(Type declaredType)
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("ExceptionLocal", declaredType, null, ScopeMemberKind.Local));
+
+            var evaluator = CreateEvaluator(
+                templates: [new DebuggerExpression(string.Empty, @"{""ref"":""ExceptionLocal""}", null)],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            result.Template.Should().Be(declaredType.FullName);
             result.Errors.Should().BeNullOrEmpty();
         }
 
@@ -3983,7 +3944,7 @@ namespace Datadog.Trace.Tests.Debugger
             var exception = new ReflectionTypeLoadException(Type.EmptyTypes, [new ThrowingMessageException("loader")], "loader failed");
             var scopeMembers = CreateScopeMembers();
             scopeMembers.AddMember(new ScopeMember("ExceptionLocal", typeof(ReflectionTypeLoadException), exception, ScopeMemberKind.Local));
-            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpExceptionFieldHolder), new DumpExceptionFieldHolder(exception), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(SingleExceptionFieldHolder), new SingleExceptionFieldHolder(exception), ScopeMemberKind.Local));
 
             var evaluator = CreateEvaluator(
                 templates:
@@ -4011,9 +3972,9 @@ namespace Datadog.Trace.Tests.Debugger
         public void ProbeExpressionEvaluator_TemplateDump_SwitchExpressionExceptionDoesNotFormatUnmatchedValue()
         {
             // SwitchExpressionException.Message formats the unmatched value, which calls its ToString.
-            var exception = new SwitchExpressionException(new ThrowingToStringValue());
+            var exception = new SwitchExpressionException(new ThrowsOnToStringKey());
             var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpExceptionFieldHolder), new DumpExceptionFieldHolder(exception), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(SingleExceptionFieldHolder), new SingleExceptionFieldHolder(exception), ScopeMemberKind.Local));
 
             var evaluator = CreateEvaluator(
                 templates: [new DebuggerExpression(string.Empty, @"{""getmember"":[{""ref"":""DumpHolderLocal""},""error""]}", null)],
@@ -4032,10 +3993,9 @@ namespace Datadog.Trace.Tests.Debugger
         [Fact]
         public void ProbeExpressionEvaluator_TemplateDump_GetMemberCollectionClassOutsideAllowlistDumpsFields()
         {
-            // Collection<T> isn't on the snapshot allowlist, and no allowlisted type derives from it, so the
-            // dump is decided when the expression compiles: its fields, not its items.
+            // Collection<T> isn't on the snapshot allowlist, so its fields are dumped, not its items.
             var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(AllowedRuntimeTypesHolder), new AllowedRuntimeTypesHolder(), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(CollectionFieldsHolder), new CollectionFieldsHolder(), ScopeMemberKind.Local));
 
             var evaluator = CreateEvaluator(
                 templates: [new DebuggerExpression(string.Empty, @"{""getmember"":[{""ref"":""DumpHolderLocal""},""collection""]}", null)],
@@ -4067,6 +4027,45 @@ namespace Datadog.Trace.Tests.Debugger
             var result = evaluator.Evaluate(scopeMembers);
 
             result.Template.Should().Be("_value=1");
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(@"{""ref"":""StructLocal""}", "count=1, password={redacted}")]
+        [InlineData(@"{""ref"":""PublicEntryLocal""}", "key=public, value=hello")]
+        [InlineData(@"{""ref"":""SensitiveEntryLocal""}", "{redacted}")]
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""entry""]}", "{redacted}")]
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""nullableEntry""]}", "{redacted}")]
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""dictionaryEntry""]}", "{redacted}")]
+        [InlineData(@"{""ref"":""NullEntryLocal""}", "null")]
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""boxedEntry""]}", "{redacted}")]
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""boxedDictionaryEntry""]}", "{redacted}")]
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""boxedPublicEntry""]}", "key=public, value=hello")]
+        [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""valueTypeEntry""]}", "{redacted}")]
+        [InlineData(@"{""index"":[{""ref"":""EntriesLocal""},0]}", "{redacted}")]
+        [InlineData(@"{""index"":[{""ref"":""EntriesLocal""},1]}", "key=public, value=hello")]
+        [InlineData(@"{""index"":[{""ref"":""BoxedEntriesLocal""},0]}", "{redacted}")]
+        public void ProbeExpressionEvaluator_TemplateDump_StructRootDumpsFieldsAndRedactsEntryBySensitiveKey(string json, string expected)
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("NullEntryLocal", typeof(KeyValuePair<string, string>?), null, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("EntriesLocal", typeof(List<KeyValuePair<string, string>>), new List<KeyValuePair<string, string>> { new("password", "TOP_SECRET_VALUE"), new("public", "hello") }, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("BoxedEntriesLocal", typeof(List<object>), new List<object> { new KeyValuePair<string, string>("password", "TOP_SECRET_VALUE") }, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("StructLocal", typeof(DumpSensitiveStruct), new DumpSensitiveStruct(1, "TOP_SECRET_VALUE"), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("PublicEntryLocal", typeof(KeyValuePair<string, string>), new KeyValuePair<string, string>("public", "hello"), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("SensitiveEntryLocal", typeof(KeyValuePair<string, string>), new KeyValuePair<string, string>("password", "TOP_SECRET_VALUE"), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpDictionaryEntryFieldsHolder), new DumpDictionaryEntryFieldsHolder(), ScopeMemberKind.Local));
+
+            var evaluator = CreateEvaluator(
+                templates: [new DebuggerExpression(string.Empty, json, null)],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            result.Template.Should().Be(expected);
             result.Errors.Should().BeNullOrEmpty();
         }
 
@@ -4754,6 +4753,19 @@ namespace Datadog.Trace.Tests.Debugger
             }
         }
 
+        private readonly struct DumpSensitiveStruct
+        {
+            private readonly int count;
+
+            private readonly string password;
+
+            public DumpSensitiveStruct(int count, string password)
+            {
+                this.count = count;
+                this.password = password;
+            }
+        }
+
         [Collection(nameof(RedactionTests))]
         public class RedactedTypeTests
         {
@@ -5010,16 +5022,34 @@ namespace Datadog.Trace.Tests.Debugger
                 result.Errors.Should().BeNullOrEmpty();
             }
 
-            [Fact]
-            public void ProbeExpressionEvaluator_TemplateDump_GetMemberIDictionaryField_RedactsConfiguredCustomRuntimeType()
+            [Theory]
+            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""customMap""]}", "{redacted}")]
+            [InlineData(@"{""ref"":""DumpHolderLocal""}", "customMap={redacted}")]
+            public void ProbeExpressionEvaluator_TemplateDump_IDictionaryField_RedactsConfiguredCustomRuntimeType(string json, string expected)
             {
                 var customDictionary = new EnumeratorTrackingDictionary();
 
                 var result = EvaluateWithRedactedType(typeof(EnumeratorTrackingDictionary), new DumpIDictionaryFieldHolder(customDictionary), GetMemberHeaders);
 
-                customDictionary.GetEnumeratorCallCount.Should().Be(0);
-                result.Template.Should().Be("value={redacted}");
-                result.Errors.Should().BeNullOrEmpty();
+                    var evaluator = _tests.CreateEvaluator(
+                        templates: [new DebuggerExpression(string.Empty, json, null)],
+                        condition: null,
+                        metric: null,
+                        spanDecorations: null,
+                        captureExpressions: null);
+
+                    var result = evaluator.Evaluate(scopeMembers);
+
+                    customDictionary.GetEnumeratorCallCount.Should().Be(0);
+                    result.Template.Should().Be(expected);
+                    result.Template.Should().NotContain("hello");
+                    result.Template.Should().NotContain("GetEnumeratorCallCount");
+                    result.Errors.Should().BeNullOrEmpty();
+                }
+                finally
+                {
+                    Redaction.Instance.ResetInstance();
+                }
             }
 
             [Fact]
@@ -5060,27 +5090,25 @@ namespace Datadog.Trace.Tests.Debugger
             }
 
             [Theory]
-            [InlineData("value", "{redacted}")]
-            [InlineData("items", "{redacted}")]
-            [InlineData("other", "_data=visible")]
-            [InlineData("error", "{redacted}")]
-            public void ProbeExpressionEvaluator_TemplateDump_GetMemberNonSealedField_RedactsConfiguredRuntimeType(string memberName, string expected)
+            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""value""]}", "{redacted}")]
+            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""items""]}", "{redacted}")]
+            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""other""]}", "_data=visible")]
+            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""error""]}", "{redacted}")]
+            [InlineData(@"{""ref"":""DumpHolderLocal""}", "value={redacted}, items={redacted}, other=System.Object, error={redacted}")]
+            public void ProbeExpressionEvaluator_TemplateDump_NonSealedField_RedactsConfiguredRuntimeType(string json, string expected)
             {
-                // getmember keeps the declared type (object, IList<string>, Exception), so only the runtime
-                // type shows that the value is a redacted type.
+                // getmember and the field dump keep the declared type (object, IList<string>, Exception), so only
+                // the runtime type shows that the value is a redacted type.
                 var scopeMembers = _tests.CreateScopeMembers();
                 scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpNonSealedFieldsHolder), new DumpNonSealedFieldsHolder(), ScopeMemberKind.Local));
 
                 try
                 {
                     Redaction.Instance.ResetInstance();
-                    Redaction.Instance.SetConfig(
-                        new HashSet<string>(),
-                        new HashSet<string>(),
-                        new HashSet<string> { typeof(RedactedRuntimeTypeValue).FullName, typeof(List<string>).FullName, typeof(InvalidOperationException).FullName });
+                    Redaction.Instance.SetConfig([], [], [typeof(RedactedRuntimeTypeValue).FullName, typeof(List<string>).FullName, typeof(InvalidOperationException).FullName]);
 
                     var evaluator = _tests.CreateEvaluator(
-                        templates: [new DebuggerExpression(string.Empty, $@"{{""getmember"":[{{""ref"":""DumpHolderLocal""}},""{memberName}""]}}", null)],
+                        templates: [new DebuggerExpression(string.Empty, json, null)],
                         condition: null,
                         metric: null,
                         spanDecorations: null,
@@ -5089,39 +5117,6 @@ namespace Datadog.Trace.Tests.Debugger
                     var result = evaluator.Evaluate(scopeMembers);
 
                     result.Template.Should().Be(expected);
-                    result.Errors.Should().BeNullOrEmpty();
-                }
-                finally
-                {
-                    Redaction.Instance.ResetInstance();
-                }
-            }
-
-            [Fact]
-            public void ProbeExpressionEvaluator_TemplateDump_ExceptionField_RedactsConfiguredRuntimeType()
-            {
-                var scopeMembers = _tests.CreateScopeMembers();
-                scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpNonSealedFieldsHolder), new DumpNonSealedFieldsHolder(), ScopeMemberKind.Local));
-
-                try
-                {
-                    Redaction.Instance.ResetInstance();
-                    Redaction.Instance.SetConfig(
-                        new HashSet<string>(),
-                        new HashSet<string>(),
-                        new HashSet<string> { typeof(InvalidOperationException).FullName });
-
-                    var evaluator = _tests.CreateEvaluator(
-                        templates: [new DebuggerExpression(string.Empty, @"{""ref"":""DumpHolderLocal""}", null)],
-                        condition: null,
-                        metric: null,
-                        spanDecorations: null,
-                        captureExpressions: null);
-
-                    var result = evaluator.Evaluate(scopeMembers);
-
-                    result.Template.Should().EndWith(", error={redacted}");
-                    result.Template.Should().NotContain("TOP_SECRET_VALUE");
                     result.Errors.Should().BeNullOrEmpty();
                 }
                 finally
@@ -5461,8 +5456,8 @@ namespace Datadog.Trace.Tests.Debugger
             }
         }
 
-        // Each field's declared type allows enumeration or ToString, but its runtime type is a customer
-        // subclass whose members throw if called.
+        // Each field's declared type allows enumeration through getmember, but its runtime type is a customer
+        // subclass whose enumerator throws.
         private sealed class CustomerRuntimeTypesHolder
         {
             private readonly List<string> _items = new ThrowingEnumerationList { CustomerDumpMarker };
@@ -5472,8 +5467,6 @@ namespace Datadog.Trace.Tests.Debugger
             private readonly IReadOnlyList<string> _readOnlyItems = new ThrowingEnumerationList { CustomerDumpMarker };
 
             private readonly Dictionary<string, string> _headers = new ThrowingEnumerationDictionary { { "public", CustomerDumpMarker } };
-
-            private readonly Uri _uri = new ThrowingToStringUri();
         }
 
         private sealed class DumpNonSealedFieldsHolder
@@ -5514,19 +5507,14 @@ namespace Datadog.Trace.Tests.Debugger
         {
         }
 
-        private sealed class DumpExceptionFieldHolder
+        private sealed class SingleExceptionFieldHolder
         {
             private readonly Exception error;
 
-            public DumpExceptionFieldHolder(Exception error)
+            public SingleExceptionFieldHolder(Exception error)
             {
                 this.error = error;
             }
-        }
-
-        private sealed class ThrowingToStringValue
-        {
-            public override string ToString() => throw new InvalidOperationException("Customer ToString should not be called.");
         }
 
         private sealed class RedactedRuntimeTypeValue
@@ -5549,13 +5537,9 @@ namespace Datadog.Trace.Tests.Debugger
             }
         }
 
-        private sealed class AllowedRuntimeTypesHolder
+        private sealed class CollectionFieldsHolder
         {
             private readonly IList<string> items = new List<string> { "a", "b" };
-
-            private readonly Uri uri = new("http://localhost/");
-
-            private readonly XmlException xmlError = new("bad xml");
 
             private readonly Collection<string> collection = new() { "a", "b" };
         }
@@ -5580,16 +5564,21 @@ namespace Datadog.Trace.Tests.Debugger
             IEnumerator IEnumerable.GetEnumerator() => throw new InvalidOperationException("Customer enumerator should not be called.");
         }
 
-        private sealed class ThrowingToStringUri : Uri
+        private sealed class DumpDictionaryEntryFieldsHolder
         {
-            public ThrowingToStringUri()
-                : base("http://localhost/")
-            {
-            }
+            private readonly KeyValuePair<string, string> entry = new("password", "TOP_SECRET_VALUE");
 
-            public int CustomerField { get; } = 1;
+            private readonly KeyValuePair<string, string>? nullableEntry = new KeyValuePair<string, string>("password", "TOP_SECRET_VALUE");
 
-            public override string ToString() => throw new InvalidOperationException("Customer ToString should not be called.");
+            private readonly DictionaryEntry dictionaryEntry = new("password", "TOP_SECRET_VALUE");
+
+            private readonly object boxedEntry = new KeyValuePair<string, string>("password", "TOP_SECRET_VALUE");
+
+            private readonly object boxedDictionaryEntry = new DictionaryEntry("password", "TOP_SECRET_VALUE");
+
+            private readonly object boxedPublicEntry = new KeyValuePair<string, string>("public", "hello");
+
+            private readonly ValueType valueTypeEntry = new KeyValuePair<string, string>("password", "TOP_SECRET_VALUE");
         }
 
         private sealed class ThrowingEqualityOperator

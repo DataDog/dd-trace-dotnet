@@ -46,47 +46,54 @@ Expressions: (
     var StringArg = (string)scopeMemberArray[18].Value;
     var CollectionArg = (List<string>)scopeMemberArray[19].Value;
     var NestedObjectArg = (DebuggerExpressionLanguageTests.TestStruct.NestedObject)scopeMemberArray[20].Value;
-    var $dd_el_result = !this.NullableNotNullValue.HasValue
-        ? "null"
-        : {
-            fieldsArray = ProbeExpressionParser<string>
-                .GetSafeFieldsForDump(
-                    this.NullableNotNullValue.GetType().GetFields(
-                        BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
-                .OrderBy(fieldInfo => fieldInfo.MetadataToken)
-                .ToArray();
-            fieldValues = new StringBuilder();
-            index = 0;
-            while (true)
-            {
-                if ((index < fieldsArray.Length) && (index < 5))
-                {
-                    fieldValues.Append(
-                        ProbeExpressionParser<string>.DumpObject(
-                            ProbeExpressionParser<string>.GetFieldValueForDump(fieldsArray[index], this.NullableNotNullValue),
-                            fieldsArray[index].FieldType,
-                            fieldsArray[index].Name,
-                            0));
-                    index++;
+    var $dd_el_result =
+    {
+        var dumpValue = this.NullableNotNullValue;
 
-                    if ((index < fieldsArray.Length) && (index < 5))
+        return (dumpValue == null)
+            ? "null"
+            : Redaction.IsRedactedRuntimeValue(dumpValue, typeof(Guid))
+                ? "{redacted}"
+                : {
+                    fieldsArray = ProbeExpressionParser<string>
+                        .GetSafeFieldsForDump(
+                            dumpValue.GetType().GetFields(
+                                BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                        .OrderBy(fieldInfo => fieldInfo.MetadataToken)
+                        .ToArray();
+                    fieldValues = new StringBuilder();
+                    index = 0;
+                    while (true)
                     {
-                        return fieldValues.Append(", ");
-                    }
-                }
-                else
-                {
-                    if (index < fieldsArray.Length)
-                    {
-                        return fieldValues.Append(", ...");
+                        if ((index < fieldsArray.Length) && (index < 5))
+                        {
+                            fieldValues.Append(
+                                ProbeExpressionParser<string>.DumpObject(
+                                    ProbeExpressionParser<string>.GetFieldValueForDump(fieldsArray[index], (object)dumpValue),
+                                    fieldsArray[index].FieldType,
+                                    fieldsArray[index].Name,
+                                    0));
+                            index++;
+
+                            if ((index < fieldsArray.Length) && (index < 5))
+                            {
+                                return fieldValues.Append(", ");
+                            }
+                        }
+                        else
+                        {
+                            if (index < fieldsArray.Length)
+                            {
+                                return fieldValues.Append(", ...");
+                            }
+
+                            break;
+                        }
                     }
 
-                    break;
-                }
-            }
-
-            return fieldValues.ToString();
-        };
+                    return fieldValues.ToString();
+                };
+    };
 
     return $dd_el_result;
 }
