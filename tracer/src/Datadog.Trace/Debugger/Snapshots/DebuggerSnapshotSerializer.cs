@@ -15,6 +15,7 @@ using System.Threading;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Helpers;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Utilities;
@@ -44,6 +45,19 @@ namespace Datadog.Trace.Debugger.Snapshots
             ref uint incompleteReasons)
         {
             using var cts = CreateCancellationTimeout();
+            Serialize(source, type, name, jsonWriter, limitInfo, cts, ref incompleteReasons);
+        }
+
+        [TestingAndPrivateOnly]
+        internal static void Serialize(
+            object source,
+            Type type,
+            string name,
+            JsonWriter jsonWriter,
+            CaptureLimitInfo limitInfo,
+            CancellationTokenSource cts,
+            ref uint incompleteReasons)
+        {
             var collectionsBeingSerialized = new HashSet<object>(ObjectReferenceEqualityComparer.Instance);
             SerializeInternal(source, type, jsonWriter, cts, currentDepth: 0, name, fieldsOnly: false, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
         }
@@ -213,21 +227,25 @@ namespace Datadog.Trace.Debugger.Snapshots
             else if (callToString)
             {
                 jsonWriter.WritePropertyName("value");
-                var stringValue = source.ToString();
-                if (stringValue is not null && stringValue.Length > limitInfo.MaxLength)
-                {
-                    DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.StringLength);
-                    jsonWriter.WriteValue(stringValue.Substring(0, limitInfo.MaxLength));
-                    jsonWriter.WritePropertyName("truncated");
-                    jsonWriter.WriteValue(true);
-                }
-                else
-                {
-                    jsonWriter.WriteValue(stringValue);
-                }
+                WriteStringValue(jsonWriter, source.ToString(), limitInfo, ref incompleteReasons);
             }
 
             return opened;
+        }
+
+        private static void WriteStringValue(JsonWriter jsonWriter, string stringValue, CaptureLimitInfo limitInfo, ref uint incompleteReasons)
+        {
+            if (stringValue is not null && stringValue.Length > limitInfo.MaxLength)
+            {
+                DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.StringLength);
+                jsonWriter.WriteValue(stringValue.Substring(0, limitInfo.MaxLength));
+                jsonWriter.WritePropertyName("truncated");
+                jsonWriter.WriteValue(true);
+            }
+            else
+            {
+                jsonWriter.WriteValue(stringValue);
+            }
         }
 
         private static void SerializeInstanceFieldsInternal(
@@ -401,6 +419,13 @@ namespace Datadog.Trace.Debugger.Snapshots
                 jsonWriter.WriteStartArray();
                 arrayOpened = true;
 
+                if (TryWritePrimitiveArrayElements(source, jsonWriter, cts, limitInfo, currentDepth, out var writtenCount, out var timedOut, ref incompleteReasons))
+                {
+                    // finally closes the array and writes the reason.
+                    notCapturedReason = GetCollectionNotCapturedReason(enumerableInfo, collectionCount, writtenCount, enumerationCompleted: writtenCount == collectionCount, timedOut, limitInfo);
+                    return;
+                }
+
                 var enumeratedItemCount = 0;
                 var enumerationCompleted = false;
                 var stoppedByTimeout = false;
@@ -481,20 +506,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                 }
 
                 // Track the reason but don't write yet if we're still inside the array.
-                if (stoppedByTimeout && enumeratedItemCount < collectionCount)
-                {
-                    notCapturedReason = NotCapturedReason.timeout;
-                }
-                else if (enumerableInfo.WasTruncated)
-                {
-                    notCapturedReason = NotCapturedReason.collectionSize;
-                }
-                else if (!enumerationCompleted &&
-                         enumeratedItemCount >= limitInfo.MaxCollectionSize &&
-                         enumeratedItemCount < collectionCount)
-                {
-                    notCapturedReason = NotCapturedReason.collectionSize;
-                }
+                notCapturedReason = GetCollectionNotCapturedReason(enumerableInfo, collectionCount, enumeratedItemCount, enumerationCompleted, stoppedByTimeout, limitInfo);
             }
             catch (InvalidOperationException e)
             {
@@ -536,6 +548,34 @@ namespace Datadog.Trace.Debugger.Snapshots
                     disposable.Dispose();
                 }
             }
+        }
+
+        private static NotCapturedReason? GetCollectionNotCapturedReason(
+            SupportedEnumerableInfo enumerableInfo,
+            int collectionCount,
+            int enumeratedItemCount,
+            bool enumerationCompleted,
+            bool stoppedByTimeout,
+            CaptureLimitInfo limitInfo)
+        {
+            if (stoppedByTimeout && enumeratedItemCount < collectionCount)
+            {
+                return NotCapturedReason.timeout;
+            }
+
+            if (enumerableInfo.WasTruncated)
+            {
+                return NotCapturedReason.collectionSize;
+            }
+
+            if (!enumerationCompleted &&
+                enumeratedItemCount >= limitInfo.MaxCollectionSize &&
+                enumeratedItemCount < collectionCount)
+            {
+                return NotCapturedReason.collectionSize;
+            }
+
+            return null;
         }
 
         private static bool SerializeKeyValuePair(
