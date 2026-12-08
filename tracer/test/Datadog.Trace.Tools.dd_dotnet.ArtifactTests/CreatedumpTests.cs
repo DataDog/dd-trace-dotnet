@@ -343,11 +343,12 @@ public class CreatedumpTests : ConsoleTestHelper
         {
             report["error"]!["message"].Value<string>().Should().Be("Process was terminated with SEGV_MAPERR (SIGSEGV)");
 
-            // The CLR passes the fault address since .NET 6.0.16, 7.0.5 and 8.0
+            // The CLR passes the fault address since .NET 6.0.16, 7.0.5 and 8.0.
+            // CrashProcess (CrashReportingLinux.cpp) faults at this address, above 4 GiB.
             var version = Environment.Version;
             if (version >= new Version(7, 0, 5) || (version.Major == 6 && version >= new Version(6, 0, 16)))
             {
-                report["sig_info"]["si_addr"].Value<string>().Should().MatchRegex("^0x[0-9a-f]{16}$");
+                report["sig_info"]["si_addr"].Value<string>().Should().Be("0x0000123456789000");
             }
 
             // All the mappings of the crashed process, anonymous ones (no path) included.

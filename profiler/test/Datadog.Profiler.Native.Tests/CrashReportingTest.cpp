@@ -247,11 +247,15 @@ TEST(CrashReportingTest, CheckMergedCallstackButNoFusionBetweenNativeAndManaged)
 
 #ifdef LINUX
 
+#include "ScopeFinalizer.h"
 #include "shared/src/native-src/dd_filesystem.hpp"
 
+#include <csignal>
 #include <fstream>
 #include <memory>
 #include <sstream>
+#include <sys/prctl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 // Writes the crash report to a file and returns the file content (JSON)
@@ -329,38 +333,84 @@ TEST(CrashReportingTest, SetSignalInfoIgnoresAddressOfSiKernelSignal)
     ASSERT_EQ(report.find("si_addr"), std::string::npos) << report;
 }
 
-TEST(CrashReportingTest, ReportHasAllMappings)
+// The lines of the mappings file of the report (JSON): files["/proc/self/maps"], an array of strings.
+// Only the \" and \\ escapes are handled: enough for the lines of /proc/<pid>/maps in these tests.
+static std::vector<std::string> GetReportMappings(std::string const& report)
 {
-    std::unique_ptr<CrashReporting> crashReporting(CrashReporting::Create(getpid()));
-    ASSERT_EQ(crashReporting->Initialize(), 0);
-
-    auto report = WriteCrashReport(*crashReporting);
-    ASSERT_NE(report.find("\"/proc/self/maps\": ["), std::string::npos) << report;
-
-    // The report has the mappings of the test executable, and anonymous mappings
-    auto executable = fs::read_symlink("/proc/self/exe").string();
-    auto executableMappings = 0;
-    auto anonymousMappings = 0;
-
-    std::ifstream maps("/proc/self/maps");
-    std::string line;
-    while (std::getline(maps, line))
+    std::vector<std::string> lines;
+    auto position = report.find("\"/proc/self/maps\": [");
+    if (position == std::string::npos)
     {
-        auto isInReport = report.find("\"" + line + "\"") != std::string::npos;
-
-        if (line.find(executable) != std::string::npos)
-        {
-            ASSERT_TRUE(isInReport) << line;
-            executableMappings++;
-        }
-        else if (isInReport && line.find_first_of("/[") == std::string::npos)
-        {
-            // Some anonymous mappings may have changed since the report was created: count the ones in the report
-            anonymousMappings++;
-        }
+        return lines;
     }
 
-    ASSERT_GT(executableMappings, 0);
-    ASSERT_GT(anonymousMappings, 0) << report;
+    position = report.find('[', position);
+    while ((position = report.find_first_of("\"]", position + 1)) != std::string::npos && report[position] == '"')
+    {
+        std::string line;
+        for (position++; position < report.size() && report[position] != '"'; position++)
+        {
+            if (report[position] == '\\')
+            {
+                position++;
+            }
+
+            line += report[position];
+        }
+
+        lines.push_back(std::move(line));
+    }
+
+    return lines;
+}
+
+TEST(CrashReportingTest, ReportHasAllMappings)
+{
+    // The mappings of a child process that waits do not change: the test reads them again after the report
+    int pipeFds[2];
+    ASSERT_EQ(pipe(pipeFds), 0);
+
+    auto child = fork();
+    ASSERT_NE(child, -1);
+
+    if (child == 0)
+    {
+        // Only async-signal-safe calls: the test process may have other threads
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        char ready = 1;
+        if (write(pipeFds[1], &ready, 1) == 1)
+        {
+            pause();
+        }
+
+        _exit(0);
+    }
+
+    on_leave
+    {
+        kill(child, SIGKILL);
+        waitpid(child, nullptr, 0);
+    };
+
+    close(pipeFds[1]);
+    char ready = 0;
+    auto readCount = read(pipeFds[0], &ready, 1);
+    close(pipeFds[0]);
+    ASSERT_EQ(readCount, 1);
+
+    std::unique_ptr<CrashReporting> crashReporting(CrashReporting::Create(child));
+    ASSERT_EQ(crashReporting->Initialize(), 0);
+    auto report = WriteCrashReport(*crashReporting);
+
+    std::vector<std::string> expectedLines;
+    std::ifstream maps("/proc/" + std::to_string(child) + "/maps");
+    for (std::string line; std::getline(maps, line);)
+    {
+        expectedLines.push_back(line);
+    }
+
+    // Every line, in order
+    ASSERT_FALSE(expectedLines.empty());
+    ASSERT_EQ(GetReportMappings(report), expectedLines);
 }
 #endif

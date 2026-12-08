@@ -19,6 +19,7 @@
 #include <string.h>
 #include <sys/ptrace.h>
 #include <sys/wait.h>
+#include <thread>
 
 extern "C"
 {
@@ -85,6 +86,18 @@ int32_t CrashReportingLinux::Initialize()
     }
 
     return result;
+}
+
+int32_t CrashReportingLinux::CrashProcess()
+{
+    std::thread crashThread([]() {
+        // A fault at a known unmapped address above 4 GiB: the NativeCrash artifact test checks sig_info.si_addr.
+        // The address is canonical on x64: else the fault is a general protection fault, reported without address.
+        *reinterpret_cast<volatile char*>(0x0000123456789000) = 0;
+    });
+
+    crashThread.join();
+    return 0; // If we get there, we failed to crash
 }
 
 const ModuleInfo* CrashReportingLinux::FindModule(uintptr_t ip)

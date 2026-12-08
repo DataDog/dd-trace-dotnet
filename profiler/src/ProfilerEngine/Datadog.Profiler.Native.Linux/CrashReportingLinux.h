@@ -28,6 +28,7 @@ public:
     ~CrashReportingLinux() override;
 
     int32_t Initialize() override;
+    int32_t CrashProcess() override;
 
 private:
     std::vector<std::pair<int32_t, std::string>> GetThreads() override;
