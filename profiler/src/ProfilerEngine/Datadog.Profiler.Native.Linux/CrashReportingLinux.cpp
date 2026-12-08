@@ -19,7 +19,6 @@
 #include <string.h>
 #include <sys/ptrace.h>
 #include <sys/wait.h>
-#include <thread>
 
 extern "C"
 {
@@ -90,13 +89,12 @@ int32_t CrashReportingLinux::Initialize()
 
 int32_t CrashReportingLinux::CrashProcess()
 {
-    std::thread crashThread([]() {
-        // A fault at a known unmapped address above 4 GiB: the NativeCrash artifact test checks sig_info.si_addr.
-        // The address is canonical on x64: else the fault is a general protection fault, reported without address.
-        *reinterpret_cast<volatile char*>(0x0000123456789000) = 0;
-    });
-
-    crashThread.join();
+    // A fault at a known unmapped address above 4 GiB: the NativeCrash artifact test checks sig_info.si_addr.
+    // The address is canonical on x64: else the fault is a general protection fault, reported without address.
+    // The fault happens on the calling thread, which must be a thread that the CLR knows: NativeCrash calls this from
+    // managed code. On a thread that it does not know, .NET 6 and 7 crash again before they start createdump, because
+    // EESocketCleanupHelper uses GetThread(), null there.
+    *reinterpret_cast<volatile char*>(0x0000123456789000) = 0;
     return 0; // If we get there, we failed to crash
 }
 
