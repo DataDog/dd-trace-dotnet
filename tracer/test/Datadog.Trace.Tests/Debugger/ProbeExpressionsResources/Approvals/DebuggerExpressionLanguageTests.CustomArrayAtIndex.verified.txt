@@ -56,7 +56,10 @@ Expressions: (
                 dumpValue,
                 typeof(DebuggerExpressionLanguageTests.TestStruct.NestedObject))
                 ? "{redacted}"
-                : {
+                : ProbeExpressionParser<string>.DumpKeyValueCollection(
+                    dumpValue,
+                    typeof(DebuggerExpressionLanguageTests.TestStruct.NestedObject)) ??
+                {
                     fieldsArray = ProbeExpressionParser<string>
                         .GetSafeFieldsForDump(
                             dumpValue.GetType().GetFields(

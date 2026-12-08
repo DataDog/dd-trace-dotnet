@@ -38,6 +38,11 @@ using Xunit;
 #if NET8_0_OR_GREATER
 using System.Collections.Frozen;
 #endif
+#if !NETFRAMEWORK
+using System.Net.Http;
+using System.Net.Http.Headers;
+using Microsoft.Extensions.Logging;
+#endif
 
 namespace Datadog.Trace.Tests.Debugger
 {
@@ -111,7 +116,7 @@ namespace Datadog.Trace.Tests.Debugger
             yield return [new Hashtable { { "password", secret }, { "public", "hello" } }];
         }
 
-        public static IEnumerable<object[]> DictionaryInterfaceFieldHolders()
+        public static IEnumerable<object[]> DictionaryFieldHolders()
         {
             const string secret = "TOP_SECRET_VALUE";
             object[] holders =
@@ -126,7 +131,30 @@ namespace Datadog.Trace.Tests.Debugger
                 yield return [holder, GetMemberHeaders];
                 yield return [holder, DumpTarget];
             }
+
+            // SortedList keeps its keys and values in arrays, which a field dump would print without key redaction.
+            yield return [new DumpFieldHolder<object>(new SortedList<string, string> { { "password", secret }, { "public", "hello" } }), GetMemberHeaders];
+            yield return [new DumpFieldHolder<IEnumerable<KeyValuePair<string, string>>>(new SortedList<string, string> { { "password", secret }, { "public", "hello" } }), GetMemberHeaders];
+            yield return [new DumpFieldHolder<ICloneable>(new SortedList { { "password", secret }, { "public", "hello" } }), GetMemberHeaders];
         }
+
+#if !NETFRAMEWORK
+        public static IEnumerable<object[]> UnsupportedMicrosoftKeyValueCollections()
+        {
+            var logState = LogStateCapturingLogger.CaptureState();
+            yield return [logState, DumpTarget, logState.GetType()];
+            yield return [new DumpFieldHolder<object>(logState), GetMemberHeaders, typeof(object)];
+            yield return [new DumpFieldHolder<HttpRequestHeaders>(new HttpRequestMessage().Headers), GetMemberHeaders, typeof(HttpRequestHeaders)];
+#if NET8_0_OR_GREATER
+            var frozen = new Dictionary<string, string> { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } }.ToFrozenDictionary();
+            yield return [new DumpFieldHolder<object>(frozen), GetMemberHeaders, typeof(object)];
+            yield return [new DumpFieldHolder<IEnumerable<KeyValuePair<string, string>>>(frozen), GetMemberHeaders, typeof(IEnumerable<KeyValuePair<string, string>>)];
+
+            // A Nullable shows its underlying type's name.
+            yield return [new DumpFieldHolder<HttpHeadersNonValidated?>(new HttpRequestMessage().Headers.NonValidated), GetMemberHeaders, typeof(HttpHeadersNonValidated)];
+#endif
+        }
+#endif
 
         public static IEnumerable<object[]> IndexerArgumentsImplicitlyConvertibleToInt32()
         {
@@ -3745,10 +3773,7 @@ namespace Datadog.Trace.Tests.Debugger
         {
             // With getmember the expression keeps the declared IDictionary type, so only the runtime
             // IsSupportedDictionary check keeps the custom enumerator from running.
-            var customDictionary = new EnumeratorTrackingDictionary { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } };
-            var holder = new DumpCustomIDictionaryFieldHolder(customDictionary);
-            var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpCustomIDictionaryFieldHolder), holder, ScopeMemberKind.Local));
+            var customDictionary = new EnumeratorTrackingDictionary();
 
             var result = EvaluateTemplateOnTarget(new DumpIDictionaryFieldHolder(customDictionary), expression);
 
@@ -3792,8 +3817,8 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Theory]
-        [MemberData(nameof(DictionaryInterfaceFieldHolders))]
-        public void ProbeExpressionEvaluator_TemplateDump_DictionaryInterfaceField_RedactsSensitiveValues(object holder, string expression)
+        [MemberData(nameof(DictionaryFieldHolders))]
+        public void ProbeExpressionEvaluator_TemplateDump_DictionaryField_RedactsSensitiveValues(object holder, string expression)
         {
             var result = EvaluateTemplateOnTarget(holder, expression);
 
@@ -3820,6 +3845,36 @@ namespace Datadog.Trace.Tests.Debugger
             result.Template.Should().Be("value=" + fieldPrefix + renderedType.FullName);
             result.Errors.Should().BeNullOrEmpty();
         }
+
+#if NET8_0_OR_GREATER
+        [Theory]
+        [InlineData(true, DumpTarget, "")]
+        [InlineData(false, GetMemberHeaders, "")]
+        [InlineData(false, DumpTarget, "headers=")]
+        public void ProbeExpressionEvaluator_TemplateDump_UnsupportedMicrosoftDictionary_RendersTypeName(bool dumpDictionary, string expression, string fieldPrefix)
+        {
+            // FrozenDictionary keeps its values in an array field, which a field dump would print without key redaction.
+            var dictionary = new Dictionary<string, string> { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } }.ToFrozenDictionary();
+            var renderedType = dumpDictionary ? dictionary.GetType() : typeof(IReadOnlyDictionary<string, string>);
+
+            var result = EvaluateTemplateOnTarget(dumpDictionary ? dictionary : new DumpGenericIReadOnlyDictionaryFieldHolder(dictionary), expression);
+
+            result.Template.Should().Be("value=" + fieldPrefix + renderedType.FullName);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+#endif
+
+#if !NETFRAMEWORK
+        [Theory]
+        [MemberData(nameof(UnsupportedMicrosoftKeyValueCollections))]
+        public void ProbeExpressionEvaluator_TemplateDump_UnsupportedMicrosoftKeyValueCollection_RendersTypeName(object target, string expression, Type renderedType)
+        {
+            var result = EvaluateTemplateOnTarget(target, expression);
+
+            result.Template.Should().Be("value=" + renderedType.FullName);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+#endif
 
         [Theory]
         [InlineData("_items")]
@@ -5023,33 +5078,17 @@ namespace Datadog.Trace.Tests.Debugger
             }
 
             [Theory]
-            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""customMap""]}", "{redacted}")]
-            [InlineData(@"{""ref"":""DumpHolderLocal""}", "customMap={redacted}")]
+            [InlineData(GetMemberHeaders, "value={redacted}")]
+            [InlineData(DumpTarget, "value=headers={redacted}")]
             public void ProbeExpressionEvaluator_TemplateDump_IDictionaryField_RedactsConfiguredCustomRuntimeType(string json, string expected)
             {
                 var customDictionary = new EnumeratorTrackingDictionary();
 
-                var result = EvaluateWithRedactedType(typeof(EnumeratorTrackingDictionary), new DumpIDictionaryFieldHolder(customDictionary), GetMemberHeaders);
+                var result = EvaluateWithRedactedType(typeof(EnumeratorTrackingDictionary), new DumpIDictionaryFieldHolder(customDictionary), json);
 
-                    var evaluator = _tests.CreateEvaluator(
-                        templates: [new DebuggerExpression(string.Empty, json, null)],
-                        condition: null,
-                        metric: null,
-                        spanDecorations: null,
-                        captureExpressions: null);
-
-                    var result = evaluator.Evaluate(scopeMembers);
-
-                    customDictionary.GetEnumeratorCallCount.Should().Be(0);
-                    result.Template.Should().Be(expected);
-                    result.Template.Should().NotContain("hello");
-                    result.Template.Should().NotContain("GetEnumeratorCallCount");
-                    result.Errors.Should().BeNullOrEmpty();
-                }
-                finally
-                {
-                    Redaction.Instance.ResetInstance();
-                }
+                customDictionary.GetEnumeratorCallCount.Should().Be(0);
+                result.Template.Should().Be(expected);
+                result.Errors.Should().BeNullOrEmpty();
             }
 
             [Fact]
@@ -5073,20 +5112,6 @@ namespace Datadog.Trace.Tests.Debugger
 
                 result.Template.Should().Be("value=headers={redacted}");
                 result.Errors.Should().BeNullOrEmpty();
-            }
-
-            private ExpressionEvaluationResult EvaluateWithRedactedType(Type redactedType, object target, string json)
-            {
-                Redaction.Instance.ResetInstance();
-                try
-                {
-                    Redaction.Instance.SetConfig([], [], [redactedType.FullName]);
-                    return _tests.EvaluateTemplateOnTarget(target, json);
-                }
-                finally
-                {
-                    Redaction.Instance.ResetInstance();
-                }
             }
 
             [Theory]
@@ -5118,6 +5143,20 @@ namespace Datadog.Trace.Tests.Debugger
 
                     result.Template.Should().Be(expected);
                     result.Errors.Should().BeNullOrEmpty();
+                }
+                finally
+                {
+                    Redaction.Instance.ResetInstance();
+                }
+            }
+
+            private ExpressionEvaluationResult EvaluateWithRedactedType(Type redactedType, object target, string json)
+            {
+                Redaction.Instance.ResetInstance();
+                try
+                {
+                    Redaction.Instance.SetConfig([], [], [redactedType.FullName]);
+                    return _tests.EvaluateTemplateOnTarget(target, json);
                 }
                 finally
                 {
@@ -5594,21 +5633,41 @@ namespace Datadog.Trace.Tests.Debugger
             public override int GetHashCode() => _value;
         }
 
-        private sealed class DumpCustomIDictionaryFieldHolder
-        {
-            private readonly IDictionary customMap;
-
-            public DumpCustomIDictionaryFieldHolder(IDictionary customMap)
-            {
-                this.customMap = customMap;
-            }
-        }
-
         private sealed class DumpGenericIDictionaryFieldHolder
         {
             private readonly IDictionary<string, string> headers;
 
             public DumpGenericIDictionaryFieldHolder(IDictionary<string, string> headers)
+            {
+                this.headers = headers;
+            }
+        }
+
+#if !NETFRAMEWORK
+        private sealed class LogStateCapturingLogger : ILogger
+        {
+            private object _state;
+
+            public static object CaptureState()
+            {
+                var logger = new LogStateCapturingLogger();
+                logger.LogInformation("Signing in with {password}", "TOP_SECRET_VALUE");
+                return logger._state;
+            }
+
+            public IDisposable BeginScope<TState>(TState state) => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception, Func<TState, Exception, string> formatter) => _state = state;
+        }
+#endif
+
+        private sealed class DumpFieldHolder<TField>
+        {
+            private readonly TField headers;
+
+            public DumpFieldHolder(TField headers)
             {
                 this.headers = headers;
             }

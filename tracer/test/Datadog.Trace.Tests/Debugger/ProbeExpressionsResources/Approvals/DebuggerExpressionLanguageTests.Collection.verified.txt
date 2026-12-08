@@ -93,7 +93,8 @@ Expressions: (
 
                         return itemValues.ToString();
                     }
-                    : {
+                    : ProbeExpressionParser<string>.DumpKeyValueCollection(dumpValue, typeof(List<string>)) ??
+                    {
                         fieldsArray = ProbeExpressionParser<string>
                             .GetSafeFieldsForDump(
                                 dumpValue.GetType().GetFields(
