@@ -19,7 +19,7 @@ internal interface IServiceBusSender : ITransportSender
     object InnerSender { get; }
 }
 
-internal interface IServiceBusConnection
+internal interface IServiceBusConnection : IDuckType
 {
     Uri ServiceEndpoint { get; }
 }

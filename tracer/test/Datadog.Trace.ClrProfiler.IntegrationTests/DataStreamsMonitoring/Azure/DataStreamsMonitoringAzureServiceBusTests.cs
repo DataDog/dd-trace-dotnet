@@ -4,7 +4,6 @@
 // </copyright>
 
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using Datadog.Trace.Configuration;
@@ -53,7 +52,7 @@ public class DataStreamsMonitoringAzureServiceBusTests : TestHelper
             var settings = VerifyHelper.GetSpanVerifierSettings();
             settings.UseParameters(packageVersion);
             settings.AddDataStreamsScrubber();
-            await Verifier.Verify(PayloadsToPoints(agent.DataStreams), settings)
+            await Verifier.Verify(agent.DataStreams.PayloadsToPoints(), settings)
                           .UseFileName($"{nameof(DataStreamsMonitoringAzureServiceBusTests)}.{nameof(HandleProduceAndConsume)}")
                           .DisableRequireUniquePrefix();
         }
@@ -79,64 +78,6 @@ public class DataStreamsMonitoringAzureServiceBusTests : TestHelper
             spans.Should().HaveCount(23);
             var taggedSpans = spans.Where(s => s.Tags.ContainsKey("pathway.hash"));
             taggedSpans.Should().HaveCount(9); // 4 messages published, 5 messages consumed
-        }
-    }
-
-    private static IList<MockDataStreamsStatsPoint> PayloadsToPoints(IImmutableList<MockDataStreamsPayload> payloads)
-    {
-        var points = new List<MockDataStreamsStatsPoint>();
-        foreach (var payload in payloads)
-        {
-            foreach (var bucket in payload.Stats)
-            {
-                if (bucket.Stats != null)
-                {
-                    points.AddRange(bucket.Stats);
-                }
-            }
-        }
-
-        return points
-               .OrderBy(s => GetRootHashName(s, points))
-               .ThenBy(s => GetHashDepth(s, points))
-               .ThenBy(s => s.Hash)
-               .ThenBy(s => s.TimestampType)
-               .ToList();
-
-        static ulong GetRootHashName(MockDataStreamsStatsPoint point, IReadOnlyCollection<MockDataStreamsStatsPoint> allPoints)
-        {
-            while (point.ParentHash != 0)
-            {
-                var parent = allPoints.FirstOrDefault(x => x.Hash == point.ParentHash);
-                if (parent is null)
-                {
-                    // no span with the given Parent Id, so treat this one as the root instead
-                    break;
-                }
-
-                point = parent;
-            }
-
-            return point.Hash;
-        }
-
-        static int GetHashDepth(MockDataStreamsStatsPoint point, IReadOnlyCollection<MockDataStreamsStatsPoint> allPoints)
-        {
-            var depth = 0;
-            while (point.ParentHash != 0)
-            {
-                var parent = allPoints.FirstOrDefault(x => x.Hash == point.ParentHash);
-                if (parent is null)
-                {
-                    // no span with the given Parent Id, so treat this one as the root instead
-                    break;
-                }
-
-                point = parent;
-                depth++;
-            }
-
-            return depth;
         }
     }
 }
