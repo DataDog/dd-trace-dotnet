@@ -10,11 +10,13 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
+using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Sampling;
+using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Tests.Util;
 using FluentAssertions;
@@ -503,17 +505,63 @@ namespace Datadog.Trace.Tests
             span.Status.Should().Be(Status.Error.WithDescription("overridden"));
             span.GetTag(Tags.ErrorMsg).Should().Be("overridden");
 
-            // Direct reassignment allows transitioning out of Ok or Error without OTel lock-in
+            // Direct reassignment allows transitioning out of Ok or Error without OTel lock-in;
+            // under Datadog semantics, clearing Error preserves the previous description in Tags.ErrorMsg.
             span.SetStatus(Status.Ok);
             span.Status.Should().Be(Status.Ok);
+            span.Status.Description.Should().BeNull();
             span.Error.Should().BeFalse();
-            span.GetTag(Tags.ErrorMsg).Should().BeNull();
+            span.GetTag(Tags.ErrorMsg).Should().Be("overridden");
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("overridden");
 
             span.SetStatus(Status.Error, "failed again");
             span.SetStatus(Status.Unset);
             span.Status.Should().Be(Status.Unset);
+            span.Status.Description.Should().BeNull();
             span.Error.Should().BeFalse();
-            span.GetTag(Tags.ErrorMsg).Should().BeNull();
+            span.GetTag(Tags.ErrorMsg).Should().Be("failed again");
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("failed again");
+        }
+
+        [Theory]
+        [CombinatorialData]
+        public void SetStatus_TransitionFromErrorToNonError_PreservesErrorMsgOnlyInDatadogSemantics(
+            bool openTelemetrySemanticsEnabled,
+            bool transitionToOk)
+        {
+            var span = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+            span.SetStatus(Status.Error, "boom");
+
+            var targetStatus = transitionToOk ? Status.Ok : Status.Unset;
+            span.SetStatus(targetStatus);
+
+            span.Status.Should().Be(targetStatus);
+            span.Status.Description.Should().BeNull();
+            span.Error.Should().BeFalse();
+
+            var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
+            var traceChunk = new TraceChunkModel(new SpanCollection([span]));
+            byte[] bytes = [];
+            var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
+            var serialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
+
+            serialized.Should().ContainSingle();
+            serialized[0].Error.Should().Be(0);
+
+            if (openTelemetrySemanticsEnabled)
+            {
+                span.GetTag(Tags.ErrorMsg).Should().BeNull();
+                span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+                CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(0);
+                serialized[0].Tags.Should().NotContainKey(Tags.ErrorMsg);
+            }
+            else
+            {
+                span.GetTag(Tags.ErrorMsg).Should().Be("boom");
+                span.Tags.GetTag(Tags.ErrorMsg).Should().Be("boom");
+                CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(1);
+                serialized[0].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("boom");
+            }
         }
 
         [Fact]
@@ -538,11 +586,13 @@ namespace Datadog.Trace.Tests
             ispan.Error = true;
             span.Status.Should().Be(Status.Error.WithDescription("prior message"));
 
-            // Setting Error = false clears Error to Unset
+            // Setting Error = false clears Error to Unset and preserves error.msg in Tags under Datadog semantics
             ispan.Error = false;
             span.Error.Should().BeFalse();
             span.Status.Should().Be(Status.Unset);
-            span.GetTag(Tags.ErrorMsg).Should().BeNull();
+            span.Status.Description.Should().BeNull();
+            span.GetTag(Tags.ErrorMsg).Should().Be("prior message");
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("prior message");
 
             // Setting Error = false does not overwrite Status.Ok
             span.SetStatus(Status.Ok);
@@ -672,6 +722,48 @@ namespace Datadog.Trace.Tests
             ev.Attributes.Should().Contain(a => a.Key == "exception.type" && (string)a.Value == exception.GetType().ToString());
             ev.Attributes.Should().Contain(a => a.Key == "exception.message" && (string)a.Value == exception.Message);
             ev.Attributes.Should().Contain(a => a.Key == "exception.stacktrace" && (string)a.Value == exception.ToString());
+        }
+
+        private static int CountMetaKeyOccurrences(byte[] bytes, int length, string targetKey)
+        {
+            var offset = 0;
+            var spanCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadArrayHeader(bytes, offset, out var readSize);
+            offset += readSize;
+            var occurrences = 0;
+
+            for (var s = 0; s < spanCount; s++)
+            {
+                var fieldCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadMapHeader(bytes, offset, out readSize);
+                offset += readSize;
+                for (var f = 0; f < fieldCount; f++)
+                {
+                    var fieldName = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadString(bytes, offset, out readSize);
+                    offset += readSize;
+                    if (fieldName == "meta")
+                    {
+                        var metaCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadMapHeader(bytes, offset, out readSize);
+                        offset += readSize;
+                        for (var m = 0; m < metaCount; m++)
+                        {
+                            var metaKey = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadString(bytes, offset, out readSize);
+                            offset += readSize;
+                            if (metaKey == targetKey)
+                            {
+                                occurrences++;
+                            }
+
+                            offset += Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadNextBlock(bytes, offset);
+                        }
+                    }
+                    else
+                    {
+                        offset += Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadNextBlock(bytes, offset);
+                    }
+                }
+            }
+
+            offset.Should().Be(length);
+            return occurrences;
         }
 
         private static Span CreateSpan(bool openTelemetrySemanticsEnabled = false)

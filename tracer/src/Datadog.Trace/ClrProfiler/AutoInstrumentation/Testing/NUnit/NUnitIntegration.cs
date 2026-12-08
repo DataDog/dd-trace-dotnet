@@ -98,6 +98,7 @@ internal static class NUnitIntegration
 
         span.SetStatus(Status.Unset);
         span.SetTag(Tags.ErrorType, null);
+        span.SetTag(Tags.ErrorMsg, null);
         span.SetTag(Tags.ErrorStack, null);
     }
 
