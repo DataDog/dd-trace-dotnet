@@ -174,6 +174,8 @@ var timeout = source.GetInt32(ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsTi
 
 **Note:** The generated constants are in the `Datadog.Trace.Configuration` namespace.
 
+If the new key overrides an existing one, record the existing key's effective value in telemetry with `ConfigurationOrigins.Calculated` (see CONV-1.6 in [Codebase-Conventions.md](../for-ai/Coding-Requirements/Codebase-Conventions.md)).
+
 ### Syntax Analyzers
 
 The codebase includes Roslyn analyzers that enforce the use of configuration keys from the `ConfigurationKeys` classes:
