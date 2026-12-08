@@ -400,6 +400,28 @@ namespace Datadog.Trace.Tests.Debugger
 
             allocated.Should().Be(0);
         }
+
+        [Fact]
+        public void LongCompilerGeneratedSourceName_DoesNotAllocate()
+        {
+            var redaction = new Redaction();
+            var name = "<" + new string('x', Redaction.MaxCachedNameLength) + ">P";
+            const int Iterations = 1000;
+
+            // The first call may log that the name is too long to cache.
+            var redacted = redaction.IsRedactedKeyword(name);
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < Iterations; i++)
+            {
+                redacted |= redaction.IsRedactedKeyword(name);
+            }
+
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            redacted.Should().BeFalse();
+            allocated.Should().Be(0);
+        }
 #endif
 
         [Fact]
@@ -413,6 +435,8 @@ namespace Datadog.Trace.Tests.Debugger
             redaction.IsRedactedKeyword(identifier).Should().BeTrue();
             redaction.IsRedactedKeyword(identifier.ToUpperInvariant()).Should().BeTrue();
             redaction.IsRedactedKeyword(identifier + "x").Should().BeFalse();
+            redaction.IsRedactedKeyword("<" + identifier + ">P").Should().BeTrue();
+            redaction.IsRedactedDataKey("<>3__" + identifier).Should().BeTrue();
         }
 
         [Fact]
@@ -545,11 +569,14 @@ namespace Datadog.Trace.Tests.Debugger
         [InlineData("<>3__password", true)]
         [InlineData("<password>P", true)]
         [InlineData("<password>i__Field", true)]
-        [InlineData("<>4__this", false)]
         [InlineData("<>1__state", false)]
-        public void IsRedactedKeyword_CompilerGeneratedFieldName_ChecksTheSourceName(string fieldName, bool expected)
+        [InlineData("<>", false)]
+        public void IsRedacted_CompilerGeneratedFieldName_ChecksTheSourceName(string fieldName, bool expected)
         {
-            new Redaction().IsRedactedKeyword(fieldName).Should().Be(expected);
+            var redaction = new Redaction();
+
+            redaction.IsRedactedKeyword(fieldName).Should().Be(expected);
+            redaction.IsRedactedDataKey(fieldName).Should().Be(expected);
         }
 
         [Fact]
@@ -562,9 +589,14 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void IsRedactedDataKey_CompilerGeneratedShape_ChecksTheWholeKey()
+        public void IsRedactedKeyword_StateMachineFieldWithoutSourceName_IsNotCheckedBySuffix()
         {
-            new Redaction().IsRedactedDataKey("<password>5__2").Should().BeFalse();
+            var redaction = new Redaction();
+            redaction.SetConfig(["state", "current"], [], []);
+
+            redaction.IsRedactedKeyword("<>1__state").Should().BeFalse();
+            redaction.IsRedactedKeyword("<>2__current").Should().BeFalse();
+            redaction.IsRedactedKeyword("<>3__state").Should().BeTrue();
         }
 
         [Fact]
