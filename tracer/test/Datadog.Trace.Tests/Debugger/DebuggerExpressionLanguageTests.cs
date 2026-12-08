@@ -4425,6 +4425,15 @@ namespace Datadog.Trace.Tests.Debugger
             [InlineData(@"{""gt"":[{""len"":{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}},0]}")]
             [InlineData(@"{""or"":[{""eq"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""x""]},true]}")]
             [InlineData(@"{""instanceof"":[{""ref"":""@exception""},""System.InvalidCastException""]}")]
+            [InlineData(@"{""gt"":[{""getmember"":[{""ref"":""PiiLocal""},""Age""]},30]}")]
+            [InlineData(@"{""not"":{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]}}")]
+            [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}")]
+            [InlineData(@"{""isEmpty"":{""filter"":[{""ref"":""RedactedListLocal""},{""isDefined"":""@it""}]}}")]
+            [InlineData(@"{""isEmpty"":{""filter"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}}")]
+            [InlineData(@"{""eq"":[{""getmember"":[{""index"":[{""ref"":""PublicListLocal""},{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]},""CustomKey""]},""x""]}")]
+            [InlineData(@"{""isDefined"":{""index"":[{""ref"":""RedactedListLocal""},0]}}")]
+            [InlineData(@"{""eq"":[{""substring"":[""abcdef"",{""getmember"":[{""ref"":""PiiLocal""},""Age""]},3]},""abc""]}")]
+            [InlineData(@"{""eq"":[{""substring"":[""abcdef"",0,{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]},""abc""]}")]
             public void ProbeExpressionEvaluator_ConditionReadingRedactedType_IsRedactionError(string json)
             {
                 var result = Evaluate(new RedactedTarget { TestValue = Secret, CustomKey = Secret }, template: null, condition: json);
