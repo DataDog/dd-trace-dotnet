@@ -751,8 +751,8 @@ internal partial class ProbeExpressionParser<T>
         }
 
         // Wraps a check so it runs once per entry of the block: consumers are nested, and and/or short-circuits, so which
-        // guard runs first isn't known at compile time. A redaction in the root block is reported through the evaluation
-        // budget. One in a predicate only makes that item not match, so any skips it, filter drops it and all is false.
+        // guard runs first isn't known at compile time. A redaction marks the evaluation budget: the evaluator reports one
+        // in the root block as an error, and logs one in a predicate's block.
         internal BinaryExpression MemoizeCheck(Expression check)
         {
             var state = DeclareVariable(typeof(int), ProbeExpressionParserHelper.RedactionCheckStateVariableName);
