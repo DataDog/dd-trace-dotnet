@@ -4,6 +4,11 @@
     <TargetFrameworks>netcoreapp3.0;netcoreapp3.1;net5.0;net6.0;net7.0;net8.0;net9.0;net10.0;net11.0</TargetFrameworks>
   </PropertyGroup>
 
+  <!-- Opt-in second build that runs the runtime-async build of Samples.Probes.TestRuns, output side by side with the default build -->
+  <PropertyGroup Condition="'$(DD_RuntimeAsync)'=='true'">
+    <ArtifactsPivots>$(Configuration.ToLowerInvariant())_$(TargetFramework.ToLowerInvariant())_runtime_async</ArtifactsPivots>
+  </PropertyGroup>
+
   <!-- NETSDK1206 (.NET 8+ only): SQLitePCLRaw.lib.e_sqlite3 transitively declares deprecated alpine-* distribution-specific RIDs.
        Not actionable from our side; we don't author RID-specific assets in this project. -->
   <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
