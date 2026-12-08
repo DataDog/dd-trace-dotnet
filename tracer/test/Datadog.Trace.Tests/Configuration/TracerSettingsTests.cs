@@ -277,6 +277,16 @@ namespace Datadog.Trace.Tests.Configuration
         }
 
         [Theory]
+        [MemberData(nameof(BooleanTestCases), true)]
+        public void AwsEventBridgeV2InjectDatadogAttributeEnabled(string value, bool expected)
+        {
+            var source = CreateConfigurationSource((ConfigurationKeys.Aws.EventBridgeV2InjectDatadogAttributeEnabled, value));
+            var settings = new TracerSettings(source);
+
+            settings.AwsEventBridgeV2InjectDatadogAttributeEnabled.Should().Be(expected);
+        }
+
+        [Theory]
         [MemberData(nameof(Int32TestCases), 10)]
         public void StatsComputationInterval(string value, int expected)
         {
