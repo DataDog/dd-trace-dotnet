@@ -49,6 +49,18 @@ internal partial class ProbeExpressionParser<T>
         return field.IsLiteral ? StaticMemberSafety.GetRawConstantValue(field) : field.GetValue(field.IsStatic ? null : source);
     }
 
+    // IDictionary<,> and IReadOnlyDictionary<,> don't implement IDictionary, so IsTypeSupportIndex doesn't see them.
+    private static bool IsGenericDictionaryInterface(Type type)
+    {
+        if (!type.IsInterface || !type.IsGenericType)
+        {
+            return false;
+        }
+
+        var definition = type.GetGenericTypeDefinition();
+        return definition == typeof(IDictionary<,>) || definition == typeof(IReadOnlyDictionary<,>);
+    }
+
     private Expression DumpExpression(Expression expression, List<ParameterExpression> scopeMembers)
     {
         if (ShouldRedactValue(null, expression.Type))
@@ -85,6 +97,11 @@ internal partial class ProbeExpressionParser<T>
                         Expression.Constant(expression.Type.FullName))));
         }
 
+        if (IsDictionaryDumpType(expression.Type))
+        {
+            return DumpDictionaryExpression(expression, scopeMembers);
+        }
+
         var ifNull = Expression.Equal(expression, Expression.Constant(null));
 
         if (IsSafeException(expression.Type))
@@ -111,6 +128,57 @@ internal partial class ProbeExpressionParser<T>
                                  DumpFieldsExpression(expression, scopeMembers);
 
         return Expression.Condition(ifNull, Expression.Constant("null"), dumpExpression);
+    }
+
+    private BlockExpression DumpDictionaryExpression(Expression dictionary, List<ParameterExpression> scopeMembers)
+    {
+        // The declared type may be an interface or a wrapper over a customer or redacted dictionary, so the value is
+        // read once and its runtime type decides. Only the dictionary types snapshot capture supports are enumerated.
+        var value = Expression.Variable(typeof(object), "dictionaryDumpValue");
+        scopeMembers.Add(value);
+
+        var assignValue = Expression.Assign(value, Expression.Convert(dictionary, typeof(object)));
+        var isNull = Expression.ReferenceEqual(value, Expression.Constant(null));
+        var isRedacted = Expression.Call(
+            GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]),
+            value,
+            Expression.Constant(dictionary.Type, typeof(Type)));
+        var isSupportedDictionary = Expression.Call(
+            GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsSupportedDictionary), [typeof(object)]),
+            value);
+        var dumpEntries = Expression.Call(
+            Expression.Constant(this),
+            GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(DumpCollection), [typeof(object), typeof(Type)]),
+            value,
+            Expression.Constant(typeof(IDictionary)));
+
+        // Other Microsoft dictionaries can keep their values in fields that a field dump prints without key
+        // redaction (FrozenDictionary keeps them in an array), so only a customer dictionary gets its fields dumped.
+        var isMicrosoftType = Expression.Call(
+            Expression.Constant(this),
+            GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsMicrosoftType), [typeof(Type)]),
+            Expression.Call(value, GetMethodByReflection(typeof(object), nameof(object.GetType), Type.EmptyTypes)));
+        var fallback = Expression.Condition(
+            isMicrosoftType,
+            Expression.Constant(dictionary.Type.FullName, typeof(string)),
+            DumpFieldsExpression(value, scopeMembers));
+        var dump = Expression.Condition(isSupportedDictionary, dumpEntries, fallback);
+
+        return Expression.Block(
+            assignValue,
+            Expression.Condition(
+                isNull,
+                Expression.Constant("null"),
+                Expression.Condition(isRedacted, Expression.Constant(RedactedValueDump), dump)));
+    }
+
+    // DumpCollectionExpression takes the first generic argument as the item type, which is the key type for a
+    // dictionary, so any declared dictionary type goes through DumpDictionaryExpression instead.
+    private bool IsDictionaryDumpType(Type type)
+    {
+        return IsSafeNonGenericDictionary(type) ||
+               (IsMicrosoftType(type) &&
+                (IsGenericDictionaryInterface(type) || type.GetInterfaces().Any(IsGenericDictionaryInterface)));
     }
 
     private BlockExpression DumpCollectionExpression(Expression collection, List<ParameterExpression> scopeMembers)
@@ -277,9 +345,21 @@ internal partial class ProbeExpressionParser<T>
         }
 
         // only one level depth of collection
-        if (depth == 0 && IsTypeSupportIndex(type, out var assignableFrom))
+        if (depth == 0 && (IsTypeSupportIndex(type, out var assignableFrom) || IsGenericDictionaryInterface(type)))
         {
-            return DumpCollection(value, assignableFrom);
+            assignableFrom ??= typeof(IDictionary);
+
+            if (Redaction.IsRedactedRuntimeValue(value, type))
+            {
+                return hasName ? $"{name}={RedactedValueDump}" : RedactedValueDump;
+            }
+
+            // The declared type doesn't tell which dictionary the field holds. Enumerate only the dictionary
+            // types snapshot capture supports, so a customer or wrapped enumerator never runs.
+            if (assignableFrom != typeof(IDictionary) || value is null || Redaction.IsSupportedDictionary(value))
+            {
+                return DumpCollection(value, assignableFrom);
+            }
         }
 
         if (hasName)

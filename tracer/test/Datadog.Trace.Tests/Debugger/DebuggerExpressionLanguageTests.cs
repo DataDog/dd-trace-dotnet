@@ -7,6 +7,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -33,6 +34,10 @@ using VerifyTests;
 using VerifyXunit;
 using Xunit;
 
+#if NET8_0_OR_GREATER
+using System.Collections.Frozen;
+#endif
+
 namespace Datadog.Trace.Tests.Debugger
 {
     [UsesVerify]
@@ -49,6 +54,10 @@ namespace Datadog.Trace.Tests.Debugger
         private const string TemplatesFolder = "Templates";
 
         private const string MetricsFolder = "Metrics";
+
+        private const string GetMemberHeaders = @"{""getmember"":[{""ref"":""TargetLocal""},""headers""]}";
+
+        private const string DumpTarget = @"{""ref"":""TargetLocal""}";
 
         private static int _staticExpressionInitializedCount;
 
@@ -97,6 +106,23 @@ namespace Datadog.Trace.Tests.Debugger
             yield return [new SortedDictionary<string, string> { { "password", secret }, { "public", "hello" } }];
             yield return [new ConcurrentDictionary<string, string>(new[] { new KeyValuePair<string, string>("password", secret), new KeyValuePair<string, string>("public", "hello") })];
             yield return [new Hashtable { { "password", secret }, { "public", "hello" } }];
+        }
+
+        public static IEnumerable<object[]> DictionaryInterfaceFieldHolders()
+        {
+            const string secret = "TOP_SECRET_VALUE";
+            object[] holders =
+            [
+                new DumpIDictionaryFieldHolder(new Hashtable { { "password", secret }, { "public", "hello" } }),
+                new DumpGenericIDictionaryFieldHolder(new Dictionary<string, string> { { "password", secret }, { "public", "hello" } }),
+                new DumpGenericIReadOnlyDictionaryFieldHolder(new Dictionary<string, string> { { "password", secret }, { "public", "hello" } })
+            ];
+
+            foreach (var holder in holders)
+            {
+                yield return [holder, GetMemberHeaders];
+                yield return [holder, DumpTarget];
+            }
         }
 
         public static IEnumerable<object[]> IndexerArgumentsImplicitlyConvertibleToInt32()
@@ -3696,6 +3722,116 @@ namespace Datadog.Trace.Tests.Debugger
             result.Errors.Should().BeNullOrEmpty();
         }
 
+        [Theory]
+        [MemberData(nameof(SupportedSensitiveDictionaries))]
+        public void ProbeExpressionEvaluator_TemplateDump_RedactsSensitiveRootDictionaryValues(object dictionary)
+        {
+            var result = EvaluateTemplateOnTarget(dictionary, DumpTarget);
+
+            result.Template.Should().Contain("[password, {redacted}]");
+            result.Template.Should().Contain("[public, hello]");
+            result.Template.Should().NotContain("TOP_SECRET_VALUE");
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(DumpTarget, "value=headers=System.Collections.IDictionary")]
+        [InlineData(GetMemberHeaders, "value=<GetEnumeratorCallCount>k__BackingField=0")]
+        public void ProbeExpressionEvaluator_TemplateDump_DoesNotEnumerateCustomDictionaryBehindIDictionaryField(string expression, string expected)
+        {
+            // With getmember the expression keeps the declared IDictionary type, so only the runtime check in
+            // DumpDictionaryExpression keeps the custom enumerator from running.
+            var customDictionary = new EnumeratorTrackingDictionary();
+
+            var result = EvaluateTemplateOnTarget(new DumpIDictionaryFieldHolder(customDictionary), expression);
+
+            customDictionary.GetEnumeratorCallCount.Should().Be(0);
+            result.Template.Should().Be(expected);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(DumpTarget, true)]
+        [InlineData(GetMemberHeaders, false)]
+        public void ProbeExpressionEvaluator_TemplateDump_DoesNotEnumerateCustomDictionarySubclass(string expression, bool dumpHolder)
+        {
+            // Only the exact dictionary types snapshot capture supports are enumerated, so a subclass of Dictionary<,> isn't.
+            var customDictionary = new EnumeratorTrackingGenericDictionary { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } };
+
+            var result = EvaluateTemplateOnTarget(new DumpGenericIDictionaryFieldHolder(customDictionary), expression);
+
+            customDictionary.GetEnumeratorCallCount.Should().Be(0);
+            result.Template.Should().Be(dumpHolder ? "value=headers=" + typeof(IDictionary<string, string>).FullName : "value=<GetEnumeratorCallCount>k__BackingField=0");
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Fact]
+        public void ProbeExpressionEvaluator_TemplateDump_NullDictionary_RendersNull()
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("NullDictionaryLocal", typeof(Dictionary<string, string>), null, ScopeMemberKind.Local));
+
+            var evaluator = CreateEvaluator(
+                templates: [new DebuggerExpression(string.Empty, @"{""ref"":""NullDictionaryLocal""}", null)],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            result.Template.Should().Be("null");
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [MemberData(nameof(DictionaryInterfaceFieldHolders))]
+        public void ProbeExpressionEvaluator_TemplateDump_DictionaryInterfaceField_RedactsSensitiveValues(object holder, string expression)
+        {
+            var result = EvaluateTemplateOnTarget(holder, expression);
+
+            result.Template.Should().Contain("[password, {redacted}]");
+            result.Template.Should().Contain("[public, hello]");
+            result.Template.Should().NotContain("TOP_SECRET_VALUE");
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(true, DumpTarget, "")]
+        [InlineData(false, GetMemberHeaders, "")]
+        [InlineData(false, DumpTarget, "headers=")]
+        public void ProbeExpressionEvaluator_TemplateDump_DoesNotEnumerateCustomDictionaryBehindReadOnlyDictionary(bool dumpWrapper, string expression, string fieldPrefix)
+        {
+            // ReadOnlyDictionary is a Microsoft type, but its enumerator calls the wrapped dictionary's enumerator.
+            var customDictionary = new EnumeratorTrackingGenericDictionary { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } };
+            var wrapper = new ReadOnlyDictionary<string, string>(customDictionary);
+            var renderedType = dumpWrapper ? wrapper.GetType() : typeof(IDictionary<string, string>);
+
+            var result = EvaluateTemplateOnTarget(dumpWrapper ? wrapper : new DumpGenericIDictionaryFieldHolder(wrapper), expression);
+
+            customDictionary.GetEnumeratorCallCount.Should().Be(0);
+            result.Template.Should().Be("value=" + fieldPrefix + renderedType.FullName);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+#if NET8_0_OR_GREATER
+        [Theory]
+        [InlineData(true, DumpTarget, "")]
+        [InlineData(false, GetMemberHeaders, "")]
+        [InlineData(false, DumpTarget, "headers=")]
+        public void ProbeExpressionEvaluator_TemplateDump_UnsupportedMicrosoftDictionary_RendersTypeName(bool dumpDictionary, string expression, string fieldPrefix)
+        {
+            // FrozenDictionary keeps its values in an array field, which a field dump would print without key redaction.
+            var dictionary = new Dictionary<string, string> { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } }.ToFrozenDictionary();
+            var renderedType = dumpDictionary ? dictionary.GetType() : typeof(IReadOnlyDictionary<string, string>);
+
+            var result = EvaluateTemplateOnTarget(dumpDictionary ? dictionary : new DumpGenericIReadOnlyDictionaryFieldHolder(dictionary), expression);
+
+            result.Template.Should().Be("value=" + fieldPrefix + renderedType.FullName);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+#endif
+
         [Fact]
         public void ProbeExpressionEvaluator_SpanDecorationDump_RedactsSensitiveObjectFields()
         {
@@ -4618,6 +4754,74 @@ namespace Datadog.Trace.Tests.Debugger
             }
         }
 
+        // These tests change the process-wide redaction config, so they run in the RedactionTests
+        // collection, which doesn't run in parallel with other tests.
+        [Collection(nameof(RedactionTests))]
+        public class RuntimeTypeRedactionTests
+        {
+            private readonly DebuggerExpressionLanguageTests _tests = new();
+
+            [Fact]
+            public void ProbeExpressionEvaluator_TemplateDump_GetMemberIDictionaryField_RedactsConfiguredRuntimeType()
+            {
+                var holder = new DumpIDictionaryFieldHolder(new Hashtable { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } });
+
+                var result = EvaluateWithRedactedType(typeof(Hashtable), holder, GetMemberHeaders);
+
+                result.Template.Should().Be("value={redacted}");
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_TemplateDump_GetMemberIDictionaryField_RedactsConfiguredCustomRuntimeType()
+            {
+                var customDictionary = new EnumeratorTrackingDictionary();
+
+                var result = EvaluateWithRedactedType(typeof(EnumeratorTrackingDictionary), new DumpIDictionaryFieldHolder(customDictionary), GetMemberHeaders);
+
+                customDictionary.GetEnumeratorCallCount.Should().Be(0);
+                result.Template.Should().Be("value={redacted}");
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_TemplateDump_IListField_RedactsConfiguredRuntimeType()
+            {
+                // The field is declared IList, so only its runtime type shows that it holds a redacted List<string>.
+                var holder = new DumpIListFieldHolder(new List<string> { "TOP_SECRET_VALUE" });
+
+                var result = EvaluateWithRedactedType(typeof(List<string>), holder, DumpTarget);
+
+                result.Template.Should().Be("value=items={redacted}");
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_TemplateDump_IDictionaryField_RedactsConfiguredRuntimeType()
+            {
+                var holder = new DumpIDictionaryFieldHolder(new Hashtable { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } });
+
+                var result = EvaluateWithRedactedType(typeof(Hashtable), holder, DumpTarget);
+
+                result.Template.Should().Be("value=headers={redacted}");
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            private ExpressionEvaluationResult EvaluateWithRedactedType(Type redactedType, object target, string json)
+            {
+                Redaction.Instance.ResetInstance();
+                try
+                {
+                    Redaction.Instance.SetConfig([], [], [redactedType.FullName]);
+                    return _tests.EvaluateTemplateOnTarget(target, json);
+                }
+                finally
+                {
+                    Redaction.Instance.ResetInstance();
+                }
+            }
+        }
+
         internal class GenericReferenceTypeTarget<T>
             where T : class
         {
@@ -4945,6 +5149,129 @@ namespace Datadog.Trace.Tests.Debugger
             {
                 _toStringCalls++;
                 return "subclass ToString";
+            }
+        }
+
+        private sealed class DumpGenericIDictionaryFieldHolder
+        {
+            private readonly IDictionary<string, string> headers;
+
+            public DumpGenericIDictionaryFieldHolder(IDictionary<string, string> headers)
+            {
+                this.headers = headers;
+            }
+        }
+
+        private sealed class DumpGenericIReadOnlyDictionaryFieldHolder
+        {
+            private readonly IReadOnlyDictionary<string, string> headers;
+
+            public DumpGenericIReadOnlyDictionaryFieldHolder(IReadOnlyDictionary<string, string> headers)
+            {
+                this.headers = headers;
+            }
+        }
+
+        private sealed class DumpIListFieldHolder
+        {
+            private readonly IList items;
+
+            public DumpIListFieldHolder(IList items)
+            {
+                this.items = items;
+            }
+        }
+
+        private sealed class DumpIDictionaryFieldHolder
+        {
+            private readonly IDictionary headers;
+
+            public DumpIDictionaryFieldHolder(IDictionary headers)
+            {
+                this.headers = headers;
+            }
+        }
+
+        private sealed class EnumeratorTrackingDictionary : IDictionary
+        {
+            // No fields hold the entries, so a field dump can't reach them. Only the enumerator returns them.
+            public int GetEnumeratorCallCount { get; private set; }
+
+            public int Count => 0;
+
+            public bool IsFixedSize => false;
+
+            public bool IsReadOnly => false;
+
+            public bool IsSynchronized => false;
+
+            public object SyncRoot => this;
+
+            public ICollection Keys => Array.Empty<object>();
+
+            public ICollection Values => Array.Empty<object>();
+
+            public object this[object key]
+            {
+                get => null;
+                set { }
+            }
+
+            public void Add(object key, object value)
+            {
+            }
+
+            public void Clear()
+            {
+            }
+
+            public bool Contains(object key) => false;
+
+            public void CopyTo(Array array, int index)
+            {
+            }
+
+            public void Remove(object key)
+            {
+            }
+
+            public IDictionaryEnumerator GetEnumerator()
+            {
+                GetEnumeratorCallCount++;
+                return new Hashtable { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } }.GetEnumerator();
+            }
+
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+
+        // Re-implements the enumeration interfaces so wrappers such as ReadOnlyDictionary reach this
+        // type's enumerators. DeclaredOnly field dumps don't see the entries stored in the base Dictionary.
+        private sealed class EnumeratorTrackingGenericDictionary : Dictionary<string, string>, IDictionary, IEnumerable<KeyValuePair<string, string>>
+        {
+            public int GetEnumeratorCallCount { get; private set; }
+
+            IDictionaryEnumerator IDictionary.GetEnumerator()
+            {
+                GetEnumeratorCallCount++;
+                var entries = new Hashtable();
+                foreach (var entry in this)
+                {
+                    entries.Add(entry.Key, entry.Value);
+                }
+
+                return entries.GetEnumerator();
+            }
+
+            IEnumerator<KeyValuePair<string, string>> IEnumerable<KeyValuePair<string, string>>.GetEnumerator()
+            {
+                GetEnumeratorCallCount++;
+                return GetEnumerator();
+            }
+
+            IEnumerator IEnumerable.GetEnumerator()
+            {
+                GetEnumeratorCallCount++;
+                return GetEnumerator();
             }
         }
 
