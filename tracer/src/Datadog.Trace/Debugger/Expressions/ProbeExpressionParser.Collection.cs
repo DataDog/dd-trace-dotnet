@@ -915,10 +915,8 @@ internal partial class ProbeExpressionParser<T>
         }
     }
 
-    /// <summary>
-    /// Rejects every key that is not built from constants, and replaces the parser budget checks with
-    /// <see cref="Expression.Empty()"/>: the fold lambda has no budget parameter to pass them.
-    /// </summary>
+    // Accepts only the nodes that substring and len build over constants. The budget check becomes
+    // Expression.Empty() because the fold lambda has no budget parameter to pass it.
     private sealed class FoldableKeyVisitor : ExpressionVisitor
     {
         internal bool IsRejected { get; private set; }
@@ -930,7 +928,7 @@ internal partial class ProbeExpressionParser<T>
                 return node;
             }
 
-            if (node is MethodCallExpression call && (call.Method == ThrowIfExceededMethod || call.Method == ThrowIfExceededImmediatelyMethod))
+            if (node is MethodCallExpression call && call.Method == ThrowIfExceededMethod)
             {
                 return Expression.Empty();
             }
@@ -948,11 +946,9 @@ internal partial class ProbeExpressionParser<T>
         {
             return node switch
             {
-                ConstantExpression constant => constant.Value is null or string || constant.Value.GetType().IsPrimitive,
+                ConstantExpression constant => constant.Value is string or int,
                 BlockExpression block => block.Variables.Count == 0,
-                UnaryExpression unary => unary.Method is null && unary.Operand is not null && unary.Operand.Type.IsPrimitive && unary.Type.IsPrimitive,
-                BinaryExpression binary => binary.Method is null && binary.Conversion is null && binary.Left.Type.IsPrimitive && binary.Right.Type.IsPrimitive,
-                ConditionalExpression => true,
+                BinaryExpression binary => binary.NodeType == ExpressionType.Subtract,
                 MethodCallExpression call => call.Method.DeclaringType == typeof(string) && call.Method.Name is nameof(string.Substring) or "get_Length",
                 _ => false
             };
