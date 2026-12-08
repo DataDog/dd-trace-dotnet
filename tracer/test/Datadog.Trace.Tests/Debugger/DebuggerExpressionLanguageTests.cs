@@ -34,6 +34,14 @@ using Microsoft.CodeAnalysis.CSharp;
 using VerifyTests;
 using VerifyXunit;
 using Xunit;
+#if NET8_0_OR_GREATER
+using System.Collections.Frozen;
+#endif
+#if !NETFRAMEWORK
+using System.Net.Http;
+using System.Net.Http.Headers;
+using Microsoft.Extensions.Logging;
+#endif
 
 namespace Datadog.Trace.Tests.Debugger
 {
@@ -117,6 +125,11 @@ namespace Datadog.Trace.Tests.Debugger
             var holder = new DumpFieldHolder<IReadOnlyDictionary<string, string>>(dictionary);
             yield return [holder, GetMemberHeaders];
             yield return [holder, DumpTarget];
+
+            // SortedList keeps its keys and values in arrays, which a field dump would print without key redaction.
+            yield return [new DumpFieldHolder<object>(new SortedList<string, string>(dictionary)), GetMemberHeaders];
+            yield return [new DumpFieldHolder<IEnumerable<KeyValuePair<string, string>>>(new SortedList<string, string>(dictionary)), GetMemberHeaders];
+            yield return [new DumpFieldHolder<ICloneable>(new SortedList(dictionary)), GetMemberHeaders];
         }
 
         public static IEnumerable<object[]> DictionaryDumpsWithoutEntries()
@@ -126,6 +139,24 @@ namespace Datadog.Trace.Tests.Debugger
             yield return [new DumpFieldHolder<IDictionary<string, string>>(new ReadOnlyDictionary<string, string>(new Dictionary<string, string>())), GetMemberHeaders, null, "value=" + typeof(IDictionary<string, string>).FullName];
             yield return [new ExpandoObject(), DumpTarget, null, "value=" + typeof(ExpandoObject).FullName];
         }
+
+#if !NETFRAMEWORK
+        public static IEnumerable<object[]> UnsupportedMicrosoftKeyValueCollections()
+        {
+            var logState = LogStateCapturingLogger.CaptureState();
+            yield return [logState, DumpTarget, logState.GetType()];
+            yield return [new DumpFieldHolder<object>(logState), GetMemberHeaders, typeof(object)];
+            yield return [new DumpFieldHolder<HttpRequestHeaders>(new HttpRequestMessage().Headers), GetMemberHeaders, typeof(HttpRequestHeaders)];
+#if NET8_0_OR_GREATER
+            var frozen = new Dictionary<string, string> { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } }.ToFrozenDictionary();
+            yield return [new DumpFieldHolder<object>(frozen), GetMemberHeaders, typeof(object)];
+            yield return [new DumpFieldHolder<IEnumerable<KeyValuePair<string, string>>>(frozen), GetMemberHeaders, typeof(IEnumerable<KeyValuePair<string, string>>)];
+
+            // A Nullable shows its underlying type's name.
+            yield return [new DumpFieldHolder<HttpHeadersNonValidated?>(new HttpRequestMessage().Headers.NonValidated), GetMemberHeaders, typeof(HttpHeadersNonValidated)];
+#endif
+        }
+#endif
 
         public static IEnumerable<object[]> IndexerArgumentsImplicitlyConvertibleToInt32()
         {
@@ -3597,6 +3628,18 @@ namespace Datadog.Trace.Tests.Debugger
             result.Errors.Should().BeNullOrEmpty();
         }
 
+#if !NETFRAMEWORK
+        [Theory]
+        [MemberData(nameof(UnsupportedMicrosoftKeyValueCollections))]
+        public void ProbeExpressionEvaluator_TemplateDump_UnsupportedMicrosoftKeyValueCollection_RendersTypeName(object target, string expression, Type renderedType)
+        {
+            var result = EvaluateTemplateOnTarget(target, expression);
+
+            result.Template.Should().Be("value=" + renderedType.FullName);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+#endif
+
         [Theory]
         [InlineData("_items")]
         [InlineData("_itemsInterface")]
@@ -5169,6 +5212,26 @@ namespace Datadog.Trace.Tests.Debugger
 
             public override int GetHashCode() => _value;
         }
+
+#if !NETFRAMEWORK
+        private sealed class LogStateCapturingLogger : ILogger
+        {
+            private object _state;
+
+            public static object CaptureState()
+            {
+                var logger = new LogStateCapturingLogger();
+                logger.LogInformation("Signing in with {password}", "TOP_SECRET_VALUE");
+                return logger._state;
+            }
+
+            public IDisposable BeginScope<TState>(TState state) => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception exception, Func<TState, Exception, string> formatter) => _state = state;
+        }
+#endif
 
         private sealed class DumpFieldHolder<THeaders>
         {
