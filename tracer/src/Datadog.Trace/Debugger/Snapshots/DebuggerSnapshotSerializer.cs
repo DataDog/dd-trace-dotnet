@@ -59,7 +59,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             ref uint incompleteReasons)
         {
             var collectionsBeingSerialized = new HashSet<object>(ObjectReferenceEqualityComparer.Instance);
-            SerializeInternal(source, type, jsonWriter, cts, currentDepth: 0, name, fieldsOnly: false, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+            SerializeInternal(source, type, jsonWriter, cts, currentDepth: 0, name, fieldsOnly: false, isCollectionElement: false, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
         }
 
         public static void SerializeStaticFields(Type declaringType, JsonTextWriter jsonWriter, CaptureLimitInfo limitInfo, ref uint incompleteReasons)
@@ -77,6 +77,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             int currentDepth,
             string variableName,
             bool fieldsOnly,
+            bool isCollectionElement,
             CaptureLimitInfo limitInfo,
             HashSet<object> collectionsBeingSerialized,
             ref uint incompleteReasons)
@@ -117,8 +118,10 @@ namespace Datadog.Trace.Debugger.Snapshots
                         jsonWriter.WritePropertyName(variableName);
                     }
 
+                    // An object inside a collection stays at the collection's depth, but a nested collection uses one more level.
+                    var enumerableDepth = isCollectionElement ? currentDepth + 1 : currentDepth;
                     jsonWriter.WriteStartObject();
-                    SerializeEnumerable(source, type, jsonWriter, enumerable, enumerableInfo, currentDepth, cts, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+                    SerializeEnumerable(source, type, jsonWriter, enumerable, enumerableInfo, enumerableDepth, cts, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
                     jsonWriter.WriteEndObject();
 
                     return true;
@@ -329,6 +332,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                     currentDepth + 1,
                     fieldOrPropertyName,
                     fieldsOnly: false,
+                    isCollectionElement: false,
                     limitInfo,
                     collectionsBeingSerialized,
                     ref incompleteReasons);
@@ -489,6 +493,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                             currentDepth,
                             variableName: null,
                             fieldsOnly: false,
+                            isCollectionElement: true,
                             limitInfo,
                             collectionsBeingSerialized,
                             ref incompleteReasons);
@@ -595,7 +600,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             var value = descriptor.GetValue(current);
             var valueType = value?.GetType() ?? descriptor.ValueType;
 
-            bool serializedKey = SerializeInternal(key, keyType, jsonWriter, cts, currentDepth, variableName: null, fieldsOnly: false, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+            bool serializedKey = SerializeInternal(key, keyType, jsonWriter, cts, currentDepth, variableName: null, fieldsOnly: false, isCollectionElement: true, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
             bool serializedValue;
             if (key is string keyName && Redaction.Instance.IsRedactedDataKey(keyName))
             {
@@ -604,7 +609,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             }
             else
             {
-                serializedValue = SerializeInternal(value, valueType, jsonWriter, cts, currentDepth, variableName: null, fieldsOnly: false, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+                serializedValue = SerializeInternal(value, valueType, jsonWriter, cts, currentDepth, variableName: null, fieldsOnly: false, isCollectionElement: true, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
             }
 
             jsonWriter.WriteEndArray();
