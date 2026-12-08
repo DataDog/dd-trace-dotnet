@@ -245,8 +245,8 @@ internal partial class ProbeExpressionParser<T>
     }
 
     // A predicate declares the variables of the guards of values read from its item, so a capture filter predicate that
-    // reads only its item is compiled on its own. Those of values read from outside every item go to the root block. A
-    // predicate that is itself a redacted value, such as a member of a redacted item, never matches.
+    // reads only its item is compiled on its own. A predicate that is itself a redacted value, such as a member of a
+    // redacted item, never matches.
     private Expression ParsePredicate(JsonTextReader reader, List<ParameterExpression> parameters, ParameterExpression itParameter, bool outsideFilterCapture)
     {
         var outerScope = EnterPredicateRedactionGuardScope(itParameter);
