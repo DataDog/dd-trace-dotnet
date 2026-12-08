@@ -86,8 +86,90 @@ class ConfigurationTest : public testing::Test
 protected:
     ConfigurationTest()
     {
-        // These variables may be set by the environment running the tests and change the configuration
-        for (auto const* variable : {&EV::SsiDeployed, &_injectForce, &_telemetryForwarderPath})
+        // Clear every configuration env var (and SSI helpers) so inherited DD_* from the
+        // process cannot change defaults. ScopedEnvVar restores the caller's values on teardown.
+        for (auto const* variable : {
+                 &EV::ProfilerEnabled,
+                 &EV::DebugLogEnabled,
+                 &EV::LogPath,
+                 &EV::LogDirectory,
+                 &EV::DeprecatedLogDirectory,
+                 &EV::OperationalMetricsEnabled,
+                 &EV::Version,
+                 &EV::ServiceName,
+                 &EV::Environment,
+                 &EV::Site,
+                 &EV::UploadInterval,
+                 &EV::AgentUrl,
+                 &EV::AgentHost,
+                 &EV::AgentPort,
+                 &EV::NamedPipeName,
+                 &EV::ApiKey,
+                 &EV::Hostname,
+                 &EV::Tags,
+                 &EV::GitRepositoryUrl,
+                 &EV::GitCommitSha,
+                 &EV::NativeFramesEnabled,
+                 &EV::CpuProfilingEnabled,
+                 &EV::WallTimeProfilingEnabled,
+                 &EV::ExceptionProfilingEnabled,
+                 &EV::AllocationProfilingEnabled,
+                 &EV::DeprecatedContentionProfilingEnabled,
+                 &EV::LockContentionProfilingEnabled,
+                 &EV::GCProfilingEnabled,
+                 &EV::HeapProfilingEnabled,
+                 &EV::HeapHandleLimit,
+                 &EV::ExceptionSampleLimit,
+                 &EV::AllocationSampleLimit,
+                 &EV::ContentionSampleLimit,
+                 &EV::ContentionDurationThreshold,
+                 &EV::CpuWallTimeSamplingRate,
+                 &EV::WalltimeThreadsThreshold,
+                 &EV::CpuTimeThreadsThreshold,
+                 &EV::CodeHotspotsThreadsThreshold,
+                 &EV::TimestampsAsLabelEnabled,
+                 &EV::ProfilesOutputDir,
+                 &EV::DevelopmentConfiguration,
+                 &EV::Agentless,
+                 &EV::CoreMinimumOverride,
+                 &EV::AllocationRecorderEnabled,
+                 &EV::DebugInfoEnabled,
+                 &EV::GcLifecycleEventsSkipProcessing,
+                 &EV::GcThreadsCpuTimeInternalEnabled,
+                 &EV::GcThreadsCpuTimeEnabled,
+                 &EV::InternalMetricsEnabled,
+                 &EV::ThreadLifetimeInternalEnabled,
+                 &EV::ThreadLifetimeEnabled,
+                 &EV::SystemCallsShieldEnabled,
+                 &EV::EtwEnabled,
+                 &EV::ManagedActivationEnabled,
+                 &EV::SsiDeployed,
+                 &EV::EtwLoggingEnabled,
+                 &EV::EtwReplayEndpoint,
+                 &EV::CpuProfilerType,
+                 &EV::CpuProfilingInterval,
+                 &EV::SsiLongLivedThreshold,
+                 &EV::HttpProfilingInternalEnabled,
+                 &EV::HttpProfilingEnabled,
+                 &EV::HttpRequestDurationThreshold,
+                 &EV::HeapSnapshotEnabled,
+                 &EV::HeapSnapshotInterval,
+                 &EV::HeapSnapshotCheckInterval,
+                 &EV::HeapSnapshotMemoryPressureThreshold,
+                 &EV::HeapSnapshotSkipTraversal,
+                 &EV::HeapSnapshotReferenceTreeFormat,
+                 &EV::MemoryFootprintEnabled,
+                 &EV::EnableProfilerArchitectureArm64,
+                 &EV::ForceHttpSampling,
+                 &EV::TestHeapSnapshotInterval,
+                 &EV::LibrariesInfoCacheStartTimeout,
+                 &EV::WatcherStartTimeout,
+                 &EV::CIVisibilityEnabled,
+                 &EV::InternalCIVisibilitySpanId,
+                 &EV::WaitHandleProfilingEnabled,
+                 &EV::UseManagedCodeCache,
+                 &_injectForce,
+                 &_telemetryForwarderPath})
         {
             _isolatedVariables.push_back(std::make_unique<ScopedEnvVar>(*variable));
         }
@@ -291,7 +373,9 @@ static std::vector<ConfigurationCase> BoolCases()
             auto const name = std::string(setting.name);
             cases.push_back({name + "_EnabledTakesOverInternal", {Set(setting.variable, WStr("1")), Set(*setting.internalVariable, WStr("0"))}, Expect(setting.getter, true)});
             cases.push_back({name + "_DisabledTakesOverInternal", {Set(setting.variable, WStr("0")), Set(*setting.internalVariable, WStr("1"))}, Expect(setting.getter, false)});
-            cases.push_back({name + "_InternalIsTakenIntoAccount", {Unset(setting.variable), Set(*setting.internalVariable, WStr("1"))}, Expect(setting.getter, true)});
+            // Exercise both values: for settings whose default is true, "0" is the non-vacuous check
+            cases.push_back({name + "_InternalEnabledWhenPublicUnset", {Unset(setting.variable), Set(*setting.internalVariable, WStr("1"))}, Expect(setting.getter, true)});
+            cases.push_back({name + "_InternalDisabledWhenPublicUnset", {Unset(setting.variable), Set(*setting.internalVariable, WStr("0"))}, Expect(setting.getter, false)});
         }
     }
 
