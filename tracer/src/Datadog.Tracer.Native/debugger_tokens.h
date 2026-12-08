@@ -541,6 +541,10 @@ private:
     HRESULT CreateEndMethodStartMarkerRefSignature(ProbeType probeType, mdMemberRef& endMethodRef, mdTypeRef returnTypeRef, bool isVoid);
     HRESULT CreateBeginMethodStartMarkerRefSignature(ProbeType probeType, mdMemberRef& beginMethodRef);
 
+    // Returns the type to instantiate an invoker's TTarget with: currentType, or System.Object when currentType is
+    // null or can't be referenced.
+    mdToken GetTargetTypeRef(const TypeInfo* currentType, bool& isValueType);
+
 protected:
     HRESULT EnsureBaseCalltargetTokens() override;
 

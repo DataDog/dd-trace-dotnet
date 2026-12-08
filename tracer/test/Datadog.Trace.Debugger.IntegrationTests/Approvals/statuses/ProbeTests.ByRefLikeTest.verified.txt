@@ -71,7 +71,7 @@
     "debugger": {
       "diagnostics": {
         "exception": {
-          "message": "Dynamic Instrumentation of methods in a `ref-struct` is not yet supported.",
+          "message": "Dynamic Instrumentation of instance methods in a `ref struct` is not yet supported.",
           "type": "NO_TYPE"
         },
         "probeId": "3c5a4d30-f652-b355-51d6-9589d1d290b4",

@@ -404,9 +404,8 @@ HRESULT CallTargetTokens::ModifyLocalSig(ILRewriter* reWriter, TypeSignature* me
     // A runtime-async instance method in a value type needs the same local, to hold a copy of `this`:
     // `this` is a byref there, and a byref is not preserved across a suspension, so the epilog cannot
     // reload it with ldarg.0 after the body has awaited.
-    bool isValueType = caller->type.valueType;
-    bool isStaticValueType = isValueType && !(caller->method_signature.CallingConvention() & IMAGE_CEE_CS_CALLCONV_HASTHIS) && GetCurrentTypeRef(&caller->type, isValueType) != mdTokenNil;
-    const bool hasValueTypeLocal = isStaticValueType || IsRuntimeAsyncValueTypeInstanceMethod(caller);
+    const bool hasValueTypeLocal =
+        IsStaticValueTypeMethodWithLocal(caller) || IsRuntimeAsyncValueTypeInstanceMethod(caller);
 
     ULONG newLocalsCount = variableNumber + additionalLocalsCount + (hasValueTypeLocal ? 1 : 0);
 
@@ -851,6 +850,13 @@ bool CallTargetTokens::IsRuntimeAsyncValueTypeInstanceMethod(FunctionInfo* calle
     bool isValueType = caller->type.valueType;
     return isValueType && !caller->type.isGeneric && IsMiAsync(caller->method_impl_flags) &&
            (caller->method_signature.CallingConvention() & IMAGE_CEE_CS_CALLCONV_HASTHIS) &&
+           GetCurrentTypeRef(&caller->type, isValueType) != mdTokenNil;
+}
+
+bool CallTargetTokens::IsStaticValueTypeMethodWithLocal(FunctionInfo* caller)
+{
+    bool isValueType = caller->type.valueType;
+    return isValueType && !(caller->method_signature.CallingConvention() & IMAGE_CEE_CS_CALLCONV_HASTHIS) &&
            GetCurrentTypeRef(&caller->type, isValueType) != mdTokenNil;
 }
 

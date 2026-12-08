@@ -207,19 +207,7 @@ HRESULT DebuggerMethodRewriter::LoadInstanceIntoStack(FunctionInfo* caller, bool
     // *** Load instance into the stack (if not static)
     if (isStatic)
     {
-        if (caller->type.valueType)
-        {
-            // Static methods in a ValueType can't be instrumented.
-            // In the future this can be supported by adding a local for the valuetype and initialize it to the default
-            // value. After the signature modification we need to emit the following IL to initialize and load into the
-            // stack.
-            //    ldloca.s [localIndex]
-            //    initobj [valueType]
-            //    ldloc.s [localIndex]
-            Logger::Warn(
-                "*** DebuggerMethodRewriter::Rewrite() Static methods in a ValueType cannot be instrumented. ");
-            return E_FAIL;
-        }
+        // On a struct, TTarget is System.Object so that null is valid (see GetInvokerTargetType).
         *outLoadArgumentInstr = rewriterWrapper.LoadNull();
     }
     else
@@ -261,6 +249,13 @@ HRESULT DebuggerMethodRewriter::LoadInstanceIntoStack(FunctionInfo* caller, bool
     }
 
     return S_OK;
+}
+
+const TypeInfo* DebuggerMethodRewriter::GetInvokerTargetType(const FunctionInfo* caller, bool isStatic)
+{
+    // A static method passes a null instance, which a struct can't hold. System.Object also keeps a ref struct,
+    // which can't be a generic argument, out of TTarget.
+    return isStatic && caller->type.valueType ? nullptr : &caller->type;
 }
 
 HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler, RejitHandlerModuleMethod* methodHandler,
@@ -538,7 +533,8 @@ HRESULT DebuggerMethodRewriter::CallLineProbe(
     // *** Emit BeginLine call
 
     ILInstr* beginLineCallInstruction;
-    hr = debuggerTokens->WriteBeginLine(&rewriterWrapper, &caller->type, &beginLineCallInstruction, probeType);
+    hr = debuggerTokens->WriteBeginLine(&rewriterWrapper, GetInvokerTargetType(caller, isStatic),
+                                        &beginLineCallInstruction, probeType);
 
     IfFailRet(hr);
 
@@ -779,7 +775,8 @@ HRESULT DebuggerMethodRewriter::ApplyMethodProbe(
     }
 
     // *** Emit BeginMethod call
-    hr = debuggerTokens->WriteBeginMethod_StartMarker(&rewriterWrapper, &caller->type, &beginCallInstruction, probeType);
+    hr = debuggerTokens->WriteBeginMethod_StartMarker(&rewriterWrapper, GetInvokerTargetType(caller, isStatic),
+                                                      &beginCallInstruction, probeType);
 
     IfFailRet(hr);
 
@@ -866,12 +863,13 @@ HRESULT DebuggerMethodRewriter::ApplyMethodProbe(
     ILInstr* endMethodCallInstr;
     if (isVoid)
     {
-        hr = debuggerTokens->WriteEndVoidReturnMemberRef(&rewriterWrapper, &caller->type, &endMethodCallInstr, probeType);
+        hr = debuggerTokens->WriteEndVoidReturnMemberRef(&rewriterWrapper, GetInvokerTargetType(caller, isStatic),
+                                                         &endMethodCallInstr, probeType);
     }
     else
     {
-        hr = debuggerTokens->WriteEndReturnMemberRef(&rewriterWrapper, &caller->type, &retFuncArg, &endMethodCallInstr,
-                                                probeType);
+        hr = debuggerTokens->WriteEndReturnMemberRef(&rewriterWrapper, GetInvokerTargetType(caller, isStatic),
+                                                     &retFuncArg, &endMethodCallInstr, probeType);
     }
 
     IfFailRet(hr);
@@ -2560,7 +2558,36 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
         }
     }
 
-    if (caller->type.valueType)
+    // ModifyLocalSig adds a local of the declaring struct, written as its TypeDef. If that TypeDef is generic, the
+    // local fails to load and the method throws TypeLoadException. Genericity comes from metadata, since
+    // TypeInfo::isGeneric relies on the type's name.
+    if (debuggerTokens->IsStaticValueTypeMethodWithLocal(caller))
+    {
+        HCORENUM genericParamsEnum = nullptr;
+        mdGenericParam genericParam = mdGenericParamNil;
+        ULONG genericParamsCount = 0;
+        const HRESULT genericParamsHr = module_metadata.metadata_import->EnumGenericParams(
+            &genericParamsEnum, caller->type.id, &genericParam, 1, &genericParamsCount);
+        if (genericParamsEnum != nullptr)
+        {
+            module_metadata.metadata_import->CloseEnum(genericParamsEnum);
+        }
+
+        if (FAILED(genericParamsHr) || genericParamsCount > 0)
+        {
+            if (FAILED(genericParamsHr))
+            {
+                Logger::Warn("DebuggerRewriter: Failed to determine if the type we are instrumenting is generic.");
+            }
+            MarkAllProbesAsError(methodProbes, lineProbes, spanOnMethodProbes,
+                                 invalid_probe_static_method_in_generic_struct);
+            return E_NOTIMPL;
+        }
+    }
+
+    // An instance method passes `this` as TTarget, which a ref struct can't be. A static one passes null as
+    // System.Object (see GetInvokerTargetType).
+    if (caller->type.valueType && !isStatic)
     {
         bool isContainingTypeByRefLike = false;
         hr = IsTypeTokenByRefLike(m_corProfiler->info_, module_metadata, caller->type.id, isContainingTypeByRefLike);

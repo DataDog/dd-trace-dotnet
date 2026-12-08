@@ -97,6 +97,9 @@ public:
 
     bool IsRuntimeAsyncValueTypeInstanceMethod(FunctionInfo* caller);
 
+    // Whether ModifyLocalSig adds a local of the declaring value type to this static method.
+    bool IsStaticValueTypeMethodWithLocal(FunctionInfo* caller);
+
     mdMethodDef GetCallTargetStateSkipMethodBodyMemberRef();
 
     HRESULT ModifyLocalSigAndInitialize(void* rewriterWrapperPtr, TypeSignature* methodReturnType, std::vector<TypeSignature>* methodTypeArguments, FunctionInfo* caller,
