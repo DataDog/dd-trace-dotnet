@@ -22,6 +22,18 @@ internal partial class ProbeExpressionParser<T>
     private const string UndefinedValueDump = nameof(Expressions.UndefinedValue);
     private const string RedactedValueDump = "{redacted}";
 
+    // A CoreLib type's own members aren't customer code.
+    private static readonly Assembly CoreLibAssembly = typeof(object).Assembly;
+
+    // CoreLib exceptions whose Message formats values that can be customer objects: on .NET Core,
+    // ReflectionTypeLoadException reads each loader exception's Message, and SwitchExpressionException formats the
+    // unmatched value. .NET Framework has no SwitchExpressionException, so it's looked up by name and can be null.
+    private static readonly Type ReflectionTypeLoadExceptionType = typeof(ReflectionTypeLoadException);
+    private static readonly Type SwitchExpressionExceptionType = CoreLibAssembly.GetType("System.Runtime.CompilerServices.SwitchExpressionException");
+
+    // Read as a field, so a Message override never runs.
+    private static readonly FieldInfo ExceptionMessageField = typeof(Exception).GetField("_message", BindingFlags.Instance | BindingFlags.NonPublic);
+
     private static FieldInfo[] GetSafeFieldsForDump(FieldInfo[] fields)
     {
         var writeIndex = 0;
@@ -61,119 +73,187 @@ internal partial class ProbeExpressionParser<T>
         return definition == typeof(IDictionary<,>) || definition == typeof(IReadOnlyDictionary<,>);
     }
 
+    private static bool IsDictionaryEntryEnumerable(Type type)
+    {
+        return type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>) && IsDictionaryEntryType(type.GetGenericArguments()[0]);
+    }
+
+    // Message and StackTrace are virtual, so they run only on a CoreLib runtime type. AggregateException and
+    // ArgumentOutOfRangeException also format values in their Message and are still called.
+    private static bool CanCallExceptionMembers(Type exceptionType)
+    {
+        return ReferenceEquals(exceptionType.Assembly, CoreLibAssembly) &&
+               !ReferenceEquals(exceptionType, ReflectionTypeLoadExceptionType) &&
+               !ReferenceEquals(exceptionType, SwitchExpressionExceptionType);
+    }
+
+    private static string DumpException(Exception exception, string prefix)
+    {
+        var runtimeType = exception.GetType();
+        if (CanCallExceptionMembers(runtimeType))
+        {
+            return $"{prefix}{runtimeType.FullName}, {exception.Message}, {exception.StackTrace}";
+        }
+
+        // Any other runtime type shows the message it was constructed with, without calling any member.
+        return ExceptionMessageField?.GetValue(exception) is string message
+                   ? $"{prefix}{runtimeType.FullName}, {message}"
+                   : $"{prefix}{runtimeType.FullName}";
+    }
+
+    // Reading Key on a CoreLib KeyValuePair<,> or DictionaryEntry runs no customer code.
+    private static bool IsRedactedDictionaryEntry(object value)
+    {
+        var type = value.GetType();
+        return IsDictionaryEntryType(type) && ShouldRedactDictionaryKey(type.GetProperty(nameof(DictionaryEntry.Key)).GetValue(value));
+    }
+
+    // Reads the value once into an object variable, then renders nullDump for null, {redacted} for a redacted
+    // runtime type, or dump(variable).
+    private static BlockExpression DumpRuntimeValueExpression(
+        Expression expression,
+        Expression nullDump,
+        Func<ParameterExpression, Expression> dump,
+        List<ParameterExpression> scopeMembers)
+    {
+        var value = Expression.Variable(typeof(object), "dumpValue");
+        scopeMembers.Add(value);
+        var declaredType = Nullable.GetUnderlyingType(expression.Type) ?? expression.Type;
+        var isRedacted = Expression.Call(
+            GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]),
+            value,
+            Expression.Constant(declaredType, typeof(Type)));
+
+        return Expression.Block(
+            Expression.Assign(value, Expression.Convert(expression, typeof(object))),
+            Expression.Condition(
+                Expression.ReferenceEqual(value, Expression.Constant(null)),
+                nullDump,
+                Expression.Condition(isRedacted, Expression.Constant(RedactedValueDump), dump(value))));
+    }
+
     private Expression DumpExpression(Expression expression, List<ParameterExpression> scopeMembers)
     {
-        if (ShouldRedactValue(null, expression.Type))
+        var type = expression.Type;
+        if (ShouldRedactValue(null, type))
         {
             return RedactedValue();
         }
 
-        if (expression.Type == ProbeExpressionParserHelper.UndefinedValueType)
+        if (type == ProbeExpressionParserHelper.UndefinedValueType)
         {
             return Expression.Constant(UndefinedValueDump);
         }
 
-        if (Datadog.Trace.Debugger.Helpers.TypeExtensions.IsSimple(expression.Type) ||
-            Redaction.AllowedTypesSafeToCallToString.Contains(expression.Type))
+        var nullDump = Expression.Constant("null");
+        if (Datadog.Trace.Debugger.Helpers.TypeExtensions.IsSimple(type) ||
+            Redaction.AllowedTypesSafeToCallToString.Contains(type))
         {
             var toStringMethod = GetMethodByReflection(typeof(object), nameof(object.ToString), Type.EmptyTypes);
-            if (expression.Type.IsValueType || expression.Type.IsSealed)
+            if (type.IsValueType || type.IsSealed)
             {
                 return Expression.Call(expression, toStringMethod);
             }
 
-            // Uri and StackTrace are not sealed, so a subclass gets its declared type name instead of a ToString call.
-            // Read the value once so the type check and the ToString call see the same object.
-            var value = Expression.Variable(expression.Type, "allowedTypeValue");
-            return Expression.Block(
-                [value],
-                Expression.Assign(value, expression),
-                Expression.Condition(
-                    Expression.ReferenceEqual(value, Expression.Constant(null)),
-                    Expression.Constant("null"),
-                    Expression.Condition(
-                        Expression.TypeEqual(value, expression.Type),
-                        Expression.Call(value, toStringMethod),
-                        Expression.Constant(expression.Type.FullName))));
+            // Uri and StackTrace aren't sealed, and no subclass of them is allowed, so only an exact match may run ToString.
+            return DumpRuntimeValueExpression(
+                expression,
+                nullDump,
+                value => Expression.Condition(Expression.TypeEqual(value, type), Expression.Call(value, toStringMethod), DumpFieldsOrKeyValueExpression(value, type, scopeMembers)),
+                scopeMembers);
         }
 
-        if (IsDictionaryDumpType(expression.Type))
+        if (typeof(Exception).IsAssignableFrom(type))
         {
-            return DumpDictionaryExpression(expression, scopeMembers);
+            var dumpExceptionMethod = GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(DumpException), [typeof(Exception), typeof(string)]);
+            return DumpRuntimeValueExpression(
+                expression,
+                Expression.Constant(type.FullName, typeof(string)),
+                value => Expression.Call(dumpExceptionMethod, Expression.Convert(value, typeof(Exception)), Expression.Constant(null, typeof(string))),
+                scopeMembers);
         }
 
-        var ifNull = Expression.Equal(expression, Expression.Constant(null));
-
-        if (IsSafeException(expression.Type))
+        if (IsDictionaryDumpType(type))
         {
-            // for known Exception types we can assume it's safe to call .Message
-            // whereas the others might have overriden it in a way that could cause side effects
-            var stringConcat = GetMethodByReflection(typeof(string), nameof(string.Concat), new[] { typeof(object[]) });
-            var typeNameExpression = Expression.Constant(expression.Type.FullName, typeof(string));
-            var exceptionAsString = Expression.Call(
-               stringConcat,
-               Expression.NewArrayInit(
-                   typeof(string),
-                   typeNameExpression,
-                   Expression.Constant(", "),
-                   Expression.Property(expression, nameof(Exception.Message)),
-                   Expression.Constant(", "),
-                   Expression.Property(expression, nameof(Exception.StackTrace))));
-
-            return Expression.Condition(ifNull, typeNameExpression, exceptionAsString);
+            // The declared type may be an interface over a customer dictionary, or a wrapper such as ReadOnlyDictionary.
+            return DumpRuntimeValueExpression(expression, nullDump, value => DumpFieldsOrKeyValueExpression(value, type, scopeMembers), scopeMembers);
         }
 
-        var dumpExpression = IsSafeCollection(expression.Type) ?
-                                 DumpCollectionExpression(expression, scopeMembers) :
-                                 DumpFieldsExpression(expression, scopeMembers);
+        if (type.IsArray)
+        {
+            // An array's enumerator can't be customer code.
+            return DumpRuntimeValueExpression(expression, nullDump, value => DumpCollectionExpression(value, type, scopeMembers), scopeMembers);
+        }
 
-        return Expression.Condition(ifNull, Expression.Constant("null"), dumpExpression);
+        if (IsSafeCollection(type) && (type.IsInterface || Redaction.IsSupportedCollection(type)))
+        {
+            // Enumerate only the collection types snapshot capture supports, so a customer enumerator never runs.
+            return DumpRuntimeValueExpression(
+                expression,
+                nullDump,
+                value => Expression.Condition(
+                    Expression.Call(GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsSupportedCollection), [typeof(object)]), value),
+                    DumpCollectionExpression(value, type, scopeMembers),
+                    DumpFieldsOrKeyValueExpression(value, type, scopeMembers)),
+                scopeMembers);
+        }
+
+        // KeyValuePair<,> and DictionaryEntry implement no interface, so only these declared types can hold one. An
+        // entry is redacted by its key, as it is when an index returns it.
+        if (type == typeof(object) || type == typeof(ValueType) || IsDictionaryEntryType(Nullable.GetUnderlyingType(type) ?? type))
+        {
+            var isRedactedEntryMethod = GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedDictionaryEntry), [typeof(object)]);
+            return DumpRuntimeValueExpression(
+                expression,
+                nullDump,
+                value => Expression.Condition(Expression.Call(isRedactedEntryMethod, value), Expression.Constant(RedactedValueDump), DumpFieldsOrKeyValueExpression(value, type, scopeMembers)),
+                scopeMembers);
+        }
+
+        return DumpRuntimeValueExpression(expression, nullDump, value => DumpFieldsOrKeyValueExpression(value, type, scopeMembers), scopeMembers);
     }
 
-    private BlockExpression DumpDictionaryExpression(Expression dictionary, List<ParameterExpression> scopeMembers)
+    private Expression DumpFieldsOrKeyValueExpression(ParameterExpression value, Type declaredType, List<ParameterExpression> scopeMembers)
     {
-        // The declared type may be an interface or a wrapper over a customer or redacted dictionary, so the value is
-        // read once and its runtime type decides. Only the dictionary types snapshot capture supports are enumerated.
-        var value = Expression.Variable(typeof(object), "dictionaryDumpValue");
-        scopeMembers.Add(value);
+        // A sealed declared type is the runtime type, except that a Nullable holds its underlying type.
+        var type = Nullable.GetUnderlyingType(declaredType) ?? declaredType;
+        if (type.IsSealed && !IsMicrosoftKeyValueCollection(type))
+        {
+            return DumpFieldsExpression(value, scopeMembers);
+        }
 
-        var assignValue = Expression.Assign(value, Expression.Convert(dictionary, typeof(object)));
-        var isNull = Expression.ReferenceEqual(value, Expression.Constant(null));
-        var isRedacted = Expression.Call(
-            GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]),
-            value,
-            Expression.Constant(dictionary.Type, typeof(Type)));
-        var isSupportedDictionary = Expression.Call(
-            GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsSupportedDictionary), [typeof(object)]),
-            value);
-        var dumpEntries = Expression.Call(
+        var dumpKeyValueCollection = Expression.Call(
             Expression.Constant(this),
-            GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(DumpCollection), [typeof(object), typeof(Type)]),
+            GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(DumpKeyValueCollection), [typeof(object), typeof(Type)]),
             value,
-            Expression.Constant(typeof(IDictionary)));
+            Expression.Constant(type, typeof(Type)));
+        return Expression.Coalesce(dumpKeyValueCollection, DumpFieldsExpression(value, scopeMembers));
+    }
 
-        // Other Microsoft dictionaries can keep their values in fields that a field dump prints without key
-        // redaction (FrozenDictionary keeps them in an array), so only a customer dictionary gets its fields dumped.
-        var isMicrosoftType = Expression.Call(
-            Expression.Constant(this),
-            GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsMicrosoftType), [typeof(Type)]),
-            Expression.Call(value, GetMethodByReflection(typeof(object), nameof(object.GetType), Type.EmptyTypes)));
-        var fallback = Expression.Condition(
-            isMicrosoftType,
-            Expression.Constant(dictionary.Type.FullName, typeof(string)),
-            DumpFieldsExpression(value, scopeMembers));
-        var dump = Expression.Condition(isSupportedDictionary, dumpEntries, fallback);
+    // A dictionary snapshot capture supports is enumerated, and another Microsoft key-value collection shows the
+    // declared type name. Any other runtime type returns null and gets its fields dumped.
+    private string DumpKeyValueCollection(object value, Type declaredType)
+    {
+        if (Redaction.IsSupportedDictionary(value))
+        {
+            return DumpCollection(value, typeof(IDictionary));
+        }
 
-        return Expression.Block(
-            assignValue,
-            Expression.Condition(
-                isNull,
-                Expression.Constant("null"),
-                Expression.Condition(isRedacted, Expression.Constant(RedactedValueDump), dump)));
+        return IsMicrosoftKeyValueCollection(value.GetType()) ? declaredType.FullName : null;
+    }
+
+    // A field dump can print a key-value collection's values apart from their keys, so key redaction can't apply:
+    // SortedList and FrozenDictionary keep their values in arrays, and the state of a log call in an object array.
+    // Every one is IEnumerable, which skips the interface scan for most other types.
+    private bool IsMicrosoftKeyValueCollection(Type type)
+    {
+        return IsMicrosoftType(type) &&
+               typeof(IEnumerable).IsAssignableFrom(type) &&
+               (typeof(IDictionary).IsAssignableFrom(type) || type.GetInterfaces().Any(IsDictionaryEntryEnumerable));
     }
 
     // DumpCollectionExpression takes the first generic argument as the item type, which is the key type for a
-    // dictionary, so any declared dictionary type goes through DumpDictionaryExpression instead.
+    // dictionary, so a dictionary type never goes through it.
     private bool IsDictionaryDumpType(Type type)
     {
         return IsSafeNonGenericDictionary(type) ||
@@ -181,9 +261,10 @@ internal partial class ProbeExpressionParser<T>
                 (IsGenericDictionaryInterface(type) || type.GetInterfaces().Any(IsGenericDictionaryInterface)));
     }
 
-    private BlockExpression DumpCollectionExpression(Expression collection, List<ParameterExpression> scopeMembers)
+    private BlockExpression DumpCollectionExpression(Expression value, Type collectionType, List<ParameterExpression> scopeMembers)
     {
-        var loopItemType = collection.Type.IsGenericType ? collection.Type.GetGenericArguments()[0] : typeof(object);
+        var collection = Expression.Convert(value, collectionType);
+        var loopItemType = collectionType.IsGenericType ? collectionType.GetGenericArguments()[0] : typeof(object);
         var enumerableType = typeof(IEnumerable<>).MakeGenericType(loopItemType);
         var enumeratorType = typeof(IEnumerator<>).MakeGenericType(loopItemType);
         var stringBuilderAppend = GetMethodByReflection(typeof(StringBuilder), nameof(StringBuilder.Append), new[] { typeof(string) });
@@ -334,7 +415,7 @@ internal partial class ProbeExpressionParser<T>
     private string DumpObject(object value, Type type, string name, int depth = 0)
     {
         var hasName = !StringUtil.IsNullOrEmpty(name);
-        if (ShouldRedactValue(name, type))
+        if (ShouldRedactValue(name, type) || Redaction.IsRedactedRuntimeValue(value, type))
         {
             return hasName ? $"{name}={RedactedValueDump}" : RedactedValueDump;
         }
@@ -345,21 +426,13 @@ internal partial class ProbeExpressionParser<T>
         }
 
         // only one level depth of collection
-        if (depth == 0 && (IsTypeSupportIndex(type, out var assignableFrom) || IsGenericDictionaryInterface(type)))
+        // The declared type doesn't tell which collection the field holds, so enumerate only the runtime types
+        // snapshot capture supports. Those cheap checks run before the declared type's interface lookup.
+        if (depth == 0 &&
+            (value is null || Redaction.IsSupportedDictionary(value) || Redaction.IsSupportedCollection(value)) &&
+            (IsTypeSupportIndex(type, out var assignableFrom) || IsGenericDictionaryInterface(type)))
         {
-            assignableFrom ??= typeof(IDictionary);
-
-            if (Redaction.IsRedactedRuntimeValue(value, type))
-            {
-                return hasName ? $"{name}={RedactedValueDump}" : RedactedValueDump;
-            }
-
-            // The declared type doesn't tell which dictionary the field holds. Enumerate only the dictionary
-            // types snapshot capture supports, so a customer or wrapped enumerator never runs.
-            if (assignableFrom != typeof(IDictionary) || value is null || Redaction.IsSupportedDictionary(value))
-            {
-                return DumpCollection(value, assignableFrom);
-            }
+            return DumpCollection(value, assignableFrom ?? typeof(IDictionary));
         }
 
         if (hasName)
@@ -372,11 +445,9 @@ internal partial class ProbeExpressionParser<T>
             return $"{name}{UndefinedValueDump}";
         }
 
-        if (IsSafeException(type))
+        if (typeof(Exception).IsAssignableFrom(type))
         {
-            return value is not Exception ex
-                       ? $"{name}{type?.FullName}"
-                       : $"{name}{ex.GetType().FullName}, {ex.Message}, {ex.StackTrace}";
+            return value is Exception ex ? DumpException(ex, name) : $"{name}{type.FullName}";
         }
 
         // type can be a declared base type, such as Uri, of a subclass that overrides ToString.
