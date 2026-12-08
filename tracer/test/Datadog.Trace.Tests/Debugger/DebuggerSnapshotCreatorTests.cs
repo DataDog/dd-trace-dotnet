@@ -63,6 +63,13 @@ namespace Datadog.Trace.Tests.Debugger
             yield return [new Hashtable { { "one", 1 } }, "Hashtable", 1];
         }
 
+        public static IEnumerable<object[]> CompilerGeneratedFieldsOfRedactedNames()
+        {
+            yield return [new PrimaryConstructorTarget("DD_SECRET_LEAK", "value"), "<password>P", "<name>P"];
+            yield return [new { Password = "DD_SECRET_LEAK", Name = "value" }, "<Password>i__Field", "<Name>i__Field"];
+            yield return [IteratorOverPassword("DD_SECRET_LEAK", "value"), "<>3__password", "<>3__name"];
+        }
+
         [Fact]
         public async Task Limits_LargeCollection()
         {
@@ -400,34 +407,27 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void ObjectStructure_CompilerGeneratedFieldOfRedactedName_IsRedacted()
+        public void ObjectStructure_DictionaryEntryValue_WithCompilerGeneratedRedactedKey_IsRedacted()
         {
-            (object Target, string SecretField, string PublicField)[] cases =
-            [
-                (new PrimaryConstructorTarget("DD_SECRET_LEAK", "value"), "<password>P", "<name>P"),
-                (new { Password = "DD_SECRET_LEAK", Name = "value" }, "<Password>i__Field", "<Name>i__Field")
-            ];
+            // Data serialized from a type's fields has keys such as <Password>k__BackingField.
+            var local = GetLocalToken(new Dictionary<string, string> { { "<Password>k__BackingField", "DD_SECRET_LEAK" }, { "<Name>k__BackingField", "value" } });
 
-            foreach (var (target, secretField, publicField) in cases)
-            {
-                var fields = GetLocalToken(target)["fields"];
-
-                var secret = fields[secretField];
-                secret.Should().NotBeNull();
-                secret["notCapturedReason"]!.Value<string>().Should().Be("redactedIdent");
-                secret["value"].Should().BeNull();
-                fields[publicField]!["value"]!.Value<string>().Should().Be("value");
-            }
+            var entries = local["entries"]!.Children().ToList();
+            entries.Should().ContainSingle(entry => entry[0]!["value"]!.Value<string>() == "<Password>k__BackingField" &&
+                                                    entry[1]!["notCapturedReason"]!.Value<string>() == "redactedIdent");
+            entries.Should().ContainSingle(entry => entry[0]!["value"]!.Value<string>() == "<Name>k__BackingField" &&
+                                                    entry[1]!["value"]!.Value<string>() == "value");
+            local.ToString().Should().NotContain("DD_SECRET_LEAK");
         }
 
-        [Fact]
-        public void ObjectStructure_IteratorParameterCopy_IsRedacted()
+        [Theory]
+        [MemberData(nameof(CompilerGeneratedFieldsOfRedactedNames))]
+        public void ObjectStructure_CompilerGeneratedFieldOfRedactedName_IsRedacted(object target, string secretField, string publicField)
         {
-            var fields = GetLocalToken(IteratorOverPassword("DD_SECRET_LEAK"))["fields"];
+            var fields = GetLocalToken(target)["fields"];
 
-            var copy = fields["<>3__password"];
-            copy.Should().NotBeNull();
-            copy["notCapturedReason"]!.Value<string>().Should().Be("redactedIdent");
+            fields[secretField]!["notCapturedReason"]!.Value<string>().Should().Be("redactedIdent");
+            fields[publicField]!["value"]!.Value<string>().Should().Be("value");
             fields.ToString().Should().NotContain("DD_SECRET_LEAK");
         }
 
@@ -873,9 +873,10 @@ namespace Datadog.Trace.Tests.Debugger
             memberJson["fields"].Should().NotBeNull();
         }
 
-        private static IEnumerable<string> IteratorOverPassword(string password)
+        private static IEnumerable<string> IteratorOverPassword(string password, string name)
         {
             yield return password;
+            yield return name;
         }
 
         private static void DummyMethod()
