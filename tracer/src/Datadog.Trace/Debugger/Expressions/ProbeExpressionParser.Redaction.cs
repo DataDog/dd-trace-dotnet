@@ -703,8 +703,8 @@ internal partial class ProbeExpressionParser<T>
     }
 
     // Declares the predicate's guard variables in a block that resets their checks on every item: a block that a loop
-    // re-enters keeps its variables' values. An item whose predicate used a value redacted at runtime doesn't match,
-    // even when an operator such as not inverted the redacted default.
+    // re-enters keeps its variables' values. An item for which a check of this block found a redacted value doesn't
+    // match, even when an operator such as not inverted the redacted default.
     private Expression? ScopePredicateRedactionGuards(Expression? predicate)
     {
         if (predicate is null || _predicateRedactionGuardScope is not { HasCheckStates: true } scope)
@@ -760,10 +760,10 @@ internal partial class ProbeExpressionParser<T>
         private readonly List<ParameterExpression> _checkStates = [];
         private readonly ParameterExpression? _evaluationBudget = evaluationBudget;
 
-        internal RedactionGuardScope? Parent { get; } = parent;
-
         // The predicate's item (@it), null for the root block.
-        internal ParameterExpression? Item { get; } = item;
+        private readonly ParameterExpression? _item = item;
+
+        internal RedactionGuardScope? Parent { get; } = parent;
 
         internal IReadOnlyList<ParameterExpression> Variables => _variables;
 
@@ -823,28 +823,10 @@ internal partial class ProbeExpressionParser<T>
         }
 
         // Whether an expression that reads these parameters reads the predicate's item, itself or through a variable of
-        // this block, which holds a value read from it.
+        // this block. Every value this block binds per item is one of those.
         internal bool IsReadFromItem(HashSet<ParameterExpression> parameters)
         {
-            if (parameters.Count == 0)
-            {
-                return false;
-            }
-
-            if (Item is not null && parameters.Contains(Item))
-            {
-                return true;
-            }
-
-            foreach (var variable in _variables)
-            {
-                if (parameters.Contains(variable))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return parameters.Contains(_item) || parameters.Overlaps(_variables);
         }
     }
 
