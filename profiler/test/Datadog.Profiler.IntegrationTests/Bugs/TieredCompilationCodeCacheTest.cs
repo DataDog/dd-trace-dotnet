@@ -38,6 +38,12 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
                 .Namespace("Samples.Computer01")
                 .Type("TieredCompilation")
                 .Function("OuterTieredCaller")
+                .Signature("()"),
+            StackFrame.Build()
+                .Module("Samples.Computer01")
+                .Namespace("Samples.Computer01")
+                .Type("TieredCompilation")
+                .Function("RunAfterTier1Promotion")
                 .Signature("()"));
 
         private readonly ITestOutputHelper _output;
@@ -64,11 +70,8 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
             var runner = app.CreateRunner(_output, commandLine: ScenarioTieredCompilation, enableTracer: true);
             ConfigureTieredCpuCodeCacheRun(runner);
 
-            // EnvironmentHelper enables DD_TRACE_DEBUG=1 by default. Because all three tiered methods are
-            // [Trace]-annotated and called repeatedly during WarmUpToTier1, synchronous debug logging on every
-            // span pushes hundreds of Serilog/formatting/IO methods past TC_CallCountThreshold=30 into CoreCLR's
-            // single FIFO background Tiered JIT queue, starving Tier-1 promotion of the target call chain on
-            // slower runners (e.g. Windows x86). CallTarget ReJIT and span emission remain verified via MockDatadogAgent.
+            // Avoid synchronous per-span debug logging during warmup to reduce work competing with tiered JIT.
+            // CallTarget ReJIT and span emission remain verified via MockDatadogAgent.
             runner.Environment.SetVariable("DD_TRACE_DEBUG", "0");
 
             using var agent = MockDatadogAgent.CreateHttpAgent(runner.XUnitLogger);
@@ -91,14 +94,17 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
             runner.Run(agent);
             using var run = ProfilerTestRun.From(runner, agent);
 
+            AssertTier1StackResolved(run);
             spanResources.Should().Contain(
                 ["OuterTieredCaller", "MiddleTieredCaller", "HotTier1Worker"],
                 "CallTarget must ReJIT all three [Trace]-annotated methods in the tiered call chain");
-            AssertTier1StackResolved(run);
         }
 
         private static void ConfigureTieredCpuCodeCacheRun(TestApplicationRunner runner)
         {
+            // The sample's --timeout includes worker startup and initial calls, up to 20s of
+            // promotion polling, and at least 6s of CPU work after promotion (two export intervals).
+            runner.TestDurationInSeconds = 35;
             runner.Environment.EnableOnly(ProfilerFeature.Cpu, ProfilerFeature.ManagedCodeCache);
             runner.Environment.SetVariable("COMPlus_TieredCompilation", "1");
             runner.Environment.SetVariable("DOTNET_TieredCompilation", "1");
@@ -116,10 +122,13 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
 
         private static void AssertTier1StackResolved(ProfilerTestRun run)
         {
-            run.Logs.NativeProfiler.Should().ContainLine("ManagedCodeCache initialized successfully");
             run.ProcessOutput.Should().Contain(
                 "AllPromoted=True",
                 "the worker call chain must be promoted to Tier 1 before CPU profiling assertions");
+            run.ProcessOutput.Should().Contain(
+                "TieredCompilation post-promotion sampling completed",
+                "the sample must complete its CPU sampling window before shutting down");
+            run.Logs.NativeProfiler.Should().ContainLine("ManagedCodeCache initialized successfully");
             run.Profiles.Should().HaveSampleTypes(ProfileValue.CpuTime, ProfileValue.CpuSampleCount);
             run.Profiles.Samples.Should().NotBeEmpty();
 
@@ -128,7 +137,7 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
                 .ToList();
 
             matchingStacks.Should().NotBeEmpty(
-                "Tier 1 promoted managed frames must be resolved when ManagedCodeCache is enabled");
+                "the full call chain must be resolved in a CPU sample taken after Tier 1 promotion");
         }
     }
 }
