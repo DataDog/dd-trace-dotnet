@@ -24,6 +24,9 @@ namespace Samples.Computer01
             catch (OutOfMemoryException)
             {
                 // expected: the buffer is bigger than the GC heap hard limit
+                // then a real allocation (64 KB, often sampled): its samples show that the allocation failed here.
+                // Not a byte[], so that it cannot be taken for the failed allocation.
+                GC.KeepAlive(new int[16 * 1024]);
             }
         }
     }

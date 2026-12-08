@@ -13,11 +13,18 @@
 
 #include "shared/src/native-src/string.h"
 
+#include <chrono>
+#include <string>
+#include <unordered_map>
+
 using ::testing::NiceMock;
+using ::testing::Return;
 
 TEST(AllocationsProviderTest, AllocationSampledWithoutAddressIsNotCounted)
 {
     NiceMock<MockConfiguration> configuration;
+    // the mock returns 0 by default: the allocation sampler needs a valid upload interval
+    ON_CALL(configuration, GetUploadInterval()).WillByDefault(Return(std::chrono::seconds(10)));
     SampleValueTypeProvider valueTypeProvider;
     MetricsRegistry metricsRegistry;
 
@@ -36,8 +43,10 @@ TEST(AllocationsProviderTest, AllocationSampledWithoutAddressIsNotCounted)
         CallstackProvider(MemoryResourceManager::GetDefault()),
         MemoryResourceManager::GetDefault());
 
+    uint64_t const objectSize = 256 * 1024 * 1024;
+
     // the CLR sends an address of 0 for a sampled allocation that failed
-    provider.OnAllocationSampled(1, 0x1234, WStr("System.Byte[]"), 0, 256 * 1024 * 1024, 0);
+    provider.OnAllocationSampled(1, 0x1234, WStr("System.Byte[]"), 0, objectSize, 0);
 
     ASSERT_EQ(0u, provider.GetSamples()->size());
 
@@ -47,4 +56,14 @@ TEST(AllocationsProviderTest, AllocationSampledWithoutAddressIsNotCounted)
     {
         ASSERT_EQ(0.0, value) << name;
     }
+
+    // control: the same allocation with an address is counted (Collect resets the metrics)
+    provider.OnAllocationSampled(1, 0x1234, WStr("System.Byte[]"), 0x5678, objectSize, 0);
+
+    auto collected = metricsRegistry.Collect();
+    std::unordered_map<std::string, double_t> counted(collected.begin(), collected.end());
+    ASSERT_EQ(1.0, counted["dotnet_allocations_count"]);
+    ASSERT_EQ(static_cast<double_t>(objectSize), counted["dotnet_allocations_size_sum"]);
+    ASSERT_EQ(static_cast<double_t>(objectSize), counted["dotnet_allocations_size_mean"]);
+    ASSERT_EQ(static_cast<double_t>(objectSize), counted["dotnet_allocations_size_max"]);
 }
