@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Text;
+using System.Threading;
 using Datadog.Trace.Debugger.Configurations.Models;
 using Datadog.Trace.Debugger.Models;
 using Datadog.Trace.Logging;
@@ -22,7 +23,7 @@ internal sealed class ProbeExpressionEvaluator
 {
     private const string RuntimeRedactionMessage = "A value used by the expression is redacted.";
     private const string FailureAfterRedactionMessage = "The expression failed after a value it uses was redacted.";
-    private const string SkippedItemMessage = "Dynamic Instrumentation probe {ProbeId}: a predicate (any, all or filter) skipped an item of a collection because the item's dictionary key or runtime type is redacted. Every part of the predicate that reads the item counts as false. This is logged once per probe.";
+    private const string SkippedItemMessage = "Dynamic Instrumentation probe {ProbeId}: a predicate (any, all or filter) skipped an item of a collection because a value it reads from the item is redacted, such as a value under a sensitive dictionary key or of a redacted type. The predicate counts as false for that item. This is logged once per probe version.";
 
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ProbeExpressionEvaluator));
     private static readonly CompiledExpressionDelegate<bool> FalseDelegate = ReturnFalse;
@@ -36,7 +37,7 @@ internal sealed class ProbeExpressionEvaluator
 
     private readonly string _probeId;
     private readonly IDatadogLogger _log;
-    private bool _hasLoggedSkippedItem;
+    private int _skippedItemLogged;
 
     internal ProbeExpressionEvaluator(
         string probeId,
@@ -889,20 +890,22 @@ internal sealed class ProbeExpressionEvaluator
     }
 
     // A predicate skips a redacted item without reporting it, so a condition over the collection can quietly never match.
-    // The flag is read after the expressions and again after the capture expressions, not after each one, which also
-    // covers an expression that threw after the skip. The line names only the probe, never the item's value, key or type.
-    // It is marked as logged only while Information is enabled, so it still shows up after the log level is raised, as a
-    // tracer flare does. A log rate limit (DD_TRACE_LOGGING_RATE, off by default) applies to this call site for every
-    // probe, so it can drop one probe's line for good. Two evaluations that race can both log it.
+    // The flag is read after the expressions and again after the capture expressions, which also covers an expression
+    // that threw after the skip. The line must name only the probe, never the item's value, key or type. It is marked as
+    // logged only while Information is enabled, so it still shows up after the log level is raised, as a tracer flare
+    // does. A log rate limit (DD_TRACE_LOGGING_RATE, off by default) applies to this call site for every probe, so it can
+    // drop one probe's line for good.
     private void LogSkippedItem(ref EvaluationBudget budget)
     {
-        if (!budget.TakeSkippedItem() || _hasLoggedSkippedItem || !_log.IsEnabled(LogEventLevel.Information))
+        if (!budget.TakeSkippedItem() || _skippedItemLogged != 0 || !_log.IsEnabled(LogEventLevel.Information))
         {
             return;
         }
 
-        _hasLoggedSkippedItem = true;
-        _log.Information(SkippedItemMessage, _probeId);
+        if (Interlocked.CompareExchange(ref _skippedItemLogged, 1, 0) == 0)
+        {
+            _log.Information(SkippedItemMessage, _probeId);
+        }
     }
 
     private string GetRelevantExpression<T>(CompiledExpression<T> compiledExpression)
