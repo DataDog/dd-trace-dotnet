@@ -34,6 +34,10 @@ using VerifyTests;
 using VerifyXunit;
 using Xunit;
 
+#if NET8_0_OR_GREATER
+using System.Collections.Frozen;
+#endif
+
 namespace Datadog.Trace.Tests.Debugger
 {
     [UsesVerify]
@@ -3870,6 +3874,24 @@ namespace Datadog.Trace.Tests.Debugger
             result.Template.Should().NotContain("[public,");
             result.Errors.Should().BeNullOrEmpty();
         }
+
+#if NET8_0_OR_GREATER
+        [Theory]
+        [InlineData(true, @"{""ref"":""TargetLocal""}", "")]
+        [InlineData(false, @"{""getmember"":[{""ref"":""TargetLocal""},""headers""]}", "")]
+        [InlineData(false, @"{""ref"":""TargetLocal""}", "headers=")]
+        public void ProbeExpressionEvaluator_TemplateDump_UnsupportedMicrosoftDictionary_RendersTypeName(bool dumpDictionary, string expression, string fieldPrefix)
+        {
+            // FrozenDictionary keeps its values in an array field, which a field dump would print without key redaction.
+            var dictionary = new Dictionary<string, string> { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } }.ToFrozenDictionary();
+            var renderedType = dumpDictionary ? dictionary.GetType() : typeof(IReadOnlyDictionary<string, string>);
+
+            var result = EvaluateTemplateOnTarget(dumpDictionary ? dictionary : new DumpGenericIReadOnlyDictionaryFieldHolder(dictionary), expression);
+
+            result.Template.Should().Be("value=" + fieldPrefix + renderedType.FullName);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+#endif
 
         [Fact]
         public void ProbeExpressionEvaluator_SpanDecorationDump_RedactsSensitiveObjectFields()
