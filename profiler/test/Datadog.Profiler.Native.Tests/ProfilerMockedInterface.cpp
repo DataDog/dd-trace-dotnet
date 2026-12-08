@@ -1,49 +1,38 @@
 #include "ProfilerMockedInterface.h"
 
-std::tuple<std::unique_ptr<IConfiguration>, MockConfiguration&> CreateConfiguration()
+namespace
 {
-    std::unique_ptr<IConfiguration> configuration = std::make_unique<MockConfiguration>();
-    auto configurationPtr = static_cast<MockConfiguration*>(configuration.get());
-
-    return {std::move(configuration), *configurationPtr};
-}
-
-std::tuple<std::shared_ptr<ISamplesProvider>, MockSampleProvider&> CreateSamplesProvider()
+// Provide safe empty default values for const-reference return types on NiceMock<MockConfiguration>
+// and NiceMock<MockMetadataProvider> without registering per-instance ON_CALL actions (which would
+// enroll mock instances in GMock's leak detector and break death tests).
+class MockDefaultValuesEnvironment : public testing::Environment
 {
-    std::shared_ptr<ISamplesProvider> samplesProvider = std::make_shared<MockSampleProvider>();
-    auto samplesProviderPtr = static_cast<MockSampleProvider*>(samplesProvider.get());
-    return {samplesProvider, *samplesProviderPtr};
-}
+public:
+    void SetUp() override
+    {
+        static const std::string emptyString;
+        static const fs::path emptyPath;
+        static const tags emptyTags;
+        static const IMetadataProvider::metadata_t emptyMetadata;
 
-std::tuple<std::unique_ptr<IExporter>, MockExporter&> CreateExporter()
-{
-    std::unique_ptr<IExporter> exporter = std::make_unique<MockExporter>();
-    auto exporterPtr = static_cast<MockExporter*>(exporter.get());
+        testing::DefaultValue<const std::string&>::Set(emptyString);
+        testing::DefaultValue<const fs::path&>::Set(emptyPath);
+        testing::DefaultValue<const tags&>::Set(emptyTags);
+        testing::DefaultValue<const IMetadataProvider::metadata_t&>::Set(emptyMetadata);
+    }
 
-    return {std::move(exporter), *exporterPtr};
-}
+    void TearDown() override
+    {
+        testing::DefaultValue<const IMetadataProvider::metadata_t&>::Clear();
+        testing::DefaultValue<const tags&>::Clear();
+        testing::DefaultValue<const fs::path&>::Clear();
+        testing::DefaultValue<const std::string&>::Clear();
+    }
+};
 
-std::tuple<std::unique_ptr<ISamplesCollector>, MockSamplesCollector&> CreateSamplesCollector()
-{
-    std::unique_ptr<ISamplesCollector> collector = std::make_unique<MockSamplesCollector>();
-    auto collectorPtr = static_cast<MockSamplesCollector*>(collector.get());
-
-    return {std::move(collector), *collectorPtr};
-}
-
-std::tuple<std::unique_ptr<ISsiManager>, MockSsiManager&> CreateSsiManager()
-{
-    std::unique_ptr<ISsiManager> manager = std::make_unique<MockSsiManager>();
-    auto managerPtr = static_cast<MockSsiManager*>(manager.get());
-    return {std::move(manager), *managerPtr};
-}
-
-std::tuple<std::unique_ptr<IMetadataProvider>, MockMetadataProvider&> CreateMetadataProvider()
-{
-    std::unique_ptr<IMetadataProvider> provider = std::make_unique<MockMetadataProvider>();
-    auto providerPtr = static_cast<MockMetadataProvider*>(provider.get());
-    return {std::move(provider), *providerPtr};
-}
+const testing::Environment* const kMockDefaultValuesEnv =
+    testing::AddGlobalTestEnvironment(new MockDefaultValuesEnvironment());
+} // namespace
 
 std::vector<std::pair<std::string, std::string>> CreateCallstack(int depth)
 {

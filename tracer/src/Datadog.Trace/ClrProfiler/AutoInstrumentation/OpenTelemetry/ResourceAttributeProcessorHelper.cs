@@ -31,15 +31,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
                 return;
             }
 
-            ActivityKey key;
-            if (activityData.TryDuckCast<IW3CActivity>(out var w3cActivity) && w3cActivity.TraceId is { } traceId && w3cActivity.SpanId is { } spanId)
-            {
-                key = new(traceId, spanId);
-            }
-            else
-            {
-                key = new(activity.Id);
-            }
+            var key = ActivityKey.From(activity);
 
             if (key.IsValid() && ActivityHandlerCommon.ActivityMappingById.TryGetValue(key, out var activityMapping))
             {

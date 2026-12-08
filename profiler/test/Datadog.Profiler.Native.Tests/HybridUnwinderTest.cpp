@@ -9,6 +9,7 @@
 #include "HybridUnwinder.h"
 #include "ManagedCodeCache.h"
 #include "MetricsRegistry.h"
+#include "MockProfilerInfo.h"
 
 #include <atomic>
 #include <cstddef>
@@ -309,7 +310,9 @@ std::pair<std::uintptr_t, std::uintptr_t> GetCurrentThreadStackBounds()
 std::vector<std::uintptr_t> UnwindSpinningThread(void (*threadBody)(SpinControl*, std::uintptr_t))
 {
     MetricsRegistry metricsRegistry;
-    ManagedCodeCache codeCache(nullptr, metricsRegistry);
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
+    ManagedCodeCache codeCache(&mockProfiler, metricsRegistry);
+    EXPECT_TRUE(codeCache.Initialize());
     HybridUnwinder unwinder(&codeCache);
 
     std::vector<std::uintptr_t> buffer(Callstack::MaxFrames);
