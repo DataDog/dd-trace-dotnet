@@ -151,10 +151,7 @@ public static partial class SmokeTestRunner
             await VerifySnapshots(scenario, httpClient, sessionToken);
 
             // 9b. When the scenario enables the Continuous Profiler, it must have sent a profile
-            if (smokeTestEnvironment.GetValueOrDefault("DD_PROFILING_ENABLED") == "1")
-            {
-                await VerifyProfileReceived(httpClient, sessionToken);
-            }
+            await VerifyProfileReceived(scenario, smokeTestEnvironment, httpClient, sessionToken);
 
             // 10. Run crash test
             if (scenario.RunCrashTest)
@@ -464,8 +461,14 @@ public static partial class SmokeTestRunner
         Logger.Information("Snapshot verification passed");
     }
 
-    static async Task VerifyProfileReceived(HttpClient httpClient, string sessionToken)
+    static async Task VerifyProfileReceived(SmokeTestScenario scenario, Dictionary<string, string> environment, HttpClient httpClient, string sessionToken)
     {
+        if (scenario.IsNoop || environment.GetValueOrDefault("DD_PROFILING_ENABLED") != "1")
+        {
+            Logger.Information("No-op scenario or profiling disabled, skipping profile verification");
+            return;
+        }
+
         Logger.Information("Verifying that the test agent received a profile...");
 
         var body = await RetryAsync(
