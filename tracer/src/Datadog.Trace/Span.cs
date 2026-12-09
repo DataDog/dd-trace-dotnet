@@ -98,14 +98,11 @@ namespace Datadog.Trace
             get => Status.StatusCode == StatusCode.Error;
             private set
             {
-                if (value)
+                if (value && Status.StatusCode != StatusCode.Error)
                 {
-                    if (Status.StatusCode != StatusCode.Error)
-                    {
-                        SetStatus(Status.Error, Tags.GetTag(Trace.Tags.ErrorMsg));
-                    }
+                    SetStatus(Status.Error, Tags.GetTag(Trace.Tags.ErrorMsg));
                 }
-                else if (Status.StatusCode == StatusCode.Error)
+                else if (!value && Status.StatusCode == StatusCode.Error)
                 {
                     SetStatus(Status.Unset);
                 }
@@ -201,10 +198,9 @@ namespace Datadog.Trace
         internal void SetStatus(Status status, string description = null)
         {
             var previousDescription = Status.Description;
-            var nextStatus = description is not null ? status.WithDescription(description) : status;
-            Status = nextStatus;
+            Status = description is not null ? status.WithDescription(description) : status;
 
-            if (nextStatus.StatusCode == StatusCode.Error)
+            if (Status.StatusCode == StatusCode.Error)
             {
                 Tags.SetTag(Trace.Tags.ErrorMsg, null);
             }
@@ -441,7 +437,15 @@ namespace Datadog.Trace
                     Context.TraceContext.CurrentTraceSettings.Schema.RemapPeerService(Tags);
                     break;
                 case Trace.Tags.ErrorMsg:
-                    SetErrorMsgTag(value);
+                    if (Status.StatusCode == StatusCode.Error)
+                    {
+                        Status = Status.WithDescription(value);
+                    }
+                    else
+                    {
+                        Tags.SetTag(key, value);
+                    }
+
                     break;
                 default:
                     Tags.SetTag(key, value);
@@ -516,15 +520,7 @@ namespace Datadog.Trace
                     }
                     else
                     {
-                        if (markAsError)
-                        {
-                            SetStatus(Status.Error, exception.Message);
-                        }
-                        else
-                        {
-                            SetTag(Trace.Tags.ErrorMsg, exception.Message);
-                        }
-
+                        SetTag(Trace.Tags.ErrorMsg, exception.Message);
                         SetTag(Trace.Tags.ErrorType, exception.GetType().ToString());
                         SetTag(Trace.Tags.ErrorStack, exception.ToString());
                     }
@@ -555,7 +551,7 @@ namespace Datadog.Trace
                 Trace.Tags.Version => Context.TraceContext?.ServiceVersion,
                 Trace.Tags.Origin => Context.TraceContext?.Origin,
                 Trace.Tags.TraceId => Context.RawTraceId,
-                Trace.Tags.ErrorMsg => GetErrorMsgTag(),
+                Trace.Tags.ErrorMsg => ErrorMessage,
                 _ => Tags.GetTag(key)
             };
         }
@@ -624,20 +620,6 @@ namespace Datadog.Trace
         internal void MarkSpanForExceptionReplay()
         {
             DebuggerManager.Instance.ExceptionReplay?.BeginRequest();
-        }
-
-        private string GetErrorMsgTag() => ErrorMessage;
-
-        private void SetErrorMsgTag(string value)
-        {
-            if (Status.StatusCode == StatusCode.Error)
-            {
-                Status = Status.WithDescription(value);
-            }
-            else
-            {
-                Tags.SetTag(Trace.Tags.ErrorMsg, value);
-            }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
