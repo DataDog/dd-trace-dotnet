@@ -16,6 +16,7 @@ using Datadog.Trace.Debugger.Configurations.Models;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Helpers;
 using Datadog.Trace.Debugger.Models;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Util;
 using Datadog.Trace.Util.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -49,6 +50,9 @@ namespace Datadog.Trace.Debugger.Snapshots
         private ObjectPool<MethodScopeMembers, MethodScopeMembersParameters> _scopeMembersPool;
         private bool _omitCaptureData;
         private uint _incompleteReasons;
+
+        // Created by each captured context as it opens.
+        private SerializationBudget _serializationBudget;
 
         // Track opened JSON containers explicitly to avoid using JsonWriter.Path (allocations + heuristic parsing).
         // This class is on the hot path, so these flags should stay extremely cheap.
@@ -125,6 +129,9 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal TraceContext? TraceContext => _activeSpanContext?.TraceContext;
 
         internal uint IncompleteReasons => _incompleteReasons;
+
+        [TestingAndPrivateOnly]
+        internal ref SerializationBudget CurrentSerializationBudget => ref _serializationBudget;
 
         internal bool ProbeHasCondition { get; }
 
@@ -341,6 +348,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             JsonWriter.WritePropertyName("entry");
             JsonWriter.WriteStartObject();
             _entryOpen = true;
+            _serializationBudget = DebuggerSnapshotSerializer.CreateBudget();
         }
 
         internal void StartLines(int lineNumber)
@@ -368,6 +376,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             JsonWriter.WritePropertyName(lineNumber.ToStringInvariant());
             JsonWriter.WriteStartObject();
             _lineNumberOpen = true;
+            _serializationBudget = DebuggerSnapshotSerializer.CreateBudget();
         }
 
         internal void EndEntry()
@@ -416,6 +425,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             JsonWriter.WritePropertyName("return");
             JsonWriter.WriteStartObject();
             _returnOpen = true;
+            _serializationBudget = DebuggerSnapshotSerializer.CreateBudget();
         }
 
         internal void EndReturn()
@@ -570,11 +580,11 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             if (info.IsAsyncCapture())
             {
-                DebuggerSnapshotSerializer.SerializeStaticFields(info.AsyncCaptureInfo.KickoffInvocationTargetType, JsonWriter, _limitInfo, ref _incompleteReasons);
+                DebuggerSnapshotSerializer.SerializeStaticFields(info.AsyncCaptureInfo.KickoffInvocationTargetType, JsonWriter, _limitInfo, ref _serializationBudget, ref _incompleteReasons);
             }
             else
             {
-                DebuggerSnapshotSerializer.SerializeStaticFields(info.InvocationTargetType, JsonWriter, _limitInfo, ref _incompleteReasons);
+                DebuggerSnapshotSerializer.SerializeStaticFields(info.InvocationTargetType, JsonWriter, _limitInfo, ref _serializationBudget, ref _incompleteReasons);
             }
         }
 
@@ -587,7 +597,7 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             StartLocalsOrArgsIfNeeded("arguments");
             // in case TArg is object and we have the concrete type, use it
-            DebuggerSnapshotSerializer.Serialize(value, type ?? typeof(TArg), name, JsonWriter, _limitInfo, ref _incompleteReasons);
+            DebuggerSnapshotSerializer.Serialize(value, type ?? typeof(TArg), name, JsonWriter, _limitInfo, ref _serializationBudget, ref _incompleteReasons);
         }
 
         internal void CaptureLocal<TLocal>(TLocal value, string name, Type? type = null)
@@ -599,7 +609,7 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             StartLocalsOrArgsIfNeeded("locals");
             // in case TLocal is object and we have the concrete type, use it
-            DebuggerSnapshotSerializer.Serialize(value, type ?? typeof(TLocal), name, JsonWriter, _limitInfo, ref _incompleteReasons);
+            DebuggerSnapshotSerializer.Serialize(value, type ?? typeof(TLocal), name, JsonWriter, _limitInfo, ref _serializationBudget, ref _incompleteReasons);
         }
 
         internal void CaptureCaptureExpressions(ref ExpressionEvaluationResult evaluationResult)
@@ -622,7 +632,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             for (int i = 0; i < captureExpressionCount; i++)
             {
                 var captureExpression = captureExpressions[i];
-                DebuggerSnapshotSerializer.Serialize(captureExpression.Value, captureExpression.Type, captureExpression.Name, JsonWriter, captureExpression.CaptureLimitInfo, ref _incompleteReasons);
+                DebuggerSnapshotSerializer.Serialize(captureExpression.Value, captureExpression.Type, captureExpression.Name, JsonWriter, captureExpression.CaptureLimitInfo, ref _serializationBudget, ref _incompleteReasons);
             }
 
             JsonWriter.WriteEndObject();

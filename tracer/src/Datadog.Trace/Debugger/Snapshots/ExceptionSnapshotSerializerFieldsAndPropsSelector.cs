@@ -7,7 +7,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
 
 namespace Datadog.Trace.Debugger.Snapshots
 {
@@ -34,11 +33,10 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal override IEnumerable<MemberInfo> GetFieldsAndProps(
             Type type,
-            object source,
-            CancellationTokenSource cts)
+            object source)
         {
             // Remove the fields declared on System.Exception - they are not interesting.
-            var fields = base.GetFieldsAndProps(type, source, cts)
+            var fields = base.GetFieldsAndProps(type, source)
                              .Where(b => b.DeclaringType != typeof(Exception));
 
             // When Message could run customer code, the serializer doesn't call it, so the message is also read from its
