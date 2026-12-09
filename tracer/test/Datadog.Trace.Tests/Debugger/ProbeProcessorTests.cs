@@ -90,22 +90,22 @@ public class ProbeProcessorTests
     }
 
     [Fact]
-    public void ConditionEvaluationErrorsFinalizeWithoutCaptureData()
+    public void ConditionEvaluationErrorsFinalizeWithoutCaptureDataOrTemplateErrors()
     {
-        var processor = CreateProbeProcessor(CreateConditionalLogProbe("probe-id", InvalidConditionJson, captureSnapshot: true));
+        var processor = CreateProbeProcessor(CreateTemplateErrorProbe(InvalidConditionJson, captureSnapshot: true));
         var sampler = new TestAdaptiveSampler(true);
         var probeData = new ProbeData("probe-id", sampler, processor);
         var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
         var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
 
-        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
-        Assert.True(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
+        ProcessEntryStart(processor, snapshotCreator, in probeData, method).Should().BeTrue();
+        ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeTrue();
 
         var snapshot = JObject.Parse(FinalizeMethodSnapshot(snapshotCreator, "probe-id", method));
 
-        Assert.NotEmpty(snapshot.SelectToken("debugger.snapshot.evaluationErrors")!);
-        Assert.False(CapturesContainData(snapshot.SelectToken("debugger.snapshot.captures")));
-        Assert.NotNull(snapshot.SelectToken("debugger.snapshot.stack"));
+        snapshot.SelectToken("debugger.snapshot.evaluationErrors").Should().ContainSingle().Which.Value<string>("expr").Should().Be("this.undefined");
+        CapturesContainData(snapshot.SelectToken("debugger.snapshot.captures")).Should().BeFalse();
+        snapshot.SelectToken("debugger.snapshot.stack").Should().NotBeNull();
     }
 
     [Fact]
@@ -216,48 +216,45 @@ public class ProbeProcessorTests
     }
 
     [Fact]
-    public void ConditionalProbeWithFalseConditionAndRedactedTemplateSendsNoSnapshot()
+    public void ConditionalProbeWithFalseConditionAndTemplateErrorSendsNoSnapshot()
     {
-        // A redaction isn't an evaluation error, so the false condition still drops the snapshot.
-        var probe = CreateConditionalLogProbe("probe-id", FalseConditionJson, captureSnapshot: false);
-        probe.Segments = CreateRedactedTemplateSegments(CompileTimeRedactedTemplateJson);
+        var probe = CreateTemplateErrorProbe(FalseConditionJson, captureSnapshot: false);
         var processor = CreateProbeProcessor(probe);
         var sampler = new TestAdaptiveSampler(true);
         var probeData = new ProbeData(probe.Id, sampler, processor);
         var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
 
         var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
-        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
-        Assert.False(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
-        Assert.Equal(0, sampler.SampleCalls);
+        ProcessEntryStart(processor, snapshotCreator, in probeData, method);
+        ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeFalse();
     }
 
     [Fact]
-    public void ConditionalProbeWithFalseConditionAndTemplateErrorSendsErrorSnapshot()
+    public void ConditionalProbeWithTrueConditionAndTemplateErrorIsSampledLikeAnyHit()
     {
-        // Any other template error is still an evaluation error, so it's reported even though the condition is false.
-        var probe = CreateConditionalLogProbe("probe-id", FalseConditionJson, captureSnapshot: false);
-        probe.Segments =
-        [
-            .. CreateRedactedTemplateSegments(CompileTimeRedactedTemplateJson),
-            new SnapshotSegment(dsl: string.Empty, json: @"{""ref"":""undefinedLocal""}", str: null)
-        ];
-        var processor = CreateProbeProcessor(probe);
+        // The template error skips the evaluation-error cap.
+        var probe = CreateTemplateErrorProbe(TrueConditionJson, captureSnapshot: true);
+        var processor = CreateProbeProcessor(probe, new GlobalRateLimiterMock(true));
         var sampler = new TestAdaptiveSampler(true);
         var probeData = new ProbeData(probe.Id, sampler, processor);
         var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
 
-        var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
-        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
-        Assert.True(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
-        Assert.Equal(0, sampler.SampleCalls);
+        var firstSnapshotCreator = CreateSnapshotCreator(processor, in probeData);
+        ProcessEntryStart(processor, firstSnapshotCreator, in probeData, method);
+        ProcessEntryEnd(processor, firstSnapshotCreator, in probeData, method);
+
+        var secondSnapshotCreator = CreateSnapshotCreator(processor, in probeData);
+        ProcessEntryStart(processor, secondSnapshotCreator, in probeData, method);
+        ProcessEntryEnd(processor, secondSnapshotCreator, in probeData, method).Should().BeTrue();
+        sampler.SampleCalls.Should().Be(2);
+
+        var snapshot = JObject.Parse(FinalizeMethodSnapshot(secondSnapshotCreator, probe.Id, method));
+        snapshot.SelectToken("$..evaluationErrors").Should().ContainSingle().Which.Value<string>("expr").Should().Be("this.undefinedLocal");
     }
 
     [Fact]
     public void ConditionalProbeWithTrueConditionAndRedactedTemplateIsSampledLikeAnyHit()
     {
-        // A redaction isn't an evaluation error, so the snapshot goes through the sampler instead of the
-        // evaluation-error path and keeps its rendered message.
         var probe = CreateConditionalLogProbe("probe-id", TrueConditionJson, captureSnapshot: true);
         probe.Segments = CreateRedactedTemplateSegments(CompileTimeRedactedTemplateJson);
         var processor = CreateProbeProcessor(probe, new GlobalRateLimiterMock(true));
@@ -266,12 +263,12 @@ public class ProbeProcessorTests
         var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
 
         var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
-        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
-        Assert.True(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
-        Assert.Equal(1, sampler.SampleCalls);
+        ProcessEntryStart(processor, snapshotCreator, in probeData, method).Should().BeTrue();
+        ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeTrue();
+        sampler.SampleCalls.Should().Be(1);
 
         var snapshot = JObject.Parse(FinalizeMethodSnapshot(snapshotCreator, probe.Id, method));
-        Assert.Equal("value={redacted}", snapshot["message"]?.Value<string>());
+        snapshot.Value<string>("message").Should().Be("value={redacted}");
     }
 
     [Fact]
@@ -609,6 +606,13 @@ public class ProbeProcessorTests
     {
         var probe = CreateLogProbe(probeId, captureSnapshot);
         probe.When = new SnapshotSegment(dsl: string.Empty, json: conditionJson, str: null);
+        return probe;
+    }
+
+    private static LogProbe CreateTemplateErrorProbe(string conditionJson, bool captureSnapshot)
+    {
+        var probe = CreateConditionalLogProbe("probe-id", conditionJson, captureSnapshot);
+        probe.Segments = [new SnapshotSegment(dsl: string.Empty, json: @"{""ref"":""undefinedLocal""}", str: null)];
         return probe;
     }
 

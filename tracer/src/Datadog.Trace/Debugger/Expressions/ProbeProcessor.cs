@@ -494,7 +494,7 @@ namespace Datadog.Trace.Debugger.Expressions
                 SetSpanDecoration(state, in probeInfo, snapshotCreator, ref shouldStopCapture, evaluationResult);
             }
 
-            // A redaction in a template isn't an evaluation error, so the condition and sampler still apply.
+            // A metric probe treats any error, a redaction included, as an evaluation error.
             if (evaluationResult.HasConditionError ||
                 evaluationResult.HasNonRedactionError ||
                 (evaluationResult.HasError && probeInfo.ProbeType == ProbeType.Metric))
@@ -521,6 +521,12 @@ namespace Datadog.Trace.Debugger.Expressions
                 // if the expression evaluated to false, or there is a rate limit, stop capture
                 shouldStopCapture = true;
                 return evaluationResult;
+            }
+
+            // A probe with a condition renders its template only for a hit the condition and sampler keep.
+            if (evaluator is not null && cacheEntry is not null)
+            {
+                evaluator.EvaluateDeferredTemplates(ref evaluationResult, snapshotCreator.MethodScopeMembers!, cacheEntry);
             }
 
             EvaluateCaptureExpressionsIfNeeded(state, snapshotCreator, cacheEntry, ref evaluator, ref evaluationResult, ref captureExpressionsEvaluated);
