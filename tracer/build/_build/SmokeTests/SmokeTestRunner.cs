@@ -128,7 +128,6 @@ public static partial class SmokeTestRunner
 
             // 7. Start the smoke test app container, wait for exit
             LogSection("Running smoke test app");
-            var smokeTestEnvironment = scenario.GetEnvironment(isCrashTest: false);
             smokeTestContainerId = await DockerService.CreateAndStartContainerWithRetryAsync(
                 "smoke-test", BuildSmokeTestAppContainerParams(
                     imageTag: imageTag,
@@ -136,7 +135,7 @@ public static partial class SmokeTestRunner
                     logsDir: environment.ToHostPath(logsDir),
                     dumpsDir: environment.ToHostPath(dumpsDir),
                     isWindowsScenario: scenario.IsWindows,
-                    smokeTestEnvironment));
+                    scenario.GetEnvironment(isCrashTest: false)));
 
             if (await DockerService.WaitForContainerAsync("Smoke test", smokeTestContainerId) is var statusCode and not 0)
             {
@@ -151,7 +150,7 @@ public static partial class SmokeTestRunner
             await VerifySnapshots(scenario, httpClient, sessionToken);
 
             // 9b. When the scenario enables the Continuous Profiler, it must have sent a profile
-            await VerifyProfileReceived(scenario, smokeTestEnvironment, httpClient, sessionToken);
+            await VerifyProfileReceived(scenario, httpClient, sessionToken);
 
             // 10. Run crash test
             if (scenario.RunCrashTest)
@@ -461,9 +460,9 @@ public static partial class SmokeTestRunner
         Logger.Information("Snapshot verification passed");
     }
 
-    static async Task VerifyProfileReceived(SmokeTestScenario scenario, Dictionary<string, string> environment, HttpClient httpClient, string sessionToken)
+    static async Task VerifyProfileReceived(SmokeTestScenario scenario, HttpClient httpClient, string sessionToken)
     {
-        if (scenario.IsNoop || environment.GetValueOrDefault("DD_PROFILING_ENABLED") != "1")
+        if (scenario.IsNoop || !scenario.IsProfilingEnabled)
         {
             Logger.Information("No-op scenario or profiling disabled, skipping profile verification");
             return;
