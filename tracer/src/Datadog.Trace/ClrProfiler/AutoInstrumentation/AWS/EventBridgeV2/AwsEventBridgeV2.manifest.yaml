@@ -1,7 +1,8 @@
 _v: 1
 name: AwsEventBridgeV2
 display_name: Amazon EventBridge V2
-description: Instruments Amazon EventBridgeV2 client operations through the AWS SDK for .NET.
+description: Instruments Amazon EventBridgeV2 client operations through the AWS SDK for .NET, injecting trace context into
+  PutEvents and PutRawEvents entries.
 packages:
 - name: AWSSDK.EventBridgeV2
 category:

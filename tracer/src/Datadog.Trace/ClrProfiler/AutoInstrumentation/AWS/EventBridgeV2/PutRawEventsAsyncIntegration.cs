@@ -10,6 +10,7 @@ using System.ComponentModel;
 using System.Threading;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.DuckTyping;
+using Datadog.Trace.Propagators;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2;
 
@@ -30,14 +31,20 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2;
 public sealed class PutRawEventsAsyncIntegration
 {
     internal static CallTargetState OnMethodBegin<TTarget, TPutRawEventsRequest>(TTarget instance, TPutRawEventsRequest request, CancellationToken cancellationToken)
-        where TPutRawEventsRequest : IAmazonEventBridgeV2RequestWithEventBusArn, IDuckType
+        where TPutRawEventsRequest : IAmazonEventBridgeV2PutRequest, IDuckType
     {
         if (request.Instance is null)
         {
             return CallTargetState.GetDefault();
         }
 
-        var scope = AwsEventBridgeV2Common.CreateScope(Tracer.Instance, AwsEventBridgeV2Common.PutRawEventsOperation, request.EventBusArn, out _);
+        var tracer = Tracer.Instance;
+        var scope = AwsEventBridgeV2Common.CreateScope(tracer, AwsEventBridgeV2Common.PutRawEventsOperation, request.EventBusArn, out _);
+        if (scope?.Span.Context is { } context)
+        {
+            ContextPropagation.InjectIntoPutRawEvents(tracer, request, new PropagationContext(context, Baggage.Current));
+        }
+
         return new CallTargetState(scope);
     }
 
