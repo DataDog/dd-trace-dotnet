@@ -5015,6 +5015,13 @@ stages:
     timeoutInMinutes: 30 #default value
 
     steps:
+    # A timed-out run can leave the sample running on this dedicated agent. It keeps the profiler DLLs locked, so the clean step of every next job fails.
+    - powershell: |
+        Get-Process -Name 'Samples.*' -ErrorAction SilentlyContinue | ForEach-Object {
+          Write-Host "Stopping leftover $($_.ProcessName) (PID $($_.Id), started $($_.StartTime))"
+          Stop-Process -Id $_.Id -Force
+        }
+      displayName: Stop leftover sample processes
     - template: steps/clone-repo.yml
       parameters:
         targetShaId: $(targetShaId)
