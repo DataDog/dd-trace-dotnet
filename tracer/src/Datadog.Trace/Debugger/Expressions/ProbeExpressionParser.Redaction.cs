@@ -16,9 +16,8 @@ namespace Datadog.Trace.Debugger.Expressions;
 // Runtime redaction guards. A guard is a bool check attached to an expression that is true when a value the
 // expression depends on is redacted at runtime: a value under a sensitive dictionary key, or a value whose runtime type
 // is redacted. An operation over a guarded expression yields the redacted default when the check is true, and a member
-// or item read from it carries the check on. Every check runs once per entry of its block. A check of the root block that
-// redacts sets a flag on the evaluation budget that the evaluator reports, and one of a predicate's block only makes that
-// item not match. Compile-time redaction (RedactedValue) is handled separately.
+// or item read from it carries the check on. Every check runs once per entry of its block. Compile-time redaction
+// (RedactedValue) is handled separately.
 internal partial class ProbeExpressionParser<T>
 {
     // States of a memoized check: the first guard to run stores the result, the others read it.
@@ -28,6 +27,7 @@ internal partial class ProbeExpressionParser<T>
 
     private static readonly MethodInfo IsRedactedRuntimeValueMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]);
     private static readonly MethodInfo MarkRuntimeRedactionMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(EvaluationBudget), nameof(EvaluationBudget.MarkRuntimeRedaction), [typeof(EvaluationBudget).MakeByRefType()]);
+    private static readonly MethodInfo MarkSkippedItemMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(EvaluationBudget), nameof(EvaluationBudget.MarkSkippedItem), [typeof(EvaluationBudget).MakeByRefType()]);
     private static readonly MethodInfo IsRedactedStringKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedStringKey), [typeof(string)]);
     private static readonly MethodInfo IsRedactedObjectKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedObjectKey), [typeof(object)]);
     private static readonly MethodInfo IsRedactedEntryKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedEntryKey), [typeof(object)]);
@@ -664,7 +664,7 @@ internal partial class ProbeExpressionParser<T>
     private RedactionGuardScope EnterPredicateRedactionGuardScope(ParameterExpression item)
     {
         var outerScope = _predicateRedactionGuardScope;
-        _predicateRedactionGuardScope = new RedactionGuardScope(CurrentRedactionGuardScope, item, evaluationBudget: null);
+        _predicateRedactionGuardScope = new RedactionGuardScope(CurrentRedactionGuardScope, item, _evaluationBudgetParameterExpression);
         return outerScope;
     }
 
@@ -751,17 +751,15 @@ internal partial class ProbeExpressionParser<T>
         }
 
         // Wraps a check so it runs once per entry of the block: consumers are nested, and and/or short-circuits, so which
-        // guard runs first isn't known at compile time. Only a redaction in the root block is reported, through the
-        // evaluation budget.
+        // guard runs first isn't known at compile time. A redaction marks the evaluation budget: the evaluator reports one
+        // in the root block as an error, and logs one in a predicate's block.
         internal BinaryExpression MemoizeCheck(Expression check)
         {
             var state = DeclareVariable(typeof(int), ProbeExpressionParserHelper.RedactionCheckStateVariableName);
             _checkStates.Add(state);
-            Expression redacted = Expression.Constant(CheckedRedacted);
-            if (_evaluationBudget is not null)
-            {
-                redacted = Expression.Block(Expression.Call(MarkRuntimeRedactionMethod, _evaluationBudget), redacted);
-            }
+            var redacted = Expression.Block(
+                Expression.Call(Parent is null ? MarkRuntimeRedactionMethod : MarkSkippedItemMethod, _evaluationBudget),
+                Expression.Constant(CheckedRedacted));
 
             return Expression.Equal(
                 Expression.Condition(
