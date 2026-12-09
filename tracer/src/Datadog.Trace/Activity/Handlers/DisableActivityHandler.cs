@@ -56,6 +56,11 @@ namespace Datadog.Trace.Activity.Handlers
             }
 
             _disabledSourceNameGlobs ??= PopulateGlobs();
+            if (_disableAll)
+            {
+                return true; // PopulateGlobs() found a "*" pattern on this first call
+            }
+
             if (_disabledSourceNameGlobs.Count == 0)
             {
                 return false; // no glob patterns specified, sourceName will not be disabled

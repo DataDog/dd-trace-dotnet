@@ -56,25 +56,15 @@ namespace Datadog.Trace.Activity.Handlers
                 return;
             }
 
-            if ((activity.Parent is not { } parent || parent.StartTimeUtc < span.StartTime.UtcDateTime)
-             && activity.SpanId is not null
-             && activity.TraceId is not null)
+            if (activity.SpanId is not null && activity.TraceId is not null)
             {
                 // If we ignore the activity and there's an existing active span
-                // We modify the activity spanId with the one in the span
+                // We modify the activity's parent to be the span
                 // The reason for that is in case this ignored activity is used
                 // for propagation then the current active span will appear as parentId
                 // in the context propagation, and we will keep the entire trace.
-
-                // TraceId (always 32 chars long even when using 64-bit ids)
-                activity.TraceId = span.Context.RawTraceId;
-
-                // SpanId (always 16 chars long)
-                activity.RawParentSpanId = span.Context.RawSpanId;
-
-                // We clear internal Ids to force recalculation.
-                activity.RawId = null;
-                activity.RawParentId = null;
+                // Unlike handled activities, this applies even if the activity has a remote parent.
+                ActivityHandlerCommon.TryReparentToSpan(activity, span);
             }
         }
 
