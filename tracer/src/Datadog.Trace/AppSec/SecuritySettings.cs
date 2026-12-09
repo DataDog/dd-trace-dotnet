@@ -13,7 +13,9 @@ using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.LibDatadog;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
+using Datadog.Trace.Util;
 
 namespace Datadog.Trace.AppSec
 {
@@ -29,6 +31,12 @@ namespace Datadog.Trace.AppSec
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<SecuritySettings>();
 
         public SecuritySettings(IConfigurationSource? source, IConfigurationTelemetry telemetry)
+            : this(source, new EnvironmentConfigurationSource(), telemetry)
+        {
+        }
+
+        [TestingAndPrivateOnly]
+        internal SecuritySettings(IConfigurationSource? source, IConfigurationSource envSource, IConfigurationTelemetry telemetry)
         {
             source ??= NullConfigurationSource.Instance;
             var config = new ConfigurationBuilder(source, telemetry);
@@ -187,8 +195,11 @@ namespace Datadog.Trace.AppSec
                         .AsBool();
 
             NoCustomLocalRules = Rules == null;
-            var envConfig = new ConfigurationBuilder(new EnvironmentConfigurationSource(), telemetry);
-            DdDotnetTracerHome = envConfig.WithKeys(ConfigurationKeys.DotNetTracerHome).AsString();
+            var envConfig = new ConfigurationBuilder(envSource, telemetry);
+            var ddDotnetTracerHome = envConfig.WithKeys(ConfigurationKeys.DotNetTracerHome, includeAliases: false).AsString();
+            DdDotnetTracerHome = StringUtil.IsNullOrEmpty(ddDotnetTracerHome)
+                                     ? envConfig.WithKeys(ConfigurationKeys.OpenTelemetry.DotNetAutoHome).AsString()
+                                     : ddDotnetTracerHome;
             InternalTraceNativeEnginePath = envConfig.WithKeys(ConfigurationKeys.InternalTraceNativeEnginePath).AsString();
         }
 
