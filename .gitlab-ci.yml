@@ -8,9 +8,6 @@ stages:
   - shared-pipeline-publish
   - publish
   - benchmarks
-  # These benchmarks are running in parallel with the legacy ones
-  - dotnet-aspnet-realworld-parallel
-  - dotnet-aspnet-realworld-parallel-slo
 
 # Every pipeline is still created: the rules below only set the Speedlab run
 # variables. Speedlab macrobenchmark cadence:
@@ -45,10 +42,7 @@ include:
   # MIGRATION TOUCHPOINT (GitHub org / GitLab group split):
   # GitLab does not expand top-level `variables:` inside `include:` keywords,
   # so we cannot parameterize this group path the way we do for trigger jobs
-  # and scripts below. Update this line by hand at org-split cutover.
-  - project: 'DataDog/apm-reliability/apm-sdks-benchmarks'
-    file: '.gitlab/ci-dotnet-aspnet-realworld-parallel.yml'
-    ref: 'main'
+  # and scripts below. Update these lines by hand at org-split cutover.
   # Speedlab macrobenchmarks measuring this pipeline's build; allowed to fail, started per
   # the workflow:rules above.
   # See .gitlab/benchmarks/README.md.
@@ -591,25 +585,6 @@ microbenchmarks:
     - if: $CI_COMMIT_TAG
       when: never
     - when: always
-
-dsm_throughput:
-  stage: benchmarks
-  trigger:
-    include: .gitlab/benchmarks/dsm-throughput.yml
-  variables:
-    # Forward BP_EXTERNAL_S3_URL so an external orchestrator can override the S3 destination.
-    # This avoids 'forward: pipeline_variables: true', which forwards every parent variable and may be unsafe.
-    # When the orchestrator leaves it unset, GitLab forwards the literal '$BP_EXTERNAL_S3_URL' (not empty),
-    # so downstream code must treat that literal as unset.
-    BP_EXTERNAL_S3_URL: $BP_EXTERNAL_S3_URL
-  allow_failure: true
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "master"'
-      when: always
-    - if: '$CI_PIPELINE_SOURCE == "schedule" && $BENCHMARK_RUN == "true"'
-      when: always
-    - when: manual
-
 
 validate_supported_configurations_v2_local_file:
   stage: build
