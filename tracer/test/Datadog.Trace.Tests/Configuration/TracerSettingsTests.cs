@@ -1543,6 +1543,45 @@ namespace Datadog.Trace.Tests.Configuration
         }
 
         [Theory]
+        [InlineData("false", "500", 30_000)]
+#if NETCOREAPP3_1_OR_GREATER
+        [InlineData("true", "500", 500)]
+        [InlineData("true", "0", 0)]
+        [InlineData("true", null, 30_000)]
+        [InlineData("true", "", 30_000)]
+        [InlineData("true", "-1", 30_000)]
+        [InlineData("true", "abc", 30_000)]
+#else
+        [InlineData("true", "500", 30_000)]
+#endif
+        public void OtlpLogsExportTimeoutMs(string otelLogsEnabled, string exportTimeout, int expected)
+        {
+            var source = CreateConfigurationSource(
+                (ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled, otelLogsEnabled),
+                (ConfigurationKeys.OpenTelemetry.BlrpExportTimeoutMs, exportTimeout));
+            var settings = new TracerSettings(source);
+
+            settings.OtlpLogsExportTimeoutMs.Should().Be(expected);
+        }
+
+#if NETCOREAPP3_1_OR_GREATER
+        [Theory]
+        [InlineData("-1")]
+        [InlineData("abc")]
+        public void OtlpLogsExportTimeoutMsInvalid_LogsInvalidConfiguration(string exportTimeout)
+        {
+            var source = CreateConfigurationSource(
+                (ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled, "true"),
+                (ConfigurationKeys.OpenTelemetry.BlrpExportTimeoutMs, exportTimeout));
+            var errorLog = new OverrideErrorLog();
+
+            _ = new TracerSettings(source, NullConfigurationTelemetry.Instance, errorLog);
+
+            errorLog.ShouldHaveExpectedOtelMetric(Count.OpenTelemetryConfigInvalid, "unknown", "unknown");
+        }
+#endif
+
+        [Theory]
         [MemberData(nameof(BooleanTestCases), true)]
         public void ProcessTagsEnabled(string value, bool expected)
         {

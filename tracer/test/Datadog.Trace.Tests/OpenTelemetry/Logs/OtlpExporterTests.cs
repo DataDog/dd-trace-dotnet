@@ -24,6 +24,15 @@ public class OtlpExporterTests
 {
     private const int MaxBufferSize = 3 * 1024 * 1024;
 
+    [Theory]
+    [InlineData(10_000, 30_000, 10_000)]
+    [InlineData(10_000, 500, 500)]
+    [InlineData(10_000, 0, 10_000)]
+    public void GetEffectiveTimeoutMs_ExportTimeoutCapsRequestTimeout(int requestTimeoutMs, int exportTimeoutMs, int expected)
+    {
+        OtlpExporter.GetEffectiveTimeoutMs(requestTimeoutMs, exportTimeoutMs).Should().Be(expected);
+    }
+
     [Fact]
     public void CreateHttpClient_SetsTracingDisabledHeader()
     {

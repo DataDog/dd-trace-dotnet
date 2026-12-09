@@ -302,6 +302,21 @@ namespace Datadog.Trace.Configuration
 
             OpenTelemetryLogsEnabled = DisableIfOtelSdkDisabled(OpenTelemetryLogsEnabled, ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled) && OtelLogsExporterEnabled;
 
+            const int defaultOtlpLogsExportTimeoutMs = 30_000;
+            OtlpLogsExportTimeoutMs = defaultOtlpLogsExportTimeoutMs;
+            if (OtlpLogsExportEnabled)
+            {
+                var exportTimeout = config
+                                   .WithKeys(ConfigurationKeys.OpenTelemetry.BlrpExportTimeoutMs)
+                                   .AsInt32Result(x => x >= 0, converter: null);
+                if (exportTimeout.ConfigurationResult is { IsPresent: true, IsValid: false })
+                {
+                    ErrorLog.LogInvalidConfiguration(exportTimeout.Key);
+                }
+
+                OtlpLogsExportTimeoutMs = exportTimeout.WithDefault(defaultOtlpLogsExportTimeoutMs);
+            }
+
             // We should also be writing telemetry for OTEL_LOGS_EXPORTER similar to OTEL_METRICS_EXPORTER, but we don't have a corresponding Datadog config
             // When we do, we can insert that here
             CustomSamplingRulesFormat = config.WithKeys(ConfigurationKeys.CustomSamplingRulesFormat)
@@ -1030,6 +1045,13 @@ namespace Datadog.Trace.Configuration
         /// <seealso cref="ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsTimeoutMs"/>
         /// <seealso cref="ConfigurationKeys.OpenTelemetry.ExporterOtlpTimeoutMs"/>
         internal int OtlpLogsTimeoutMs { get; }
+
+        /// <summary>
+        /// Gets the maximum time (in milliseconds) allowed for a single OTLP logs export. <c>0</c> means no limit.
+        /// Only read when <see cref="OtlpLogsExportEnabled"/> is true. Default is 30000ms (30s).
+        /// </summary>
+        /// <seealso cref="ConfigurationKeys.OpenTelemetry.BlrpExportTimeoutMs"/>
+        internal int OtlpLogsExportTimeoutMs { get; }
 
         /// <summary>
         /// Gets the names of disabled ActivitySources.

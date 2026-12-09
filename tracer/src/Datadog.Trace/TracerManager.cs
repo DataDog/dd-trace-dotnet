@@ -694,6 +694,9 @@ namespace Datadog.Trace
 
                         writer.WritePropertyName("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE");
                         writer.WriteValue(instanceSettings.LogSubmissionSettings.BatchSizeLimit);
+
+                        writer.WritePropertyName("OTEL_BLRP_EXPORT_TIMEOUT");
+                        writer.WriteValue(instanceSettings.OtlpLogsExportTimeoutMs);
                     }
 
                     writer.WritePropertyName("profiler_enabled");
