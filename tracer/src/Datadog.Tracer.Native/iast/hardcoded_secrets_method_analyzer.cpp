@@ -7,6 +7,22 @@
 
 namespace iast
 {
+namespace
+{
+// Logging allocates and can throw again under memory exhaustion; nothing may escape the JIT callback
+template <typename... Args>
+void SafeLogError(const Args&... args) noexcept
+{
+    try
+    {
+        trace::Logger::Error(args...);
+    }
+    catch (...)
+    {
+    }
+}
+} // namespace
+
 HardcodedSecretsMethodAnalyzer* HardcodedSecretsMethodAnalyzer::Instance = nullptr;
 
 HardcodedSecretsMethodAnalyzer::HardcodedSecretsMethodAnalyzer()
@@ -60,12 +76,12 @@ bool HardcodedSecretsMethodAnalyzer::ProcessMethod(MethodInfo* method)
     catch (const std::exception& e)
     {
         method->CommitILRewriter(true);
-        trace::Logger::Error("HardcodedSecretsMethodAnalyzer::ProcessMethod -> Exception: ", e.what());
+        SafeLogError("HardcodedSecretsMethodAnalyzer::ProcessMethod -> Exception: ", e.what());
     }
     catch (...)
     {
         method->CommitILRewriter(true);
-        trace::Logger::Error("HardcodedSecretsMethodAnalyzer::ProcessMethod -> Unknown exception");
+        SafeLogError("HardcodedSecretsMethodAnalyzer::ProcessMethod -> Unknown exception");
     }
 
     return false;
