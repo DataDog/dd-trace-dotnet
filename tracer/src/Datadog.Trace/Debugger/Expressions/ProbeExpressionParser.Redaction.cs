@@ -64,7 +64,7 @@ internal partial class ProbeExpressionParser<T>
         ObjectKey
     }
 
-    private RedactionGuardScope RootRedactionGuardScope => _rootRedactionGuardScope ??= new RedactionGuardScope(parent: null, _evaluationBudgetParameterExpression);
+    private RedactionGuardScope RootRedactionGuardScope => _rootRedactionGuardScope ??= new RedactionGuardScope(parent: null, item: null, _evaluationBudgetParameterExpression);
 
     private RedactionGuardScope CurrentRedactionGuardScope => _predicateRedactionGuardScope ?? RootRedactionGuardScope;
 
@@ -451,7 +451,7 @@ internal partial class ProbeExpressionParser<T>
         }
 
         TrackRedactionGuard(memberExpression, guard.Check);
-        return GuardRedactedRuntimeType(memberExpression, CurrentRedactionGuardScope);
+        return GuardRedactedRuntimeType(memberExpression);
     }
 
     // The value of a dictionary entry is redacted when its key is sensitive. The key is checked as an index key of its
@@ -475,16 +475,16 @@ internal partial class ProbeExpressionParser<T>
             return;
         }
 
-        var scope = CurrentRedactionGuardScope;
         var keyKind = GetIndexKeyCheck(key.Type, out var redactedEnumValues);
+        if (keyKind == IndexKeyCheck.None && !Redaction.Instance.CanHaveRedactedRuntimeType(key.Type))
+        {
+            return;
+        }
+
+        var scope = GetRedactionGuardScope(dictionaryEntryExpression);
         Expression keyCheck;
         if (keyKind == IndexKeyCheck.None)
         {
-            if (!Redaction.Instance.CanHaveRedactedRuntimeType(key.Type))
-            {
-                return;
-            }
-
             keyCheck = RuntimeTypeCheck(key, key.Type);
         }
         else
@@ -514,7 +514,7 @@ internal partial class ProbeExpressionParser<T>
             return key;
         }
 
-        var scope = CurrentRedactionGuardScope;
+        var scope = GetRedactionGuardScope(key);
         check = scope.MemoizeCheck(CheckKeyVariable(scope, key, kind, redactedEnumValues, out var keyValue));
         return keyValue;
     }
@@ -575,27 +575,27 @@ internal partial class ProbeExpressionParser<T>
     }
 
     // Redacts a value of a redacted declared type, and guards one whose declared type can hold a redacted runtime type.
-    private Expression RedactByType(Expression value, Expression source, string name, RedactionGuardScope scope)
+    private Expression RedactByType(Expression value, Expression source, string name)
     {
-        return GuardRedactedRuntimeType(RedactIfRedactedType(value, source, name), scope);
+        return GuardRedactedRuntimeType(RedactIfRedactedType(value, source, name));
     }
 
-    private Expression RedactByType(Expression value, Expression source, Expression indexOrKey, RedactionGuardScope scope)
+    private Expression RedactByType(Expression value, Expression source, Expression indexOrKey)
     {
-        return GuardRedactedRuntimeType(RedactIfRedactedType(value, source, indexOrKey), scope);
+        return GuardRedactedRuntimeType(RedactIfRedactedType(value, source, indexOrKey));
     }
 
     // A value read through a member, an index, an iterator, @exception or @return has only its declared type at compile
-    // time. When that type can hold a redacted runtime type, the value is read once into a variable of the scope's block
-    // and its runtime type is checked once per entry of that block. A root value (@exception, @return) belongs to the
-    // root scope, so a predicate doesn't check it again on every item.
-    private Expression GuardRedactedRuntimeType(Expression value, RedactionGuardScope scope)
+    // time. When that type can hold a redacted runtime type, the value is read once into a variable of its scope's block
+    // and its runtime type is checked once per entry of that block.
+    private Expression GuardRedactedRuntimeType(Expression value)
     {
         if (!Redaction.Instance.CanHaveRedactedRuntimeType(value.Type))
         {
             return value;
         }
 
+        var scope = GetRedactionGuardScope(value);
         if (value is ParameterExpression parameter)
         {
             // A parameter is only ever guarded by its own check, which is shared within its scope.
@@ -618,12 +618,36 @@ internal partial class ProbeExpressionParser<T>
         return variable;
     }
 
-    // Values read from a parameter, such as @value, @key or @it.Name, are memoized per block, so repeated reads share
-    // one guard. Values redacted at compile time are not, so each read still reports its redaction.
+    // The scope of the guard of a value: the innermost predicate whose item the value is read from. A value read from
+    // outside every item, such as this.Inner or headers[this.Name], is the same for every item, so the root block checks
+    // it once per evaluation and reports it.
+    private RedactionGuardScope GetRedactionGuardScope(Expression value)
+    {
+        var scope = CurrentRedactionGuardScope;
+        if (scope.Parent is null)
+        {
+            return scope;
+        }
+
+        var reads = new ParameterReadCollector();
+        reads.Visit(value);
+        for (; scope.Parent is not null; scope = scope.Parent)
+        {
+            if (scope.IsReadFromItem(reads.Parameters))
+            {
+                return scope;
+            }
+        }
+
+        return scope;
+    }
+
+    // A value read from a parameter, such as @value, @key, @it.Name or this.Inner, is memoized in the parameter's block, so
+    // repeated reads share one guard. Values redacted at compile time are not, so each read still reports its redaction.
     private bool TryGetMemoizedMember(ParameterExpression source, string member, out Expression value)
     {
         value = null;
-        return CurrentRedactionGuardScope.Members?.TryGetValue(new MemoizedMemberKey(source, member), out value) == true;
+        return GetRedactionGuardScope(source).Members?.TryGetValue(new MemoizedMemberKey(source, member), out value) == true;
     }
 
     private Expression MemoizeMember(ParameterExpression source, string member, Expression value)
@@ -633,20 +657,20 @@ internal partial class ProbeExpressionParser<T>
             return value;
         }
 
-        (CurrentRedactionGuardScope.Members ??= [])[new MemoizedMemberKey(source, member)] = value;
+        (GetRedactionGuardScope(source).Members ??= [])[new MemoizedMemberKey(source, member)] = value;
         return value;
     }
 
-    private RedactionGuardScope EnterPredicateRedactionGuardScope()
+    private RedactionGuardScope EnterPredicateRedactionGuardScope(ParameterExpression item)
     {
         var outerScope = _predicateRedactionGuardScope;
-        _predicateRedactionGuardScope = new RedactionGuardScope(CurrentRedactionGuardScope, evaluationBudget: null);
+        _predicateRedactionGuardScope = new RedactionGuardScope(CurrentRedactionGuardScope, item, evaluationBudget: null);
         return outerScope;
     }
 
     // Declares the predicate's guard variables in a block that resets their checks on every item: a block that a loop
-    // re-enters keeps its variables' values. An item whose predicate used a value redacted at runtime doesn't match,
-    // even when an operator such as not inverted the redacted default.
+    // re-enters keeps its variables' values. An item for which a check of this block found a redacted value doesn't
+    // match, even when an operator such as not inverted the redacted default.
     private Expression ScopePredicateRedactionGuards(Expression predicate)
     {
         var scope = _predicateRedactionGuardScope;
@@ -700,11 +724,14 @@ internal partial class ProbeExpressionParser<T>
 
     // The guard variables of one block (the root block or a predicate's) and the states of their checks. A predicate's
     // scope is nested in the scope of the block that encloses it.
-    private sealed class RedactionGuardScope(RedactionGuardScope parent, ParameterExpression evaluationBudget)
+    private sealed class RedactionGuardScope(RedactionGuardScope parent, ParameterExpression item, ParameterExpression evaluationBudget)
     {
         private readonly List<ParameterExpression> _variables = [];
         private readonly List<ParameterExpression> _checkStates = [];
         private readonly ParameterExpression _evaluationBudget = evaluationBudget;
+
+        // The predicate's item (@it), null for the root block.
+        private readonly ParameterExpression _item = item;
 
         internal RedactionGuardScope Parent { get; } = parent;
 
@@ -764,6 +791,13 @@ internal partial class ProbeExpressionParser<T>
 
             return redacted ?? Expression.Constant(false);
         }
+
+        // Whether an expression that reads these parameters reads the predicate's item, itself or through a variable of
+        // this block. Every value this block binds per item is one of those.
+        internal bool IsReadFromItem(HashSet<ParameterExpression> parameters)
+        {
+            return parameters.Contains(_item) || parameters.Overlaps(_variables);
+        }
     }
 
     // Drops each conditional that yields the redacted default when the passed check, or one of its or operands, is true,
@@ -798,6 +832,17 @@ internal partial class ProbeExpressionParser<T>
                 AddPassedCheck(orElse.Left);
                 AddPassedCheck(orElse.Right);
             }
+        }
+    }
+
+    private sealed class ParameterReadCollector : ExpressionVisitor
+    {
+        internal HashSet<ParameterExpression> Parameters { get; } = [];
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            Parameters.Add(node);
+            return node;
         }
     }
 }

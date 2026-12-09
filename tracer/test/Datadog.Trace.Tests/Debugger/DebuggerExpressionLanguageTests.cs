@@ -4997,6 +4997,16 @@ namespace Datadog.Trace.Tests.Debugger
             {
             }
 
+            // A value read from outside the items of a predicate, and whether it is redacted. The index rows read an item
+            // of a guarded array, so their guards read the array's guard variable.
+            public static IEnumerable<object[]> ValuesReadFromOutsideTheItems()
+            {
+                yield return [@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}", true];
+                yield return [@"{""getmember"":[{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""BaseArrayWithRedactedItem""]},0]},""TestValue""]}", true];
+                yield return [@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBasePublic""]},""TestValue""]}", false];
+                yield return [@"{""getmember"":[{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""PublicBaseArray""]},0]},""TestValue""]}", false];
+            }
+
             public void Dispose()
             {
                 Redaction.Instance.ResetInstance();
@@ -5411,20 +5421,131 @@ namespace Datadog.Trace.Tests.Debugger
             }
 
             [Theory]
+            [MemberData(nameof(ValuesReadFromOutsideTheItems))]
+            public void ProbeExpressionEvaluator_TemplateOverItemsReadingAValueFromOutsideThem_ReportsItsRedaction(string value, bool isRedacted)
+            {
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: $$"""{"any":[{"ref":"PublicListLocal"},{"eq":[{"getmember":["@it","TestValue"]},{{value}}]}]}""",
+                    condition: null);
+
+                result.Template.Should().Be("value=" + (isRedacted ? "{redacted}" : "True"));
+                AssertRedactionError(result, isRedacted);
+            }
+
+            [Theory]
+            [MemberData(nameof(ValuesReadFromOutsideTheItems))]
+            public void ProbeExpressionEvaluator_ConditionOverItemsReadingAValueFromOutsideThem_ReportsItsRedaction(string value, bool isRedacted)
+            {
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: null,
+                    condition: $$"""{"all":[{"ref":"PublicListLocal"},{"eq":[{"getmember":["@it","TestValue"]},{{value}}]}]}""");
+
+                result.Condition.Should().Be(!isRedacted);
+                result.HasConditionError.Should().Be(isRedacted);
+                AssertRedactionError(result, isRedacted);
+            }
+
+            [Theory]
+            [MemberData(nameof(ValuesReadFromOutsideTheItems))]
+            public void ProbeExpressionEvaluator_CaptureFilterReadingAValueFromOutsideTheItems_ReportsItsRedaction(string value, bool isRedacted)
+            {
+                // A capture filter's predicate runs as its own delegate, which reports through the budget it is passed.
+                var result = EvaluateProbe(
+                    captures:
+                    [
+                        new CaptureExpressionDefinition(
+                            "captured",
+                            ExpressionSegment($$"""{"filter":[{"ref":"PublicListLocal"},{"eq":[{"getmember":["@it","TestValue"]},{{value}}]}]}"""),
+                            new CaptureLimitInfo(MaxReferenceDepth: 3, MaxCollectionSize: 10, MaxLength: 255, MaxFieldCount: 20))
+                    ]);
+
+                result.CaptureExpressionCount.Should().Be(1);
+                if (isRedacted)
+                {
+                    result.CaptureExpressions[0].Value.Should().Be("{redacted}");
+                }
+                else
+                {
+                    ((IBoundedCaptureCollectionResult)result.CaptureExpressions[0].Value).Count.Should().Be(1);
+                }
+
+                AssertRedactionError(result, isRedacted);
+            }
+
+            // The guard of the value goes to the root block through nested predicates and dictionary items, and not can't
+            // turn its redacted default into a result.
+            [Theory]
             [CombinatorialData]
-            public void ProbeExpressionEvaluator_NestedOperationsOnGuardedItem_ReadTheItemOnce(bool isRedactedType)
+            public void ProbeExpressionEvaluator_NestedNegatedOrDictionaryPredicateReadingAValueFromOutsideTheItems_ReportsItsRedaction(
+                [CombinatorialValues(
+                    @"{""any"":[{""ref"":""PublicListLocal""},{""any"":[{""ref"":""PublicListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""VALUE""]},""TestValue""]}]}]}]}",
+                    @"{""any"":[{""ref"":""PublicListLocal""},{""not"":{""eq"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""VALUE""]},""TestValue""]},""x""]}}]}",
+                    @"{""any"":[{""ref"":""PublicDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""TestValue""]},{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""VALUE""]},""TestValue""]}]}]}")]
+                string template,
+                bool isRedacted)
+            {
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: template.Replace("VALUE", isRedacted ? "AsBase" : "AsBasePublic"),
+                    condition: null);
+
+                result.Template.Should().Be("value=" + (isRedacted ? "{redacted}" : "True"));
+                AssertRedactionError(result, isRedacted);
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_ValueReadThroughAGuardedMemberOfTheItem_IsCheckedOnEveryItem()
+            {
+                // @value[0] reads the guard variable that holds @value, not the item. The first item holds a redacted value
+                // and doesn't match, and the second one does.
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: @"{""any"":[{""ref"":""BaseArrayDictionaryLocal""},{""eq"":[{""getmember"":[{""index"":[""@value"",0]},""TestValue""]},""PUBLIC_VALUE""]}]}",
+                    condition: null);
+
+                result.Template.Should().Be("value=True");
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_ValueFromOutsideTheItemsOfAnEmptyCollection_IsNotReadOrReported()
+            {
+                // The check runs the first time an item reads the value, so a predicate that never runs reads nothing.
+                CountingList<TargetBase> countedItems = [new RedactedTarget { TestValue = Secret, CustomKey = Secret }];
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: @"{""any"":[{""filter"":[{""ref"":""PublicListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},""x""]}]},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[{""index"":[{""ref"":""CountedLocal""},0]},""TestValue""]}]}]}",
+                    condition: null,
+                    countedItems: countedItems);
+
+                result.Template.Should().Be("value=False");
+                result.Errors.Should().BeNullOrEmpty();
+                countedItems.Reads.Should().Be(0);
+            }
+
+            // gt and len both guard the value: the first guard reads it and checks its runtime type, and the other one reads
+            // the stored result. With a public value, all runs the predicate on every item, and only the first one reads
+            // and checks the value read from outside the items. A redacted one makes all stop at the first item.
+            [Theory]
+            [CombinatorialData]
+            public void ProbeExpressionEvaluator_GuardedValue_IsReadOncePerEvaluation(
+                [CombinatorialValues(
+                    @"{""gt"":[{""len"":{""getmember"":[{""index"":[{""ref"":""CountedLocal""},0]},""TestValue""]}},0]}",
+                    @"{""all"":[{""ref"":""BaseListLocal""},{""ne"":[{""getmember"":[{""index"":[{""ref"":""CountedLocal""},0]},""TestValue""]},""x""]}]}")]
+                string condition,
+                bool isRedactedType)
             {
                 TargetBase item = isRedactedType
                                       ? new RedactedTarget { TestValue = Secret, CustomKey = Secret }
                                       : new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue };
                 CountingList<TargetBase> countedItems = [item];
 
-                // gt and len both guard the item. The first guard reads it and checks its runtime type, and the other
-                // one reads the stored result, so the item is read once.
                 var result = Evaluate(
                     new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
                     template: null,
-                    condition: @"{""gt"":[{""len"":{""getmember"":[{""index"":[{""ref"":""CountedLocal""},0]},""TestValue""]}},0]}",
+                    condition: condition,
                     countedItems: countedItems);
 
                 result.Condition.Should().Be(!isRedactedType);
@@ -5432,28 +5553,38 @@ namespace Datadog.Trace.Tests.Debugger
                 countedItems.Reads.Should().Be(1);
             }
 
-            // @value and @it are read from the loop, which no test double can observe, so these count the checks built.
+            // A capture filter's predicate reads a local or @return of the root block, so its delegate closes over the root
+            // block either way.
             [Theory]
-            [InlineData(@"{""any"":[{""ref"":""BaseDictionaryLocal""},{""and"":[{""eq"":[{""getmember"":[""@value"",""TestValue""]},""x""]},{""eq"":[{""getmember"":[""@value"",""TestValue""]},""y""]}]}]}")]
-            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""and"":[{""eq"":[{""getmember"":[""@it"",""TestValue""]},""x""]},{""getmember"":[""@it"",""Enabled""]}]}]}")]
-            public void ProbeExpressionParser_RepeatedReadsOfGuardedValue_ShareOneRuntimeGuard(string json)
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[""@return"",""TestValue""]}]}]}", false)]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}]}]}", false)]
+            [InlineData(@"{""filter"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[""@return"",""TestValue""]}]}]}", true)]
+            [InlineData(@"{""filter"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}]}]}", true)]
+            public void ProbeExpressionParser_GuardOfValueFromOutsideTheItems_IsDeclaredInRootBlock(string json, bool isCaptureExpression)
             {
-                CountRuntimeGuards(Compile(json)).Should().Be(1);
-            }
-
-            [Fact]
-            public void ProbeExpressionParser_ReturnGuardInsidePredicate_IsDeclaredInRootBlock()
-            {
-                var lambda = Compile(
-                    @"{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[""@return"",""TestValue""]}]}]}",
-                    returnType: typeof(TargetBase));
+                var lambda = isCaptureExpression
+                                 ? CompileCapture(json, returnType: typeof(TargetBase))
+                                 : Compile(json, returnType: typeof(TargetBase));
 
                 var states = new GuardStateCounter(lambda.Body);
                 states.Visit(lambda.Body);
 
-                // The @return check is stored once per evaluation, and the @it check is reset on every item.
+                // The check of the value read from outside the items is stored once per evaluation, and the @it check is
+                // reset on every item.
                 states.Root.Should().Be(1);
                 states.Nested.Should().Be(1);
+            }
+
+            // @value and @it are read from the loop, which no test double can observe, so these count the checks built.
+            // HolderLocal.AsBase is read inside and outside a predicate, in either order.
+            [Theory]
+            [InlineData(@"{""any"":[{""ref"":""BaseDictionaryLocal""},{""and"":[{""eq"":[{""getmember"":[""@value"",""TestValue""]},""x""]},{""eq"":[{""getmember"":[""@value"",""TestValue""]},""y""]}]}]}", 1)]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""and"":[{""eq"":[{""getmember"":[""@it"",""TestValue""]},""x""]},{""getmember"":[""@it"",""Enabled""]}]}]}", 1)]
+            [InlineData(@"{""and"":[{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}]}]},{""eq"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]},""x""]}]}", 2)]
+            [InlineData(@"{""and"":[{""eq"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]},""x""]},{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}]}]}]}", 2)]
+            public void ProbeExpressionParser_RepeatedReadsOfGuardedValue_ShareOneRuntimeGuard(string json, int guardedValues)
+            {
+                CountRuntimeGuards(Compile(json)).Should().Be(guardedValues);
             }
 
             [Theory]
@@ -5672,14 +5803,7 @@ namespace Datadog.Trace.Tests.Debugger
             {
                 // The item guard's variables are declared by the predicate's block, so the predicate is compiled once
                 // instead of closing over the outer block on every evaluation.
-                ConfigureRedactedTypes();
-                var compiled = ProbeExpressionParser<object>.ParseCaptureExpression(
-                    @"{""filter"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}",
-                    CreateScopeMembers(new PublicTarget()),
-                    new CaptureLimitInfo(MaxReferenceDepth: 3, MaxCollectionSize: 100, MaxLength: 255, MaxFieldCount: 20));
-
-                compiled.Errors.Should().BeNullOrEmpty();
-                AssertCaptureFilterPredicateIsConstant(compiled.ParsedExpression);
+                AssertCaptureFilterPredicateIsConstant(CompileCapture(@"{""filter"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}"));
             }
 
             private static KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]> Decoration(string when, params DebuggerExpression?[] value)
@@ -5725,6 +5849,17 @@ namespace Datadog.Trace.Tests.Debugger
                 var counter = new RuntimeGuardCounter();
                 counter.Visit(lambda.Body);
                 return counter.Count;
+            }
+
+            private LambdaExpression CompileCapture(string json, Type returnType = null)
+            {
+                ConfigureRedactedTypes();
+                var compiled = ProbeExpressionParser<object>.ParseCaptureExpression(
+                    json,
+                    CreateScopeMembers(new PublicTarget(), returnType: returnType),
+                    new CaptureLimitInfo(MaxReferenceDepth: 3, MaxCollectionSize: 100, MaxLength: 255, MaxFieldCount: 20));
+                compiled.Errors.Should().BeNullOrEmpty();
+                return (LambdaExpression)compiled.ParsedExpression;
             }
 
             private LambdaExpression Compile(string json, bool configureRedactedTypes = true, Type returnType = null)
@@ -5808,6 +5943,7 @@ namespace Datadog.Trace.Tests.Debugger
                     Sealed = new SealedTarget { TestValue = PublicValue, Inner = @public },
                     NameArray = [PublicValue],
                     BaseArray = new RedactedTarget[] { redacted },
+                    BaseArrayWithRedactedItem = [redacted],
                     PublicBaseArray = [@public]
                 };
                 var scopeMembers = _tests.CreateScopeMembers();
@@ -5833,6 +5969,7 @@ namespace Datadog.Trace.Tests.Debugger
                 scopeMembers.AddMember(new ScopeMember("ChainListLocal", typeof(List<TargetBase>), new List<TargetBase> { new PublicTarget { TestValue = "x" }, redacted, new PublicTarget { TestValue = "ab" }, new PublicTarget { TestValue = string.Empty } }, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("BasePairListLocal", typeof(List<KeyValuePair<string, TargetBase>>), new List<KeyValuePair<string, TargetBase>> { new("first", redacted), new("second", @public), new("password", @public) }, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("BaseDictionaryLocal", typeof(Dictionary<string, TargetBase>), new Dictionary<string, TargetBase> { { "first", redacted }, { "second", @public } }, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("BaseArrayDictionaryLocal", typeof(Dictionary<string, TargetBase[]>), new Dictionary<string, TargetBase[]> { { "first", [redacted] }, { "second", [@public] } }, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("CountedLocal", typeof(Collection<TargetBase>), new Collection<TargetBase>(countedItems ?? []), ScopeMemberKind.Local));
                 return scopeMembers;
             }
@@ -5914,6 +6051,8 @@ namespace Datadog.Trace.Tests.Debugger
                 public string[] NameArray { get; set; }
 
                 public TargetBase[] BaseArray { get; set; }
+
+                public TargetBase[] BaseArrayWithRedactedItem { get; set; }
 
                 public TargetBase[] PublicBaseArray { get; set; }
             }
@@ -6620,6 +6759,48 @@ namespace Datadog.Trace.Tests.Debugger
             }
 
             [Theory]
+            [CombinatorialData]
+            public void ProbeExpressionEvaluator_RuntimeKeyFromOutsideThePredicateItems_IsReadOncePerEvaluation(bool isSensitive)
+            {
+                CountingList<string> countedKeys = [isSensitive ? "password" : "public"];
+                var scopeMembers = CreateScopeMembers(countedKeys: countedKeys);
+                AddLocal(
+                    scopeMembers,
+                    "DictionariesLocal",
+                    new List<Dictionary<string, string>>
+                    {
+                        new() { { "password", Secret }, { "public", "a" } },
+                        new() { { "password", Secret }, { "public", "b" } }
+                    });
+
+                // With a public key, all runs the predicate on every item, and only the first one reads and checks the key.
+                // A sensitive one makes all stop at the first item.
+                var result = _tests.CreateTemplateEvaluator(
+                                         template: null,
+                                         condition: @"{""all"":[{""ref"":""DictionariesLocal""},{""ne"":[{""index"":[""@it"",{""index"":[{""ref"":""CountedKeysLocal""},0]}]},""x""]}]}")
+                                    .Evaluate(scopeMembers);
+
+                result.Condition.Should().Be(!isSensitive);
+                result.HasConditionError.Should().Be(isSensitive);
+                AssertRedactionError(result, isSensitive);
+                countedKeys.Reads.Should().Be(1);
+            }
+
+            [Theory]
+            [InlineData(@"{""any"":[{""ref"":""MapLocal""},{""startsWith"":[""TOP_SECRET_VALUE"",{""index"":[{""ref"":""PrefixDictionaryLocal""},{""ref"":""KeyLocal""}]}]}]}", true)]
+            [InlineData(@"{""any"":[{""ref"":""DictionaryListLocal""},{""eq"":[{""index"":[""@it"",{""ref"":""KeyLocal""}]},""TOP_SECRET_VALUE""]}]}", true)]
+            [InlineData(@"{""any"":[{""ref"":""MapLocal""},{""startsWith"":[""nomatch_suffix"",{""index"":[{""ref"":""PrefixDictionaryLocal""},{""ref"":""PublicKeyLocal""}]}]}]}", false)]
+            [InlineData(@"{""any"":[{""ref"":""DictionaryListLocal""},{""eq"":[{""index"":[""@it"",{""ref"":""PublicKeyLocal""}]},""x""]}]}", false)]
+            public void ProbeExpressionEvaluator_ConditionOverItemsReadingAKeyFromOutsideThem_ReportsASensitiveKey(string json, bool isSensitive)
+            {
+                var result = _tests.CreateTemplateEvaluator(template: null, condition: json).Evaluate(CreateLeakScopeMembers());
+
+                result.Condition.Should().Be(!isSensitive);
+                result.HasConditionError.Should().Be(isSensitive);
+                AssertRedactionError(result, isSensitive);
+            }
+
+            [Theory]
             [MemberData(nameof(RedactedDictionaryValueHoles))]
             public void ProbeExpressionParser_DictionaryIteratorValue_RedactsIndexAndNestedPredicates(string json)
             {
@@ -6885,6 +7066,7 @@ namespace Datadog.Trace.Tests.Debugger
                     });
                 AddLocal(scopeMembers, "EntryDictionaryLocal", new Dictionary<string, KeyValuePair<string, string>> { { "public", new KeyValuePair<string, string>("password", Secret) } });
                 AddLocal(scopeMembers, "PublicEntryDictionaryLocal", new Dictionary<string, KeyValuePair<string, string>> { { "public", new KeyValuePair<string, string>("inner", Secret) } });
+                AddLocal(scopeMembers, "DictionaryListLocal", new List<Dictionary<string, string>> { new() { { "password", Secret }, { "public", "x" } } });
                 AddLocal(scopeMembers, "KeyLocal", "password");
                 AddLocal(scopeMembers, "PublicKeyLocal", "public");
                 return scopeMembers;
