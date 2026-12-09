@@ -661,13 +661,13 @@ ModuleInfo* Dataflow::CreateModuleInfo(ModuleID id, const WSTRING& path, Assembl
     AppDomainInfo* appDomain = GetAppDomain(appDomainId);
     if (appDomain == nullptr)
     {
-        trace::Logger::Error("Dataflow::GetModuleInfo -> GetAppDomain failed for AppDomainId ", appDomainId);
+        trace::Logger::Error("Dataflow::CreateModuleInfo -> GetAppDomain failed for AppDomainId ", appDomainId);
         _modules[id] = nullptr; // Cache the failure so it is reported and attempted only once
         return nullptr;
     }
 
     ModuleInfo* moduleInfo = new ModuleInfo(this, appDomain, id, path, assemblyId, name);
-    DBG("Dataflow::GetModuleInfo -> Loaded Module ", shared::ToString(moduleInfo->GetModuleFullName()));
+    DBG("Dataflow::CreateModuleInfo -> Loaded Module ", shared::ToString(moduleInfo->GetModuleFullName()));
 
     _modules[id] = moduleInfo;
     return moduleInfo;
