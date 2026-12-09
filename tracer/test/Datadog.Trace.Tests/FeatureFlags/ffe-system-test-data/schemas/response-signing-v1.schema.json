@@ -1,0 +1,270 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Response signing v1 conformance corpus",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "synthetic": {
+      "const": true
+    },
+    "anchor_der_base64": {
+      "type": "string",
+      "description": "Default pinned root for every case in this file."
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/case"
+      }
+    },
+    "signing_cases": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/signingCase"
+      }
+    }
+  },
+  "required": [
+    "anchor_der_base64",
+    "cases"
+  ],
+  "$defs": {
+    "credential": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "generation": {
+          "type": "string"
+        },
+        "private_key_pkcs8_der_base64": {
+          "type": "string"
+        },
+        "certificate_der_base64": {
+          "type": "string"
+        },
+        "intermediates_der_base64": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Intermediates as standard base64 DER. Index 0 issued the leaf. A valid credential has 1 to 3 entries; signer rejection cases can have other counts."
+        }
+      },
+      "required": [
+        "version",
+        "generation",
+        "private_key_pkcs8_der_base64",
+        "certificate_der_base64",
+        "intermediates_der_base64"
+      ],
+      "description": "Edge credential: version 1 with an intermediate chain. Index 0 issued the leaf."
+    },
+    "legacyCredential": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Removed single-intermediate credential. Signers must fail to parse it.",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "generation": {
+          "type": "string"
+        },
+        "private_key_pkcs8_der_base64": {
+          "type": "string"
+        },
+        "certificate_der_base64": {
+          "type": "string"
+        },
+        "intermediate_der_base64": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "generation",
+        "private_key_pkcs8_der_base64",
+        "certificate_der_base64",
+        "intermediate_der_base64"
+      ]
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "body_base64": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "method",
+        "headers",
+        "body_base64"
+      ]
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "body_base64": {
+          "type": "string",
+          "description": "Application bytes after HTTP content decoding; these bytes are bound by the signature."
+        },
+        "wire_body_base64": {
+          "type": "string",
+          "description": "Optional compressed transport bytes, served with the response encoding headers in transport tests. Direct verifier tests use body_base64."
+        }
+      },
+      "required": [
+        "status",
+        "headers",
+        "body_base64"
+      ]
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request": {
+          "$ref": "#/$defs/request"
+        },
+        "response": {
+          "$ref": "#/$defs/response"
+        },
+        "now": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Fixed verification clock in Unix epoch seconds."
+        },
+        "expected_accept": {
+          "type": "boolean"
+        },
+        "rejection_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sdk_reason": {
+          "enum": [
+            "unsupported-request",
+            "missing-proof",
+            "invalid-proof",
+            "invalid-certificate",
+            "invalid-signature",
+            "expired-proof"
+          ],
+          "description": "The shared SDK reason code for a rejected case. Every SDK reports this code. Accepted cases omit it."
+        },
+        "transcript_base64": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credential": {
+          "$ref": "#/$defs/credential"
+        },
+        "anchor_der_base64": {
+          "type": "string",
+          "description": "Pinned root for this case only. It replaces the file anchor_der_base64."
+        }
+      },
+      "required": [
+        "id",
+        "request",
+        "response",
+        "now",
+        "expected_accept",
+        "rejection_reason"
+      ]
+    },
+    "signingCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "case_id": {
+          "type": "string"
+        },
+        "credential": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/credential"
+            },
+            {
+              "$ref": "#/$defs/legacyCredential"
+            }
+          ]
+        },
+        "expected_signing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "case_id",
+        "credential",
+        "expected_signing"
+      ]
+    }
+  }
+}

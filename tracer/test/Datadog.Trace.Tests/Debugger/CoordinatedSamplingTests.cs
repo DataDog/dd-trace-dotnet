@@ -69,7 +69,7 @@ public class CoordinatedSamplingTests
         Assert.Equal(1, firstSampler.SampleCalls);
         Assert.Equal(0, secondSampler.SampleCalls);
         Assert.Equal(0, thirdSampler.SampleCalls);
-        Assert.Equal(1, firstGlobalLimiter.ShouldSampleCallCount);
+        firstGlobalLimiter.ShouldSampleCallCount.Should().Be(firstDecision ? 1 : 0);
         Assert.Equal(0, secondGlobalLimiter.ShouldSampleCallCount);
         Assert.Equal(0, thirdGlobalLimiter.ShouldSampleCallCount);
 
@@ -108,29 +108,34 @@ public class CoordinatedSamplingTests
         Assert.Equal(2, globalLimiter.ShouldSampleCallCount);
     }
 
-    [Fact]
-    public async Task CoordinatedDropRecordsEverySkippedSnapshot()
+    [Theory]
+    [InlineData(true, 1, 3)]
+    [InlineData(false, 0, 4)]
+    public async Task CoordinatedDropRecordsTheRefusingLimitThenTheProbeLimit(bool probeAdmits, int expectedGlobalSkips, int expectedProbeSkips)
     {
         await using var tracer = TracerHelper.CreateWithFakeAgent();
         Tracer.UnsafeSetTracerInstance(tracer);
         using var metricsScope = DebuggerGuardrailMetricTestHelpers.OverrideMetrics(out var collector);
         using var scope = (Scope)tracer.StartActive("root");
 
-        var firstSampler = new CountingSampler(true);
+        var firstSampler = new CountingSampler(probeAdmits);
         var secondSampler = new CountingSampler(true);
         var firstGlobalLimiter = new GlobalRateLimiterMock(false);
         var secondGlobalLimiter = new GlobalRateLimiterMock(true);
         var first = CreateProcessor(CreateLogProbe("snapshot-probe-1", captureSnapshot: true), firstGlobalLimiter);
         var second = CreateProcessor(CreateLogProbe("snapshot-probe-2", captureSnapshot: true), secondGlobalLimiter);
+        var conditional = CreateProcessor(CreateConditionalLogProbe("conditional-probe", TrueConditionJson), secondGlobalLimiter);
 
-        Assert.False(TryBeginAndDispose(first, firstSampler));
-        Assert.False(TryBeginAndDispose(second, secondSampler));
+        TryBeginAndDispose(first, firstSampler).Should().BeFalse();
+        TryBeginAndDispose(second, secondSampler).Should().BeFalse();
+        TryBeginAndDispose(first, firstSampler).Should().BeFalse();
+        TryBeginAndDispose(conditional, secondSampler).Should().BeFalse();
 
-        Assert.Equal(0, firstSampler.SampleCalls);
-        Assert.Equal(0, secondSampler.SampleCalls);
-        Assert.Equal(1, firstGlobalLimiter.ShouldSampleCallCount);
-        Assert.Equal(0, secondGlobalLimiter.ShouldSampleCallCount);
-        collector.AssertHasCount("events.skipped", "reason:rateLimitGlobal", "event_type:snapshot", expected: 2);
+        firstSampler.SampleCalls.Should().Be(1);
+        secondSampler.SampleCalls.Should().Be(0);
+        firstGlobalLimiter.ShouldSampleCallCount.Should().Be(probeAdmits ? 1 : 0);
+        secondGlobalLimiter.ShouldSampleCallCount.Should().Be(0);
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitGlobal"] = expectedGlobalSkips, ["reason:rateLimitProbe"] = expectedProbeSkips });
     }
 
     [Theory]
@@ -161,8 +166,256 @@ public class CoordinatedSamplingTests
 
         Assert.Equal(expectedSnapshots, snapshots);
         Assert.Equal(expectedSampleCalls, sampler.SampleCalls);
-        Assert.Equal(expectedSampleCalls, globalLimiter.ShouldSampleCallCount);
+        globalLimiter.ShouldSampleCallCount.Should().Be(firstDecision ? expectedSampleCalls : 0);
         globalLimiter.CountSnapshotCallCount.Should().Be(Math.Max(expectedSnapshots - 1, 0));
+    }
+
+    [Theory]
+    [CombinatorialData]
+    public async Task ProbeRateIsCheckedBeforeGlobalLimitSoABusyProbeDoesNotStarveOthers(bool inTrace)
+    {
+        const int globalRate = 100;
+        const int busyHitsPerSecond = 10 * globalRate;
+        const int quietHitsPerSecond = 10;
+        const int seconds = 3;
+
+        await using var tracer = TracerHelper.CreateWithFakeAgent();
+        Tracer.UnsafeSetTracerInstance(tracer);
+
+        long now = 0;
+        using var globalLimiter = new DebuggerGlobalRateLimiter(
+            rate => new ClockedBucket(BorrowingTokenBucket.Create(rate), () => now),
+            new NullLogRateLimiter());
+        globalLimiter.SetRate(globalRate);
+        var busySampler = new QuotaSampler(1);
+        var quietSampler = new QuotaSampler(1);
+        var busy = CreateProcessor(CreateLogProbe("busy", captureSnapshot: true), globalLimiter);
+        var quiet = CreateProcessor(CreateLogProbe("quiet", captureSnapshot: true), globalLimiter);
+
+        var busySnapshots = 0;
+        var quietSnapshots = 0;
+        for (var second = 0; second < seconds; second++)
+        {
+            busySampler.StartSecond();
+            quietSampler.StartSecond();
+            for (var hit = 0; hit < busyHitsPerSecond; hit++)
+            {
+                now = (second * Stopwatch.Frequency) + (hit * Stopwatch.Frequency / busyHitsPerSecond);
+                busySnapshots += Fire(busy, busySampler) ? 1 : 0;
+
+                // The busy probe fires first at each instant, so it gets first pick of any token.
+                if (hit % (busyHitsPerSecond / quietHitsPerSecond) == busyHitsPerSecond / quietHitsPerSecond / 2)
+                {
+                    quietSnapshots += Fire(quiet, quietSampler) ? 1 : 0;
+                }
+            }
+        }
+
+        // Checking the global limit first would let the busy probe's refused hits drain the bucket, leaving the quiet
+        // probe a snapshot only while the first second's full bucket lasts.
+        busySnapshots.Should().Be(seconds);
+        quietSnapshots.Should().Be(seconds);
+
+        bool Fire(ProbeProcessor processor, IAdaptiveSampler sampler)
+        {
+            if (!inTrace)
+            {
+                return TryBeginAndDispose(processor, sampler);
+            }
+
+            using (tracer.StartActive("request"))
+            {
+                return TryBeginAndDispose(processor, sampler);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ProbeDoesNotBurstWhenTheGlobalLimitRecovers()
+    {
+        const int hitsPerWindow = 100;
+        const int outageStart = 10;
+        const int outageEnd = 20;
+        const int runs = 20;
+
+        await using var tracer = TracerHelper.CreateWithFakeAgent();
+        Tracer.UnsafeSetTracerInstance(tracer);
+
+        var firstWindowAfterOutage = 0;
+        for (var run = 0; run < runs; run++)
+        {
+            long now = 0;
+            using var globalLimiter = new DebuggerGlobalRateLimiter(
+                rate => new ClockedBucket(BorrowingTokenBucket.Create(rate), () => now),
+                new NullLogRateLimiter());
+            using var sampler = new AdaptiveSampler(Timeout.InfiniteTimeSpan, samplesPerWindow: 1, averageLookback: 180, budgetLookback: 16, rollWindowCallback: null);
+            var processor = CreateProcessor(CreateLogProbe("probe", captureSnapshot: true), globalLimiter);
+            for (var window = 0; window <= outageEnd; window++)
+            {
+                // Outside the outage the global limit admits every hit, whichever limit is checked first.
+                globalLimiter.SetRate(window is >= outageStart and < outageEnd ? 0 : hitsPerWindow);
+                var snapshots = 0;
+                for (var hit = 0; hit < hitsPerWindow; hit++)
+                {
+                    now = (window * Stopwatch.Frequency) + (hit * Stopwatch.Frequency / hitsPerWindow);
+                    snapshots += TryBeginAndDispose(processor, sampler) ? 1 : 0;
+                }
+
+                firstWindowAfterOutage += window == outageEnd ? snapshots : 0;
+                sampler.RollWindow();
+            }
+        }
+
+        // The sampler is random, so this sums several runs. Had the outage not charged the probe, the sampler would make
+        // up the missed samples in one burst.
+        firstWindowAfterOutage.Should().BeLessThan(4 * runs);
+    }
+
+    [Fact]
+    public async Task ConditionalProbeSkipsBeforeCaptureInDroppedTrace()
+    {
+        await using var tracer = TracerHelper.CreateWithFakeAgent();
+        Tracer.UnsafeSetTracerInstance(tracer);
+        using var metricsScope = DebuggerGuardrailMetricTestHelpers.OverrideMetrics(out var collector);
+        using var scope = (Scope)tracer.StartActive("root");
+
+        var globalLimiter = new GlobalRateLimiterMock(true);
+        var deciding = CreateProcessor(CreateLogProbe("deciding", captureSnapshot: true), globalLimiter);
+        TryBeginAndDispose(deciding, new CountingSampler(false)).Should().BeFalse();
+
+        // The condition is false, but it is never evaluated, so the hit is still skipped and counted.
+        var conditionalSampler = new CountingSampler(true);
+        var conditional = CreateProcessor(CreateConditionalLogProbe("conditional", FalseConditionJson), globalLimiter);
+        TryBeginAndDispose(conditional, conditionalSampler).Should().BeFalse();
+
+        // A conditional template log isn't coordinated, so the trace's drop doesn't apply to it.
+        var templateLog = CreateLogProbe("template-log", captureSnapshot: false);
+        templateLog.When = new SnapshotSegment(dsl: string.Empty, json: TrueConditionJson, str: null);
+        TryBeginAndDispose(CreateProcessor(templateLog, globalLimiter), conditionalSampler).Should().BeTrue();
+
+        conditionalSampler.SampleCalls.Should().Be(0);
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitProbe"] = 2 });
+    }
+
+    [Fact]
+    public async Task ConditionalProbeSkipsBeforeCaptureOnceItCapturedInKeptTrace()
+    {
+        await using var tracer = TracerHelper.CreateWithFakeAgent();
+        Tracer.UnsafeSetTracerInstance(tracer);
+        using var metricsScope = DebuggerGuardrailMetricTestHelpers.OverrideMetrics(out var collector);
+        using var scope = (Scope)tracer.StartActive("root");
+
+        var sampler = new CountingSampler(true);
+        var globalLimiter = new GlobalRateLimiterMock(true);
+        var first = CreateProcessor(CreateConditionalLogProbe("first", TrueConditionJson), globalLimiter);
+        var second = CreateProcessor(CreateConditionalLogProbe("second", TrueConditionJson), globalLimiter);
+
+        EvaluateConditionalAtEntry(first, sampler).Should().BeTrue();
+        TryBeginAndDispose(first, sampler).Should().BeFalse();
+        EvaluateConditionalAtEntry(second, sampler).Should().BeTrue();
+
+        sampler.SampleCalls.Should().Be(1);
+        globalLimiter.CountSnapshotCallCount.Should().Be(1);
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitProbe"] = 1 });
+    }
+
+    [Fact]
+    public async Task FalseConditionLeavesTraceUndecided()
+    {
+        await using var tracer = TracerHelper.CreateWithFakeAgent();
+        Tracer.UnsafeSetTracerInstance(tracer);
+        using var scope = (Scope)tracer.StartActive("root");
+
+        var sampler = new CountingSampler(true);
+        var globalLimiter = new GlobalRateLimiterMock(true);
+        var conditional = CreateProcessor(CreateConditionalLogProbe("conditional", FalseConditionJson), globalLimiter);
+
+        EvaluateConditionalAtEntry(conditional, sampler).Should().BeFalse();
+        scope.Span.Context.TraceContext.DebuggerSamplingCoordinator.Should().BeNull();
+
+        TryBeginAndDispose(CreateProcessor(CreateLogProbe("deciding", captureSnapshot: true), globalLimiter), sampler).Should().BeTrue();
+        sampler.SampleCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ExitConditionFollowsDropMadeDuringTheMethod()
+    {
+        await using var tracer = TracerHelper.CreateWithFakeAgent();
+        Tracer.UnsafeSetTracerInstance(tracer);
+        using var metricsScope = DebuggerGuardrailMetricTestHelpers.OverrideMetrics(out var collector);
+        using var scope = (Scope)tracer.StartActive("root");
+
+        var globalLimiter = new GlobalRateLimiterMock(true);
+        var exitSampler = new CountingSampler(true);
+        var exitProbe = CreateConditionalLogProbe("exit", TrueConditionJson);
+        exitProbe.EvaluateAt = EvaluateAt.Exit;
+        var processor = CreateProcessor(exitProbe, globalLimiter);
+        var probeData = new ProbeData("unused", exitSampler, processor);
+
+        // The trace is undecided at entry, so the probe begins. Another probe drops the trace before the exit.
+        processor.TryBeginProcess(in probeData, out var creator).Should().BeTrue();
+        using var snapshotCreator = (DebuggerSnapshotCreator)creator;
+        TryBeginAndDispose(CreateProcessor(CreateLogProbe("deciding", captureSnapshot: true), globalLimiter), new CountingSampler(false)).Should().BeFalse();
+
+        var exitStart = CreateExitCaptureInfo(MethodState.ExitStart);
+        processor.Process(ref exitStart, snapshotCreator, in probeData).Should().BeTrue();
+        var exitEnd = CreateExitCaptureInfo(MethodState.ExitEnd);
+        processor.Process(ref exitEnd, snapshotCreator, in probeData).Should().BeFalse();
+
+        exitSampler.SampleCalls.Should().Be(0);
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitProbe"] = 2 });
+    }
+
+    [Fact]
+    public void IsDropKnownReportsOnlyOutcomesAConditionCannotChange()
+    {
+        var kept = new DebuggerSamplingCoordinator();
+        kept.IsDropKnown("first").Should().BeFalse();
+        kept.TrySample("first", new DelegateProvider(() => true)).Should().Be(DebuggerSamplingDecision.Keep);
+
+        kept.IsDropKnown("first").Should().BeTrue();
+        kept.IsDropKnown("second").Should().BeFalse();
+
+        // Checking doesn't claim the probe's slot.
+        kept.TrySample("second", new DelegateProvider(() => throw new InvalidOperationException())).Should().Be(DebuggerSamplingDecision.Keep);
+
+        var dropped = new DebuggerSamplingCoordinator();
+        dropped.TrySample("first", new DelegateProvider(() => false)).Should().Be(DebuggerSamplingDecision.DropProbe);
+        dropped.IsDropKnown("first").Should().BeTrue();
+        dropped.IsDropKnown("second").Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task IsDropKnownDoesNotWaitForTheDecidingSample()
+    {
+        var coordinator = new DebuggerSamplingCoordinator();
+        var entered = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
+        var deciding = Task.Run(
+            () => coordinator.TrySample(
+                "first",
+                new DelegateProvider(
+                    () =>
+                    {
+                        entered.Set();
+                        release.Wait();
+                        return true;
+                    })));
+
+        try
+        {
+            entered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+            // Blocking is the failure here, and nothing signals it, so only a timed wait can catch it.
+            var check = Task.Run(() => coordinator.IsDropKnown("second"));
+            (await Task.WhenAny(check, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(check);
+            (await check).Should().BeFalse();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        (await deciding).Should().Be(DebuggerSamplingDecision.Keep);
     }
 
     [Fact]
@@ -288,10 +541,12 @@ public class CoordinatedSamplingTests
         // The first trace's children overdraw the bucket without being refused, so the debt refuses the second trace
         // even after a token's refill. Once the debt is paid back, the third trace is admitted and completes too.
         snapshotsPerTrace.Should().Equal(3, 0, 3);
-        sampler.SampleCalls.Should().Be(2);
 
-        // Only the refused trace records global skips: its parent and the children that followed its decision.
-        collector.AssertHasCount("events.skipped", "reason:rateLimitGlobal", "event_type:snapshot", expected: 3);
+        // The parent's own rate is checked first, so it samples in the refused trace too.
+        sampler.SampleCalls.Should().Be(3);
+
+        // Only the refused trace records skips: a global skip for its parent, then probe skips for the children.
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitGlobal"] = 1, ["reason:rateLimitProbe"] = 2 });
     }
 
     [Fact]
@@ -356,20 +611,22 @@ public class CoordinatedSamplingTests
     }
 
     [Theory]
-    [InlineData(false, true, 8)]
-    [InlineData(true, true, 1)]
-    [InlineData(false, false, 0)]
-    public async Task ConcurrentFirstHitsShareTraceDecisionAndCapEachProbe(bool sameProbeId, bool samplerResult, int expectedEmissions)
+    [InlineData(false, true, true, 8, 0, 0)]
+    [InlineData(true, true, true, 1, 0, 7)]
+    [InlineData(false, false, true, 0, 0, 8)]
+    [InlineData(false, true, false, 0, 1, 7)]
+    public async Task ConcurrentFirstHitsShareTraceDecisionAndCapEachProbe(bool sameProbeId, bool samplerResult, bool globalResult, int expectedEmissions, int expectedGlobalSkips, int expectedProbeSkips)
     {
         await using var tracer = TracerHelper.CreateWithFakeAgent();
         Tracer.UnsafeSetTracerInstance(tracer);
+        using var metricsScope = DebuggerGuardrailMetricTestHelpers.OverrideMetrics(out var collector);
         using var scope = (Scope)tracer.StartActive("root");
 
         const int probeCount = 8;
         var enteredSample = new ManualResetEventSlim();
         var releaseSample = new ManualResetEventSlim();
         var sampler = new BlockingSampler(samplerResult, enteredSample, releaseSample);
-        var globalLimiter = new GlobalRateLimiterMock(true);
+        var globalLimiter = new GlobalRateLimiterMock(globalResult);
         var start = new Barrier(probeCount + 1);
         var results = new bool[probeCount];
         var threads = new Thread[probeCount];
@@ -391,24 +648,27 @@ public class CoordinatedSamplingTests
             threads[i].Start();
         }
 
-        Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(10)));
-        Assert.True(enteredSample.Wait(TimeSpan.FromSeconds(10)));
-        Assert.True(
-            SpinWait.SpinUntil(
-                () => threads.All(static thread => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0),
-                TimeSpan.FromSeconds(10)),
-            "Expected every first hit to wait for the in-flight Sample()");
+        start.SignalAndWait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        enteredSample.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        SpinWait.SpinUntil(
+                    () => threads.All(static thread => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0),
+                    TimeSpan.FromSeconds(10))
+                .Should()
+                .BeTrue("every first hit should wait for the in-flight Sample()");
 
         releaseSample.Set();
         foreach (var thread in threads)
         {
-            Assert.True(thread.Join(TimeSpan.FromSeconds(10)));
+            thread.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
         }
 
-        Assert.Equal(expectedEmissions, results.Count(static result => result));
-        Assert.Equal(1, sampler.SampleCalls);
-        Assert.Equal(1, globalLimiter.ShouldSampleCallCount);
+        results.Count(static result => result).Should().Be(expectedEmissions);
+        sampler.SampleCalls.Should().Be(1);
+        globalLimiter.ShouldSampleCallCount.Should().Be(samplerResult ? 1 : 0);
         globalLimiter.CountSnapshotCallCount.Should().Be(Math.Max(expectedEmissions - 1, 0));
+
+        // Only the deciding hit can report the global limit; every other skipped hit reports the probe limit.
+        collector.AssertCountsByReason("events.skipped", "event_type:snapshot", new() { ["reason:rateLimitGlobal"] = expectedGlobalSkips, ["reason:rateLimitProbe"] = expectedProbeSkips });
     }
 
     [Fact]
@@ -769,7 +1029,11 @@ public class CoordinatedSamplingTests
     private static bool EvaluateConditionalAtEntry(ProbeProcessor processor, IAdaptiveSampler sampler)
     {
         var probeData = new ProbeData("unused", sampler, processor);
-        Assert.True(processor.TryBeginProcess(in probeData, out var creator));
+        if (!processor.TryBeginProcess(in probeData, out var creator))
+        {
+            return false;
+        }
+
         using var snapshotCreator = (DebuggerSnapshotCreator)creator;
         var captureInfo = CreateAsyncEvaluateCaptureInfo(new object());
 
@@ -795,6 +1059,22 @@ public class CoordinatedSamplingTests
                 kickoffInvocationTargetType: typeof(CoordinatedSamplingTests),
                 hoistedArgs: [],
                 hoistedLocals: []));
+    }
+
+    private static CaptureInfo<object> CreateExitCaptureInfo(MethodState methodState)
+    {
+        var isStart = methodState == MethodState.ExitStart;
+        return new CaptureInfo<object>(
+            methodMetadataIndex: 0,
+            methodState: methodState,
+            value: isStart ? "result" : new object(),
+            method: typeof(CoordinatedSamplingTests).GetMethod(nameof(DummyMethod), BindingFlags.Static | BindingFlags.NonPublic)!,
+            type: isStart ? typeof(string) : typeof(object),
+            invocationTargetType: typeof(CoordinatedSamplingTests),
+            memberKind: isStart ? ScopeMemberKind.Return : ScopeMemberKind.This,
+            name: isStart ? "@return" : null,
+            localsCount: 0,
+            argumentsCount: 0);
     }
 
     private static JObject FinalizeSnapshot(DebuggerSnapshotCreator snapshotCreator)

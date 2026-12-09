@@ -339,7 +339,6 @@ src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/AsyncCommandIntegrat
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/HasKey.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/HasKeys.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/HasStatement.cs
-src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/Key.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/Statement.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/SyncCommandIntegration.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/AspNet/ApiController_ExecuteAsync_Integration.cs

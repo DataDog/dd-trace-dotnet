@@ -1574,6 +1574,7 @@ partial class Build
                             .SetFramework(targetFramework)
                             .EnableCrashDumps()
                             .SetLogsDirectory(TestLogsDirectory)
+                            .When(!string.IsNullOrEmpty(NugetPackageDirectory), c => c.SetProcessEnvironmentVariable("NUGET_PACKAGES", NugetPackageDirectory))
                             .When(CodeCoverageEnabled, ConfigureCodeCoverage)
                             .When(!string.IsNullOrWhiteSpace(Filter), c => c.SetFilter(Filter))
                             .CombineWith(testProjects, (x, project) => x

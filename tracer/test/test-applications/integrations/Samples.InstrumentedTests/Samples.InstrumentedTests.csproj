@@ -14,10 +14,6 @@
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
     <GenerateRuntimeConfigDevFile>true</GenerateRuntimeConfigDevFile>
     <RunSettingsFilePath>$(MSBuildProjectDirectory)\iast.runsettings</RunSettingsFilePath>
-    <ContentSQLiteInteropFiles>true</ContentSQLiteInteropFiles>
-    <CopySQLiteInteropFiles>false</CopySQLiteInteropFiles>
-    <CleanSQLiteInteropFiles>false</CleanSQLiteInteropFiles>
-    <CollectSQLiteInteropFiles>false</CollectSQLiteInteropFiles>
     <!-- Forcing C#12 so we don't opt-in to the .NET 9/C#13 new overload resolution rules   -->
     <!-- as those force choosing the span overloads (which we currently don't support)   -->
     <!-- Once we add support for those overloads, we should remove this   -->
@@ -45,8 +41,10 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="System.Data.SQLite.Core" Version="1.0.115.5" />
-    <PackageReference Include="System.Data.SQLite" Version="1.0.115.5" />
+    <PackageReference Include="System.Data.SQLite" Version="2.0.4" />
+    <!-- System.Data.SQLite 2.x ships no native library; it P/Invokes e_sqlite3 -->
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.11" />
+    <PackageReference Include="System.Data.SQLite.EF6" Version="2.0.3" Condition="'$(TargetFramework)' != 'netcoreapp2.1'" />
     <PackageReference Include="linq2db" Version="3.1.5" />
     <PackageReference Include="System.Data.OleDb" Version="4.7.1" />
     <PackageReference Include="MySql.Data" Version="8.0.28" />
@@ -65,7 +63,7 @@
   </ItemGroup>
 
   <ItemGroup Condition=" $(TargetFramework.StartsWith('net4')) ">
-    <PackageReference Include="EntityFramework" Version="6.4.4" />
+    <PackageReference Include="EntityFramework" Version="6.5.1" />
     <PackageReference Include="Dapper.StrongName" Version="1.60.1" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="7.0.5" />
     <PackageReference Include="Npgsql" Version="4.0.11" />
