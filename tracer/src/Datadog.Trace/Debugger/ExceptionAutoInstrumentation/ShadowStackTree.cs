@@ -111,7 +111,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
             // Try to handle previously collected prematurely unwounded frames.
             if (!_prematurelyUnwoundedFrames.IsEmpty &&
-                parent != null &&
+                parent is not null &&
                 _prematurelyUnwoundedFrames.TryRemove(parent, out var prematureException))
             {
                 Leave(parent, prematureException);

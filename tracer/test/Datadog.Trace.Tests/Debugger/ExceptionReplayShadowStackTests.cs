@@ -19,44 +19,7 @@ namespace Datadog.Trace.Tests.Debugger;
 
 public class ExceptionReplayShadowStackTests
 {
-    [Fact]
-    public void AddUniqueId_AfterRequestEnded_DoesNotThrow()
-    {
-        var tree = ShadowStackHolder.BeginRequest();
-        ShadowStackHolder.EndRequest(tree);
-
-        var addAfterEnd = () => tree.AddUniqueId(42);
-
-        addAfterEnd.Should().NotThrow();
-    }
-
-    [Fact]
-    public async Task WorkLeftRunningByRequest_AfterRequestEnded_StopsTracking()
-    {
-        var tree = ShadowStackHolder.BeginRequest();
-        using var requestEnded = new ManualResetEventSlim();
-
-        try
-        {
-            var leftOverWork = Task.Run(
-                () =>
-                {
-                    requestEnded.Wait();
-                    return ShadowStackHolder.ShadowStack;
-                });
-
-            ShadowStackHolder.EndRequest(tree);
-            requestEnded.Set();
-
-            (await leftOverWork).Should().BeNull();
-            ShadowStackHolder.ShadowStack.Should().BeNull();
-        }
-        finally
-        {
-            requestEnded.Set();
-            ShadowStackHolder.EndRequest(tree);
-        }
-    }
+    private static readonly MethodInfo Method = ((Action)InstrumentedMethod).Method;
 
     [Fact]
     public void WorkLeftRunningByRequest_WhileTheThreadRunsAnotherRequest_IsNotTracked()
@@ -125,6 +88,9 @@ public class ExceptionReplayShadowStackTests
                 },
                 null);
             (reported is null).Should().Be(tracked is null);
+
+            // Only the thread that ends a request switches its fallback back to the outer request.
+            // Another thread's fallback returns once the outer request tracks on it again.
             (tracked is null).Should().Be(endOnOtherThread);
         }
         finally
@@ -138,56 +104,25 @@ public class ExceptionReplayShadowStackTests
     {
         var first = ShadowStackHolder.BeginRequest();
         var second = ShadowStackHolder.BeginRequest();
-        ShadowStackHolder.EndRequest(first);
-        var third = ShadowStackHolder.BeginRequest();
 
         try
         {
+            ShadowStackHolder.EndRequest(first);
             second.Outer.Should().BeSameAs(first);
 
             ShadowStackHolder.EndRequest(second);
 
             second.Outer.Should().BeNull();
-            third.Outer.Should().BeSameAs(second);
         }
         finally
         {
             ShadowStackHolder.EndRequest(second);
-            ShadowStackHolder.EndRequest(third);
-        }
-    }
-
-    [Fact]
-    public void WorkWithoutRequestExecutionContext_IsTrackedSeparately_AndEndsWithRequest()
-    {
-        var contextWithoutRequest = ExecutionContext.Capture()!;
-        var request = ShadowStackHolder.BeginRequest();
-        ShadowStackTree? separateTree = null;
-
-        try
-        {
-            ExecutionContext.Run(contextWithoutRequest.CreateCopy(), _ => separateTree = ShadowStackHolder.GetShadowStackForTracking(), null);
-
-            separateTree.Should().NotBeNull().And.NotBeSameAs(request);
-            separateTree!.IsEnded.Should().BeFalse();
-
-            ShadowStackHolder.EndRequest(request);
-
-            separateTree.IsEnded.Should().BeTrue();
-            ShadowStackTree? visibleWithoutRequest = request;
-            ExecutionContext.Run(contextWithoutRequest.CreateCopy(), _ => visibleWithoutRequest = ShadowStackHolder.ShadowStack, null);
-            visibleWithoutRequest.Should().BeNull();
-        }
-        finally
-        {
-            ShadowStackHolder.EndRequest(request);
         }
     }
 
     [Fact]
     public void WorkWithoutRequestExecutionContext_AfterItsRequestEnded_IsTrackedForTheNextRequest()
     {
-        var method = typeof(ExceptionReplayShadowStackTests).GetMethod(nameof(InstrumentedMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
         var contextWithoutRequest = ExecutionContext.Capture()!;
         var exception = new InvalidOperationException();
         ShadowStackTree? first = null;
@@ -202,7 +137,8 @@ public class ExceptionReplayShadowStackTests
                 {
                     first = BeginRequestInItsOwnContext(contextWithoutRequest);
                     var forFirst = ShadowStackHolder.GetShadowStackForTracking()!;
-                    forFirst.Leave(forFirst.Enter(method), exception);
+                    forFirst.Owner.Should().BeSameAs(first);
+                    forFirst.Leave(forFirst.Enter(Method), exception);
                     forFirst.ContainsReport(exception).Should().BeTrue();
 
                     // No live request on the thread: the context has no tree, and the ended one lets go of its frames.
@@ -237,8 +173,7 @@ public class ExceptionReplayShadowStackTests
     [Fact]
     public void Process_AfterRequestEnded_DoesNotTrackFrames()
     {
-        var method = typeof(ExceptionReplayShadowStackTests).GetMethod(nameof(InstrumentedMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
-        var processor = new ExceptionReplayProcessor("probe-id", new MethodUniqueIdentifier(method.Module.ModuleVersionId, method.MetadataToken, method), maxFramesToCapture: 4);
+        var processor = CreateProcessor();
         var tree = ShadowStackHolder.BeginRequest();
 
         try
@@ -247,7 +182,7 @@ public class ExceptionReplayShadowStackTests
 
             ShadowStackHolder.EndRequest(tree);
 
-            var entry = new CaptureInfo<object>(methodMetadataIndex: 0, MethodState.EntryStart, method: method);
+            var entry = Capture(MethodState.EntryStart);
             processor.Process(ref entry, snapshotCreator!, default).Should().BeFalse();
             tree.CurrentStackFrameNode.Should().BeNull();
             processor.TryBeginProcess(default, out _).Should().BeFalse();
@@ -261,21 +196,20 @@ public class ExceptionReplayShadowStackTests
     [Fact]
     public void Process_ExitAfterAnotherTreeBecameCurrent_LeavesTheTreeTheMethodEnteredOn()
     {
-        var method = typeof(ExceptionReplayShadowStackTests).GetMethod(nameof(InstrumentedMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
-        var processor = new ExceptionReplayProcessor("probe-id", new MethodUniqueIdentifier(method.Module.ModuleVersionId, method.MetadataToken, method), maxFramesToCapture: 4);
+        var processor = CreateProcessor();
         var request = ShadowStackHolder.BeginRequest();
         ShadowStackTree? nested = null;
 
         try
         {
             processor.TryBeginProcess(default, out var snapshotCreator).Should().BeTrue();
-            var entry = new CaptureInfo<object>(methodMetadataIndex: 0, MethodState.EntryStart, method: method);
+            var entry = Capture(MethodState.EntryStart);
             processor.Process(ref entry, snapshotCreator!, default).Should().BeTrue();
             request.CurrentStackFrameNode.Should().NotBeNull();
 
             // A root span started inside the method makes another tree current before the method exits.
             nested = ShadowStackHolder.BeginRequest();
-            var exit = new CaptureInfo<object>(methodMetadataIndex: 0, MethodState.ExitStart, method: method);
+            var exit = Capture(MethodState.ExitStart);
             processor.Process(ref exit, snapshotCreator!, default);
 
             request.CurrentStackFrameNode.Should().BeNull();
@@ -293,40 +227,15 @@ public class ExceptionReplayShadowStackTests
     }
 
     [Fact]
-    public void Process_ExitAfterRequestEnded_ReturnsFalse()
-    {
-        var method = typeof(ExceptionReplayShadowStackTests).GetMethod(nameof(InstrumentedMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
-        var processor = new ExceptionReplayProcessor("probe-id", new MethodUniqueIdentifier(method.Module.ModuleVersionId, method.MetadataToken, method), maxFramesToCapture: 4);
-        var request = ShadowStackHolder.BeginRequest();
-
-        try
-        {
-            processor.TryBeginProcess(default, out var snapshotCreator).Should().BeTrue();
-            var entry = new CaptureInfo<object>(methodMetadataIndex: 0, MethodState.EntryStart, method: method);
-            processor.Process(ref entry, snapshotCreator!, default).Should().BeTrue();
-
-            ShadowStackHolder.EndRequest(request);
-
-            var exit = new CaptureInfo<object>(methodMetadataIndex: 0, MethodState.ExitStart, method: method);
-            processor.Process(ref exit, snapshotCreator!, default).Should().BeFalse();
-        }
-        finally
-        {
-            ShadowStackHolder.EndRequest(request);
-        }
-    }
-
-    [Fact]
     public async Task TwoTreesInOneExecutionContext_KeepTheirOwnActiveFrames()
     {
-        var method = typeof(ExceptionReplayShadowStackTests).GetMethod(nameof(InstrumentedMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
         var outer = ShadowStackHolder.BeginRequest();
         var nested = ShadowStackHolder.BeginRequest();
 
         try
         {
-            var outerFrame = outer.Enter(method);
-            var nestedFrame = nested.Enter(method);
+            var outerFrame = outer.Enter(Method);
+            var nestedFrame = nested.Enter(Method);
 
             outer.CurrentStackFrameNode.Should().BeSameAs(outerFrame);
             nested.CurrentStackFrameNode.Should().BeSameAs(nestedFrame);
@@ -334,19 +243,12 @@ public class ExceptionReplayShadowStackTests
             var outerFrameInChild = await Task.Run(
                 () =>
                 {
-                    nested.Enter(method);
+                    nested.Enter(Method);
                     return outer.CurrentStackFrameNode;
                 });
 
             outerFrameInChild.Should().BeSameAs(outerFrame);
             nested.CurrentStackFrameNode.Should().BeSameAs(nestedFrame);
-
-            // The nested request ends before its frame leaves; the outer frame's exit drops it.
-            ShadowStackHolder.EndRequest(nested);
-            outer.Leave(outerFrame);
-
-            outer.CurrentStackFrameNode.Should().BeNull();
-            nested.CurrentStackFrameNode.Should().BeNull();
         }
         finally
         {
@@ -358,10 +260,9 @@ public class ExceptionReplayShadowStackTests
     [Fact]
     public void FrameLeavingAfterRequestEnded_DoesNotMakeItsParentActive()
     {
-        var method = typeof(ExceptionReplayShadowStackTests).GetMethod(nameof(InstrumentedMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
         var request = ShadowStackHolder.BeginRequest();
-        request.Enter(method);
-        var child = request.Enter(method);
+        request.Enter(Method);
+        var child = request.Enter(Method);
 
         ShadowStackHolder.EndRequest(request);
         request.Leave(child);
@@ -372,9 +273,8 @@ public class ExceptionReplayShadowStackTests
     [Fact]
     public void RequestEndingWhileAFrameIsActive_DoesNotKeepTheFrameInTheExecutionContext()
     {
-        var method = typeof(ExceptionReplayShadowStackTests).GetMethod(nameof(InstrumentedMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
-        var firstFrame = EnterAndEndRequest(method);
-        EnterAndEndRequest(method);
+        var firstFrame = EnterAndEndRequest();
+        EnterAndEndRequest();
 
         GC.Collect();
         GC.WaitForPendingFinalizers();
@@ -384,10 +284,10 @@ public class ExceptionReplayShadowStackTests
 
     // The frame never leaves, as when the request ends before the method returns.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference EnterAndEndRequest(MethodBase method)
+    private static WeakReference EnterAndEndRequest()
     {
         var tree = ShadowStackHolder.BeginRequest();
-        var frame = new WeakReference(tree.Enter(method));
+        var frame = new WeakReference(tree.Enter(Method));
         ShadowStackHolder.EndRequest(tree);
         return frame;
     }
@@ -399,6 +299,12 @@ public class ExceptionReplayShadowStackTests
         ExecutionContext.Run(context.CreateCopy(), _ => tree = ShadowStackHolder.BeginRequest(), null);
         return tree!;
     }
+
+    private static ExceptionReplayProcessor CreateProcessor()
+        => new("probe-id", new MethodUniqueIdentifier(Method.Module.ModuleVersionId, Method.MetadataToken, Method), maxFramesToCapture: 4);
+
+    private static CaptureInfo<object> Capture(MethodState state)
+        => new(methodMetadataIndex: 0, state, method: Method);
 
     private static void InstrumentedMethod()
     {

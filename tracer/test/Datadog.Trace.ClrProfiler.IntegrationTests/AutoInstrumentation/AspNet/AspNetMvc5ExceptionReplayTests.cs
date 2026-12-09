@@ -58,7 +58,6 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             _appType = appType;
         }
 
-        // The async action fails after resuming on a thread pool thread, away from the thread that began the request.
         [SkippableTheory]
         [Trait("Category", "EndToEnd")]
         [Trait("RunOnWindows", "True")]
@@ -70,7 +69,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             var agent = _iisFixture.Agent;
             Dictionary<string, string> capturedFrames = null;
 
-            // The first failures only get the methods instrumented; a later one is captured.
+            // The first failures only get the methods instrumented; a later one is captured. Which one varies, so this checks tags, not a Verify snapshot.
             for (var request = 0; request < MaxRequests && capturedFrames is null; request++)
             {
                 var spans = await GetWebServerSpans(_iisFixture.VirtualApplicationPath + path, agent, _iisFixture.HttpPort, HttpStatusCode.InternalServerError);

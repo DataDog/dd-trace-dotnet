@@ -173,7 +173,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                 return;
             }
 
-            var nonEmptyShadowStack = ShadowStackHolder.ShadowStack is { } shadowStack && shadowStack.ContainsReport(exception);
+            var nonEmptyShadowStack = ShadowStackHolder.ShadowStack?.ContainsReport(exception) == true;
             if (nonEmptyShadowStack)
             {
                 SetDiagnosticTag(rootSpan, ExceptionReplayDiagnosticTagNames.Eligible, normalizedExHash);
@@ -294,10 +294,7 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             {
                 Log.Information("Exception case re-occurred, data can be collected. Exception : {FullName} {Message}.", exception.GetType().FullName, exception.Message);
 
-                var resultCallStackTree = rootSpan != null && ShadowStackHolder.ShadowStack is { } shadowStack
-                                              ? shadowStack.CreateResultReport(exceptionPath: exception)
-                                              : null;
-                if (rootSpan == null || resultCallStackTree == null || resultCallStackTree.Frames.Count == 0)
+                if (rootSpan is null || ShadowStackHolder.ShadowStack?.CreateResultReport(exceptionPath: exception) is not { Frames.Count: > 0 } resultCallStackTree)
                 {
                     Log.Warning("ExceptionTrackManager: Checking why there are no frames captured for exception: {Exception}.", exception.ToString());
 

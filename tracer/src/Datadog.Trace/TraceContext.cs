@@ -197,7 +197,6 @@ namespace Datadog.Trace
             return LazyInitializer.EnsureInitialized(ref _featureFlagEnrichment, static () => new SpanEnrichmentState());
         }
 
-        // Called once, when the root span finishes.
         internal void EndExceptionReplayRequest()
         {
             if (_exceptionReplayShadowStack is { } tree)
@@ -227,8 +226,8 @@ namespace Datadog.Trace
         public void AddSpan(Span span)
         {
             // first span added is the local root span
-            if (Interlocked.CompareExchange(ref _rootSpan, span, null) == null
-             && DebuggerManager.Instance.ExceptionReplay is { } exceptionReplay)
+            if (Interlocked.CompareExchange(ref _rootSpan, span, null) is null &&
+                DebuggerManager.Instance.ExceptionReplay is { } exceptionReplay)
             {
                 _exceptionReplayShadowStack = exceptionReplay.BeginRequest();
             }

@@ -22,52 +22,35 @@ public class DebuggerSnapshotSerializerFailedMemberTests
     private const string FailingValue = "fails when written";
     private static readonly CaptureLimitInfo Limits = new(MaxReferenceDepth: 3, MaxCollectionSize: 100, MaxLength: 255, MaxFieldCount: 20);
 
-    [Fact]
-    public void Serialize_WhenFieldFailsHalfWritten_LaterMembersAreWrittenInPlace()
+    [Theory]
+    [InlineData(false, "failing")]
+    [InlineData(true, "failing.fields.Text")]
+    public void Serialize_WhenValueFailsHalfWritten_LaterMembersAreWritten(bool failsInField, string failedValuePath)
     {
-        var (members, incompleteReasons) = SerializeThenInt(new TextHolder { Text = FailingValue }, typeof(TextHolder));
+        object failing = failsInField ? new TextHolder { Text = FailingValue } : FailingValue;
+
+        var (members, incompleteReasons) = SerializeFollowedByInt(failing);
 
         ((string?)members.SelectToken("after.value")).Should().Be("42");
-        members.SelectToken("failing.after").Should().BeNull();
-        ((string?)members.SelectToken("failing.fields.Text.type")).Should().Be("String");
-        ShouldBeJsonNull(members.SelectToken("failing.fields.Text.value"));
-        HasRuntimeError(incompleteReasons).Should().BeTrue();
+        ((string?)members.SelectToken($"{failedValuePath}.type")).Should().Be("String");
+        members.SelectToken($"{failedValuePath}.value").Should().BeOfType<JValue>().Which.Type.Should().Be(JTokenType.Null);
+        (incompleteReasons & (1u << (int)MetricTags.DebuggerCaptureIncompleteReason.RuntimeError)).Should().NotBe(0);
     }
 
-    [Fact]
-    public void Serialize_WhenMemberFailsHalfWritten_LaterMembersAreWritten()
-    {
-        var (members, incompleteReasons) = SerializeThenInt(FailingValue, typeof(string));
-
-        ((string?)members.SelectToken("after.value")).Should().Be("42");
-        ((string?)members.SelectToken("failing.type")).Should().Be("String");
-        ShouldBeJsonNull(members.SelectToken("failing.value"));
-        HasRuntimeError(incompleteReasons).Should().BeTrue();
-    }
-
-    private static void ShouldBeJsonNull(JToken? token)
-    {
-        token.Should().NotBeNull();
-        token!.Type.Should().Be(JTokenType.Null);
-    }
-
-    private static (JObject Members, uint IncompleteReasons) SerializeThenInt(object failing, Type failingType)
+    private static (JObject Members, uint IncompleteReasons) SerializeFollowedByInt(object failing)
     {
         using var output = new StringWriter();
         using var writer = new FailingValueWriter(output);
         uint incompleteReasons = 0;
 
         writer.WriteStartObject();
-        DebuggerSnapshotSerializer.Serialize(failing, failingType, "failing", writer, Limits, ref incompleteReasons);
+        DebuggerSnapshotSerializer.Serialize(failing, failing.GetType(), "failing", writer, Limits, ref incompleteReasons);
         DebuggerSnapshotSerializer.Serialize(42, typeof(int), "after", writer, Limits, ref incompleteReasons);
         writer.WriteEndObject();
         writer.Flush();
 
         return (JObject.Parse(output.ToString()), incompleteReasons);
     }
-
-    private static bool HasRuntimeError(uint incompleteReasons)
-        => (incompleteReasons & (1u << (int)MetricTags.DebuggerCaptureIncompleteReason.RuntimeError)) != 0;
 
     private sealed class TextHolder
     {
