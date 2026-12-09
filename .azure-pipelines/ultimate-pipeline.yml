@@ -5019,9 +5019,14 @@ stages:
     - powershell: |
         Get-Process -Name 'Samples.*' -ErrorAction SilentlyContinue | ForEach-Object {
           Write-Host "Stopping leftover $($_.ProcessName) (PID $($_.Id), started $($_.StartTime))"
-          Stop-Process -Id $_.Id -Force
+          # The process may already be gone; wait for it to exit, so its DLLs are unlocked before the clean step
+          $_ | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $_.WaitForExit(30000)) {
+            Write-Warning "$($_.ProcessName) (PID $($_.Id)) is still running after 30 s"
+          }
         }
       displayName: Stop leftover sample processes
+      continueOnError: true
     - template: steps/clone-repo.yml
       parameters:
         targetShaId: $(targetShaId)
