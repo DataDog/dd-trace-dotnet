@@ -809,8 +809,7 @@ public class SpanMessagePackFormatterTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [CombinatorialData]
     public void SerializeSpans_StatusAndErrorMsg_WritesErrorFlagTruncatedValueAndRunsTagProcessors(bool isCi)
     {
         var keyCapture = new RecordingTagProcessor();

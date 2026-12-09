@@ -326,8 +326,7 @@ namespace Datadog.Trace.Tests
         }
 
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
+        [CombinatorialData]
         public void UpdateSpanFromActivity_ErrorWithExceptionEvent_PrefersExceptionMessageOverFallback(bool useActivityStatus)
         {
             var tagObjects = useActivityStatus

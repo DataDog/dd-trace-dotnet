@@ -639,7 +639,12 @@ namespace Datadog.Trace.Tests
             span.Status.Should().Be(Status.Error.WithDescription("details"));
             span.GetTag(Tags.ErrorMsg).Should().Be("details");
             span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
-            span.SpanEvents.Should().ContainSingle().Which.Name.Should().Be("exception");
+
+            var ev = span.SpanEvents.Should().ContainSingle().Subject;
+            ev.Name.Should().Be("exception");
+            ev.Attributes.Should().Contain(a => a.Key == "exception.type" && (string)a.Value == exception.GetType().ToString());
+            ev.Attributes.Should().Contain(a => a.Key == "exception.message" && (string)a.Value == exception.Message);
+            ev.Attributes.Should().Contain(a => a.Key == "exception.stacktrace" && (string)a.Value == exception.ToString());
         }
 
         [Fact]
