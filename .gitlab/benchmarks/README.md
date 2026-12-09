@@ -13,20 +13,14 @@ GitLab CI configuration for the benchmarks that run on the
 - `microbenchmarks/`: files used by `run-benchmarks`.
     - `infrastructure/`: `bp-infra` provision files.
     - `scripts/`: fetch, convert, upload and PR comment steps.
-- `macrobenchmarks.yml`: k6 load tests against a sample ASP.NET app on x86, arm64 and Windows.
+- `macrobenchmarks.yml`: k6 load tests against a sample ASP.NET app on arm64 and Windows.
     - Runs on every pipeline, non-interruptible on `master`.
+    - The x86 variants run in the Speedlab macrobenchmarks below.
     - `check-slo-breaches` gates releases based on SLOs defined on `bp-runner.fail-on-breach.yml`.
     - Steps, k6 script, and bp-infra provisioning live in `macrobenchmarks/`; scripts shared
       with other suites (Azure pipeline wait) live in `shared/`.
 - `shared/`: scripts shared by multiple suites (`wait-for-pipeline.sh` and its
   `steps/retry.sh` dependency).
-- `dsm-throughput.yml`: Data Streams Monitoring throughput benchmark.
-    - Runs on every pipeline, non-interruptible on `master`.
-    - Steps live in the `dd-trace-dotnet/data-streams-monitoring` branch of
-      [benchmarking-platform](https://github.com/DataDog/benchmarking-platform).
-- `dotnet-aspnet-realworld-parallel` stages: included in the root `.gitlab-ci.yml` from
-  [apm-sdks-benchmarks](https://github.com/DataDog/apm-sdks-benchmarks/tree/main/.gitlab).
-    - Change them there.
 - Speedlab macrobenchmarks: included in the root `.gitlab-ci.yml` from
   [speedlab](https://gitlab.ddbuild.io/DataDog/apm-reliability/speedlab), see below.
 
@@ -34,7 +28,9 @@ GitLab CI configuration for the benchmarks that run on the
 
 The root `.gitlab-ci.yml` includes the Speedlab macrobenchmark jobs from
 [`DataDog/apm-reliability/speedlab`](https://gitlab.ddbuild.io/DataDog/apm-reliability/speedlab)
-in the `benchmarks` stage, next to the suites above. They measure this pipeline's commit:
+in the `benchmarks` stage, next to the suites above. They replace the x86
+macrobenchmarks, the Data Streams Monitoring throughput benchmark and the
+`dotnet-aspnet-realworld-parallel` suite. They measure this pipeline's commit:
 `speedlab-dotnet-azdo-build` waits for the Azure DevOps build of `CI_COMMIT_SHA`, each
 benchmark job runs the workload against that build on its own EC2 host, and its convert job
 turns the results into Benchmarking Platform format.

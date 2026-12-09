@@ -1,15 +1,17 @@
 # Macrobenchmarks
 
 k6 load tests against the `Samples.AspNetCoreSimpleController` sample app,
-measuring tracer throughput on x86, arm64, and Windows. The suite is driven by
+measuring tracer throughput on arm64 and Windows; the x86 variants run in the
+Speedlab macrobenchmarks (see `../README.md`). The suite is driven by
 `../macrobenchmarks.yml` and runs on every pipeline (non-interruptible on
 `master`). `check-slo-breaches` gates releases on the SLOs defined in
 `../bp-runner.fail-on-breach.yml`.
 
 ## Layout
 
-- `bp-runner.yml`, `bp-runner.arm.yml`: Linux experiment configs. Each job
-  `cd`s into this directory and runs `bp-runner <config> --debug`.
+- `bp-runner.arm.yml`: arm64 experiment config. Each arm64 job `cd`s into this
+  directory and runs `bp-runner bp-runner.arm.yml --debug`.
+- `bp-runner.yml`: x86 experiment config, used for local runs (see below).
 - `bp-runner.win.yml`, `run-benchmarks.ps1`: Windows entry points, executed on
   the ephemeral instance provisioned by `infrastructure/instance.yaml`.
 - `steps/`: SUT, k6, agent, and result-handling scripts for Linux and Windows.
@@ -21,11 +23,11 @@ measuring tracer throughput on x86, arm64, and Windows. The suite is driven by
 
 ## Adding a benchmark variant
 
-Each x86/arm64/win job in `../macrobenchmarks.yml` is one tracer
+Each arm64/win job in `../macrobenchmarks.yml` is one tracer
 configuration of the same suite. To add one:
 
-1. Add a job extending `.benchmarks-x86`, `.benchmarks-arm64`, or
-   `.benchmarks-win`, overriding `variables:` only.
+1. Add a job extending `.benchmarks-arm64` or `.benchmarks-win`, overriding
+   `variables:` only.
 2. Set `DD_SERVICE` to a unique scenario name (hyphens, not underscores; this
    is the name that shows up in the Benchmarking Platform UI).
 3. Add the variant's tracer flags (profiling, trace stats, manual
