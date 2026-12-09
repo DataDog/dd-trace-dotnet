@@ -105,8 +105,9 @@ namespace Samples.Computer01
                     }
                 }
 
+                // The deadline bounds polling. Listener timestamps are observations, not JIT completion times.
                 var (outer, middle, worker) = listener.GetSnapshot();
-                var allPromoted = outer.PromotedBy(deadline) && middle.PromotedBy(deadline) && worker.PromotedBy(deadline);
+                var allPromoted = outer.Promoted && middle.Promoted && worker.Promoted;
                 var elapsed = listener.Elapsed;
                 var diagnostic =
                     $"elapsed={elapsed.TotalMilliseconds:F0}ms, poll={(elapsed - pollStarted).TotalMilliseconds:F0}ms, " +
@@ -299,8 +300,6 @@ namespace Samples.Computer01
                 public int Count { get; private set; }
 
                 public bool Promoted => _firstPromotion.HasValue;
-
-                public bool PromotedBy(TimeSpan deadline) => _firstPromotion <= deadline;
 
                 public void Record(JitOptimizationTier tier, TimeSpan observedAt)
                 {
