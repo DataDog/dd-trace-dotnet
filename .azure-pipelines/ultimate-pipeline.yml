@@ -368,6 +368,9 @@ stages:
     - publish: artifacts/build_data/tests
       displayName: publish tracer and native loader test results
       artifact: build_windows_tracer_unit_tests_results_$(System.JobAttempt)
+      # Upload the reports even when a test fails; the folder won't exist if the build fails first
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_windows_profiler
   dependsOn: [merge_commit_id]
@@ -410,6 +413,9 @@ stages:
     - publish: profiler/build_data/tests
       displayName: publish profiler test results
       artifact: build_windows_profiler_unit_tests_results_$(System.JobAttempt)
+      # Upload the reports even when a test fails; the folder won't exist if the build fails first
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_linux_tracer
   dependsOn: [merge_commit_id]
