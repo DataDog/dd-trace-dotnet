@@ -439,12 +439,16 @@ TEST(DataflowTests, AspectsModuleThatNeverLoadedIsNotResolved)
     EXPECT_NE(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
 }
 
-TEST(DataflowTests, AspectsModuleWithoutLoadTimeInfoFallsBackToTheProfilingApi)
+TEST(DataflowTests, AspectsModuleWithoutLoadTimeInfoIsNotResolved)
 {
+    // Unload erases the load info without Dataflow's lock, so it can disappear after the lifetime check passed.
     DataflowWithRejitHandler test;
     test.dataflow->serveLoadTimeInfo = false;
     test.handler->RegisterModule(aspectsModuleId);
 
+    EXPECT_EQ(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
+    EXPECT_EQ(0, test.mockProfiler.getModuleInfo2CallCount);
+
+    test.dataflow->serveLoadTimeInfo = true;
     EXPECT_NE(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
-    EXPECT_EQ(1, test.mockProfiler.getModuleInfo2CallCount);
 }

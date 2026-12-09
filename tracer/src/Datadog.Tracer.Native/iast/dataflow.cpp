@@ -714,7 +714,17 @@ ModuleInfo* Dataflow::ResolveAspectsModule(ModuleID moduleId)
         return nullptr;
     }
 
-    return GetModuleInfo(moduleId);
+    // Read once: unload erases the load info without Dataflow's lock, and falling back to the profiling API then
+    // would query the unloading module.
+    const auto loadInfo = GetProfilerAssemblyLoadInfo(moduleId);
+    if (_profiler == nullptr || !loadInfo.has_value())
+    {
+        DBG("Dataflow::ResolveAspectsModule -> ModuleID = ", Hex((ULONG) moduleId), " has no load-time info");
+        return nullptr;
+    }
+
+    return CreateModuleInfo(moduleId, loadInfo->path, loadInfo->assembly.id, loadInfo->assembly.name,
+                            loadInfo->assembly.app_domain_id);
 }
 
 MethodInfo* Dataflow::GetMethodInfo(ModuleID moduleId, mdMethodDef methodId)
