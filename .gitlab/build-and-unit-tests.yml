@@ -297,8 +297,16 @@ unit-tests-windows:
     # Variables inherited from the root pipeline are not automatically forwarded again.
     WINDOWS_BUILD_IMAGE_BASE: $WINDOWS_BUILD_IMAGE_BASE
 
-unit-tests-linux-x64:
+.child-pipeline-linux:
   stage: test
+  trigger:
+    strategy: depend
+  variables:
+    PARENT_PIPELINE_ID: $CI_PIPELINE_ID
+    LINUX_CI_IMAGE_BASE: $SHADOW_LINUX_CI_IMAGE_BASE
+
+unit-tests-linux-x64:
+  extends: .child-pipeline-linux
   needs:
     - job: build-linux-tracer-x64
       artifacts: false
@@ -310,13 +318,9 @@ unit-tests-linux-x64:
     include:
       - artifact: .gitlab/generated/linux-unit-tests.yml
         job: generate-unit-tests-pipelines
-    strategy: depend
-  variables:
-    PARENT_PIPELINE_ID: $CI_PIPELINE_ID
-    LINUX_CI_IMAGE_BASE: $SHADOW_LINUX_CI_IMAGE_BASE
 
 unit-tests-linux-arm64:
-  stage: test
+  extends: .child-pipeline-linux
   needs:
     - job: build-linux-tracer-arm64
       artifacts: false
@@ -328,7 +332,3 @@ unit-tests-linux-arm64:
     include:
       - artifact: .gitlab/generated/linux-arm64-unit-tests.yml
         job: generate-unit-tests-pipelines
-    strategy: depend
-  variables:
-    PARENT_PIPELINE_ID: $CI_PIPELINE_ID
-    LINUX_CI_IMAGE_BASE: $SHADOW_LINUX_CI_IMAGE_BASE
