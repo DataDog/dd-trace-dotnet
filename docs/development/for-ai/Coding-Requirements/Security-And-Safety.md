@@ -53,7 +53,7 @@ Secrets and sensitive configuration, CI and supply chain, PII, and Dynamic Instr
 ### SEC-3.3: Check dictionary keys for redaction however they are produced, and match keywords against source names
 - Flag: a redaction check on a dictionary key that runs only when the key is a literal, not when it is computed from constants or read at runtime; or a redaction keyword matched against a compiler-generated name (`<password>k__BackingField`, a primary-constructor capture, a hoisted local) instead of the source name.
 - ❌ `if (indexOrKey is ConstantExpression expr && Redaction.Instance.ShouldRedact(expr.Value?.ToString(), expr.Type, out _)) { return RedactedValue(); }`
-- ✅ also check keys computed at runtime: guard the read with a call to `ShouldRedactDictionaryKey(key)` in the generated expression.
+- ✅ also check keys computed at runtime: guard the read in the generated expression with the key check chosen from the key's declared type (`CheckIndexKey`).
 
 ### SEC-3.4: Keep anything computed from a redacted value redacted
 - Flag: an operator, condition, template segment, capture expression or metric that returns a result computed from a redacted value or from the `{redacted}` placeholder text, such as a comparison result, a string length or a metric number.
