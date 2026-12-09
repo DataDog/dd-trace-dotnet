@@ -108,11 +108,12 @@
     "tags": [
       "id_type",
       "default_id_type",
-      "activity_shape"
+      "activity_shape",
+      "handling"
     ],
     "metric_type": "count",
     "data_type": "instances",
-    "description": "The number of Activities observed by the Activity listener, tagged by the ID format of the Activity (id_type), the value of Activity.DefaultIdFormat as of when the most recent Activity source was first listened to (default_id_type), and the duck-type shape used to access it (activity_shape)",
+    "description": "The number of Activities observed by the Activity listener, tagged by the ID format of the Activity (id_type), the value of Activity.DefaultIdFormat as of when the most recent Activity source was first listened to (default_id_type), the duck-type shape used to access it (activity_shape), and whether it was converted to a span or ignored by source or operation name (handling)",
     "send_to_user": false,
     "user_tags":[]
   },

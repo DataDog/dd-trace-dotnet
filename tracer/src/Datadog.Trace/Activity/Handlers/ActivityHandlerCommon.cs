@@ -110,8 +110,6 @@ namespace Datadog.Trace.Activity.Handlers
             if (!StringUtil.IsNullOrEmpty(activityTraceId))
             {
                 // W3C ID
-                TelemetryFactory.Metrics.RecordCountActivityCreated(MetricTags.ActivityIdType.W3C, _defaultIdType, ActivityShapeCache<T>.Shape);
-
                 if (activity is { RawParentSpanId: { } parentSpanId })
                 {
                     // This will be true for activities using W3C IDs which have a "remote" parent span ID
@@ -144,8 +142,6 @@ namespace Datadog.Trace.Activity.Handlers
             else
             {
                 // No traceID, so must be Hierarchical ID
-                TelemetryFactory.Metrics.RecordCountActivityCreated(MetricTags.ActivityIdType.Hierarchical, _defaultIdType, ActivityShapeCache<T>.Shape);
-
                 if (activity is { RawParentSpanId: { } parentSpanId })
                 {
                     // This is a weird scenario - we're in a hierarchical ID, we don't have a trace ID, but we _do_ have a _parentSpanID?!
@@ -224,6 +220,7 @@ namespace Datadog.Trace.Activity.Handlers
                 // We check if we have to ignore the activity by the operation name value
                 if (IgnoreActivityHandler.ShouldIgnoreByOperationName(activity.OperationName))
                 {
+                    RecordActivityCreated(activity, MetricTags.ActivityHandling.IgnoredOperationName);
                     IgnoreActivityHandler.IgnoreActivity(activity, Tracer.Instance.ActiveScope?.Span as Span);
                     activityMapping = default;
                     return;
@@ -240,6 +237,8 @@ namespace Datadog.Trace.Activity.Handlers
                     activityMapping = default;
                     return;
                 }
+
+                RecordActivityCreated(activity, MetricTags.ActivityHandling.Span);
 
 #if NETCOREAPP
                 // Avoid closure allocation if we can
@@ -378,6 +377,18 @@ namespace Datadog.Trace.Activity.Handlers
         {
             var timer = Interlocked.Exchange(ref _reconciliationTimer, null);
             timer?.Dispose();
+        }
+
+        /// <summary>
+        /// Records the activity_created metric. Every Activity start we receive must be recorded exactly once,
+        /// whether it's converted to a span or ignored, so the ID-format distribution covers all observed Activities.
+        /// </summary>
+        internal static void RecordActivityCreated<T>(T activity, MetricTags.ActivityHandling handling)
+            where T : IActivity
+        {
+            // Reparenting only rewrites TraceId when it's already set, so this reflects the Activity's original ID format
+            var idType = StringUtil.IsNullOrEmpty(activity.TraceId) ? MetricTags.ActivityIdType.Hierarchical : MetricTags.ActivityIdType.W3C;
+            TelemetryFactory.Metrics.RecordCountActivityCreated(idType, _defaultIdType, ActivityShapeCache<T>.Shape, handling);
         }
 
         internal static void SetActivityFormat(IActivityFormat activityFormat)

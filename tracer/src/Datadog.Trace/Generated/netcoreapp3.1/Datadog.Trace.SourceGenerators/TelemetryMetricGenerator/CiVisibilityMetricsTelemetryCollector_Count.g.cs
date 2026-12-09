@@ -160,7 +160,7 @@ internal sealed partial class CiVisibilityMetricsTelemetryCollector
     {
     }
 
-    public void RecordCountActivityCreated(Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityIdType tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityDefaultIdType tag2, Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityShape tag3, int increment = 1)
+    public void RecordCountActivityCreated(Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityIdType tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityDefaultIdType tag2, Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityShape tag3, Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityHandling tag4, int increment = 1)
     {
     }
 

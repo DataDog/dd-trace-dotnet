@@ -463,6 +463,13 @@ internal static class MetricTags
         [Description("activity_shape:activity6")] Activity6,
     }
 
+    public enum ActivityHandling
+    {
+        [Description("handling:span")] Span,
+        [Description("handling:ignored_source")] IgnoredSource,
+        [Description("handling:ignored_operation_name")] IgnoredOperationName,
+    }
+
     public enum InstrumentationError
     {
         [Description("error_type:duck_typing")]DuckTyping,
