@@ -66,7 +66,7 @@ generate-unit-tests-pipelines:
     CI_IDENTITIES_GITLAB_ID_TOKEN:
       aud: ci-identities
 
-build:
+build-windows:
   stage: build
   timeout: 2h
   tags: ["windows-v2:2022"]
@@ -283,7 +283,7 @@ build-linux-universal-arm64:
 unit-tests-windows:
   stage: test
   needs:
-    - job: build
+    - job: build-windows
       artifacts: false
     - job: generate-unit-tests-pipelines
       artifacts: false

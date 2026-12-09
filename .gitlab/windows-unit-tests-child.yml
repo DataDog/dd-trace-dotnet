@@ -8,7 +8,7 @@ workflow:
   tags: ["windows-v2:2022"]
   needs:
     - pipeline: "$PARENT_PIPELINE_ID"
-      job: build
+      job: build-windows
       artifacts: true
   hooks:
     pre_get_sources_script:
