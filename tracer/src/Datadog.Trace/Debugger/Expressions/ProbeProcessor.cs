@@ -496,7 +496,7 @@ namespace Datadog.Trace.Debugger.Expressions
             }
 
             // A redaction in a template isn't an evaluation error, so the condition and sampler still apply.
-            // A metric reports its redaction in place of its value.
+            // A metric probe treats any error, a redaction included, as an evaluation error.
             if (evaluationResult.HasConditionError ||
                 evaluationResult.HasNonRedactionError ||
                 (evaluationResult.HasError && probeInfo.ProbeType == ProbeType.Metric))
