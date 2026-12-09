@@ -301,36 +301,6 @@ namespace Datadog.Trace.Tests
             span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
         }
 
-        [Fact]
-        public void UpdateSpanFromActivity_ActivityStatusErrorWithExceptionEvent_UsesExceptionMessageInStatusDescription()
-        {
-            var activityMock = new Mock<IActivity5>();
-            activityMock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>());
-            activityMock.Setup(x => x.Events).Returns(new object[]
-            {
-                new FakeActivityEvent
-                {
-                    Name = OtlpHelpers.OpenTelemetryException,
-                    Tags = new Dictionary<string, object>
-                    {
-                        { OtlpHelpers.OpenTelemetryErrorType, "System.Exception" },
-                        { OtlpHelpers.OpenTelemetryErrorMsg, "from exception event" },
-                        { OtlpHelpers.OpenTelemetryErrorStack, "stack" },
-                    },
-                    Timestamp = DateTimeOffset.UtcNow,
-                }
-            });
-            var status = new ActivityStatus(Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, "fallback description");
-
-            var span = CreateOtelSpan();
-            using var scope = new Scope(parent: null, span, new AsyncLocalScopeManager(), finishOnClose: true);
-            OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span, in status, openTelemetrySemanticsEnabled: false);
-
-            span.Status.Should().Be(Status.Error.WithDescription("from exception event"));
-            span.GetTag(Tags.ErrorMsg).Should().Be("from exception event");
-            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
-        }
-
         [Theory]
         [InlineData("OK", null, false, (int)StatusCode.Ok, null)]
         [InlineData("UNSET", null, false, (int)StatusCode.Unset, null)]
@@ -343,236 +313,169 @@ namespace Datadog.Trace.Tests
             int expectedStatusCode,
             string expectedDescription)
         {
-            var activityMock = new Mock<IActivity5>();
-            activityMock.Setup(x => x.Kind).Returns(ActivityKind.Internal);
             var tagObjects = new Dictionary<string, object> { { "otel.status_code", statusCodeTag } };
             if (statusDescription is not null)
             {
                 tagObjects["otel.status_description"] = statusDescription;
             }
 
-            activityMock.Setup(x => x.TagObjects).Returns(tagObjects);
-
-            var span = CreateOtelSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
-            using var scope = new Scope(parent: null, span, new AsyncLocalScopeManager(), finishOnClose: true);
-            OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span, default, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+            var span = ApplyActivity5(tagObjects, status: default, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
 
             span.Status.StatusCode.Should().Be((StatusCode)expectedStatusCode);
             span.Status.Description.Should().Be(expectedDescription);
         }
 
-        [Fact]
-        public void UpdateSpanFromActivity_Activity5ErrorWithExceptionEvent_PreservesExceptionMessage()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void UpdateSpanFromActivity_ErrorWithExceptionEvent_PrefersExceptionMessageOverFallback(bool useActivityStatus)
         {
-            var activityMock = new Mock<IActivity5>();
-            activityMock.Setup(x => x.Kind).Returns(ActivityKind.Internal);
-            activityMock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>
-            {
-                { "otel.status_code", "ERROR" },
-                { "otel.status_description", "fallback description" },
-            });
-            activityMock.Setup(x => x.Events).Returns(new object[]
-            {
-                new FakeActivityEvent
+            var tagObjects = useActivityStatus
+                ? new Dictionary<string, object>()
+                : new Dictionary<string, object>
                 {
-                    Name = OtlpHelpers.OpenTelemetryException,
-                    Tags = new Dictionary<string, object>
-                    {
-                        { OtlpHelpers.OpenTelemetryErrorType, "System.Exception" },
-                        { OtlpHelpers.OpenTelemetryErrorMsg, "event message" },
-                        { OtlpHelpers.OpenTelemetryErrorStack, "stack" },
-                    },
-                    Timestamp = DateTimeOffset.UtcNow,
-                }
-            });
+                    { "otel.status_code", "ERROR" },
+                    { "otel.status_description", "fallback description" },
+                };
+            var status = useActivityStatus
+                ? new ActivityStatus(Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, "fallback description")
+                : default;
 
-            var span = CreateOtelSpan();
-            using var scope = new Scope(parent: null, span, new AsyncLocalScopeManager(), finishOnClose: true);
-            OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span, default, openTelemetrySemanticsEnabled: false);
+            var span = ApplyActivity5(tagObjects, status, CreateExceptionEvents("from exception event"));
 
-            span.Status.Should().Be(Status.Error.WithDescription("event message"));
+            span.Status.Should().Be(Status.Error.WithDescription("from exception event"));
+            span.GetTag(Tags.ErrorMsg).Should().Be("from exception event");
             span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
         }
 
         [Fact]
         public void UpdateSpanFromActivity_Activity5ErrorWithHttpStatusFallback_SetsStatusDescription()
         {
-            var activityMock = new Mock<IActivity5>();
-            activityMock.Setup(x => x.Kind).Returns(ActivityKind.Client);
-            activityMock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>
-            {
-                { "otel.status_code", "ERROR" },
-                { "http.status_code", "503" },
-                { "http.status_text", "Service Unavailable" },
-            });
-
-            var span = CreateOtelSpan();
-            using var scope = new Scope(parent: null, span, new AsyncLocalScopeManager(), finishOnClose: true);
-            OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span, default, openTelemetrySemanticsEnabled: false);
+            var span = ApplyActivity5(
+                new Dictionary<string, object>
+                {
+                    { "otel.status_code", "ERROR" },
+                    { "http.status_code", "503" },
+                    { "http.status_text", "Service Unavailable" },
+                },
+                status: default,
+                kind: ActivityKind.Client);
 
             span.Status.Should().Be(Status.Error.WithDescription("503 Service Unavailable"));
         }
 
-        [Fact]
-        public void UpdateSpanFromActivity_CopiedErrorMsgTagWithErrorStatus_PreservesErrorMsgOnWire()
+        [Theory]
+        [InlineData("Activity6", false, "Quartz job execution failed")]
+        [InlineData("Activity5", false, "Quartz job execution failed")]
+        [InlineData("Legacy", false, "Quartz job execution failed")]
+        [InlineData("Activity6", true, "exception event message")]
+        public void UpdateSpanFromActivity_CopiedErrorMsgTagWithErrorStatus_PreservesErrorMsgOnWire(
+            string path,
+            bool withExceptionEvent,
+            string expectedMsg)
         {
-            const string expectedMsg = "Quartz job execution failed";
-
-            // ActivityStatus Error path (e.g., Quartz v3 on .NET 6+): copied error.msg + STATUS_CODE_ERROR, no exception event or StatusDescription
-            var activityMock = new Mock<IActivity5>();
-            activityMock.Setup(x => x.Kind).Returns(ActivityKind.Internal);
-            activityMock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>
-            {
-                { Tags.ErrorMsg, expectedMsg },
-                { "otel.status_code", "STATUS_CODE_ERROR" },
-            });
-            var errorStatus = new ActivityStatus(Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, null);
-
-            var span6 = CreateOtelSpan(serviceName: "svc");
-            using (new Scope(parent: null, span6, new AsyncLocalScopeManager(), finishOnClose: true))
-            {
-                OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span6, in errorStatus, openTelemetrySemanticsEnabled: false);
-            }
-
-            AssertErrorMsgSerializedOnWire(span6, expectedMsg);
-
-            // Activity5 tag-only path: copied error.msg + STATUS_CODE_ERROR, no exception event or otel.status_description
-            var span5 = CreateOtelSpan(serviceName: "svc");
-            using (new Scope(parent: null, span5, new AsyncLocalScopeManager(), finishOnClose: true))
-            {
-                OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span5, default, openTelemetrySemanticsEnabled: false);
-            }
-
-            AssertErrorMsgSerializedOnWire(span5, expectedMsg);
-
-            // Legacy IActivity path: copied error.msg + STATUS_CODE_ERROR
-            var basicActivityMock = new Mock<IActivity>();
-            basicActivityMock.Setup(x => x.Tags).Returns(new[]
-            {
-                new KeyValuePair<string, string>(Tags.ErrorMsg, expectedMsg),
-                new KeyValuePair<string, string>("otel.status_code", "STATUS_CODE_ERROR"),
-            });
-
-            var basicSpan = CreateOtelSpan(serviceName: "svc");
-            using (new Scope(parent: null, basicSpan, new AsyncLocalScopeManager(), finishOnClose: true))
-            {
-                OtlpHelpers.UpdateSpanFromLegacyActivity(basicActivityMock.Object, basicSpan, openTelemetrySemanticsEnabled: false);
-            }
-
-            AssertErrorMsgSerializedOnWire(basicSpan, expectedMsg);
-
-            // Exception event still overrides a pre-existing copied error.msg tag
-            activityMock.Setup(x => x.Events).Returns(new object[]
-            {
-                new FakeActivityEvent
-                {
-                    Name = OtlpHelpers.OpenTelemetryException,
-                    Tags = new Dictionary<string, object>
+            const string copiedMsg = "Quartz job execution failed";
+            var span = path == "Legacy"
+                ? ApplyLegacyActivity(
+                    [
+                        new KeyValuePair<string, string>(Tags.ErrorMsg, copiedMsg),
+                        new KeyValuePair<string, string>("otel.status_code", "STATUS_CODE_ERROR"),
+                    ])
+                : ApplyActivity5(
+                    new Dictionary<string, object>
                     {
-                        { OtlpHelpers.OpenTelemetryErrorType, "System.Exception" },
-                        { OtlpHelpers.OpenTelemetryErrorMsg, "exception event message" },
-                        { OtlpHelpers.OpenTelemetryErrorStack, "stack" },
+                        { Tags.ErrorMsg, copiedMsg },
+                        { "otel.status_code", "STATUS_CODE_ERROR" },
                     },
-                    Timestamp = DateTimeOffset.UtcNow,
-                }
-            });
+                    path == "Activity6" ? new ActivityStatus(Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, null) : default,
+                    withExceptionEvent ? CreateExceptionEvents("exception event message") : null);
 
-            var overrideSpan = CreateOtelSpan(serviceName: "svc");
-            using (new Scope(parent: null, overrideSpan, new AsyncLocalScopeManager(), finishOnClose: true))
-            {
-                OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, overrideSpan, in errorStatus, openTelemetrySemanticsEnabled: false);
-            }
-
-            AssertErrorMsgSerializedOnWire(overrideSpan, "exception event message");
+            AssertStatusAndErrorMsgOnWire(span, Status.Error.WithDescription(expectedMsg), expectedMsg, expectedTagsErrorMsg: null);
         }
 
-        [Fact]
-        public void UpdateSpanFromActivity_ActivityOkWithExplicitErrorMsg_PreservesStatusOkAndSerializedErrorMsg()
+        [Theory]
+        [InlineData("Activity6")]
+        [InlineData("Activity5")]
+        [InlineData("Legacy")]
+        public void UpdateSpanFromActivity_ActivityOkWithExplicitErrorMsg_PreservesStatusOkAndSerializedErrorMsg(string path)
         {
             const string expectedMsg = "explicit ok error msg";
+            var span = path == "Legacy"
+                ? ApplyLegacyActivity(
+                    [
+                        new KeyValuePair<string, string>("otel.status_code", "OK"),
+                        new KeyValuePair<string, string>(Tags.ErrorMsg, expectedMsg),
+                    ])
+                : ApplyActivity5(
+                    path == "Activity6"
+                        ? new Dictionary<string, object> { { Tags.ErrorMsg, expectedMsg } }
+                        : new Dictionary<string, object> { { "otel.status_code", "OK" }, { Tags.ErrorMsg, expectedMsg } },
+                    path == "Activity6" ? new ActivityStatus(Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Ok, null) : default);
 
-            var activity6Mock = new Mock<IActivity5>();
-            activity6Mock.Setup(x => x.Kind).Returns(ActivityKind.Internal);
-            activity6Mock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>
-            {
-                { Tags.ErrorMsg, expectedMsg },
-            });
-            var okStatus = new ActivityStatus(Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Ok, null);
-
-            var span6 = CreateOtelSpan(serviceName: "svc");
-            using (new Scope(parent: null, span6, new AsyncLocalScopeManager(), finishOnClose: true))
-            {
-                OtlpHelpers.UpdateSpanFromActivity(activity6Mock.Object, span6, in okStatus, openTelemetrySemanticsEnabled: false);
-            }
-
-            AssertOkStatusWithErrorMsgSerializedOnWire(span6, expectedMsg);
-
-            var activity5Mock = new Mock<IActivity5>();
-            activity5Mock.Setup(x => x.Kind).Returns(ActivityKind.Internal);
-            activity5Mock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>
-            {
-                { "otel.status_code", "OK" },
-                { Tags.ErrorMsg, expectedMsg },
-            });
-
-            var span5 = CreateOtelSpan(serviceName: "svc");
-            using (new Scope(parent: null, span5, new AsyncLocalScopeManager(), finishOnClose: true))
-            {
-                OtlpHelpers.UpdateSpanFromActivity(activity5Mock.Object, span5, default, openTelemetrySemanticsEnabled: false);
-            }
-
-            AssertOkStatusWithErrorMsgSerializedOnWire(span5, expectedMsg);
-
-            var legacyActivityMock = new Mock<IActivity>();
-            legacyActivityMock.Setup(x => x.Tags).Returns(new[]
-            {
-                new KeyValuePair<string, string>("otel.status_code", "OK"),
-                new KeyValuePair<string, string>(Tags.ErrorMsg, expectedMsg),
-            });
-
-            var legacySpan = CreateOtelSpan(serviceName: "svc");
-            using (new Scope(parent: null, legacySpan, new AsyncLocalScopeManager(), finishOnClose: true))
-            {
-                OtlpHelpers.UpdateSpanFromLegacyActivity(legacyActivityMock.Object, legacySpan, openTelemetrySemanticsEnabled: false);
-            }
-
-            AssertOkStatusWithErrorMsgSerializedOnWire(legacySpan, expectedMsg);
+            AssertStatusAndErrorMsgOnWire(span, Status.Ok, expectedMsg, expectedTagsErrorMsg: expectedMsg);
         }
 
-        private static void AssertOkStatusWithErrorMsgSerializedOnWire(Span span, string expectedErrorMsg)
+        private static object[] CreateExceptionEvents(string message) =>
+        [
+            new FakeActivityEvent
+            {
+                Name = OtlpHelpers.OpenTelemetryException,
+                Tags = new Dictionary<string, object>
+                {
+                    { OtlpHelpers.OpenTelemetryErrorType, "System.Exception" },
+                    { OtlpHelpers.OpenTelemetryErrorMsg, message },
+                    { OtlpHelpers.OpenTelemetryErrorStack, "stack" },
+                },
+                Timestamp = DateTimeOffset.UtcNow,
+            }
+        ];
+
+        private static void AssertStatusAndErrorMsgOnWire(Span span, Status expectedStatus, string expectedErrorMsg, string expectedTagsErrorMsg)
         {
-            span.Status.Should().Be(Status.Ok);
-            span.Status.Description.Should().BeNull();
-            span.Error.Should().BeFalse();
+            span.Status.Should().Be(expectedStatus);
+            span.Error.Should().Be(expectedStatus.StatusCode == StatusCode.Error);
             span.GetTag(Tags.ErrorMsg).Should().Be(expectedErrorMsg);
-            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(expectedErrorMsg);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(expectedTagsErrorMsg);
 
             var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
-            var traceChunk = new TraceChunkModel(new SpanCollection([span]));
             byte[] bytes = [];
-            var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
-            var serialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
+            var length = formatter.Serialize(ref bytes, 0, new TraceChunkModel(new SpanCollection([span])), SpanFormatterResolver.Instance);
+            var serialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length)).Should().ContainSingle().Subject;
 
-            serialized.Should().ContainSingle();
-            serialized[0].Error.Should().Be(0);
-            serialized[0].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(expectedErrorMsg);
+            serialized.Error.Should().Be(expectedStatus.StatusCode == StatusCode.Error ? (byte)1 : (byte)0);
+            serialized.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(expectedErrorMsg);
         }
 
-        private static void AssertErrorMsgSerializedOnWire(Span span, string expectedErrorMsg)
+        private Span ApplyActivity5(
+            Dictionary<string, object> tagObjects,
+            ActivityStatus status,
+            object[] events = null,
+            ActivityKind kind = ActivityKind.Internal,
+            bool openTelemetrySemanticsEnabled = false)
         {
-            span.Status.Should().Be(Status.Error.WithDescription(expectedErrorMsg));
-            span.GetTag(Tags.ErrorMsg).Should().Be(expectedErrorMsg);
-            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+            var activityMock = new Mock<IActivity5>();
+            activityMock.Setup(x => x.Kind).Returns(kind);
+            activityMock.Setup(x => x.TagObjects).Returns(tagObjects);
+            if (events is not null)
+            {
+                activityMock.Setup(x => x.Events).Returns(events);
+            }
 
-            var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
-            var traceChunk = new TraceChunkModel(new SpanCollection([span]));
-            byte[] bytes = [];
-            var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
-            var serialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
+            var span = CreateOtelSpan(serviceName: "svc", openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+            using var scope = new Scope(parent: null, span, new AsyncLocalScopeManager(), finishOnClose: true);
+            OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span, in status, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+            return span;
+        }
 
-            serialized.Should().ContainSingle();
-            serialized[0].Error.Should().Be(1);
-            serialized[0].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(expectedErrorMsg);
+        private Span ApplyLegacyActivity(KeyValuePair<string, string>[] tags)
+        {
+            var activityMock = new Mock<IActivity>();
+            activityMock.Setup(x => x.Tags).Returns(tags);
+
+            var span = CreateOtelSpan(serviceName: "svc");
+            using var scope = new Scope(parent: null, span, new AsyncLocalScopeManager(), finishOnClose: true);
+            OtlpHelpers.UpdateSpanFromLegacyActivity(activityMock.Object, span, openTelemetrySemanticsEnabled: false);
+            return span;
         }
 
         private Span CreateOtelSpan(string serviceName = null, bool openTelemetrySemanticsEnabled = false)

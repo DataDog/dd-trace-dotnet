@@ -808,135 +808,52 @@ public class SpanMessagePackFormatterTests
         }
     }
 
-    [Fact]
-    public void SerializeSpans_StatusErrorAndDescription_WritesErrorFlagAndTruncatedErrorMsg()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SerializeSpans_StatusAndErrorMsg_WritesErrorFlagTruncatedValueAndRunsTagProcessors(bool isCi)
     {
-        var tracer = CreateTracerWithTruncator();
-        var traceContext = new TraceContext(tracer);
-
+        var keyCapture = new RecordingTagProcessor();
+        var traceContext = new TraceContext(CreateTracerWithProcessors([new TruncatorTraceProcessor(), new RecordingTraceProcessor(keyCapture)]));
         var longDescription = new string('x', TruncatorTagsProcessor.MaxMetaValLen + 100);
 
-        var errorWithMsg = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
+        Span CreateSpan() => new(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
+
+        var errorWithMsg = CreateSpan();
         errorWithMsg.SetTag(Tags.ErrorMsg, "prior");
         ((ISpan)errorWithMsg).Error = true;
         errorWithMsg.SetStatus(Status.Error, "failure reason");
+        var actualError = SerializeSpan(errorWithMsg, isCi, out var errorOccurrences);
+        errorOccurrences.Should().Be(1);
+        actualError.Error.Should().Be(1);
+        actualError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("failure reason");
+        keyCapture.ObservedKeys.Should().Contain(Tags.ErrorMsg);
 
-        var errorWithLongMsg = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
+        var errorWithLongMsg = CreateSpan();
+        errorWithLongMsg.SetTag(Tags.ErrorMsg, "prior");
         errorWithLongMsg.SetStatus(Status.Error, longDescription);
+        var actualLong = SerializeSpan(errorWithLongMsg, isCi, out var longOccurrences);
+        longOccurrences.Should().Be(1);
+        actualLong.Error.Should().Be(1);
+        actualLong.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(new string('x', TruncatorTagsProcessor.MaxMetaValLen) + "...");
 
-        var okSpan = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
-        okSpan.SetStatus(Status.Ok);
+        foreach (var nonErrorStatus in new[] { Status.Ok, Status.Unset })
+        {
+            var span = CreateSpan();
+            span.SetStatus(nonErrorStatus);
+            var actual = SerializeSpan(span, isCi, out var occurrences);
+            occurrences.Should().Be(0);
+            actual.Error.Should().Be(0);
+            actual.Tags.Should().NotContainKey(Tags.ErrorMsg);
+        }
 
-        var unsetSpan = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
-
-        var nonErrorWithMsg = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
+        var nonErrorWithMsg = CreateSpan();
         nonErrorWithMsg.SetTag(Tags.ErrorMsg, "non-error msg");
         nonErrorWithMsg.SetStatus(Status.Ok);
-
-        var spans = new[] { errorWithMsg, errorWithLongMsg, okSpan, unsetSpan, nonErrorWithMsg };
-        var traceChunk = new TraceChunkModel(new(spans));
-        var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
-
-        byte[] bytes = [];
-        var length = formatter.Serialize(ref bytes, 0, traceChunk, SpanFormatterResolver.Instance);
-        CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(3);
-        var result = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length));
-
-        result.Should().HaveCount(5);
-
-        result[0].Error.Should().Be(1);
-        result[0].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("failure reason");
-
-        result[1].Error.Should().Be(1);
-        result[1].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(new string('x', TruncatorTagsProcessor.MaxMetaValLen) + "...");
-
-        result[2].Error.Should().Be(0);
-        result[2].Tags.Should().NotContainKey(Tags.ErrorMsg);
-
-        result[3].Error.Should().Be(0);
-        result[3].Tags.Should().NotContainKey(Tags.ErrorMsg);
-
-        result[4].Error.Should().Be(0);
-        result[4].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("non-error msg");
-    }
-
-    [Fact]
-    public void CiSpanMessagePackFormatter_StatusErrorAndDescription_WritesErrorFlagAndTruncatedErrorMsg()
-    {
-        var tracer = CreateTracerWithTruncator();
-        var traceContext = new TraceContext(tracer);
-        var formatter = Datadog.Trace.Ci.Agent.MessagePack.SpanMessagePackFormatter.Instance;
-
-        var longDescription = new string('y', TruncatorTagsProcessor.MaxMetaValLen + 100);
-
-        var errorSpan = new Span(new SpanContext(null, traceContext, "ci-svc"), DateTimeOffset.UtcNow);
-        errorSpan.SetTag(Tags.ErrorMsg, "prior");
-        errorSpan.SetStatus(Status.Error, longDescription);
-
-        var okSpan = new Span(new SpanContext(null, traceContext, "ci-svc"), DateTimeOffset.UtcNow);
-        okSpan.SetStatus(Status.Ok);
-
-        var nonErrorWithMsg = new Span(new SpanContext(null, traceContext, "ci-svc"), DateTimeOffset.UtcNow);
-        nonErrorWithMsg.SetTag(Tags.ErrorMsg, "ci non-error msg");
-        nonErrorWithMsg.SetStatus(Status.Ok);
-
-        byte[] errorBytes = [];
-        var errorLen = formatter.Serialize(ref errorBytes, 0, errorSpan, SpanFormatterResolver.Instance);
-        CountSingleSpanMetaKeyOccurrences(errorBytes, errorLen, Tags.ErrorMsg).Should().Be(1);
-        var actualError = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(errorBytes, 0, errorLen));
-
-        actualError.Error.Should().Be(1);
-        actualError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(new string('y', TruncatorTagsProcessor.MaxMetaValLen) + "...");
-
-        byte[] okBytes = [];
-        var okLen = formatter.Serialize(ref okBytes, 0, okSpan, SpanFormatterResolver.Instance);
-        CountSingleSpanMetaKeyOccurrences(okBytes, okLen, Tags.ErrorMsg).Should().Be(0);
-        var actualOk = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(okBytes, 0, okLen));
-
-        actualOk.Error.Should().Be(0);
-        actualOk.Tags.Should().NotContainKey(Tags.ErrorMsg);
-
-        byte[] nonErrorBytes = [];
-        var nonErrorLen = formatter.Serialize(ref nonErrorBytes, 0, nonErrorWithMsg, SpanFormatterResolver.Instance);
-        CountSingleSpanMetaKeyOccurrences(nonErrorBytes, nonErrorLen, Tags.ErrorMsg).Should().Be(1);
-        var actualNonError = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(nonErrorBytes, 0, nonErrorLen));
-
+        var actualNonError = SerializeSpan(nonErrorWithMsg, isCi, out var nonErrorOccurrences);
+        nonErrorOccurrences.Should().Be(1);
         actualNonError.Error.Should().Be(0);
-        actualNonError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("ci non-error msg");
-    }
-
-    [Fact]
-    public void SerializeSpans_ErrorMsgViaTagWriter_PassesErrorMsgKeyToTagProcessors()
-    {
-        var apmKeyCapture = new RecordingTagProcessor();
-        var apmTracer = CreateTracerWithProcessors([new TruncatorTraceProcessor(), new RecordingTraceProcessor(apmKeyCapture)]);
-        var apmTraceContext = new TraceContext(apmTracer);
-
-        var apmSpan = new Span(new SpanContext(null, apmTraceContext, "svc"), DateTimeOffset.UtcNow);
-        apmSpan.SetStatus(Status.Error, "apm failure");
-
-        byte[] apmBytes = [];
-        var apmFormatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
-        var apmLength = apmFormatter.Serialize(ref apmBytes, 0, new TraceChunkModel(new([apmSpan])), SpanFormatterResolver.Instance);
-        var apmResult = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(apmBytes, 0, apmLength));
-
-        apmResult.Should().ContainSingle();
-        apmResult[0].Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("apm failure");
-        apmKeyCapture.ObservedKeys.Should().Contain(Tags.ErrorMsg);
-
-        var ciKeyCapture = new RecordingTagProcessor();
-        var ciTracer = CreateTracerWithProcessors([new TruncatorTraceProcessor(), new RecordingTraceProcessor(ciKeyCapture)]);
-        var ciTraceContext = new TraceContext(ciTracer);
-
-        var ciSpan = new Span(new SpanContext(null, ciTraceContext, "ci-svc"), DateTimeOffset.UtcNow);
-        ciSpan.SetStatus(Status.Error, "ci failure");
-
-        byte[] ciBytes = [];
-        var ciLength = Datadog.Trace.Ci.Agent.MessagePack.SpanMessagePackFormatter.Instance.Serialize(ref ciBytes, 0, ciSpan, SpanFormatterResolver.Instance);
-        var ciResult = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(ciBytes, 0, ciLength));
-
-        ciResult.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("ci failure");
-        ciKeyCapture.ObservedKeys.Should().Contain(Tags.ErrorMsg);
+        actualNonError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("non-error msg");
     }
 
     internal static int CountMetaKeyOccurrences(byte[] bytes, int length, string targetKey)
@@ -955,12 +872,22 @@ public class SpanMessagePackFormatterTests
         return occurrences;
     }
 
-    private static int CountSingleSpanMetaKeyOccurrences(byte[] bytes, int length, string targetKey)
+    private static MockSpan SerializeSpan(Span span, bool isCi, out int errorMsgOccurrences)
     {
-        var offset = 0;
-        var occurrences = CountSpanMapMetaKeyOccurrences(bytes, ref offset, targetKey);
-        offset.Should().Be(length);
-        return occurrences;
+        byte[] bytes = [];
+        if (isCi)
+        {
+            var length = Datadog.Trace.Ci.Agent.MessagePack.SpanMessagePackFormatter.Instance.Serialize(ref bytes, 0, span, SpanFormatterResolver.Instance);
+            var offset = 0;
+            errorMsgOccurrences = CountSpanMapMetaKeyOccurrences(bytes, ref offset, Tags.ErrorMsg);
+            offset.Should().Be(length);
+            return global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(bytes, 0, length));
+        }
+
+        var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
+        var chunkLength = formatter.Serialize(ref bytes, 0, new TraceChunkModel(new([span])), SpanFormatterResolver.Instance);
+        errorMsgOccurrences = CountMetaKeyOccurrences(bytes, chunkLength, Tags.ErrorMsg);
+        return global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, chunkLength)).Should().ContainSingle().Subject;
     }
 
     private static int CountSpanMapMetaKeyOccurrences(byte[] bytes, ref int offset, string targetKey)
@@ -996,9 +923,6 @@ public class SpanMessagePackFormatterTests
 
         return occurrences;
     }
-
-    private static TracerWithCustomManager CreateTracerWithTruncator()
-        => CreateTracerWithProcessors([new TruncatorTraceProcessor()]);
 
     private static TracerWithCustomManager CreateTracerWithProcessors(ITraceProcessor[] traceProcessors)
     {

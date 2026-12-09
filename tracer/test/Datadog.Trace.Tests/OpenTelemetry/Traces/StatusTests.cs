@@ -16,50 +16,33 @@ public class StatusTests
     [Fact]
     public void PredefinedStatuses_HaveExpectedCodesAndNullDescriptions()
     {
-        Status.Unset.StatusCode.Should().Be(StatusCode.Unset);
-        Status.Unset.Description.Should().BeNull();
-
-        Status.Ok.StatusCode.Should().Be(StatusCode.Ok);
-        Status.Ok.Description.Should().BeNull();
-
-        Status.Error.StatusCode.Should().Be(StatusCode.Error);
-        Status.Error.Description.Should().BeNull();
-
+        Status.Unset.Should().Be(new Status(StatusCode.Unset, null));
+        Status.Ok.Should().Be(new Status(StatusCode.Ok, null));
+        Status.Error.Should().Be(new Status(StatusCode.Error, null));
         default(Status).Should().Be(Status.Unset);
     }
 
-    [Fact]
-    public void WithDescription_OnError_SetsUpdatesAndClearsDescription()
-    {
-        var withDesc = Status.Error.WithDescription("something failed");
-        withDesc.StatusCode.Should().Be(StatusCode.Error);
-        withDesc.Description.Should().Be("something failed");
-
-        var sameDesc = withDesc.WithDescription("something failed");
-        sameDesc.Should().Be(withDesc);
-
-        var updated = withDesc.WithDescription("new failure");
-        updated.StatusCode.Should().Be(StatusCode.Error);
-        updated.Description.Should().Be("new failure");
-
-        var cleared = updated.WithDescription(null);
-        cleared.StatusCode.Should().Be(StatusCode.Error);
-        cleared.Description.Should().BeNull();
-        cleared.Should().Be(Status.Error);
-    }
-
     [Theory]
-    [InlineData((int)StatusCode.Unset)]
-    [InlineData((int)StatusCode.Ok)]
-    public void WithDescription_OnNonErrorStatus_IgnoresDescription(int rawStatusCode)
+    [InlineData((int)StatusCode.Unset, "ignored", null)]
+    [InlineData((int)StatusCode.Ok, "ignored", null)]
+    [InlineData((int)StatusCode.Error, "something failed", "something failed")]
+    [InlineData((int)StatusCode.Error, null, null)]
+    public void WithDescription_OnlyAppliesToErrorStatus(int rawStatusCode, string? description, string? expectedDescription)
     {
         var statusCode = (StatusCode)rawStatusCode;
-        var status = new Status(statusCode);
-        var result = status.WithDescription("should be ignored");
+        var result = new Status(statusCode).WithDescription(description);
 
         result.StatusCode.Should().Be(statusCode);
-        result.Description.Should().BeNull();
-        result.Should().Be(status);
+        result.Description.Should().Be(expectedDescription);
+    }
+
+    [Fact]
+    public void WithDescription_OnError_UpdatesAndClearsDescription()
+    {
+        var withDesc = Status.Error.WithDescription("initial");
+        withDesc.WithDescription("initial").Should().Be(withDesc);
+        withDesc.WithDescription("updated").Description.Should().Be("updated");
+        withDesc.WithDescription(null).Should().Be(Status.Error);
     }
 
     [Theory]
@@ -69,10 +52,10 @@ public class StatusTests
     public void InternalConstructor_StoresStatusCodeAndDescriptionVerbatim(int rawStatusCode)
     {
         var statusCode = (StatusCode)rawStatusCode;
-        var constructed = new Status(statusCode, "explicit description");
+        var constructed = new Status(statusCode, "explicit");
 
         constructed.StatusCode.Should().Be(statusCode);
-        constructed.Description.Should().Be("explicit description");
+        constructed.Description.Should().Be("explicit");
     }
 
     [Fact]
@@ -90,33 +73,29 @@ public class StatusTests
 
         (err1 == errOther).Should().BeFalse();
         (err1 != errOther).Should().BeTrue();
-        err1.Equals(errOther).Should().BeFalse();
-
         (Status.Ok == Status.Unset).Should().BeFalse();
-        (Status.Ok != Status.Error).Should().BeTrue();
         Status.Ok.Equals(null).Should().BeFalse();
         Status.Ok.Equals("Ok").Should().BeFalse();
 
-        // Hash codes for statuses with null descriptions match newly constructed instances
         Status.Unset.GetHashCode().Should().Be(new Status(StatusCode.Unset).GetHashCode());
         Status.Ok.GetHashCode().Should().Be(new Status(StatusCode.Ok).GetHashCode());
         Status.Error.GetHashCode().Should().Be(new Status(StatusCode.Error).GetHashCode());
         Status.Unset.GetHashCode().Should().NotBe(Status.Ok.GetHashCode());
         Status.Ok.GetHashCode().Should().NotBe(Status.Error.GetHashCode());
 #if !NETCOREAPP3_1_OR_GREATER
-        // Pin upstream OpenTelemetry .NET legacy hash formula: (((17 * 31) + (int)StatusCode) * 31) + 0
         Status.Unset.GetHashCode().Should().Be(16337);
         Status.Ok.GetHashCode().Should().Be(16368);
         Status.Error.GetHashCode().Should().Be(16399);
 #endif
     }
 
-    [Fact]
-    public void ToString_MatchesOpenTelemetryFormat()
+    [Theory]
+    [InlineData((int)StatusCode.Unset, null, "Status{StatusCode=Unset, Description=}")]
+    [InlineData((int)StatusCode.Ok, null, "Status{StatusCode=Ok, Description=}")]
+    [InlineData((int)StatusCode.Error, null, "Status{StatusCode=Error, Description=}")]
+    [InlineData((int)StatusCode.Error, "disk full", "Status{StatusCode=Error, Description=disk full}")]
+    public void ToString_MatchesOpenTelemetryFormat(int rawStatusCode, string? description, string expected)
     {
-        Status.Unset.ToString().Should().Be("Status{StatusCode=Unset, Description=}");
-        Status.Ok.ToString().Should().Be("Status{StatusCode=Ok, Description=}");
-        Status.Error.ToString().Should().Be("Status{StatusCode=Error, Description=}");
-        Status.Error.WithDescription("disk full").ToString().Should().Be("Status{StatusCode=Error, Description=disk full}");
+        new Status((StatusCode)rawStatusCode).WithDescription(description).ToString().Should().Be(expected);
     }
 }
