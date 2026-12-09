@@ -3081,6 +3081,38 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
+        public void ProbeExpressionParser_RegexMatchTimeout_ThrowsEvaluationTimeoutAndMarksBudget()
+        {
+            // The backreference keeps .NET 5 from making (a+)+$ atomic. Unbounded, this match takes seconds, so the test fails
+            // rather than hangs if the timeout stops applying. The budget leaves room for JIT before the match starts.
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("BacktrackingInput", typeof(string), new string('a', 26) + "!", ScopeMemberKind.Local));
+            var compiled = ProbeExpressionParser<bool>.ParseExpression("""{ "matches": [ { "ref": "BacktrackingInput" }, "^(a+)+\\1$" ] }""", scopeMembers);
+            var budget = EvaluationBudget.Create(250);
+            var act = () => compiled.BudgetedDelegate(
+                scopeMembers.InvocationTarget,
+                scopeMembers.Return,
+                scopeMembers.Duration,
+                scopeMembers.Exception,
+                scopeMembers.Members,
+                ref budget);
+
+            act.Should().Throw<EvaluationTimeBudgetExceededException>().WithInnerException<RegexMatchTimeoutException>();
+            budget.TimedOut.Should().BeTrue();
+        }
+
+        [Theory]
+        [InlineData(50, 50)]
+        [InlineData(0, 1)]
+        [InlineData(int.MaxValue, int.MaxValue - 1)]
+        public void EvaluationBudget_RegexMatchTimeout_IsTheWholeBudgetWithinRegexLimits(int budgetMilliseconds, int expectedMilliseconds)
+        {
+            var budget = EvaluationBudget.Create(budgetMilliseconds);
+
+            budget.RegexMatchTimeout.Should().Be(TimeSpan.FromMilliseconds(expectedMilliseconds));
+        }
+
+        [Fact]
         public void ProbeExpressionParser_ExpiredBudgetAtRoot_ThrowsBeforeEvaluatingTrivialExpression()
         {
             var scopeMembers = CreateScopeMembers();

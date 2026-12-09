@@ -21,12 +21,16 @@ internal struct EvaluationBudget
     // Reusing one field keeps this hot-path struct compact.
     private long _deadlineOrRemainingStopwatchTicks;
     private int _operationsUntilTimeCheck;
+    private int _regexMatchTimeoutMilliseconds;
     private EvaluationBudgetState _state;
 
-    private EvaluationBudget(long deadlineTimestamp)
+    private EvaluationBudget(long deadlineTimestamp, int durationMilliseconds)
     {
         _deadlineOrRemainingStopwatchTicks = deadlineTimestamp;
         _operationsUntilTimeCheck = OperationsBeforeTimeCheck;
+
+        // Regex accepts timeouts from 1 ms to int.MaxValue - 1 ms.
+        _regexMatchTimeoutMilliseconds = Math.Min(Math.Max(durationMilliseconds, 1), int.MaxValue - 1);
         _state = EvaluationBudgetState.Running;
     }
 
@@ -44,12 +48,14 @@ internal struct EvaluationBudget
 
     internal readonly bool TimedOut => _state == EvaluationBudgetState.TimedOut;
 
+    internal readonly TimeSpan RegexMatchTimeout => TimeSpan.FromMilliseconds(_regexMatchTimeoutMilliseconds);
+
     internal static EvaluationBudget Create(int maxEvaluationTimeInMilliseconds)
     {
         var now = Stopwatch.GetTimestamp();
         var duration = ToStopwatchTicks(maxEvaluationTimeInMilliseconds);
         var deadline = long.MaxValue - now <= duration ? long.MaxValue : now + duration;
-        return new EvaluationBudget(deadline);
+        return new EvaluationBudget(deadline, maxEvaluationTimeInMilliseconds);
     }
 
     internal static void ThrowIfExceeded(ref EvaluationBudget budget)
@@ -126,20 +132,6 @@ internal struct EvaluationBudget
                     ? long.MaxValue
                     : now + remainingStopwatchTicks;
         _state = EvaluationBudgetState.Running;
-    }
-
-    internal TimeSpan GetRemainingTimeout()
-    {
-        ThrowIfTimeExceeded();
-
-        var remainingStopwatchTicks = _deadlineOrRemainingStopwatchTicks - Stopwatch.GetTimestamp();
-        if (remainingStopwatchTicks <= 0)
-        {
-            MarkTimedOutAndThrow();
-        }
-
-        var milliseconds = Math.Max(1, (int)(remainingStopwatchTicks / StopwatchTicksPerMillisecond));
-        return TimeSpan.FromMilliseconds(milliseconds);
     }
 
     internal void MarkTimedOut()
