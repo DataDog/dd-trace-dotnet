@@ -20,6 +20,11 @@ HardcodedSecretsMethodAnalyzer::~HardcodedSecretsMethodAnalyzer()
 
 bool HardcodedSecretsMethodAnalyzer::ProcessMethod(MethodInfo* method)
 {
+    if (IsFull())
+    {
+        return false;
+    }
+
     try
     {
         std::vector<UserString> userStrings;
@@ -78,8 +83,10 @@ void HardcodedSecretsMethodAnalyzer::AddUserStrings(std::vector<UserString>&& us
     size_t count = userStrings.size() < available ? userStrings.size() : available;
     _userStrings.insert(_userStrings.end(), std::make_move_iterator(userStrings.begin()),
                         std::make_move_iterator(userStrings.begin() + count));
+    bool isFull = _userStrings.size() >= MaxPendingUserStrings;
+    _isFull.store(isFull, std::memory_order_relaxed);
 
-    if (count < userStrings.size() && !_maxPendingUserStringsReached)
+    if (isFull && !_maxPendingUserStringsReached)
     {
         _maxPendingUserStringsReached = true;
         trace::Logger::Warn("HardcodedSecretsMethodAnalyzer -> Pending user strings limit reached (",
@@ -102,6 +109,7 @@ int HardcodedSecretsMethodAnalyzer::GetUserStrings(int arrSize, UserStringIntero
         arr[x].value = str->value.c_str();
         x++;
     }
+    _isFull.store(_userStrings.size() >= MaxPendingUserStrings, std::memory_order_relaxed);
 
     return x;
 }

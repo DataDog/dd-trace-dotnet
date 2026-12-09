@@ -61,10 +61,24 @@ TEST(HardcodedSecretsMethodAnalyzerTests, PendingUserStringsAreCapped)
     const auto max = HardcodedSecretsMethodAnalyzer::MaxPendingUserStrings;
 
     analyzer.AddUserStrings(MakeUserStrings(max - 2));
+    EXPECT_FALSE(analyzer.IsFull());
     analyzer.AddUserStrings(MakeUserStrings(5, max));
+    EXPECT_TRUE(analyzer.IsFull());
     analyzer.AddUserStrings(MakeUserStrings(5, max + 5));
 
     EXPECT_EQ((int) max, DrainUserStrings(analyzer));
+    EXPECT_FALSE(analyzer.IsFull());
+}
+
+TEST(HardcodedSecretsMethodAnalyzerTests, IsNotFullAfterPartialDrain)
+{
+    HardcodedSecretsMethodAnalyzer analyzer;
+    analyzer.AddUserStrings(MakeUserStrings(HardcodedSecretsMethodAnalyzer::MaxPendingUserStrings));
+    EXPECT_TRUE(analyzer.IsFull());
+
+    UserStringInterop arr[1];
+    EXPECT_EQ(1, analyzer.GetUserStrings(1, arr));
+    EXPECT_FALSE(analyzer.IsFull());
 }
 
 TEST(HardcodedSecretsMethodAnalyzerTests, UserStringsAreAcceptedAgainAfterDraining)
