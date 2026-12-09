@@ -381,8 +381,7 @@ void DebuggerRejitPreprocessor::UpdateMethodInternal(RejitHandlerModuleMethod* m
     ProbesMetadataTracker::Instance()->AddMethodToProbe(
         probe->probeId, debuggerMethodHandler->GetModule()->GetModuleId(), debuggerMethodHandler->GetMethodDef());
 
-    // Only the oldest span probe on a method is applied. Report an extra one now: the rewrite also reports it, but
-    // only when the method next runs, which can be long after the probe statuses are polled.
+    // Only the oldest span probe on a method is applied, so report an extra one as an error.
     if (std::dynamic_pointer_cast<SpanProbeOnMethodDefinition>(probe) != nullptr)
     {
         const auto appliedSpanProbe = debuggerMethodHandler->GetAppliedSpanProbe();
@@ -390,8 +389,7 @@ void DebuggerRejitPreprocessor::UpdateMethodInternal(RejitHandlerModuleMethod* m
         {
             Logger::Info("Span probe ", probe->probeId, " is not applied: span probe ", appliedSpanProbe->probeId,
                          " is already on methodDef: ", debuggerMethodHandler->GetMethodDef());
-            ProbesMetadataTracker::Instance()->SetErrorProbeStatus(
-                probe->probeId, GetSpanProbeAlreadyOnMethodMessage(appliedSpanProbe->probeId));
+            ProbesMetadataTracker::Instance()->SetErrorProbeStatus(probe->probeId, span_probe_already_on_method);
         }
     }
 }

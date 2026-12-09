@@ -78,11 +78,7 @@ const WSTRING type_contains_invalid_symbol =
 const WSTRING too_low_datadog_trace_version_for_async_method =
     WStr("Please upgrade your `Datadog.Trace` assembly reference to version `3.27.0` or later to enable probing of async methods.");
 const WSTRING span_probe_already_on_method =
-    WStr("Only one span probe per method is supported; this method already has span probe ");
-inline WSTRING GetSpanProbeAlreadyOnMethodMessage(const WSTRING& appliedSpanProbeId)
-{
-    return span_probe_already_on_method + appliedSpanProbeId + WStr(".");
-}
+    WStr("Only one span probe per method is supported; another span probe is already applied to this method.");
 const WSTRING async_method_could_not_load_this = WStr("Instrumentation of async method in a generic class is not yet supported.");
 const WSTRING invalid_probe_failed_to_instrument_method_probe =
     GetGenericErrorMessageWithErrorCode(1);

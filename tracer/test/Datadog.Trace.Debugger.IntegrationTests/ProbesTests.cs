@@ -319,13 +319,11 @@ public class ProbesTests : TestHelper
             // Release the suspended call, then make a new call
             await sample.RunCodeSample();
 
-            // Only the new call should have a span. Once it arrived, wait a few seconds for one from the released call.
+            // Only the new call should have a span. No event reports a span that never comes, so once it arrived,
+            // wait a few seconds for one from the released call.
             await agent.WaitForSpansAsync(1, operationName: SpanProbeOperationName);
             var spans = await agent.WaitForSpansAsync(2, timeoutInMilliseconds: 5_000, operationName: SpanProbeOperationName, failOnTimeout: false);
-            spans.Where(s => s.Name == SpanProbeOperationName)
-                 .Select(s => s.Tags["debugger.probeid"])
-                 .Should()
-                 .Equal(spanProbe.Id);
+            spans.Select(s => s.Tags["debugger.probeid"]).Should().Equal(spanProbe.Id);
         }
         finally
         {
@@ -338,7 +336,7 @@ public class ProbesTests : TestHelper
     [Trait("RunOnWindows", "True")]
     public async Task SecondSpanProbeOnSameMethodReportsError()
     {
-        const string onlyOneSpanProbeError = "Only one span probe per method is supported; this method already has span probe ";
+        const string onlyOneSpanProbeError = "Only one span probe per method is supported; another span probe is already applied to this method.";
         var testDescription = DebuggerTestHelper.SpecificTestDescription(typeof(TwoSpanProbesOnSameMethodTest));
         var probes = GetProbeConfiguration(testDescription.TestType, unlisted: true, new DeterministicGuidGenerator()).Select(p => p.Probe).ToArray();
         probes.Should().HaveCount(2);
@@ -352,21 +350,19 @@ public class ProbesTests : TestHelper
             SetProbeConfiguration(agent, probes);
             await logEntryWatcher.WaitForLogEntry(AddedProbesInstrumentedLogEntry);
 
-            // Before the method runs, one probe reports an error that names the other one
+            // Before the method runs, one probe reports an error
             var statuses = await WaitForProbeDiagnostics(agent, probes.Length, expectedFailedStatuses: 1);
             var rejectedProbe = probes.Single(p => statuses[p.Id]["status"].Value<string>() == "ERROR");
             var appliedProbeId = probes.Single(p => p.Id != rejectedProbe.Id).Id;
-            statuses[rejectedProbe.Id]["exception"]["message"].Value<string>().Should().Be($"{onlyOneSpanProbeError}{appliedProbeId}.");
+            statuses[rejectedProbe.Id]["exception"]["message"].Value<string>().Should().Be(onlyOneSpanProbeError);
             statuses[appliedProbeId]["status"].Value<string>().Should().Be("INSTALLED");
 
-            // Only the applied probe emits a span. Once it arrived, wait a few seconds for one from the other probe.
+            // Only the applied probe emits a span. No event reports a span that never comes, so once it arrived,
+            // wait a few seconds for one from the other probe.
             await sample.RunCodeSample();
             await agent.WaitForSpansAsync(1, operationName: SpanProbeOperationName);
             var spans = await agent.WaitForSpansAsync(2, timeoutInMilliseconds: 5_000, operationName: SpanProbeOperationName, failOnTimeout: false);
-            spans.Where(s => s.Name == SpanProbeOperationName)
-                 .Select(s => s.Tags["debugger.probeid"])
-                 .Should()
-                 .Equal(appliedProbeId);
+            spans.Select(s => s.Tags["debugger.probeid"]).Should().Equal(appliedProbeId);
 
             // Removing the applied probe lifts the other one's error before the method runs again, then lets it emit
             SetProbeConfiguration(agent, [rejectedProbe]);
@@ -376,10 +372,7 @@ public class ProbesTests : TestHelper
 
             await sample.RunCodeSample();
             spans = await agent.WaitForSpansAsync(2, operationName: SpanProbeOperationName);
-            spans.Where(s => s.Name == SpanProbeOperationName)
-                 .Select(s => s.Tags["debugger.probeid"])
-                 .Should()
-                 .BeEquivalentTo(appliedProbeId, rejectedProbe.Id);
+            spans.Select(s => s.Tags["debugger.probeid"]).Should().BeEquivalentTo(appliedProbeId, rejectedProbe.Id);
         }
         finally
         {

@@ -448,6 +448,7 @@ void DebuggerProbesInstrumentationRequester::RemoveProbes(debugger::DebuggerRemo
                         continue;
                     }
 
+                    const auto appliedSpanProbe = debuggerMethodHandler->GetAppliedSpanProbe();
                     if (!debuggerMethodHandler->RemoveProbe(probeIdToRemove))
                     {
                         Logger::Error("Could not remove from the method handler Probe Id: ", probeIdToRemove);
@@ -458,13 +459,16 @@ void DebuggerProbesInstrumentationRequester::RemoveProbes(debugger::DebuggerRemo
                         Logger::Debug("Removed from the method handler Probe Id: ", probeIdToRemove);
                     }
 
-                    // A span probe rejected because the removed one was on this method is the applied one now.
-                    // Lift its error here: the rewrite that applies it waits for the method's next call.
-                    const auto appliedSpanProbe = debuggerMethodHandler->GetAppliedSpanProbe();
-                    if (appliedSpanProbe != nullptr)
+                    // Removing the applied span probe applies the next one on this method. Lift that one's error here:
+                    // the rewrite that applies it waits for the method's next call.
+                    if (appliedSpanProbe != nullptr && appliedSpanProbe->probeId == probeIdToRemove)
                     {
-                        ProbesMetadataTracker::Instance()->ClearErrorProbeStatus(appliedSpanProbe->probeId,
-                                                                                 span_probe_already_on_method);
+                        const auto nextSpanProbe = debuggerMethodHandler->GetAppliedSpanProbe();
+                        if (nextSpanProbe != nullptr)
+                        {
+                            ProbesMetadataTracker::Instance()->ClearErrorProbeStatus(nextSpanProbe->probeId,
+                                                                                     span_probe_already_on_method);
+                        }
                     }
 
                     revertRequests.emplace(module, method.methodToken);

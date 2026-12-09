@@ -320,19 +320,9 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler, Rejit
         }
     }
 
-    // Only the oldest span probe on a method is applied. Report the others as errors instead of INSTRUMENTED,
-    // so a span probe that can never emit doesn't look installed.
+    // Only the oldest span probe on a method is applied; the preprocessor reported the others as errors.
     if (spanOnMethodProbes.size() > 1)
     {
-        const auto& appliedSpanProbeId = spanOnMethodProbes[0]->probeId;
-        const auto errorMessage = GetSpanProbeAlreadyOnMethodMessage(appliedSpanProbeId);
-        for (size_t i = 1; i < spanOnMethodProbes.size(); i++)
-        {
-            Logger::Info("Span probe ", spanOnMethodProbes[i]->probeId, " is not applied: span probe ",
-                         appliedSpanProbeId, " is already on methodDef: ", methodHandler->GetMethodDef());
-            ProbesMetadataTracker::Instance()->SetErrorProbeStatus(spanOnMethodProbes[i]->probeId, errorMessage);
-        }
-
         spanOnMethodProbes.resize(1);
     }
 
@@ -354,14 +344,6 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler, Rejit
 
         if (hr == S_OK)
         {
-            if (!spanOnMethodProbes.empty())
-            {
-                // A span probe rejected while another span probe was on this method is applied now (the other was
-                // removed), so it is no longer an error.
-                ProbesMetadataTracker::Instance()->ClearErrorProbeStatus(spanOnMethodProbes[0]->probeId,
-                                                                         span_probe_already_on_method);
-            }
-
             MarkAllProbesAsInstrumented(methodProbes, lineProbes, spanOnMethodProbes);
         }
 
@@ -2060,16 +2042,15 @@ HRESULT DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe(
     // resume: on a method that never returns, that span would never close. In a C# async method, `<>1__state` is -1
     // only when MoveNext is entered for a call's first time, so BeginSpan runs only then. Other compilers keep the old
     // behavior.
-    mdFieldDef stateFieldTok;
-    debuggerTokens->GetAsyncStateMachineStateFieldToken(caller->type.id, stateFieldTok);
+    const mdFieldDef stateFieldTok = debuggerTokens->GetAsyncStateMachineStateFieldToken(caller->type.id);
     if (stateFieldTok == mdFieldDefNil)
     {
         static std::atomic_bool loggedMissingStateField{false};
         if (!loggedMissingStateField.exchange(true))
         {
-            Logger::Info("DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe: The state machine has no int32 `<>1__state` "
-                         "field, so async span probes on it also begin on resumed calls. Later methods like this are "
-                         "not logged. module id:",
+            Logger::Info("DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe: The state machine has no int32 "
+                         "`<>1__state` field, so async span probes on it also begin on resumed calls. Later methods "
+                         "like this are not logged. module id:",
                          moduleId, " method: ", caller->type.name, ".", caller->name);
         }
     }
@@ -2664,7 +2645,7 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
     bool appliedAtLeastOneSpanProbeInstrumentation = false;
     if (!spanOnMethodProbes.empty())
     {
-        // One span probe per method; the others were reported as errors before Rewrite.
+        // TODO accept multiple probeIds
         const auto& spanProbe = spanOnMethodProbes[0];
         const auto& spanProbeId = spanProbe->probeId;
 

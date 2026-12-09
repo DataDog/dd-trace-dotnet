@@ -1465,10 +1465,8 @@ HRESULT DebuggerTokens::GetIsFirstEntryToMoveNextFieldToken(const mdToken type, 
     return hr;
 }
 
-HRESULT DebuggerTokens::GetAsyncStateMachineStateFieldToken(const mdToken type, mdFieldDef& token)
+mdFieldDef DebuggerTokens::GetAsyncStateMachineStateFieldToken(const mdToken type)
 {
-    token = mdFieldDefNil;
-
     const ModuleMetadata* module_metadata = GetMetadata();
     mdFieldDef field = mdFieldDefNil;
     ULONG cTokens = 0;
@@ -1476,9 +1474,9 @@ HRESULT DebuggerTokens::GetAsyncStateMachineStateFieldToken(const mdToken type, 
     HRESULT hr = module_metadata->metadata_import->EnumFieldsWithName(
         &henum, type, async_state_machine_state_field_name.c_str(), &field, 1, &cTokens);
     module_metadata->metadata_import->CloseEnum(henum);
-    if (hr != S_OK || cTokens == 0)
+    if (hr != S_OK)
     {
-        return S_FALSE;
+        return mdFieldDefNil;
     }
 
     // The guard emits `ldfld int32`, so only accept an instance field whose signature is exactly int32.
@@ -1490,11 +1488,10 @@ HRESULT DebuggerTokens::GetAsyncStateMachineStateFieldToken(const mdToken type, 
     if (FAILED(hr) || IsFdStatic(attributes) || signatureLength != 2 ||
         signature[0] != IMAGE_CEE_CS_CALLCONV_FIELD || signature[1] != ELEMENT_TYPE_I4)
     {
-        return S_FALSE;
+        return mdFieldDefNil;
     }
 
-    token = field;
-    return S_OK;
+    return field;
 }
 
 HRESULT DebuggerTokens::WriteDispose(void* rewriterWrapperPtr, ILInstr** instruction, ProbeType probeType)

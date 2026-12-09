@@ -116,6 +116,8 @@ bool debugger::ProbesMetadataTracker::TryGetNextInstrumentedProbeIndex(const sha
 
 bool debugger::ProbesMetadataTracker::SetProbeStatus(const shared::WSTRING& probeId, ProbeStatus newStatus)
 {
+    std::lock_guard lock(_probeMetadataMapMutex);
+
     std::shared_ptr<ProbeMetadata> probeMetadata;
     if (TryGetMetadata(probeId, probeMetadata))
     {
@@ -132,6 +134,8 @@ bool debugger::ProbesMetadataTracker::SetProbeStatus(const shared::WSTRING& prob
 bool debugger::ProbesMetadataTracker::SetErrorProbeStatus(const shared::WSTRING& probeId,
                                                           const shared::WSTRING& errorMessage)
 {
+    std::lock_guard lock(_probeMetadataMapMutex);
+
     std::shared_ptr<ProbeMetadata> probeMetadata;
     if (TryGetMetadata(probeId, probeMetadata))
     {
@@ -144,16 +148,15 @@ bool debugger::ProbesMetadataTracker::SetErrorProbeStatus(const shared::WSTRING&
 }
 
 bool debugger::ProbesMetadataTracker::ClearErrorProbeStatus(const shared::WSTRING& probeId,
-                                                            const shared::WSTRING& errorMessagePrefix)
+                                                            const shared::WSTRING& errorMessage)
 {
     std::lock_guard lock(_probeMetadataMapMutex);
 
     std::shared_ptr<ProbeMetadata> probeMetadata;
     if (TryGetMetadata(probeId, probeMetadata) && probeMetadata->status == ProbeStatus::_ERROR &&
-        probeMetadata->errorMessage.rfind(errorMessagePrefix, 0) == 0)
+        probeMetadata->errorMessage == errorMessage)
     {
         probeMetadata->status = ProbeStatus::INSTALLED;
-        probeMetadata->errorMessage.clear();
         return true;
     }
 
