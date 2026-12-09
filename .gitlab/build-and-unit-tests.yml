@@ -34,16 +34,6 @@ check-linux-ci-images-arm64:
   variables:
     LINUX_IMAGE_ARCHITECTURE: arm64
 
-.linux-ci-images-x64-ready:
-  needs:
-    - job: check-linux-ci-images-x64
-      artifacts: false
-
-.linux-ci-images-arm64-ready:
-  needs:
-    - job: check-linux-ci-images-arm64
-      artifacts: false
-
 generate-unit-tests-pipelines:
   stage: build
   timeout: 30m
@@ -146,25 +136,37 @@ build-windows:
         - artifacts/build_data/tests/*.xml
 
 build-linux-tracer-x64:
-  extends: [.build-linux-tracer, .linux-ci-images-x64-ready]
+  extends: .build-linux-tracer
+  needs:
+    - job: check-linux-ci-images-x64
+      artifacts: false
   tags: ["docker-in-docker:amd64"]
   variables:
     BASE_IMAGE: ubuntu
 
 build-linux-tracer-x64-musl:
-  extends: [.build-linux-tracer, .linux-ci-images-x64-ready]
+  extends: .build-linux-tracer
+  needs:
+    - job: check-linux-ci-images-x64
+      artifacts: false
   tags: ["docker-in-docker:amd64"]
   variables:
     BASE_IMAGE: alpine
 
 build-linux-tracer-arm64:
-  extends: [.build-linux-tracer, .linux-ci-images-arm64-ready]
+  extends: .build-linux-tracer
+  needs:
+    - job: check-linux-ci-images-arm64
+      artifacts: false
   tags: ["docker-in-docker:arm64"]
   variables:
     BASE_IMAGE: ubuntu
 
 build-linux-tracer-arm64-musl:
-  extends: [.build-linux-tracer, .linux-ci-images-arm64-ready]
+  extends: .build-linux-tracer
+  needs:
+    - job: check-linux-ci-images-arm64
+      artifacts: false
   tags: ["docker-in-docker:arm64"]
   variables:
     BASE_IMAGE: alpine
@@ -205,25 +207,37 @@ build-linux-tracer-arm64-musl:
         - profiler/build_data/tests/*.xml
 
 build-linux-profiler-x64:
-  extends: [.build-linux-profiler, .linux-ci-images-x64-ready]
+  extends: .build-linux-profiler
+  needs:
+    - job: check-linux-ci-images-x64
+      artifacts: false
   tags: ["docker-in-docker:amd64"]
   variables:
     BASE_IMAGE: ubuntu
 
 build-linux-profiler-x64-musl:
-  extends: [.build-linux-profiler, .linux-ci-images-x64-ready]
+  extends: .build-linux-profiler
+  needs:
+    - job: check-linux-ci-images-x64
+      artifacts: false
   tags: ["docker-in-docker:amd64"]
   variables:
     BASE_IMAGE: alpine
 
 build-linux-profiler-arm64:
-  extends: [.build-linux-profiler, .linux-ci-images-arm64-ready]
+  extends: .build-linux-profiler
+  needs:
+    - job: check-linux-ci-images-arm64
+      artifacts: false
   tags: ["docker-in-docker:arm64"]
   variables:
     BASE_IMAGE: ubuntu
 
 build-linux-profiler-arm64-musl:
-  extends: [.build-linux-profiler, .linux-ci-images-arm64-ready]
+  extends: .build-linux-profiler
+  needs:
+    - job: check-linux-ci-images-arm64
+      artifacts: false
   tags: ["docker-in-docker:arm64"]
   variables:
     BASE_IMAGE: alpine
@@ -253,13 +267,19 @@ build-linux-profiler-arm64-musl:
       - artifacts/build_data/dumps
 
 build-linux-universal-x64:
-  extends: [.build-linux-universal, .linux-ci-images-x64-ready]
+  extends: .build-linux-universal
+  needs:
+    - job: check-linux-ci-images-x64
+      artifacts: false
   tags: ["docker-in-docker:amd64"]
   variables:
     UNIVERSAL_ARCHITECTURE: x64
 
 build-linux-universal-arm64:
-  extends: [.build-linux-universal, .linux-ci-images-arm64-ready]
+  extends: .build-linux-universal
+  needs:
+    - job: check-linux-ci-images-arm64
+      artifacts: false
   tags: ["docker-in-docker:arm64"]
   variables:
     UNIVERSAL_ARCHITECTURE: arm64
