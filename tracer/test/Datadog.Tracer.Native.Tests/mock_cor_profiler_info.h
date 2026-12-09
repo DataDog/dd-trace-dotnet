@@ -27,6 +27,7 @@ class MockCorProfilerInfo : public ICorProfilerInfo7
 {
 public:
     int getModuleInfo2CallCount = 0;
+    int getAssemblyInfoCallCount = 0;
     int requestRejitCallCount = 0;
     ModuleID moduleIdToServe = 0;
     AssemblyID assemblyIdToServe = 1;
@@ -122,6 +123,7 @@ public:
 
     HRESULT STDMETHODCALLTYPE GetAssemblyInfo(AssemblyID assemblyId, ULONG cchName, ULONG* pcchName, WCHAR szName[], AppDomainID* pAppDomainId, ModuleID* pModuleId) override
     {
+        getAssemblyInfoCallCount++;
         if (getAssemblyInfoFailuresLeft > 0)
         {
             getAssemblyInfoFailuresLeft--;

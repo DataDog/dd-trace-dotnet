@@ -608,6 +608,15 @@ ModuleInfo* Dataflow::GetModuleInfo(ModuleID id)
         return found->second;
     }
 
+    // Datadog.Trace.dll is resolved while its own code runs, and querying it through the profiling API then
+    // faulted inside the runtime (APPSEC-72301). Its ModuleLoadFinished already captured everything we need.
+    const auto loadInfo = GetProfilerAssemblyLoadInfo(id);
+    if (loadInfo.has_value())
+    {
+        return CreateModuleInfo(id, loadInfo->path, loadInfo->assembly.id, loadInfo->assembly.name,
+                                loadInfo->assembly.app_domain_id);
+    }
+
     // Retrieve module information if not found
     const int pathLen = 2048;
     LPCBYTE pbBaseLoadAddr;
@@ -643,6 +652,12 @@ ModuleInfo* Dataflow::GetModuleInfo(ModuleID id)
         return nullptr;
     }
 
+    return CreateModuleInfo(id, WSTRING(wszPath), assemblyId, WSTRING(wszName), appDomainId);
+}
+
+ModuleInfo* Dataflow::CreateModuleInfo(ModuleID id, const WSTRING& path, AssemblyID assemblyId, const WSTRING& name,
+                                       AppDomainID appDomainId)
+{
     AppDomainInfo* appDomain = GetAppDomain(appDomainId);
     if (appDomain == nullptr)
     {
@@ -651,13 +666,21 @@ ModuleInfo* Dataflow::GetModuleInfo(ModuleID id)
         return nullptr;
     }
 
-    WSTRING moduleName = WSTRING(wszName);
-    WSTRING modulePath = WSTRING(wszPath);
-    ModuleInfo* moduleInfo = new ModuleInfo(this, appDomain, id, modulePath, assemblyId, moduleName);
+    ModuleInfo* moduleInfo = new ModuleInfo(this, appDomain, id, path, assemblyId, name);
     DBG("Dataflow::GetModuleInfo -> Loaded Module ", shared::ToString(moduleInfo->GetModuleFullName()));
 
     _modules[id] = moduleInfo;
     return moduleInfo;
+}
+
+std::optional<trace::ModuleInfo> Dataflow::GetProfilerAssemblyLoadInfo(ModuleID moduleId)
+{
+    if (trace::profiler == nullptr)
+    {
+        return std::nullopt;
+    }
+
+    return trace::profiler->GetProfilerAssemblyLoadInfo(moduleId);
 }
 
 ModuleInfo* Dataflow::GetAspectsModule(AppDomainID id)
@@ -667,10 +690,30 @@ ModuleInfo* Dataflow::GetAspectsModule(AppDomainID id)
 
     if (moduleId > 0)
     {
-        return GetModuleInfo(moduleId);
+        return ResolveAspectsModule(moduleId);
     }
 
     return nullptr;
+}
+
+ModuleInfo* Dataflow::ResolveAspectsModule(ModuleID moduleId)
+{
+    CSGUARD(_cs);
+    auto found = _modules.find(moduleId);
+    if (found != _modules.end())
+    {
+        return found->second;
+    }
+
+    // The profiler forgets Datadog.Trace.dll's ModuleID only after ModuleUnloadStarted invalidated its lifetime, so
+    // a JIT callback can still hand us an ID the runtime is tearing down. Not cached: the ID can be reused.
+    if (m_rejitHandler == nullptr || m_rejitHandler->GetModuleWithLifetime(moduleId).lifetime == nullptr)
+    {
+        DBG("Dataflow::ResolveAspectsModule -> ModuleID = ", Hex((ULONG) moduleId), " is not a loaded module");
+        return nullptr;
+    }
+
+    return GetModuleInfo(moduleId);
 }
 
 MethodInfo* Dataflow::GetMethodInfo(ModuleID moduleId, mdMethodDef methodId)

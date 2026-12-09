@@ -863,6 +863,12 @@ HRESULT CorProfiler::TryRejitModule(ModuleID module_id, std::vector<ModuleID>& m
 
     if (module_info.assembly.name == managed_profiler_name)
     {
+        {
+            auto loadInfos = managed_profiler_load_infos.Get();
+            loadInfos->erase(module_id);
+            loadInfos->emplace(module_id, module_info);
+        }
+
         // Fix PInvoke Rewriting
         ComPtr<IUnknown> metadata_interfaces;
         auto hr = this->info_->GetModuleMetaData(module_id, ofRead | ofWrite, IID_IMetaDataImport2,
@@ -1358,6 +1364,7 @@ HRESULT STDMETHODCALLTYPE CorProfiler::ModuleUnloadStarted(ModuleID module_id)
             }
         }
     }
+    managed_profiler_load_infos.Get()->erase(module_id);
 
     // Do not query CLR metadata here; ModuleUnloadStarted can run after module state is partially torn down.
     DBG("ModuleUnloadStarted: ", module_id);
@@ -2579,6 +2586,18 @@ ModuleID CorProfiler::GetProfilerAssemblyModuleId(AppDomainID appDomainId)
     }
 
     return 0;
+}
+
+std::optional<ModuleInfo> CorProfiler::GetProfilerAssemblyLoadInfo(ModuleID moduleId)
+{
+    auto loadInfos = managed_profiler_load_infos.Get();
+    auto it = loadInfos->find(moduleId);
+    if (it != loadInfos->end())
+    {
+        return it->second;
+    }
+
+    return std::nullopt;
 }
 
 
