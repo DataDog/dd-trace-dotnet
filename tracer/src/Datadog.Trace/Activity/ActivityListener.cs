@@ -28,10 +28,12 @@ namespace Datadog.Trace.Activity
 
         private static object? _activityListenerInstance;
         private static Func<object>? _getCurrentActivity;
-        private static Action<object, int>? _setKindProperty;
 
         private static int _initialized;
         private static int _stopped;
+
+        // Set once in Initialize() and never reset, so GetCurrentActivity() keeps working after StopListeners()
+        private static ActivityShape _shape;
 
         public static bool IsRunning
         {
@@ -65,27 +67,13 @@ namespace Datadog.Trace.Activity
                 return null;
             }
 
-            return activity.DuckAs<IActivity6>() ??
-                   activity.DuckAs<IActivity5>() ??
-                   activity.DuckAs<IW3CActivity>() ??
-                   activity.DuckAs<IActivity>();
-        }
-
-        public static void SetActivityKind(IActivity5 activity, ActivityKind activityKind)
-        {
-            if (activity.Instance is null)
+            return _shape switch
             {
-                return;
-            }
-
-            try
-            {
-                _setKindProperty?.Invoke(activity.Instance, (int)activityKind);
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "Error calling Activity.SetKindProperty");
-            }
+                ActivityShape.Activity6 => activity.DuckAs<IActivity6>(),
+                ActivityShape.Activity5 => activity.DuckAs<IActivity5>(),
+                ActivityShape.Legacy => activity.DuckAs<IActivity>(),
+                _ => null,
+            };
         }
 
         public static void Initialize() => Initialize(CancellationToken.None);
@@ -140,18 +128,22 @@ namespace Datadog.Trace.Activity
                     return;
                 }
 
+                // Set before the Activity.Current delegate, so a failure later in Initialize() cannot leave the delegate without a shape
+                var shape = version.Major switch
+                {
+                    >= 6 => ActivityShape.Activity6,
+                    5 => ActivityShape.Activity5,
+                    _ => ActivityShape.Legacy,
+                };
+                _shape = shape;
+
                 CreateCurrentActivityDelegates(activityType);
                 ChangeActivityDefaultFormat(activityType);
 
-                if (version.Major >= 5)
+                if (shape != ActivityShape.Legacy)
                 {
                     // if Version >= 5 loaded (Uses ActivityListener implementation)
-                    CreateActivityListenerInstance(activityType);
-                    var activityKindType = Type.GetType("System.Diagnostics.ActivityKind, System.Diagnostics.DiagnosticSource", throwOnError: false);
-                    if (activityKindType is not null)
-                    {
-                        CreateActivityKindSetter(activityType);
-                    }
+                    CreateActivityListenerInstance(activityType, shape);
                 }
                 else
                 {
@@ -211,7 +203,7 @@ namespace Datadog.Trace.Activity
             }
         }
 
-        private static void CreateActivityListenerInstance(Type activityType)
+        private static void CreateActivityListenerInstance(Type activityType, ActivityShape shape)
         {
             var activityListenerType = Type.GetType("System.Diagnostics.ActivityListener, System.Diagnostics.DiagnosticSource", throwOnError: true)!;
             var activitySourceType = Type.GetType("System.Diagnostics.ActivitySource, System.Diagnostics.DiagnosticSource", throwOnError: true)!;
@@ -220,11 +212,9 @@ namespace Datadog.Trace.Activity
             var activityContextType = Type.GetType("System.Diagnostics.ActivityContext, System.Diagnostics.DiagnosticSource", throwOnError: true)!;
             var sampleActivityType = Type.GetType("System.Diagnostics.SampleActivity`1, System.Diagnostics.DiagnosticSource", throwOnError: true)!;
 
-            var onActivityStartedMethodInfo = typeof(ActivityListenerHandler).GetMethod("OnActivityStarted", BindingFlags.Static | BindingFlags.Public)!;
-            var onActivityStoppedMethodInfo = typeof(ActivityListenerHandler).GetMethod("OnActivityStopped", BindingFlags.Static | BindingFlags.Public)!;
-            var onSampleMethodInfo = typeof(ActivityListenerHandler).GetMethod("OnSample", BindingFlags.Static | BindingFlags.Public)!;
-            var onSampleUsingParentIdMethodInfo = typeof(ActivityListenerHandler).GetMethod("OnSampleUsingParentId", BindingFlags.Static | BindingFlags.Public)!;
-            var onShouldListenToMethodInfo = typeof(ActivityListenerHandler).GetMethod("OnShouldListenTo", BindingFlags.Static | BindingFlags.Public)!;
+            var onSampleMethodInfo = typeof(ActivityListenerHandler).GetMethod(nameof(ActivityListenerHandler.OnSample), BindingFlags.Static | BindingFlags.Public)!;
+            var onSampleUsingParentIdMethodInfo = typeof(ActivityListenerHandler).GetMethod(nameof(ActivityListenerHandler.OnSampleUsingParentId), BindingFlags.Static | BindingFlags.Public)!;
+            var onShouldListenToMethodInfo = typeof(ActivityListenerHandler).GetMethod(nameof(ActivityListenerHandler.OnActivitySourceShouldListenTo), BindingFlags.Static | BindingFlags.Public)!;
 
             Log.Information("Activity listener: {ActivityListenerType}", activityListenerType!.AssemblyQualifiedName ?? "(null)");
 
@@ -236,8 +226,8 @@ namespace Datadog.Trace.Activity
                 ThrowHelper.ThrowNullReferenceException($"Resulting proxy type after ducktyping {activityListenerType} is null");
             }
 
-            activityListenerProxy.ActivityStarted = ActivityListenerDelegatesBuilder.CreateOnActivityStartedDelegate(activityType, onActivityStartedMethodInfo);
-            activityListenerProxy.ActivityStopped = ActivityListenerDelegatesBuilder.CreateOnActivityStoppedDelegate(activityType, onActivityStoppedMethodInfo);
+            activityListenerProxy.ActivityStarted = ActivityListenerDelegatesBuilder.CreateOnActivityStartedDelegate(activityType, shape);
+            activityListenerProxy.ActivityStopped = ActivityListenerDelegatesBuilder.CreateOnActivityStoppedDelegate(activityType, shape);
             activityListenerProxy.Sample = ActivityListenerDelegatesBuilder.CreateOnSampleDelegate(activitySamplingResultType, activityCreationOptionsType, activityContextType, sampleActivityType, onSampleMethodInfo);
             activityListenerProxy.SampleUsingParentId = ActivityListenerDelegatesBuilder.CreateOnSampleUsingParentIdDelegate(activitySamplingResultType, activityCreationOptionsType, sampleActivityType, onSampleUsingParentIdMethodInfo);
             activityListenerProxy.ShouldListenTo = ActivityListenerDelegatesBuilder.CreateOnShouldListenToDelegate(activitySourceType, onShouldListenToMethodInfo);
@@ -314,38 +304,6 @@ namespace Datadog.Trace.Activity
             onNextMethodIl.Emit(OpCodes.Ret);
 
             return typeBuilder.CreateTypeInfo()?.AsType();
-        }
-
-        private static void CreateActivityKindSetter(Type activityType)
-        {
-            var activityKindProperty = activityType.GetProperty("Kind");
-            if (activityKindProperty is null)
-            {
-                Log.Warning("Activity Kind property was not found.");
-                return;
-            }
-
-            if (activityKindProperty?.SetMethod == null)
-            {
-                Log.Warning("ActivityKind did not have a setter.");
-                return;
-            }
-
-            // Create dynamic method: (object activity, int kind) => activity.Kind = kind
-            var dynMethod = new DynamicMethod(
-                "ActivityKindSetter",
-                null,
-                [typeof(object), typeof(int)],
-                typeof(DuckType).Module,
-                skipVisibility: true);
-
-            var il = dynMethod.GetILGenerator();
-            il.Emit(OpCodes.Ldarg_0);                  // Load activity object
-            il.Emit(OpCodes.Castclass, activityType);  // Cast to Activity type
-            il.Emit(OpCodes.Ldarg_1);                  // Load kind int
-            il.Emit(OpCodes.Call, activityKindProperty.SetMethod); // Call Kind property setter
-            il.Emit(OpCodes.Ret);
-            _setKindProperty = (Action<object, int>)dynMethod.CreateDelegate(typeof(Action<object, int>));
         }
     }
 }

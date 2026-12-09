@@ -387,8 +387,14 @@ internal static class CiUtils
                 var usesTestingPlatformCoverage = isDotnetTestCommand &&
                                                    CoverageBackfillCapability.IsTestingPlatformCoverageCommand(GetCommandLine(program, expandedArguments), Environment.CurrentDirectory);
 
+                // The Microsoft.Testing.Platform `dotnet test` command rejects the VSTest-only --test-adapter-path and --collect options.
+                var usesTestingPlatformRunner = isDotnetTestCommand &&
+                                                !usesTestingPlatformCoverage &&
+                                                TestingPlatformRunnerDetector.IsDotnetTestUsingTestingPlatform(program, Environment.CurrentDirectory, EnvironmentHelpers.GetEnvironmentVariable(Configuration.PlatformKeys.DotNetTestRunner));
+                var addDotnetTestCollector = isDotnetTestCommand && !usesTestingPlatformCoverage && !usesTestingPlatformRunner;
+
                 var hasExpandedResponseFileArguments = !ReferenceEquals(expandedArguments, lstArguments);
-                if (((isDotnetTestCommand && !usesTestingPlatformCoverage) || isDotnetVsTestCommand || isVsTestConsoleCommand) &&
+                if ((addDotnetTestCollector || isDotnetVsTestCommand || isVsTestConsoleCommand) &&
                     hasExpandedResponseFileArguments &&
                     IndexOfDoubleDash(expandedArguments) >= 0)
                 {
@@ -398,7 +404,7 @@ internal static class CiUtils
 
                 var doubleDashIndex = IndexOfDoubleDash(lstArguments);
 
-                if (isDotnetTestCommand && !usesTestingPlatformCoverage)
+                if (addDotnetTestCollector)
                 {
                     var alreadyCollectsDatadogCoverage = HasDatadogCoverageCollector(program, lstArguments);
                     if (doubleDashIndex == -1)
@@ -423,6 +429,21 @@ internal static class CiUtils
                     }
 
                     Log.Debug("DatadogCoverage data collector added as a command argument");
+                }
+                else if (usesTestingPlatformRunner)
+                {
+                    // Microsoft.Testing.Platform doesn't load the data collector, so the assemblies are rewritten before the command runs instead.
+                    profilerEnvironmentVariables.TryGetValue(Configuration.ConfigurationKeys.DotNetTracerHome, out var tracerHome);
+                    if (TestingPlatformCoverageRewriter.TryRewrite(program, expandedArguments, Environment.CurrentDirectory, tracerHome, testOptimizationSettings, out var reason))
+                    {
+                        Log.Information("RunCiCommand: 'dotnet test' runs with Microsoft.Testing.Platform, so the test assemblies were rewritten for per-test code coverage before the run.");
+                    }
+                    else
+                    {
+                        var message = "RunCiCommand: Code coverage is enabled but 'dotnet test' runs with Microsoft.Testing.Platform (selected by global.json or DOTNET_TEST_RUNNER), and the test assemblies couldn't be rewritten for per-test code coverage. Per-test code coverage will not be collected. " + reason;
+                        Log.Warning("{Message}", message);
+                        Utils.WriteWarning(message);
+                    }
                 }
                 else if (isDotnetTestCommand)
                 {
