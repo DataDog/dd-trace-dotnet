@@ -249,7 +249,7 @@ namespace Datadog.Trace.Security.Unit.Tests
         {
             var envSource = CreateConfigurationSource(
                 (ConfigurationKeys.DotNetTracerHome, tracerHome),
-                (ConfigurationKeys.OpenTelemetry.DotNetAutoHome, openTelemetryAutoHome));
+                ("OTEL_DOTNET_AUTO_HOME", openTelemetryAutoHome));
             var settings = new SecuritySettings(NullConfigurationSource.Instance, envSource, NullConfigurationTelemetry.Instance);
 
             settings.DdDotnetTracerHome.Should().Be(expected);
