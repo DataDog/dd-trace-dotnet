@@ -207,10 +207,6 @@ partial class Build
 
     TargetFramework[] TestingFrameworks => GetTestingFrameworks(Platform, IsArm64);
 
-    IEnumerable<TargetFramework> ManagedUnitTestFrameworks => RunManagedUnitTestsFromArtifacts
-        ? new[] { Framework }
-        : TestingFrameworks.Where(x => x == Framework || Framework is null);
-
     TargetFramework[] GetTestingFrameworks(PlatformFamily platform, bool isArm64 = false) =>
         GetTestingFrameworks(platform, isArm64, IncludeAllTestFrameworks || RequiresThoroughTesting());
 
@@ -1580,7 +1576,7 @@ partial class Build
             var exceptions = new List<Exception>();
             try
             {
-                foreach (var targetFramework in ManagedUnitTestFrameworks)
+                foreach (var targetFramework in Framework is not null ? new[] { Framework } : TestingFrameworks)
                 {
                     if (IsArm64 && Framework is null && targetFramework == TargetFramework.NETCOREAPP2_1)
                     {
