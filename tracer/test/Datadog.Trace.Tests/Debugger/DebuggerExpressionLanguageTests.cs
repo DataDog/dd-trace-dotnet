@@ -12,8 +12,10 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Security;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -2495,6 +2497,49 @@ namespace Datadog.Trace.Tests.Debugger
             Assert.True(publicCompiled.Errors == null || publicCompiled.Errors.Length == 0);
         }
 
+        [Theory]
+        [CombinatorialData]
+        public void ProbeExpressionParser_DictionaryValueUnderSensitiveKey_IsRedactedInEveryOperand(
+            [CombinatorialValues(
+                @"{""any"":[{""ref"":""BoolDictionaryLocal""},{""and"":[""@value"",true]}]}",
+                @"{""any"":[{""ref"":""BoolDictionaryLocal""},{""or"":[""@value"",false]}]}",
+                @"{""any"":[{""ref"":""BoolDictionaryLocal""},""@value""]}",
+                @"{""any"":[{""ref"":""StringDictionaryLocal""},{""matches"":[""TOP_SECRET_VALUE"",""@value""]}]}",
+                @"{""any"":[{""ref"":""StringDictionaryLocal""},{""contains"":[""xTOP_SECRET_VALUEx"",""@value""]}]}",
+                @"{""any"":[{""ref"":""IntDictionaryLocal""},{""eq"":[{""substring"":[""abcdef"",0,""@value""]},""abc""]}]}",
+                @"{""any"":[{""ref"":""ListDictionaryLocal""},{""any"":[""@value"",{""eq"":[""@it"",""TOP_SECRET_VALUE""]}]}]}",
+                @"{""any"":[{""ref"":""ListDictionaryLocal""},{""all"":[""@value"",{""eq"":[""@it"",""TOP_SECRET_VALUE""]}]}]}",
+                @"{""gt"":[{""len"":{""filter"":[{""getmember"":[{""index"":[{""filter"":[{""ref"":""ListDictionaryLocal""},{""isDefined"":""@key""}]},0]},""Value""]},{""eq"":[""@it"",""TOP_SECRET_VALUE""]}]}},0]}",
+                @"{""any"":[{""ref"":""ListDictionaryLocal""},{""eq"":[{""index"":[""@value"",0]},""TOP_SECRET_VALUE""]}]}",
+                @"{""any"":[{""ref"":""StringDictionaryLocal""},{""eq"":[{""index"":[{""ref"":""LookupDictionaryLocal""},""@value""]},""found""]}]}")]
+            string json,
+            bool isSensitiveKey)
+        {
+            // Each expression is true for the value under a public key. Under a sensitive key the value is redacted
+            // wherever it is used, so the expression is false and can't reveal it.
+            var scopeMembers = CreateScopeMembersWithDictionaries(isSensitiveKey ? "password" : "public");
+
+            var compiled = ProbeExpressionParser<bool>.ParseExpression(json, scopeMembers);
+
+            compiled.Errors.Should().BeNullOrEmpty();
+            EvaluateCompiled(compiled, scopeMembers).Should().Be(!isSensitiveKey);
+        }
+
+        [Theory]
+        [InlineData(@"{""any"":[{""ref"":""PairListDictionaryLocal""},{""eq"":[{""getmember"":[{""index"":[""@value"",0]},""Key""]},""password""]}]}", true)]
+        [InlineData(@"{""any"":[{""ref"":""PairListDictionaryLocal""},{""eq"":[{""getmember"":[{""index"":[""@value"",0]},""Value""]},""TOP_SECRET_VALUE""]}]}", false)]
+        public void ProbeExpressionParser_EntryReadFromGuardedValue_RedactsOnlyItsSensitiveValue(string json, bool expected)
+        {
+            // The entry is read from a value under a public key: its Key only carries that value's guard, while its
+            // Value is also redacted by its own sensitive key.
+            var scopeMembers = CreateScopeMembersWithDictionaries("public");
+
+            var compiled = ProbeExpressionParser<bool>.ParseExpression(json, scopeMembers);
+
+            compiled.Errors.Should().BeNullOrEmpty();
+            EvaluateCompiled(compiled, scopeMembers).Should().Be(expected);
+        }
+
         [Fact]
         public void ProbeExpressionParser_DictionaryIteratorEntry_CanUseExplicitKeyMemberInPredicate()
         {
@@ -4374,6 +4419,18 @@ namespace Datadog.Trace.Tests.Debugger
             return builder.ToString();
         }
 
+        private static void AssertRedactionError(ExpressionEvaluationResult result, bool isReported)
+        {
+            if (isReported)
+            {
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+            else
+            {
+                result.Errors.Should().BeNullOrEmpty();
+            }
+        }
+
         private async Task Test(string expressionTestFilePath)
         {
             // Arrange
@@ -4540,6 +4597,23 @@ namespace Datadog.Trace.Tests.Debugger
                 captureExpressions: null);
 
             return evaluator.Evaluate(scopeMembers);
+        }
+
+        private MethodScopeMembers CreateScopeMembersWithDictionaries(string key)
+        {
+            const string secret = "TOP_SECRET_VALUE";
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("BoolDictionaryLocal", typeof(Dictionary<string, bool>), new Dictionary<string, bool> { { key, true } }, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("StringDictionaryLocal", typeof(Dictionary<string, string>), new Dictionary<string, string> { { key, secret } }, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("IntDictionaryLocal", typeof(Dictionary<string, int>), new Dictionary<string, int> { { key, 3 } }, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("ListDictionaryLocal", typeof(Dictionary<string, List<string>>), new Dictionary<string, List<string>> { { key, [secret] } }, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("LookupDictionaryLocal", typeof(Dictionary<string, string>), new Dictionary<string, string> { { secret, "found" } }, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember(
+                "PairListDictionaryLocal",
+                typeof(Dictionary<string, List<KeyValuePair<string, string>>>),
+                new Dictionary<string, List<KeyValuePair<string, string>>> { { key, [new KeyValuePair<string, string>("password", secret)] } },
+                ScopeMemberKind.Local));
+            return scopeMembers;
         }
 
         private SensitiveAutoPropertyHolder CreateSensitiveAutoPropertyHolder()
@@ -4874,12 +4948,29 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Collection(nameof(RedactionTests))]
-        public class RedactedTypeTests
+        public class RedactedTypeTests : IDisposable
         {
             private const string Secret = "TOP_SECRET_VALUE";
             private const string PublicValue = "PUBLIC_VALUE";
+            private const string BaseItemAtIndex = @"{""index"":[{""ref"":""BaseListLocal""},INDEX]}";
+            private const string ChainItemAtIndex = @"{""index"":[{""ref"":""ChainListLocal""},INDEX]}";
+            private const string PairValueAtIndex = @"{""getmember"":[{""index"":[{""ref"":""BasePairListLocal""},INDEX]},""Value""]}";
 
             private readonly DebuggerExpressionLanguageTests _tests = new();
+
+            public RedactedTypeTests()
+            {
+                Redaction.Instance.ResetInstance();
+            }
+
+            private interface ITarget
+            {
+            }
+
+            public void Dispose()
+            {
+                Redaction.Instance.ResetInstance();
+            }
 
             [Theory]
             [InlineData(@"{""ref"":""PiiLocal""}")]
@@ -4992,53 +5083,724 @@ namespace Datadog.Trace.Tests.Debugger
                 RenderSnapshotMessage(result).Should().Be("value={redacted}");
             }
 
-            [Fact]
-            public void ProbeExpressionEvaluator_RedactedRuntimeTypeBehindBaseTypedMember_IsNotRedactedYet()
+            [Theory]
+            [InlineData(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}")]
+            [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]}")]
+            [InlineData(@"{""len"":{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}}")]
+            [InlineData(@"{""contains"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]},""SECRET""]}")]
+            [InlineData(@"{""contains"":[""TOP_SECRET_VALUE"",{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}]}")]
+            [InlineData(@"{""typeof"":{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]}}")]
+            [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""AsInterface""]}")]
+            [InlineData(@"{""isDefined"":{""getmember"":[{""ref"":""HolderLocal""},""AsInterface""]}}")]
+            [InlineData(@"{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""NamesAsList""]},0]}")]
+            [InlineData(@"{""len"":{""getmember"":[{""ref"":""HolderLocal""},""NamesAsList""]}}")]
+            [InlineData(@"{""any"":[{""getmember"":[{""ref"":""HolderLocal""},""NamesAsList""]},{""eq"":[""@it"",""TOP_SECRET_VALUE""]}]}")]
+            [InlineData(@"{""filter"":[{""getmember"":[{""ref"":""HolderLocal""},""NamesAsList""]},{""isDefined"":""@it""}]}")]
+            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""BaseListLocal""},0]},""TestValue""]}")]
+            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""BaseDictionaryLocal""},""first""]},""TestValue""]}")]
+            [InlineData(@"{""len"":{""getmember"":[{""ref"":""HolderLocal""},""BaseArray""]}}")]
+            [InlineData(@"{""and"":[{""isDefined"":{""ref"":""HolderLocal""}},{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""Enabled""]}]}")]
+            [InlineData(@"{""or"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""Enabled""]},true]}")]
+            public void ProbeExpressionEvaluator_TemplateReadingRedactedRuntimeType_IsRedacted(string json)
             {
-                // Known gap: members are checked by declared type at compile time, so a redacted runtime type behind
-                // a base-typed member stays visible. The follow-up runtime-type check closes it.
-                var result = Evaluate(
-                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
-                    template: @"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}",
-                    condition: null);
+                var result = Evaluate(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue }, template: json, condition: null);
 
-                result.Template.Should().Be("value=" + Secret);
+                result.Template.Should().Be("value={redacted}");
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+
+            [Theory]
+            [InlineData(@"{""eq"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]},""TOP_SECRET_VALUE""]}")]
+            [InlineData(@"{""ne"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]},""TOP_SECRET_VALUE""]}")]
+            [InlineData(@"{""startsWith"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]},""TOP""]}")]
+            [InlineData(@"{""gt"":[{""len"":{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}},0]}")]
+            [InlineData(@"{""and"":[{""isDefined"":{""ref"":""HolderLocal""}},{""eq"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]},""TOP_SECRET_VALUE""]}]}")]
+            [InlineData(@"{""or"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""Enabled""]},false]}")]
+            [InlineData(@"{""eq"":[{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""NamesAsList""]},0]},""TOP_SECRET_VALUE""]}")]
+            [InlineData(@"{""or"":[{""eq"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]},""x""]},true]}")]
+            [InlineData(@"{""not"":{""and"":[{""eq"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]},""x""]},true]}}")]
+            public void ProbeExpressionEvaluator_ConditionReadingRedactedRuntimeType_IsFalseWithRedactionError(string json)
+            {
+                var result = Evaluate(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue }, template: null, condition: json);
+
+                result.Condition.Should().BeFalse();
+                result.HasConditionError.Should().BeTrue();
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+
+            // In a predicate, an item of a redacted runtime type doesn't match and isn't reported: any skips it, filter
+            // drops it and all is false. The redacted item's TestValue is TOP_SECRET_VALUE and its Enabled is true.
+            [Theory]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},""PUBLIC_VALUE""]}]}", "True")]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},""TOP_SECRET_VALUE""]}]}", "False")]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""getmember"":[""@it"",""Enabled""]}]}", "False")]
+            [InlineData(@"{""all"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}", "False")]
+            [InlineData(@"{""all"":[{""ref"":""BaseListLocal""},{""not"":{""eq"":[{""getmember"":[""@it"",""TestValue""]},""x""]}}]}", "False")]
+            [InlineData(@"{""all"":[{""ref"":""BaseListLocal""},{""not"":{""and"":[{""eq"":[{""getmember"":[""@it"",""TestValue""]},""x""]},true]}}]}", "False")]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""not"":{""and"":[{""eq"":[{""getmember"":[""@it"",""TestValue""]},""PUBLIC_VALUE""]},true]}}]}", "False")]
+            [InlineData(@"{""len"":{""filter"":[{""ref"":""BaseListLocal""},{""not"":{""and"":[{""eq"":[{""getmember"":[""@it"",""TestValue""]},""PUBLIC_VALUE""]},true]}}]}}", "0")]
+            [InlineData(@"{""len"":{""filter"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}}", "1")]
+            [InlineData(@"{""len"":{""filter"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},""TOP_SECRET_VALUE""]}]}}", "0")]
+            [InlineData(@"{""any"":[{""ref"":""BaseDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""TestValue""]},""PUBLIC_VALUE""]}]}", "True")]
+            [InlineData(@"{""any"":[{""ref"":""BaseDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""TestValue""]},""TOP_SECRET_VALUE""]}]}", "False")]
+            public void ProbeExpressionEvaluator_TemplateOverItemsOfRedactedRuntimeType_SkipsThemWithoutError(string json, string expected)
+            {
+                var result = Evaluate(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue }, template: json, condition: null);
+
+                result.Template.Should().Be("value=" + expected);
                 result.Errors.Should().BeNullOrEmpty();
             }
 
-            private ExpressionEvaluationResult Evaluate(TargetBase target, string template, string condition)
+            [Theory]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},""PUBLIC_VALUE""]}]}", true)]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},""TOP_SECRET_VALUE""]}]}", false)]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""getmember"":[""@it"",""Enabled""]}]}", false)]
+            [InlineData(@"{""all"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}", false)]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""not"":{""and"":[{""eq"":[{""getmember"":[""@it"",""TestValue""]},""PUBLIC_VALUE""]},true]}}]}", false)]
+            [InlineData(@"{""any"":[{""ref"":""BaseDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""TestValue""]},""TOP_SECRET_VALUE""]}]}", false)]
+            public void ProbeExpressionEvaluator_ConditionOverItemsOfRedactedRuntimeType_SkipsThemWithoutError(string json, bool expected)
             {
-                Redaction.Instance.ResetInstance();
-                try
+                var result = Evaluate(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue }, template: null, condition: json);
+
+                result.Condition.Should().Be(expected);
+                result.HasConditionError.Should().BeFalse();
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Theory]
+            [InlineData(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBasePublic""]},""TestValue""]}", PublicValue)]
+            [InlineData(@"{""isDefined"":{""getmember"":[{""ref"":""HolderLocal""},""AsInterfacePublic""]}}", "True")]
+            [InlineData(@"{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""PublicNamesAsList""]},0]}", PublicValue)]
+            [InlineData(@"{""len"":{""getmember"":[{""ref"":""HolderLocal""},""PublicNamesAsList""]}}", "1")]
+            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""BaseListLocal""},1]},""TestValue""]}", PublicValue)]
+            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""BaseDictionaryLocal""},""second""]},""TestValue""]}", PublicValue)]
+            [InlineData(@"{""len"":{""getmember"":[{""ref"":""HolderLocal""},""PublicBaseArray""]}}", "1")]
+            public void ProbeExpressionEvaluator_TemplateReadingNonRedactedRuntimeType_IsUnchanged(string json, string expected)
+            {
+                var result = Evaluate(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue }, template: json, condition: null);
+
+                result.Template.Should().Be("value=" + expected);
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Theory]
+            [InlineData(true, @"{""getmember"":[""@exception"",""_message""]}", "{redacted}")]
+            [InlineData(true, @"{""len"":{""getmember"":[""@exception"",""_message""]}}", "{redacted}")]
+            [InlineData(false, @"{""getmember"":[""@exception"",""_message""]}", Secret)]
+            [InlineData(false, @"{""len"":{""getmember"":[""@exception"",""_message""]}}", "16")]
+            public void ProbeExpressionEvaluator_TemplateReadingException_RedactsRedactedSubtype(bool isRedactedType, string json, string expected)
+            {
+                Exception exception = isRedactedType ? new SecretException(Secret) : new InvalidOperationException(Secret);
+
+                var result = Evaluate(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue }, template: json, condition: null, exception: exception);
+
+                result.Template.Should().Be("value=" + expected);
+                AssertRedactionError(result, isRedactedType);
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_TemplateReadingExceptionMessage_IsRedactedForRedactedSubtype()
+            {
+                // Message has no backing field, so it is never read; for a redacted subtype even that is redacted.
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: @"{""getmember"":[""@exception"",""Message""]}",
+                    condition: null,
+                    exception: new SecretException(Secret));
+
+                result.Template.Should().Be("value={redacted}");
+                result.Errors.Should().Contain(error => error.IsRedaction);
+            }
+
+            [Theory]
+            [CombinatorialData]
+            public void ProbeExpressionEvaluator_ConditionReadingException_IsFalseForRedactedSubtype(bool isRedactedType)
+            {
+                Exception exception = isRedactedType ? new SecretException(Secret) : new InvalidOperationException(Secret);
+
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: null,
+                    condition: @"{""eq"":[{""getmember"":[""@exception"",""_message""]},""TOP_SECRET_VALUE""]}",
+                    exception: exception);
+
+                result.Condition.Should().Be(!isRedactedType);
+                result.HasConditionError.Should().Be(isRedactedType);
+                AssertRedactionError(result, isRedactedType);
+            }
+
+            [Theory]
+            [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""Sealed""]}")]
+            [InlineData(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""Sealed""]},""TestValue""]}")]
+            [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""Count""]}")]
+            [InlineData(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""Point""]},""X""]}")]
+            [InlineData(@"{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""NameArray""]},0]}")]
+            [InlineData(@"{""any"":[{""getmember"":[{""ref"":""HolderLocal""},""NameArray""]},{""eq"":[""@it"",""x""]}]}")]
+            [InlineData(@"{""getmember"":[{""ref"":""PublicLocal""},""CustomKey""]}")]
+            public void ProbeExpressionParser_SealedOrValueDeclaredType_BuildsNoRuntimeGuard(string json)
+            {
+                CountRuntimeGuards(Compile(json)).Should().Be(0);
+            }
+
+            [Theory]
+            [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]}")]
+            [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""BaseArray""]}")]
+            [InlineData(@"{""getmember"":[""@exception"",""_message""]}")]
+            public void ProbeExpressionParser_WithoutRedactedTypes_BuildsNoGuardForTypesThatCantHoldADeniedType(string json)
+            {
+                // Without configured redacted types only SecureString is redacted, which only object and IDisposable can hold.
+                CountRuntimeGuards(Compile(json, configureRedactedTypes: false)).Should().Be(0);
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_DeniedTypeBehindObjectMember_IsRedactedWithoutConfiguredTypes()
+            {
+                using var secureString = new SecureString();
+
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: @"{""getmember"":[{""ref"":""HolderLocal""},""AsObject""]}",
+                    condition: null,
+                    asObject: secureString,
+                    configureRedactedTypes: false);
+
+                result.Template.Should().Be("value={redacted}");
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_ConditionOnDeniedTypeBehindObjectMember_IsFalseWithoutConfiguredTypes()
+            {
+                using var secureString = new SecureString();
+
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: null,
+                    condition: @"{""isDefined"":{""getmember"":[{""ref"":""HolderLocal""},""AsObject""]}}",
+                    asObject: secureString,
+                    configureRedactedTypes: false);
+
+                result.Condition.Should().BeFalse();
+                result.HasConditionError.Should().BeTrue();
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+
+            [Theory]
+            [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""AsBasePublic""]}", "HolderLocal.<AsBasePublic>k__BackingField.Missing")]
+            [InlineData(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""Sealed""]},""Inner""]}", "HolderLocal.<Sealed>k__BackingField.<Inner>k__BackingField.Missing")]
+            public void ProbeExpressionEvaluator_MissingMemberOfGuardedValue_NamesTheSourceExpression(string guardedValue, string expected)
+            {
+                CountRuntimeGuards(Compile(guardedValue)).Should().Be(1);
+
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: @"{""getmember"":[" + guardedValue + @",""Missing""]}",
+                    condition: null);
+
+                // The same text as for a missing member of an unguarded member.
+                result.Errors.Should().ContainSingle().Which.Expression.Should().Be(expected);
+            }
+
+            [Theory]
+            [InlineData(true, @"{""getmember"":[""@return"",""TestValue""]}", "{redacted}")]
+            [InlineData(true, @"{""len"":{""getmember"":[""@return"",""TestValue""]}}", "{redacted}")]
+            [InlineData(false, @"{""getmember"":[""@return"",""TestValue""]}", PublicValue)]
+            [InlineData(false, @"{""len"":{""getmember"":[""@return"",""TestValue""]}}", "12")]
+            public void ProbeExpressionEvaluator_ReturnWithBaseDeclaredType_RedactsRedactedRuntimeType(bool isRedactedType, string json, string expected)
+            {
+                TargetBase target = isRedactedType
+                                        ? new RedactedTarget { TestValue = Secret, CustomKey = Secret }
+                                        : new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue };
+
+                var result = Evaluate(target, template: json, condition: null, returnType: typeof(TargetBase));
+
+                result.Template.Should().Be("value=" + expected);
+                AssertRedactionError(result, isRedactedType);
+            }
+
+            [Theory]
+            [CombinatorialData]
+            public void ProbeExpressionEvaluator_ConditionOnReturnWithBaseDeclaredType_IsFalseForRedactedRuntimeType(bool isRedactedType)
+            {
+                TargetBase target = isRedactedType
+                                        ? new RedactedTarget { TestValue = Secret, CustomKey = Secret }
+                                        : new PublicTarget { TestValue = Secret, CustomKey = PublicValue };
+
+                var result = Evaluate(
+                    target,
+                    template: null,
+                    condition: @"{""eq"":[{""getmember"":[""@return"",""TestValue""]},""TOP_SECRET_VALUE""]}",
+                    returnType: typeof(TargetBase));
+
+                result.Condition.Should().Be(!isRedactedType);
+                result.HasConditionError.Should().Be(isRedactedType);
+                AssertRedactionError(result, isRedactedType);
+            }
+
+            [Theory]
+            [CombinatorialData]
+            public void ProbeExpressionEvaluator_ReturnGuardedInsideAndOutsidePredicate_CompilesAndSkipsRedactedItem(bool isRedactedType)
+            {
+                // @return is guarded outside the predicate (the any source) and inside it (the index). Both share the
+                // root block's guard, so the any operation outside the predicate never reads a predicate variable. The
+                // item of a redacted runtime type doesn't match, and isn't reported.
+                TargetBase item = isRedactedType
+                                      ? new RedactedTarget { TestValue = Secret, CustomKey = Secret }
+                                      : new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue };
+
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: null,
+                    condition: @"{""any"":[""@return"",{""eq"":[""@it"",{""index"":[""@return"",0]}]}]}",
+                    returnType: typeof(List<TargetBase>),
+                    returnValue: new List<TargetBase> { item });
+
+                result.Condition.Should().Be(!isRedactedType);
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Theory]
+            [CombinatorialData]
+            public void ProbeExpressionEvaluator_ReturnReadInsidePredicate_ReportsItsRedaction(bool isRedactedType)
+            {
+                // @return is checked by the root block, so a predicate that reads it reports its redaction like a read
+                // outside a predicate does.
+                TargetBase target = isRedactedType
+                                        ? new RedactedTarget { TestValue = Secret, CustomKey = Secret }
+                                        : new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue };
+
+                var result = Evaluate(
+                    target,
+                    template: null,
+                    condition: @"{""any"":[{""ref"":""PublicListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[""@return"",""TestValue""]}]}]}",
+                    returnType: typeof(TargetBase));
+
+                result.Condition.Should().Be(!isRedactedType);
+                result.HasConditionError.Should().Be(isRedactedType);
+                AssertRedactionError(result, isRedactedType);
+            }
+
+            [Theory]
+            [CombinatorialData]
+            public void ProbeExpressionEvaluator_NestedOperationsOnGuardedItem_ReadTheItemOnce(bool isRedactedType)
+            {
+                TargetBase item = isRedactedType
+                                      ? new RedactedTarget { TestValue = Secret, CustomKey = Secret }
+                                      : new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue };
+                CountingList<TargetBase> countedItems = [item];
+
+                // gt and len both guard the item. The first guard reads it and checks its runtime type, and the other
+                // one reads the stored result, so the item is read once.
+                var result = Evaluate(
+                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
+                    template: null,
+                    condition: @"{""gt"":[{""len"":{""getmember"":[{""index"":[{""ref"":""CountedLocal""},0]},""TestValue""]}},0]}",
+                    countedItems: countedItems);
+
+                result.Condition.Should().Be(!isRedactedType);
+                AssertRedactionError(result, isRedactedType);
+                countedItems.Reads.Should().Be(1);
+            }
+
+            // @value and @it are read from the loop, which no test double can observe, so these count the checks built.
+            [Theory]
+            [InlineData(@"{""any"":[{""ref"":""BaseDictionaryLocal""},{""and"":[{""eq"":[{""getmember"":[""@value"",""TestValue""]},""x""]},{""eq"":[{""getmember"":[""@value"",""TestValue""]},""y""]}]}]}")]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""and"":[{""eq"":[{""getmember"":[""@it"",""TestValue""]},""x""]},{""getmember"":[""@it"",""Enabled""]}]}]}")]
+            public void ProbeExpressionParser_RepeatedReadsOfGuardedValue_ShareOneRuntimeGuard(string json)
+            {
+                CountRuntimeGuards(Compile(json)).Should().Be(1);
+            }
+
+            [Fact]
+            public void ProbeExpressionParser_ReturnGuardInsidePredicate_IsDeclaredInRootBlock()
+            {
+                var lambda = Compile(
+                    @"{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[""@return"",""TestValue""]}]}]}",
+                    returnType: typeof(TargetBase));
+
+                var states = new GuardStateCounter(lambda.Body);
+                states.Visit(lambda.Body);
+
+                // The @return check is stored once per evaluation, and the @it check is reset on every item.
+                states.Root.Should().Be(1);
+                states.Nested.Should().Be(1);
+            }
+
+            [Theory]
+            [InlineData("metric")]
+            [InlineData("decoration condition")]
+            [InlineData("decoration value")]
+            [InlineData("capture expression")]
+            [InlineData("exception after the redaction")]
+            public void ProbeExpressionEvaluator_RuntimeRedaction_IsReportedWhereEachProbePartReportsErrors(string part)
+            {
+                const string redactedValue = @"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}";
+                DebuggerExpression? condition = null;
+                DebuggerExpression? metric = null;
+                KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]>[] decorations = null;
+                CaptureExpressionDefinition[] captures = null;
+                switch (part)
                 {
-                    // The scope's @exception is an InvalidCastException, declared as Exception.
-                    Redaction.Instance.SetConfig([], [], [typeof(RedactedTarget).FullName, typeof(List<RedactedListItem>).FullName, typeof(Exception).FullName]);
-
-                    DebuggerExpression?[] templates = template is null
-                                                          ? [new DebuggerExpression(null, null, "value=")]
-                                                          : [new DebuggerExpression(null, null, "value="), new DebuggerExpression(string.Empty, template, null)];
-                    var evaluator = _tests.CreateEvaluator(
-                        templates: templates,
-                        condition: condition is null ? null : new DebuggerExpression(string.Empty, condition, null),
-                        metric: null,
-                        spanDecorations: null,
-                        captureExpressions: null);
-
-                    return evaluator.Evaluate(CreateScopeMembers(target));
+                    case "metric":
+                        metric = new DebuggerExpression(string.Empty, @"{""len"":" + redactedValue + "}", null);
+                        break;
+                    case "decoration condition":
+                        // The or is true either way, so only the redaction skips the decoration.
+                        decorations = [Decoration(@"{""or"":[{""eq"":[" + redactedValue + @",""x""]},true]}", new DebuggerExpression(null, null, "decorated"))];
+                        break;
+                    case "decoration value":
+                        decorations = [Decoration(@"{""isDefined"":{""ref"":""HolderLocal""}}", new DebuggerExpression(null, null, "value="), new DebuggerExpression(string.Empty, redactedValue, null))];
+                        break;
+                    case "capture expression":
+                        captures = [new CaptureExpressionDefinition("captured", new DebuggerExpression(string.Empty, redactedValue, null), default)];
+                        break;
+                    case "exception after the redaction":
+                        // The or reads the redacted value first, then the index throws.
+                        condition = new DebuggerExpression(
+                            string.Empty,
+                            @"{""or"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""Enabled""]},{""eq"":[{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""PublicNamesAsList""]},5]},""x""]}]}",
+                            null);
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(part), part, null);
                 }
-                finally
+
+                var result = EvaluateProbe(condition, metric, decorations, captures);
+
+                switch (part)
                 {
-                    Redaction.Instance.ResetInstance();
+                    case "metric":
+                        result.Metric.Should().BeNull();
+                        result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+                        break;
+                    case "decoration condition":
+                        result.Decorations.Should().BeNullOrEmpty();
+                        result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+                        break;
+                    case "decoration value":
+                        result.Decorations.Should().ContainSingle();
+                        result.Decorations[0].Value.Should().Be("value={redacted}");
+                        result.Decorations[0].Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+                        result.Errors.Should().BeNullOrEmpty();
+                        break;
+                    case "capture expression":
+                        result.CaptureExpressionCount.Should().Be(1);
+                        result.CaptureExpressions[0].Value.Should().Be("{redacted}");
+                        result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+                        break;
+                    case "exception after the redaction":
+                        result.Condition.Should().BeTrue();
+                        result.HasConditionError.Should().BeTrue();
+                        result.Errors.Should().HaveCount(2);
+                        result.Errors.Should().ContainSingle(error => error.IsRedaction);
+                        result.HasNonRedactionError.Should().BeTrue();
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(part), part, null);
                 }
             }
 
-            private MethodScopeMembers CreateScopeMembers(TargetBase target)
+            [Fact]
+            public void ProbeExpressionEvaluator_DecorationConditionWithRedactionAndCompileError_ReportsBoth()
             {
-                var redacted = new RedactedTarget { TestValue = Secret, CustomKey = Secret };
+                // The and reads the redacted value first, and its other operand compares to a member that doesn't exist.
+                var decoration = Decoration(
+                    @"{""and"":[{""eq"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]},""x""]},{""eq"":[""y"",{""getmember"":[{""ref"":""HolderLocal""},""Missing""]}]}]}",
+                    LiteralSegment("decorated"));
+
+                var result = EvaluateProbe(decorations: [decoration]);
+
+                result.Decorations.Should().BeNullOrEmpty();
+                result.Errors.Should().HaveCount(2);
+                result.Errors.Should().ContainSingle(error => error.IsRedaction);
+                result.HasNonRedactionError.Should().BeTrue();
+            }
+
+            [Theory]
+            [InlineData(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}")]
+            [InlineData(@"{""len"":{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}}")]
+            [InlineData(@"{""and"":[{""isDefined"":{""ref"":""HolderLocal""}},{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""Enabled""]}]}")]
+            public void ProbeExpressionEvaluator_CaptureExpressionReadingRedactedRuntimeType_CapturesRedactedPlaceholder(string json)
+            {
+                // Like a capture redacted at compile time, an operator over a redacted value can't capture a made-up
+                // result, such as and() being false because its operand is redacted.
+                var result = EvaluateProbe(captures: [new CaptureExpressionDefinition("captured", ExpressionSegment(json), default)]);
+
+                result.CaptureExpressionCount.Should().Be(1);
+                result.CaptureExpressions[0].Value.Should().Be("{redacted}");
+                result.CaptureExpressions[0].Type.Should().Be(typeof(string));
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+
+            [Theory]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},""PUBLIC_VALUE""]}]}", true)]
+            [InlineData(@"{""all"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}", false)]
+            public void ProbeExpressionEvaluator_CaptureExpressionOverItemsOfRedactedRuntimeType_CapturesTheResultWithoutError(string json, bool expected)
+            {
+                var result = EvaluateProbe(captures: [new CaptureExpressionDefinition("captured", ExpressionSegment(json), default)]);
+
+                result.CaptureExpressionCount.Should().Be(1);
+                result.CaptureExpressions[0].Value.Should().Be(expected);
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_TemplateWithTwoRuntimeCheckedSegments_CollapsesOnlyTheRedactedOne()
+            {
+                // Both segments read values whose runtime type is checked, and only the second one reads a redacted one.
+                var result = EvaluateProbe(
+                    templates:
+                    [
+                        LiteralSegment("public="),
+                        ExpressionSegment(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBasePublic""]},""TestValue""]}"),
+                        LiteralSegment(", secret="),
+                        ExpressionSegment(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}")
+                    ]);
+
+                result.Template.Should().Be("public=PUBLIC_VALUE, secret={redacted}");
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+                result.HasNonRedactionError.Should().BeFalse();
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_DecorationWithTwoTags_CollapsesOnlyTheRedactedSegment()
+            {
+                // The second tag first dumps an object, which uses the cached string builder, then collapses its last
+                // segment. The segments before it, and the first tag, keep their text.
+                DebuggerExpression?[] first =
+                [
+                    LiteralSegment("public="),
+                    ExpressionSegment(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBasePublic""]},""TestValue""]}")
+                ];
+                DebuggerExpression?[] second =
+                [
+                    LiteralSegment("object="),
+                    ExpressionSegment(@"{""getmember"":[{""ref"":""HolderLocal""},""AsObject""]}"),
+                    LiteralSegment(", secret="),
+                    ExpressionSegment(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}")
+                ];
+                var decoration = Decoration(
+                    @"{""isDefined"":{""ref"":""HolderLocal""}}",
+                    new KeyValuePair<string, DebuggerExpression?[]>("first", first),
+                    new KeyValuePair<string, DebuggerExpression?[]>("second", second));
+
+                var result = EvaluateProbe(decorations: [decoration], asObject: new HashtableHolder());
+
+                result.Decorations.Should().HaveCount(2);
+                result.Decorations[0].TagName.Should().Be("first");
+                result.Decorations[0].Value.Should().Be("public=PUBLIC_VALUE");
+                result.Decorations[0].Errors.Should().BeNullOrEmpty();
+                result.Decorations[1].TagName.Should().Be("second");
+                result.Decorations[1].Value.Should().Be("object=dictionary={[hello, ]}, secret={redacted}");
+                result.Decorations[1].Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Theory]
+            [InlineData(ChainItemAtIndex, 2, "ab", false)]
+            [InlineData(ChainItemAtIndex, 0, "{redacted}", true)]
+            [InlineData(ChainItemAtIndex, 1, "{redacted}", true)]
+            [InlineData(PairValueAtIndex, 0, PublicValue, false)]
+            [InlineData(PairValueAtIndex, 3, "{redacted}", true)]
+            [InlineData(PairValueAtIndex, 1, "{redacted}", true)]
+            [InlineData(PairValueAtIndex, 2, "{redacted}", false)]
+            public void ProbeExpressionEvaluator_ItemIndexedByGuardedItem_IsRedactedWhenEitherItemIs(string itemAtIndex, int first, string expected, bool isReported)
+            {
+                // The length of a ChainListLocal item's value is an index: item 0 gives 1, item 2 gives 2 and item 3 gives 0.
+                // ChainListLocal[1] and BasePairListLocal[0] hold a redacted type. BasePairListLocal[2] has a sensitive key,
+                // which doesn't report here.
+                var index = @"{""len"":{""getmember"":[{""index"":[{""ref"":""ChainListLocal""}," + first + @"]},""TestValue""]}}";
+                var result = Evaluate(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue }, template: @"{""getmember"":[" + itemAtIndex.Replace("INDEX", index) + @",""TestValue""]}", condition: null);
+
+                result.Template.Should().Be("value=" + expected);
+                AssertRedactionError(result, isReported);
+            }
+
+            [Theory]
+            [InlineData(BaseItemAtIndex)]
+            [InlineData(PairValueAtIndex)]
+            public void ProbeExpressionParser_NestedGuardedItems_GrowLinearlyWithConstantNames(string itemAtIndex)
+            {
+                // Each item is read at an index computed from the previous item, so its guard derives from that item's.
+                var item = itemAtIndex.Replace("INDEX", "0");
+                List<int> sizes = [];
+                List<string> names = [];
+                for (var level = 0; level < 6; level++)
+                {
+                    item = itemAtIndex.Replace("INDEX", @"{""len"":{""getmember"":[" + item + @",""TestValue""]}}");
+                    var counter = new NodeCounter();
+                    counter.Visit(Compile(@"{""getmember"":[" + item + @",""TestValue""]}"));
+                    sizes.Add(counter.Nodes);
+                    names.Add(string.Join(",", counter.Names.OrderBy(name => name, StringComparer.Ordinal)));
+                }
+
+                sizes.Zip(sizes.Skip(1), (smaller, larger) => larger - smaller).Distinct().Should().ContainSingle();
+                names.Distinct().Should().ContainSingle();
+            }
+
+            [Fact]
+            public void ProbeExpressionParser_CaptureFilterOverGuardedItems_KeepsAConstantPredicate()
+            {
+                // The item guard's variables are declared by the predicate's block, so the predicate is compiled once
+                // instead of closing over the outer block on every evaluation.
+                ConfigureRedactedTypes();
+                var compiled = ProbeExpressionParser<object>.ParseCaptureExpression(
+                    @"{""filter"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}",
+                    CreateScopeMembers(new PublicTarget()),
+                    new CaptureLimitInfo(MaxReferenceDepth: 3, MaxCollectionSize: 100, MaxLength: 255, MaxFieldCount: 20));
+
+                compiled.Errors.Should().BeNullOrEmpty();
+                var filter = new CallFinder(nameof(FilterEvaluationHelpers.FilterForCapture));
+                filter.Visit(compiled.ParsedExpression);
+                filter.Found.Should().NotBeNull();
+                filter.Found.Arguments[1].Should().BeAssignableTo<ConstantExpression>();
+            }
+
+            private static KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]> Decoration(string when, params DebuggerExpression?[] value)
+            {
+                return Decoration(when, new KeyValuePair<string, DebuggerExpression?[]>("tag", value));
+            }
+
+            private static KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]> Decoration(string when, params KeyValuePair<string, DebuggerExpression?[]>[] tags)
+            {
+                return new KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]>(
+                    new DebuggerExpression(string.Empty, when, null),
+                    tags);
+            }
+
+            private static DebuggerExpression LiteralSegment(string text)
+            {
+                return new DebuggerExpression(null, null, text);
+            }
+
+            private static DebuggerExpression ExpressionSegment(string json)
+            {
+                return new DebuggerExpression(string.Empty, json, null);
+            }
+
+            private static void ConfigureRedactedTypes()
+            {
+                Redaction.Instance.SetConfig(
+                    [],
+                    [],
+                    [
+                        typeof(RedactedTarget).FullName,
+                        typeof(RedactedTarget[]).FullName,
+                        typeof(List<RedactedListItem>).FullName,
+                        typeof(SecretNames).FullName,
+                        typeof(SecretException).FullName,
+                        // The scope's @exception is an InvalidCastException, declared as Exception.
+                        typeof(InvalidCastException).FullName
+                    ]);
+            }
+
+            private static int CountRuntimeGuards(LambdaExpression lambda)
+            {
+                var states = new GuardStateCounter(lambda.Body);
+                states.Visit(lambda.Body);
+                return states.Root + states.Nested;
+            }
+
+            private LambdaExpression Compile(string json, bool configureRedactedTypes = true, Type returnType = null)
+            {
+                if (configureRedactedTypes)
+                {
+                    ConfigureRedactedTypes();
+                }
+
+                var compiled = ProbeExpressionParser<string>.ParseExpression(json, CreateScopeMembers(new PublicTarget(), returnType: returnType));
+                compiled.Errors.Should().BeNullOrEmpty();
+                return (LambdaExpression)compiled.ParsedExpression;
+            }
+
+            private ExpressionEvaluationResult EvaluateProbe(
+                DebuggerExpression? condition = null,
+                DebuggerExpression? metric = null,
+                KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]>[] decorations = null,
+                CaptureExpressionDefinition[] captures = null,
+                DebuggerExpression?[] templates = null,
+                object asObject = null)
+            {
+                ConfigureRedactedTypes();
+                var evaluator = _tests.CreateEvaluator(
+                    templates: templates,
+                    condition: condition,
+                    metric: metric,
+                    spanDecorations: decorations,
+                    captureExpressions: captures);
+                var scopeMembers = CreateScopeMembers(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue }, asObject: asObject);
+                var result = evaluator.Evaluate(scopeMembers);
+                if (captures is not null)
+                {
+                    evaluator.EvaluateCaptureExpressions(ref result, scopeMembers);
+                }
+
+                return result;
+            }
+
+            private ExpressionEvaluationResult Evaluate(
+                TargetBase target,
+                string template,
+                string condition,
+                Exception exception = null,
+                object asObject = null,
+                bool configureRedactedTypes = true,
+                Type returnType = null,
+                object returnValue = null,
+                CountingList<TargetBase> countedItems = null)
+            {
+                if (configureRedactedTypes)
+                {
+                    ConfigureRedactedTypes();
+                }
+
+                DebuggerExpression?[] templates = template is null
+                                                      ? [new DebuggerExpression(null, null, "value=")]
+                                                      : [new DebuggerExpression(null, null, "value="), new DebuggerExpression(string.Empty, template, null)];
+                var evaluator = _tests.CreateEvaluator(
+                    templates: templates,
+                    condition: condition is null ? null : new DebuggerExpression(string.Empty, condition, null),
+                    metric: null,
+                    spanDecorations: null,
+                    captureExpressions: null);
+
+                return evaluator.Evaluate(CreateScopeMembers(target, exception, asObject, returnType, returnValue, countedItems));
+            }
+
+            private MethodScopeMembers CreateScopeMembers(
+                TargetBase target,
+                Exception exception = null,
+                object asObject = null,
+                Type returnType = null,
+                object returnValue = null,
+                CountingList<TargetBase> countedItems = null)
+            {
+                var redacted = new RedactedTarget { TestValue = Secret, CustomKey = Secret, Enabled = true };
                 var @public = new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue };
+                var holder = new TargetHolder
+                {
+                    Redacted = redacted,
+                    Public = @public,
+                    AsBase = redacted,
+                    AsBasePublic = @public,
+                    AsInterface = redacted,
+                    AsInterfacePublic = @public,
+                    NamesAsList = new SecretNames { Secret },
+                    PublicNamesAsList = [PublicValue],
+                    AsObject = asObject,
+                    Sealed = new SealedTarget { TestValue = PublicValue, Inner = @public },
+                    NameArray = [PublicValue],
+                    BaseArray = new RedactedTarget[] { redacted },
+                    PublicBaseArray = [@public]
+                };
                 var scopeMembers = _tests.CreateScopeMembers();
+                if (exception is not null)
+                {
+                    scopeMembers.Exception = exception;
+                }
+
                 scopeMembers.InvocationTarget = new ScopeMember("this", target.GetType(), target, ScopeMemberKind.This);
-                scopeMembers.Return = new ScopeMember("@return", target.GetType(), target, ScopeMemberKind.Return);
+                scopeMembers.Return = new ScopeMember("@return", returnType ?? target.GetType(), returnValue ?? target, ScopeMemberKind.Return);
                 scopeMembers.AddMember(new ScopeMember("PiiLocal", typeof(RedactedTarget), redacted, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PiiAsBaseLocal", typeof(TargetBase), redacted, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PiiListLocal", typeof(List<RedactedTarget>), new List<RedactedTarget> { redacted }, ScopeMemberKind.Local));
@@ -5048,9 +5810,13 @@ namespace Datadog.Trace.Tests.Debugger
                 scopeMembers.AddMember(new ScopeMember("PublicLocal", typeof(PublicTarget), @public, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PublicListLocal", typeof(List<PublicTarget>), new List<PublicTarget> { @public }, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PublicDictionaryLocal", typeof(Dictionary<string, PublicTarget>), new Dictionary<string, PublicTarget> { { "first", @public } }, ScopeMemberKind.Local));
-                var holder = new TargetHolder { Redacted = redacted, Public = @public, AsBase = redacted };
                 scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(TargetHolder), holder, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("HolderDictionaryLocal", typeof(Dictionary<string, TargetHolder>), new Dictionary<string, TargetHolder> { { "first", holder } }, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("BaseListLocal", typeof(List<TargetBase>), new List<TargetBase> { redacted, @public }, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("ChainListLocal", typeof(List<TargetBase>), new List<TargetBase> { new PublicTarget { TestValue = "x" }, redacted, new PublicTarget { TestValue = "ab" }, new PublicTarget { TestValue = string.Empty } }, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("BasePairListLocal", typeof(List<KeyValuePair<string, TargetBase>>), new List<KeyValuePair<string, TargetBase>> { new("first", redacted), new("second", @public), new("password", @public) }, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("BaseDictionaryLocal", typeof(Dictionary<string, TargetBase>), new Dictionary<string, TargetBase> { { "first", redacted }, { "second", @public } }, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("CountedLocal", typeof(Collection<TargetBase>), new Collection<TargetBase>(countedItems ?? []), ScopeMemberKind.Local));
                 return scopeMembers;
             }
 
@@ -5078,6 +5844,11 @@ namespace Datadog.Trace.Tests.Debugger
                 return JObject.Parse(snapshotCreator.FinalizeMethodSnapshot("probe-id", 1, ref captureInfo))["message"]?.Value<string>();
             }
 
+            private struct TargetPoint
+            {
+                public int X { get; set; }
+            }
+
             private class TargetBase
             {
                 public string TestValue { get; set; }
@@ -5087,12 +5858,12 @@ namespace Datadog.Trace.Tests.Debugger
                 public bool Enabled { get; set; }
             }
 
-            private class RedactedTarget : TargetBase
+            private class RedactedTarget : TargetBase, ITarget
             {
                 public string CustomKey { get; set; }
             }
 
-            private class PublicTarget : TargetBase
+            private class PublicTarget : TargetBase, ITarget
             {
                 public string CustomKey { get; set; }
             }
@@ -5104,19 +5875,173 @@ namespace Datadog.Trace.Tests.Debugger
                 public PublicTarget Public { get; set; }
 
                 public TargetBase AsBase { get; set; }
+
+                public TargetBase AsBasePublic { get; set; }
+
+                public ITarget AsInterface { get; set; }
+
+                public ITarget AsInterfacePublic { get; set; }
+
+                public List<string> NamesAsList { get; set; }
+
+                public List<string> PublicNamesAsList { get; set; }
+
+                public object AsObject { get; set; }
+
+                public SealedTarget Sealed { get; set; }
+
+                public int Count { get; set; }
+
+                public TargetPoint Point { get; set; }
+
+                public string[] NameArray { get; set; }
+
+                public TargetBase[] BaseArray { get; set; }
+
+                public TargetBase[] PublicBaseArray { get; set; }
+            }
+
+            private sealed class SealedTarget
+            {
+                public string TestValue { get; set; }
+
+                public TargetBase Inner { get; set; }
             }
 
             private class RedactedListItem
             {
+            }
+
+            private class SecretNames : List<string>
+            {
+            }
+
+            private class SecretException(string message) : Exception(message)
+            {
+            }
+
+            private sealed class CountingList<T> : IList<T>
+            {
+                private readonly List<T> _items = [];
+
+                public int Count => _items.Count;
+
+                public bool IsReadOnly => false;
+
+                internal int Reads { get; private set; }
+
+                public T this[int index]
+                {
+                    get
+                    {
+                        Reads++;
+                        return _items[index];
+                    }
+
+                    set => _items[index] = value;
+                }
+
+                public IEnumerator<T> GetEnumerator() => _items.GetEnumerator();
+
+                IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+                public void Add(T item) => _items.Add(item);
+
+                public void Clear() => _items.Clear();
+
+                public bool Contains(T item) => _items.Contains(item);
+
+                public void CopyTo(T[] array, int arrayIndex) => _items.CopyTo(array, arrayIndex);
+
+                public int IndexOf(T item) => _items.IndexOf(item);
+
+                public void Insert(int index, T item) => _items.Insert(index, item);
+
+                public bool Remove(T item) => _items.Remove(item);
+
+                public void RemoveAt(int index) => _items.RemoveAt(index);
+            }
+
+            private sealed class CallFinder(string methodName) : ExpressionVisitor
+            {
+                internal MethodCallExpression Found { get; private set; }
+
+                protected override Expression VisitMethodCall(MethodCallExpression node)
+                {
+                    if (node.Method.Name == methodName)
+                    {
+                        Found ??= node;
+                    }
+
+                    return base.VisitMethodCall(node);
+                }
+            }
+
+            private sealed class NodeCounter : ExpressionVisitor
+            {
+                internal int Nodes { get; private set; }
+
+                internal HashSet<string> Names { get; } = [];
+
+                public override Expression Visit(Expression node)
+                {
+                    if (node is not null)
+                    {
+                        Nodes++;
+                        if (node is ParameterExpression { Name: { } name })
+                        {
+                            Names.Add(name);
+                        }
+                    }
+
+                    return base.Visit(node);
+                }
+            }
+
+            // Counts the check states declared by the root block and by nested (predicate) blocks. Every memoized guard
+            // declares one.
+            private sealed class GuardStateCounter(Expression rootBlock) : ExpressionVisitor
+            {
+                internal int Root { get; private set; }
+
+                internal int Nested { get; private set; }
+
+                protected override Expression VisitBlock(BlockExpression node)
+                {
+                    var states = node.Variables.Count(variable => variable.Name == ProbeExpressionParserHelper.RedactionCheckStateVariableName);
+                    if (ReferenceEquals(node, rootBlock))
+                    {
+                        Root += states;
+                    }
+                    else
+                    {
+                        Nested += states;
+                    }
+
+                    return base.VisitBlock(node);
+                }
             }
         }
 
         // These tests change the process-wide redaction config, so they run in the RedactionTests
         // collection, which doesn't run in parallel with other tests.
         [Collection(nameof(RedactionTests))]
-        public class RuntimeTypeRedactionTests
+        public class RuntimeTypeRedactionTests : IDisposable
         {
+            // The guard redacts the first operand before the index in the second one throws.
+            private const string RedactionThenIndexFailureJson = @"{""or"":[{""eq"":[{""getmember"":[{""ref"":""DumpHolderLocal""},""value""]},null]},{""eq"":[{""index"":[{""ref"":""ListLocal""},100]},""x""]}]}";
+
             private readonly DebuggerExpressionLanguageTests _tests = new();
+
+            public RuntimeTypeRedactionTests()
+            {
+                Redaction.Instance.ResetInstance();
+            }
+
+            public void Dispose()
+            {
+                Redaction.Instance.ResetInstance();
+            }
 
             [Fact]
             public void ProbeExpressionEvaluator_TemplateDump_GetMemberIDictionaryField_RedactsConfiguredRuntimeType()
@@ -5126,13 +6051,13 @@ namespace Datadog.Trace.Tests.Debugger
                 var result = EvaluateWithRedactedType(typeof(Hashtable), holder, GetMemberHeaders);
 
                 result.Template.Should().Be("value={redacted}");
-                result.Errors.Should().BeNullOrEmpty();
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
             }
 
             [Theory]
-            [InlineData(GetMemberHeaders, "value={redacted}")]
-            [InlineData(DumpTarget, "value=headers={redacted}")]
-            public void ProbeExpressionEvaluator_TemplateDump_IDictionaryField_RedactsConfiguredCustomRuntimeType(string json, string expected)
+            [InlineData(GetMemberHeaders, "value={redacted}", true)]
+            [InlineData(DumpTarget, "value=headers={redacted}", false)]
+            public void ProbeExpressionEvaluator_TemplateDump_IDictionaryField_RedactsConfiguredCustomRuntimeType(string json, string expected, bool isReported)
             {
                 var customDictionary = new EnumeratorTrackingDictionary();
 
@@ -5140,7 +6065,7 @@ namespace Datadog.Trace.Tests.Debugger
 
                 customDictionary.GetEnumeratorCallCount.Should().Be(0);
                 result.Template.Should().Be(expected);
-                result.Errors.Should().BeNullOrEmpty();
+                AssertRedactionError(result, isReported);
             }
 
             [Fact]
@@ -5166,54 +6091,126 @@ namespace Datadog.Trace.Tests.Debugger
                 result.Errors.Should().BeNullOrEmpty();
             }
 
+            // A getmember that reads a redacted value reports the redaction. A dump redacts inside the rendered value
+            // and doesn't.
             [Theory]
-            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""value""]}", "{redacted}")]
-            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""items""]}", "{redacted}")]
-            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""other""]}", "_data=visible")]
-            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""error""]}", "{redacted}")]
-            [InlineData(@"{""ref"":""DumpHolderLocal""}", "value={redacted}, items={redacted}, other=System.Object, error={redacted}")]
-            public void ProbeExpressionEvaluator_TemplateDump_NonSealedField_RedactsConfiguredRuntimeType(string json, string expected)
+            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""value""]}", "{redacted}", true)]
+            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""items""]}", "{redacted}", true)]
+            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""other""]}", "_data=visible", false)]
+            [InlineData(@"{""getmember"":[{""ref"":""DumpHolderLocal""},""error""]}", "{redacted}", true)]
+            [InlineData(@"{""ref"":""DumpHolderLocal""}", "value={redacted}, items={redacted}, other=System.Object, error={redacted}", false)]
+            public void ProbeExpressionEvaluator_TemplateDump_NonSealedField_RedactsConfiguredRuntimeType(string json, string expected, bool isReported)
             {
                 // getmember and the field dump keep the declared type (object, IList<string>, Exception), so only
                 // the runtime type shows that the value is a redacted type.
                 var scopeMembers = _tests.CreateScopeMembers();
                 scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpNonSealedFieldsHolder), new DumpNonSealedFieldsHolder(), ScopeMemberKind.Local));
+                ConfigureRedactedTypes(typeof(RedactedRuntimeTypeValue).FullName, typeof(List<string>).FullName, typeof(InvalidOperationException).FullName);
 
-                try
-                {
-                    Redaction.Instance.ResetInstance();
-                    Redaction.Instance.SetConfig([], [], [typeof(RedactedRuntimeTypeValue).FullName, typeof(List<string>).FullName, typeof(InvalidOperationException).FullName]);
+                var result = EvaluateTemplate(scopeMembers, json);
 
-                    var evaluator = _tests.CreateEvaluator(
-                        templates: [new DebuggerExpression(string.Empty, json, null)],
-                        condition: null,
-                        metric: null,
-                        spanDecorations: null,
-                        captureExpressions: null);
+                result.Template.Should().Be(expected);
+                AssertRedactionError(result, isReported);
+            }
 
-                    var result = evaluator.Evaluate(scopeMembers);
+            [Fact]
+            public void ProbeExpressionEvaluator_ConditionReadingExceptionOfRedactedDeclaredType_IsRedactionError()
+            {
+                // @exception is declared as Exception, so it is redacted at compile time whatever its runtime type.
+                ConfigureRedactedTypes(typeof(Exception).FullName);
+                var evaluator = _tests.CreateEvaluator(
+                    templates: null,
+                    condition: new DebuggerExpression(string.Empty, @"{""instanceof"":[{""ref"":""@exception""},""System.InvalidCastException""]}", null),
+                    metric: null,
+                    spanDecorations: null,
+                    captureExpressions: null);
 
-                    result.Template.Should().Be(expected);
-                    result.Errors.Should().BeNullOrEmpty();
-                }
-                finally
-                {
-                    Redaction.Instance.ResetInstance();
-                }
+                var result = evaluator.Evaluate(_tests.CreateScopeMembers());
+
+                result.Condition.Should().BeFalse();
+                result.HasConditionError.Should().BeTrue();
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+
+            [Theory]
+            [InlineData("value")]
+            [InlineData("items")]
+            public void ProbeExpressionEvaluator_TemplateDump_GetMemberNullNonSealedField_RendersNull(string memberName)
+            {
+                var scopeMembers = _tests.CreateScopeMembers();
+                scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpNullNonSealedFieldsHolder), new DumpNullNonSealedFieldsHolder(null, null, null), ScopeMemberKind.Local));
+                ConfigureRedactedTypes(typeof(RedactedRuntimeTypeValue).FullName, typeof(List<string>).FullName, typeof(InvalidOperationException).FullName);
+
+                var result = EvaluateTemplate(scopeMembers, $@"{{""getmember"":[{{""ref"":""DumpHolderLocal""}},""{memberName}""]}}");
+
+                result.Template.Should().Be("null");
+                result.Errors.Should().BeNullOrEmpty();
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_ExceptionAfterRedaction_ReportsAFixedMessage()
+            {
+                var result = EvaluateTemplate(CreateScopeMembersWithRedactedValue(), RedactionThenIndexFailureJson);
+
+                // The exception text can include a value, so it must not reach the errors.
+                result.Errors.Should().HaveCount(2);
+                result.Errors.Should().ContainSingle(error => error.IsRedaction);
+                result.Errors.Should().ContainSingle(error => !error.IsRedaction).Which.Message.Should().Be("The expression failed after a value it uses was redacted.");
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_SpanDecorationExceptionAfterRedaction_ReportsAFixedMessage()
+            {
+                var scopeMembers = CreateScopeMembersWithRedactedValue();
+                var evaluator = _tests.CreateEvaluator(
+                    templates: null,
+                    condition: null,
+                    metric: null,
+                    spanDecorations:
+                    [
+                        new KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]>(
+                            new DebuggerExpression(string.Empty, @"{""eq"":[1,1]}", null),
+                            [new KeyValuePair<string, DebuggerExpression?[]>("tag", [new DebuggerExpression(string.Empty, RedactionThenIndexFailureJson, null)])])
+                    ],
+                    captureExpressions: null);
+
+                var result = evaluator.Evaluate(scopeMembers);
+
+                var errors = result.Decorations.Should().ContainSingle().Which.Errors;
+                errors.Should().HaveCount(2);
+                errors.Should().ContainSingle(error => error.IsRedaction);
+                errors.Should().ContainSingle(error => !error.IsRedaction).Which.Message.Should().Be("The expression failed after a value it uses was redacted.");
+            }
+
+            private static void ConfigureRedactedTypes(params string[] redactedTypes)
+            {
+                Redaction.Instance.SetConfig([], [], [.. redactedTypes]);
             }
 
             private ExpressionEvaluationResult EvaluateWithRedactedType(Type redactedType, object target, string json)
             {
-                Redaction.Instance.ResetInstance();
-                try
-                {
-                    Redaction.Instance.SetConfig([], [], [redactedType.FullName]);
-                    return _tests.EvaluateTemplateOnTarget(target, json);
-                }
-                finally
-                {
-                    Redaction.Instance.ResetInstance();
-                }
+                ConfigureRedactedTypes(redactedType.FullName);
+                return _tests.EvaluateTemplateOnTarget(target, json);
+            }
+
+            private ExpressionEvaluationResult EvaluateTemplate(MethodScopeMembers scopeMembers, string json)
+            {
+                var evaluator = _tests.CreateEvaluator(
+                    templates: [new DebuggerExpression(string.Empty, json, null)],
+                    condition: null,
+                    metric: null,
+                    spanDecorations: null,
+                    captureExpressions: null);
+                return evaluator.Evaluate(scopeMembers);
+            }
+
+            private MethodScopeMembers CreateScopeMembersWithRedactedValue()
+            {
+                var scopeMembers = _tests.CreateScopeMembers();
+                scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpNonSealedFieldsHolder), new DumpNonSealedFieldsHolder(), ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("ListLocal", typeof(List<string>), new List<string> { "a" }, ScopeMemberKind.Local));
+                ConfigureRedactedTypes(typeof(RedactedRuntimeTypeValue).FullName);
+                return scopeMembers;
             }
         }
 
@@ -5569,6 +6566,22 @@ namespace Datadog.Trace.Tests.Debugger
             private readonly object other = new VisibleRuntimeTypeValue("visible");
 
             private readonly Exception error = new InvalidOperationException("TOP_SECRET_VALUE");
+        }
+
+        private sealed class DumpNullNonSealedFieldsHolder
+        {
+            private readonly object value;
+
+            private readonly IList<string> items;
+
+            private readonly Exception error;
+
+            public DumpNullNonSealedFieldsHolder(object value, IList<string> items, Exception error)
+            {
+                this.value = value;
+                this.items = items;
+                this.error = error;
+            }
         }
 
         private sealed class DumpExceptionFieldsHolder

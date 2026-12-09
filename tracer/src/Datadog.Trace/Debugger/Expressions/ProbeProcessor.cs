@@ -483,8 +483,8 @@ namespace Datadog.Trace.Debugger.Expressions
                 SetSpanDecoration(state, in probeInfo, snapshotCreator, ref shouldStopCapture, evaluationResult);
             }
 
-            // A redaction in a template isn't an evaluation error, so the probe still goes through its condition and
-            // sampler. A metric probe still treats any error as an evaluation error.
+            // A redaction outside the condition isn't an evaluation error: a log probe keeps its rendered message and goes on
+            // to the condition and the sampler. A metric probe treats any error, a redaction included, as an evaluation error.
             if (evaluationResult.HasConditionError ||
                 evaluationResult.HasNonRedactionError ||
                 (evaluationResult.HasError && probeInfo.ProbeType == ProbeType.Metric))

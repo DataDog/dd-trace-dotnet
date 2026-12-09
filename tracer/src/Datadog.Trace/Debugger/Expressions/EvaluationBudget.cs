@@ -23,6 +23,10 @@ internal struct EvaluationBudget
     private int _operationsUntilTimeCheck;
     private EvaluationBudgetState _state;
 
+    // Set when a runtime redaction guard of the root block redacts a value. It travels here because every compiled
+    // expression already receives the budget by reference.
+    private bool _hasRuntimeRedaction;
+
     private EvaluationBudget(long deadlineTimestamp)
     {
         _deadlineOrRemainingStopwatchTicks = deadlineTimestamp;
@@ -60,6 +64,11 @@ internal struct EvaluationBudget
     internal static void ThrowIfExceededImmediately(ref EvaluationBudget budget)
     {
         budget.ThrowIfExceededImmediately();
+    }
+
+    internal static void MarkRuntimeRedaction(ref EvaluationBudget budget)
+    {
+        budget._hasRuntimeRedaction = true;
     }
 
     private static long ToStopwatchTicks(int milliseconds)
@@ -145,6 +154,22 @@ internal struct EvaluationBudget
     internal void MarkTimedOut()
     {
         _state = EvaluationBudgetState.TimedOut;
+    }
+
+    internal void ClearRuntimeRedaction()
+    {
+        _hasRuntimeRedaction = false;
+    }
+
+    internal bool TakeRuntimeRedaction()
+    {
+        if (!_hasRuntimeRedaction)
+        {
+            return false;
+        }
+
+        _hasRuntimeRedaction = false;
+        return true;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
