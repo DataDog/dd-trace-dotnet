@@ -4429,6 +4429,18 @@ namespace Datadog.Trace.Tests.Debugger
             return builder.ToString();
         }
 
+        private static void AssertRedactionError(ExpressionEvaluationResult result, bool isReported)
+        {
+            if (isReported)
+            {
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+            else
+            {
+                result.Errors.Should().BeNullOrEmpty();
+            }
+        }
+
         private async Task Test(string expressionTestFilePath)
         {
             // Arrange
@@ -5699,18 +5711,6 @@ namespace Datadog.Trace.Tests.Debugger
                 return states.Root + states.Nested;
             }
 
-            private static void AssertRedactionError(ExpressionEvaluationResult result, bool isReported)
-            {
-                if (isReported)
-                {
-                    result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
-                }
-                else
-                {
-                    result.Errors.Should().BeNullOrEmpty();
-                }
-            }
-
             private LambdaExpression Compile(string json, bool configureRedactedTypes = true, Type returnType = null)
             {
                 if (configureRedactedTypes)
@@ -6075,7 +6075,7 @@ namespace Datadog.Trace.Tests.Debugger
 
                 customDictionary.GetEnumeratorCallCount.Should().Be(0);
                 result.Template.Should().Be(expected);
-                AssertRedactionReported(result, isReported);
+                AssertRedactionError(result, isReported);
             }
 
             [Fact]
@@ -6120,7 +6120,26 @@ namespace Datadog.Trace.Tests.Debugger
                 var result = EvaluateTemplate(scopeMembers, json);
 
                 result.Template.Should().Be(expected);
-                AssertRedactionReported(result, isReported);
+                AssertRedactionError(result, isReported);
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_ConditionReadingExceptionOfRedactedDeclaredType_IsRedactionError()
+            {
+                // @exception is declared as Exception, so it is redacted at compile time whatever its runtime type.
+                ConfigureRedactedTypes(typeof(Exception).FullName);
+                var evaluator = _tests.CreateEvaluator(
+                    templates: null,
+                    condition: new DebuggerExpression(string.Empty, @"{""instanceof"":[{""ref"":""@exception""},""System.InvalidCastException""]}", null),
+                    metric: null,
+                    spanDecorations: null,
+                    captureExpressions: null);
+
+                var result = evaluator.Evaluate(_tests.CreateScopeMembers());
+
+                result.Condition.Should().BeFalse();
+                result.HasConditionError.Should().BeTrue();
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
             }
 
             [Theory]
@@ -6176,18 +6195,6 @@ namespace Datadog.Trace.Tests.Debugger
             private static void ConfigureRedactedTypes(params string[] redactedTypes)
             {
                 Redaction.Instance.SetConfig([], [], [.. redactedTypes]);
-            }
-
-            private static void AssertRedactionReported(ExpressionEvaluationResult result, bool isReported)
-            {
-                if (isReported)
-                {
-                    result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
-                }
-                else
-                {
-                    result.Errors.Should().BeNullOrEmpty();
-                }
             }
 
             private ExpressionEvaluationResult EvaluateWithRedactedType(Type redactedType, object target, string json)

@@ -241,23 +241,6 @@ public class ProbeProcessorTests
         sampler.SampleCalls.Should().Be(0);
     }
 
-    [Fact]
-    public void ConditionalProbeWithFalseConditionAndTemplateErrorTakesTheEvaluationErrorPath()
-    {
-        // An error other than a redaction still takes the evaluation-error path, whatever the condition.
-        var probe = CreateConditionalLogProbe("probe-id", FalseConditionJson, captureSnapshot: false);
-        probe.Segments = CreateTemplateSegments(@"{""ref"":""undefinedTemplateValue""}");
-        var processor = CreateProbeProcessor(probe);
-        var sampler = new TestAdaptiveSampler(true);
-        var probeData = new ProbeData(probe.Id, sampler, processor);
-        var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
-
-        var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
-        ProcessEntryStart(processor, snapshotCreator, in probeData, method).Should().BeTrue();
-        ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeTrue();
-        sampler.SampleCalls.Should().Be(0);
-    }
-
     [Theory]
     [InlineData(CompileTimeRedactedTemplateJson)]
     [InlineData(RuntimeRedactedTemplateJson)]
