@@ -24,7 +24,6 @@ workflow:
         'DD_LOGGER_ENABLED=true',
         'DD_LOGGER_DD_API_KEY',
         'DD_STS_OIDC_TOKEN',
-        'FRAMEWORK',
         'DD_TEST_LOG_ROUTINE_EVENTS=false',
         'DD_LOGGER_DD_SERVICE=dd-trace-dotnet',
         'DD_LOGGER_DD_TRACE_LOG_PATH=c:\mnt\artifacts\build_data\infra_logs\ci-visibility.log',
