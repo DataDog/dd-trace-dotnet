@@ -13,7 +13,7 @@ if ($env:CI_MERGE_REQUEST_TARGET_BRANCH_NAME) {
 
 # NUKE owns the version-to-release-branch mapping; Git stays on the runner because
 # its checkout may use alternates that are inaccessible inside the container.
-& "$PSScriptRoot/run-windows-container.ps1" -Environment $containerEnvironment `
+& "$PSScriptRoot/run-windows-container.ps1" -MemoryLimitBytes 20GB -Environment $containerEnvironment `
     -Command (@('WriteGitlabUnitTestsBaseBranch') + $branchArguments)
 if ($LASTEXITCODE -ne 0) { throw "Comparison branch resolution failed ($LASTEXITCODE)" }
 $baseBranch = (Get-Content .gitlab/generated/base-branch.txt -Raw).Trim()
@@ -30,7 +30,7 @@ $changedFilesPath = Join-Path (Get-Location) '.gitlab/generated/changed-files.js
 [IO.File]::WriteAllText($changedFilesPath, (ConvertTo-Json -InputObject $changedFiles), (New-Object Text.UTF8Encoding $false))
 $includeAll = $env:SHADOW_ALL_TEST_FRAMEWORKS -eq 'true'
 
-& "$PSScriptRoot/run-windows-container.ps1" -Environment $containerEnvironment -Command (
+& "$PSScriptRoot/run-windows-container.ps1" -MemoryLimitBytes 20GB -Environment $containerEnvironment -Command (
     @('GenerateGitlabUnitTestsPipelines', '--GitlabChangedFiles', 'c:\mnt\.gitlab\generated\changed-files.json') +
     $branchArguments + @('--IncludeAllTestFrameworks', $includeAll.ToString())
 )

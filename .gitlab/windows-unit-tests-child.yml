@@ -55,7 +55,7 @@ workflow:
         'CI_MERGE_REQUEST_TARGET_BRANCH_NAME',
         'CI_MERGE_REQUEST_IID'
       )
-      & .gitlab/run-windows-container.ps1 -Image $env:WINDOWS_BUILD_IMAGE `
+      & .gitlab/run-windows-container.ps1 -Image $env:WINDOWS_BUILD_IMAGE -MemoryLimitBytes 20GB `
         -Environment $containerEnvironment -Command @(
           'ConfigureGitlabCiVisibility', 'RunManagedUnitTests', '--framework', $env:FRAMEWORK,
           '--RunManagedUnitTestsFromArtifacts', 'true', '--NugetPackageDirectory', 'c:\mnt\packages'

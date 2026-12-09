@@ -394,7 +394,7 @@ sign-nuget-packages:
       New-Item -ItemType Directory -Force -Path "build-out\$env:CI_JOB_ID\packages-to-sign" | Out-Null
       Copy-Item packages-to-sign\*.nupkg "build-out\$env:CI_JOB_ID\packages-to-sign\" -Force
     - |
-      & .gitlab/run-windows-container.ps1 -Image $env:WINDOWS_BUILD_IMAGE -MemoryLimitBytes 0 `
+      & .gitlab/run-windows-container.ps1 -Image $env:WINDOWS_BUILD_IMAGE `
         -Environment @('SIGN_WINDOWS=true', 'CI_IDENTITIES_GITLAB_ID_TOKEN') `
         -Command @('SignNuGetPackageContents')
       if ($LASTEXITCODE -ne 0) {

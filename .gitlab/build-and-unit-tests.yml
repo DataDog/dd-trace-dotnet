@@ -84,13 +84,13 @@ build:
         'CL_MPCount=16'
       )
 
-      & .gitlab/run-windows-container.ps1 -Environment $containerEnvironment -Command @(
+      & .gitlab/run-windows-container.ps1 -MemoryLimitBytes 20GB -Environment $containerEnvironment -Command @(
         'Info', 'Clean', 'BuildTracerHome', 'BuildProfilerHome', 'BuildNativeLoader', 'BuildDdDotnet',
         'PublishOpenTelemetryStartupHook', 'BuildManagedUnitTests', '--NugetPackageDirectory', 'c:\mnt\packages'
       )
       if ($LASTEXITCODE -ne 0) { throw "Windows shadow build failed ($LASTEXITCODE)" }
 
-      & .gitlab/run-windows-container.ps1 -Environment $containerEnvironment -Command @(
+      & .gitlab/run-windows-container.ps1 -MemoryLimitBytes 20GB -Environment $containerEnvironment -Command @(
         'CompileTracerNativeTests', 'RunTracerNativeTests', 'CompileNativeLoaderNativeTests', 'RunNativeLoaderNativeTests',
         'CompileProfilerNativeTests', 'RunProfilerNativeTests', '--NugetPackageDirectory', 'c:\mnt\packages'
       )

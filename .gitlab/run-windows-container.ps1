@@ -2,7 +2,7 @@ param (
     [string]$Image,
     # Zero leaves Docker's memory limit unspecified.
     [ValidateScript({ $_ -ge 0 })]
-    [long]$MemoryLimitBytes = 20GB,
+    [long]$MemoryLimitBytes = 0,
     [string]$ContainerName,
     [string[]]$Environment = @(),
     [Parameter(Mandatory=$true)]
