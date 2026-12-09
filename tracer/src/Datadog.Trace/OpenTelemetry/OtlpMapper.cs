@@ -344,11 +344,12 @@ internal static class OtlpMapper
 
         // Span tags and metrics share the remaining slots and must not repeat security attribute keys.
         var tagWriter = new TagWriter<TState>(state, writeKeyValue, tagProcessors, count, limit, openTelemetrySemanticsEnabled, resourceGlobalTags, securityWriter.ReservedKeys);
-        spanModel.Span.Tags.EnumerateTags(ref tagWriter, openTelemetrySemanticsEnabled);
         if (!openTelemetrySemanticsEnabled && spanModel.Span.Status.Description is { } errorMessage)
         {
             tagWriter.Process(new TagItem<string>(Trace.Tags.ErrorMsg, errorMessage, default));
         }
+
+        spanModel.Span.Tags.EnumerateTags(ref tagWriter, openTelemetrySemanticsEnabled);
 
         spanModel.Span.Tags.EnumerateMetrics(ref tagWriter);
         droppedAttributesCount += tagWriter.DroppedCount;

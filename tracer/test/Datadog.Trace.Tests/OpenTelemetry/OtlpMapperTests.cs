@@ -765,6 +765,67 @@ public class OtlpMapperTests
         otelAttributes.Should().NotContain(kv => kv.Key == Trace.Tags.ErrorMsg);
     }
 
+    [Fact]
+    public void EmitAttributesFromSpan_DatadogSemantics_WritesErrorMsgBeforeSpanTags()
+    {
+        var span = CreateSpan(openTelemetrySemanticsEnabled: false);
+        span.SetTag(Trace.Tags.ErrorType, "System.InvalidOperationException");
+        span.SetTag(Trace.Tags.ErrorStack, "stack trace");
+        span.SetTag("custom.tag", "value");
+        span.SetStatus(Status.Error, "boom");
+
+        var attributes = new List<KeyValue>();
+        OtlpMapper.EmitAttributesFromSpan(kv => attributes.Add(kv), CreateSpanModel(span), limit: 128);
+
+        var errorMsgIndex = attributes.FindIndex(kv => kv.Key == Trace.Tags.ErrorMsg);
+        var errorTypeIndex = attributes.FindIndex(kv => kv.Key == Trace.Tags.ErrorType);
+        var errorStackIndex = attributes.FindIndex(kv => kv.Key == Trace.Tags.ErrorStack);
+        var customTagIndex = attributes.FindIndex(kv => kv.Key == "custom.tag");
+
+        errorMsgIndex.Should().BeGreaterOrEqualTo(0);
+        errorMsgIndex.Should().BeLessThan(errorTypeIndex);
+        errorMsgIndex.Should().BeLessThan(errorStackIndex);
+        errorMsgIndex.Should().BeLessThan(customTagIndex);
+    }
+
+    [Fact]
+    public void EmitAttributesFromSpan_DatadogSemantics_ErrorMsgRespectsAttributeLimit()
+    {
+        // Measure baseline attribute count emitted before tagWriter runs (fixed Datadog attributes, runtime-id, etc.)
+        var baselineSpan = CreateSpan(openTelemetrySemanticsEnabled: false);
+        var baselineAttributes = new List<KeyValue>();
+        OtlpMapper.EmitAttributesFromSpan(kv => baselineAttributes.Add(kv), CreateSpanModel(baselineSpan), limit: 128);
+        var preTagCount = baselineAttributes.Count;
+
+        // Case 1: Limit has room for error.msg but not for subsequent span tags -> error.msg kept, span tags dropped
+        var keptSpan = CreateSpan(openTelemetrySemanticsEnabled: false);
+        keptSpan.SetTag(Trace.Tags.ErrorStack, "stack trace");
+        keptSpan.SetTag("custom.tag", "value");
+        keptSpan.SetStatus(Status.Error, "boom");
+
+        var keptAttributes = new List<KeyValue>();
+        var keptDropped = OtlpMapper.EmitAttributesFromSpan(kv => keptAttributes.Add(kv), CreateSpanModel(keptSpan), limit: preTagCount + 1);
+
+        keptAttributes.Should().HaveCount(preTagCount + 1);
+        keptAttributes.Should().ContainSingle(kv => kv.Key == Trace.Tags.ErrorMsg).Which.Value.Should().Be("boom");
+        keptAttributes.Should().NotContain(kv => kv.Key == Trace.Tags.ErrorStack);
+        keptAttributes.Should().NotContain(kv => kv.Key == "custom.tag");
+        keptDropped.Should().Be(2);
+
+        // Case 2: Limit already exhausted before tagWriter runs -> error.msg and span tags are all dropped
+        var droppedSpan = CreateSpan(openTelemetrySemanticsEnabled: false);
+        droppedSpan.SetTag("custom.tag", "value");
+        droppedSpan.SetStatus(Status.Error, "boom");
+
+        var droppedAttributes = new List<KeyValue>();
+        var totalDropped = OtlpMapper.EmitAttributesFromSpan(kv => droppedAttributes.Add(kv), CreateSpanModel(droppedSpan), limit: preTagCount);
+
+        droppedAttributes.Should().HaveCount(preTagCount);
+        droppedAttributes.Should().NotContain(kv => kv.Key == Trace.Tags.ErrorMsg);
+        droppedAttributes.Should().NotContain(kv => kv.Key == "custom.tag");
+        totalDropped.Should().Be(2);
+    }
+
     private static Span CreateSpan(string? origin = null, bool openTelemetrySemanticsEnabled = false)
     {
         var traceContext = new TraceContext(new StubDatadogTracer());
