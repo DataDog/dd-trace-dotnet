@@ -21,7 +21,6 @@ workflow:
       echo "Running managed unit tests for ${FRAMEWORK}"
       sh .gitlab/run-linux-container.sh \
         --cap-add=SYS_PTRACE \
-        --env FRAMEWORK \
         --env DD_TEST_LOG_ROUTINE_EVENTS=false \
         --env DD_LOGGER_ENABLED=true \
         --env DD_LOGGER_DD_API_KEY \
