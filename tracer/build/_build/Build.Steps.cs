@@ -1201,6 +1201,7 @@ partial class Build
     Target ExtractDebugInfoLinux => _ => _
         .Unlisted()
         .After(BuildProfilerHome, BuildTracerHome, BuildNativeLoader, BuildNativeWrapper)
+        .After(RunTracerNativeTests, RunProfilerNativeTests, RunNativeLoaderNativeTests, RunNativeWrapperNativeTests)
         .Executes(() =>
         {
             // extract debug info from everything in monitoring home and copy it to the linux symbols directory

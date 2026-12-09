@@ -76,15 +76,11 @@ build-windows:
 
       & .gitlab/run-windows-container.ps1 -MemoryLimitBytes 20GB -Environment $containerEnvironment -Command @(
         'Info', 'Clean', 'BuildTracerHome', 'BuildProfilerHome', 'BuildNativeLoader', 'BuildDdDotnet',
-        'PublishOpenTelemetryStartupHook', 'BuildManagedUnitTests', '--NugetPackageDirectory', 'c:\mnt\packages'
-      )
-      if ($LASTEXITCODE -ne 0) { throw "Windows shadow build failed ($LASTEXITCODE)" }
-
-      & .gitlab/run-windows-container.ps1 -MemoryLimitBytes 20GB -Environment $containerEnvironment -Command @(
+        'PublishOpenTelemetryStartupHook', 'BuildManagedUnitTests',
         'CompileTracerNativeTests', 'RunTracerNativeTests', 'CompileNativeLoaderNativeTests', 'RunNativeLoaderNativeTests',
         'CompileProfilerNativeTests', 'RunProfilerNativeTests', '--NugetPackageDirectory', 'c:\mnt\packages'
       )
-      if ($LASTEXITCODE -ne 0) { throw "Windows native unit tests failed ($LASTEXITCODE)" }
+      if ($LASTEXITCODE -ne 0) { throw "Windows build/unit tests failed ($LASTEXITCODE)" }
   artifacts:
     when: always
     expire_in: 2 weeks
@@ -117,10 +113,11 @@ build-windows:
 
       . .gitlab/run-nuke-linux.sh
 
-      run_nuke "$build_image" Clean CompileManagedLoader
-      run_nuke "$build_image" BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests
-      run_nuke "$build_image" BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility
-      run_nuke "$build_image" BuildManagedUnitTests
+      run_nuke "$build_image" \
+        Clean CompileManagedLoader BuildNativeTracerHome \
+        CompileTracerNativeTests RunTracerNativeTests \
+        BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility \
+        BuildManagedUnitTests
   artifacts:
     when: always
     expire_in: 2 weeks
@@ -189,8 +186,8 @@ build-linux-tracer-arm64-musl:
         Clean BuildProfilerHome CompileNativeWrapper \
         CompileProfilerNativeTests RunProfilerNativeTests \
         CompileNativeWrapperNativeTests RunNativeWrapperNativeTests \
-        CompileNativeLoaderNativeTests RunNativeLoaderNativeTests
-      run_nuke "$build_image" ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility
+        CompileNativeLoaderNativeTests RunNativeLoaderNativeTests \
+        ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility
   artifacts:
     when: always
     expire_in: 2 weeks
