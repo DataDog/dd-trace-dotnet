@@ -28,6 +28,9 @@ namespace Datadog.Trace.Activity.Handlers
             // Quartz handlers
             new QuartzActivityHandler(),
 
+            // Activities created without an ActivitySource, which are handled by operation name
+            new NoSourceActivityHandler(),
+
             // The default handler catches an activity and creates a datadog span from it.
             new DefaultActivityHandler(),
         };

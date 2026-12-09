@@ -21,7 +21,8 @@ public class ActivityHandlersRegisterTests
 {
     public static TheoryData<string, Type> SourceHandlers => new()
     {
-        { string.Empty, typeof(DefaultActivityHandler) },
+        { string.Empty, typeof(NoSourceActivityHandler) },
+        { "(null)", typeof(NoSourceActivityHandler) },
         { "MyCompany.MyLibrary", typeof(DefaultActivityHandler) },
         { "System.Net.Http", typeof(DefaultActivityHandler) },
         { "Azure.Messaging.ServiceBus", typeof(AzureServiceBusActivityHandler) },
