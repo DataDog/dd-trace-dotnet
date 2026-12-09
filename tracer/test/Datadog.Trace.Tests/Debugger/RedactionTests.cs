@@ -383,6 +383,7 @@ namespace Datadog.Trace.Tests.Debugger
             for (var i = 0; i < 2; i++)
             {
                 redaction.ShouldRedact("customerName", typeof(Uri), out _);
+                redaction.ShouldRedact("<customerName>k__BackingField", typeof(Uri), out _);
                 redaction.ShouldRedactDataKey("customerKey", typeof(Uri));
             }
 
@@ -390,11 +391,34 @@ namespace Datadog.Trace.Tests.Debugger
             for (var i = 0; i < Iterations; i++)
             {
                 redaction.ShouldRedact("customerName", typeof(Uri), out _);
+                redaction.ShouldRedact("<customerName>k__BackingField", typeof(Uri), out _);
                 redaction.ShouldRedactDataKey("customerKey", typeof(Uri));
             }
 
             var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
+            allocated.Should().Be(0);
+        }
+
+        [Fact]
+        public void LongCompilerGeneratedSourceName_DoesNotAllocate()
+        {
+            var redaction = new Redaction();
+            var name = "<" + new string('x', Redaction.MaxCachedNameLength) + ">P";
+            const int Iterations = 1000;
+
+            // The first call may log that the name is too long to cache.
+            var redacted = redaction.IsRedactedKeyword(name);
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < Iterations; i++)
+            {
+                redacted |= redaction.IsRedactedKeyword(name);
+            }
+
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            redacted.Should().BeFalse();
             allocated.Should().Be(0);
         }
 #endif
@@ -410,6 +434,40 @@ namespace Datadog.Trace.Tests.Debugger
             redaction.IsRedactedKeyword(identifier).Should().BeTrue();
             redaction.IsRedactedKeyword(identifier.ToUpperInvariant()).Should().BeTrue();
             redaction.IsRedactedKeyword(identifier + "x").Should().BeFalse();
+            redaction.IsRedactedKeyword("<" + identifier + ">P").Should().BeTrue();
+            redaction.IsRedactedDataKey("<>3__" + identifier).Should().BeTrue();
+        }
+
+        [Theory]
+        [InlineData("<password>k__BackingField", true)]
+        [InlineData("<password>P", true)]
+        [InlineData("<Password>i__Field", true)]
+        [InlineData("<password>5__2", true)]
+        [InlineData("<name>k__BackingField", false)]
+        [InlineData("<>3__password", true)]
+        [InlineData("<>3__name", false)]
+        [InlineData("<>3__", false)]
+        [InlineData("<password", false)]
+        [InlineData("password>P", false)]
+        [InlineData("<>", false)]
+        [InlineData("<", false)]
+        public void IsRedacted_CompilerGeneratedName_IsCheckedBySourceName(string name, bool expected)
+        {
+            var redaction = new Redaction();
+
+            redaction.IsRedactedKeyword(name).Should().Be(expected);
+            redaction.IsRedactedDataKey(name).Should().Be(expected);
+        }
+
+        [Fact]
+        public void IsRedactedKeyword_StateMachineFieldWithoutSourceName_IsNotCheckedBySuffix()
+        {
+            var redaction = new Redaction();
+            redaction.SetConfig(["state", "current"], [], []);
+
+            redaction.IsRedactedKeyword("<>1__state").Should().BeFalse();
+            redaction.IsRedactedKeyword("<>2__current").Should().BeFalse();
+            redaction.IsRedactedKeyword("<>3__state").Should().BeTrue();
         }
 
         [Fact]

@@ -511,9 +511,10 @@ namespace Datadog.Trace.Debugger.Snapshots
         /// </summary>
         internal bool IsRedactedDataKey(string? key) => IsRedactedName(key, ref _dataKeyCache);
 
-        internal bool CheckForRedactedKeyword(string keyword)
+        internal bool CheckForRedactedKeyword(string name)
         {
-            return TryNormalize(keyword, _maxKeywordLength, out var result) && _redactKeywords.Contains(result);
+            return NormalizesToRedactedKeyword(name, 0, name.Length) ||
+                   (TryGetCompilerGeneratedSourceName(name, out var start, out var length) && NormalizesToRedactedKeyword(name, start, length));
         }
 
         internal bool ShouldRedact(string name, Type type, out RedactionReason redactionReason)
@@ -539,20 +540,21 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         private static string Normalize(string identifier)
         {
-            TryNormalize(identifier, int.MaxValue, out var result);
+            TryNormalize(identifier, 0, identifier.Length, int.MaxValue, out var result);
             return result;
         }
 
         /// <summary>
-        /// Lowercases <paramref name="identifier"/> and removes separator characters. Returns false, without
-        /// allocating, when the result would be longer than <paramref name="maxLength"/>.
+        /// Lowercases the <paramref name="length"/> chars of <paramref name="identifier"/> from <paramref name="start"/> and removes
+        /// separator characters. Returns false, without allocating, when the result would be longer than <paramref name="maxLength"/>.
         /// </summary>
-        private static bool TryNormalize(string identifier, int maxLength, out string result)
+        private static bool TryNormalize(string identifier, int start, int length, int maxLength, out string result)
         {
             result = identifier;
+            var end = start + length;
             var normalizedLength = 0;
             var needsNormalization = false;
-            for (var i = 0; i < identifier.Length; i++)
+            for (var i = start; i < end; i++)
             {
                 var c = identifier[i];
                 if (IsRemovableChar(c))
@@ -571,20 +573,25 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             if (!needsNormalization)
             {
+                if (length != identifier.Length)
+                {
+                    result = identifier.Substring(start, length);
+                }
+
                 return true;
             }
 
             if (normalizedLength <= MaxStackAllocChars)
             {
                 Span<char> buffer = stackalloc char[normalizedLength];
-                result = WriteNormalized(identifier, buffer);
+                result = WriteNormalized(identifier, start, length, buffer);
             }
             else
             {
                 var rented = ArrayPool<char>.Shared.Rent(normalizedLength);
                 try
                 {
-                    result = WriteNormalized(identifier, rented.AsSpan(0, normalizedLength));
+                    result = WriteNormalized(identifier, start, length, rented.AsSpan(0, normalizedLength));
                 }
                 finally
                 {
@@ -599,10 +606,11 @@ namespace Datadog.Trace.Debugger.Snapshots
         /// Writes the chars that <see cref="TryNormalize"/> counted, with the same predicate, into <paramref name="buffer"/>,
         /// which must be exactly that long.
         /// </summary>
-        private static string WriteNormalized(string identifier, Span<char> buffer)
+        private static string WriteNormalized(string identifier, int start, int length, Span<char> buffer)
         {
             var written = 0;
-            for (var i = 0; i < identifier.Length; i++)
+            var end = start + length;
+            for (var i = start; i < end; i++)
             {
                 var c = identifier[i];
                 if (!IsRemovableChar(c))
@@ -622,6 +630,30 @@ namespace Datadog.Trace.Debugger.Snapshots
         private static bool IsRemovableChar(char c)
         {
             return c is '_' or '-' or '$' or '@';
+        }
+
+        // A compiler-generated field keeps the source name in angle brackets: <Name>k__BackingField (auto-property),
+        // <name>P (primary constructor parameter), <Name>i__Field (anonymous type) and <name>5__2 (hoisted local). The
+        // copy of an iterator parameter, <>3__name, has it after the prefix instead.
+        private static bool TryGetCompilerGeneratedSourceName(string name, out int start, out int length)
+        {
+            const string IteratorParameterCopyPrefix = "<>3__";
+            if (name.StartsWithOrdinal(IteratorParameterCopyPrefix))
+            {
+                start = IteratorParameterCopyPrefix.Length;
+                length = name.Length - start;
+                return length > 0;
+            }
+
+            start = 1;
+            var end = name.Length > 2 && name[0] == '<' ? name.IndexOf('>', 1) : -1;
+            length = end - start;
+            return end > start;
+        }
+
+        private bool NormalizesToRedactedKeyword(string identifier, int start, int length)
+        {
+            return TryNormalize(identifier, start, length, _maxKeywordLength, out var result) && _redactKeywords.Contains(result);
         }
 
         private bool IsRedactedName(string? name, ref RedactionCache<string> cacheField)
