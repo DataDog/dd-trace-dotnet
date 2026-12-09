@@ -738,9 +738,10 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        command: "Clean CompileManagedLoader BuildNativeTracerHome CompileNativeLoaderNativeTests RunNativeLoaderNativeTests BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
+        command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 20
+        apiKey: $(DD_LOGGER_DD_API_KEY)
+        timeoutInMinutesForRunCommand: 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux tracer home artifact
@@ -753,6 +754,10 @@ stages:
     - publish: $(symbols)
       displayName: Upload linux tracer symbols
       artifact: linux-tracer-symbols-$(artifactSuffix)
+
+    - publish: artifacts/build_data/tests
+      displayName: publish tracer and native loader test results
+      artifact: build_linux_tracer_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
 
 - stage: build_arm64_tracer_r2r
   dependsOn: [merge_commit_id]
@@ -782,9 +787,10 @@ stages:
         build: true
         target: builder
         baseImage: ubuntu
-        command: "Clean CompileManagedLoader BuildNativeTracerHome BuildManagedTracerHomeR2R ExtractDebugInfoLinux"
+        command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests BuildManagedTracerHomeR2R ExtractDebugInfoLinux"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 20
+        apiKey: $(DD_LOGGER_DD_API_KEY)
+        timeoutInMinutesForRunCommand: 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux tracer home artifact
@@ -797,6 +803,10 @@ stages:
     - publish: $(symbols)
       displayName: Upload linux tracer symbols
       artifact: linux-tracer-symbols-linux-arm64-r2r
+
+    - publish: artifacts/build_data/tests
+      displayName: publish tracer test results
+      artifact: build_linux_tracer_unit_tests_results_linux-arm64-r2r_$(System.JobAttempt)
 
 - stage: build_arm64_profiler
   dependsOn: [merge_commit_id]
@@ -833,9 +843,11 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        command: "Clean BuildProfilerHome ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
+        # We only need the native wrapper for the unit tests but we do not want to publish it (universal binary)
+        command: "Clean BuildProfilerHome CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 15
+        apiKey: $(DD_LOGGER_DD_API_KEY)
+        timeoutInMinutesForRunCommand: 40
 
     - publish: $(System.DefaultWorkingDirectory)/artifacts/profiler-build
       displayName: Uploading linux profiler output build folder
@@ -848,6 +860,10 @@ stages:
     - publish: $(symbols)
       displayName: Upload linux profiler symbols
       artifact: linux-profiler-symbols-$(artifactSuffix)
+
+    - publish: profiler/build_data/tests
+      displayName: publish profiler test results
+      artifact: build_linux_profiler_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
 
 - stage: build_arm64_universal
   dependsOn: [merge_commit_id]
