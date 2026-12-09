@@ -380,15 +380,24 @@ namespace Datadog.Trace.Activity.Handlers
         }
 
         /// <summary>
-        /// Records the activity_created metric. Every Activity start we receive must be recorded exactly once,
-        /// whether it's converted to a span or ignored, so the ID-format distribution covers all observed Activities.
+        /// Records the activity_created metric for an Activity start that is converted to a span, or ignored by
+        /// source or operation name. Starts from disabled sources, or with an invalid ID, are not recorded.
         /// </summary>
         internal static void RecordActivityCreated<T>(T activity, MetricTags.ActivityHandling handling)
             where T : IActivity
         {
             // Reparenting only rewrites TraceId when it's already set, so this reflects the Activity's original ID format
             var idType = StringUtil.IsNullOrEmpty(activity.TraceId) ? MetricTags.ActivityIdType.Hierarchical : MetricTags.ActivityIdType.W3C;
-            TelemetryFactory.Metrics.RecordCountActivityCreated(idType, _defaultIdType, ActivityShapeCache<T>.Shape, handling);
+
+            // The shape is set before any listener is created, so None is unreachable once we receive Activities
+            var shape = ActivityListener.Shape switch
+            {
+                ActivityShape.Activity6 => MetricTags.ActivityShape.Activity6,
+                ActivityShape.Activity5 => MetricTags.ActivityShape.Activity5,
+                _ => MetricTags.ActivityShape.Activity,
+            };
+
+            TelemetryFactory.Metrics.RecordCountActivityCreated(idType, _defaultIdType, shape, handling);
         }
 
         internal static void SetActivityFormat(IActivityFormat activityFormat)
@@ -603,16 +612,6 @@ namespace Datadog.Trace.Activity.Handlers
                 MissedStop = missedStop;
                 Iterated = iterated;
             }
-        }
-
-        // The duck-type shape is fixed per T, so compute it once per generic instantiation
-        private static class ActivityShapeCache<T>
-            where T : IActivity
-        {
-            public static readonly MetricTags.ActivityShape Shape =
-                typeof(IActivity6).IsAssignableFrom(typeof(T)) ? MetricTags.ActivityShape.Activity6
-                : typeof(IActivity5).IsAssignableFrom(typeof(T)) ? MetricTags.ActivityShape.Activity5
-                : MetricTags.ActivityShape.Activity;
         }
     }
 }

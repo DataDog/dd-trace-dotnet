@@ -35,6 +35,8 @@ namespace Datadog.Trace.Activity
         // Set once in Initialize() and never reset, so GetCurrentActivity() keeps working after StopListeners()
         private static ActivityShape _shape;
 
+        internal static ActivityShape Shape => _shape;
+
         public static bool IsRunning
         {
             get
