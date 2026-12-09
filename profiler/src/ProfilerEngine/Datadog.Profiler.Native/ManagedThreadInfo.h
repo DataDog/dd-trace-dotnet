@@ -48,7 +48,21 @@ enum class ContentionType {
 struct ManagedThreadInfo : public IThreadInfo
 {
 private:
-    ManagedThreadInfo(ThreadID clrThreadId, ICorProfilerInfo4* pCorProfilerInfo, DWORD osThreadId, HANDLE osThreadHandle, shared::WSTRING pThreadName);
+#if defined(_WINDOWS) && defined(_WIN64)
+    class ThreadAPI
+    {
+    public:
+        virtual ~ThreadAPI() = default;
+        virtual DWORD Suspend(HANDLE thread) const = 0;
+        virtual DWORD Resume(HANDLE thread) const = 0;
+        virtual BOOL GetContext(HANDLE thread, CONTEXT* context) const = 0;
+    };
+
+    friend class WindowsManagedThreadInfoTest;
+    static const ThreadAPI& GetDefaultThreadAPI();
+    ManagedThreadInfo(ThreadID clrThreadId, ICorProfilerInfo4* pCorProfilerInfo, const ThreadAPI& threadAPI);
+#endif
+
     static std::uint32_t GenerateProfilerThreadInfoId();
 
 public:
@@ -82,6 +96,11 @@ public:
     inline void GetDeadlocksCount(std::uint64_t* deadlockDetectionsTotalCount,
                                   std::uint64_t* deadlockDetectionsInAggregationPeriodCount,
                                   std::uint64_t* usedDeadlockDetectionsAggregationPeriodIndex) const;
+
+#if defined(_WINDOWS) && defined(_WIN64)
+    bool Suspend();
+    HRESULT Resume();
+#endif
 
     inline bool IsDestroyed();
     inline void SetThreadDestroyed();
@@ -156,6 +175,12 @@ private:
     std::uint64_t _deadlockTotalCount;
     std::uint64_t _deadlockInPeriodCount;
     std::uint64_t _deadlockDetectionPeriod;
+
+#if defined(_WINDOWS) && defined(_WIN64)
+    const ThreadAPI& _threadAPI;
+    // The handle used for the suspend increment we still need to release.
+    HANDLE _suspendedThreadHandle{nullptr};
+#endif
 
     bool _isThreadDestroyed;
 
