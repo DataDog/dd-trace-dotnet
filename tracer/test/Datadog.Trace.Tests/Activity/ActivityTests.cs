@@ -200,6 +200,49 @@ namespace Datadog.Trace.Tests
             Tracer.Instance.ActiveScope.Should().BeNull();
         }
 
+#if NET5_0_OR_GREATER
+        [Fact]
+        public async Task ActivitySourceActivity_CreatesSpan()
+        {
+            await using var tracer = TracerHelper.CreateWithFakeAgent(new TracerSettings());
+            Tracer.UnsafeSetTracerInstance(tracer);
+
+            using var source = new SD.ActivitySource("ActivityTests.CustomSource");
+            using (var activity = source.StartActivity("Custom source activity"))
+            {
+                activity.Should().NotBeNull();
+                Tracer.Instance.ActiveScope.Should().NotBeNull();
+                Tracer.Instance.ActiveScope!.Span.OperationName.Should().Be("Custom source activity");
+            }
+
+            Tracer.Instance.ActiveScope.Should().BeNull();
+        }
+
+        [Theory]
+        [InlineData("Npgsql")]
+        [InlineData("Microsoft.AspNetCore")]
+        [InlineData("Grpc.Net.Client")]
+        public async Task IgnoredActivitySourceActivity_IsReparentedWithoutCreatingSpan(string sourceName)
+        {
+            await using var tracer = TracerHelper.CreateWithFakeAgent(new TracerSettings());
+            Tracer.UnsafeSetTracerInstance(tracer);
+
+            using var source = new SD.ActivitySource(sourceName);
+            using var scope = Tracer.Instance.StartActive("Outer operation");
+            var span = (Span)scope.Span;
+
+            using (var activity = source.StartActivity("Ignored activity"))
+            {
+                activity.Should().NotBeNull();
+                Tracer.Instance.ActiveScope.Should().BeSameAs(scope, "ignored activities should not create spans");
+                activity!.TraceId.ToString().Should().Be(span.Context.RawTraceId);
+                activity.ParentSpanId.ToString().Should().Be(span.Context.RawSpanId);
+            }
+
+            Tracer.Instance.ActiveScope.Should().BeSameAs(scope);
+        }
+#endif
+
         public class ActivityFixture : IDisposable
         {
 #if (NETCOREAPP2_0_OR_GREATER || NETFRAMEWORK) && !NET5_0_OR_GREATER

@@ -28,8 +28,29 @@ namespace Datadog.Trace.Activity.Handlers
             // Quartz handlers
             new QuartzActivityHandler(),
 
+            // Activities created without an ActivitySource, which are handled by operation name
+            new NoSourceActivityHandler(),
+
             // The default handler catches an activity and creates a datadog span from it.
             new DefaultActivityHandler(),
         };
+
+        /// <summary>
+        /// Gets the handler for <paramref name="sourceName"/>: the first handler in <see cref="Handlers"/> that
+        /// listens to it, or <see langword="null"/> if the source is disabled.
+        /// </summary>
+        internal static IActivityHandler? GetHandler(string sourceName, string? version)
+        {
+            foreach (var handler in Handlers)
+            {
+                if (handler.ShouldListenTo(sourceName, version))
+                {
+                    return handler is DisableActivityHandler ? null : handler;
+                }
+            }
+
+            // Unreachable, as the default handler listens to everything
+            return null;
+        }
     }
 }

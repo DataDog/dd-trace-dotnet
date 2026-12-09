@@ -8,10 +8,9 @@
 using System;
 using System.Threading.Tasks;
 using Datadog.Trace.Activity;
-using Datadog.Trace.Activity.DuckTypes;
+using Datadog.Trace.Activity.Handlers;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
-using Datadog.Trace.DuckTyping;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using FluentAssertions;
@@ -38,11 +37,11 @@ public class ActivityStatusWiringTests
             Sample = (ref SD.ActivityCreationOptions<SD.ActivityContext> _) => SD.ActivitySamplingResult.AllData,
         };
         SD.ActivitySource.AddActivityListener(listener);
-        ActivityListenerHandler.OnActivitySourceShouldListenTo(source.DuckCast<IActivitySource>());
 
-        // The same delegates ActivityListener.Initialize() emits for the Activity6 shape
-        var onStarted = (Action<SD.Activity>)ActivityListenerDelegatesBuilder.CreateOnActivityStartedDelegate(typeof(SD.Activity), ActivityShape.Activity6);
-        var onStopped = (Action<SD.Activity>)ActivityListenerDelegatesBuilder.CreateOnActivityStoppedDelegate(typeof(SD.Activity), ActivityShape.Activity6);
+        // The same delegates ActivityListener.Initialize() emits for the Activity6 shape, bound to the default handler
+        var handler = new DefaultActivityHandler();
+        var onStarted = (Action<SD.Activity>)ActivityListenerDelegatesBuilder.CreateOnActivityStartedDelegate(typeof(SD.Activity), ActivityShape.Activity6, handler);
+        var onStopped = (Action<SD.Activity>)ActivityListenerDelegatesBuilder.CreateOnActivityStoppedDelegate(typeof(SD.Activity), ActivityShape.Activity6, handler);
 
         using var activity = source.StartActivity("operation")!;
         onStarted(activity);
