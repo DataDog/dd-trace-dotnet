@@ -368,7 +368,6 @@ stages:
     - publish: artifacts/build_data/tests
       displayName: publish tracer and native loader test results
       artifact: build_windows_tracer_unit_tests_results_$(System.JobAttempt)
-      # Upload the reports even when a test fails; the folder won't exist if the build fails first
       condition: succeededOrFailed()
       continueOnError: true
 
@@ -413,7 +412,6 @@ stages:
     - publish: profiler/build_data/tests
       displayName: publish profiler test results
       artifact: build_windows_profiler_unit_tests_results_$(System.JobAttempt)
-      # Upload the reports even when a test fails; the folder won't exist if the build fails first
       condition: succeededOrFailed()
       continueOnError: true
 
@@ -472,7 +470,6 @@ stages:
     - publish: artifacts/build_data/tests
       displayName: publish tracer and native loader test results
       artifact: build_linux_tracer_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
-      # Upload the reports even when a test fails; the folder won't exist if the build fails first
       condition: succeededOrFailed()
       continueOnError: true
 
@@ -523,7 +520,6 @@ stages:
         - publish: artifacts/build_data/tests
           displayName: publish tracer test results
           artifact: build_linux_tracer_unit_tests_results_linux-x64-r2r_$(System.JobAttempt)
-          # Upload the reports even when a test fails; the folder won't exist if the build fails first
           condition: succeededOrFailed()
           continueOnError: true
 
@@ -617,7 +613,6 @@ stages:
     - publish: profiler/build_data/tests
       displayName: publish profiler test results
       artifact: build_linux_profiler_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
-      # Upload the reports even when a test fails; the folder won't exist if the build fails first
       condition: succeededOrFailed()
       continueOnError: true
 
@@ -773,7 +768,6 @@ stages:
     - publish: artifacts/build_data/tests
       displayName: publish tracer and native loader test results
       artifact: build_linux_tracer_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
-      # Upload the reports even when a test fails; the folder won't exist if the build fails first
       condition: succeededOrFailed()
       continueOnError: true
 
@@ -825,7 +819,6 @@ stages:
     - publish: artifacts/build_data/tests
       displayName: publish tracer test results
       artifact: build_linux_tracer_unit_tests_results_linux-arm64-r2r_$(System.JobAttempt)
-      # Upload the reports even when a test fails; the folder won't exist if the build fails first
       condition: succeededOrFailed()
       continueOnError: true
 
@@ -895,7 +888,6 @@ stages:
     - publish: profiler/build_data/tests
       displayName: publish profiler test results
       artifact: build_linux_profiler_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
-      # Upload the reports even when a test fails; the folder won't exist if the build fails first
       condition: succeededOrFailed()
       continueOnError: true
 
