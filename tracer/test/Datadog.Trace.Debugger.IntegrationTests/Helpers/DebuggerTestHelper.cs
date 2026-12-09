@@ -78,8 +78,7 @@ internal static class DebuggerTestHelper
             }
         });
 
-        // Tests may call the sample right away, so return only once it accepts requests.
-        // The time bound is for a sample that hangs before it listens, which no line reports.
+        // Return once the sample accepts requests. The timeout only catches a sample that hangs before it listens.
         if (await Task.WhenAny(listening.Task, processHelper.Task, Task.Delay(TimeSpan.FromSeconds(60))) != listening.Task)
         {
             var exited = process.HasExited;

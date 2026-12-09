@@ -2038,19 +2038,16 @@ HRESULT DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe(
         return E_UNEXPECTED; // We do not fail the whole instrumentation as there could be Line Probes that we want to emit. They do not suffer from the absence of the IsReEntry field.
     }
 
-    // A call that is already suspended at an `await` when the probe is installed must not open a span at its next
-    // resume: on a method that never returns, that span would never close. In a C# async method, `<>1__state` is -1
-    // only when MoveNext is entered for a call's first time, so BeginSpan runs only then. Other compilers keep the old
-    // behavior.
+    // BeginSpan only on a call's first MoveNext (`<>1__state == -1` in C#). A call already suspended when the probe is
+    // installed would otherwise open a span at its resume, which never closes if the method never returns.
     const mdFieldDef stateFieldTok = debuggerTokens->GetAsyncStateMachineStateFieldToken(caller->type.id);
     if (stateFieldTok == mdFieldDefNil)
     {
         static std::atomic_bool loggedMissingStateField{false};
         if (!loggedMissingStateField.exchange(true))
         {
-            Logger::Info("DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe: The state machine has no int32 "
-                         "`<>1__state` field, so async span probes on it also begin on resumed calls. Later methods "
-                         "like this are not logged. module id:",
+            Logger::Info("DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe: no int32 `<>1__state` field, so the span "
+                         "also begins on resumed calls (logged once). module id:",
                          moduleId, " method: ", caller->type.name, ".", caller->name);
         }
     }
@@ -2135,7 +2132,7 @@ HRESULT DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe(
     const auto& beginMethodTryLeaveInstr = rewriterWrapper.CreateInstr(CEE_LEAVE_S);
     if (skipBeginSpanInstr != nullptr)
     {
-        // Branch to the `leave` inside the try block: branching straight past the handler would exit the try illegally.
+        // Branch to the try's own `leave`: branching out of a try block is illegal.
         skipBeginSpanInstr->m_pTarget = beginMethodTryLeaveInstr;
     }
 

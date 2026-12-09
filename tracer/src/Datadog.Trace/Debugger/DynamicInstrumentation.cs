@@ -522,6 +522,9 @@ namespace Datadog.Trace.Debugger
                            .Select(probeId => new NativeRemoveProbeRequest(probeId));
 
                         _instrumentProbes([], [], [], revertProbes.ToArray());
+
+                        // Removing a span probe can lift the error of another span probe on the same method
+                        _probeStatusPoller.ScheduleNextPollInOneSecond();
                     }
                 }
                 finally

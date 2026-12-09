@@ -459,8 +459,7 @@ void DebuggerProbesInstrumentationRequester::RemoveProbes(debugger::DebuggerRemo
                         Logger::Debug("Removed from the method handler Probe Id: ", probeIdToRemove);
                     }
 
-                    // Removing the applied span probe applies the next one on this method. Lift that one's error here:
-                    // the rewrite that applies it waits for the method's next call.
+                    // The next span probe is applied now. Lift its error here: its rewrite waits for the next call.
                     if (appliedSpanProbe != nullptr && appliedSpanProbe->probeId == probeIdToRemove)
                     {
                         const auto nextSpanProbe = debuggerMethodHandler->GetAppliedSpanProbe();
@@ -873,16 +872,10 @@ int DebuggerProbesInstrumentationRequester::GetProbesStatuses(WCHAR** probeIds, 
         std::shared_ptr<ProbeMetadata> probeMetadata;
         if (ProbesMetadataTracker::Instance()->TryGetMetadata(probeId, probeMetadata))
         {
-            if (probeMetadata->status == ProbeStatus::_ERROR)
-            {
-                probeStatuses[probeStatusesCount] = {probeMetadata->probeId.c_str(),
-                                                     probeMetadata->errorMessage.c_str(), probeMetadata->status};
-            }
-            else
-            {
-                probeStatuses[probeStatusesCount] = {probeMetadata->probeId.c_str(), /* errorMessage */ nullptr,
-                                                     probeMetadata->status};
-            }
+            // Read the status once: a span probe's error can be lifted between two reads
+            const auto status = probeMetadata->status;
+            const WCHAR* errorMessage = status == ProbeStatus::_ERROR ? probeMetadata->errorMessage.c_str() : nullptr;
+            probeStatuses[probeStatusesCount] = {probeMetadata->probeId.c_str(), errorMessage, status};
             probeStatusesCount++;
         }
         else

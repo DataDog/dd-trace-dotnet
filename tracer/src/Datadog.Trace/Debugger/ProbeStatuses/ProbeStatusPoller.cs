@@ -221,7 +221,7 @@ namespace Datadog.Trace.Debugger.ProbeStatuses
             }
         }
 
-        private void ScheduleNextPollInOneSecond()
+        public void ScheduleNextPollInOneSecond()
         {
             lock (_locker)
             {
@@ -256,13 +256,6 @@ namespace Datadog.Trace.Debugger.ProbeStatuses
                 foreach (var rmProbe in removedProbes)
                 {
                     _diagnosticsSink.Remove(rmProbe);
-                }
-
-                // A removal can change the status of a probe that stays: a span probe rejected because the removed
-                // one was on the same method is no longer an error.
-                if (_probes.Count != 0)
-                {
-                    ScheduleNextPollInOneSecond();
                 }
             }
         }

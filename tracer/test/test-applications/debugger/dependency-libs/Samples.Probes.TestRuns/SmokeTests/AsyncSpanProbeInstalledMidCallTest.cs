@@ -4,9 +4,8 @@ using System.Threading.Tasks;
 namespace Samples.Probes.TestRuns.SmokeTests
 {
     /// <summary>
-    /// The first run starts a call to <see cref="Method"/> and leaves it suspended at its await.
-    /// The second run releases that call, then makes a new call that also awaits before returning.
-    /// A span probe installed between the two runs should give a span to the new call only.
+    /// The first run leaves a call to <see cref="Method"/> suspended; the second releases it and makes a new call.
+    /// A span probe installed between the runs should give a span to the new call only.
     /// </summary>
     public class AsyncSpanProbeInstalledMidCallTest : IAsyncRun
     {

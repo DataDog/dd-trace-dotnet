@@ -44,7 +44,7 @@ namespace debugger
                                               const mdMethodDef methodId, int& probeIndex);
         bool SetProbeStatus(const shared::WSTRING& probeId, ProbeStatus newStatus);
         bool SetErrorProbeStatus(const shared::WSTRING& probeId, const shared::WSTRING& errorMessage);
-        // ERROR is otherwise final. This lifts it back to INSTALLED only when its message is `errorMessage`.
+        // Lifts ERROR, otherwise final, back to INSTALLED if its message is `errorMessage`.
         bool ClearErrorProbeStatus(const shared::WSTRING& probeId, const shared::WSTRING& errorMessage);
         int RemoveProbes(const std::vector<shared::WSTRING>& probes);
         int GetInstrumentedMethodIndex(const ModuleID moduleId, const mdMethodDef methodId);

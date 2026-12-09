@@ -1743,6 +1743,10 @@ public class DynamicInstrumentationTests
             return [];
         }
 
+        public void ScheduleNextPollInOneSecond()
+        {
+        }
+
         public void Dispose()
         {
         }
