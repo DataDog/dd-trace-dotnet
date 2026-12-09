@@ -391,8 +391,6 @@ TEST(DataflowTests, NothingIsResolvedWhenTheProfilerQueryInterfaceFailed)
 
 TEST(DataflowTests, AspectsModuleIsBuiltFromItsLoadTimeInfo)
 {
-    // Querying Datadog.Trace.dll through the profiling API from a JIT callback, while its own code runs, faulted
-    // inside GetModuleInfo2 (APPSEC-72301). Everything Dataflow needs was already known when it loaded.
     DataflowWithRejitHandler test;
     test.handler->RegisterModule(aspectsModuleId);
 
@@ -411,7 +409,6 @@ TEST(DataflowTests, PreloadedAspectsModuleIsBuiltFromItsLoadTimeInfo)
     // With managed activation Dataflow is created after Datadog.Trace.dll loaded, so it sits in the preload list
     // and is drained from another module's ModuleLoadFinished.
     DataflowWithRejitHandler test({aspectsModuleId});
-    test.handler->RegisterModule(aspectsModuleId);
 
     test.dataflow->ModuleLoaded(LiveModule(99));
 
@@ -423,8 +420,6 @@ TEST(DataflowTests, PreloadedAspectsModuleIsBuiltFromItsLoadTimeInfo)
 
 TEST(DataflowTests, AspectsModuleIsNotResolvedAfterItUnloads)
 {
-    // ModuleUnloadStarted invalidates the module's lifetime before the profiler forgets its ModuleID, so a JIT
-    // callback can still be handed the old ID.
     DataflowWithRejitHandler test;
     test.handler->RegisterModule(aspectsModuleId);
     test.handler->RemoveModule(aspectsModuleId);
@@ -440,7 +435,6 @@ TEST(DataflowTests, AspectsModuleThatNeverLoadedIsNotResolved)
     EXPECT_EQ(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
     EXPECT_EQ(0, test.mockProfiler.getModuleInfo2CallCount);
 
-    // Not cached as a failure: the ID can be reused by a module that loads later.
     test.handler->RegisterModule(aspectsModuleId);
     EXPECT_NE(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
 }

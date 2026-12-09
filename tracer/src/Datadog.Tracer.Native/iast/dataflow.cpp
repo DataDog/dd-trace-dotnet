@@ -699,6 +699,7 @@ ModuleInfo* Dataflow::GetAspectsModule(AppDomainID id)
 ModuleInfo* Dataflow::ResolveAspectsModule(ModuleID moduleId)
 {
     CSGUARD(_cs);
+    // Already resolved modules skip the lifetime lookup below.
     auto found = _modules.find(moduleId);
     if (found != _modules.end())
     {

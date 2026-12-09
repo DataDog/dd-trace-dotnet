@@ -1335,6 +1335,9 @@ HRESULT STDMETHODCALLTYPE CorProfiler::ModuleUnloadStarted(ModuleID module_id)
         return S_OK;
     }
 
+    // Before Dataflow drops the module, so it cannot be rebuilt from its load info afterwards.
+    managed_profiler_load_infos.Get()->erase(module_id);
+
     if (_dataflow != nullptr)
     {
         _dataflow->ModuleUnloaded(module_id);
@@ -1364,7 +1367,6 @@ HRESULT STDMETHODCALLTYPE CorProfiler::ModuleUnloadStarted(ModuleID module_id)
             }
         }
     }
-    managed_profiler_load_infos.Get()->erase(module_id);
 
     // Do not query CLR metadata here; ModuleUnloadStarted can run after module state is partially torn down.
     DBG("ModuleUnloadStarted: ", module_id);
