@@ -8,12 +8,10 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Debugger;
 using Datadog.Trace.Debugger.Configurations.Models;
@@ -22,13 +20,15 @@ using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Models;
 using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.Telemetry.Metrics;
-using Datadog.Trace.Vendors.Newtonsoft.Json;
 using FluentAssertions;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using VerifyTests;
 using VerifyXunit;
 using Xunit;
 using Xunit.Abstractions;
+using static Datadog.Trace.Tests.Debugger.DebuggerSnapshotSerializerGuardrailTests;
+using static Datadog.Trace.Tests.Debugger.DebuggerSnapshotSerializerPrimitiveArrayTests;
 
 #pragma warning disable CS0414
 
@@ -247,16 +247,14 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void Limits_BoundedCaptureCollectionResultCanceledBeforeVisitingAllItems_SetsTimeoutReason()
+        public void Limits_BoundedCaptureCollectionResultTimedOutBeforeVisitingAllItems_SetsTimeoutReason()
         {
-            using var cts = new CancellationTokenSource();
+            var budget = CreateTestBudget();
             var result = new BoundedCaptureCollectionResult<object>([1, 2], wasTruncated: true, isDictionary: false);
 
-            var collectionJson = SerializeCollection(new CancelingCollection([1, 2], cancelAfterVisitedItems: 1, cts), maxCollectionSize: 10, collectionCount: result.Count, wasTruncated: result.WasTruncated, cts: cts);
+            var collectionJson = SerializeCollection(new TimingOutCollection([1, 2], timeOutOnItem: 1, budget), maxCollectionSize: 10, collectionCount: result.Count, wasTruncated: result.WasTruncated, budget);
 
-            Assert.Equal(2, collectionJson["size"]?.Value<int>());
-            Assert.Equal(1, collectionJson["elements"]?.Value<JArray>()?.Count);
-            Assert.Equal("timeout", collectionJson["notCapturedReason"]?.Value<string>());
+            collectionJson.ToString(Formatting.None).Should().Be("""{"type":"BoundedTestCollection","size":2,"elements":[{"type":"Int32","value":"1"}],"notCapturedReason":"timeout"}""");
         }
 
         [Fact]
@@ -272,25 +270,22 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void Limits_CollectionCanceledBeforeVisitingAllItems_SetsTimeoutReason()
+        public void Limits_CollectionTimedOutBeforeVisitingAllItems_SetsTimeoutReason()
         {
-            using var cts = new CancellationTokenSource();
-            var collectionJson = SerializeCollection(new CancelingCollection([1, 2, 3], cancelAfterVisitedItems: 2, cts), maxCollectionSize: 10, cts, out var incompleteReasons);
+            var budget = CreateTestBudget();
+            var collectionJson = SerializeCollection(new TimingOutCollection([1, 2, 3], timeOutOnItem: 2, budget), maxCollectionSize: 10, budget, out var incompleteReasons);
 
-            Assert.Equal("timeout", collectionJson["notCapturedReason"]?.Value<string>());
-            Assert.Equal(2, collectionJson["elements"]?.Value<JArray>()?.Count);
-            Assert.NotEqual(0u, incompleteReasons & (1u << (int)MetricTags.DebuggerCaptureIncompleteReason.Timeout));
+            collectionJson.ToString(Formatting.None).Should().Be("""{"type":"BoundedTestCollection","size":3,"elements":[{"type":"Int32","value":"1"},{"type":"Int32","value":"2"}],"notCapturedReason":"timeout"}""");
+            HasReason(incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Timeout).Should().BeTrue();
         }
 
         [Fact]
-        public void Limits_CollectionCanceledAfterVisitingAllItems_DoesNotSetTimeoutReason()
+        public void Limits_CollectionTimedOutOnLastItem_DoesNotSetCollectionTimeoutReason()
         {
-            using var cts = new CancellationTokenSource();
-            var collectionJson = SerializeCollection(new CancelingCollection([1, null, 2], cancelAfterVisitedItems: 3, cts), maxCollectionSize: 10, cts);
+            var budget = CreateTestBudget();
+            var collectionJson = SerializeCollection(new TimingOutCollection([1, null, 2], timeOutOnItem: 3, budget), maxCollectionSize: 10, budget);
 
-            Assert.Equal(3, collectionJson["size"]?.Value<int>());
-            Assert.Equal(2, collectionJson["elements"]?.Value<JArray>()?.Count);
-            Assert.Null(collectionJson["notCapturedReason"]);
+            collectionJson.ToString(Formatting.None).Should().Be("""{"type":"BoundedTestCollection","size":3,"elements":[{"type":"Int32","value":"1"},{"type":"Int32","value":"2"}]}""");
         }
 
         [Fact]
@@ -526,6 +521,23 @@ namespace Datadog.Trace.Tests.Debugger
 
             Assert.Equal("Int32", staticFields["_staticField"]?["type"]?.Value<string>());
             Assert.Equal("0", staticFields["_staticField"]?["value"]?.Value<string>());
+        }
+
+        [Fact]
+        public void StaticFields_AfterEntryBudgetRanOut_AreNotCaptured()
+        {
+            var entry = CaptureStaticFieldsInEntry(typeof(StaticCaptureWithoutCctor), expireEntryBudget: true, out _);
+
+            entry.ToString(Formatting.None).Should().Be("""{"notCapturedReason":"timeout"}""");
+        }
+
+        [Fact]
+        public void StaticFields_PauseTheEntryBudget()
+        {
+            CaptureStaticFieldsInEntry(typeof(StaticCaptureWithoutCctor), expireEntryBudget: false, out var snapshotCreator);
+
+            snapshotCreator.CurrentSerializationBudget.Expire();
+            snapshotCreator.CurrentSerializationBudget.TimedOutNow().Should().BeFalse();
         }
 
         [Fact]
@@ -871,9 +883,11 @@ namespace Datadog.Trace.Tests.Debugger
         {
         }
 
-        private static JObject CaptureStaticFields(Type type)
+        private static JObject CaptureStaticFields(Type type) => (JObject)CaptureStaticFieldsInEntry(type, expireEntryBudget: false, out _)["staticFields"];
+
+        private static JObject CaptureStaticFieldsInEntry(Type type, bool expireEntryBudget, out DebuggerSnapshotCreator snapshotCreator)
         {
-            var snapshotCreator = new DebuggerSnapshotCreator(
+            snapshotCreator = new DebuggerSnapshotCreator(
                 isFullSnapshot: true,
                 Datadog.Trace.Debugger.Expressions.ProbeLocation.Method,
                 hasCondition: false,
@@ -893,92 +907,53 @@ namespace Datadog.Trace.Tests.Debugger
                 argumentsCount: 0);
 
             snapshotCreator.StartEntry();
+            if (expireEntryBudget)
+            {
+                snapshotCreator.CurrentSerializationBudget.Expire();
+            }
+
             snapshotCreator.CaptureStaticFields(ref captureInfo);
             snapshotCreator.EndEntry();
             snapshotCreator.FinalizeSnapshot("Foo", "Bar", "foo");
 
-            return (JObject)JObject.Parse(snapshotCreator.GetSnapshotJson()).SelectToken("debugger.snapshot.captures.entry.staticFields");
+            return (JObject)JObject.Parse(snapshotCreator.GetSnapshotJson()).SelectToken("debugger.snapshot.captures.entry");
         }
 
-        private static JObject SerializeCollection(ICollection collection, int maxCollectionSize, CancellationTokenSource cts = null)
+        private static JObject SerializeCollection(ICollection collection, int maxCollectionSize, StrongBox<SerializationBudget> budget = null)
         {
-            return SerializeCollection(collection, maxCollectionSize, collection.Count, wasTruncated: false, cts);
+            return SerializeCollection(collection, maxCollectionSize, collection.Count, wasTruncated: false, budget);
         }
 
-        private static JObject SerializeCollection(ICollection collection, int maxCollectionSize, CancellationTokenSource cts, out uint incompleteReasons)
+        private static JObject SerializeCollection(ICollection collection, int maxCollectionSize, StrongBox<SerializationBudget> budget, out uint incompleteReasons)
         {
-            return SerializeCollection(collection, maxCollectionSize, collection.Count, wasTruncated: false, cts, out incompleteReasons);
+            return SerializeCollection(collection, maxCollectionSize, collection.Count, wasTruncated: false, budget, out incompleteReasons);
         }
 
-        private static JObject SerializeCollection(IEnumerable collection, int maxCollectionSize, int collectionCount, bool wasTruncated, CancellationTokenSource cts = null)
+        private static JObject SerializeCollection(IEnumerable collection, int maxCollectionSize, int collectionCount, bool wasTruncated, StrongBox<SerializationBudget> budget = null)
         {
-            return SerializeCollection(collection, maxCollectionSize, collectionCount, wasTruncated, cts, out _);
+            return SerializeCollection(collection, maxCollectionSize, collectionCount, wasTruncated, budget, out _);
         }
 
-        private static JObject SerializeCollection(IEnumerable collection, int maxCollectionSize, int collectionCount, bool wasTruncated, CancellationTokenSource cts, out uint incompleteReasons)
+        private static JObject SerializeCollection(IEnumerable collection, int maxCollectionSize, int collectionCount, bool wasTruncated, StrongBox<SerializationBudget> budget, out uint incompleteReasons)
         {
-            var ownsCancellationTokenSource = cts is null;
-            cts ??= new CancellationTokenSource();
+            var limitInfo = new CaptureLimitInfo(
+                MaxReferenceDepth: DebuggerSettings.DefaultMaxDepthToSerialize,
+                MaxCollectionSize: maxCollectionSize,
+                MaxLength: DebuggerSettings.DefaultMaxStringLength,
+                MaxFieldCount: DebuggerSettings.DefaultMaxNumberOfFieldsToCopy);
 
-            try
-            {
-                var serializeEnumerable = typeof(DebuggerSnapshotSerializer).GetMethod("SerializeEnumerable", BindingFlags.NonPublic | BindingFlags.Static);
-                Assert.NotNull(serializeEnumerable);
-                var enumerableInfoType = typeof(DebuggerSnapshotSerializer).GetNestedType("SupportedEnumerableInfo", BindingFlags.NonPublic);
-                Assert.NotNull(enumerableInfoType);
-                var enumerableInfoConstructor = enumerableInfoType!.GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, binder: null, types: [typeof(int), typeof(bool), typeof(bool)], modifiers: null);
-                Assert.NotNull(enumerableInfoConstructor);
-                var enumerableInfo = enumerableInfoConstructor!.Invoke([collectionCount, false, wasTruncated]);
-
-                var limitInfo = new CaptureLimitInfo(
-                    MaxReferenceDepth: DebuggerSettings.DefaultMaxDepthToSerialize,
-                    MaxCollectionSize: maxCollectionSize,
-                    MaxLength: DebuggerSettings.DefaultMaxStringLength,
-                    MaxFieldCount: DebuggerSettings.DefaultMaxNumberOfFieldsToCopy);
-
-                using var stringWriter = new System.IO.StringWriter();
-                using var jsonWriter = new JsonTextWriter(stringWriter);
-                jsonWriter.WriteStartObject();
-                object[] arguments =
-                [
-                    collection,
-                    collection.GetType(),
-                    jsonWriter,
-                    collection,
-                    enumerableInfo,
-                    0,
-                    cts,
-                    limitInfo,
-                    new HashSet<object>(),
-                    0u
-                ];
-                serializeEnumerable!.Invoke(null, arguments);
-                incompleteReasons = (uint)arguments[9];
-                jsonWriter.WriteEndObject();
-
-                return JObject.Parse(stringWriter.ToString());
-            }
-            finally
-            {
-                if (ownsCancellationTokenSource)
-                {
-                    cts.Dispose();
-                }
-            }
+            // A bounded capture result is always serialized as a collection, with the size and truncation it reports.
+            var source = new BoundedTestCollection(collection, collectionCount, wasTruncated);
+            var (json, reasons) = Serialize(source, source.GetType(), limitInfo, fastPathDisabled: false, budget: budget);
+            incompleteReasons = reasons;
+            return (JObject)JObject.Parse(json)["arg"];
         }
 
         private static JObject SerializeWithDepth(object value, int maxReferenceDepth, out uint incompleteReasons)
         {
-            var limitInfo = CreateCaptureLimitInfo(maxReferenceDepth);
-
-            using var stringWriter = new StringWriter();
-            using var jsonWriter = new JsonTextWriter(stringWriter);
-            jsonWriter.WriteStartObject();
-            incompleteReasons = 0;
-            DebuggerSnapshotSerializer.Serialize(value, value.GetType(), "value", jsonWriter, limitInfo, ref incompleteReasons);
-            jsonWriter.WriteEndObject();
-
-            return (JObject)JObject.Parse(stringWriter.ToString())["value"];
+            var (json, reasons) = Serialize(value, value.GetType(), CreateCaptureLimitInfo(maxReferenceDepth), fastPathDisabled: false);
+            incompleteReasons = reasons;
+            return (JObject)JObject.Parse(json)["arg"];
         }
 
         /// <summary>
@@ -1095,20 +1070,24 @@ namespace Datadog.Trace.Tests.Debugger
             _staticCaptureInitializedCount = 0;
         }
 
-        private sealed class CancelingCollection : ICollection
+        private sealed class BoundedTestCollection(IEnumerable items, int count, bool wasTruncated) : IEnumerable, IBoundedCaptureCollectionResult
         {
-            private readonly object[] _items;
-            private readonly int _cancelAfterVisitedItems;
-            private readonly CancellationTokenSource _cts;
+            public int Count => count;
 
-            public CancelingCollection(object[] items, int cancelAfterVisitedItems, CancellationTokenSource cts)
-            {
-                _items = items;
-                _cancelAfterVisitedItems = cancelAfterVisitedItems;
-                _cts = cts;
-            }
+            public bool WasTruncated => wasTruncated;
 
-            public int Count => _items.Length;
+            public bool IsDictionary => false;
+
+            public IEnumerator GetEnumerator() => items.GetEnumerator();
+        }
+
+        /// <summary>
+        /// Uses up the serialization budget when the enumerator reaches item <paramref name="timeOutOnItem"/> (1-based).
+        /// The serializer still writes that item, and stops at its next clock read.
+        /// </summary>
+        private sealed class TimingOutCollection(object[] items, int timeOutOnItem, StrongBox<SerializationBudget> budget) : ICollection
+        {
+            public int Count => items.Length;
 
             public bool IsSynchronized => false;
 
@@ -1116,50 +1095,19 @@ namespace Datadog.Trace.Tests.Debugger
 
             public void CopyTo(Array array, int index)
             {
-                _items.CopyTo(array, index);
+                items.CopyTo(array, index);
             }
 
             public IEnumerator GetEnumerator()
             {
-                return new CancelingEnumerator(_items, _cancelAfterVisitedItems, _cts);
-            }
-
-            private sealed class CancelingEnumerator : IEnumerator
-            {
-                private readonly object[] _items;
-                private readonly int _cancelAfterVisitedItems;
-                private readonly CancellationTokenSource _cts;
-                private int _index = -1;
-
-                public CancelingEnumerator(object[] items, int cancelAfterVisitedItems, CancellationTokenSource cts)
+                for (var i = 0; i < items.Length; i++)
                 {
-                    _items = items;
-                    _cancelAfterVisitedItems = cancelAfterVisitedItems;
-                    _cts = cts;
-                }
-
-                public object Current
-                {
-                    get
+                    if (i + 1 == timeOutOnItem)
                     {
-                        if (_index + 1 == _cancelAfterVisitedItems)
-                        {
-                            _cts.Cancel();
-                        }
-
-                        return _items[_index];
+                        budget.Value.Expire();
                     }
-                }
 
-                public bool MoveNext()
-                {
-                    _index++;
-                    return _index < _items.Length;
-                }
-
-                public void Reset()
-                {
-                    _index = -1;
+                    yield return items[i];
                 }
             }
         }

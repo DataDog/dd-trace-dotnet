@@ -98,6 +98,9 @@ public class DebuggerSnapshotSerializerGuardrailTests
         Assert.True(HasReason(incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Other));
     }
 
+    internal static bool HasReason(uint incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason reason)
+        => (incompleteReasons & (1u << (int)reason)) != 0;
+
     private static (string Snapshot, uint IncompleteReasons) Capture(
         object value,
         int maxReferenceDepth = 3,
@@ -139,9 +142,6 @@ public class DebuggerSnapshotSerializerGuardrailTests
         snapshotCreator.EndEntry();
         snapshotCreator.FinalizeSnapshot("Foo", "Bar", "foo");
     }
-
-    private static bool HasReason(uint incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason reason)
-        => (incompleteReasons & (1u << (int)reason)) != 0;
 
 #pragma warning disable CS0414
     private sealed class WideDepthTarget
