@@ -5,7 +5,7 @@ These notes describe the build and unit-test shadow implementation, not the broa
 ## Scope and merge authority
 
 - Windows x64 runners build the tracer, loader, Continuous Profiler, and tools, run the existing x64/x86 native-test targets, and run managed unit tests.
-- Linux x64/ARM64 runners build the tracer, loader, Continuous Profiler, and tools for glibc/musl, including universal loader/wrapper builds. Managed unit tests run on both architectures; native test suites run on x64.
+- Linux x64/ARM64 runners build the tracer, loader, Continuous Profiler, and tools for glibc/musl, including universal loader/wrapper builds. Both architectures run managed unit tests and invoke the native tracer, Continuous Profiler, loader and wrapper test suites.
 - Integration tests, macOS jobs, coverage aggregation, and migration of signing/publication are outside this shadow's scope. Existing publication jobs do not consume shadow artifacts.
 
 `shadow-build-unit-tests` is the only optional boundary: failures inside its child pipelines propagate to that trigger through `strategy: depend`. Individual shadow jobs are not marked `allow_failure`. Azure remains authoritative.
