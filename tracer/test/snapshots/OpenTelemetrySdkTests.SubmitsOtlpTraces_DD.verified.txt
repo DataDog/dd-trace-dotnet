@@ -419,15 +419,15 @@
                   }
                 },
                 {
-                  "key": "error.msg",
-                  "value": {
-                    "stringValue": "Example argument exception"
-                  }
-                },
-                {
                   "key": "error.stack",
                   "value": {
                     "stringValue": "System.ArgumentException: Example argument exception"
+                  }
+                },
+                {
+                  "key": "error.msg",
+                  "value": {
+                    "stringValue": "Example argument exception"
                   }
                 }
               ],
