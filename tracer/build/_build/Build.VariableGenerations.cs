@@ -25,6 +25,15 @@ partial class Build : NukeBuild
     private const string ProfilerDotnet = "@DataDog/profiling-dotnet";
     private const string CiAppLibrariesDotnet = "@DataDog/ci-app-libraries-dotnet";
 
+    // The Linux docker test jobs run each DockerGroup trait value separately
+    private static readonly int[] LinuxDockerTestGroups = { 1, 2 };
+
+    // Azure Functions does not yet support .NET 11
+    private static readonly TargetFramework[] AzureFunctionsTestingFrameworks =
+    {
+        TargetFramework.NET6_0, TargetFramework.NET7_0, TargetFramework.NET8_0, TargetFramework.NET9_0, TargetFramework.NET10_0,
+    };
+
     class ChangedTeamValue
     {
         public string VariableName { get; set; }
@@ -311,17 +320,7 @@ partial class Build : NukeBuild
             }
             void GenerateIntegrationTestsWindowsAzureFunctionsMatrix()
             {
-                var combos = new []
-                {
-                    // new {framework = TargetFramework.NETCOREAPP3_1, runtimeInstall = v3Install, runtimeUninstall = v3Uninstall },
-                    new {framework = TargetFramework.NET6_0 },
-                    new {framework = TargetFramework.NET7_0 },
-                    new {framework = TargetFramework.NET8_0 },
-                    new {framework = TargetFramework.NET9_0 },
-                    new {framework = TargetFramework.NET10_0 },
-                    // Azure Functions does not yet support .NET 11
-                    // new {framework = TargetFramework.NET11_0 },
-                };
+                var combos = AzureFunctionsTestingFrameworks.Select(framework => new { framework });
 
                 var matrix = new Dictionary<string, object>();
                 foreach (var combo in combos)
@@ -406,8 +405,7 @@ partial class Build : NukeBuild
                     {
                         if (dockerTest)
                         {
-                            var dockerGroups = new[] { 1, 2 };
-                            foreach (var dockerGroup in dockerGroups)
+                            foreach (var dockerGroup in LinuxDockerTestGroups)
                             {
                                 matrix.Add($"{baseImage}_{framework}_group{dockerGroup}", new { publishTargetFramework = framework, baseImage = baseImage, artifactSuffix = artifactSuffix, dockerGroup = dockerGroup });
                             }

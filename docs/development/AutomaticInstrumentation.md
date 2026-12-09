@@ -390,7 +390,7 @@ In CI, or when do "multi-version" testing, the project will be built multiple ti
 
 We use a [Nuke](https://nuke.build/) target to automatically generate all the required boilerplate to test against multiple package versions. To add support for a new library you must:
 
-- Update [tracer/build/PackageVersionsGeneratorDefinitions.json](https://github.com/DataDog/dd-trace-dotnet/blob/master/tracer/build/PackageVersionsGeneratorDefinitions.json) to describe which versions to test.
+- Update [tracer/build/PackageVersionsGeneratorDefinitions.json](https://github.com/DataDog/dd-trace-dotnet/blob/master/tracer/build/PackageVersionsGeneratorDefinitions.json) to describe which versions to test. Set `TestedIntegrationName` to the instrumentation integration exercised by the matrix (the `InstrumentMethod` integration name). `IntegrationName` identifies the test matrix and can differ, for example `GrpcLegacy` tests `Grpc`. The supported versions exporter requires this association to avoid sharing coverage across integrations that instrument the same package.
 - If you're instrumenting a new NuGet package/assembly, add an entry into [the `IntegrationMap` dictionary](https://github.com/DataDog/dd-trace-dotnet/blob/master/tracer/build/_build/Honeypot/IntegrationGroups.cs) which maps from an assembly name to a NuGet package name.
 - Using `./tracer/build.ps1` (or appropriate script for your platform) run `./tracer/build.ps1 GeneratePackageVersions` to generate all the boilerplate.
 

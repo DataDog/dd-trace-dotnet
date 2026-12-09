@@ -2001,6 +2001,14 @@ partial class Build
             );
         });
 
+    // Default test filters for the CI integration test jobs. GenerateSupportedVersions
+    // evaluates the same filters to report only the tests that CI runs.
+    const string LinuxIntegrationTestsFilter = "(Category!=LinuxUnsupported)&(Category!=Lambda)&(Category!=AzureFunctions)&(SkipInCI!=True)";
+    const string WindowsIntegrationTestsFilter = "(RunOnWindows=True)&(LoadFromGAC!=True)&(IIS!=True)&(Category!=AzureFunctions)&(SkipInCI!=True)";
+    const string WindowsIisIntegrationTestsFilter = "(RunOnWindows=True)&(LoadFromGAC=True)&(Category!=AzureFunctions)&(SkipInCI!=True)";
+    const string WindowsMsiIntegrationTestsFilter = "(RunOnWindows=True)&(MSI=True)&(Category!=AzureFunctions)&(SkipInCI!=True)";
+    const string WindowsAzureFunctionsTestsFilter = "(RunOnWindows=True)&(Category=AzureFunctions)&(SkipInCI!=True)";
+
     Target RunIntegrationTests => _ => _
         .Unlisted()
         .After(BuildTracerHome)
@@ -2087,10 +2095,10 @@ partial class Build
                 var filter = (string.IsNullOrWhiteSpace(Filter), IsWin) switch
                 {
                     (false, _) => $"({Filter})&(SkipInCI!=True){armFilter}",
-                    (true, false) => $"(Category!=LinuxUnsupported)&(Category!=Lambda)&(Category!=AzureFunctions)&(SkipInCI!=True){armFilter}",
+                    (true, false) => $"{LinuxIntegrationTestsFilter}{armFilter}",
                     // TODO: I think we should change this filter to run on Windows by default, e.g.
                     // (RunOnWindows!=False|Category=Smoke)&LoadFromGAC!=True&IIS!=True
-                    (true, true) => "(RunOnWindows=True)&(LoadFromGAC!=True)&(IIS!=True)&(Category!=AzureFunctions)&(SkipInCI!=True)",
+                    (true, true) => WindowsIntegrationTestsFilter,
                 };
 
                 return filter;
@@ -2189,7 +2197,7 @@ partial class Build
                     //.WithMemoryDumpAfter(timeoutInMinutes: 30)
                     .EnableNoRestore()
                     .EnableNoBuild()
-                    .SetFilter(string.IsNullOrWhiteSpace(Filter) ? "(RunOnWindows=True)&(Category=AzureFunctions)&(SkipInCI!=True)" : Filter)
+                    .SetFilter(string.IsNullOrWhiteSpace(Filter) ? WindowsAzureFunctionsTestsFilter : Filter)
                     .SetTestTargetPlatform(TargetPlatform)
                     .SetIsDebugRun(isDebugRun)
                     .SetProcessEnvironmentVariable("MonitoringHomeDirectory", MonitoringHomeDirectory)
@@ -2263,7 +2271,7 @@ partial class Build
     {
         var isDebugRun = IsDebugRun();
         EnsureResultsDirectory(project);
-        var filter = AddAreaFilter(string.IsNullOrWhiteSpace(Filter) ? "(RunOnWindows=True)&(LoadFromGAC=True)&(Category!=AzureFunctions)&(SkipInCI!=True)" : Filter);
+        var filter = AddAreaFilter(string.IsNullOrWhiteSpace(Filter) ? WindowsIisIntegrationTestsFilter : Filter);
 
         try
         {
@@ -2313,7 +2321,7 @@ partial class Build
                     .SetFramework(Framework)
                     .EnableNoRestore()
                     .EnableNoBuild()
-                    .SetFilter(string.IsNullOrWhiteSpace(Filter) ? "(RunOnWindows=True)&(MSI=True)&(Category!=AzureFunctions)&(SkipInCI!=True)" : Filter)
+                    .SetFilter(string.IsNullOrWhiteSpace(Filter) ? WindowsMsiIntegrationTestsFilter : Filter)
                     .SetTestTargetPlatform(TargetPlatform)
                     .SetIsDebugRun(isDebugRun)
                     .SetProcessEnvironmentVariable("MonitoringHomeDirectory", MonitoringHomeDirectory)

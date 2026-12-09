@@ -1,6 +1,7 @@
 [
   {
     "IntegrationName": "Hangfire",
+    "TestedIntegrationName": "Hangfire",
     "SampleProjectName": "Samples.Hangfire",
     "NugetPackageSearchName": "Hangfire.Core",
     "MinVersion": "1.7.0",
@@ -12,6 +13,7 @@
   },
   {
     "IntegrationName": "Quartz",
+    "TestedIntegrationName": "Quartz",
     "SampleProjectName": "Samples.Quartz",
     "NugetPackageSearchName": "Quartz",
     "MinVersion": "3.1.0",
@@ -27,6 +29,7 @@
   },
   {
     "IntegrationName": "AwsSdk",
+    "TestedIntegrationName": null,
     "SampleProjectName": "Samples.AWS.DynamoDBv2",
     "NugetPackageSearchName": "AWSSDK.Core",
     "MinVersion": "3.0.0",
@@ -44,6 +47,7 @@
   },
   {
     "IntegrationName": "AwsDynamoDb",
+    "TestedIntegrationName": "AwsDynamoDb",
     "SampleProjectName": "Samples.AWS.DynamoDBv2",
     "NugetPackageSearchName": "AWSSDK.DynamoDBv2",
     "MinVersion": "3.0.0",
@@ -61,6 +65,7 @@
   },
   {
     "IntegrationName": "AwsKinesis",
+    "TestedIntegrationName": "AwsKinesis",
     "SampleProjectName": "Samples.AWS.Kinesis",
     "NugetPackageSearchName": "AWSSDK.Kinesis",
     "MinVersion": "3.0.0",
@@ -78,6 +83,7 @@
   },
   {
     "IntegrationName": "AwsLambda",
+    "TestedIntegrationName": "AwsLambda",
     "SampleProjectName": "Samples.Amazon.Lambda.RuntimeSupport",
     "NugetPackageSearchName": "Amazon.Lambda.RuntimeSupport",
     "MinVersion": "1.4.0",
@@ -100,6 +106,7 @@
   },
   {
     "IntegrationName": "AwsSqs",
+    "TestedIntegrationName": "AwsSqs",
     "SampleProjectName": "Samples.AWS.SQS",
     "NugetPackageSearchName": "AWSSDK.SQS",
     "MinVersion": "3.0.0",
@@ -117,6 +124,7 @@
   },
   {
     "IntegrationName": "AwsSns",
+    "TestedIntegrationName": "AwsSns",
     "SampleProjectName": "Samples.AWS.SimpleNotificationService",
     "NugetPackageSearchName": "AWSSDK.SimpleNotificationService",
     "MinVersion": "3.0.0",
@@ -136,6 +144,7 @@
   },
   {
     "IntegrationName": "AwsEventBridge",
+    "TestedIntegrationName": "AwsEventBridge",
     "SampleProjectName": "Samples.AWS.EventBridge",
     "NugetPackageSearchName": "AWSSDK.EventBridge",
     "MinVersion": "3.3.100",
@@ -155,6 +164,7 @@
   },
   {
     "IntegrationName": "AwsS3",
+    "TestedIntegrationName": "AwsS3",
     "SampleProjectName": "Samples.AWS.S3",
     "NugetPackageSearchName": "AWSSDK.S3",
     "MinVersion": "3.3.0",
@@ -174,6 +184,7 @@
   },
   {
     "IntegrationName": "AwsStepFunctions",
+    "TestedIntegrationName": "AwsStepFunctions",
     "SampleProjectName": "Samples.AWS.StepFunctions",
     "NugetPackageSearchName": "AWSSDK.StepFunctions",
     "MinVersion": "3.3.0",
@@ -193,6 +204,7 @@
   },
   {
     "IntegrationName": "MongoDB",
+    "TestedIntegrationName": "MongoDb",
     "SampleProjectName": "Samples.MongoDB",
     "NugetPackageSearchName": "MongoDB.Driver",
     "MinVersion": "2.0.0",
@@ -213,6 +225,7 @@
   },
   {
     "IntegrationName": "ElasticSearch7",
+    "TestedIntegrationName": "ElasticsearchNet",
     "SampleProjectName": "Samples.Elasticsearch.V7",
     "NugetPackageSearchName": "Elasticsearch.Net",
     "MinVersion": "7.0.0",
@@ -225,6 +238,7 @@
   },
   {
     "IntegrationName": "ElasticSearch6",
+    "TestedIntegrationName": "ElasticsearchNet",
     "SampleProjectName": "Samples.Elasticsearch",
     "NugetPackageSearchName": "Elasticsearch.Net",
     "MinVersion": "6.0.0",
@@ -237,6 +251,7 @@
   },
   {
     "IntegrationName": "ElasticSearch5",
+    "TestedIntegrationName": "ElasticsearchNet",
     "SampleProjectName": "Samples.Elasticsearch.V5",
     "NugetPackageSearchName": "Elasticsearch.Net",
     "MinVersion": "5.3.0",
@@ -249,6 +264,7 @@
   },
   {
     "IntegrationName": "GraphQL",
+    "TestedIntegrationName": "GraphQL",
     "SampleProjectName": "Samples.GraphQL4",
     "NugetPackageSearchName": "GraphQL",
     "MinVersion": "4.1.0",
@@ -270,6 +286,7 @@
   },
   {
     "IntegrationName": "GraphQL7",
+    "TestedIntegrationName": "GraphQL",
     "SampleProjectName": "Samples.GraphQL7",
     "NugetPackageSearchName": "GraphQL",
     "MinVersion": "7.0.0",
@@ -285,6 +302,7 @@
   },
   {
     "IntegrationName": "HotChocolate",
+    "TestedIntegrationName": "HotChocolate",
     "SampleProjectName": "Samples.HotChocolate",
     "NugetPackageSearchName": "HotChocolate.AspNetCore",
     "MinVersion": "11.0.0",
@@ -309,6 +327,7 @@
   },
   {
     "IntegrationName": "Npgsql",
+    "TestedIntegrationName": "Npgsql",
     "SampleProjectName": "Samples.Npgsql",
     "NugetPackageSearchName": "Npgsql",
     "MinVersion": "4.0.0",
@@ -332,6 +351,7 @@
   },
   {
     "IntegrationName": "Protobuf",
+    "TestedIntegrationName": "Protobuf",
     "SampleProjectName": "Samples.GoogleProtobuf",
     "NugetPackageSearchName": "Google.Protobuf",
     "MinVersion": "3.0.0",
@@ -343,6 +363,7 @@
   },
   {
     "IntegrationName": "RabbitMQ",
+    "TestedIntegrationName": "RabbitMQ",
     "SampleProjectName": "Samples.RabbitMQ",
     "NugetPackageSearchName": "RabbitMQ.Client",
     "MinVersion": "3.6.9",
@@ -361,6 +382,7 @@
   },
   {
     "IntegrationName": "DataStreamsRabbitMQ",
+    "TestedIntegrationName": "RabbitMQ",
     "SampleProjectName": "Samples.DataStreams.RabbitMQ",
     "NugetPackageSearchName": "RabbitMQ.Client",
     "MinVersion": "3.6.9",
@@ -379,6 +401,7 @@
   },
   {
     "IntegrationName": "SystemDataSqlClient",
+    "TestedIntegrationName": "SqlClient",
     "SampleProjectName": "Samples.SqlServer",
     "NugetPackageSearchName": "System.Data.SqlClient",
     "MinVersion": "4.1.0",
@@ -396,6 +419,7 @@
   },
   {
     "IntegrationName": "MicrosoftDataSqlClient",
+    "TestedIntegrationName": "SqlClient",
     "SampleProjectName": "Samples.Microsoft.Data.SqlClient",
     "NugetPackageSearchName": "Microsoft.Data.SqlClient",
     "MinVersion": "1.0.0",
@@ -418,6 +442,7 @@
   },
   {
     "IntegrationName": "StackExchangeRedis",
+    "TestedIntegrationName": "StackExchangeRedis",
     "SampleProjectName": "Samples.StackExchange.Redis",
     "NugetPackageSearchName": "StackExchange.Redis",
     "MinVersion": "1.0.187",
@@ -441,6 +466,7 @@
   },
   {
     "IntegrationName": "ServiceStackRedis",
+    "TestedIntegrationName": "ServiceStackRedis",
     "SampleProjectName": "Samples.ServiceStack.Redis",
     "NugetPackageSearchName": "ServiceStack.Redis",
     "MinVersion": "4.0.48",
@@ -464,6 +490,7 @@
   },
   {
     "IntegrationName": "MySqlData",
+    "TestedIntegrationName": "MySql",
     "SampleProjectName": "Samples.MySql",
     "NugetPackageSearchName": "MySql.Data",
     "MinVersion": "6.7.9",
@@ -482,6 +509,7 @@
   },
   {
     "IntegrationName": "MySqlConnector",
+    "TestedIntegrationName": "MySql",
     "SampleProjectName": "Samples.MySqlConnector",
     "NugetPackageSearchName": "MySqlConnector",
     "MinVersion": "0.61.0",
@@ -495,6 +523,7 @@
   },
   {
     "IntegrationName": "MicrosoftDataSqlite",
+    "TestedIntegrationName": "Sqlite",
     "SampleProjectName": "Samples.Microsoft.Data.Sqlite",
     "NugetPackageSearchName": "Microsoft.Data.Sqlite",
     "MinVersion": "2.0.0",
@@ -519,6 +548,7 @@
   },
   {
     "IntegrationName": "XUnit",
+    "TestedIntegrationName": "XUnit",
     "SampleProjectName": "Samples.XUnitTests",
     "NugetPackageSearchName": "xunit",
     "MinVersion": "2.2.0",
@@ -538,6 +568,7 @@
   },
   {
     "IntegrationName": "XUnitRetries",
+    "TestedIntegrationName": "XUnit",
     "SampleProjectName": "Samples.XUnitTestsRetries",
     "NugetPackageSearchName": "xunit",
     "MinVersion": "2.2.0",
@@ -557,6 +588,7 @@
   },
   {
     "IntegrationName": "XUnitV3",
+    "TestedIntegrationName": "XUnit",
     "SampleProjectName": "Samples.XUnitTestsV3",
     "NugetPackageSearchName": "xunit.v3",
     "MinVersion": "1.0.0",
@@ -579,6 +611,7 @@
   },
   {
     "IntegrationName": "XUnitRetriesV3",
+    "TestedIntegrationName": "XUnit",
     "SampleProjectName": "Samples.XUnitTestsRetriesV3",
     "NugetPackageSearchName": "xunit.v3",
     "MinVersion": "1.0.0",
@@ -601,6 +634,7 @@
   },
   {
     "IntegrationName": "NUnit",
+    "TestedIntegrationName": "NUnit",
     "SampleProjectName": "Samples.NUnitTests",
     "NugetPackageSearchName": "NUnit",
     "MinVersion": "3.6.0",
@@ -625,6 +659,7 @@
   },
   {
     "IntegrationName": "NUnitGlobalCoverageMemoryCoverlet",
+    "TestedIntegrationName": "DotnetTest",
     "SampleProjectName": "Samples.NUnitGlobalCoverageMemory",
     "NugetPackageSearchName": "coverlet.collector",
     "MinVersion": "3.0.0",
@@ -647,6 +682,7 @@
   },
   {
     "IntegrationName": "NUnitRetries",
+    "TestedIntegrationName": "NUnit",
     "SampleProjectName": "Samples.NUnitTestsRetries",
     "NugetPackageSearchName": "NUnit",
     "MinVersion": "3.6.0",
@@ -671,6 +707,7 @@
   },
   {
     "IntegrationName": "MSTest",
+    "TestedIntegrationName": "MsTestV2",
     "SampleProjectName": "Samples.MSTestTests",
     "NugetPackageSearchName": "MSTest.TestFramework",
     "MinVersion": "2.0.0",
@@ -690,6 +727,7 @@
   },
   {
     "IntegrationName": "MSTest2",
+    "TestedIntegrationName": "MsTestV2",
     "SampleProjectName": "Samples.MSTestTests2",
     "NugetPackageSearchName": "MSTest.TestFramework",
     "MinVersion": "2.0.0",
@@ -709,6 +747,7 @@
   },
   {
     "IntegrationName": "MSTest2Retries",
+    "TestedIntegrationName": "MsTestV2",
     "SampleProjectName": "Samples.MSTestTestsRetries",
     "NugetPackageSearchName": "MSTest.TestFramework",
     "MinVersion": "2.0.0",
@@ -730,6 +769,7 @@
   },
   {
     "IntegrationName": "Kafka",
+    "TestedIntegrationName": "Kafka",
     "SampleProjectName": "Samples.Kafka",
     "NugetPackageSearchName": "Confluent.Kafka",
     "MinVersion": "1.4.0",
@@ -742,6 +782,7 @@
   },
   {
     "IntegrationName": "CosmosDb",
+    "TestedIntegrationName": "CosmosDb",
     "SampleProjectName": "Samples.CosmosDb",
     "NugetPackageSearchName": "Microsoft.Azure.Cosmos",
     "MinVersion": "3.6.0",
@@ -757,6 +798,7 @@
   },
   {
     "IntegrationName": "CosmosDbVnext",
+    "TestedIntegrationName": "CosmosDb",
     "SampleProjectName": "Samples.CosmosDb.Vnext",
     "NugetPackageSearchName": "Microsoft.Azure.Cosmos",
     "MinVersion": "3.12.0",
@@ -772,6 +814,7 @@
   },
   {
     "IntegrationName": "Serilog",
+    "TestedIntegrationName": "Serilog",
     "SampleProjectName": "LogsInjection.Serilog",
     "NugetPackageSearchName": "Serilog",
     "MinVersion": "1.0.0",
@@ -793,6 +836,7 @@
   },
   {
     "IntegrationName": "NLog",
+    "TestedIntegrationName": "NLog",
     "SampleProjectName": "LogsInjection.NLog",
     "NugetPackageSearchName": "NLog",
     "MinVersion": "1.0.0",
@@ -811,6 +855,7 @@
   },
   {
     "IntegrationName": "log4net",
+    "TestedIntegrationName": "Log4Net",
     "SampleProjectName": "LogsInjection.Log4Net",
     "NugetPackageSearchName": "log4net",
     "MinVersion": "1.0.0",
@@ -827,6 +872,7 @@
   },
   {
     "IntegrationName": "ILogger",
+    "TestedIntegrationName": "ILogger",
     "SampleProjectName": "LogsInjection.ILogger.ExtendedLogger",
     "NugetPackageSearchName": "Microsoft.Extensions.Telemetry",
     "MinVersion": "8.0.0",
@@ -846,6 +892,7 @@
   },
   {
     "IntegrationName": "Aerospike",
+    "TestedIntegrationName": "Aerospike",
     "SampleProjectName": "Samples.Aerospike",
     "NugetPackageSearchName": "Aerospike.Client",
     "MinVersion": "4.0.0",
@@ -870,6 +917,7 @@
   },
   {
     "IntegrationName": "Couchbase",
+    "TestedIntegrationName": "Couchbase",
     "SampleProjectName": "Samples.Couchbase",
     "NugetPackageSearchName": "CouchbaseNetClient",
     "MinVersion": "2.4.8",
@@ -881,6 +929,7 @@
   },
   {
     "IntegrationName": "Couchbase3",
+    "TestedIntegrationName": "Couchbase",
     "SampleProjectName": "Samples.Couchbase3",
     "NugetPackageSearchName": "CouchbaseNetClient",
     "MinVersion": "3.0.0",
@@ -900,6 +949,7 @@
   },
   {
     "IntegrationName": "Grpc",
+    "TestedIntegrationName": "Grpc",
     "SampleProjectName": "Samples.GrpcDotNet",
     "NugetPackageSearchName": "Grpc.AspNetCore",
     "MinVersion": "2.0.0",
@@ -925,6 +975,7 @@
   },
   {
     "IntegrationName": "GrpcLegacy",
+    "TestedIntegrationName": "Grpc",
     "SampleProjectName": "Samples.GrpcLegacy",
     "NugetPackageSearchName": "Grpc",
     "MinVersion": "2.0.0",
@@ -944,6 +995,7 @@
   },
   {
     "IntegrationName": "OpenTelemetry",
+    "TestedIntegrationName": "OpenTelemetry",
     "SampleProjectName": "Samples.OpenTelemetrySdk",
     "NugetPackageSearchName": "OpenTelemetry.Api",
     "MinVersion": "1.0.0",
@@ -957,6 +1009,7 @@
   },
   {
     "IntegrationName": "Yarp",
+    "TestedIntegrationName": "HttpMessageHandler",
     "SampleProjectName": "Samples.Yarp.DistributedTracing",
     "NugetPackageSearchName": "Yarp.ReverseProxy",
     "MinVersion": "1.0.0",
@@ -974,6 +1027,7 @@
   },
   {
     "IntegrationName": "AzureFunctionsDurable",
+    "TestedIntegrationName": "AzureFunctions",
     "SampleProjectName": "Samples.AzureFunctions.V4Isolated.Durable",
     "NugetPackageSearchName": "Microsoft.Azure.Functions.Worker.Extensions.DurableTask",
     "MinVersion": "1.1.0",
@@ -985,6 +1039,7 @@
   },
   {
     "IntegrationName": "AzureServiceBus",
+    "TestedIntegrationName": "AzureServiceBus",
     "SampleProjectName": "Samples.AzureServiceBus",
     "NugetPackageSearchName": "Azure.Messaging.ServiceBus",
     "MinVersion": "7.4.0",
@@ -998,6 +1053,7 @@
   },
   {
     "IntegrationName": "AzureServiceBusAPM",
+    "TestedIntegrationName": "AzureServiceBus",
     "SampleProjectName": "Samples.AzureServiceBus.APM",
     "NugetPackageSearchName": "Azure.Messaging.ServiceBus",
     "MinVersion": "7.18.0",
@@ -1009,6 +1065,7 @@
   },
   {
     "IntegrationName": "AzureEventHubs",
+    "TestedIntegrationName": "AzureEventHubs",
     "SampleProjectName": "Samples.AzureEventHubs",
     "NugetPackageSearchName": "Azure.Messaging.EventHubs",
     "MinVersion": "5.11.0",
@@ -1020,6 +1077,7 @@
   },
   {
     "IntegrationName": "AzureEventGrid",
+    "TestedIntegrationName": "AzureEventGrid",
     "SampleProjectName": "Samples.AzureEventGrid",
     "NugetPackageSearchName": "Azure.Messaging.EventGrid",
     "MinVersion": "4.0.0",
@@ -1031,6 +1089,7 @@
   },
   {
     "IntegrationName": "AzureEventGridNamespaces",
+    "TestedIntegrationName": "AzureEventGrid",
     "SampleProjectName": "Samples.AzureEventGridNamespaces",
     "NugetPackageSearchName": "Azure.Messaging.EventGrid.Namespaces",
     "MinVersion": "1.0.0",
@@ -1042,6 +1101,7 @@
   },
   {
     "IntegrationName": "Selenium",
+    "TestedIntegrationName": "Selenium",
     "SampleProjectName": "Samples.Selenium",
     "NugetPackageSearchName": "Selenium.WebDriver",
     "MinVersion": "4.0.0",
@@ -1056,6 +1116,7 @@
   },
   {
     "IntegrationName": "OpenFeature",
+    "TestedIntegrationName": null,
     "SampleProjectName": "Samples.OpenFeature",
     "NugetPackageSearchName": "OpenFeature",
     "MinVersion": "2.3.0",
@@ -1067,6 +1128,7 @@
   },
   {
     "IntegrationName": "Ocelot",
+    "TestedIntegrationName": "HttpMessageHandler",
     "SampleProjectName": "Samples.Ocelot.DistributedTracing",
     "NugetPackageSearchName": "Ocelot",
     "MinVersion": "23.0.0",

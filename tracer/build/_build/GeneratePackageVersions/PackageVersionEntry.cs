@@ -11,9 +11,15 @@ namespace GeneratePackageVersions
     public class PackageVersionEntry : IPackageVersionEntry
     {
         /// <summary>
-        /// The name of the integration. Must be a valid C# identifier
+        /// The name of the test matrix. Must be a valid C# identifier
         /// </summary>
         public string IntegrationName { get; set; }
+
+        /// <summary>
+        /// The instrumentation integration exercised by this matrix, used to scope exported coverage.
+        /// Null is allowed only for matrices explicitly excluded by the supported versions generator.
+        /// </summary>
+        public string TestedIntegrationName { get; set; }
 
         /// <summary>
         ///  The sample project that uses the package

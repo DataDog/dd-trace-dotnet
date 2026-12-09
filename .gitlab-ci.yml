@@ -37,6 +37,7 @@ variables:
   GITHUB_ORG_INTERNAL: DataDog
   CI_IDENTITIES_CLIENT_URL: s3://binaries-ddbuild-io-prod/ci-identities/ci-identities-gitlab-job-client/versions/v0.6.3/ci-identities-gitlab-job-client-windows-amd64.exe
   SUPPORTED_CONFIG_PATH: "tracer/src/Datadog.Trace/Configuration/supported-configurations.yaml"
+  SUPPORTED_VERSIONS_GENERATOR: ".gitlab/generate-supported-versions.sh"
   OCI_PACKAGE_MAX_SIZE_BYTES: 43000000
   LIB_INJECTION_IMAGE_MAX_SIZE_BYTES: 43000000
   SLS_CI_BRANCH: main
@@ -569,3 +570,13 @@ update_central_configurations_version_range_v2:
     LOCAL_CONFIG_PATH: $SUPPORTED_CONFIG_PATH
     LANGUAGE_NAME: "dotnet"
     SEND_ALIASES: true
+
+# One-pipeline's packaging image has no .NET SDK, so install the one pinned by global.json.
+# The image also has no ICU, which the generator doesn't need.
+generate-supported-versions:
+  variables:
+    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "true"
+  before_script:
+    - curl -sSfL --retry 5 https://github.com/dotnet/install-scripts/raw/2bdc7f2c6e00d60be57f552b8a8aab71512dbcb2/src/dotnet-install.sh -o /tmp/dotnet-install.sh
+    - bash /tmp/dotnet-install.sh --jsonfile global.json --install-dir /tmp/dotnet
+    - export DOTNET_ROOT=/tmp/dotnet PATH="/tmp/dotnet:$PATH"
