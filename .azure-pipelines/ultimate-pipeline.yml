@@ -864,11 +864,9 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        # We only need the native wrapper for the unit tests but we do not want to publish it (universal binary)
-        command: "Clean BuildProfilerHome CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
+        command: "Clean BuildProfilerHome ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
         retryCountForRunCommand: 1
-        apiKey: $(DD_LOGGER_DD_API_KEY)
-        timeoutInMinutesForRunCommand: 40
+        timeoutInMinutesForRunCommand: 15
 
     - publish: $(System.DefaultWorkingDirectory)/artifacts/profiler-build
       displayName: Uploading linux profiler output build folder
@@ -881,6 +879,18 @@ stages:
     - publish: $(symbols)
       displayName: Upload linux profiler symbols
       artifact: linux-profiler-symbols-$(artifactSuffix)
+
+    # Build and run the tests only after uploading: the native wrapper (not the published universal
+    # binary) and the test executables land in artifacts/profiler-build, and must not be published
+    - template: steps/run-in-docker.yml
+      parameters:
+        build: false
+        target: builder
+        baseImage: $(baseImage)
+        command: "CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests"
+        retryCountForRunCommand: 1
+        apiKey: $(DD_LOGGER_DD_API_KEY)
+        timeoutInMinutesForRunCommand: 30
 
     - publish: profiler/build_data/tests
       displayName: publish profiler test results
