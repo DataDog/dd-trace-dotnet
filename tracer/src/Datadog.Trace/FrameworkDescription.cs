@@ -9,6 +9,7 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 
 namespace Datadog.Trace
 {
@@ -34,7 +35,7 @@ namespace Datadog.Trace
             OSDescription = osDescription;
             ProcessArchitecture = processArchitecture;
             RuntimeVersion = runtimeVersion;
-            RuntimeFileVersion = GetFileVersion(RootAssembly, productVersion);
+            RuntimeFileVersion = GetRuntimeFileVersion(RootAssembly, runtimeVersion, productVersion);
         }
 
         public string Name { get; }
@@ -43,7 +44,8 @@ namespace Datadog.Trace
 
         /// <summary>
         /// Gets the [AssemblyFileVersion] of the core library (mscorlib / System.Private.CoreLib),
-        /// e.g. 4.8.9366.0 or 8.0.1124.51707. Falls back to <see cref="ProductVersion"/>.
+        /// e.g. 4.8.9366.0 or 8.0.1124.51707. Falls back to <see cref="ProductVersion"/> when it
+        /// can't be read or doesn't match the runtime major version (.NET Core 2.x/3.x).
         /// </summary>
         public string RuntimeFileVersion { get; }
 
@@ -70,22 +72,30 @@ namespace Datadog.Trace
             return $"{Name} {ProductVersion} {ProcessArchitecture} on {OSPlatform} {OSArchitecture}";
         }
 
-        internal static string GetFileVersion(Assembly assembly, string fallback)
+        [TestingAndPrivateOnly]
+        internal static string GetRuntimeFileVersion(Assembly coreLibrary, Version runtimeVersion, string fallback)
+        {
+            // .NET Core 2.x/3.x CoreLib file versions are 4.6.x / 4.700.x, which don't identify the runtime
+            var fileVersion = GetAssemblyFileVersion(coreLibrary);
+            return fileVersion is not null
+                && Version.TryParse(fileVersion, out var parsed)
+                && parsed.Major == runtimeVersion.Major
+                       ? fileVersion
+                       : fallback;
+        }
+
+        private static string? GetAssemblyFileVersion(Assembly assembly)
         {
             try
             {
                 var version = ((AssemblyFileVersionAttribute?)assembly.GetCustomAttribute(typeof(AssemblyFileVersionAttribute)))?.Version;
-                if (version is { Length: > 0 })
-                {
-                    return version;
-                }
+                return version is { Length: > 0 } ? version : null;
             }
             catch (Exception e)
             {
-                Log.Error(e, "Error getting the runtime file version from [AssemblyFileVersion]");
+                Log.Error(e, "Error getting framework version from [AssemblyFileVersion]");
+                return null;
             }
-
-            return fallback;
         }
 
         private static string? GetVersionFromAssemblyAttributes()
@@ -105,21 +115,8 @@ namespace Datadog.Trace
                 Log.Error(e, "Error getting framework version from [AssemblyInformationalVersion]");
             }
 
-            if (productVersion == null)
-            {
-                try
-                {
-                    // and if that fails, try [AssemblyFileVersion]
-                    var fileVersionAttribute = (AssemblyFileVersionAttribute?)RootAssembly.GetCustomAttribute(typeof(AssemblyFileVersionAttribute));
-                    productVersion = fileVersionAttribute?.Version;
-                }
-                catch (Exception e)
-                {
-                    Log.Error(e, "Error getting framework version from [AssemblyFileVersion]");
-                }
-            }
-
-            return productVersion;
+            // and if that fails, try [AssemblyFileVersion]
+            return productVersion ?? GetAssemblyFileVersion(RootAssembly);
         }
 
         private static bool GetDotNetFrameworkProductMapping(

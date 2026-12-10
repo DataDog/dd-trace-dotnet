@@ -17,28 +17,36 @@ namespace Datadog.Trace.Tests;
 
 public class FrameworkDescriptionTests
 {
+#if NETFRAMEWORK || NET5_0_OR_GREATER
     [Fact]
-    public void RuntimeFileVersion_IsTheCoreLibraryFileVersion()
+    public void RuntimeFileVersion_IsCoreLibraryFileVersion()
     {
-        var expected = typeof(object).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
+        var fileVersion = typeof(object).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
 
-        FrameworkDescription.Create().RuntimeFileVersion.Should().NotBeNullOrEmpty().And.Be(expected);
+        FrameworkDescription.Create().RuntimeFileVersion.Should().NotBeNullOrEmpty().And.Be(fileVersion);
+    }
+#else
+    [Fact]
+    public void RuntimeFileVersion_FallsBackToProductVersion_OnNetCore2And3()
+    {
+        var description = FrameworkDescription.Create();
+
+        description.RuntimeFileVersion.Should().Be(description.ProductVersion);
+    }
+#endif
+
+    [Fact]
+    public void GetRuntimeFileVersion_MajorMismatch_ReturnsFallback()
+    {
+        FrameworkDescription.GetRuntimeFileVersion(typeof(object).Assembly, new Version(99, 0), "fallback").Should().Be("fallback");
     }
 
     [Fact]
-    public void GetFileVersion_ReturnsAssemblyFileVersion()
-    {
-        var expected = typeof(object).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
-
-        FrameworkDescription.GetFileVersion(typeof(object).Assembly, "fallback").Should().Be(expected);
-    }
-
-    [Fact]
-    public void GetFileVersion_WithoutAttribute_ReturnsFallback()
+    public void GetRuntimeFileVersion_WithoutAttribute_ReturnsFallback()
     {
         var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoFileVersion"), AssemblyBuilderAccess.Run);
 
-        FrameworkDescription.GetFileVersion(assembly, "fallback").Should().Be("fallback");
+        FrameworkDescription.GetRuntimeFileVersion(assembly, new Version(4, 0), "fallback").Should().Be("fallback");
     }
 
 #if NETFRAMEWORK

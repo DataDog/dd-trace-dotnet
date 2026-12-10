@@ -4,7 +4,6 @@
 // </copyright>
 
 using System.Collections.Specialized;
-using System.Reflection;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Telemetry;
@@ -59,7 +58,7 @@ public class ApplicationTelemetryCollectorTests
             data.ServiceVersion.Should().Be(serviceVersion);
             data.LanguageVersion.Should().Be(FrameworkDescription.Instance.ProductVersion);
             data.RuntimeName.Should().NotBeNullOrEmpty().And.Be(FrameworkDescription.Instance.Name);
-            data.RuntimeVersion.Should().Be(typeof(object).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version);
+            data.RuntimeVersion.Should().Be(FrameworkDescription.Instance.RuntimeFileVersion);
             data.CommitSha.Should().Be("mySha");
             data.RepositoryUrl.Should().Be("https://github.com/gitOrg/gitRepo");
         }
@@ -102,7 +101,7 @@ public class ApplicationTelemetryCollectorTests
             data.ServiceVersion.Should().Be(serviceVersion);
             data.LanguageVersion.Should().Be(FrameworkDescription.Instance.ProductVersion);
             data.RuntimeName.Should().NotBeNullOrEmpty().And.Be(FrameworkDescription.Instance.Name);
-            data.RuntimeVersion.Should().Be(typeof(object).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version);
+            data.RuntimeVersion.Should().Be(FrameworkDescription.Instance.RuntimeFileVersion);
             data.CommitSha.Should().BeNull();
             data.RepositoryUrl.Should().BeNull();
         }
