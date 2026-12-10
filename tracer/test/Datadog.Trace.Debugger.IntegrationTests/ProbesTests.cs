@@ -751,6 +751,11 @@ public class ProbesTests : ProbesTestsBase
             throw new SkipException("Inconsistent approvals.");
         }
 
+        if (testDescription.TestType == typeof(AsyncStaticMethodInRefStructTest))
+        {
+            throw new SkipException("Only the runtime-async build of this sample adds coverage, see RuntimeAsyncProbesTests.");
+        }
+
         if (testDescription.TestType == typeof(AsyncWithGenericArgumentAndLocal)
          || testDescription.TestType == typeof(EmptyCtorTest)
          || testDescription.TestType == typeof(AsyncGenericClass)

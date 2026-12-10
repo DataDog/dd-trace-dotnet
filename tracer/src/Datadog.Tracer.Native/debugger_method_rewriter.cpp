@@ -207,7 +207,6 @@ HRESULT DebuggerMethodRewriter::LoadInstanceIntoStack(FunctionInfo* caller, bool
     // *** Load instance into the stack (if not static)
     if (isStatic)
     {
-        // On a struct, TTarget is System.Object so that null is valid (see GetInvokerTargetType).
         *outLoadArgumentInstr = rewriterWrapper.LoadNull();
     }
     else
@@ -2559,10 +2558,11 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
         }
     }
 
-    // ModifyLocalSig adds a local of the declaring struct, written as its TypeDef. If that TypeDef is generic, the
-    // local fails to load and the method throws TypeLoadException. Genericity comes from metadata, since
-    // TypeInfo::isGeneric relies on the type's name.
-    if (debuggerTokens->IsStaticValueTypeMethodWithLocal(caller))
+    // ModifyLocalSig adds a local of the declaring struct, written as its TypeDef, on the same condition as here. If
+    // that TypeDef is generic, the local fails to load and the method throws TypeLoadException. Genericity comes from
+    // metadata, since TypeInfo::isGeneric relies on the type's name.
+    if (bool isValueType = caller->type.valueType;
+        isValueType && isStatic && debuggerTokens->GetCurrentTypeRef(&caller->type, isValueType) != mdTokenNil)
     {
         HCORENUM genericParamsEnum = nullptr;
         mdGenericParam genericParam = mdGenericParamNil;

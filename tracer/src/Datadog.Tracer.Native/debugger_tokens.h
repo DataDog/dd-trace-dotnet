@@ -541,8 +541,8 @@ private:
     HRESULT CreateEndMethodStartMarkerRefSignature(ProbeType probeType, mdMemberRef& endMethodRef, mdTypeRef returnTypeRef, bool isVoid);
     HRESULT CreateBeginMethodStartMarkerRefSignature(ProbeType probeType, mdMemberRef& beginMethodRef);
 
-    // Returns the type to instantiate an invoker's TTarget with: currentType, or System.Object when currentType is
-    // null or can't be referenced.
+    // Returns the type to instantiate an invoker's TTarget with: the type GetCurrentTypeRef picks for currentType, or
+    // System.Object when currentType is null or GetCurrentTypeRef finds none.
     mdToken GetTargetTypeRef(const TypeInfo* currentType, bool& isValueType);
 
 protected:

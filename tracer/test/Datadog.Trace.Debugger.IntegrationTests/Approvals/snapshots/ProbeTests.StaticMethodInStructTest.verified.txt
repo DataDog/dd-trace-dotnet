@@ -63,64 +63,6 @@
               "input": {
                 "type": "String",
                 "value": "Run"
-              }
-            }
-          },
-          "return": {
-            "arguments": {
-              "input": {
-                "type": "String",
-                "value": "Run"
-              }
-            },
-            "locals": {
-              "@return": {
-                "type": "String",
-                "value": "RunNestedStruct"
-              }
-            }
-          }
-        },
-        "duration": "ScrubbedValue",
-        "id": "ScrubbedValue",
-        "language": "dotnet",
-        "probe": {
-          "id": "ScrubbedValue",
-          "location": {
-            "method": "Method",
-            "type": "Samples.Probes.TestRuns.SmokeTests.StaticMethodInStructTest+GenericClass`1+NestedStruct"
-          },
-          "version": 0
-        },
-        "stack": "ScrubbedValue",
-        "timestamp": "ScrubbedValue"
-      }
-    },
-    "debugger.product": "di",
-    "debugger.type": "snapshot",
-    "logger": {
-      "method": "Method",
-      "name": "Samples.Probes.TestRuns.SmokeTests.StaticMethodInStructTest+GenericClass`1+NestedStruct",
-      "thread_id": "ScrubbedValue",
-      "thread_name": "ScrubbedValue",
-      "version": "2"
-    },
-    "message": "ScrubbedValue",
-    "service": "probes",
-    "timestamp": "ScrubbedValue"
-  },
-  {
-    "dd.span_id": "ScrubbedValue",
-    "dd.trace_id": "ScrubbedValue",
-    "ddsource": "dd_debugger",
-    "debugger": {
-      "snapshot": {
-        "captures": {
-          "entry": {
-            "arguments": {
-              "input": {
-                "type": "String",
-                "value": "Run"
               },
               "value": {
                 "type": "Int64",
@@ -253,7 +195,7 @@
       "snapshot": {
         "captures": {
           "lines": {
-            "30": {
+            "28": {
               "arguments": {
                 "input": {
                   "type": "String",
@@ -277,7 +219,7 @@
           "location": {
             "file": "StaticMethodInStructTest.cs",
             "lines": [
-              "30"
+              "28"
             ]
           },
           "version": 0
