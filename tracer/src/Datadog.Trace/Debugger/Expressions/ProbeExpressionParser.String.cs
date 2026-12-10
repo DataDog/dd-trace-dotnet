@@ -18,22 +18,16 @@ internal partial class ProbeExpressionParser<T>
 {
     private static bool RegexIsMatch(string source, string pattern, ref EvaluationBudget budget)
     {
-        budget.ThrowIfExceededImmediately();
-        bool isMatch;
+        budget.ThrowIfExceeded();
         try
         {
-            // The whole budget, not what is left of it: .NET 6+ keys its process-wide Regex cache, shared with customer code,
-            // on the timeout, so a changing value re-parses the pattern. The check below fails a match that ran past the deadline.
-            isMatch = Regex.IsMatch(source, pattern, RegexOptions.None, budget.RegexMatchTimeout);
+            return Regex.IsMatch(source, pattern, RegexOptions.None, budget.GetRegexMatchTimeout());
         }
         catch (RegexMatchTimeoutException ex)
         {
             budget.MarkTimedOut();
             throw new EvaluationTimeBudgetExceededException(ex);
         }
-
-        budget.ThrowIfExceededImmediately();
-        return isMatch;
     }
 
     private Expression RegexMatches(JsonTextReader reader, List<ParameterExpression> parameters, ParameterExpression itParameter)

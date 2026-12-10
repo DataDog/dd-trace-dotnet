@@ -9,6 +9,7 @@ using System;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using Datadog.Trace.SourceGenerators;
 
 namespace Datadog.Trace.Debugger.Expressions;
 
@@ -21,16 +22,14 @@ internal struct EvaluationBudget
     // Reusing one field keeps this hot-path struct compact.
     private long _deadlineOrRemainingStopwatchTicks;
     private int _operationsUntilTimeCheck;
-    private int _regexMatchTimeoutMilliseconds;
+    private int _budgetMilliseconds;
     private EvaluationBudgetState _state;
 
-    private EvaluationBudget(long deadlineTimestamp, int durationMilliseconds)
+    private EvaluationBudget(long deadlineTimestamp, int budgetMilliseconds)
     {
         _deadlineOrRemainingStopwatchTicks = deadlineTimestamp;
         _operationsUntilTimeCheck = OperationsBeforeTimeCheck;
-
-        // Regex accepts timeouts from 1 ms to int.MaxValue - 1 ms.
-        _regexMatchTimeoutMilliseconds = Math.Min(Math.Max(durationMilliseconds, 1), int.MaxValue - 1);
+        _budgetMilliseconds = budgetMilliseconds;
         _state = EvaluationBudgetState.Running;
     }
 
@@ -48,8 +47,6 @@ internal struct EvaluationBudget
 
     internal readonly bool TimedOut => _state == EvaluationBudgetState.TimedOut;
 
-    internal readonly TimeSpan RegexMatchTimeout => TimeSpan.FromMilliseconds(_regexMatchTimeoutMilliseconds);
-
     internal static EvaluationBudget Create(int maxEvaluationTimeInMilliseconds)
     {
         var now = Stopwatch.GetTimestamp();
@@ -66,6 +63,25 @@ internal struct EvaluationBudget
     internal static void ThrowIfExceededImmediately(ref EvaluationBudget budget)
     {
         budget.ThrowIfExceededImmediately();
+    }
+
+    // .NET 6+ keys its process-wide Regex cache, shared with customer code, on the match timeout: each distinct
+    // value takes an entry, and a miss re-parses the pattern. There, halve budget - 1 ms, what is left after under
+    // 1 ms of evaluation, until it fits in the whole milliseconds left. Older runtimes don't key on the timeout.
+    [TestingAndPrivateOnly]
+    internal static int GetRegexMatchTimeoutMilliseconds(int budgetMilliseconds, int remainingMilliseconds)
+    {
+#if NET6_0_OR_GREATER
+        var timeout = budgetMilliseconds - 1;
+        while (timeout > 1 && timeout > remainingMilliseconds)
+        {
+            timeout /= 2;
+        }
+
+        return Math.Max(1, timeout);
+#else
+        return Math.Max(1, remainingMilliseconds);
+#endif
     }
 
     private static long ToStopwatchTicks(int milliseconds)
@@ -132,6 +148,20 @@ internal struct EvaluationBudget
                     ? long.MaxValue
                     : now + remainingStopwatchTicks;
         _state = EvaluationBudgetState.Running;
+    }
+
+    internal TimeSpan GetRegexMatchTimeout()
+    {
+        ThrowIfTimeExceeded();
+
+        var remainingStopwatchTicks = _deadlineOrRemainingStopwatchTicks - Stopwatch.GetTimestamp();
+        if (remainingStopwatchTicks <= 0)
+        {
+            MarkTimedOutAndThrow();
+        }
+
+        var remainingMilliseconds = (int)(remainingStopwatchTicks / StopwatchTicksPerMillisecond);
+        return TimeSpan.FromMilliseconds(GetRegexMatchTimeoutMilliseconds(_budgetMilliseconds, remainingMilliseconds));
     }
 
     internal void MarkTimedOut()
