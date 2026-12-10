@@ -11,8 +11,6 @@
 #include "instrumenting_product.h"
 #include "runtime_async.h"
 
-#include <atomic>
-
 namespace debugger
 {
 
@@ -2043,13 +2041,9 @@ HRESULT DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe(
     const mdFieldDef stateFieldTok = debuggerTokens->GetAsyncStateMachineStateFieldToken(caller->type.id);
     if (stateFieldTok == mdFieldDefNil)
     {
-        static std::atomic_bool loggedMissingStateField{false};
-        if (!loggedMissingStateField.exchange(true))
-        {
-            Logger::Info("DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe: no int32 `<>1__state` field, so the span "
-                         "also begins on resumed calls (logged once). module id:",
-                         moduleId, " method: ", caller->type.name, ".", caller->name);
-        }
+        Logger::Info("DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe: no int32 `<>1__state` field, so the span "
+                     "also begins on resumed calls. module id:",
+                     moduleId, " method: ", caller->type.name, ".", caller->name);
     }
 
     LogDebugCallerInfo(caller, instrumentedMethodIndex);

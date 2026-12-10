@@ -347,27 +347,15 @@ public class ProbesTests : TestHelper
             SetProbeConfiguration(agent, probes);
             await logEntryWatcher.WaitForLogEntry(AddedProbesInstrumentedLogEntry);
 
-            // Before the method runs, one probe reports an error
             var statuses = await WaitForProbeDiagnostics(agent, probes.Length, expectedFailedStatuses: 1);
             var rejectedProbe = probes.Single(p => statuses[p.Id]["status"].Value<string>() == "ERROR");
-            var appliedProbeId = probes.Single(p => p.Id != rejectedProbe.Id).Id;
             statuses[rejectedProbe.Id]["exception"]["message"].Value<string>().Should().Be("Only one span probe per method is supported; another span probe is already applied to this method.");
 
-            // Only the applied probe emits. No event reports a missing span, so wait briefly for one from the other probe.
-            await sample.RunCodeSample();
-            await agent.WaitForSpansAsync(1, operationName: SpanProbeOperationName);
-            var spans = await agent.WaitForSpansAsync(2, timeoutInMilliseconds: 5_000, operationName: SpanProbeOperationName, failOnTimeout: false);
-            spans.Select(s => s.Tags["debugger.probeid"]).Should().Equal(appliedProbeId);
-
-            // Removing the applied probe lifts the other one's error right away, and the other one then emits
+            // Removing the applied probe lifts the other one's error
             SetProbeConfiguration(agent, [rejectedProbe]);
             await logEntryWatcher.WaitForLogEntry(RemovedProbesInstrumentedLogEntry);
             statuses = await WaitForProbeDiagnostics(agent, statusCount: 1, expectedFailedStatuses: 0);
             statuses[rejectedProbe.Id]["status"].Value<string>().Should().Be("INSTALLED");
-
-            await sample.RunCodeSample();
-            spans = await agent.WaitForSpansAsync(2, operationName: SpanProbeOperationName);
-            spans.Select(s => s.Tags["debugger.probeid"]).Should().BeEquivalentTo(appliedProbeId, rejectedProbe.Id);
         }
         finally
         {

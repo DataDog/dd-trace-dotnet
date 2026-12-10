@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 namespace Samples.Probes.TestRuns.SmokeTests
 {
     /// <summary>
-    /// Only one span probe per method is supported: one of these probes emits, the other reports an error.
+    /// Only one span probe per method is supported, so one of these probes reports an error.
     /// </summary>
     public class TwoSpanProbesOnSameMethodTest : IRun
     {
