@@ -2257,8 +2257,8 @@ const WSTRING* DebuggerMethodRewriter::GetRuntimeAsyncDeclineReason(const Functi
         return &invalid_probe_runtime_async_unsupported_return_type;
     }
 
-    // Rewrite can't copy `this` for a generic struct (no exact type token, see LoadInstanceIntoStack),
-    // and without the copy the probes would read the by-ref `this` after a suspension.
+    // A generic struct has no exact type token to copy `this` with (see LoadInstanceIntoStack), so Rewrite
+    // can't emit its probes.
     const bool isStatic = !(caller.method_signature.CallingConvention() & IMAGE_CEE_CS_CALLCONV_HASTHIS);
     if (caller.type.valueType && caller.type.isGeneric && !isStatic)
     {
@@ -2607,8 +2607,9 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
         return S_FALSE; // TODO https://datadoghq.atlassian.net/browse/DEBUG-706
     }
 
-    // A runtime-async method on a struct can't read its by-ref `this` after a suspension, so copy it here,
-    // before any probe code runs, into the local ModifyLocalSigAndInitialize added for it.
+    // In a runtime-async method on a struct, probe code can't read the by-ref `this` after a suspension, so copy it
+    // here, before any probe code runs, into the local ModifyLocalSigAndInitialize added for it. Probes see `this` as
+    // it was at entry.
     auto instanceCopyIndex = static_cast<ULONG>(ULONG_MAX);
     if (debuggerTokens->IsRuntimeAsyncValueTypeInstanceMethod(caller))
     {
