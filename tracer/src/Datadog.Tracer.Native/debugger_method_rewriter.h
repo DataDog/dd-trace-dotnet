@@ -150,7 +150,7 @@ public:
     // null, is set only for a runtime-async method that can be instrumented: to the type its body leaves at `ret`.
     static const WSTRING* GetRuntimeAsyncDeclineReason(const FunctionInfo& caller,
                                                        const ComPtr<IMetaDataImport2>& metadataImport,
-                                                       const RuntimeInformation& runtimeInformation,
+                                                       const CorProfiler& corProfiler,
                                                        TypeSignature* effectiveReturnType = nullptr);
     static void MarkAllProbesAsInstrumented(MethodProbeDefinitions& methodProbes, LineProbeDefinitions& lineProbes,
                                      SpanProbeOnMethodDefinitions& spanOnMethodProbes);
