@@ -39,41 +39,98 @@ steps:
 
       echo "Using SDK version $sdkVersion"
 
-      docker build \
-        --build-arg DOTNETSDK_VERSION=$sdkVersion \
-        --tag dd-trace-dotnet/${{ parameters.baseImage }}-${{ parameters.target }}:$sdkVersion \
-        --target ${{ parameters.target }} \
-        --file "$(System.DefaultWorkingDirectory)/tracer/build/_build/docker/${{ parameters.baseImage }}.dockerfile" \
-        "$(System.DefaultWorkingDirectory)/tracer/build/_build"
+      # The image build mixes network work (base image pull, apt, dotnet-install, restore) with a
+      # compile of _build (see the dockerfile). Retry transient failures in-script, but fail fast on
+      # compiler/SDK errors (DETERMINISTIC_BUILD_ERROR_REGEX, see ultimate-pipeline.yml) such as NETSDK1045.
+      deterministic="${DETERMINISTIC_BUILD_ERROR_REGEX:-}"
+      log_file="$(Agent.TempDirectory)/docker-build-${{ parameters.baseImage }}.log"
+      max_attempts=3
+      for attempt in $(seq 1 $max_attempts); do
+        docker build \
+          --build-arg DOTNETSDK_VERSION=$sdkVersion \
+          --tag dd-trace-dotnet/${{ parameters.baseImage }}-${{ parameters.target }}:$sdkVersion \
+          --target ${{ parameters.target }} \
+          --file "$(System.DefaultWorkingDirectory)/tracer/build/_build/docker/${{ parameters.baseImage }}.dockerfile" \
+          "$(System.DefaultWorkingDirectory)/tracer/build/_build" 2>&1 | tee "$log_file"
+        exit_code=${PIPESTATUS[0]}
+        if [ "$exit_code" -eq 0 ]; then
+          exit 0
+        fi
+        if [ -n "$deterministic" ] && grep -Eq "$deterministic" "$log_file"; then
+          echo "##[error]docker build failed with a deterministic error ($(grep -Eo -m1 "$deterministic" "$log_file" | head -n1)); not retrying."
+          exit "$exit_code"
+        fi
+        if [ "$attempt" -lt "$max_attempts" ]; then
+          echo "##[warning][docker-build-retry] docker build failed with exit code ${exit_code} on attempt ${attempt}/${max_attempts}. Retrying in 30s..."
+          sleep 30
+        fi
+      done
+      exit "$exit_code"
     displayName: Build ${{ parameters.baseImage }} Docker image
-    retryCountOnTaskFailure: 5
 - script: |
     sdkVersion=$(dotnetCoreSdkLatestVersion)
 
     echo "Using SDK version $sdkVersion"
 
-    # Retry wrapper for transient Docker daemon errors (e.g., D-Bus/cgroup flakes).
-    # Exit code 125 = Docker daemon error (container creation failure, not a test/build failure).
+    # Retry wrapper for the docker run:
+    # - Exit code 125 = Docker daemon error (container creation failure, e.g. D-Bus/cgroup flakes, not a
+    #   test/build failure): retried up to 2 times, on its own budget.
+    # - Any other failure is retried up to retryCountForRunCommand times, unless the output contains a
+    #   compiler/SDK error (DETERMINISTIC_BUILD_ERROR_REGEX, see ultimate-pipeline.yml), which fails fast.
+    #   SDK crashes (e.g. exit code 139) and hangs are still retried.
+    # - timeoutInMinutesForRunCommand applies to each attempt. A timed-out attempt logs "has timed out after",
+    #   which auto-retry-transient-failures.yml recognises as a step timeout.
+    deterministic="${DETERMINISTIC_BUILD_ERROR_REGEX:-}"
+    log_file="$(Agent.TempDirectory)/run-in-docker.log"
+    max_command_attempts=$(( ${{ parameters.retryCountForRunCommand }} + 1 ))
+    attempt_timeout_minutes=${{ parameters.timeoutInMinutesForRunCommand }}
     docker_run_with_retry() {
-      local max_retries=3
+      local max_daemon_retries=2
       local retry_delay=10
       local attempt=1
-      while [ "$attempt" -le "$max_retries" ]; do
-        "$@"
-        local exit_code=$?
+      local daemon_failures=0
+      local command_failures=0
+      while true; do
+        # Unique per step and attempt, so a killed container that is still being removed never clashes
+        local container_name="run-in-docker-${SYSTEM_TASKINSTANCEID:-$$}-${attempt}"
+        local start_seconds=$SECONDS
+        if [ "$attempt_timeout_minutes" -gt 0 ]; then
+          timeout --kill-after=60s "${attempt_timeout_minutes}m" "$@" --name "$container_name" "${image_and_command[@]}" 2>&1 | tee "$log_file"
+        else
+          "$@" --name "$container_name" "${image_and_command[@]}" 2>&1 | tee "$log_file"
+        fi
+        local exit_code=${PIPESTATUS[0]}
         if [ "$exit_code" -eq 0 ]; then
           return 0
         fi
-        echo "##[warning][docker-retry] docker run failed with exit code ${exit_code} on attempt ${attempt}/${max_retries}."
-        if [ "$exit_code" -eq 125 ] && [ "$attempt" -lt "$max_retries" ]; then
-          echo "##[warning][docker-retry] Exit code 125 indicates a Docker daemon error. Retrying in ${retry_delay}s..."
-          sleep "$retry_delay"
-          attempt=$((attempt + 1))
-          continue
+        echo "##[warning][docker-retry] docker run failed with exit code ${exit_code} on attempt ${attempt}."
+        # timeout exits with 124, or 137 when it had to SIGKILL; 137 on its own is any SIGKILL (e.g. OOM)
+        if [ "$attempt_timeout_minutes" -gt 0 ] && { [ "$exit_code" -eq 124 ] || { [ "$exit_code" -eq 137 ] && [ $(( SECONDS - start_seconds )) -ge $(( attempt_timeout_minutes * 60 )) ]; }; }; then
+          echo "##[error]Attempt ${attempt} has timed out after ${attempt_timeout_minutes} minutes, killing container ${container_name}"
+          docker kill "$container_name" > /dev/null 2>&1 || true
+        elif [ "$exit_code" -eq 137 ]; then
+          echo "##[warning][docker-retry] The container was killed (SIGKILL, e.g. out of memory)."
         fi
-        return "$exit_code"
+        if [ "$exit_code" -eq 125 ] && [ "$daemon_failures" -lt "$max_daemon_retries" ]; then
+          daemon_failures=$((daemon_failures + 1))
+          echo "##[warning][docker-retry] Exit code 125 indicates a Docker daemon error. Retrying (${daemon_failures}/${max_daemon_retries}) in ${retry_delay}s..."
+        else
+          command_failures=$((command_failures + 1))
+          if [ "$command_failures" -ge "$max_command_attempts" ]; then
+            return "$exit_code"
+          fi
+          if [ -n "$deterministic" ] && grep -Eq "$deterministic" "$log_file"; then
+            echo "##[error]Command failed with a deterministic error ($(grep -Eo -m1 "$deterministic" "$log_file" | head -n1)); not retrying."
+            return "$exit_code"
+          fi
+          echo "##[warning][docker-retry] Retrying (${command_failures}/${{ parameters.retryCountForRunCommand }} retries used) in ${retry_delay}s..."
+        fi
+        sleep "$retry_delay"
+        attempt=$((attempt + 1))
       done
     }
+
+    image_and_command=(dd-trace-dotnet/${{ parameters.baseImage }}-${{ parameters.target }}:$sdkVersion dotnet /build/bin/Debug/_build.dll ${{ parameters.command }})
 
     docker_run_with_retry \
     docker run --rm \
@@ -122,11 +179,8 @@ steps:
         --env SMOKETESTOS \
         --env SMOKETESTOSVERSION \
         --env PUBLISHFRAMEWORK \
-        ${{ parameters.extraArgs }} \
-        dd-trace-dotnet/${{ parameters.baseImage }}-${{ parameters.target }}:$sdkVersion \
-        dotnet /build/bin/Debug/_build.dll ${{ parameters.command }}
+        ${{ parameters.extraArgs }}
+    exit $?
   displayName: Run '${{ parameters.command }}' in Docker
-  timeoutInMinutes: ${{ parameters.timeoutInMinutesForRunCommand }}
-  retryCountOnTaskFailure: ${{ parameters.retryCountForRunCommand }}
   env:
     DD_LOGGER_DD_API_KEY: ${{ parameters.apiKey }}
