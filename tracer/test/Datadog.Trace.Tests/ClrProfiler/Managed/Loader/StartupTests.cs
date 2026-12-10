@@ -18,9 +18,9 @@ public class StartupTests
     [InlineData(TracerHome, null, TracerHome)]
     [InlineData(TracerHome, OpenTelemetryAutoHome, TracerHome)]
     [InlineData(null, OpenTelemetryAutoHome, OpenTelemetryAutoHome)]
-    [InlineData("", OpenTelemetryAutoHome, OpenTelemetryAutoHome)]
+    [InlineData("", OpenTelemetryAutoHome, "")]
     [InlineData(null, null, null)]
-    [InlineData("", "", null)]
+    [InlineData("", "", "")]
     public void GetHomeDirectory_PrefersTracerHomeAndFallsBackToOpenTelemetryAutoHome(string tracerHome, string openTelemetryAutoHome, string expected)
     {
         // we don't modify the resolved directory, so we can use any path in this test

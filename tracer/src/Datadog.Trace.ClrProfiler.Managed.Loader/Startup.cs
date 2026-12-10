@@ -145,14 +145,8 @@ namespace Datadog.Trace.ClrProfiler.Managed.Loader
         internal static string? GetHomeDirectory<TEnvVars>(TEnvVars envVars)
             where TEnvVars : IEnvironmentVariableProvider
         {
-            var tracerHomeDirectory = envVars.GetEnvironmentVariable(TracerHomePathKey);
-            if (!string.IsNullOrEmpty(tracerHomeDirectory))
-            {
-                return tracerHomeDirectory;
-            }
-
-            var openTelemetryAutoHomeDirectory = envVars.GetEnvironmentVariable(OpenTelemetryAutoHomePathKey);
-            return string.IsNullOrEmpty(openTelemetryAutoHomeDirectory) ? null : openTelemetryAutoHomeDirectory;
+            return envVars.GetEnvironmentVariable(TracerHomePathKey)
+                ?? envVars.GetEnvironmentVariable(OpenTelemetryAutoHomePathKey);
         }
 
         private static void TryInvokeManagedMethod(string typeName, string methodName, string? loaderHelperTypeName = null)
