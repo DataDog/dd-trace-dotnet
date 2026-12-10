@@ -429,8 +429,26 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
         }
 
         [Theory]
+        [InlineData("64", null, null, 64)]
+        [InlineData(null, null, null, DirectLogSubmissionSettings.OtlpBatchSizeLimit)]
+        [InlineData("0", null, null, DirectLogSubmissionSettings.OtlpBatchSizeLimit)]
+        [InlineData("2049", null, null, DirectLogSubmissionSettings.OtlpBatchSizeLimit)]
+        [InlineData("200", "100", null, 100)]
+        [InlineData("64", null, "128", 128)]
+        public void OtlpMaxExportBatchSize(string otelBatch, string otelQueue, string ddBatch, int expected)
+        {
+            var settings = OtlpEnabled(
+                (ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize, otelBatch),
+                (ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize, otelQueue),
+                (ConfigurationKeys.DirectLogSubmission.BatchSizeLimit, ddBatch));
+
+            settings.BatchSizeLimit.Should().Be(expected);
+        }
+
+        [Theory]
         [InlineData(ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs, ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds)]
         [InlineData(ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize, ConfigurationKeys.DirectLogSubmission.QueueSizeLimit)]
+        [InlineData(ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize, ConfigurationKeys.DirectLogSubmission.BatchSizeLimit)]
         public void OtlpDuplicateKeysLogHiddenMetric(string otelKey, string datadogKey)
         {
             var errorLog = new OverrideErrorLog();
@@ -471,23 +489,47 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
                      .Equal((ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds, (int?)1, ConfigurationOrigins.Default));
         }
 
+        [Theory]
+        [InlineData("2049", null, null, DirectLogSubmissionSettings.OtlpBatchSizeLimit)]
+        [InlineData(null, null, "3000", DirectLogSubmissionSettings.OtlpBatchSizeLimit)]
+        [InlineData(null, "100", null, 100)]
+        public void OtlpBatchSizeGreaterThanQueue_RecordsCalculatedTelemetryUnderDatadogKey(string otelBatch, string otelQueue, string ddBatch, int expectedValue)
+        {
+            var source = CreateConfigurationSource(
+                (ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize, otelBatch),
+                (ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize, otelQueue),
+                (ConfigurationKeys.DirectLogSubmission.BatchSizeLimit, ddBatch));
+            var telemetry = new ConfigurationTelemetry();
+
+            _ = new DirectLogSubmissionSettings(source, telemetry, otlpLogsEnabled: true, otlpLogsExportEnabled: true, new OverrideErrorLog());
+
+            telemetry.GetQueueForTesting()
+                     .Where(x => x.Origin == ConfigurationOrigins.Calculated)
+                     .Select(x => (x.Key, x.IntValue))
+                     .Should()
+                     .Equal((ConfigurationKeys.DirectLogSubmission.BatchSizeLimit, (int?)expectedValue));
+        }
+
         [Fact]
         public void OtelKeysIgnoredWhenOtlpDisabled()
         {
             var source = CreateConfigurationSource(
                 (ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs, "17"),
-                (ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize, "1024"));
+                (ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize, "1024"),
+                (ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize, "64"));
             var telemetry = new ConfigurationTelemetry();
 
             var settings = new DirectLogSubmissionSettings(source, telemetry, otlpLogsEnabled: false, otlpLogsExportEnabled: false, new OverrideErrorLog());
 
             using var scope = new AssertionScope();
+            settings.BatchSizeLimit.Should().Be(DirectLogSubmissionSettings.DatadogDefaultBatchSizeLimit);
             settings.QueueSizeLimit.Should().Be(DirectLogSubmissionSettings.DatadogDefaultQueueSizeLimit);
             settings.BatchPeriod.Should().Be(TimeSpan.FromSeconds(DirectLogSubmissionSettings.DatadogDefaultBatchPeriodSeconds));
             telemetry.GetQueueForTesting().Select(x => x.Key).Should().NotContain(
                 [
                     ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs,
                     ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize,
+                    ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize,
                 ]);
         }
 
@@ -496,11 +538,13 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
         {
             var source = CreateConfigurationSource(
                 (ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs, "17"),
-                (ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize, "1024"));
+                (ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize, "1024"),
+                (ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize, "64"));
 
             var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance, otlpLogsEnabled: true, otlpLogsExportEnabled: false, new OverrideErrorLog());
 
             using var scope = new AssertionScope();
+            settings.BatchSizeLimit.Should().Be(DirectLogSubmissionSettings.DatadogDefaultBatchSizeLimit);
             settings.QueueSizeLimit.Should().Be(DirectLogSubmissionSettings.DatadogDefaultQueueSizeLimit);
             settings.BatchPeriod.Should().Be(TimeSpan.FromSeconds(DirectLogSubmissionSettings.DatadogDefaultBatchPeriodSeconds));
         }

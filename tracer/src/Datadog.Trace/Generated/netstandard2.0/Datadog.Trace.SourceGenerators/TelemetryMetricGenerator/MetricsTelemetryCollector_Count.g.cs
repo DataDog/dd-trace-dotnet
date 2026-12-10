@@ -11,7 +11,7 @@ using System.Threading;
 namespace Datadog.Trace.Telemetry;
 internal sealed partial class MetricsTelemetryCollector
 {
-    private const int CountLength = 987;
+    private const int CountLength = 1035;
 
     /// <summary>
     /// Creates the buffer for the <see cref="Datadog.Trace.Telemetry.Metrics.Count" /> values.
@@ -271,6 +271,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_metrics_exporter" }),
@@ -283,6 +284,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_metrics_exporter" }),
@@ -295,6 +297,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_metrics_exporter" }),
@@ -307,6 +310,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_metrics_exporter" }),
@@ -319,6 +323,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_metrics_exporter" }),
@@ -331,6 +336,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_metrics_exporter" }),
@@ -343,6 +349,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_metrics_exporter" }),
@@ -355,6 +362,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_metrics_exporter" }),
@@ -367,6 +375,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_metrics_exporter" }),
@@ -379,7 +388,21 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:unknown" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_log_level" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_metrics_exporter" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_propagators" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_resource_attributes" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_sdk_disabled" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_service_name" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_traces_exporter" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_traces_sampler" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_traces_sampler_arg" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_blrp_schedule_delay" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_metrics_exporter" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_propagators" }),
@@ -391,8 +414,9 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:unknown" }),
-            // otel.env.invalid, index = 350
+            // otel.env.invalid, index = 374
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_metrics_exporter" }),
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_propagators" }),
@@ -404,6 +428,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_trace_debug", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_metrics_exporter" }),
@@ -416,6 +441,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_runtime_metrics_enabled", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_metrics_exporter" }),
@@ -428,6 +454,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_service", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_service", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_metrics_exporter" }),
@@ -440,6 +467,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_tags", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_tags", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_metrics_exporter" }),
@@ -452,6 +480,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_trace_enabled", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_metrics_exporter" }),
@@ -464,6 +493,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_trace_propagation_style", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_metrics_exporter" }),
@@ -476,6 +506,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_trace_sample_rate", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_metrics_exporter" }),
@@ -488,6 +519,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_trace_otel_enabled", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_metrics_exporter" }),
@@ -500,6 +532,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_batch_period_seconds", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_metrics_exporter" }),
@@ -512,7 +545,21 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:dd_logs_direct_submission_max_queue_size", "config_opentelemetry:unknown" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_log_level" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_metrics_exporter" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_propagators" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_resource_attributes" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_sdk_disabled" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_service_name" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_traces_exporter" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_traces_sampler" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_traces_sampler_arg" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_blrp_schedule_delay" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
+            new(new[] { "config_datadog:dd_logs_direct_submission_max_batch_size", "config_opentelemetry:unknown" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_log_level" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_metrics_exporter" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_propagators" }),
@@ -524,31 +571,32 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_traces_sampler_arg" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_blrp_schedule_delay" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_blrp_max_queue_size" }),
+            new(new[] { "config_datadog:unknown", "config_opentelemetry:otel_blrp_max_export_batch_size" }),
             new(new[] { "config_datadog:unknown", "config_opentelemetry:unknown" }),
-            // otel.metrics_export_attempts, index = 482
+            // otel.metrics_export_attempts, index = 530
             new(new[] { "protocol:grpc", "encoding:protobuf" }),
             new(new[] { "protocol:grpc", "encoding:json" }),
             new(new[] { "protocol:http", "encoding:protobuf" }),
             new(new[] { "protocol:http", "encoding:json" }),
-            // otel.metrics_export_successes, index = 486
+            // otel.metrics_export_successes, index = 534
             new(new[] { "protocol:grpc", "encoding:protobuf" }),
             new(new[] { "protocol:grpc", "encoding:json" }),
             new(new[] { "protocol:http", "encoding:protobuf" }),
             new(new[] { "protocol:http", "encoding:json" }),
-            // otel.metrics_export_partial_successes, index = 490
+            // otel.metrics_export_partial_successes, index = 538
             new(new[] { "protocol:grpc", "encoding:protobuf" }),
             new(new[] { "protocol:grpc", "encoding:json" }),
             new(new[] { "protocol:http", "encoding:protobuf" }),
             new(new[] { "protocol:http", "encoding:json" }),
-            // otel.metrics_export_failures, index = 494
+            // otel.metrics_export_failures, index = 542
             new(new[] { "protocol:grpc", "encoding:protobuf" }),
             new(new[] { "protocol:grpc", "encoding:json" }),
             new(new[] { "protocol:http", "encoding:protobuf" }),
             new(new[] { "protocol:http", "encoding:json" }),
-            // telemetry_api.requests, index = 498
+            // telemetry_api.requests, index = 546
             new(new[] { "endpoint:agent" }),
             new(new[] { "endpoint:agentless" }),
-            // telemetry_api.responses, index = 500
+            // telemetry_api.responses, index = 548
             new(new[] { "endpoint:agent", "status_code:200" }),
             new(new[] { "endpoint:agent", "status_code:201" }),
             new(new[] { "endpoint:agent", "status_code:202" }),
@@ -593,18 +641,18 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "endpoint:agentless", "status_code:503" }),
             new(new[] { "endpoint:agentless", "status_code:504" }),
             new(new[] { "endpoint:agentless", "status_code:5xx" }),
-            // telemetry_api.errors, index = 544
+            // telemetry_api.errors, index = 592
             new(new[] { "endpoint:agent", "type:timeout" }),
             new(new[] { "endpoint:agent", "type:network" }),
             new(new[] { "endpoint:agent", "type:status_code" }),
             new(new[] { "endpoint:agentless", "type:timeout" }),
             new(new[] { "endpoint:agentless", "type:network" }),
             new(new[] { "endpoint:agentless", "type:status_code" }),
-            // version_conflict_tracers_created, index = 550
+            // version_conflict_tracers_created, index = 598
             new(null),
-            // unsupported_custom_instrumentation_services, index = 551
+            // unsupported_custom_instrumentation_services, index = 599
             new(null),
-            // direct_log_logs, index = 552
+            // direct_log_logs, index = 600
             new(new[] { "integration_name:datadog" }),
             new(new[] { "integration_name:opentracing" }),
             new(new[] { "integration_name:version_conflict" }),
@@ -692,9 +740,9 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "integration_name:hangfire" }),
             new(new[] { "integration_name:quartz" }),
             new(new[] { "integration_name:serverlesscompat" }),
-            // direct_log_api.requests, index = 639
+            // direct_log_api.requests, index = 687
             new(null),
-            // direct_log_api.responses, index = 640
+            // direct_log_api.responses, index = 688
             new(new[] { "status_code:200" }),
             new(new[] { "status_code:201" }),
             new(new[] { "status_code:202" }),
@@ -717,11 +765,11 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "status_code:503" }),
             new(new[] { "status_code:504" }),
             new(new[] { "status_code:5xx" }),
-            // direct_log_api.errors, index = 662
+            // direct_log_api.errors, index = 710
             new(new[] { "type:timeout" }),
             new(new[] { "type:network" }),
             new(new[] { "type:status_code" }),
-            // memory_pressure.transitions, index = 665
+            // memory_pressure.transitions, index = 713
             new(new[] { "state:enter", "trigger:none" }),
             new(new[] { "state:enter", "trigger:memory" }),
             new(new[] { "state:enter", "trigger:gc" }),
@@ -730,10 +778,10 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "state:exit", "trigger:memory" }),
             new(new[] { "state:exit", "trigger:gc" }),
             new(new[] { "state:exit", "trigger:both" }),
-            // memory_pressure.disabled, index = 673
+            // memory_pressure.disabled, index = 721
             new(new[] { "reason:no_signals" }),
             new(new[] { "reason:error" }),
-            // memory_pressure.memory_usage_pct, index = 675
+            // memory_pressure.memory_usage_pct, index = 723
             new(new[] { "state:enter", "bucket:lt_70" }),
             new(new[] { "state:enter", "bucket:70_80" }),
             new(new[] { "state:enter", "bucket:80_85" }),
@@ -744,7 +792,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "state:exit", "bucket:80_85" }),
             new(new[] { "state:exit", "bucket:85_90" }),
             new(new[] { "state:exit", "bucket:gte_90" }),
-            // memory_pressure.gc_activity, index = 685
+            // memory_pressure.gc_activity, index = 733
             new(new[] { "state:enter", "bucket:lt_1" }),
             new(new[] { "state:enter", "bucket:1_2" }),
             new(new[] { "state:enter", "bucket:2_5" }),
@@ -753,12 +801,12 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "state:exit", "bucket:1_2" }),
             new(new[] { "state:exit", "bucket:2_5" }),
             new(new[] { "state:exit", "bucket:gte_5" }),
-            // memory_pressure.duration, index = 693
+            // memory_pressure.duration, index = 741
             new(new[] { "bucket:lt_1s" }),
             new(new[] { "bucket:1_5s" }),
             new(new[] { "bucket:5_30s" }),
             new(new[] { "bucket:gte_30s" }),
-            // events.skipped, index = 697
+            // events.skipped, index = 745
             new(new[] { "reason:rateLimitGlobal", "event_type:snapshot" }),
             new(new[] { "reason:rateLimitGlobal", "event_type:log" }),
             new(new[] { "reason:rateLimitGlobal", "event_type:metric" }),
@@ -771,12 +819,12 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "reason:evaluationTimeout", "event_type:log" }),
             new(new[] { "reason:evaluationTimeout", "event_type:metric" }),
             new(new[] { "reason:evaluationTimeout", "event_type:span" }),
-            // events.dropped, index = 709
+            // events.dropped, index = 757
             new(new[] { "reason:queueFull", "event_type:snapshot" }),
             new(new[] { "reason:queueFull", "event_type:log" }),
             new(new[] { "reason:payloadTooLarge", "event_type:snapshot" }),
             new(new[] { "reason:payloadTooLarge", "event_type:log" }),
-            // capture.incomplete, index = 713
+            // capture.incomplete, index = 761
             new(new[] { "event_type:snapshot", "reason:runtimeError" }),
             new(new[] { "event_type:snapshot", "reason:timeout" }),
             new(new[] { "event_type:snapshot", "reason:depth" }),
@@ -793,16 +841,16 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "event_type:log", "reason:stringLength" }),
             new(new[] { "event_type:log", "reason:payloadTooLarge" }),
             new(new[] { "event_type:log", "reason:other" }),
-            // waf.init, index = 729
+            // waf.init, index = 777
             new(new[] { "waf_version", "event_rules_version", "success:true" }),
             new(new[] { "waf_version", "event_rules_version", "success:false" }),
-            // waf.updates, index = 731
+            // waf.updates, index = 779
             new(new[] { "waf_version", "event_rules_version", "success:true" }),
             new(new[] { "waf_version", "event_rules_version", "success:false" }),
-            // waf.config_errors, index = 733
+            // waf.config_errors, index = 781
             new(new[] { "waf_version", "event_rules_version", "action:init" }),
             new(new[] { "waf_version", "event_rules_version", "action:update" }),
-            // waf.requests, index = 735
+            // waf.requests, index = 783
             new(new[] { "waf_version", "event_rules_version", "rule_triggered:false", "request_blocked:false", "waf_timeout:false", "block_failure:false", "rate_limited:false", "input_truncated:false", "waf_error:false" }),
             new(new[] { "waf_version", "event_rules_version", "rule_triggered:false", "request_blocked:false", "waf_timeout:true", "block_failure:false", "rate_limited:false", "input_truncated:false", "waf_error:false" }),
             new(new[] { "waf_version", "event_rules_version", "rule_triggered:false", "request_blocked:false", "waf_timeout:false", "block_failure:false", "rate_limited:true", "input_truncated:false", "waf_error:false" }),
@@ -867,7 +915,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "waf_version", "event_rules_version", "rule_triggered:true", "request_blocked:false", "waf_timeout:true", "block_failure:true", "rate_limited:false", "input_truncated:true", "waf_error:true" }),
             new(new[] { "waf_version", "event_rules_version", "rule_triggered:true", "request_blocked:false", "waf_timeout:false", "block_failure:true", "rate_limited:true", "input_truncated:true", "waf_error:true" }),
             new(new[] { "waf_version", "event_rules_version", "rule_triggered:true", "request_blocked:false", "waf_timeout:true", "block_failure:true", "rate_limited:true", "input_truncated:true", "waf_error:true" }),
-            // waf.input_truncated, index = 799
+            // waf.input_truncated, index = 847
             new(new[] { "truncation_reason:1" }),
             new(new[] { "truncation_reason:2" }),
             new(new[] { "truncation_reason:3" }),
@@ -875,18 +923,18 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "truncation_reason:5" }),
             new(new[] { "truncation_reason:6" }),
             new(new[] { "truncation_reason:7" }),
-            // waf.error, index = 806
+            // waf.error, index = 854
             new(new[] { "waf_version", "event_rules_version", "waf_error:-127" }),
             new(new[] { "waf_version", "event_rules_version", "waf_error:-3" }),
             new(new[] { "waf_version", "event_rules_version", "waf_error:-2" }),
             new(new[] { "waf_version", "event_rules_version", "waf_error:-1" }),
-            // rasp.rule.eval, index = 810
+            // rasp.rule.eval, index = 858
             new(new[] { "waf_version", "event_rules_version", "rule_type:lfi" }),
             new(new[] { "waf_version", "event_rules_version", "rule_type:ssrf" }),
             new(new[] { "waf_version", "event_rules_version", "rule_type:sql_injection" }),
             new(new[] { "waf_version", "event_rules_version", "rule_type:command_injection", "rule_variant:shell" }),
             new(new[] { "waf_version", "event_rules_version", "rule_type:command_injection", "rule_variant:exec" }),
-            // rasp.rule.match, index = 815
+            // rasp.rule.match, index = 863
             new(new[] { "waf_version", "event_rules_version", "block:success", "rule_type:lfi" }),
             new(new[] { "waf_version", "event_rules_version", "block:success", "rule_type:ssrf" }),
             new(new[] { "waf_version", "event_rules_version", "block:success", "rule_type:sql_injection" }),
@@ -902,13 +950,13 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "waf_version", "event_rules_version", "block:irrelevant", "rule_type:sql_injection" }),
             new(new[] { "waf_version", "event_rules_version", "block:irrelevant", "rule_type:command_injection", "rule_variant:shell" }),
             new(new[] { "waf_version", "event_rules_version", "block:irrelevant", "rule_type:command_injection", "rule_variant:exec" }),
-            // rasp.timeout, index = 830
+            // rasp.timeout, index = 878
             new(new[] { "waf_version", "event_rules_version", "rule_type:lfi" }),
             new(new[] { "waf_version", "event_rules_version", "rule_type:ssrf" }),
             new(new[] { "waf_version", "event_rules_version", "rule_type:sql_injection" }),
             new(new[] { "waf_version", "event_rules_version", "rule_type:command_injection", "rule_variant:shell" }),
             new(new[] { "waf_version", "event_rules_version", "rule_type:command_injection", "rule_variant:exec" }),
-            // rasp.error, index = 835
+            // rasp.error, index = 883
             new(new[] { "waf_version", "event_rules_version", "waf_error:-127", "rule_type:lfi" }),
             new(new[] { "waf_version", "event_rules_version", "waf_error:-127", "rule_type:ssrf" }),
             new(new[] { "waf_version", "event_rules_version", "waf_error:-127", "rule_type:sql_injection" }),
@@ -929,7 +977,7 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "waf_version", "event_rules_version", "waf_error:-1", "rule_type:sql_injection" }),
             new(new[] { "waf_version", "event_rules_version", "waf_error:-1", "rule_type:command_injection", "rule_variant:shell" }),
             new(new[] { "waf_version", "event_rules_version", "waf_error:-1", "rule_type:command_injection", "rule_variant:exec" }),
-            // rasp.rule.skipped, index = 855
+            // rasp.rule.skipped, index = 903
             new(new[] { "reason:after-request", "rule_type:lfi" }),
             new(new[] { "reason:after-request", "rule_type:ssrf" }),
             new(new[] { "reason:after-request", "rule_type:sql_injection" }),
@@ -940,35 +988,35 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "reason:out-of-request", "rule_type:sql_injection" }),
             new(new[] { "reason:out-of-request", "rule_type:command_injection", "rule_variant:shell" }),
             new(new[] { "reason:out-of-request", "rule_type:command_injection", "rule_variant:exec" }),
-            // instrum.user_auth.missing_user_id, index = 865
+            // instrum.user_auth.missing_user_id, index = 913
             new(new[] { "framework:aspnetcore_identity", "event_type:login_success" }),
             new(new[] { "framework:aspnetcore_identity", "event_type:login_failure" }),
             new(new[] { "framework:aspnetcore_identity", "event_type:signup" }),
             new(new[] { "framework:unknown", "event_type:signup" }),
-            // instrum.user_auth.missing_user_login, index = 869
+            // instrum.user_auth.missing_user_login, index = 917
             new(new[] { "framework:aspnetcore_identity", "event_type:login_success" }),
             new(new[] { "framework:aspnetcore_identity", "event_type:login_failure" }),
             new(new[] { "framework:aspnetcore_identity", "event_type:signup" }),
             new(new[] { "framework:unknown", "event_type:signup" }),
-            // sdk.event, index = 873
+            // sdk.event, index = 921
             new(new[] { "event_type:login_success", "sdk_version:v1" }),
             new(new[] { "event_type:login_success", "sdk_version:v2" }),
             new(new[] { "event_type:login_failure", "sdk_version:v1" }),
             new(new[] { "event_type:login_failure", "sdk_version:v2" }),
             new(new[] { "event_type:custom", "sdk_version:v1" }),
-            // api_security.missing_route, index = 878
+            // api_security.missing_route, index = 926
             new(new[] { "framework:aspnet_core" }),
             new(new[] { "framework:aspnet" }),
             new(new[] { "framework:unknown" }),
-            // api_security.request.schema, index = 881
+            // api_security.request.schema, index = 929
             new(new[] { "framework:aspnet_core" }),
             new(new[] { "framework:aspnet" }),
             new(new[] { "framework:unknown" }),
-            // api_security.request.no_schema, index = 884
+            // api_security.request.no_schema, index = 932
             new(new[] { "framework:aspnet_core" }),
             new(new[] { "framework:aspnet" }),
             new(new[] { "framework:unknown" }),
-            // executed.source, index = 887
+            // executed.source, index = 935
             new(new[] { "source_type:http.request.body" }),
             new(new[] { "source_type:http.request.path" }),
             new(new[] { "source_type:http.request.parameter.name" }),
@@ -983,9 +1031,9 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "source_type:http.request.uri" }),
             new(new[] { "source_type:grpc.request.body" }),
             new(new[] { "source_type:sql.row.value" }),
-            // executed.propagation, index = 901
+            // executed.propagation, index = 949
             new(null),
-            // executed.sink, index = 902
+            // executed.sink, index = 950
             new(new[] { "vulnerability_type:none" }),
             new(new[] { "vulnerability_type:weak_cipher" }),
             new(new[] { "vulnerability_type:weak_hash" }),
@@ -1013,9 +1061,9 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "vulnerability_type:directory_listing_leak" }),
             new(new[] { "vulnerability_type:session_timeout" }),
             new(new[] { "vulnerability_type:email_html_injection" }),
-            // request.tainted, index = 929
+            // request.tainted, index = 977
             new(null),
-            // suppressed.vulnerabilities, index = 930
+            // suppressed.vulnerabilities, index = 978
             new(new[] { "vulnerability_type:none" }),
             new(new[] { "vulnerability_type:weak_cipher" }),
             new(new[] { "vulnerability_type:weak_hash" }),
@@ -1043,19 +1091,19 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "vulnerability_type:directory_listing_leak" }),
             new(new[] { "vulnerability_type:session_timeout" }),
             new(new[] { "vulnerability_type:email_html_injection" }),
-            // flagevaluation.rows.dropped, index = 957
+            // flagevaluation.rows.dropped, index = 1005
             new(new[] { "reason:pre_queue_overflow" }),
             new(new[] { "reason:queue_overflow" }),
             new(new[] { "reason:closed" }),
             new(new[] { "reason:degraded_cap" }),
             new(new[] { "reason:payload_limit" }),
             new(new[] { "reason:serialization_error" }),
-            // flagevaluation.rows.degraded, index = 963
+            // flagevaluation.rows.degraded, index = 1011
             new(new[] { "reason:cardinality_cap" }),
             new(new[] { "reason:payload_limit" }),
-            // flagevaluation.payload.splits, index = 965
+            // flagevaluation.payload.splits, index = 1013
             new(null),
-            // flagevaluation.context.truncated, index = 966
+            // flagevaluation.context.truncated, index = 1014
             new(new[] { "reason:max_context_fields" }),
             new(new[] { "reason:max_key_length" }),
             new(new[] { "reason:max_value_length" }),
@@ -1065,16 +1113,16 @@ internal sealed partial class MetricsTelemetryCollector
             new(new[] { "reason:max_visited_nodes" }),
             new(new[] { "reason:unsupported_value" }),
             new(new[] { "reason:snapshot_error" }),
-            // flagevaluation.targeting_key.omitted, index = 975
+            // flagevaluation.targeting_key.omitted, index = 1023
             new(new[] { "reason:invalid" }),
-            // flagevaluation.hook.errors, index = 976
+            // flagevaluation.hook.errors, index = 1024
             new(null),
-            // flag_selection.dropped, index = 977
+            // flag_selection.dropped, index = 1025
             new(new[] { "reason:malformed_selection" }),
             new(new[] { "reason:too_many_values" }),
             new(new[] { "reason:invalid_key_pattern" }),
             new(new[] { "reason:invalid_tag" }),
-            // flag_selection.ignored, index = 981
+            // flag_selection.ignored, index = 1029
             new(new[] { "reason:malformed_selection" }),
             new(new[] { "reason:too_many_values" }),
             new(new[] { "reason:invalid_key_pattern" }),
@@ -1089,7 +1137,7 @@ internal sealed partial class MetricsTelemetryCollector
     /// It is equal to the cardinality of the tag combinations (or 1 if there are no tags)
     /// </summary>
     private static int[] CountEntryCounts { get; }
-        = new int[]{ 4, 87, 1, 3, 7, 2, 2, 7, 1, 1, 1, 22, 3, 2, 5, 5, 4, 1, 1, 22, 3, 34, 132, 132, 4, 4, 4, 4, 2, 44, 6, 1, 1, 87, 1, 22, 3, 8, 2, 10, 8, 4, 12, 4, 16, 2, 2, 2, 64, 7, 4, 5, 15, 5, 20, 10, 4, 4, 5, 3, 3, 3, 14, 1, 27, 1, 27, 6, 2, 1, 9, 1, 1, 4, 6, };
+        = new int[]{ 4, 87, 1, 3, 7, 2, 2, 7, 1, 1, 1, 22, 3, 2, 5, 5, 4, 1, 1, 22, 3, 34, 156, 156, 4, 4, 4, 4, 2, 44, 6, 1, 1, 87, 1, 22, 3, 8, 2, 10, 8, 4, 12, 4, 16, 2, 2, 2, 64, 7, 4, 5, 15, 5, 20, 10, 4, 4, 5, 3, 3, 3, 14, 1, 27, 1, 27, 6, 2, 1, 9, 1, 1, 4, 6, };
 
     public void RecordCountLogCreated(Datadog.Trace.Telemetry.Metrics.MetricTags.LogLevel tag, int increment = 1)
     {
@@ -1220,312 +1268,312 @@ internal sealed partial class MetricsTelemetryCollector
 
     public void RecordCountOpenTelemetryConfigHiddenByDatadogConfig(Datadog.Trace.Telemetry.Metrics.MetricTags.DatadogConfiguration tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.OpenTelemetryConfiguration tag2, int increment = 1)
     {
-        var index = 218 + ((int)tag1 * 12) + (int)tag2;
+        var index = 218 + ((int)tag1 * 13) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountOpenTelemetryConfigInvalid(Datadog.Trace.Telemetry.Metrics.MetricTags.DatadogConfiguration tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.OpenTelemetryConfiguration tag2, int increment = 1)
     {
-        var index = 350 + ((int)tag1 * 12) + (int)tag2;
+        var index = 374 + ((int)tag1 * 13) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountMetricsExportAttempts(Datadog.Trace.Telemetry.Metrics.MetricTags.Protocol tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.MetricEncoding tag2, int increment = 1)
     {
-        var index = 482 + ((int)tag1 * 2) + (int)tag2;
+        var index = 530 + ((int)tag1 * 2) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountMetricsExportSuccesses(Datadog.Trace.Telemetry.Metrics.MetricTags.Protocol tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.MetricEncoding tag2, int increment = 1)
     {
-        var index = 486 + ((int)tag1 * 2) + (int)tag2;
+        var index = 534 + ((int)tag1 * 2) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountMetricsExportPartialSuccesses(Datadog.Trace.Telemetry.Metrics.MetricTags.Protocol tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.MetricEncoding tag2, int increment = 1)
     {
-        var index = 490 + ((int)tag1 * 2) + (int)tag2;
+        var index = 538 + ((int)tag1 * 2) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountMetricsExportFailures(Datadog.Trace.Telemetry.Metrics.MetricTags.Protocol tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.MetricEncoding tag2, int increment = 1)
     {
-        var index = 494 + ((int)tag1 * 2) + (int)tag2;
+        var index = 542 + ((int)tag1 * 2) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountTelemetryApiRequests(Datadog.Trace.Telemetry.Metrics.MetricTags.TelemetryEndpoint tag, int increment = 1)
     {
-        var index = 498 + (int)tag;
+        var index = 546 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountTelemetryApiResponses(Datadog.Trace.Telemetry.Metrics.MetricTags.TelemetryEndpoint tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.StatusCode tag2, int increment = 1)
     {
-        var index = 500 + ((int)tag1 * 22) + (int)tag2;
+        var index = 548 + ((int)tag1 * 22) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountTelemetryApiErrors(Datadog.Trace.Telemetry.Metrics.MetricTags.TelemetryEndpoint tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.ApiError tag2, int increment = 1)
     {
-        var index = 544 + ((int)tag1 * 3) + (int)tag2;
+        var index = 592 + ((int)tag1 * 3) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountVersionConflictTracerCreated(int increment = 1)
     {
-        Interlocked.Add(ref _buffer.Count[550], increment);
+        Interlocked.Add(ref _buffer.Count[598], increment);
     }
 
     public void RecordCountUnsupportedCustomInstrumentationServices(int increment = 1)
     {
-        Interlocked.Add(ref _buffer.Count[551], increment);
+        Interlocked.Add(ref _buffer.Count[599], increment);
     }
 
     public void RecordCountDirectLogLogs(Datadog.Trace.Telemetry.Metrics.MetricTags.IntegrationName tag, int increment = 1)
     {
-        var index = 552 + (int)tag;
+        var index = 600 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountDirectLogApiRequests(int increment = 1)
     {
-        Interlocked.Add(ref _buffer.Count[639], increment);
+        Interlocked.Add(ref _buffer.Count[687], increment);
     }
 
     public void RecordCountDirectLogApiResponses(Datadog.Trace.Telemetry.Metrics.MetricTags.StatusCode tag, int increment = 1)
     {
-        var index = 640 + (int)tag;
+        var index = 688 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountDirectLogApiErrors(Datadog.Trace.Telemetry.Metrics.MetricTags.ApiError tag, int increment = 1)
     {
-        var index = 662 + (int)tag;
+        var index = 710 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountDebuggerMemoryPressureTransitions(Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureState tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureTrigger tag2, int increment = 1)
     {
-        var index = 665 + ((int)tag1 * 4) + (int)tag2;
+        var index = 713 + ((int)tag1 * 4) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountDebuggerMemoryPressureDisabled(Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureDisabledReason tag, int increment = 1)
     {
-        var index = 673 + (int)tag;
+        var index = 721 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountDebuggerMemoryPressureMemoryUsagePct(Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureState tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureMemoryBucket tag2, int increment = 1)
     {
-        var index = 675 + ((int)tag1 * 5) + (int)tag2;
+        var index = 723 + ((int)tag1 * 5) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountDebuggerMemoryPressureGcActivity(Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureState tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureGcBucket tag2, int increment = 1)
     {
-        var index = 685 + ((int)tag1 * 4) + (int)tag2;
+        var index = 733 + ((int)tag1 * 4) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountDebuggerMemoryPressureDuration(Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureDurationBucket tag, int increment = 1)
     {
-        var index = 693 + (int)tag;
+        var index = 741 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountDebuggerEventsSkipped(Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerEventsSkippedReason tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerEventType tag2, int increment = 1)
     {
-        var index = 697 + ((int)tag1 * 4) + (int)tag2;
+        var index = 745 + ((int)tag1 * 4) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountDebuggerEventsDropped(Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerEventsDroppedReason tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerCaptureEventType tag2, int increment = 1)
     {
-        var index = 709 + ((int)tag1 * 2) + (int)tag2;
+        var index = 757 + ((int)tag1 * 2) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountDebuggerCaptureIncomplete(Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerCaptureEventType tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerCaptureIncompleteReason tag2, int increment = 1)
     {
-        var index = 713 + ((int)tag1 * 8) + (int)tag2;
+        var index = 761 + ((int)tag1 * 8) + (int)tag2;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountWafInit(Datadog.Trace.Telemetry.Metrics.MetricTags.WafStatus tag, int increment = 1)
     {
-        var index = 729 + (int)tag;
+        var index = 777 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountWafUpdates(Datadog.Trace.Telemetry.Metrics.MetricTags.WafStatus tag, int increment = 1)
     {
-        var index = 731 + (int)tag;
+        var index = 779 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountWafConfigErrors(Datadog.Trace.Telemetry.Metrics.MetricTags.WafConfigAction tag, int increment = 1)
     {
-        var index = 733 + (int)tag;
+        var index = 781 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountWafRequests(Datadog.Trace.Telemetry.Metrics.MetricTags.WafAnalysis tag, int increment = 1)
     {
-        var index = 735 + (int)tag;
+        var index = 783 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountInputTruncated(Datadog.Trace.Telemetry.Metrics.MetricTags.TruncationReason tag, int increment = 1)
     {
-        var index = 799 + (int)tag;
+        var index = 847 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountWafError(Datadog.Trace.Telemetry.Metrics.MetricTags.WafError tag, int increment = 1)
     {
-        var index = 806 + (int)tag;
+        var index = 854 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountRaspRuleEval(Datadog.Trace.Telemetry.Metrics.MetricTags.RaspRuleType tag, int increment = 1)
     {
-        var index = 810 + (int)tag;
+        var index = 858 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountRaspRuleMatch(Datadog.Trace.Telemetry.Metrics.MetricTags.RaspRuleTypeMatch tag, int increment = 1)
     {
-        var index = 815 + (int)tag;
+        var index = 863 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountRaspTimeout(Datadog.Trace.Telemetry.Metrics.MetricTags.RaspRuleType tag, int increment = 1)
     {
-        var index = 830 + (int)tag;
+        var index = 878 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountRaspError(Datadog.Trace.Telemetry.Metrics.MetricTags.RaspError tag, int increment = 1)
     {
-        var index = 835 + (int)tag;
+        var index = 883 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountRaspRuleSkipped(Datadog.Trace.Telemetry.Metrics.MetricTags.RaspRuleTypeSkipped tag, int increment = 1)
     {
-        var index = 855 + (int)tag;
+        var index = 903 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountMissingUserId(Datadog.Trace.Telemetry.Metrics.MetricTags.AuthenticationFrameworkWithEventType tag, int increment = 1)
     {
-        var index = 865 + (int)tag;
+        var index = 913 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountMissingUserLogin(Datadog.Trace.Telemetry.Metrics.MetricTags.AuthenticationFrameworkWithEventType tag, int increment = 1)
     {
-        var index = 869 + (int)tag;
+        var index = 917 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountUserEventSdk(Datadog.Trace.Telemetry.Metrics.MetricTags.UserEventSdk tag, int increment = 1)
     {
-        var index = 873 + (int)tag;
+        var index = 921 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountApiSecMissingRoute(Datadog.Trace.Telemetry.Metrics.MetricTags.ApiSecFramework tag, int increment = 1)
     {
-        var index = 878 + (int)tag;
+        var index = 926 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountApiSecRequestSchema(Datadog.Trace.Telemetry.Metrics.MetricTags.ApiSecFramework tag, int increment = 1)
     {
-        var index = 881 + (int)tag;
+        var index = 929 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountApiSecRequestNoSchema(Datadog.Trace.Telemetry.Metrics.MetricTags.ApiSecFramework tag, int increment = 1)
     {
-        var index = 884 + (int)tag;
+        var index = 932 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountIastExecutedSources(Datadog.Trace.Telemetry.Metrics.MetricTags.IastSourceType tag, int increment = 1)
     {
-        var index = 887 + (int)tag;
+        var index = 935 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountIastExecutedPropagations(int increment = 1)
     {
-        Interlocked.Add(ref _buffer.Count[901], increment);
+        Interlocked.Add(ref _buffer.Count[949], increment);
     }
 
     public void RecordCountIastExecutedSinks(Datadog.Trace.Telemetry.Metrics.MetricTags.IastVulnerabilityType tag, int increment = 1)
     {
-        var index = 902 + (int)tag;
+        var index = 950 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountIastRequestTainted(int increment = 1)
     {
-        Interlocked.Add(ref _buffer.Count[929], increment);
+        Interlocked.Add(ref _buffer.Count[977], increment);
     }
 
     public void RecordCountIastSuppressedVulnerabilities(Datadog.Trace.Telemetry.Metrics.MetricTags.IastVulnerabilityType tag, int increment = 1)
     {
-        var index = 930 + (int)tag;
+        var index = 978 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountFlagEvaluationRowsDropped(Datadog.Trace.Telemetry.Metrics.MetricTags.FlagEvaluationDropReason tag, int increment = 1)
     {
-        var index = 957 + (int)tag;
+        var index = 1005 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountFlagEvaluationRowsDegraded(Datadog.Trace.Telemetry.Metrics.MetricTags.FlagEvaluationDegradeReason tag, int increment = 1)
     {
-        var index = 963 + (int)tag;
+        var index = 1011 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountFlagEvaluationPayloadSplits(int increment = 1)
     {
-        Interlocked.Add(ref _buffer.Count[965], increment);
+        Interlocked.Add(ref _buffer.Count[1013], increment);
     }
 
     public void RecordCountFlagEvaluationContextTruncated(Datadog.Trace.Telemetry.Metrics.MetricTags.FlagEvaluationContextReason tag, int increment = 1)
     {
-        var index = 966 + (int)tag;
+        var index = 1014 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountFlagEvaluationTargetingKeyOmitted(Datadog.Trace.Telemetry.Metrics.MetricTags.FlagEvaluationTargetingReason tag, int increment = 1)
     {
-        var index = 975 + (int)tag;
+        var index = 1023 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountFlagEvaluationHookErrors(int increment = 1)
     {
-        Interlocked.Add(ref _buffer.Count[976], increment);
+        Interlocked.Add(ref _buffer.Count[1024], increment);
     }
 
     public void RecordCountFlagSelectionDropped(Datadog.Trace.Telemetry.Metrics.MetricTags.FlagSelectionDroppedReason tag, int increment = 1)
     {
-        var index = 977 + (int)tag;
+        var index = 1025 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 
     public void RecordCountFlagSelectionIgnored(Datadog.Trace.Telemetry.Metrics.MetricTags.FlagSelectionIgnoredReason tag, int increment = 1)
     {
-        var index = 981 + (int)tag;
+        var index = 1029 + (int)tag;
         Interlocked.Add(ref _buffer.Count[index], increment);
     }
 }
