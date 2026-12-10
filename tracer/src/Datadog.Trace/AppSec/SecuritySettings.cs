@@ -188,23 +188,13 @@ namespace Datadog.Trace.AppSec
                         .AsBool();
 
             NoCustomLocalRules = Rules == null;
-            var envSource = new EnvironmentConfigurationSource();
-            var envConfig = new ConfigurationBuilder(envSource, telemetry);
-            var ddDotnetTracerHome = envConfig.WithKeys(ConfigurationKeys.DotNetTracerHome, includeAliases: false).AsString();
-            if (StringUtil.IsNullOrEmpty(ddDotnetTracerHome))
-            {
-                foreach (var alias in ConfigKeyAliasesSwitcher.GetAliases(ConfigurationKeys.DotNetTracerHome))
-                {
-                    var aliasResult = envSource.GetString(alias, telemetry, validator: null, recordValue: true);
-                    if (aliasResult is { IsValid: true, Result: { } aliasValue } && !StringUtil.IsNullOrEmpty(aliasValue))
-                    {
-                        ddDotnetTracerHome = aliasValue;
-                        break;
-                    }
-                }
-            }
-
-            DdDotnetTracerHome = StringUtil.IsNullOrEmpty(ddDotnetTracerHome) ? null : ddDotnetTracerHome;
+            var envConfig = new ConfigurationBuilder(new EnvironmentConfigurationSource(), telemetry);
+            DdDotnetTracerHome = envConfig
+                                .WithKeys(ConfigurationKeys.DotNetTracerHome)
+                                .AsString(
+                                     getDefaultValue: null,
+                                     validator: null,
+                                     converter: static value => StringUtil.IsNullOrEmpty(value) ? ParsingResult<string>.Failure() : value);
             InternalTraceNativeEnginePath = envConfig.WithKeys(ConfigurationKeys.InternalTraceNativeEnginePath).AsString();
         }
 
