@@ -20,6 +20,10 @@ public static partial class SmokeTestRunner
         const string LinuxTestAgentImage = "ghcr.io/datadog/dd-apm-test-agent/ddapm-test-agent:latest@sha256:8165e1f1f7c891261ea5af9d7bf24413f75351a6fffbdf5e9277c9ac7c9029be";
         const string WindowsTestAgentImage = "dd-trace-dotnet/ddapm-test-agent-windows";
         const string WindowsTestAgentDockerfile = "build/_build/docker/test-agent.windows.dockerfile";
+
+        // Match the ltsc2025 Windows smoke test images, so we don't pull a second Server Core base image.
+        // Python 3.14 is the oldest version that still gets Windows images published on Docker Hub.
+        const string WindowsTestAgentBaseImage = "python:3.14.11-windowsservercore-ltsc2025";
         readonly SmokeTestImageDigests ImageDigests;
 
         public Builder(SmokeTestImageDigests imageDigests)
@@ -400,7 +404,10 @@ public static partial class SmokeTestRunner
             }
             static async Task BuildWindowsTestAgentImageAsync(AbsolutePath tracerDir)
             {
-                var buildArgs = new Dictionary<string, string>();
+                var buildArgs = new Dictionary<string, string>
+                {
+                    ["BASE_IMAGE"] = WindowsTestAgentBaseImage,
+                };
                 await DockerService.BuildImageFromDockerfileAsync(tracerDir, WindowsTestAgentDockerfile, WindowsTestAgentImage, buildArgs, null);
             }
         }
