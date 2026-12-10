@@ -37,8 +37,8 @@ namespace
     public:
         using Windows64BitStackFramesCollector::Windows64BitStackFramesCollector;
         std::function<HRESULT(StackSnapshotResultBuffer&)> Walk;
-        std::atomic<int> ResumeCalls{0};
-        std::atomic<int> FailedResumeCalls{0};
+        std::atomic<int> CollectorResumeCalls{0};
+        std::atomic<int> FailedCollectorResumeCalls{0};
 
         StackSnapshotResultBuffer* CollectStackSampleImplementation(ManagedThreadInfo*, uint32_t* hr, bool) override
         {
@@ -50,10 +50,10 @@ namespace
         void ResumeTargetThreadIfRequiredImplementation(ManagedThreadInfo* thread, bool suspended, uint32_t* hr) override
         {
             Windows64BitStackFramesCollector::ResumeTargetThreadIfRequiredImplementation(thread, suspended, hr);
-            ++ResumeCalls;
+            ++CollectorResumeCalls;
             if (FAILED(*hr))
             {
-                ++FailedResumeCalls;
+                ++FailedCollectorResumeCalls;
             }
         }
     };
@@ -62,7 +62,7 @@ namespace
 class StackSamplerLoopTest : public testing::Test
 {
 protected:
-    static constexpr DWORD ResumeFailed = static_cast<DWORD>(-1);
+    static constexpr DWORD Win32ResumeFailed = static_cast<DWORD>(-1);
 
     testing::NiceMock<MockProfilerInfo> ProfilerInfo;
     MockWindowsThread Target{&ProfilerInfo};
@@ -72,29 +72,27 @@ protected:
         ASSERT_NE(Target.Handle, nullptr);
     }
 
-    void ExpectSuspend(DWORD previousCount)
+    void ExpectOneWin32Suspend(DWORD previousCount)
     {
-        EXPECT_CALL(Target.Api, Suspend(Target.Handle)).WillOnce(testing::Return(previousCount));
+        EXPECT_CALL(Target.Api, Suspend(Target.Handle)).Times(1).WillOnce(testing::Return(previousCount));
         EXPECT_CALL(Target.Api, GetContext(Target.Handle, testing::_)).WillOnce(testing::Return(TRUE));
     }
 
-    void ExpectWatchdogResume(DWORD previousCount)
+    auto UnblockWalkOnWatchdogResume(DWORD previousCount)
     {
-        EXPECT_CALL(Target.Api, Resume(Target.Handle))
-            .Times(1)
-            .WillOnce([this, previousCount](HANDLE)
+        return [this, previousCount](HANDLE)
+        {
+            _watchdogResumeAttempted.set_value();
+            if (previousCount == Win32ResumeFailed)
             {
-                _watchdogResumeAttempted.set_value();
-                if (previousCount == ResumeFailed)
-                {
-                    ::SetLastError(ERROR_GEN_FAILURE);
-                }
-                return previousCount;
-            });
+                ::SetLastError(ERROR_GEN_FAILURE);
+            }
+            return previousCount;
+        };
     }
 
     void RunOneWalk(HRESULT walkResult, int expectedCollectorResumes, std::optional<std::uintptr_t> frame = std::nullopt,
-                    bool blocked = false, int expectedFailedResumes = 0)
+                    bool blocked = false, int expectedFailedCollectorResumes = 0)
     {
         testing::NiceMock<MockConfiguration> config;
         ON_CALL(config, IsWallTimeProfilingEnabled()).WillByDefault(testing::Return(true));
@@ -157,8 +155,8 @@ protected:
         EXPECT_EQ(walkDone.wait_for(15s), std::future_status::ready);
         EXPECT_TRUE(sampler.Stop());
         EXPECT_TRUE(manager.Stop());
-        EXPECT_EQ(collector.ResumeCalls.load(), expectedCollectorResumes);
-        EXPECT_EQ(collector.FailedResumeCalls.load(), expectedFailedResumes);
+        EXPECT_EQ(collector.CollectorResumeCalls.load(), expectedCollectorResumes);
+        EXPECT_EQ(collector.FailedCollectorResumeCalls.load(), expectedFailedCollectorResumes);
         ASSERT_TRUE(Target.Thread->TryAcquireLock());
         Target.Thread->ReleaseLock();
     }
@@ -170,7 +168,7 @@ private:
 TEST_F(StackSamplerLoopTest, SamplerResumesAfterNormalWalk)
 {
     testing::InSequence order;
-    ExpectSuspend(/*previousCount=*/0u);
+    ExpectOneWin32Suspend(/*previousCount=*/0u);
     EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(1u));
 
     RunOneWalk(S_OK, /*expectedCollectorResumes=*/1, /*frame=*/0x1234);
@@ -179,32 +177,37 @@ TEST_F(StackSamplerLoopTest, SamplerResumesAfterNormalWalk)
 TEST_F(StackSamplerLoopTest, SamplerResumesAfterFailedWalk)
 {
     testing::InSequence order;
-    ExpectSuspend(/*previousCount=*/0u);
+    ExpectOneWin32Suspend(/*previousCount=*/0u);
     EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(1u));
 
     RunOneWalk(E_FAIL, /*expectedCollectorResumes=*/1);
 }
 
-TEST_F(StackSamplerLoopTest, SamplerDoesNotResumeAgainAfterWatchdog)
+TEST_F(StackSamplerLoopTest, SamplerDoesNotCallWin32ResumeAfterWatchdogSucceeds)
 {
     testing::InSequence order;
     // Another suspension is already held when the sampler starts.
-    ExpectSuspend(/*previousCount=*/1u);
-    ExpectWatchdogResume(2u); // The only call to ThreadAPI::Resume.
+    ExpectOneWin32Suspend(/*previousCount=*/1u);
+    // The watchdog reaches Win32 and releases the profiler's suspension.
+    EXPECT_CALL(Target.Api, Resume(Target.Handle))
+        .Times(1)
+        .WillOnce(UnblockWalkOnWatchdogResume(/*previousCount=*/2u));
 
-    // Both watchdog and sampler enter the collector's resume path.
+    // The sampler enters the collector's resume path too, but must not reach Win32.
     RunOneWalk(E_ABORT, /*expectedCollectorResumes=*/2, std::nullopt, /*blocked=*/true);
 }
 
 TEST_F(StackSamplerLoopTest, SamplerResumesAfterWatchdogResumeFails)
 {
     testing::InSequence order;
-    ExpectSuspend(/*previousCount=*/0u);
-    ExpectWatchdogResume(ResumeFailed);
-    // Sampler cleanup releases the same suspension.
-    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(1u));
+    ExpectOneWin32Suspend(/*previousCount=*/0u);
+    // Two Win32 attempts, but only sampler cleanup releases the suspension.
+    EXPECT_CALL(Target.Api, Resume(Target.Handle))
+        .Times(2)
+        .WillOnce(UnblockWalkOnWatchdogResume(Win32ResumeFailed))
+        .WillOnce(testing::Return(1u));
 
-    RunOneWalk(E_FAIL, /*expectedCollectorResumes=*/2, std::nullopt, /*blocked=*/true, /*expectedFailedResumes=*/1);
+    RunOneWalk(E_FAIL, /*expectedCollectorResumes=*/2, std::nullopt, /*blocked=*/true, /*expectedFailedCollectorResumes=*/1);
 }
 
 #endif
