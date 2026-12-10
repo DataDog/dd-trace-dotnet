@@ -2,6 +2,7 @@
 #include <corhlpr.h>
 #include <corprof.h>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace
@@ -40,6 +41,8 @@ public:
     // dwOpenFlags of every GetModuleMetaData call, so tests can assert we never ask for write access
     // on a module we only read.
     std::vector<DWORD> moduleMetaDataOpenFlags;
+    // Like the runtime, GetModuleInfo2 fails if the buffer can't hold it and reports the length it needs.
+    std::wstring modulePathToServe = L"MockModule.dll";
 
     bool AskedForWriteAccess() const
     {
@@ -200,8 +203,8 @@ public:
     {
         getModuleInfo2CallCount++;
 
-        const wchar_t* name = L"MockModule.dll";
-        size_t len = wcslen(name);
+        const wchar_t* name = modulePathToServe.c_str();
+        size_t len = modulePathToServe.size();
         if (pcchName != nullptr)
         {
             *pcchName = static_cast<ULONG>(len + 1);
@@ -209,6 +212,10 @@ public:
         if (szName != nullptr)
         {
             CopyWideString(szName, cchName, name);
+            if (cchName < len + 1)
+            {
+                return E_FAIL;
+            }
         }
         if (ppBaseLoadAddress != nullptr)
         {

@@ -12,6 +12,7 @@
 #include <set>
 #include <stack>
 #include <unordered_map>
+#include <vector>
 
 #include "../../../shared/src/native-src/pal.h"
 
@@ -213,8 +214,21 @@ ModuleInfo GetModuleInfo(ICorProfilerInfo4* info, const ModuleID& module_id)
     LPCBYTE base_load_address;
     AssemblyID assembly_id = 0;
     DWORD module_flags = 0;
-    const HRESULT hr = info->GetModuleInfo2(module_id, &base_load_address, module_path_size, &module_path_len,
-                                            module_path, &assembly_id, &module_flags);
+    HRESULT hr = info->GetModuleInfo2(module_id, &base_load_address, module_path_size, &module_path_len,
+                                      module_path, &assembly_id, &module_flags);
+    if (FAILED(hr) && module_path_len > module_path_size)
+    {
+        // The path doesn't fit; the runtime fails but reports the length it needs.
+        std::vector<WCHAR> long_module_path(module_path_len);
+        hr = info->GetModuleInfo2(module_id, &base_load_address, module_path_len, &module_path_len,
+                                  long_module_path.data(), &assembly_id, &module_flags);
+        if (FAILED(hr) || module_path_len == 0)
+        {
+            return {};
+        }
+        return {module_id, shared::WSTRING(long_module_path.data()), GetAssemblyInfo(info, assembly_id),
+                module_flags};
+    }
     if (FAILED(hr) || module_path_len == 0)
     {
         return {};

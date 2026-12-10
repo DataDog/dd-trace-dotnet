@@ -452,3 +452,16 @@ TEST(DataflowTests, AspectsModuleWithoutLoadTimeInfoIsNotResolved)
     test.dataflow->serveLoadTimeInfo = true;
     EXPECT_NE(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
 }
+
+TEST(ClrHelpersTests, ModuleInfoResolvesPathsLongerThanMaxPath)
+{
+    // Datadog.Trace.dll's load-time info comes from here, and the aspects module is not resolved without it.
+    MockCorProfilerInfo mockProfiler;
+    mockProfiler.modulePathToServe = L"/" + std::wstring(300, L'a') + L"/Datadog.Trace.dll";
+
+    const auto moduleInfo = trace::GetModuleInfo(&mockProfiler, aspectsModuleId);
+
+    ASSERT_TRUE(moduleInfo.IsValid());
+    EXPECT_EQ(mockProfiler.modulePathToServe.size(), moduleInfo.path.size());
+    EXPECT_EQ(2, mockProfiler.getModuleInfo2CallCount);
+}
