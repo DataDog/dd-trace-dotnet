@@ -268,7 +268,7 @@ namespace Datadog.Trace.Configuration
 
             OtlpLogsTimeoutMs = config
                             .WithKeys(ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsTimeoutMs)
-                            .AsInt32(defaultValue: 10_000);
+                            .AsInt32(defaultValue: 10_000, validator: x => x > 0).Value;
 
             var otelLogsExporter = config
                     .WithKeys(ConfigurationKeys.OpenTelemetry.LogsExporter);

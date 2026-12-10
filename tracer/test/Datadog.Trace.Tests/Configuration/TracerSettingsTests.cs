@@ -1520,6 +1520,8 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData(null, 10000)]
         [InlineData("5000", 5000)]  // User custom value
         [InlineData("30000", 30000)]  // OTel spec default
+        [InlineData("0", 10000)]      // Non-positive values fall back to the default
+        [InlineData("-1", 10000)]
         public void OtlpLogsTimeoutMs(string logsTimeout, int expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsTimeoutMs, logsTimeout));
