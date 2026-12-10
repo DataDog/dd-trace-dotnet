@@ -6,7 +6,6 @@
 #nullable enable
 
 using System;
-using System.Collections.Generic;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Telemetry;
@@ -50,9 +49,9 @@ internal sealed class IastSettings
     {
         var config = new ConfigurationBuilder(source, telemetry);
         WeakCipherAlgorithms = config.WithKeys(ConfigurationKeys.Iast.WeakCipherAlgorithms).AsString(WeakCipherAlgorithmsDefault);
-        WeakCipherAlgorithmsArray = SplitAndTrim(WeakCipherAlgorithms);
+        WeakCipherAlgorithmsArray = TracerSettings.TrimSplitString(WeakCipherAlgorithms, Separators.Comma);
         WeakHashAlgorithms = config.WithKeys(ConfigurationKeys.Iast.WeakHashAlgorithms).AsString(WeakHashAlgorithmsDefault);
-        WeakHashAlgorithmsArray = SplitAndTrim(WeakHashAlgorithms);
+        WeakHashAlgorithmsArray = TracerSettings.TrimSplitString(WeakHashAlgorithms, Separators.Comma);
         Enabled = config.WithKeys(ConfigurationKeys.Iast.Enabled).AsBool(false);
         DeduplicationEnabled = config.WithKeys(ConfigurationKeys.Iast.IsIastDeduplicationEnabled).AsBool(true);
         RequestSampling = config
@@ -152,21 +151,5 @@ internal sealed class IastSettings
     public static IastSettings FromDefaultSources()
     {
         return new IastSettings(GlobalConfigurationSource.Instance, TelemetryFactory.Config);
-    }
-
-    private static string[] SplitAndTrim(string value)
-    {
-        var parts = value.Split(Separators.Comma, StringSplitOptions.RemoveEmptyEntries);
-        var result = new List<string>(parts.Length);
-        foreach (var part in parts)
-        {
-            var trimmed = part.Trim();
-            if (trimmed.Length > 0)
-            {
-                result.Add(trimmed);
-            }
-        }
-
-        return result.ToArray();
     }
 }
