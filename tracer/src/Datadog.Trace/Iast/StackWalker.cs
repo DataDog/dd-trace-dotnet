@@ -55,13 +55,14 @@ internal static class StackWalker
     /// Captures the stack a vulnerability should be reported from, or <c>null</c> when there is not
     /// enough stack left to walk it safely.
     /// </summary>
+    /// <param name="needSourceFileInformation"> <c>true</c> if the stack trace needs to contain the source file information or <c>false</c> if not.</param>
     // The runtime walks the stack on this very thread, so walking one that is already nearly
     // exhausted is what pushes a deeply recursive request over the guard page.
     // Not inlined because DefaultSkipFrames counts this method and its caller.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static StackTrace? GetStackTrace()
+    public static StackTrace? GetStackTrace(bool needSourceFileInformation = true)
     {
-        return ExecutionStackGuard.HasSufficientStack() ? new StackTrace(DefaultSkipFrames, true) : null;
+        return ExecutionStackGuard.HasSufficientStack() ? new StackTrace(DefaultSkipFrames, needSourceFileInformation) : null;
     }
 
     /// <summary>

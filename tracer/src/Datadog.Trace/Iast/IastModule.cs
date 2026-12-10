@@ -709,40 +709,58 @@ internal static partial class IastModule
             return IastModuleResponse.Empty;
         }
 
-        var location = addLocation ? GetLocation(externalStack, currentSpan) : null;
+        // if deduplication is turned off, all vulnerabilities will be reported which means they
+        // will all require the source file information, however, if deduplication is turned on we can perform
+        // an optimization by fetching the location of the vulnerability without source file information and
+        // validate first if the vulnerability is a duplicate or not, thus we do not pay the price
+        // of getting a location with source file information
+        var getInitialLocationWithSourceFileInformation = !IastSettings.DeduplicationEnabled;
+
+        var location = addLocation ? GetLocation(externalStack, currentSpan, getInitialLocationWithSourceFileInformation) : null;
         if (addLocation && location is null)
         {
             return IastModuleResponse.Empty;
         }
 
+        var evidence = new Evidence(evidenceValue, ranges);
+
         var vulnerability = (hash is null) ?
-            new Vulnerability(vulnerabilityType, location, new Evidence(evidenceValue, ranges), integrationId) :
-            new Vulnerability(vulnerabilityType, (int)hash, location, new Evidence(evidenceValue, ranges), integrationId);
+            new Vulnerability(vulnerabilityType, location, evidence, integrationId) :
+            new Vulnerability(vulnerabilityType, (int)hash, location, evidence, integrationId);
 
         if (!IastSettings.DeduplicationEnabled || HashBasedDeduplication.Instance.Add(vulnerability))
         {
-            if (isRequest)
-            {
-                traceContext?.SetSamplingPriority(SamplingPriorityValues.UserKeep, SamplingMechanism.Asm);
-                traceContext?.Tags.EnableTraceSources(TraceSources.Asm);
-
-                traceContext?.IastRequestContext?.AddVulnerability(vulnerability);
-                vulnerability.Location?.ReportStack(currentSpan);
-
-                return IastModuleResponse.Vulnerable;
-            }
-            else
+            if (!isRequest)
             {
                 return AddVulnerabilityAsSingleSpan(tracer, integrationId, operationName, vulnerability, autoCloseScopeWhenSingleSpan);
             }
+
+            traceContext?.SetSamplingPriority(SamplingPriorityValues.UserKeep, SamplingMechanism.Asm);
+            traceContext?.Tags.EnableTraceSources(TraceSources.Asm);
+
+            // at this point, we will report the vulnerability, which means that if the initial location
+            // does not contain source file information, we must get it now
+            if (!getInitialLocationWithSourceFileInformation)
+            {
+                location = GetLocation(externalStack, currentSpan);
+                vulnerability = (hash is null) ?
+                                    new Vulnerability(vulnerabilityType, location, evidence, integrationId) :
+                                    new Vulnerability(vulnerabilityType, (int)hash, location, evidence, integrationId);
+            }
+
+            traceContext?.IastRequestContext?.AddVulnerability(vulnerability);
+
+            vulnerability.Location?.ReportStack(currentSpan);
+
+            return IastModuleResponse.Vulnerable;
         }
 
         return IastModuleResponse.Empty;
     }
 
-    private static Location? GetLocation(StackTrace? stack = null, Span? currentSpan = null)
+    private static Location? GetLocation(StackTrace? stack = null, Span? currentSpan = null, bool needSourceFileInformation = true)
     {
-        stack ??= StackWalker.GetStackTrace();
+        stack ??= StackWalker.GetStackTrace(needSourceFileInformation);
         if (stack is null)
         {
             return null;
