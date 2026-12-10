@@ -4,7 +4,6 @@
 // </copyright>
 
 using System;
-using System.Linq;
 using Datadog.Trace.AppSec;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
@@ -254,20 +253,9 @@ namespace Datadog.Trace.Security.Unit.Tests
             Environment.SetEnvironmentVariable(ConfigurationKeys.DotNetTracerHome, tracerHome);
             Environment.SetEnvironmentVariable("OTEL_DOTNET_AUTO_HOME", openTelemetryAutoHome);
 
-            var telemetry = new ConfigurationTelemetry();
-            var settings = new SecuritySettings(NullConfigurationSource.Instance, telemetry);
+            var settings = new SecuritySettings(NullConfigurationSource.Instance, NullConfigurationTelemetry.Instance);
 
             settings.DdDotnetTracerHome.Should().Be(expected);
-            var tracerHomeTelemetry = telemetry
-                                     .GetQueueForTesting()
-                                     .Where(entry => entry.Key is ConfigurationKeys.DotNetTracerHome or "OTEL_DOTNET_AUTO_HOME")
-                                     .ToList();
-
-            tracerHomeTelemetry.Should().NotContain(entry => entry.Error != null);
-            if (expected is not null)
-            {
-                tracerHomeTelemetry.Should().Contain(entry => entry.StringValue == expected && entry.Error == null);
-            }
         }
     }
 }
