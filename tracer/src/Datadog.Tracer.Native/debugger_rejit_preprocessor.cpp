@@ -544,8 +544,8 @@ bool DebuggerRejitPreprocessor::DeclineUnsupportedRuntimeAsyncMethod(const ComPt
                                                                      const FunctionInfo& functionInfo,
                                                                      const shared::WSTRING& probeId) const
 {
-    const auto* reason = DebuggerMethodRewriter::GetRuntimeAsyncDeclineReason(functionInfo, metadataImport,
-                                                                              m_corProfiler->runtime_information_);
+    const auto* reason =
+        DebuggerMethodRewriter::GetRuntimeAsyncDeclineReason(functionInfo, metadataImport, *m_corProfiler);
     if (reason == nullptr)
     {
         return false;
