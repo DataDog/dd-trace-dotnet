@@ -58,7 +58,7 @@ private:
         virtual BOOL GetContext(HANDLE thread, CONTEXT* context) const = 0;
     };
 
-    friend class WindowsManagedThreadInfoTest;
+    friend class MockWindowsThread;
     static const ThreadAPI& GetDefaultThreadAPI();
     ManagedThreadInfo(ThreadID clrThreadId, ICorProfilerInfo4* pCorProfilerInfo, const ThreadAPI& threadAPI);
 #endif

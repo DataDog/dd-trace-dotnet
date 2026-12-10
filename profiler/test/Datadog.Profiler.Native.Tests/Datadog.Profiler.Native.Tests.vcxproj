@@ -104,6 +104,7 @@
     <ClCompile Include="ServiceBaseTest.cpp" />
     <ClCompile Include="SsiManagerTest.cpp" />
     <ClCompile Include="StackSamplerLoopManagerTest.cpp" />
+    <ClCompile Include="StackSamplerLoopTest.cpp" />
     <ClCompile Include="StackSnapshotResultBufferTest.cpp" />
     <ClCompile Include="TagsTest.cpp" />
     <ClCompile Include="TagsHelperTest.cpp" />
@@ -124,6 +125,7 @@
     <ClInclude Include="FakeSamples.h" />
     <ClInclude Include="FrameStoreHelper.h" />
     <ClInclude Include="MockProfilerInfo.h" />
+    <ClInclude Include="MockWindowsThread.h" />
     <ClInclude Include="ProfilerMockedInterface.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="RuntimeIdStoreHelper.h" />
