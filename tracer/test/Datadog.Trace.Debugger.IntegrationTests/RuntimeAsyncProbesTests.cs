@@ -36,7 +36,7 @@ public class RuntimeAsyncProbesTests : ProbesTestsBase
 
     public static IEnumerable<object[]> AsyncProbeTests() =>
         DebuggerTestHelper.AllTestDescriptions()
-                          .Where(data => ((ProbeTestDescription)data[0]).TestType.GetInterface(nameof(IAsyncRun)) != null);
+                          .Where(data => ((ProbeTestDescription)data[0]).TestType.GetInterface(nameof(IAsyncRun)) is not null);
 
     [SkippableTheory]
     [Trait("Category", "EndToEnd")]
@@ -64,8 +64,7 @@ public class RuntimeAsyncProbesTests : ProbesTestsBase
         }
         else if (testType == typeof(AsyncGenericMethodWithLineProbeTest))
         {
-            // Both probes are on an instance method of a generic struct, which runtime-async declines,
-            // so the method probe reports an error too.
+            // Both probes are on an instance method of a generic struct, which DI does not yet instrument for runtime-async methods, so the method probe reports an error too.
             probeTestData.ExpectProbeStatusFailure = true;
         }
         else if (testType == typeof(AsyncStaticType) && probeTestData is LineProbeTestDataAttribute)
