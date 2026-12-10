@@ -94,6 +94,10 @@ partial class Build
             if (ExceptionReplaySamples.TryGetTargetFrameworks().Contains(Framework))
             {
                 DotnetBuild(ExceptionReplaySamples, framework: Framework, noRestore: false);
+                if (buildRuntimeAsyncSamples)
+                {
+                    DotnetBuild(ExceptionReplaySamples, framework: Framework, noRestore: false, properties: runtimeAsyncProperties);
+                }
             }
 
             if (!IsWin)
