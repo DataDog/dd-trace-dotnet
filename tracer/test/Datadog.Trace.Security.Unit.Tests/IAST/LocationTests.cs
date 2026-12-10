@@ -188,6 +188,90 @@ public class LocationTests
         location.GetHashCode().Should().Be(new Location(stateMachineType.FullName, "MoveNext", null, null).GetHashCode());
     }
 
+    [Fact]
+    public void GivenAStackCapturedWithoutSourceInfo_WhenResolved_ThenTheLocationIsTheOneOfASingleCapture()
+    {
+        CaptureTwice(out var unresolvedStack, out var resolvedStack);
+        var singleCapture = CreateLocation(resolvedStack);
+        var unresolved = CreateLocation(unresolvedStack);
+
+        var deferred = unresolved.WithSourceInfo(resolvedStack);
+
+        unresolved.Path.Should().BeNull();
+        unresolved.Line.Should().BeNull();
+        singleCapture.Path.Should().Be("LocationTests.cs");
+        singleCapture.Line.Should().BeGreaterThan(0);
+        ShouldBeTheSame(deferred, singleCapture);
+        deferred._stack.Should().BeSameAs(resolvedStack);
+        deferred.GetHashCode().Should().Be(unresolved.GetHashCode());
+    }
+
+    [Fact]
+    public void GivenTheFirstCallerHasNoDebugInfo_WhenResolved_ThenADeeperFrameIsReportedButTheHashIsKept()
+    {
+        var unresolved = CreateLocation(new FakeStackTrace(Frame<NoPdbCaller>(line: 0), Frame<PdbCaller>(line: 0)));
+        var resolvedStack = new FakeStackTrace(Frame<NoPdbCaller>(line: 0), Frame<PdbCaller>(line: 42));
+
+        var deferred = unresolved.WithSourceInfo(resolvedStack);
+
+        deferred.Class.Should().Be(typeof(PdbCaller).FullName);
+        deferred.Line.Should().Be(42);
+        deferred.Path.Should().Be("File.cs");
+        ShouldBeTheSame(deferred, CreateLocation(resolvedStack));
+        deferred.GetHashCode().Should().Be(unresolved.GetHashCode());
+    }
+
+    [Fact]
+    public void GivenTheResolvedStackHasAnotherIdentity_WhenResolved_ThenTheHashIsStillKept()
+    {
+        var unresolved = CreateLocation(new FakeStackTrace(Frame<NoPdbCaller>(line: 0)));
+
+        var deferred = unresolved.WithSourceInfo(new FakeStackTrace(Frame<PdbCaller>(line: 42)));
+
+        deferred.Class.Should().Be(typeof(PdbCaller).FullName);
+        deferred.GetHashCode().Should().Be(unresolved.GetHashCode());
+    }
+
+    [Fact]
+    public void GivenTheStackCannotBeCapturedAgain_WhenResolved_ThenTheUnresolvedLocationIsKept()
+    {
+        var unresolvedStack = new FakeStackTrace(Frame<NoPdbCaller>(line: 0));
+        var unresolved = CreateLocation(unresolvedStack);
+
+        var deferred = unresolved.WithSourceInfo(null);
+
+        ShouldBeTheSame(deferred, unresolved);
+        deferred._stack.Should().BeSameAs(unresolvedStack);
+    }
+
+    // StackWalker skips its own frame and this one, so both stacks start at the caller, at the same line
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CaptureTwice(out StackTrace unresolvedStack, out StackTrace resolvedStack)
+    {
+        unresolvedStack = StackWalker.GetStackTrace(needSourceInfo: false)!;
+        resolvedStack = StackWalker.GetStackTrace(needSourceInfo: true)!;
+    }
+
+    // what IastModule does with a captured stack
+    private static Location CreateLocation(StackTrace stack)
+    {
+        StackWalker.TryGetFrame(stack, out var frame, out var identityFrame).Should().BeTrue();
+        return new Location(frame, stack, stackId: "1", spanId: 5, identityFrame);
+    }
+
+    private static void ShouldBeTheSame(Location actual, Location expected)
+    {
+        actual.Class.Should().Be(expected.Class);
+        actual.Method.Should().Be(expected.Method);
+        actual.Line.Should().Be(expected.Line);
+        actual.Path.Should().Be(expected.Path);
+        actual.StackId.Should().Be(expected.StackId);
+        actual.SpanId.Should().Be(expected.SpanId);
+        actual.GetHashCode().Should().Be(expected.GetHashCode());
+    }
+
+    private static FakeStackFrame Frame<T>(int line) => new(typeof(T).GetMethod("Call")!, line);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static StackFrame GetIdentityFrame() => new StackFrame(0, false);
 
@@ -241,6 +325,20 @@ public class LocationTests
         {
             await Task.Yield();
             return CreateLocationFromCaller();
+        }
+    }
+
+    private sealed class NoPdbCaller
+    {
+        public void Call()
+        {
+        }
+    }
+
+    private sealed class PdbCaller
+    {
+        public void Call()
+        {
         }
     }
 }

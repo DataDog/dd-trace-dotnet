@@ -72,6 +72,13 @@ internal readonly struct Location
         StackId = stackId;
     }
 
+    private Location(StackFrame? stackFrame, StackTrace stack, string? stackId, ulong? spanId, string? identityClass, string? identityMethod)
+        : this(stackFrame, stack, stackId, spanId)
+    {
+        _identityClass = identityClass;
+        _identityMethod = identityMethod;
+    }
+
     internal Location(string? typeName, string? methodName, int? line, ulong? spanId) // For testing purposes only
     {
         this.Class = typeName;
@@ -99,6 +106,25 @@ internal readonly struct Location
     {
         // We do not calculate the hash including the spanId nor the line
         return IastUtils.GetHashCode(_identityClass, _identityMethod);
+    }
+
+    /// <summary>
+    /// Rebuilds a location whose stack was captured without source info from <paramref name="resolvedStack"/>,
+    /// the same stack captured with it. The reported frame is picked again, since with source info it can
+    /// be a deeper frame that has debug information, but the identity, <see cref="StackId"/> and
+    /// <see cref="SpanId"/> are kept.
+    /// Returns this location unchanged when the resolved stack is not available.
+    /// </summary>
+    internal Location WithSourceInfo(StackTrace? resolvedStack)
+    {
+        // null when there was not enough stack left to walk it again; reporting without file and line
+        // beats dropping a vulnerability whose hash is already in the deduplication cache
+        if (resolvedStack is null || !StackWalker.TryGetFrame(resolvedStack, out var stackFrame, out _))
+        {
+            return this;
+        }
+
+        return new Location(stackFrame, resolvedStack, StackId, SpanId, _identityClass, _identityMethod);
     }
 
     // The MoveNext of an async method or an iterator is reported as the method it was generated from

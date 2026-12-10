@@ -97,6 +97,18 @@ namespace Datadog.Trace.Security.Unit.Tests.IAST
         }
 
         [Fact]
+        public void GivenNoSourceInfoIsNeeded_WhenGetStackTrace_ThenNoFrameHasIt()
+        {
+            // the default capture resolves this frame's file, so the one below would if it resolved any
+            Capture()!.GetFrame(0)!.GetFileName().Should().NotBeNullOrEmpty();
+
+            var stack = CaptureWithoutSourceInfo();
+
+            stack.Should().NotBeNull();
+            stack!.GetFrames().Should().NotBeEmpty().And.OnlyContain(f => f.GetFileName() == null && f.GetFileLineNumber() == 0);
+        }
+
+        [Fact]
         public void GivenANearlyExhaustedStack_WhenGetStackTrace_ThenItBailsOutInsteadOfWalking()
         {
             RecurseUntilTheStackIsNearlyExhausted().Should().BeNull();
@@ -106,6 +118,9 @@ namespace Datadog.Trace.Security.Unit.Tests.IAST
         // leaves the target frame on whoever called it.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static StackTrace? Capture() => StackWalker.GetStackTrace();
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static StackTrace? CaptureWithoutSourceInfo() => StackWalker.GetStackTrace(needSourceInfo: false);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static StackTrace? RecurseUntilTheStackIsNearlyExhausted()
@@ -137,22 +152,6 @@ namespace Datadog.Trace.Security.Unit.Tests.IAST
             public void Call()
             {
             }
-        }
-
-        private sealed class FakeStackTrace(params StackFrame[] frames) : StackTrace
-        {
-            public override int FrameCount => frames.Length;
-
-            public override StackFrame[] GetFrames() => frames;
-        }
-
-        private sealed class FakeStackFrame(MethodBase method, int line, string? fileName = "File.cs") : StackFrame
-        {
-            public override MethodBase GetMethod() => method;
-
-            public override int GetFileLineNumber() => line;
-
-            public override string? GetFileName() => line > 0 ? fileName : null;
         }
     }
 }
