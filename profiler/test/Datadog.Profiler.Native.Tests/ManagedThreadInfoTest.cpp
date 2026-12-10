@@ -262,4 +262,76 @@ TEST_F(WindowsManagedThreadInfoTest, DoesNotResumeAgainIfWin32ReportsNoSuspends)
     EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(0);
     Target.Thread->Resume();
 }
+
+TEST_F(WindowsManagedThreadInfoTest, FailedRollbackPreservesOwnershipWhileResumeKeepsFailing)
+{
+    auto failResume = [](HANDLE)
+    {
+        ::SetLastError(ERROR_GEN_FAILURE);
+        return static_cast<DWORD>(-1);
+    };
+
+    {
+        testing::InSequence order;
+        EXPECT_CALL(Target.Api, Suspend(Target.Handle)).Times(1).WillOnce(testing::Return(1u));
+        EXPECT_CALL(Target.Api, GetContext(Target.Handle, testing::_)).Times(1).WillOnce(testing::Return(FALSE));
+        EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(failResume);
+        ASSERT_FALSE(Target.Thread->Suspend());
+        ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(&Target.Api));
+    }
+
+    // A later sampling attempt tries ResumeThread once, does not stack another SuspendThread,
+    // and preserves ownership when Windows continues to reject the resume.
+    EXPECT_CALL(Target.Api, Suspend(Target.Handle)).Times(0);
+    EXPECT_CALL(Target.Api, GetContext(Target.Handle, testing::_)).Times(0);
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(failResume);
+    ASSERT_FALSE(Target.Thread->Suspend());
+    ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(&Target.Api));
+
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(2u));
+    EXPECT_EQ(Target.Thread->Resume(), S_OK);
+    ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(&Target.Api));
+
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(0);
+    EXPECT_EQ(Target.Thread->Resume(), S_OK);
+}
+
+TEST_F(WindowsManagedThreadInfoTest, FailedRollbackReleasesOnlyProfilerSuspendBeforeNextSample)
+{
+    {
+        testing::InSequence order;
+        // Someone else already holds one suspend; our suspend raises the count to two.
+        EXPECT_CALL(Target.Api, Suspend(Target.Handle)).Times(1).WillOnce(testing::Return(1u));
+        EXPECT_CALL(Target.Api, GetContext(Target.Handle, testing::_)).Times(1).WillOnce(testing::Return(FALSE));
+        EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce([](HANDLE)
+        {
+            ::SetLastError(ERROR_GEN_FAILURE);
+            return static_cast<DWORD>(-1);
+        });
+        ASSERT_FALSE(Target.Thread->Suspend());
+        ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(&Target.Api));
+    }
+
+    // The next sampling attempt releases only our outstanding increment and defers sampling.
+    EXPECT_CALL(Target.Api, Suspend(Target.Handle)).Times(0);
+    EXPECT_CALL(Target.Api, GetContext(Target.Handle, testing::_)).Times(0);
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(2u));
+    ASSERT_FALSE(Target.Thread->Suspend());
+    ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(&Target.Api));
+
+    // Ownership is now clear, so another Resume() does not consume the external suspend.
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(0);
+    EXPECT_EQ(Target.Thread->Resume(), S_OK);
+    ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(&Target.Api));
+
+    // Subsequent sampling works normally with 1:1 suspend/resume balance.
+    {
+        testing::InSequence order;
+        EXPECT_CALL(Target.Api, Suspend(Target.Handle)).Times(1).WillOnce(testing::Return(1u));
+        EXPECT_CALL(Target.Api, GetContext(Target.Handle, testing::_)).Times(1).WillOnce(testing::Return(TRUE));
+        EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(2u));
+        ASSERT_TRUE(Target.Thread->Suspend());
+        EXPECT_EQ(Target.Thread->Resume(), S_OK);
+    }
+}
 #endif
