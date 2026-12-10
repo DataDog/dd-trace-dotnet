@@ -26,8 +26,12 @@ public:
     StopTheWorldGCProvider(
         SampleValueTypeProvider& valueTypeProvider,
         RawSampleTransformer* rawSampleTransformer,
+        bool shouldQueueSamples,
         shared::pmr::memory_resource* memoryResource);
 
     // Inherited via IGCSuspensionsListener
     void OnSuspension(std::chrono::nanoseconds timestamp, int32_t number, uint32_t generation, std::chrono::nanoseconds pauseDuration) override;
+
+private:
+    bool const _shouldQueueSamples;
 };

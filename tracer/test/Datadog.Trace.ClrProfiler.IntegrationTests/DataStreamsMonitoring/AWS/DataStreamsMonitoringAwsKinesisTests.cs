@@ -46,16 +46,19 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AWS
             SetEnvironmentVariable("DD_TRACE_SPAN_ATTRIBUTE_SCHEMA", metadataSchemaVersion);
             var isExternalSpan = metadataSchemaVersion == "v0";
             var clientSpanServiceName = isExternalSpan ? $"{EnvironmentHelper.FullSampleName}-aws-kinesis" : EnvironmentHelper.FullSampleName;
+            // From AWSSDK v4 on, the sample also puts records by stream ARN, to the same stream
+            var hasStreamArn = !string.IsNullOrEmpty(packageVersion) && new Version(packageVersion) >= new Version("4.0.0");
 
             using var telemetry = this.ConfigureTelemetry();
             using (var agent = EnvironmentHelper.GetMockAgent())
             using (await RunSampleAndWaitForExit(agent, packageVersion: packageVersion))
             {
 #if NETFRAMEWORK
-                var expectedCount = 12;
+                // The stream ARN lookup and two puts by stream ARN, sync and async
+                var expectedCount = hasStreamArn ? 18 : 12;
                 var frameworkName = "NetFramework";
 #else
-                var expectedCount = 7;
+                var expectedCount = hasStreamArn ? 10 : 7;
                 var frameworkName = "NetCore";
 #endif
                 var spans = await agent.WaitForSpansAsync(expectedCount);
@@ -65,7 +68,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AWS
                 kinesisSpans.Should().NotBeEmpty();
 
                 var taggedSpans = kinesisSpans.Where(s => s.Tags.ContainsKey("pathway.hash"));
-                taggedSpans.Should().HaveCount(expected: 2); // a send and a receive
+                taggedSpans.Should().HaveCount(expected: hasStreamArn ? 4 : 2); // two more from v4 on, for the puts by stream ARN
 
                 var dsPoints = await agent.WaitForDataStreamsPointsAsync(statsCount: 2);
 

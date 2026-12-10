@@ -830,12 +830,10 @@ partial class Build
             // Filtering tests is temporary.
             // For now, false negatives are reported by the tool because dependencies are not built
             // against thread sanitizer lib (ex: libdatadog).
-            // For now we focus on the ring buffer unit tests, plus the StackSamplerLoop/
-            // StackSamplerLoopManager lifecycle tests added for the shutdown-crash fix - they stub
-            // out the stack-walking/collector path entirely (see StubOutSamplingConfig() in
-            // StackSamplerLoopManagerTest.cpp), so they shouldn't hit the same libdatadog-related
-            // noise the rest of the unfiltered suite can.
-            RunProfilerUnitTests("Datadog.Profiler.Native.Tests", Configuration.Release, MSBuildTargetPlatform.x64, SanitizerKind.Tsan, testsFilter: "*RingBuffer*:*StackSamplerLoop*");
+            // For now we focus on the ring buffer, StackSamplerLoop/StackSamplerLoopManager
+            // lifecycle, and ManagedCodeCache unit tests — they do not call into uninstrumented
+            // libdatadog, so they run cleanly under TSAN without false-positive noise.
+            RunProfilerUnitTests("Datadog.Profiler.Native.Tests", Configuration.Release, MSBuildTargetPlatform.x64, SanitizerKind.Tsan, testsFilter: "*RingBuffer*:*StackSamplerLoop*:*ManagedCodeCache*");
         });
 
     Target BuildProfilerSampleForSanitiserTests => _ => _

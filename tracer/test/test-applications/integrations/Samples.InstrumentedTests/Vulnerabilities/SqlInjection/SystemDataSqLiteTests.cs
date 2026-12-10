@@ -36,7 +36,7 @@ public class SystemDataSqLiteTests : InstrumentationTestsBase, IDisposable
     [Fact]
     public void GivenASystemDataSQLiteCommand_WhenCallingExecuteNonQueryWithTainted_VulnerabilityIsReported1()
     {
-        Assert.Throws<InvalidOperationException>(() => new SQLiteCommand(taintedQuery).ExecuteNonQuery());
+        Assert.Throws<ArgumentNullException>(() => new SQLiteCommand(taintedQuery).ExecuteNonQuery());
         AssertVulnerable();
     }
 

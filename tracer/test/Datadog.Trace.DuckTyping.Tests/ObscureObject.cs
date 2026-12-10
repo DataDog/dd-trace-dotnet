@@ -368,6 +368,10 @@ namespace Datadog.Trace.DuckTyping.Tests
 
             protected int ProtectedGetSetValueType { get; set; } = 42;
 
+            public int PublicGetPrivateSetValueType { get; private set; } = 44;
+
+            public int PrivateGetPublicSetValueType { private get; set; } = 45;
+
             private int PrivateGetSetValueType { get; set; } = 43;
 
             // *********
@@ -611,6 +615,10 @@ namespace Datadog.Trace.DuckTyping.Tests
 
             protected int ProtectedGetSetValueType { get; set; } = 42;
 
+            public int PublicGetPrivateSetValueType { get; private set; } = 44;
+
+            public int PrivateGetPublicSetValueType { private get; set; } = 45;
+
             private int PrivateGetSetValueType { get; set; } = 43;
 
             // *********
@@ -853,6 +861,10 @@ namespace Datadog.Trace.DuckTyping.Tests
             internal int InternalGetSetValueType { get; set; } = 41;
 
             protected int ProtectedGetSetValueType { get; set; } = 42;
+
+            public int PublicGetPrivateSetValueType { get; private set; } = 44;
+
+            public int PrivateGetPublicSetValueType { private get; set; } = 45;
 
             private int PrivateGetSetValueType { get; set; } = 43;
 

@@ -20,7 +20,7 @@ namespace Datadog.Trace.Activity.Handlers
             => sourceName.StartsWithOrdinal("Azure.Messaging.ServiceBus");
 
         public void ActivityStarted<T>(string sourceName, T activity)
-            where T : IActivity
+            where T : IActivity5
         {
             if (!Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.AzureServiceBus))
             {
@@ -32,10 +32,29 @@ namespace Datadog.Trace.Activity.Handlers
             ActivityHandlerCommon.ActivityStarted(IntegrationId.AzureServiceBus, sourceName, activity, tags: tags, out _);
         }
 
-        public void ActivityStopped<T>(string sourceName, T activity)
+        public void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity
         {
-            ActivityHandlerCommon.ActivityStopped(sourceName, activity);
+            if (!Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.AzureServiceBus))
+            {
+                DefaultHandler.LegacyActivityStarted(sourceName, activity);
+                return;
+            }
+
+            var tags = Tracer.Instance.CurrentTraceSettings.Schema.Client.CreateAzureServiceBusTags();
+            ActivityHandlerCommon.LegacyActivityStarted(IntegrationId.AzureServiceBus, sourceName, activity, tags: tags, out _);
+        }
+
+        public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
+            where T : IActivity5
+        {
+            ActivityHandlerCommon.ActivityStopped(sourceName, activity, in status);
+        }
+
+        public void LegacyActivityStopped<T>(string sourceName, T activity)
+            where T : IActivity
+        {
+            ActivityHandlerCommon.LegacyActivityStopped(sourceName, activity);
         }
     }
 }

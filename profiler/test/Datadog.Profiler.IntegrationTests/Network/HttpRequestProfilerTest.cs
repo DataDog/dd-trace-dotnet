@@ -74,6 +74,7 @@ namespace Datadog.Profiler.IntegrationTests.Network
             run.Profiles.Should().HaveSampleTypes(ProfileValue.RequestTime);
             run.Profiles.Samples.Should().NotContain(sample => !sample.Labels.Has(ProfileLabelNames.RequestUrl));
             run.Profiles.Samples.Should().NotContain(sample => !sample.Labels.Has(ProfileLabelNames.ResponseStatusCode));
+            FinalizerSignalProfilingHelper.AssertNotDisabledForNonSignalProfiler(run);
         }
 
         [TestAppFact(TestApplication.ParallelCountSites, MinimumFramework = TestFramework.Net7)]

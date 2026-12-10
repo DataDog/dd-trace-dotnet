@@ -48,7 +48,7 @@ Forward required variables explicitly across nested triggers: variables inherite
 
 Generator containers must also receive `GITLAB_CI` for NUKE to detect the GitLab host. `CI_JOB_ID` alone is insufficient: without host detection, NUKE treats execution as local and selects all frameworks.
 
-Linux loader-test compilation explicitly selects the requested `UNIVERSAL` mode rather than inheriting CMake's default or relying on the wrapper to configure it first. Normal Alpine builds use `UNIVERSAL=OFF`.
+Linux loader-test compilation explicitly uses `UNIVERSAL=OFF` rather than inheriting CMake's default or relying on the wrapper to configure it first. Universal product builds remain separate.
 
 ## Images, SDKs, and shared setup
 

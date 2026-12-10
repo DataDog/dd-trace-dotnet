@@ -7,6 +7,8 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -111,6 +113,79 @@ namespace Datadog.Trace.Tests.Debugger
 
             Assert.Contains("\"Street\":{\"type\":\"String\",\"value\":\"Harlem\"}", snapshot);
             Assert.Contains("\"City\":{\"type\":\"CollectionElementDepthPlace\",\"notCapturedReason\":\"depth\"}", snapshot);
+        }
+
+        [Theory]
+        [InlineData(1, 1)]
+        [InlineData(2, 2)]
+        [InlineData(3, 3)]
+        [InlineData(4, -1)]
+        public void Limits_NestedLists_UseOneDepthLevelPerList(int maxReferenceDepth, int expectedDepthStubLevel)
+        {
+            var value = new List<List<List<List<int>>>> { new() { new() { new() { 42 } } } };
+
+            var json = SerializeWithDepth(value, maxReferenceDepth, out var incompleteReasons);
+
+            AssertDepthStubLevel(json, c => c["elements"]?.FirstOrDefault(), expectedDepthStubLevel, incompleteReasons);
+            json.ToString().Contains("\"42\"").Should().Be(expectedDepthStubLevel == -1);
+        }
+
+        [Theory]
+        [InlineData(1, 1)]
+        [InlineData(2, 2)]
+        [InlineData(3, 3)]
+        [InlineData(4, -1)]
+        public void Limits_NestedDictionaryValues_UseOneDepthLevelPerDictionary(int maxReferenceDepth, int expectedDepthStubLevel)
+        {
+            var value = new Dictionary<string, Dictionary<string, Dictionary<string, Dictionary<string, int>>>>
+            {
+                ["a"] = new() { ["b"] = new() { ["c"] = new() { ["d"] = 42 } } }
+            };
+
+            var json = SerializeWithDepth(value, maxReferenceDepth, out var incompleteReasons);
+
+            AssertDepthStubLevel(json, c => c["entries"]?.FirstOrDefault()?[1], expectedDepthStubLevel, incompleteReasons);
+            json.ToString().Contains("\"42\"").Should().Be(expectedDepthStubLevel == -1);
+        }
+
+        [Theory]
+        [InlineData(1, true)]
+        [InlineData(2, false)]
+        public void Limits_DictionaryKeyCollection_UsesOneDepthLevel(int maxReferenceDepth, bool keyStoppedByDepth)
+        {
+            var value = new Dictionary<List<int>, int> { [new List<int> { 42 }] = 7 };
+
+            var json = SerializeWithDepth(value, maxReferenceDepth, out _);
+
+            var entry = json["entries"]![0]!;
+            (entry[0]!["notCapturedReason"]?.Value<string>()).Should().Be(keyStoppedByDepth ? "depth" : null);
+            entry[0]!["elements"].Should().HaveCount(keyStoppedByDepth ? 0 : 1);
+            (entry[1]!["value"]?.Value<string>()).Should().Be("7");
+        }
+
+        [Theory]
+        [InlineData(1, true, false)]
+        [InlineData(2, false, true)]
+        [InlineData(3, false, false)]
+        public void Limits_ListOfListsOfObjects_OnlyInnerListUsesDepthLevel(int maxReferenceDepth, bool innerListStoppedByDepth, bool childStoppedByDepth)
+        {
+            var value = new List<List<DepthNode>> { new() { new DepthNode() } };
+
+            var json = SerializeWithDepth(value, maxReferenceDepth, out _);
+
+            var innerList = json["elements"]![0]!;
+            (innerList["notCapturedReason"]?.Value<string>()).Should().Be(innerListStoppedByDepth ? "depth" : null);
+            if (innerListStoppedByDepth)
+            {
+                innerList["elements"].Should().BeEmpty();
+                return;
+            }
+
+            var node = innerList["elements"]![0]!;
+            (node["fields"]!["Name"]!["value"]?.Value<string>()).Should().Be("node");
+            var child = node["fields"]!["Child"]!;
+            (child["notCapturedReason"]?.Value<string>()).Should().Be(childStoppedByDepth ? "depth" : null);
+            (child["fields"]?["Name"]?["value"]?.Value<string>()).Should().Be(childStoppedByDepth ? null : "child");
         }
 
         [Fact]
@@ -228,6 +303,34 @@ namespace Datadog.Trace.Tests.Debugger
             Assert.Equal(0, source.GetterCallCount);
             Assert.Equal(42, localJson["fields"]?["BackingField"]?["value"]?.Value<int>());
             Assert.Null(localJson["fields"]?["Getter"]);
+        }
+
+        [Fact]
+        public void Policy_UriTypedField_DoesNotInvokeSubclassToString()
+        {
+            var subclass = new ToStringSpyUri();
+
+            var fields = GetLocalToken(new UriFieldsHolder(subclass))["fields"];
+
+            subclass.ToStringCallCount.Should().Be(0);
+            AssertCapturedByFields(fields?["Subclass"], "Uri");
+            var plainValue = fields?["Plain"]?.Value<string>("value");
+            plainValue.Should().Be("https://example.com/plain");
+        }
+
+        [Fact]
+        public void Policy_StackTraceTypedField_DoesNotInvokeSubclassToString()
+        {
+            var subclass = new ToStringSpyStackTrace();
+
+            var fields = GetLocalToken(new StackTraceFieldsHolder(subclass))["fields"];
+
+            subclass.ToStringCallCount.Should().Be(0);
+            AssertCapturedByFields(fields?["Subclass"], "StackTrace");
+            var plain = fields?["Plain"];
+            plain.Should().NotBeNull();
+            plain["value"].Should().NotBeNull();
+            plain["fields"].Should().BeNull();
         }
 
         [Fact]
@@ -756,6 +859,14 @@ namespace Datadog.Trace.Tests.Debugger
             return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return.locals.local0");
         }
 
+        private static void AssertCapturedByFields(JToken memberJson, string declaredTypeName)
+        {
+            memberJson.Should().NotBeNull();
+            memberJson.Value<string>("type").Should().Be(declaredTypeName);
+            memberJson["value"].Should().BeNull();
+            memberJson["fields"].Should().NotBeNull();
+        }
+
         private static void DummyMethod()
         {
         }
@@ -856,10 +967,48 @@ namespace Datadog.Trace.Tests.Debugger
             }
         }
 
-        private static CaptureLimitInfo CreateCaptureLimitInfo()
+        private static JObject SerializeWithDepth(object value, int maxReferenceDepth, out uint incompleteReasons)
+        {
+            var limitInfo = CreateCaptureLimitInfo(maxReferenceDepth);
+
+            using var stringWriter = new StringWriter();
+            using var jsonWriter = new JsonTextWriter(stringWriter);
+            jsonWriter.WriteStartObject();
+            incompleteReasons = 0;
+            DebuggerSnapshotSerializer.Serialize(value, value.GetType(), "value", jsonWriter, limitInfo, ref incompleteReasons);
+            jsonWriter.WriteEndObject();
+
+            return (JObject)JObject.Parse(stringWriter.ToString())["value"];
+        }
+
+        /// <summary>
+        /// Walks the first element of each nested collection and asserts that the collection at
+        /// <paramref name="expectedLevel"/> (0 is the outermost) is the only one stopped by depth, or none when it is -1.
+        /// </summary>
+        private static void AssertDepthStubLevel(JToken collection, Func<JToken, JToken> firstElement, int expectedLevel, uint incompleteReasons)
+        {
+            var level = 0;
+            var stubLevel = -1;
+            for (var current = collection; current is not null; current = firstElement(current), level++)
+            {
+                if (current["notCapturedReason"]?.Value<string>() == "depth")
+                {
+                    stubLevel = level;
+                    (current["size"]?.Value<int>()).Should().Be(1);
+                    (current["elements"] ?? current["entries"]).Should().BeEmpty();
+                    break;
+                }
+            }
+
+            stubLevel.Should().Be(expectedLevel);
+            var depthMarked = (incompleteReasons & (1u << (int)MetricTags.DebuggerCaptureIncompleteReason.Depth)) != 0;
+            depthMarked.Should().Be(expectedLevel != -1);
+        }
+
+        private static CaptureLimitInfo CreateCaptureLimitInfo(int maxReferenceDepth = DebuggerSettings.DefaultMaxDepthToSerialize)
         {
             return new CaptureLimitInfo(
-                MaxReferenceDepth: DebuggerSettings.DefaultMaxDepthToSerialize,
+                MaxReferenceDepth: maxReferenceDepth,
                 MaxCollectionSize: DebuggerSettings.DefaultMaxNumberOfItemsInCollectionToCopy,
                 MaxLength: DebuggerSettings.DefaultMaxStringLength,
                 MaxFieldCount: DebuggerSettings.DefaultMaxNumberOfFieldsToCopy);
@@ -1029,6 +1178,42 @@ namespace Datadog.Trace.Tests.Debugger
                     return 123;
                 }
             }
+        }
+
+        private sealed class ToStringSpyUri() : Uri("https://example.com/subclass")
+        {
+            public int ToStringCallCount { get; private set; }
+
+            public override string ToString()
+            {
+                ToStringCallCount++;
+                return "customer-tostring";
+            }
+        }
+
+        private sealed class ToStringSpyStackTrace : StackTrace
+        {
+            public int ToStringCallCount { get; private set; }
+
+            public override string ToString()
+            {
+                ToStringCallCount++;
+                return "customer-tostring";
+            }
+        }
+
+        private sealed class UriFieldsHolder(Uri subclass)
+        {
+            public Uri Plain { get; } = new("https://example.com/plain");
+
+            public Uri Subclass { get; } = subclass;
+        }
+
+        private sealed class StackTraceFieldsHolder(StackTrace subclass)
+        {
+            public StackTrace Plain { get; } = new();
+
+            public StackTrace Subclass { get; } = subclass;
         }
 
         private sealed class SideEffectException : Exception
@@ -2193,6 +2378,18 @@ namespace Datadog.Trace.Tests.Debugger
         private class CollectionElementDepthPlace
         {
             public string Name { get; } = "New York";
+        }
+
+        private class DepthNode
+        {
+            public string Name { get; } = "node";
+
+            public DepthLeaf Child { get; } = new();
+        }
+
+        private class DepthLeaf
+        {
+            public string Name { get; } = "child";
         }
     }
 }

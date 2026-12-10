@@ -121,10 +121,10 @@ partial class Build
         {
             EnsureExistingDirectory(NativeBuildDirectory);
 
-            // CMake defaults UNIVERSAL to ON; tests must select the requested mode
+            // CMake defaults UNIVERSAL to ON; tests must use the non-universal mode
             // even when the loader/wrapper has not configured the shared build directory.
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DUNIVERSAL={(AsUniversal ? "ON" : "OFF")}{Glibc217SysrootCMakeArgs}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DUNIVERSAL=OFF{Glibc217SysrootCMakeArgs}");
             CMake.Value(
                 arguments: $"--build . --parallel {Environment.ProcessorCount} --target {FileNames.NativeLoaderTests}",
                 workingDirectory: NativeBuildDirectory);
