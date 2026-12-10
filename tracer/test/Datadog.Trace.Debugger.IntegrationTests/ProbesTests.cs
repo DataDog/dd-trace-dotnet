@@ -63,6 +63,8 @@ public class ProbesTests : TestHelper
             typeof(AsyncWithGenericArgumentAndLocal),
             typeof(HasLocalsAndReturnValue),
             typeof(MultipleLineProbes),
+            typeof(MultipleLineProbesOnSameLine),
+            typeof(AsyncMultipleLineProbesOnSameLine),
             typeof(MultiScopesWithSameLocalNameTest),
             typeof(NotSupportedFailureTest),
             typeof(AsyncTryFinallyTest),

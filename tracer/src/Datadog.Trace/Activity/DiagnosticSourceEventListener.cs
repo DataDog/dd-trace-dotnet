@@ -36,15 +36,9 @@ namespace Datadog.Trace.Activity
                 // Create delegate for OnNext + Activity
                 var onNextActivityDynMethod = new DynamicMethod("OnNextActivityDyn", typeof(void), new[] { typeof(string), typeof(KeyValuePair<string, object>), typeof(object) }, typeof(ActivityListener).Module, true);
 
-                DuckType.CreateTypeResult onNextActivityProxyResult;
-                if (activityType!.GetField("_traceId", DuckAttribute.DefaultFlags) is not null)
-                {
-                    onNextActivityProxyResult = DuckType.GetOrCreateProxyType(typeof(IW3CActivity), activityType);
-                }
-                else
-                {
-                    onNextActivityProxyResult = DuckType.GetOrCreateProxyType(typeof(IActivity), activityType);
-                }
+                // Initialize() only creates this listener for DiagnosticSource [4.0.4, 5.0), whose Activity
+                // type always has the W3C fields that IActivity binds to
+                var onNextActivityProxyResult = DuckType.GetOrCreateProxyType(typeof(IActivity), activityType!);
 
                 var onNextActivityProxyResultProxyType = onNextActivityProxyResult.ProxyType;
                 if (onNextActivityProxyResultProxyType is null)
@@ -98,11 +92,11 @@ namespace Datadog.Trace.Activity
 
                 if (value.Key.Length == dotIndex + 5 + 1 && value.Key.LastIndexOf("Start", StringComparison.Ordinal) == dotIndex + 1 && activity.Instance is not null)
                 {
-                    ActivityListenerHandler.OnActivityWithSourceStarted(sourceName, activity);
+                    ActivityListenerHandler.OnLegacyActivityWithSourceStarted(sourceName, activity);
                 }
                 else if (value.Key.Length == dotIndex + 4 + 1 && value.Key.LastIndexOf("Stop", StringComparison.Ordinal) == dotIndex + 1 && activity.Instance is not null)
                 {
-                    ActivityListenerHandler.OnActivityWithSourceStopped(sourceName, activity);
+                    ActivityListenerHandler.OnLegacyActivityWithSourceStopped(sourceName, activity);
                 }
             }
             catch (Exception ex)

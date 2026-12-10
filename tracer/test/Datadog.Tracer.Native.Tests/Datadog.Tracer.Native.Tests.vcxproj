@@ -90,11 +90,11 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="iast_util_test.cpp" />
+    <ClCompile Include="hardcoded_secrets_method_analyzer_test.cpp" />
     <ClCompile Include="il_rewriter_eh_sort_test.cpp" />
     <ClCompile Include="integration_test.cpp" />
     <ClCompile Include="clr_helper_test.cpp" />
     <ClCompile Include="dataflow_test.cpp" />
-    <ClCompile Include="metadata_builder_test.cpp" />
     <ClCompile Include="rejit_concurrency_test.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

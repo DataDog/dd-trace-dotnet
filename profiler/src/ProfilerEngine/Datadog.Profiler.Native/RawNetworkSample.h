@@ -111,24 +111,24 @@ public:
     }
 
     std::string Url;
-    std::chrono::nanoseconds StartTimestamp;
-    int32_t StatusCode;
+    std::chrono::nanoseconds StartTimestamp{0};
+    int32_t StatusCode = 0;
     std::string Error;
     std::string EndThreadId;
     std::string EndThreadName;
     std::string RedirectUrl;
-    bool HasBeenRedirected;
+    bool HasBeenRedirected = false;
 
-    std::chrono::nanoseconds DnsWait;
-    std::chrono::nanoseconds DnsDuration;
-    bool DnsSuccess;
+    std::chrono::nanoseconds DnsWait{0};
+    std::chrono::nanoseconds DnsDuration{0};
+    bool DnsSuccess = false;
 
-    std::chrono::nanoseconds SocketConnectDuration;
+    std::chrono::nanoseconds SocketConnectDuration{0};
 
-    std::chrono::nanoseconds HandshakeWait;
-    std::chrono::nanoseconds HandshakeDuration;
+    std::chrono::nanoseconds HandshakeWait{0};
+    std::chrono::nanoseconds HandshakeDuration{0};
     std::string HandshakeError;
 
-    std::chrono::nanoseconds RequestDuration;
-    std::chrono::nanoseconds ResponseDuration;
+    std::chrono::nanoseconds RequestDuration{0};
+    std::chrono::nanoseconds ResponseDuration{0};
 };

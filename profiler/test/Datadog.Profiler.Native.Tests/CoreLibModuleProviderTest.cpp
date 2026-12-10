@@ -14,7 +14,7 @@ constexpr ModuleID CoreLibModuleId = 42;
 
 TEST(CoreLibModuleProviderTest, IgnoresModulesOtherThanTheCoreLibrary)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     profilerInfo.AddModule(ApplicationModuleId, WStr("MyApplication"));
 
     CoreLibModuleProvider provider(&profilerInfo);
@@ -25,7 +25,7 @@ TEST(CoreLibModuleProviderTest, IgnoresModulesOtherThanTheCoreLibrary)
 
 TEST(CoreLibModuleProviderTest, IgnoresModulesWithoutAssemblyName)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
 
     CoreLibModuleProvider provider(&profilerInfo);
 
@@ -36,7 +36,7 @@ TEST(CoreLibModuleProviderTest, IgnoresModulesWithoutAssemblyName)
 
 TEST(CoreLibModuleProviderTest, CapturesTheCoreLibraryModuleOnlyOnce)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     profilerInfo.AddModule(ApplicationModuleId, WStr("MyApplication"));
     profilerInfo.AddModule(CoreLibModuleId, WStr("System.Private.CoreLib"));
     profilerInfo.AddModule(CoreLibModuleId + 1, WStr("System.Private.CoreLib"));
@@ -55,7 +55,7 @@ TEST(CoreLibModuleProviderTest, CapturesTheCoreLibraryModuleOnlyOnce)
 
 TEST(CoreLibModuleProviderTest, DetectsMscorlibForNetFramework)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     profilerInfo.AddModule(CoreLibModuleId, WStr("mscorlib"));
 
     CoreLibModuleProvider provider(&profilerInfo);
@@ -66,7 +66,7 @@ TEST(CoreLibModuleProviderTest, DetectsMscorlibForNetFramework)
 
 TEST(CoreLibModuleProviderTest, ResolveTypeDoesNothingBeforeTheCoreLibraryIsLoaded)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
 
     CoreLibModuleProvider provider(&profilerInfo);
 
@@ -77,7 +77,7 @@ TEST(CoreLibModuleProviderTest, ResolveTypeDoesNothingBeforeTheCoreLibraryIsLoad
 
 TEST(CoreLibModuleProviderTest, GetMetadataFailsBeforeTheCoreLibraryIsLoaded)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
 
     CoreLibModuleProvider provider(&profilerInfo);
 
@@ -87,7 +87,7 @@ TEST(CoreLibModuleProviderTest, GetMetadataFailsBeforeTheCoreLibraryIsLoaded)
 
 TEST(CoreLibModuleProviderTest, ResolveTypeRetriesAfterMetadataFailure)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     profilerInfo.AddModule(CoreLibModuleId, WStr("System.Private.CoreLib"));
 
     CoreLibModuleProvider provider(&profilerInfo);

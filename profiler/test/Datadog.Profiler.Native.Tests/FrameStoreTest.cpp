@@ -52,7 +52,7 @@ constexpr const char* UnknownManagedFrameText =
 // reported as not resolved so RawSampleTransformer drops it from the sample.
 TEST(FrameStoreTest, GetFrame_NoCache_NativeIp_ReturnsNotResolvedAndDropped)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     EXPECT_CALL(mockProfiler, GetFunctionFromIP(_, _))
         .WillRepeatedly(Return(E_FAIL));
@@ -83,7 +83,7 @@ TEST(FrameStoreTest, GetFrame_NoCache_NativeIp_ReturnsNotResolvedAndDropped)
 // FrameStore was returning isResolved == true for InvalidFunctionId.
 TEST(FrameStoreTest, GetFrame_WithCache_NativeIp_ReturnsNotResolvedAndDropped)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     // Empty cache => any IP resolves to InvalidFunctionId (there are no registered
     // JIT ranges and no R2R modules), which is exactly the "native IP" case.
@@ -119,7 +119,7 @@ TEST(FrameStoreTest, GetFrame_WithCache_NativeIp_ReturnsNotResolvedAndDropped)
 // metadata token, so their name could never be resolved anyway.
 TEST(FrameStoreTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolvedAndDropped)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     const FunctionID dynamicFuncId = 0xD1;
     const uintptr_t codeStart = 0x20000;
@@ -164,7 +164,7 @@ TEST(FrameStoreTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolvedAndDropp
 // profiles.
 TEST(FrameStoreTest, GetFrame_FakeIps_ShortCircuitToResolvedPlaceholders)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::StrictMock<MockProfilerInfo> mockProfiler;
 
     // No call to GetFunctionFromIP is expected: the fake-IP branch short-circuits
     // before reaching the resolver. Setting a strict mock verifies this contract.
@@ -204,7 +204,7 @@ TEST(FrameStoreTest, GetFrame_FakeIps_ShortCircuitToResolvedPlaceholders)
 // and "cache returned InvalidFunctionId" (native, drop the frame).
 TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceholder)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     MetricsRegistry metricsRegistry;
     auto cache = std::make_unique<ManagedCodeCache>(&mockProfiler, metricsRegistry);

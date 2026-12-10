@@ -199,7 +199,6 @@ private:
     mutable std::mutex _fullTypeNamesLock;
     std::unordered_map<ClassID, std::string> _fullTypeNames;
 
-    bool _resolveNativeFrames;
     ManagedCodeCache* _pManagedCodeCache;
     // TODO: dump stats about caches size at the end of the application
 
