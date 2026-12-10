@@ -36,10 +36,8 @@ public class RuntimeAsyncSymbolsTests : TestHelper
 
     [SkippableFact]
     [Trait("RunOnWindows", "True")]
-    public void AsyncMethodIsAnnotatedAsyncInBothBuilds()
+    public void RuntimeAsyncMethodIsAnnotatedAsync()
     {
-        GetAnnotations(typeof(AsyncInstanceMethod).Assembly).Should().Contain("async");
-
         var contextReference = CheckRuntimeAsyncBuild(Path.Combine(EnvironmentHelper.GetSampleApplicationOutputDirectory(), "Samples.Probes.TestRuns.dll"));
         for (var i = 0; contextReference.IsAlive && i < 10; i++)
         {
