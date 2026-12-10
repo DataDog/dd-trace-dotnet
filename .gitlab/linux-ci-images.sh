@@ -24,14 +24,6 @@ resolve_linux_ci_images() {
         ''|*[!a-zA-Z0-9./:_-]*) echo 'Invalid Linux image repository' >&2; return 1 ;;
     esac
     : "${LINUX_DOTNET_SDK_VERSION:?Set LINUX_DOTNET_SDK_VERSION in .gitlab/linux-build-common.yml}"
-    # Reuse Azure's native-toolchain pin instead of maintaining another copy.
-    LINUX_NATIVE_DOTNET_SDK_VERSION=$(awk '
-        /^[[:space:]]*nativeBuildDotnetSdkVersion:/ { version = $2; sub(/\r$/, "", version); count++ }
-        END {
-            if (count != 1 || version !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) exit 1
-            print version
-        }
-    ' .azure-pipelines/ultimate-pipeline.yml) || return 1
 
     # NUKE source and restore inputs are excluded: jobs restore/build the current
     # checkout, using the image's package cache only as an optimization.
@@ -46,12 +38,12 @@ tracer/build/_build/docker/universal.dockerfile'
             sha256sum "$input" || exit 1
         done
     ) || return 1
-    digest=$(printf '%s\n' "$checksums" "$LINUX_DOTNET_SDK_VERSION" "$LINUX_NATIVE_DOTNET_SDK_VERSION" | sha256sum) || return 1
+    digest=$(printf '%s\n' "$checksums" "$LINUX_DOTNET_SDK_VERSION" | sha256sum) || return 1
     LINUX_CI_IMAGE_HASH=$(printf '%s' "$digest" | cut -c 1-12)
-    export LINUX_CI_IMAGE_BASE LINUX_CI_IMAGE_HASH LINUX_DOTNET_SDK_VERSION LINUX_NATIVE_DOTNET_SDK_VERSION
+    export LINUX_CI_IMAGE_BASE LINUX_CI_IMAGE_HASH LINUX_DOTNET_SDK_VERSION
 
-    printf 'LINUX_CI_IMAGE_BASE=%s\nLINUX_CI_IMAGE_HASH=%s\nLINUX_DOTNET_SDK_VERSION=%s\nLINUX_NATIVE_DOTNET_SDK_VERSION=%s\n' \
-        "$LINUX_CI_IMAGE_BASE" "$LINUX_CI_IMAGE_HASH" "$LINUX_DOTNET_SDK_VERSION" "$LINUX_NATIVE_DOTNET_SDK_VERSION"
+    printf 'LINUX_CI_IMAGE_BASE=%s\nLINUX_CI_IMAGE_HASH=%s\nLINUX_DOTNET_SDK_VERSION=%s\n' \
+        "$LINUX_CI_IMAGE_BASE" "$LINUX_CI_IMAGE_HASH" "$LINUX_DOTNET_SDK_VERSION"
 }
 
 linux_ci_image() {
@@ -130,12 +122,10 @@ publish_linux_ci_images() {
             echo "Already published: $publish_image"
             continue
         fi
-        publish_sdk=$LINUX_DOTNET_SDK_VERSION
-        case "$publish_base" in universal) publish_sdk=$LINUX_NATIVE_DOTNET_SDK_VERSION ;; esac
         publish_target=$publish_role
         [ "$publish_role" != tester ] || publish_target=gitlab-tester
         docker build \
-            --build-arg "DOTNETSDK_VERSION=$publish_sdk" \
+            --build-arg "DOTNETSDK_VERSION=$LINUX_DOTNET_SDK_VERSION" \
             --tag "$publish_image" \
             --target "$publish_target" \
             --file "tracer/build/_build/docker/$publish_base.dockerfile" \
