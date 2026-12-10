@@ -37,6 +37,9 @@ namespace Datadog.Trace.Pdb
         private const string Unknown = "UNKNOWN";
         private const string CompilerGeneratedAttribute = "System.Runtime.CompilerServices.CompilerGeneratedAttribute";
         private const string AsyncStateMachineAttribute = "System.Runtime.CompilerServices.AsyncStateMachineAttribute";
+        // MethodImplAttributes.Async (not defined on our target frameworks) marks a runtime-async method,
+        // which has no [AsyncStateMachine]
+        private const MethodImplAttributes RuntimeAsyncMethod = (MethodImplAttributes)0x2000;
         private const int UnknownLocalLine = int.MaxValue;
         private static readonly Guid SourceLink = new Guid(0xCC110556u, 0xA091, 0x4D38, 0x9F, 0xEC, 0x25, 0xAB, 0x9A, 0x35, 0x1A, 0x6A); // CC110556-A091-4D38-9FEC-25AB9A351A6A
         private static readonly Guid EncLambdaAndClosureMap = new Guid(0xA643004Cu, 0x0240, 0x496F, 0xA7, 0x83, 0x30, 0xD6, 0x4F, 0x49, 0x79, 0xDE); // A643004C-0240-496F-A783-30D64F4979DE
@@ -812,9 +815,14 @@ namespace Datadog.Trace.Pdb
             return false;
         }
 
-        internal bool IsAsyncMethod(CustomAttributeHandleCollection attributes)
+        internal bool IsAsyncMethod(MethodDefinition method)
         {
-            foreach (var attributeHandle in attributes)
+            if ((method.ImplAttributes & RuntimeAsyncMethod) != 0)
+            {
+                return true;
+            }
+
+            foreach (var attributeHandle in method.GetCustomAttributes())
             {
                 if (attributeHandle.IsNil)
                 {
