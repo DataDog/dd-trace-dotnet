@@ -347,6 +347,21 @@ void DebuggerTokens::AddAdditionalLocals(TypeSignature* methodReturnValue, std::
     signature.Append(&methodDebuggerStatesTypeRefBuffer, methodDebuggerStatesTypeRefSize);
 }
 
+mdToken DebuggerTokens::GetTargetTypeRef(const TypeInfo* currentType, bool& isValueType)
+{
+    if (currentType != nullptr)
+    {
+        const mdToken currentTypeRef = GetCurrentTypeRef(currentType, isValueType);
+        if (currentTypeRef != mdTokenNil)
+        {
+            return currentTypeRef;
+        }
+    }
+
+    isValueType = false;
+    return GetObjectTypeRef();
+}
+
 /**
  * PUBLIC
  **/
@@ -383,13 +398,8 @@ HRESULT DebuggerTokens::WriteBeginMethod_StartMarker(void* rewriterWrapperPtr, c
 
     mdMethodSpec beginMethodSpec = mdMethodSpecNil;
 
-    bool isValueType = currentType->valueType;
-    mdToken currentTypeRef = GetCurrentTypeRef(currentType, isValueType);
-    if (currentTypeRef == mdTokenNil)
-    {
-        isValueType = false;
-        currentTypeRef = GetObjectTypeRef();
-    }
+    bool isValueType = false;
+    mdToken currentTypeRef = GetTargetTypeRef(currentType, isValueType);
 
     unsigned currentTypeBuffer;
     ULONG currentTypeSize = CorSigCompressToken(currentTypeRef, &currentTypeBuffer);
@@ -520,13 +530,8 @@ HRESULT DebuggerTokens::WriteEndVoidReturnMemberRef(void* rewriterWrapperPtr, co
 
     mdMethodSpec endVoidMethodSpec = mdMethodSpecNil;
 
-    bool isValueType = currentType->valueType;
-    mdToken currentTypeRef = GetCurrentTypeRef(currentType, isValueType);
-    if (currentTypeRef == mdTokenNil)
-    {
-        isValueType = false;
-        currentTypeRef = GetObjectTypeRef();
-    }
+    bool isValueType = false;
+    mdToken currentTypeRef = GetTargetTypeRef(currentType, isValueType);
 
     unsigned currentTypeBuffer;
     ULONG currentTypeSize = CorSigCompressToken(currentTypeRef, &currentTypeBuffer);
@@ -593,13 +598,8 @@ HRESULT DebuggerTokens::WriteEndReturnMemberRef(void* rewriterWrapperPtr, const 
 
     mdMethodSpec endMethodSpec = mdMethodSpecNil;
 
-    bool isValueType = currentType->valueType;
-    mdToken currentTypeRef = GetCurrentTypeRef(currentType, isValueType);
-    if (currentTypeRef == mdTokenNil)
-    {
-        isValueType = false;
-        currentTypeRef = GetObjectTypeRef();
-    }
+    bool isValueType = false;
+    mdToken currentTypeRef = GetTargetTypeRef(currentType, isValueType);
 
     unsigned currentTypeBuffer;
     ULONG currentTypeSize = CorSigCompressToken(currentTypeRef, &currentTypeBuffer);
@@ -940,13 +940,8 @@ HRESULT DebuggerTokens::WriteBeginLine(void* rewriterWrapperPtr, const TypeInfo*
 
     mdMethodSpec beginMethodSpec = mdMethodSpecNil;
 
-    bool isValueType = currentType->valueType;
-    mdToken currentTypeRef = GetCurrentTypeRef(currentType, isValueType);
-    if (currentTypeRef == mdTokenNil)
-    {
-        isValueType = false;
-        currentTypeRef = GetObjectTypeRef();
-    }
+    bool isValueType = false;
+    mdToken currentTypeRef = GetTargetTypeRef(currentType, isValueType);
 
     unsigned currentTypeBuffer;
     ULONG currentTypeSize = CorSigCompressToken(currentTypeRef, &currentTypeBuffer);
@@ -1325,13 +1320,8 @@ HRESULT DebuggerTokens::WriteUpdateProbeInfo(void* rewriterWrapperPtr, const Typ
 
     if (isAsyncMethod)
     {
-        bool isValueType = currentType->valueType;
-        mdToken currentTypeRef = GetCurrentTypeRef(currentType, isValueType);
-        if (currentTypeRef == mdTokenNil)
-        {
-            isValueType = false;
-            currentTypeRef = GetObjectTypeRef();
-        }
+        bool isValueType = false;
+        mdToken currentTypeRef = GetTargetTypeRef(currentType, isValueType);
 
         unsigned currentTypeBuffer;
         ULONG currentTypeSize = CorSigCompressToken(currentTypeRef, &currentTypeBuffer);

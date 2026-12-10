@@ -47,6 +47,8 @@ private:
                                  mdFieldDef isReEntryFieldTok = mdFieldDefNil) const;
     static HRESULT LoadInstanceIntoStack(FunctionInfo* caller, bool isStatic, const ILRewriterWrapper& rewriterWrapper,
                                          ILInstr** outLoadArgumentInstr, CallTargetTokens* callTargetTokens);
+    // The type to instantiate the invokers' TTarget with, or null for System.Object.
+    static const TypeInfo* GetInvokerTargetType(const FunctionInfo* caller, bool isStatic);
     HRESULT CallLineProbe(int instrumentedMethodIndex, ModuleID module_id,
                                  ModuleMetadata& module_metadata, FunctionInfo* caller, DebuggerTokens* debuggerTokens,
                                  mdToken function_token, bool isStatic, std::vector<TypeSignature>& methodArguments,
