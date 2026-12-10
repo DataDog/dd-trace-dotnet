@@ -45,6 +45,7 @@ add_executable(${TEST_EXECUTABLE_NAME}
     version_struct_test.cpp
     dd_version_test.cpp
     iast_util_test.cpp
+    hardcoded_secrets_method_analyzer_test.cpp
     il_rewriter_eh_sort_test.cpp
     dataflow_test.cpp
     string_test.cpp
