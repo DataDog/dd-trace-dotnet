@@ -723,8 +723,7 @@ namespace Datadog.Trace.Tools.dd_dotnet.Checks
         {
             foreach (var candidate in new[] { TracerHomeKey, OpenTelemetryAutoHomeKey })
             {
-                if (process.EnvironmentVariables.TryGetValue(candidate, out var candidateValue)
-                 && !string.IsNullOrEmpty(candidateValue))
+                if (process.EnvironmentVariables.TryGetValue(candidate, out var candidateValue))
                 {
                     key = candidate;
                     value = candidateValue;
