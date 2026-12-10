@@ -201,7 +201,8 @@ DebuggerMethodRewriter::WriteCallsToLogLocal(ModuleMetadata& moduleMetadata,
 HRESULT DebuggerMethodRewriter::LoadInstanceIntoStack(FunctionInfo* caller, bool isStatic,
                                                       const ILRewriterWrapper& rewriterWrapper,
                                                       ILInstr** outLoadArgumentInstr,
-                                                      CallTargetTokens* callTargetTokens)
+                                                      CallTargetTokens* callTargetTokens,
+                                                      ULONG instanceCopyIndex)
 {
 
     // *** Load instance into the stack (if not static)
@@ -229,6 +230,11 @@ HRESULT DebuggerMethodRewriter::LoadInstanceIntoStack(FunctionInfo* caller, bool
         if (callerTypeToken == mdTokenNil)
         {
             *outLoadArgumentInstr = rewriterWrapper.LoadNull();
+        }
+        else if (instanceCopyIndex != static_cast<ULONG>(ULONG_MAX))
+        {
+            // The copy of a runtime-async struct method's `this` that Rewrite took at entry
+            *outLoadArgumentInstr = rewriterWrapper.LoadLocal(instanceCopyIndex);
         }
         else
         {
@@ -449,7 +455,8 @@ HRESULT DebuggerMethodRewriter::CallLineProbe(
     std::vector<EHClause>& lineProbesEHClauses, 
     const std::vector<ILInstr*>& branchTargets, 
     const std::shared_ptr<LineProbeDefinition>& lineProbe,
-    bool isAsyncMethod) const
+    bool isAsyncMethod,
+    ULONG instanceCopyIndex) const
 {
     const auto& lineProbeId = lineProbe->probeId;
     const auto& bytecodeOffset = lineProbe->bytecodeOffset;
@@ -525,7 +532,8 @@ HRESULT DebuggerMethodRewriter::CallLineProbe(
     rewriterWrapper.LoadInt32(probeIndex);
 
     ILInstr* loadInstanceInstr;
-    hr = LoadInstanceIntoStack(caller, isStatic, rewriterWrapper, &loadInstanceInstr, debuggerTokens);
+    hr = LoadInstanceIntoStack(caller, isStatic, rewriterWrapper, &loadInstanceInstr, debuggerTokens,
+                               instanceCopyIndex);
 
     IfFailRet(hr);
 
@@ -590,7 +598,8 @@ HRESULT DebuggerMethodRewriter::ApplyLineProbes(
     ILRewriterWrapper& rewriterWrapper, 
     ULONG lineProbeCallTargetStateIndex, 
     std::vector<EHClause>& newClauses,
-    bool isAsyncMethod) const
+    bool isAsyncMethod,
+    ULONG instanceCopyIndex) const
 {
     if (isAsyncMethod && caller->type.isGeneric && caller->type.valueType)
     {
@@ -608,7 +617,7 @@ HRESULT DebuggerMethodRewriter::ApplyLineProbes(
     {
         HRESULT hr = CallLineProbe(instrumentedMethodIndex, module_id, module_metadata, caller, debuggerTokens,
                            function_token, isStatic, methodArguments, numArgs, rewriter, methodLocals, numLocals, rewriterWrapper, lineProbeCallTargetStateIndex, newClauses,
-                                   branchTargets, lineProbe, isAsyncMethod);
+                                   branchTargets, lineProbe, isAsyncMethod, instanceCopyIndex);
         if (hr == E_NOTIMPL)
         {
             // Appropriate error message and Probe Status is already logged in CallLineProbe.
@@ -650,7 +659,8 @@ HRESULT DebuggerMethodRewriter::ApplyMethodProbe(
     ILInstr* firstInstruction, 
     const int instrumentedMethodIndex, 
     ILInstr* const& beforeLineProbe,
-    std::vector<EHClause>& newClauses) const
+    std::vector<EHClause>& newClauses,
+    ULONG instanceCopyIndex) const
 {
     LogDebugCallerInfo(caller, instrumentedMethodIndex);
 
@@ -748,7 +758,8 @@ HRESULT DebuggerMethodRewriter::ApplyMethodProbe(
     IfFailRet(hr);
 
     ILInstr* loadInstanceInstr;
-    hr = LoadInstanceIntoStack(caller, isStatic, rewriterWrapper, &loadInstanceInstr, debuggerTokens);
+    hr = LoadInstanceIntoStack(caller, isStatic, rewriterWrapper, &loadInstanceInstr, debuggerTokens,
+                               instanceCopyIndex);
     IfFailRet(hr);
 
     brFalse->m_pTarget = loadInstanceInstr;
@@ -849,7 +860,8 @@ HRESULT DebuggerMethodRewriter::ApplyMethodProbe(
     // EXCEPTION FINALLY / END METHOD PART
     // ***
     ILInstr* endMethodTryStartInstr;
-    hr = LoadInstanceIntoStack(caller, isStatic, rewriterWrapper, &endMethodTryStartInstr, debuggerTokens);
+    hr = LoadInstanceIntoStack(caller, isStatic, rewriterWrapper, &endMethodTryStartInstr, debuggerTokens,
+                               instanceCopyIndex);
 
     IfFailRet(hr);
 
@@ -2245,11 +2257,12 @@ const WSTRING* DebuggerMethodRewriter::GetRuntimeAsyncDeclineReason(const Functi
         return &invalid_probe_runtime_async_unsupported_return_type;
     }
 
-    // A by-ref `this` is not preserved across a suspension, so reading it after an await throws.
+    // A generic struct has no exact type token to copy `this` with (see LoadInstanceIntoStack), so Rewrite
+    // can't emit its probes.
     const bool isStatic = !(caller.method_signature.CallingConvention() & IMAGE_CEE_CS_CALLCONV_HASTHIS);
-    if (caller.type.valueType && !isStatic)
+    if (caller.type.valueType && caller.type.isGeneric && !isStatic)
     {
-        return &invalid_probe_runtime_async_value_type_not_supported;
+        return &invalid_probe_runtime_async_generic_value_type_not_supported;
     }
 
     if (effectiveReturnType != nullptr)
@@ -2594,6 +2607,18 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
         return S_FALSE; // TODO https://datadoghq.atlassian.net/browse/DEBUG-706
     }
 
+    // In a runtime-async method on a struct, probe code can't read the by-ref `this` after a suspension, so copy it
+    // here, before any probe code runs, into the local ModifyLocalSigAndInitialize added for it. Probes see `this` as
+    // it was at entry.
+    auto instanceCopyIndex = static_cast<ULONG>(ULONG_MAX);
+    if (debuggerTokens->IsRuntimeAsyncValueTypeInstanceMethod(caller))
+    {
+        instanceCopyIndex = staticValueTypeIndex;
+        rewriterWrapper.LoadArgument(0);
+        rewriterWrapper.LoadObj(caller->type.id);
+        rewriterWrapper.StLocal(instanceCopyIndex);
+    }
+
     const auto instrumentedMethodIndex = ProbesMetadataTracker::Instance()->GetInstrumentedMethodIndex(module_id, function_token);
     std::vector<EHClause> newClauses;
 
@@ -2617,7 +2642,8 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
 
         hr = ApplyLineProbes(instrumentedMethodIndex, lineProbes, module_id, module_metadata, caller,
                                  debuggerTokens, function_token, isStatic, methodArguments, numArgs, rewriter,
-                                 methodLocals, numLocals, rewriterWrapper, lineProbeCallTargetStateIndex, newClauses, isAsyncMethod);
+                                 methodLocals, numLocals, rewriterWrapper, lineProbeCallTargetStateIndex, newClauses,
+                                 isAsyncMethod, instanceCopyIndex);
 
         if (hr != E_NOTIMPL && FAILED(hr))
         {
@@ -2708,7 +2734,8 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
                                   retFuncArg, isVoid, isStatic, methodArguments, numArgs, rewriter,
                                   methodLocals, numLocals, rewriterWrapper, callTargetStateIndex, exceptionIndex,
                                   callTargetReturnIndex, returnValueIndex, multiProbeStatesIndex, callTargetReturnToken,
-                                  firstInstruction, instrumentedMethodIndex, beforeLineProbe, newClauses);
+                                  firstInstruction, instrumentedMethodIndex, beforeLineProbe, newClauses,
+                                  instanceCopyIndex);
         }
 
         if (hr != E_NOTIMPL && hr != E_UNEXPECTED && FAILED(hr))

@@ -4,7 +4,7 @@
     "debugger": {
       "diagnostics": {
         "exception": {
-          "message": "Dynamic Instrumentation of runtime-async instance methods on a struct is not yet supported.",
+          "message": "Dynamic Instrumentation of runtime-async instance methods on a generic struct is not yet supported.",
           "type": "NO_TYPE"
         },
         "probeId": "8286d046-9740-a3e4-95cf-ff46699c73c4",

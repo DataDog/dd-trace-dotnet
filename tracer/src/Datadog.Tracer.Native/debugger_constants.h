@@ -73,8 +73,8 @@ const WSTRING invalid_probe_runtime_async_requires_net11 =
     WStr("Dynamic Instrumentation of runtime-async methods requires .NET 11 or later.");
 const WSTRING invalid_probe_runtime_async_unsupported_return_type =
     WStr("Dynamic Instrumentation of runtime-async methods with this return type is not supported.");
-const WSTRING invalid_probe_runtime_async_value_type_not_supported =
-    WStr("Dynamic Instrumentation of runtime-async instance methods on a struct is not yet supported.");
+const WSTRING invalid_probe_runtime_async_generic_value_type_not_supported =
+    WStr("Dynamic Instrumentation of runtime-async instance methods on a generic struct is not yet supported.");
 const WSTRING non_supported_compiled_bytecode =
     WStr("Compiled code with `tail` call is not yet supported (F#).");
 const WSTRING type_contains_invalid_symbol = 

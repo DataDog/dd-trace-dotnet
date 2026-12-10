@@ -64,7 +64,7 @@ public class RuntimeAsyncProbesTests : ProbesTestsBase
         }
         else if (testType == typeof(AsyncGenericMethodWithLineProbeTest))
         {
-            // Both probes are on an instance method of a struct, which DI does not yet instrument for runtime-async methods, so the method probe reports an error too.
+            // Both probes are on an instance method of a generic struct, which DI does not yet instrument for runtime-async methods, so the method probe reports an error too.
             probeTestData.ExpectProbeStatusFailure = true;
         }
         else if (testType == typeof(AsyncStaticType) && probeTestData is LineProbeTestDataAttribute)
