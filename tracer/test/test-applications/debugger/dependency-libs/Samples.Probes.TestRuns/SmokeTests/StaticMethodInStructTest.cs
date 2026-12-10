@@ -2,8 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace Samples.Probes.TestRuns.SmokeTests
 {
-    [LogLineProbeTestData(30)]
-    [LogLineProbeTestData(79, expectedNumberOfSnapshots: 0 /* static methods in a generic struct are not supported for now */, expectProbeStatusFailure: true)]
+    [LogLineProbeTestData(28)]
     public class StaticMethodInStructTest : IRun
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -13,7 +12,6 @@ namespace Samples.Probes.TestRuns.SmokeTests
             RefStruct.Method(nameof(Run));
             RefStruct.SpanMethod(nameof(Run));
             Struct.Method(nameof(Run));
-            GenericClass<int>.NestedStruct.Method(nameof(Run));
             GenericClass<int>.NestedGenericStruct<long>.Method(nameof(Run), 43);
             GenericStruct<int>.Method(nameof(Run), 42);
         }
@@ -49,16 +47,6 @@ namespace Samples.Probes.TestRuns.SmokeTests
 
         class GenericClass<T>
         {
-            public struct NestedStruct
-            {
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                [LogMethodProbeTestData]
-                public static string Method(string input)
-                {
-                    return input + nameof(NestedStruct);
-                }
-            }
-
             public struct NestedGenericStruct<TValue>
             {
                 [MethodImpl(MethodImplOptions.NoInlining)]

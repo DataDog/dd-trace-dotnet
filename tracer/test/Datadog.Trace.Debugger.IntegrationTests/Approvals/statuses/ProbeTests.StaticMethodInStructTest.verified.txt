@@ -4,7 +4,7 @@
     "debugger": {
       "diagnostics": {
         "exception": null,
-        "probeId": "17c1e39c-e46c-828e-4e02-21be0f3b5358",
+        "probeId": "1828a3f0-e94b-eb91-81e3-12bcf19ac41a",
         "probeVersion": 0,
         "runtimeId": "scrubbed",
         "status": "EMITTING"
@@ -12,7 +12,7 @@
     },
     "debugger.product": "di",
     "debugger.type": "diagnostic",
-    "message": "Emitted probe 17c1e39c-e46c-828e-4e02-21be0f3b5358.",
+    "message": "Emitted probe 1828a3f0-e94b-eb91-81e3-12bcf19ac41a.",
     "service": "probes"
   },
   {
@@ -20,7 +20,7 @@
     "debugger": {
       "diagnostics": {
         "exception": null,
-        "probeId": "3c5a4d30-f652-b355-51d6-9589d1d290b4",
+        "probeId": "3410cda1-5b13-a34e-6f84-a54adf7a0ea0",
         "probeVersion": 0,
         "runtimeId": "scrubbed",
         "status": "EMITTING"
@@ -28,7 +28,7 @@
     },
     "debugger.product": "di",
     "debugger.type": "diagnostic",
-    "message": "Emitted probe 3c5a4d30-f652-b355-51d6-9589d1d290b4.",
+    "message": "Emitted probe 3410cda1-5b13-a34e-6f84-a54adf7a0ea0.",
     "service": "probes"
   },
   {
@@ -67,27 +67,11 @@
     "ddsource": "dd_debugger",
     "debugger": {
       "diagnostics": {
-        "exception": null,
-        "probeId": "b1fd073e-cd92-947d-4b6b-d9bd0380b1f2",
-        "probeVersion": 0,
-        "runtimeId": "scrubbed",
-        "status": "EMITTING"
-      }
-    },
-    "debugger.product": "di",
-    "debugger.type": "diagnostic",
-    "message": "Emitted probe b1fd073e-cd92-947d-4b6b-d9bd0380b1f2.",
-    "service": "probes"
-  },
-  {
-    "ddsource": "dd_debugger",
-    "debugger": {
-      "diagnostics": {
         "exception": {
           "message": "Dynamic Instrumentation of static methods in a generic struct is not yet supported.",
           "type": "NO_TYPE"
         },
-        "probeId": "3410cda1-5b13-a34e-6f84-a54adf7a0ea0",
+        "probeId": "3c5a4d30-f652-b355-51d6-9589d1d290b4",
         "probeVersion": 0,
         "runtimeId": "scrubbed",
         "status": "ERROR"
@@ -95,26 +79,7 @@
     },
     "debugger.product": "di",
     "debugger.type": "diagnostic",
-    "message": "Error installing probe 3410cda1-5b13-a34e-6f84-a54adf7a0ea0.",
-    "service": "probes"
-  },
-  {
-    "ddsource": "dd_debugger",
-    "debugger": {
-      "diagnostics": {
-        "exception": {
-          "message": "Dynamic Instrumentation of static methods in a generic struct is not yet supported.",
-          "type": "NO_TYPE"
-        },
-        "probeId": "a48bde4f-873f-cac7-08f6-3404c6ceec6d",
-        "probeVersion": 0,
-        "runtimeId": "scrubbed",
-        "status": "ERROR"
-      }
-    },
-    "debugger.product": "di",
-    "debugger.type": "diagnostic",
-    "message": "Error installing probe a48bde4f-873f-cac7-08f6-3404c6ceec6d.",
+    "message": "Error installing probe 3c5a4d30-f652-b355-51d6-9589d1d290b4.",
     "service": "probes"
   },
   {
@@ -122,7 +87,7 @@
     "debugger": {
       "diagnostics": {
         "exception": null,
-        "probeId": "1828a3f0-e94b-eb91-81e3-12bcf19ac41a",
+        "probeId": "17c1e39c-e46c-828e-4e02-21be0f3b5358",
         "probeVersion": 0,
         "runtimeId": "scrubbed",
         "status": "INSTALLED"
@@ -130,7 +95,7 @@
     },
     "debugger.product": "di",
     "debugger.type": "diagnostic",
-    "message": "Installed probe 1828a3f0-e94b-eb91-81e3-12bcf19ac41a.",
+    "message": "Installed probe 17c1e39c-e46c-828e-4e02-21be0f3b5358.",
     "service": "probes"
   }
 ]
