@@ -34,11 +34,18 @@ namespace Datadog.Trace
             OSDescription = osDescription;
             ProcessArchitecture = processArchitecture;
             RuntimeVersion = runtimeVersion;
+            RuntimeFileVersion = GetFileVersion(RootAssembly, productVersion);
         }
 
         public string Name { get; }
 
         public string ProductVersion { get; }
+
+        /// <summary>
+        /// Gets the [AssemblyFileVersion] of the core library (mscorlib / System.Private.CoreLib),
+        /// e.g. 4.8.9366.0 or 8.0.1124.51707. Falls back to <see cref="ProductVersion"/>.
+        /// </summary>
+        public string RuntimeFileVersion { get; }
 
         public string OSPlatform { get; }
 
@@ -61,6 +68,24 @@ namespace Datadog.Trace
             // .NET Framework 4.8 x86 on Windows x64
             // .NET Core 3.0.0 x64 on Linux x64
             return $"{Name} {ProductVersion} {ProcessArchitecture} on {OSPlatform} {OSArchitecture}";
+        }
+
+        internal static string GetFileVersion(Assembly assembly, string fallback)
+        {
+            try
+            {
+                var version = ((AssemblyFileVersionAttribute?)assembly.GetCustomAttribute(typeof(AssemblyFileVersionAttribute)))?.Version;
+                if (version is { Length: > 0 })
+                {
+                    return version;
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Error(e, "Error getting the runtime file version from [AssemblyFileVersion]");
+            }
+
+            return fallback;
         }
 
         private static string? GetVersionFromAssemblyAttributes()

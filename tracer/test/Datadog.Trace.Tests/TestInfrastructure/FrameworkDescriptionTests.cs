@@ -5,6 +5,8 @@
 
 using System;
 using System.IO;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 using Datadog.Trace.TestHelpers;
 using FluentAssertions;
@@ -15,6 +17,30 @@ namespace Datadog.Trace.Tests;
 
 public class FrameworkDescriptionTests
 {
+    [Fact]
+    public void RuntimeFileVersion_IsTheCoreLibraryFileVersion()
+    {
+        var expected = typeof(object).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
+
+        FrameworkDescription.Create().RuntimeFileVersion.Should().NotBeNullOrEmpty().And.Be(expected);
+    }
+
+    [Fact]
+    public void GetFileVersion_ReturnsAssemblyFileVersion()
+    {
+        var expected = typeof(object).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
+
+        FrameworkDescription.GetFileVersion(typeof(object).Assembly, "fallback").Should().Be(expected);
+    }
+
+    [Fact]
+    public void GetFileVersion_WithoutAttribute_ReturnsFallback()
+    {
+        var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoFileVersion"), AssemblyBuilderAccess.Run);
+
+        FrameworkDescription.GetFileVersion(assembly, "fallback").Should().Be("fallback");
+    }
+
 #if NETFRAMEWORK
     [SkippableFact]
     public void Windows_GivesExpectedValues()
