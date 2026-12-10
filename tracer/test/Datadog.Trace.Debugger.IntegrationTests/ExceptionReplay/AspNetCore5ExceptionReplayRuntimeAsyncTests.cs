@@ -78,12 +78,13 @@ public class AspNetCore5ExceptionReplayRuntimeAsyncTests : AspNetBase, IClassFix
         MockSpan capturedSpan = null;
 
         // The first throw arms Exception Replay, and a later throw runs the rewritten methods.
+        // Nothing reports when the rewrite is done, so poll.
         // Exception Replay captures an exception once, so stop at the first span with captured frames.
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             var spans = await SendRequestsAsync(Fixture.Agent, [url]);
 
-            Fixture.Process.HasExited.Should().BeFalse("the sample process should stay alive after request {0}", attempt);
+            Fixture.Process.HasExited.Should().BeFalse("after request {0}", attempt);
 
             var erroredSpan = spans.Should().Contain(x => x.Tags != null && x.Tags.ContainsKey(Tags.ErrorStack)).Which;
             erroredSpan.GetTag(Tags.ErrorType).Should().Be(typeof(AbandonedMutexException).FullName);
