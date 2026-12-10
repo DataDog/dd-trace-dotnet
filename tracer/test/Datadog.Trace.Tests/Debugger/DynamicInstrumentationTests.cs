@@ -102,7 +102,7 @@ public class DynamicInstrumentationTests
     }
 
     [Fact]
-    public void DynamicInstrumentation_EmitPaths_MarkProbeVersionEmittingAndPreserveIncompleteReasonsWithoutRefreshingMemoryPressure()
+    public void DynamicInstrumentation_EmitPaths_PreserveIncompleteReasonsWithoutRefreshingMemoryPressure()
     {
         var settings = DebuggerSettings.FromSource(
             new NameValueConfigurationSource(new() { { ConfigurationKeys.Debugger.DynamicInstrumentationEnabled, "0" }, }),
