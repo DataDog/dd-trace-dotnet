@@ -217,6 +217,9 @@
     <ClCompile Include="CpuSampleProviderTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="GarbageCollectionProvidersTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="CoreLibModuleProviderTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>

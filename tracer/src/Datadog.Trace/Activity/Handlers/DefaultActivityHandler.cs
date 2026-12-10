@@ -22,11 +22,19 @@ namespace Datadog.Trace.Activity.Handlers
         }
 
         public void ActivityStarted<T>(string sourceName, T activity)
-            where T : IActivity
+            where T : IActivity5
             => ActivityHandlerCommon.ActivityStarted(IntegrationId.OpenTelemetry, sourceName, activity, tags: null, out _);
 
-        public void ActivityStopped<T>(string sourceName, T activity)
+        public void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity
-            => ActivityHandlerCommon.ActivityStopped(sourceName, activity);
+            => ActivityHandlerCommon.LegacyActivityStarted(IntegrationId.OpenTelemetry, sourceName, activity, tags: null, out _);
+
+        public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
+            where T : IActivity5
+            => ActivityHandlerCommon.ActivityStopped(sourceName, activity, in status);
+
+        public void LegacyActivityStopped<T>(string sourceName, T activity)
+            where T : IActivity
+            => ActivityHandlerCommon.LegacyActivityStopped(sourceName, activity);
     }
 }

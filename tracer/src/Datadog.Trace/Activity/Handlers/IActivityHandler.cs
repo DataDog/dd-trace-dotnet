@@ -13,10 +13,20 @@ namespace Datadog.Trace.Activity.Handlers
     {
         bool ShouldListenTo(string sourceName, string? version);
 
+        // ActivityListener path (DiagnosticSource 5.0+)
         void ActivityStarted<T>(string sourceName, T activity)
+            where T : IActivity5;
+
+        // DiagnosticListener path (DiagnosticSource [4.0.4, 5.0))
+        void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity;
 
-        void ActivityStopped<T>(string sourceName, T activity)
+        // ActivityListener path (DiagnosticSource 5.0+)
+        void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
+            where T : IActivity5;
+
+        // DiagnosticListener path (DiagnosticSource [4.0.4, 5.0))
+        void LegacyActivityStopped<T>(string sourceName, T activity)
             where T : IActivity;
     }
 }
