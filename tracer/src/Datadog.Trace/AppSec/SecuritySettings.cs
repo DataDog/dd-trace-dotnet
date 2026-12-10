@@ -13,7 +13,6 @@ using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.LibDatadog;
 using Datadog.Trace.Logging;
-using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Util;
 
@@ -31,12 +30,6 @@ namespace Datadog.Trace.AppSec
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<SecuritySettings>();
 
         public SecuritySettings(IConfigurationSource? source, IConfigurationTelemetry telemetry)
-            : this(source, new EnvironmentConfigurationSource(), telemetry)
-        {
-        }
-
-        [TestingAndPrivateOnly]
-        internal SecuritySettings(IConfigurationSource? source, IConfigurationSource envSource, IConfigurationTelemetry telemetry)
         {
             source ??= NullConfigurationSource.Instance;
             var config = new ConfigurationBuilder(source, telemetry);
@@ -195,6 +188,7 @@ namespace Datadog.Trace.AppSec
                         .AsBool();
 
             NoCustomLocalRules = Rules == null;
+            var envSource = new EnvironmentConfigurationSource();
             var envConfig = new ConfigurationBuilder(envSource, telemetry);
             var ddDotnetTracerHome = envConfig.WithKeys(ConfigurationKeys.DotNetTracerHome, includeAliases: false).AsString();
             if (StringUtil.IsNullOrEmpty(ddDotnetTracerHome))

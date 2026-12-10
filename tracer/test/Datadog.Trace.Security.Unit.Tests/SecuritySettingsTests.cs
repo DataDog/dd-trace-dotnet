@@ -3,6 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
+using System;
 using System.Linq;
 using Datadog.Trace.AppSec;
 using Datadog.Trace.Configuration;
@@ -13,6 +14,8 @@ using Xunit;
 
 namespace Datadog.Trace.Security.Unit.Tests
 {
+    [Collection(nameof(SecuritySequentialTests))]
+    [EnvironmentRestorer(ConfigurationKeys.DotNetTracerHome, "OTEL_DOTNET_AUTO_HOME")]
     public class SecuritySettingsTests : SettingsTestsBase
     {
         [Theory]
@@ -248,11 +251,11 @@ namespace Datadog.Trace.Security.Unit.Tests
         [InlineData("", null, null)]
         public void DdDotnetTracerHome(string tracerHome, string openTelemetryAutoHome, string expected)
         {
-            var envSource = CreateConfigurationSource(
-                (ConfigurationKeys.DotNetTracerHome, tracerHome),
-                ("OTEL_DOTNET_AUTO_HOME", openTelemetryAutoHome));
+            Environment.SetEnvironmentVariable(ConfigurationKeys.DotNetTracerHome, tracerHome);
+            Environment.SetEnvironmentVariable("OTEL_DOTNET_AUTO_HOME", openTelemetryAutoHome);
+
             var telemetry = new ConfigurationTelemetry();
-            var settings = new SecuritySettings(NullConfigurationSource.Instance, envSource, telemetry);
+            var settings = new SecuritySettings(NullConfigurationSource.Instance, telemetry);
 
             settings.DdDotnetTracerHome.Should().Be(expected);
             var tracerHomeTelemetry = telemetry
