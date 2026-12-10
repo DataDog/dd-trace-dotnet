@@ -2235,7 +2235,7 @@ HRESULT DebuggerMethodRewriter::IsTypeImplementIAsyncStateMachine(const ComPtr<I
 
 const WSTRING* DebuggerMethodRewriter::GetRuntimeAsyncDeclineReason(const FunctionInfo& caller,
                                                                     const ComPtr<IMetaDataImport2>& metadataImport,
-                                                                    const RuntimeInformation& runtimeInformation,
+                                                                    const CorProfiler& corProfiler,
                                                                     TypeSignature* effectiveReturnType)
 {
     if (!trace::IsMiAsync(caller.method_impl_flags))
@@ -2244,6 +2244,7 @@ const WSTRING* DebuggerMethodRewriter::GetRuntimeAsyncDeclineReason(const Functi
     }
 
     // ReJIT only publishes the async variant of a runtime-async method from .NET 11 on.
+    const auto& runtimeInformation = corProfiler.runtime_information_;
     if (!runtimeInformation.is_core() || runtimeInformation.major_version < 11)
     {
         return &invalid_probe_runtime_async_requires_net11;
@@ -2399,8 +2400,8 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
     // For a runtime-async method, retFuncArg becomes the type its body leaves at `ret`
     // (see TryGetRuntimeAsyncEffectiveReturnType).
     const bool isRuntimeAsync = trace::IsMiAsync(caller->method_impl_flags);
-    const WSTRING* runtimeAsyncDeclineReason = GetRuntimeAsyncDeclineReason(
-        *caller, module_metadata.metadata_import, m_corProfiler->runtime_information_, &retFuncArg);
+    const WSTRING* runtimeAsyncDeclineReason =
+        GetRuntimeAsyncDeclineReason(*caller, module_metadata.metadata_import, *m_corProfiler, &retFuncArg);
 
     const auto [retFuncElementType, retTypeFlags] = retFuncArg.GetElementTypeAndFlags();
     bool isVoid = (retTypeFlags & TypeFlagVoid) > 0;
