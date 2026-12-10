@@ -68,8 +68,6 @@ build-windows:
     - |
       $ErrorActionPreference = 'Stop'
       $containerEnvironment = @(
-        'CI_COMMIT_SHA',
-        'CI_COMMIT_BRANCH',
         'ENABLE_MULTIPROCESSOR_COMPILATION=true',
         'CL_MPCount=16'
       )

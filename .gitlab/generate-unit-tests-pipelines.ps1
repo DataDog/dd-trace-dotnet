@@ -2,9 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $containerEnvironment = @(
     'CI=true',
-    'GITLAB_CI',
-    'CI_COMMIT_BRANCH',
-    'CI_MERGE_REQUEST_SOURCE_BRANCH_NAME'
+    'GITLAB_CI'
 )
 $branchArguments = @()
 if ($env:CI_MERGE_REQUEST_TARGET_BRANCH_NAME) {
