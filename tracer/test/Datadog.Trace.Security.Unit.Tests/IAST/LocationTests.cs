@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 using Datadog.Trace.Iast;
 using FluentAssertions;
 using Xunit;
+using static Datadog.Trace.Security.Unit.Tests.IAST.FakeCallers;
 
 namespace Datadog.Trace.Security.Unit.Tests.IAST;
 
@@ -325,20 +326,6 @@ public class LocationTests
         {
             await Task.Yield();
             return CreateLocationFromCaller();
-        }
-    }
-
-    private sealed class NoPdbCaller
-    {
-        public void Call()
-        {
-        }
-    }
-
-    private sealed class PdbCaller
-    {
-        public void Call()
-        {
         }
     }
 }

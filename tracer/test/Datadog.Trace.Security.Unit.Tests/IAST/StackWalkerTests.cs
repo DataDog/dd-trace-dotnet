@@ -7,12 +7,12 @@
 
 using System;
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Datadog.Trace.AppSec;
 using Datadog.Trace.Iast;
 using FluentAssertions;
 using Xunit;
+using static Datadog.Trace.Security.Unit.Tests.IAST.FakeCallers;
 
 namespace Datadog.Trace.Security.Unit.Tests.IAST
 {
@@ -131,27 +131,6 @@ namespace Datadog.Trace.Security.Unit.Tests.IAST
             }
 
             return StackWalker.GetStackTrace();
-        }
-
-        private sealed class NoPdbCaller
-        {
-            public void Call()
-            {
-            }
-        }
-
-        private sealed class PdbCaller
-        {
-            public void Call()
-            {
-            }
-        }
-
-        private sealed class OtherPdbCaller
-        {
-            public void Call()
-            {
-            }
         }
     }
 }
