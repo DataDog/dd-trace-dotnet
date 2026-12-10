@@ -1534,6 +1534,10 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData("5000", null, 5000)]   // Logs-specific value takes precedence
         [InlineData(null, "15000", 15000)] // Falls back to general timeout
         [InlineData(null, null, 10000)]    // Uses default
+        [InlineData("0", "15000", 15000)]  // Invalid logs value is ignored, general timeout applies
+        [InlineData("-1", "15000", 15000)]
+        [InlineData("abc", "15000", 15000)]
+        [InlineData("0", "0", 10000)]      // Both invalid, uses default
         public void OtlpLogsTimeoutMsFallback(string logsTimeout, string generalTimeout, int expected)
         {
             var source = CreateConfigurationSource(
