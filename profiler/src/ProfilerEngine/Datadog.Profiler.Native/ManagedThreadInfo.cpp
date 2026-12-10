@@ -82,6 +82,15 @@ ManagedThreadInfo::ManagedThreadInfo(ThreadID clrThreadId, ICorProfilerInfo4* pC
 #if defined(_WINDOWS) && defined(_WIN64)
 bool ManagedThreadInfo::Suspend()
 {
+    if (_suspendedThreadHandle != nullptr)
+    {
+        // A previous Resume() failed, so the profiler still owns a suspension on
+        // this thread. Try once to release it and defer sampling on this pass
+        // instead of stacking another suspend (do not log while it may stay suspended).
+        Resume();
+        return false;
+    }
+
     auto handle = GetOsThreadHandle();
     if (_threadAPI.Suspend(handle) == static_cast<DWORD>(-1))
     {
@@ -112,7 +121,7 @@ HRESULT ManagedThreadInfo::Resume()
     // its Resume. The sampler must call NotifyCollectionEnd() before resuming a
     // published walk: it takes that same lock and clears _collectionStartNs, so
     // it either waits for the watchdog's Resume or prevents a later intervention.
-    // Rollback before NotifyCollectionStart() has no active walk.
+    // Recovery and rollback in Suspend() run before NotifyCollectionStart(), so no walk is active.
     if (_suspendedThreadHandle == nullptr)
     {
         return S_OK;
