@@ -67,6 +67,11 @@ namespace Datadog.Trace.Configuration.ConfigurationSources.Telemetry
                 openTelemetryConfig = MetricTags.OpenTelemetryConfiguration.BlrpScheduleDelay;
                 datadogConfig = MetricTags.DatadogConfiguration.LogsDirectSubmissionBatchPeriodSeconds;
             }
+            else if (string.Equals(openTelemetryKey, "OTEL_BLRP_MAX_QUEUE_SIZE", StringComparison.OrdinalIgnoreCase))
+            {
+                openTelemetryConfig = MetricTags.OpenTelemetryConfiguration.BlrpMaxQueueSize;
+                datadogConfig = MetricTags.DatadogConfiguration.LogsDirectSubmissionMaxQueueSize;
+            }
             else
             {
                 openTelemetryConfig = MetricTags.OpenTelemetryConfiguration.Unknown;
