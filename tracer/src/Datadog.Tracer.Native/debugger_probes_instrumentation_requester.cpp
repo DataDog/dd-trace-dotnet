@@ -869,13 +869,8 @@ int DebuggerProbesInstrumentationRequester::GetProbesStatuses(WCHAR** probeIds, 
         }
 
         const auto& probeId = shared::WSTRING(probeIds[probeIndex]);
-        std::shared_ptr<ProbeMetadata> probeMetadata;
-        if (ProbesMetadataTracker::Instance()->TryGetMetadata(probeId, probeMetadata))
+        if (ProbesMetadataTracker::Instance()->TryGetProbeStatus(probeId, probeStatuses[probeStatusesCount]))
         {
-            // Read the status once: a span probe's error can be lifted between two reads
-            const auto status = probeMetadata->status;
-            const WCHAR* errorMessage = status == ProbeStatus::_ERROR ? probeMetadata->errorMessage.c_str() : nullptr;
-            probeStatuses[probeStatusesCount] = {probeMetadata->probeId.c_str(), errorMessage, status};
             probeStatusesCount++;
         }
         else

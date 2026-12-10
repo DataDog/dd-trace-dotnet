@@ -163,6 +163,22 @@ bool debugger::ProbesMetadataTracker::ClearErrorProbeStatus(const shared::WSTRIN
     return false;
 }
 
+bool debugger::ProbesMetadataTracker::TryGetProbeStatus(const shared::WSTRING& probeId, DebuggerProbeStatus& probeStatus)
+{
+    std::lock_guard lock(_probeMetadataMapMutex);
+
+    std::shared_ptr<ProbeMetadata> probeMetadata;
+    if (!TryGetMetadata(probeId, probeMetadata))
+    {
+        return false;
+    }
+
+    const auto status = probeMetadata->status;
+    const WCHAR* errorMessage = status == ProbeStatus::_ERROR ? probeMetadata->errorMessage.c_str() : nullptr;
+    probeStatus = {probeMetadata->probeId.c_str(), errorMessage, status};
+    return true;
+}
+
 int debugger::ProbesMetadataTracker::RemoveProbes(const std::vector<shared::WSTRING>& probes)
  {
     std::lock_guard lock(_probeMetadataMapMutex);
