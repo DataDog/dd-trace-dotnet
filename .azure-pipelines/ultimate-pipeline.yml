@@ -2030,7 +2030,7 @@ stages:
   jobs:
   - template: steps/update-github-status-jobs.yml
     parameters:
-      jobs: [linux, macos]
+      jobs: [linux]
 
   - job: linux
     timeoutInMinutes: 60 #default value
@@ -2050,25 +2050,6 @@ stages:
         baseImage: $(baseImage)
         command: "CppCheckNativeSrc CppCheckNativeLoader"
         retryCountForRunCommand: 1
-
-  - job: macos
-    timeoutInMinutes: 60 #default value
-    dependsOn: [ ]
-    pool:
-      vmImage: macos-15
-    steps:
-    - template: steps/clone-repo.yml
-      parameters:
-        targetShaId: $(targetShaId)
-        targetBranch: $(targetBranch)
-    - template: steps/install-latest-dotnet-sdk.yml
-
-    - script: brew install cppcheck
-      displayName: Installing CppCheck
-
-    - script: ./tracer/build.sh CppCheckNativeSrc CppCheckNativeLoader
-      displayName: Run cpp check
-      retryCountOnTaskFailure: 1
 
 - stage: static_analysis_tests_profiler
   condition: >
