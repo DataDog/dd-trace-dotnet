@@ -141,7 +141,12 @@ namespace Datadog.Trace.Tests.DiagnosticListeners
 
         [Theory]
         [CombinatorialData]
-        public async Task HttpRequestIn_SetsClientIpAndPeerPortTagsBasedOnSettings(bool otelSemanticsEnabled, bool ipHeaderEnabled, bool hasForwardedHeader, bool hasRemoteIp)
+        public async Task HttpRequestIn_SetsClientIpAndPeerPortTagsBasedOnSettings(
+            bool otelSemanticsEnabled,
+            bool ipHeaderEnabled,
+            bool hasForwardedHeader,
+            bool hasRemoteIp,
+            bool hasRemotePort)
         {
             var settings = TracerSettings.Create(new()
             {
@@ -156,11 +161,8 @@ namespace Datadog.Trace.Tests.DiagnosticListeners
             IObserver<KeyValuePair<string, object>> observer = new AspNetCoreDiagnosticObserver(tracer, security, iast, spanCodeOrigin);
 
             var httpContext = GetHttpContext();
-            if (hasRemoteIp)
-            {
-                httpContext.Connection.RemoteIpAddress = IPAddress.Loopback;
-                httpContext.Connection.RemotePort = 12345;
-            }
+            httpContext.Connection.RemoteIpAddress = hasRemoteIp ? IPAddress.Loopback : null;
+            httpContext.Connection.RemotePort = hasRemotePort ? 12345 : 0;
 
             if (hasForwardedHeader)
             {
@@ -177,7 +179,7 @@ namespace Datadog.Trace.Tests.DiagnosticListeners
 
             span.GetTag(Tags.HttpClientIp).Should().Be(expectedClientIp);
             span.GetTag(Tags.NetworkClientIp).Should().Be(expectedPeerIp);
-            span.GetTag(Tags.NetworkPeerPort).Should().Be(ipHeaderEnabled && otelSemanticsEnabled && hasRemoteIp ? "12345" : null);
+            span.GetTag(Tags.NetworkPeerPort).Should().Be(ipHeaderEnabled && otelSemanticsEnabled && hasRemoteIp && hasRemotePort ? "12345" : null);
 
             observer.OnNext(new KeyValuePair<string, object>("Microsoft.AspNetCore.Hosting.HttpRequestIn.Stop", context));
         }

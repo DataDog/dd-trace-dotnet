@@ -235,8 +235,8 @@ namespace Datadog.Trace.PlatformHelpers
                 string GetRequestHeaderFromKey(string key) => request.Headers.TryGetValue(key, out var value) ? value : string.Empty;
                 Headers.Ip.RequestIpExtractor.AddIpToTags(peerIp, request.IsHttps, GetRequestHeaderFromKey, tracer.Settings.IpHeader, tags);
 
-                // network.peer.port is only meaningful alongside network.peer.address
-                if (tracer.Settings.IpHeaderEnabled && otelSemanticsEnabled && peerIp.IpAddress is not null)
+                // network.peer.port is only meaningful alongside network.peer.address with a valid port
+                if (tracer.Settings.IpHeaderEnabled && otelSemanticsEnabled && peerIp.IpAddress is not null && peerIp.Port > 0)
                 {
                     tags.NetworkPeerPort = peerIp.Port;
                 }
