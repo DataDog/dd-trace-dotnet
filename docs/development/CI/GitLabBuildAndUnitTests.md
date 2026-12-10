@@ -48,6 +48,8 @@ Forward required variables explicitly across nested triggers: variables inherite
 
 Generator containers must also receive `GITLAB_CI` for NUKE to detect the GitLab host. `CI_JOB_ID` alone is insufficient: without host detection, NUKE treats execution as local and selects all frameworks.
 
+Linux loader-test compilation explicitly selects the requested `UNIVERSAL` mode rather than inheriting CMake's default or relying on the wrapper to configure it first. Normal Alpine builds use `UNIVERSAL=OFF`.
+
 ## Images, SDKs, and shared setup
 
 - Ubuntu and Alpine environments use `LINUX_DOTNET_SDK_VERSION` from [linux-build-common.yml](../../../.gitlab/linux-build-common.yml), shared by publication, builds and test jobs. Keep this explicit pin aligned with `global.json`, like Azure's SDK variable. Only universal environments use Azure's separate `nativeBuildDotnetSdkVersion`. Ubuntu builds use the shared glibc 2.17 sysroot for native compatibility. NUKE source and restore inputs do not invalidate environment tags: startup restores/builds the candidate's current code, using the image's package cache only as an optimization.
