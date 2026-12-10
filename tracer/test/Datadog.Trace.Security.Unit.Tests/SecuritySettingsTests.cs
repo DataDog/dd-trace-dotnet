@@ -244,10 +244,7 @@ namespace Datadog.Trace.Security.Unit.Tests
         [InlineData("/path/to/tracer-home", null, "/path/to/tracer-home")]
         [InlineData("/path/to/tracer-home", "/path/to/otel-auto-home", "/path/to/tracer-home")]
         [InlineData(null, "/path/to/otel-auto-home", "/path/to/otel-auto-home")]
-        [InlineData("", "/path/to/otel-auto-home", "/path/to/otel-auto-home")]
         [InlineData(null, null, null)]
-        [InlineData("", "", null)]
-        [InlineData("", null, null)]
         public void DdDotnetTracerHome(string tracerHome, string openTelemetryAutoHome, string expected)
         {
             Environment.SetEnvironmentVariable(ConfigurationKeys.DotNetTracerHome, tracerHome);

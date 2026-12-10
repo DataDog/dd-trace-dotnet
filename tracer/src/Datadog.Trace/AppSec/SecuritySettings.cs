@@ -14,7 +14,6 @@ using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.LibDatadog;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Telemetry;
-using Datadog.Trace.Util;
 
 namespace Datadog.Trace.AppSec
 {
@@ -189,12 +188,7 @@ namespace Datadog.Trace.AppSec
 
             NoCustomLocalRules = Rules == null;
             var envConfig = new ConfigurationBuilder(new EnvironmentConfigurationSource(), telemetry);
-            DdDotnetTracerHome = envConfig
-                                .WithKeys(ConfigurationKeys.DotNetTracerHome)
-                                .AsString(
-                                     getDefaultValue: null,
-                                     validator: null,
-                                     converter: static value => StringUtil.IsNullOrEmpty(value) ? ParsingResult<string>.Failure() : value);
+            DdDotnetTracerHome = envConfig.WithKeys(ConfigurationKeys.DotNetTracerHome).AsString();
             InternalTraceNativeEnginePath = envConfig.WithKeys(ConfigurationKeys.InternalTraceNativeEnginePath).AsString();
         }
 
