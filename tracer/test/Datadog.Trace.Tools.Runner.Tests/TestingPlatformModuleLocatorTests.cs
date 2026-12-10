@@ -57,7 +57,7 @@ public class TestingPlatformModuleLocatorTests : IDisposable
     {
         WriteProject("Tests", TestingPlatformProject);
 
-        var found = TestingPlatformModuleLocator.TryGetOutputFolders("dotnet", Parse("test", "--project", "Tests", "-c", "Release"), _root, out var folders);
+        var found = TestingPlatformModuleLocator.TryGetOutputFolders("dotnet", Parse("test", "--project", "Tests", "-c", "Release", "-p:Platform=AnyCPU"), _root, out var folders);
 
         found.Should().BeTrue();
         Relative(folders).Should().BeEquivalentTo(Path.Combine("Tests", "bin", "Release", "net8.0"), Path.Combine("Tests", "bin", "Release", "net9.0"));
@@ -68,7 +68,7 @@ public class TestingPlatformModuleLocatorTests : IDisposable
     {
         WriteProject("Tests", TestingPlatformProject);
 
-        var found = TestingPlatformModuleLocator.TryGetOutputFolders("dotnet", Parse("test", "--project", "Tests", "-f", "net9.0"), _root, out var folders);
+        var found = TestingPlatformModuleLocator.TryGetOutputFolders("dotnet", Parse("test", "--project", "Tests", "-f", "net9.0", "-p:Platform=AnyCPU"), _root, out var folders);
 
         found.Should().BeTrue();
         Relative(folders).Should().Equal(Path.Combine("Tests", "bin", "Debug", "net9.0"));
@@ -79,7 +79,7 @@ public class TestingPlatformModuleLocatorTests : IDisposable
     {
         WriteProject("Tests", TestingPlatformProject);
 
-        var found = TestingPlatformModuleLocator.TryGetOutputFolders("dotnet", Parse("test", "--project", "Tests", "-c", "Release", "-p:Configuration=Debug"), _root, out var folders);
+        var found = TestingPlatformModuleLocator.TryGetOutputFolders("dotnet", Parse("test", "--project", "Tests", "-c", "Release", "-p:Configuration=Debug", "-p:Platform=AnyCPU"), _root, out var folders);
 
         found.Should().BeTrue();
         Relative(folders).Should().BeEquivalentTo(Path.Combine("Tests", "bin", "Release", "net8.0"), Path.Combine("Tests", "bin", "Release", "net9.0"));
@@ -93,7 +93,7 @@ public class TestingPlatformModuleLocatorTests : IDisposable
         WriteProject("Library", LibraryProject);
         File.WriteAllText(Path.Combine(_root, "All.sln"), CreateSolution("Tests1", "Tests2", "Library"));
 
-        var found = TestingPlatformModuleLocator.TryGetOutputFolders("dotnet", Parse("test", "--solution", "All.sln"), _root, out var folders);
+        var found = TestingPlatformModuleLocator.TryGetOutputFolders("dotnet", Parse("test", "--solution", "All.sln", "-p:Platform=Any CPU"), _root, out var folders);
 
         found.Should().BeTrue();
         Relative(folders).Should().BeEquivalentTo(
@@ -110,7 +110,7 @@ public class TestingPlatformModuleLocatorTests : IDisposable
         WriteProject("Compose", ProjectWithoutCommonTargets);
         File.WriteAllText(Path.Combine(_root, "All.sln"), CreateSolution("Tests1", "Compose"));
 
-        var found = TestingPlatformModuleLocator.TryGetOutputFolders("dotnet", Parse("test", "--solution", "All.sln"), _root, out var folders);
+        var found = TestingPlatformModuleLocator.TryGetOutputFolders("dotnet", Parse("test", "--solution", "All.sln", "-p:Platform=Any CPU"), _root, out var folders);
 
         found.Should().BeTrue();
         Relative(folders).Should().BeEquivalentTo(Path.Combine("Tests1", "bin", "Debug", "net8.0"), Path.Combine("Tests1", "bin", "Debug", "net9.0"));
