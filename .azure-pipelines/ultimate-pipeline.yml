@@ -368,6 +368,8 @@ stages:
     - publish: artifacts/build_data/tests
       displayName: publish tracer and native loader test results
       artifact: build_windows_tracer_unit_tests_results_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_windows_profiler
   dependsOn: [merge_commit_id]
@@ -410,6 +412,8 @@ stages:
     - publish: profiler/build_data/tests
       displayName: publish profiler test results
       artifact: build_windows_profiler_unit_tests_results_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_linux_tracer
   dependsOn: [merge_commit_id]
@@ -466,6 +470,8 @@ stages:
     - publish: artifacts/build_data/tests
       displayName: publish tracer and native loader test results
       artifact: build_linux_tracer_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_linux_tracer_r2r
   dependsOn: [merge_commit_id]
@@ -512,8 +518,10 @@ stages:
           artifact: linux-tracer-symbols-linux-x64-r2r
 
         - publish: artifacts/build_data/tests
-          displayName: publish tracer and native loader test results
+          displayName: publish tracer test results
           artifact: build_linux_tracer_unit_tests_results_linux-x64-r2r_$(System.JobAttempt)
+          condition: succeededOrFailed()
+          continueOnError: true
 
 - stage: build_linux_universal
   dependsOn: [merge_commit_id]
@@ -590,7 +598,7 @@ stages:
         target: builder
         baseImage: $(baseImage)
         # We only need the native wrapper for the unit tests but we do not want to publish it (universal binary)
-        command: "Clean BuildProfilerHome CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
+        command: "Clean BuildProfilerHome CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
         retryCountForRunCommand: 1
         apiKey: $(DD_LOGGER_DD_API_KEY)
 
@@ -605,6 +613,8 @@ stages:
     - publish: profiler/build_data/tests
       displayName: publish profiler test results
       artifact: build_linux_profiler_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: package_linux
   dependsOn: [merge_commit_id, build_linux_tracer, build_linux_profiler, build_dd_dotnet_linux, build_linux_universal]
@@ -738,9 +748,10 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        command: "Clean CompileManagedLoader BuildNativeTracerHome CompileNativeLoaderNativeTests RunNativeLoaderNativeTests BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
+        command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 20
+        apiKey: $(DD_LOGGER_DD_API_KEY)
+        timeoutInMinutesForRunCommand: 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux tracer home artifact
@@ -753,6 +764,12 @@ stages:
     - publish: $(symbols)
       displayName: Upload linux tracer symbols
       artifact: linux-tracer-symbols-$(artifactSuffix)
+
+    - publish: artifacts/build_data/tests
+      displayName: publish tracer and native loader test results
+      artifact: build_linux_tracer_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_arm64_tracer_r2r
   dependsOn: [merge_commit_id]
@@ -782,9 +799,10 @@ stages:
         build: true
         target: builder
         baseImage: ubuntu
-        command: "Clean CompileManagedLoader BuildNativeTracerHome BuildManagedTracerHomeR2R ExtractDebugInfoLinux"
+        command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests BuildManagedTracerHomeR2R ExtractDebugInfoLinux"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 20
+        apiKey: $(DD_LOGGER_DD_API_KEY)
+        timeoutInMinutesForRunCommand: 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux tracer home artifact
@@ -797,6 +815,12 @@ stages:
     - publish: $(symbols)
       displayName: Upload linux tracer symbols
       artifact: linux-tracer-symbols-linux-arm64-r2r
+
+    - publish: artifacts/build_data/tests
+      displayName: publish tracer test results
+      artifact: build_linux_tracer_unit_tests_results_linux-arm64-r2r_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_arm64_profiler
   dependsOn: [merge_commit_id]
@@ -848,6 +872,24 @@ stages:
     - publish: $(symbols)
       displayName: Upload linux profiler symbols
       artifact: linux-profiler-symbols-$(artifactSuffix)
+
+    # Build and run the tests only after uploading: the native wrapper (not the published universal
+    # binary) and the test executables land in artifacts/profiler-build, and must not be published
+    - template: steps/run-in-docker.yml
+      parameters:
+        build: false
+        target: builder
+        baseImage: $(baseImage)
+        command: "CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests"
+        retryCountForRunCommand: 1
+        apiKey: $(DD_LOGGER_DD_API_KEY)
+        timeoutInMinutesForRunCommand: 30
+
+    - publish: profiler/build_data/tests
+      displayName: publish profiler test results
+      artifact: build_linux_profiler_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_arm64_universal
   dependsOn: [merge_commit_id]
