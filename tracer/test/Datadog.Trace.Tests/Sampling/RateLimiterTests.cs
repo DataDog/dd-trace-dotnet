@@ -55,6 +55,52 @@ namespace Datadog.Trace.Tests.Sampling
             Assert.Equal(expected: DefaultLimitPerSecond, actual: allowedCount);
         }
 
+        [Theory]
+        [InlineData(2)]
+        [InlineData(60)]
+        [InlineData(3_600)]
+        public void Effective_Rate_Discards_Nonadjacent_Window(int elapsedSeconds)
+        {
+            var clock = new SimpleClock();
+            using var lease = Clock.SetForCurrentThread(clock);
+            var rateLimiter = new TracerRateLimiter(maxTracesPerInterval: 100, intervalMilliseconds: 1_000);
+            var spanContext = new SpanContext(traceId: 1, spanId: 1, serviceName: "Weeeee");
+            var span = new Span(spanContext, clock.UtcNow);
+
+            for (var i = 0; i < 1_000; i++)
+            {
+                Assert.Equal(i < 100, rateLimiter.Allowed(span));
+            }
+
+            clock.UtcNow += TimeSpan.FromSeconds(elapsedSeconds);
+
+            Assert.True(rateLimiter.Allowed(span));
+            Assert.Equal(1.0f, rateLimiter.GetEffectiveRate());
+        }
+
+        [Theory]
+        [InlineData(1_000, false)]
+        [InlineData(1_001, true)]
+        [InlineData(1_999, true)]
+        public void Effective_Rate_Includes_Adjacent_Window(int elapsedMilliseconds, bool expectedAllowed)
+        {
+            var clock = new SimpleClock();
+            using var lease = Clock.SetForCurrentThread(clock);
+            var rateLimiter = new TracerRateLimiter(maxTracesPerInterval: 100, intervalMilliseconds: 1_000);
+            var spanContext = new SpanContext(traceId: 1, spanId: 1, serviceName: "Weeeee");
+            var span = new Span(spanContext, clock.UtcNow);
+
+            for (var i = 0; i < 1_000; i++)
+            {
+                Assert.Equal(i < 100, rateLimiter.Allowed(span));
+            }
+
+            clock.UtcNow += TimeSpan.FromMilliseconds(elapsedMilliseconds);
+
+            Assert.Equal(expectedAllowed, rateLimiter.Allowed(span));
+            Assert.Equal((100 + (expectedAllowed ? 1 : 0)) / 1_001f, rateLimiter.GetEffectiveRate());
+        }
+
         private static async Task<int> AskTheRateLimiterABunchOfTimes(RateLimiter rateLimiter, int howManyTimes)
         {
             await using var tracer = TracerHelper.CreateWithFakeAgent();
