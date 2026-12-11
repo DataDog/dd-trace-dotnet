@@ -20,7 +20,6 @@
 #include "IDebugInfoStore.h"
 #include "IExporter.h"
 #include "IFrameStore.h"
-#include "IMetricsSender.h"
 #include "ISamplesProvider.h"
 #include "ISsiManager.h"
 #include "WallTimeProvider.h"
@@ -266,7 +265,6 @@ private :
     EVENTPIPE_SESSION _session{0};
     std::mutex _eventPipeLifetimeMutex; // serializes EventPipe session stop (delayed start failure vs. shutdown)
     inline static bool _isNet46OrGreater = false;
-    std::shared_ptr<IMetricsSender> _metricsSender;
     std::atomic<bool> _isInitialized{false}; // pay attention to keeping ProfilerEngineStatus::IsProfilerEngiveActive in sync with this!
 
     // Synchronizes access to the services below, and the engine lifetime flag.

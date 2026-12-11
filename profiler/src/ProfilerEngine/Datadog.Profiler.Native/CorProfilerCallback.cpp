@@ -35,8 +35,6 @@
 #include "ExceptionsProvider.h"
 #include "FrameStore.h"
 #include "GCThreadsCpuProvider.h"
-#include "IMetricsSender.h"
-#include "IMetricsSenderFactory.h"
 #include "Log.h"
 #include "ManagedCodeCache.h"
 #include "ManagedThreadList.h"
@@ -169,8 +167,6 @@ CorProfilerCallback::~CorProfilerCallback()
 
 void CorProfilerCallback::InitializeServices()
 {
-    _metricsSender = IMetricsSenderFactory::Create();
-
     _pAppDomainStore = std::make_unique<AppDomainStore>(_pCorProfilerInfo);
 
     _pDebugInfoStore = std::make_unique<DebugInfoStore>(_pCorProfilerInfo, _pConfiguration.get());
@@ -640,7 +636,6 @@ void CorProfilerCallback::InitializeServices()
 
     _pStackSamplerLoopManager = RegisterService<StackSamplerLoopManager>(
         _pCorProfilerInfo,
-        _metricsSender,
         _pClrLifetime.get(),
         _pThreadsCpuManager,
         _pStackFramesCollector.get(),
@@ -742,8 +737,7 @@ void CorProfilerCallback::InitializeServices()
     _pSamplesCollector = std::make_unique<SamplesCollector>(
         _pConfiguration.get(),
         _pThreadsCpuManager,
-        _pExporter.get(),
-        _metricsSender.get());
+        _pExporter.get());
 
     // Raw samples waiting in the providers. Must stay close to zero: a growing value means samples are
     // created but never drained by the SamplesCollector, i.e. unbounded memory growth (SCP-1413).

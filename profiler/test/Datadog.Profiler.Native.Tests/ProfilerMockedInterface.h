@@ -15,7 +15,6 @@
 #include "IExporter.h"
 #include "IGcSettingsProvider.h"
 #include "IMetadataProvider.h"
-#include "IMetricsSender.h"
 #include "IRuntimeIdStore.h"
 #include "ISamplesProvider.h"
 #include "CpuProfilerType.h"
@@ -38,7 +37,6 @@ public:
     MOCK_METHOD(fs::path const&, GetLogDirectory, (), (const, override));
     MOCK_METHOD(fs::path const&, GetProfilesOutputDirectory, (), (const, override));
     MOCK_METHOD(bool, IsNativeFramesEnabled, (), (const, override));
-    MOCK_METHOD(bool, IsOperationalMetricsEnabled, (), (const, override));
     MOCK_METHOD(std::chrono::seconds, GetUploadInterval, (), (const, override));
     MOCK_METHOD(tags const&, GetUserTags, (), (const, override));
     MOCK_METHOD(std::string const&, GetVersion, (), (const, override));     // return DD_VERSION, Unspecified-Version if not specified
@@ -178,47 +176,6 @@ class MockGcSettingsProvider : public IGcSettingsProvider
 {
 public:
     MOCK_METHOD(GCMode, GetMode, (), (override));
-};
-
-class MockMetricsSender : public IMetricsSender
-{
-public:
-    ~MockMetricsSender() override = default;
-
-    bool Gauge(std::string const& name, double value) override
-    {
-        ++_nbCallsToGauge;
-        return true;
-    }
-    bool Counter(const std::string& name, std::uint64_t value, const Tags& additionalTags = {}) override
-    {
-        ++_nbCallsToCounter;
-        return true;
-    }
-
-    bool WasCounterCalled() const
-    {
-        return _nbCallsToCounter > 0;
-    }
-
-    bool WasGaugeCalled() const
-    {
-        return _nbCallsToGauge > 0;
-    }
-
-    std::uint32_t GetCounterCallCount() const
-    {
-        return _nbCallsToCounter.load();
-    }
-
-    std::uint32_t GetGaugeCallCount() const
-    {
-        return _nbCallsToGauge.load();
-    }
-
-private:
-    std::atomic<std::uint32_t> _nbCallsToCounter{0};
-    std::atomic<std::uint32_t> _nbCallsToGauge{0};
 };
 
 class MockApplicationStore : public IApplicationStore

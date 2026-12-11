@@ -176,9 +176,8 @@ TEST(SamplesCollectorTest, MustCollectSamplesFromTwoProviders)
     std::list<std::shared_ptr<Sample>> exportedSamples;
 
     auto exporter = CreateTransparentExporter(pendingSamples, exportedSamples);
-    auto metricsSender = MockMetricsSender();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, exporter.get(), &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, exporter.get());
     collector.Register(&samplesProvider);
     collector.Register(&samplesProvider2);
 
@@ -245,9 +244,8 @@ TEST(SamplesCollectorTest, MustCollectSamplesFromProviderAndBatchedProvider)
     std::list<std::shared_ptr<Sample>> exportedSamples;
 
     auto exporter = CreateTransparentExporter(pendingSamples, exportedSamples);
-    auto metricsSender = MockMetricsSender();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, exporter.get(), &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, exporter.get());
     collector.Register(&samplesProvider);
     collector.RegisterBatchedProvider(&batchedSamplesProvider);
 
@@ -307,9 +305,8 @@ TEST(SamplesCollectorTest, MustStopCollectingSamples)
     EXPECT_CALL(mockConfiguration, GetUploadInterval()).Times(1).WillOnce(Return(1000s));
 
     testing::NiceMock<MockExporter> mockExporter;
-    auto metricsSender = MockMetricsSender();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
     collector.Register(&samplesProvider);
 
     collector.Start();
@@ -344,26 +341,20 @@ TEST(SamplesCollectorTest, MustNotFailWhenSendingProfileThrows)
     const std::string runtimeId = "MyRid";
     FakeSamplesProvider<ISamplesProvider> samplesProvider(runtimeId, 1);
 
-    auto metricsSender = MockMetricsSender();
-    ASSERT_FALSE(metricsSender.WasCounterCalled());
-    ASSERT_EQ(metricsSender.GetCounterCallCount(), 0u);
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
 
     collector.Register(&samplesProvider);
 
     collector.Start();
     ScopedCollectorStop stopCollector(collector);
     // Wait for the worker's first collection so Export(false) fails with a pending sample,
-    // not an empty export that Stop()'s final heartbeat could alone satisfy.
+    // not an empty export.
     ASSERT_TRUE(samplesProvider.WaitForCalls(1));
 
     collector.Export();
-    ASSERT_EQ(metricsSender.GetCounterCallCount(), 1u);
     collector.Stop();
-
-    ASSERT_TRUE(metricsSender.WasCounterCalled());
 }
 
 TEST(SamplesCollectorTest, MustExportAfterStop)
@@ -400,17 +391,12 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
             return true;
         }));
 
-    auto metricsSender = MockMetricsSender();
-    ASSERT_FALSE(metricsSender.WasCounterCalled());
-    ASSERT_EQ(metricsSender.GetCounterCallCount(), 0u);
-    ASSERT_FALSE(metricsSender.WasGaugeCalled());
-    ASSERT_EQ(metricsSender.GetGaugeCallCount(), 0u);
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
 
     const std::string runtimeId = "MyRid";
     FakeSamplesProvider<ISamplesProvider> samplesProvider(runtimeId, 1);
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
 
     collector.Register(&samplesProvider);
 
@@ -421,8 +407,6 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
         std::unique_lock<std::mutex> lock(mutex);
         ASSERT_TRUE(cv.wait_for(lock, DefaultWaitTimeout, [&addCount] { return addCount >= 1; }));
     }
-    ASSERT_FALSE(metricsSender.WasCounterCalled());
-    ASSERT_EQ(metricsSender.GetCounterCallCount(), 0u);
 
     ASSERT_TRUE(collector.Stop());
 
@@ -435,10 +419,6 @@ TEST(SamplesCollectorTest, MustExportAfterStop)
     }
 
     ASSERT_EQ(exportCountAfterStop, 1);
-    ASSERT_TRUE(metricsSender.WasCounterCalled());
-    ASSERT_EQ(metricsSender.GetCounterCallCount(), 1u);
-    ASSERT_FALSE(metricsSender.WasGaugeCalled());
-    ASSERT_EQ(metricsSender.GetGaugeCallCount(), 0u);
 
     // Stop() joins both background threads synchronously; calling Stop() again is a no-op,
     // and waiting past several collection periods confirms no further Add/Export calls occur.
@@ -488,10 +468,9 @@ TEST(SamplesCollectorTest, MustNotFailWhenAddingSampleThrows)
         }));
     EXPECT_CALL(mockExporter, Export(_)).Times(1); // Called once when stopping
 
-    auto metricsSender = MockMetricsSender();
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
 
     collector.Register(&samplesProvider);
 
@@ -543,10 +522,9 @@ TEST(SamplesCollectorTest, MustdNotAddSampleInExporterIfEmptyCallstack)
     testing::NiceMock<MockExporter> mockExporter;
     EXPECT_CALL(mockExporter, Add(_)).Times(0);
 
-    auto metricsSender = MockMetricsSender();
     auto threadsCpuManagerHelper = ThreadsCpuManagerHelper();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
 
     collector.Register(&mockSamplesProvider);
 
@@ -572,9 +550,8 @@ TEST(SamplesCollectorTest, MustStopStartedCollectorOnScopeExit)
     EXPECT_CALL(mockConfiguration, GetUploadInterval()).Times(1).WillOnce(Return(1000s));
 
     testing::NiceMock<MockExporter> mockExporter;
-    auto metricsSender = MockMetricsSender();
 
-    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
+    auto collector = SamplesCollector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter);
     collector.Register(&samplesProvider);
 
     {
@@ -584,51 +561,4 @@ TEST(SamplesCollectorTest, MustStopStartedCollectorOnScopeExit)
     }
 
     ASSERT_FALSE(collector.IsStarted());
-}
-
-namespace {
-class SpyMetricsSender : public IMetricsSender
-{
-public:
-    struct CounterCall
-    {
-        std::string Name;
-        std::uint64_t Value;
-        Tags AdditionalTags;
-    };
-
-    bool Gauge(const std::string& /*name*/, double /*value*/) override
-    {
-        return true;
-    }
-
-    bool Counter(const std::string& name, std::uint64_t value, const Tags& additionalTags = {}) override
-    {
-        CounterCalls.push_back({name, value, additionalTags});
-        return true;
-    }
-
-    std::vector<CounterCall> CounterCalls;
-};
-} // namespace
-
-TEST(SamplesCollectorTest, ExportSendsSingleFailureHeartbeatMetricWhenExporterThrows)
-{
-    testing::NiceMock<MockConfiguration> mockConfiguration;
-    EXPECT_CALL(mockConfiguration, GetUploadInterval()).Times(1).WillOnce(Return(1s));
-
-    testing::NiceMock<MockExporter> mockExporter;
-    EXPECT_CALL(mockExporter, Export(false)).Times(1).WillOnce(Throw(std::exception()));
-
-    SpyMetricsSender metricsSender;
-    ThreadsCpuManagerHelper threadsCpuManagerHelper;
-
-    SamplesCollector collector(&mockConfiguration, &threadsCpuManagerHelper, &mockExporter, &metricsSender);
-    collector.Export();
-
-    ASSERT_EQ(metricsSender.CounterCalls.size(), 1u);
-    EXPECT_EQ(metricsSender.CounterCalls[0].Name, "datadog.profiling.dotnet.operational.exports");
-    EXPECT_EQ(metricsSender.CounterCalls[0].Value, 1u);
-    IMetricsSender::Tags expectedTags = {{"success", "0"}};
-    EXPECT_EQ(metricsSender.CounterCalls[0].AdditionalTags, expectedTags);
 }

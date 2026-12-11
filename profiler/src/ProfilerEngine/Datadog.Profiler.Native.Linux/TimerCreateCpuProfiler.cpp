@@ -369,12 +369,18 @@ void TimerCreateCpuProfiler::RegisterThreadImpl(ManagedThreadInfo* threadInfo)
 
     threadInfo->SetTimerId(timerId);
 
-    std::int32_t _interval = std::chrono::duration_cast<std::chrono::nanoseconds>(_samplingInterval).count();
-    struct itimerspec ts;
-    ts.it_interval.tv_sec = (time_t)(_interval / 1000000000);
-    ts.it_interval.tv_nsec = _interval % 1000000000;
-    ts.it_value = ts.it_interval;
+    struct itimerspec ts = ToTimerSpec(_samplingInterval);
     syscall(__NR_timer_settime, timerId, 0, &ts, nullptr);
+}
+
+struct itimerspec TimerCreateCpuProfiler::ToTimerSpec(std::chrono::nanoseconds interval)
+{
+    std::int64_t intervalNs = interval.count();
+    struct itimerspec ts = {};
+    ts.it_interval.tv_sec = static_cast<time_t>(intervalNs / 1000000000);
+    ts.it_interval.tv_nsec = static_cast<long>(intervalNs % 1000000000);
+    ts.it_value = ts.it_interval;
+    return ts;
 }
 
 void TimerCreateCpuProfiler::UnregisterThreadImpl(ManagedThreadInfo* threadInfo)

@@ -335,8 +335,6 @@
     <ClInclude Include="CorProfilerCallback.h" />
     <ClInclude Include="CorProfilerCallbackFactory.h" />
     <ClInclude Include="CpuTimeProvider.h" />
-    <ClInclude Include="DogFood.hpp" />
-    <ClInclude Include="DogstatsdService.h" />
     <ClInclude Include="EnvironmentVariables.h" />
     <ClInclude Include="ExceptionsProvider.h" />
     <ClInclude Include="FfiHelper.h" />
@@ -352,8 +350,6 @@
     <ClInclude Include="IGCSuspensionsListener.h" />
     <ClInclude Include="IManagedThreadList.h" />
     <ClInclude Include="IMemoryFootprintProvider.h" />
-    <ClInclude Include="IMetricsSender.h" />
-    <ClInclude Include="IMetricsSenderFactory.h" />
     <ClInclude Include="IRuntimeIdStore.h" />
     <ClInclude Include="IRuntimeInfo.h" />
     <ClInclude Include="ISamplesCollector.h" />
@@ -421,7 +417,6 @@
     <ClCompile Include="CpuTimeProvider.cpp" />
     <ClCompile Include="CrashReporting.cpp" />
     <ClCompile Include="DebugInfoStore.cpp" />
-    <ClCompile Include="DogstatsdService.cpp" />
     <ClCompile Include="EnabledProfilers.cpp" />
     <ClCompile Include="EventPipeEventsManager.cpp" />
     <ClCompile Include="ExporterBuilder.cpp" />
@@ -463,7 +458,6 @@
     <ClCompile Include="StopTheWorldGCProvider.cpp" />
     <ClCompile Include="GenericSampler.cpp" />
     <ClCompile Include="HResultConverter.cpp" />
-    <ClCompile Include="IMetricsSenderFactory.cpp" />
     <ClCompile Include="ManagedThreadInfo.cpp" />
     <ClCompile Include="ManagedThreadList.cpp" />
     <ClCompile Include="OpSysTools.cpp" />

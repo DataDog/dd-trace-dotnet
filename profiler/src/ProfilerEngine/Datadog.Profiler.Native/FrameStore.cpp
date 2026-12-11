@@ -14,7 +14,15 @@
 #include "shared/src/native-src/dd_filesystem.hpp"
 // namespace fs is an alias defined in "dd_filesystem.hpp"
 
+#include <array>
+
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
+
+#ifdef _MSC_VER
+#define DD_NOINLINE __declspec(noinline)
+#else
+#define DD_NOINLINE __attribute__((noinline))
+#endif
 
 void StrAppend(std::stringstream& builder, const char* str);
 
@@ -1142,6 +1150,101 @@ std::pair<std::string, std::string> FrameStore::GetManagedTypeName(ICorProfilerI
     return GetTypeWithNamespace(pMetadata.Get(), mdTypeToken);
 }
 
+// Reads the rank, sizes and lower bounds of an ELEMENT_TYPE_ARRAY (after its element type) and
+// appends them to builder. This is a separate, never inlined, function so that its bounds buffer
+// is only on the stack while the shape is read, and not in every recursive ParseElementType frame.
+static DD_NOINLINE PCCOR_SIGNATURE ParseArrayShape(PCCOR_SIGNATURE signature, std::stringstream& builder)
+{
+    ULONG rank;
+    rank = CorSigUncompressData(signature);
+
+    // The second condition is to guard against overflow bugs & shut up PREFAST
+    if (rank == 0 || rank >= 65536)
+    {
+        StrAppend(builder, "[?]");
+    }
+    else
+    {
+        // The CLR rejects arrays with more than 32 dimensions (MAX_RANK), so a real
+        // signature fits in this stack buffer. A larger rank only comes from hand-written
+        // or malformed metadata: use the heap then, to avoid a stack overflow.
+        constexpr ULONG MaxClrArrayRank = 32;
+        std::array<ULONG, 2 * MaxClrArrayRank> smallBounds{};
+        std::vector<ULONG> largeBounds;
+        ULONG* lower = smallBounds.data();
+        if (rank > MaxClrArrayRank)
+        {
+            largeBounds.assign(2 * rank, 0);
+            lower = largeBounds.data();
+        }
+        ULONG* sizes = &lower[rank];
+        ULONG numsizes;
+
+        numsizes = CorSigUncompressData(signature);
+        if (numsizes <= rank)
+        {
+            ULONG numlower;
+            ULONG i;
+
+            for (i = 0; i < numsizes; i++)
+            {
+                sizes[i] = CorSigUncompressData(signature);
+            }
+
+            numlower = CorSigUncompressData(signature);
+            if (numlower <= rank)
+            {
+                for (i = 0; i < numlower; i++)
+                {
+                    lower[i] = CorSigUncompressData(signature);
+                }
+
+                StrAppend(builder, "[");
+                for (i = 0; i < rank; i++)
+                {
+                    if ((sizes[i] != 0) && (lower[i] != 0))
+                    {
+                        char sizeBuffer[100];
+                        if (lower[i] == 0)
+                        {
+#ifdef _WINDOWS
+                            sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d", sizes[i]);
+#else
+                            sprintf(sizeBuffer, "%d", sizes[i]);
+#endif
+                        }
+                        else
+                        {
+#ifdef _WINDOWS
+                            sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d...", lower[i]);
+#else
+                            sprintf(sizeBuffer, "%d...", lower[i]);
+#endif
+                            if (sizes[i] != 0)
+                            {
+#ifdef _WINDOWS
+                                sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d...%d", lower[i], (lower[i] + sizes[i] + 1));
+#else
+                                sprintf(sizeBuffer, "%d...%d", lower[i], (lower[i] + sizes[i] + 1));
+#endif
+                            }
+                        }
+                        StrAppend(builder, sizeBuffer);
+                    }
+
+                    if (i < (rank - 1))
+                    {
+                        StrAppend(builder, ",");
+                    }
+                }
+
+                StrAppend(builder, "]");
+            }
+        }
+    }
+    return signature;
+}
+
 // use Peter Sollich way in ClrProfiler to parse the binary signature
 // https://github.com/microsoftarchive/clrprofiler/blob/master/CLRProfiler/profilerOBJ/ProfilerInfo.cpp#L1838
 PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
@@ -1284,91 +1387,9 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
             break;
 
         case ELEMENT_TYPE_ARRAY:
-        {
-            ULONG rank;
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
-            rank = CorSigUncompressData(signature);
-
-            // The second condition is to guard against overflow bugs & shut up PREFAST
-            if (rank == 0 || rank >= 65536)
-            {
-                StrAppend(builder, "[?]");
-            }
-            else
-            {
-                ULONG* lower;
-                ULONG* sizes;
-                ULONG numsizes;
-                ULONG arraysize = (sizeof(ULONG) * 2 * rank);
-
-                lower = (ULONG*)_alloca(arraysize);
-                memset(lower, 0, arraysize);
-                sizes = &lower[rank];
-
-                numsizes = CorSigUncompressData(signature);
-                if (numsizes <= rank)
-                {
-                    ULONG numlower;
-                    ULONG i;
-
-                    for (i = 0; i < numsizes; i++)
-                    {
-                        sizes[i] = CorSigUncompressData(signature);
-                    }
-
-                    numlower = CorSigUncompressData(signature);
-                    if (numlower <= rank)
-                    {
-                        for (i = 0; i < numlower; i++)
-                        {
-                            lower[i] = CorSigUncompressData(signature);
-                        }
-
-                        StrAppend(builder, "[");
-                        for (i = 0; i < rank; i++)
-                        {
-                            if ((sizes[i] != 0) && (lower[i] != 0))
-                            {
-                                char sizeBuffer[100];
-                                if (lower[i] == 0)
-                                {
-#ifdef _WINDOWS
-                                    sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d", sizes[i]);
-#else
-                                    sprintf(sizeBuffer, "%d", sizes[i]);
-#endif
-                                }
-                                else
-                                {
-#ifdef _WINDOWS
-                                    sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d...", lower[i]);
-#else
-                                    sprintf(sizeBuffer, "%d...", lower[i]);
-#endif
-                                    if (sizes[i] != 0)
-                                    {
-#ifdef _WINDOWS
-                                        sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d...%d", lower[i], (lower[i] + sizes[i] + 1));
-#else
-                                        sprintf(sizeBuffer, "%d...%d", lower[i], (lower[i] + sizes[i] + 1));
-#endif
-                                    }
-                                }
-                                StrAppend(builder, sizeBuffer);
-                            }
-
-                            if (i < (rank - 1))
-                            {
-                                StrAppend(builder, ",");
-                            }
-                        }
-
-                        StrAppend(builder, "]");
-                    }
-                }
-            }
-        }
-        break;
+            signature = ParseArrayShape(signature, builder);
+            break;
 
         case ELEMENT_TYPE_PINNED:
             // I'm not sure what to do with this...
