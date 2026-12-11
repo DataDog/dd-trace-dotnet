@@ -20,5 +20,7 @@ namespace Datadog.Trace.Debugger.ProbeStatuses
         void UpdateProbe(string probeId, FetchProbeStatus newProbeStatus);
 
         string[] GetBoundedProbes();
+
+        void ScheduleNextPollInOneSecond();
     }
 }

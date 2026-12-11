@@ -68,7 +68,23 @@ internal static class DebuggerTestHelper
         var listenUrl = $"{localHost}:{listenPort}/";
 
         var process = await helper.StartSample(agent, $"--test-name {testName} --listen-url {listenUrl}", string.Empty, aspNetCorePort: 5000);
-        var processHelper = new DebuggerSampleProcessHelper(listenUrl, process, helper.GetOutput());
+        var listening = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var processHelper = new DebuggerSampleProcessHelper(listenUrl, process, helper.GetOutput(), line =>
+        {
+            // Printed by Samples.Probes' SimpleHttpListener
+            if (line.EndsWith("Sample is listening", StringComparison.Ordinal))
+            {
+                listening.TrySetResult(true);
+            }
+        });
+
+        // Return once the sample accepts requests. The timeout only catches a sample that hangs before it listens.
+        if (await Task.WhenAny(listening.Task, processHelper.Task, Task.Delay(TimeSpan.FromSeconds(60))) != listening.Task)
+        {
+            var exited = process.HasExited;
+            processHelper.Dispose();
+            throw new InvalidOperationException($"The sample did not start listening on {listenUrl}. Exited: {exited}\nOutput:\n{processHelper.StandardOutput}\nErrors:\n{processHelper.ErrorOutput}");
+        }
 
         return processHelper;
     }

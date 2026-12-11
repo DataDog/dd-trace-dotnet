@@ -116,6 +116,8 @@ bool debugger::ProbesMetadataTracker::TryGetNextInstrumentedProbeIndex(const sha
 
 bool debugger::ProbesMetadataTracker::SetProbeStatus(const shared::WSTRING& probeId, ProbeStatus newStatus)
 {
+    std::lock_guard lock(_probeMetadataMapMutex);
+
     std::shared_ptr<ProbeMetadata> probeMetadata;
     if (TryGetMetadata(probeId, probeMetadata))
     {
@@ -132,6 +134,8 @@ bool debugger::ProbesMetadataTracker::SetProbeStatus(const shared::WSTRING& prob
 bool debugger::ProbesMetadataTracker::SetErrorProbeStatus(const shared::WSTRING& probeId,
                                                           const shared::WSTRING& errorMessage)
 {
+    std::lock_guard lock(_probeMetadataMapMutex);
+
     std::shared_ptr<ProbeMetadata> probeMetadata;
     if (TryGetMetadata(probeId, probeMetadata))
     {
@@ -141,6 +145,38 @@ bool debugger::ProbesMetadataTracker::SetErrorProbeStatus(const shared::WSTRING&
     }
 
     return false;
+}
+
+bool debugger::ProbesMetadataTracker::ClearErrorProbeStatus(const shared::WSTRING& probeId,
+                                                            const shared::WSTRING& errorMessage)
+{
+    std::lock_guard lock(_probeMetadataMapMutex);
+
+    std::shared_ptr<ProbeMetadata> probeMetadata;
+    if (TryGetMetadata(probeId, probeMetadata) && probeMetadata->status == ProbeStatus::_ERROR &&
+        probeMetadata->errorMessage == errorMessage)
+    {
+        probeMetadata->status = ProbeStatus::INSTALLED;
+        return true;
+    }
+
+    return false;
+}
+
+bool debugger::ProbesMetadataTracker::TryGetProbeStatus(const shared::WSTRING& probeId, DebuggerProbeStatus& probeStatus)
+{
+    std::lock_guard lock(_probeMetadataMapMutex);
+
+    std::shared_ptr<ProbeMetadata> probeMetadata;
+    if (!TryGetMetadata(probeId, probeMetadata))
+    {
+        return false;
+    }
+
+    const auto status = probeMetadata->status;
+    const WCHAR* errorMessage = status == ProbeStatus::_ERROR ? probeMetadata->errorMessage.c_str() : nullptr;
+    probeStatus = {probeMetadata->probeId.c_str(), errorMessage, status};
+    return true;
 }
 
 int debugger::ProbesMetadataTracker::RemoveProbes(const std::vector<shared::WSTRING>& probes)

@@ -221,7 +221,7 @@ namespace Datadog.Trace.Debugger.ProbeStatuses
             }
         }
 
-        private void ScheduleNextPollInOneSecond()
+        public void ScheduleNextPollInOneSecond()
         {
             lock (_locker)
             {

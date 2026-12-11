@@ -318,6 +318,12 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler, Rejit
         }
     }
 
+    // Only the oldest span probe on a method is applied; the preprocessor reported the others as errors.
+    if (spanOnMethodProbes.size() > 1)
+    {
+        spanOnMethodProbes.resize(1);
+    }
+
     if (methodProbes.empty() && lineProbes.empty() && spanOnMethodProbes.empty())
     {
         // No lines probes & method probes. Should not happen unless the user requested to undo the instrumentation
@@ -2030,6 +2036,16 @@ HRESULT DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe(
         return E_UNEXPECTED; // We do not fail the whole instrumentation as there could be Line Probes that we want to emit. They do not suffer from the absence of the IsReEntry field.
     }
 
+    // BeginSpan only on a call's first MoveNext (`<>1__state == -1` in C#). A call already suspended when the probe is
+    // installed would otherwise open a span at its resume, which never closes if the method never returns.
+    const mdFieldDef stateFieldTok = debuggerTokens->GetAsyncStateMachineStateFieldToken(caller->type.id);
+    if (stateFieldTok == mdFieldDefNil)
+    {
+        Logger::Info("DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe: no int32 `<>1__state` field, so the span "
+                     "also begins on resumed calls. module id:",
+                     moduleId, " method: ", caller->type.name, ".", caller->name);
+    }
+
     LogDebugCallerInfo(caller, instrumentedMethodIndex);
     Logger::Info("Applying async method probe. module id:", moduleId, " method: ", caller->type.name, ".",
                  caller->name);
@@ -2084,6 +2100,16 @@ HRESULT DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe(
         return E_FAIL;
     }
 
+    // if (this.<>1__state == -1) { BeginSpan(...) }
+    ILInstr* skipBeginSpanInstr = nullptr;
+    if (stateFieldTok != mdFieldDefNil)
+    {
+        rewriterWrapper.LoadArgument(0);
+        rewriterWrapper.CreateInstr(CEE_LDFLD, stateFieldTok);
+        rewriterWrapper.LoadInt32(-1);
+        skipBeginSpanInstr = rewriterWrapper.CreateInstr(CEE_BNE_UN_S);
+    }
+
     ILInstr* loadStrInstr;
     hr = LoadProbeIdIntoStack(moduleId, moduleMetadata, functionToken, spanProbeId, rewriterWrapper, &loadStrInstr);
     IfFailRet(hr);
@@ -2098,6 +2124,11 @@ HRESULT DebuggerMethodRewriter::ApplyAsyncMethodSpanProbe(
     IfFailRet(hr);
 
     const auto& beginMethodTryLeaveInstr = rewriterWrapper.CreateInstr(CEE_LEAVE_S);
+    if (skipBeginSpanInstr != nullptr)
+    {
+        // Branch to the try's own `leave`: branching out of a try block is illegal.
+        skipBeginSpanInstr->m_pTarget = beginMethodTryLeaveInstr;
+    }
 
     // *** BeginMethod call catch
     ILInstr* beginMethodCatchFirstInstr = rewriterWrapper.LoadArgument(0);
