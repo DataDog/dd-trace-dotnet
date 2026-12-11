@@ -338,7 +338,7 @@ TEST(SamplesCollectorTest, MustNotFailWhenSendingProfileThrows)
 
     testing::NiceMock<MockExporter> mockExporter;
     EXPECT_CALL(mockExporter, Add(_)).Times(AtLeast(1));
-    EXPECT_CALL(mockExporter, Export(_)).Times(AtLeast(1)).WillRepeatedly(Throw(std::exception()));
+    EXPECT_CALL(mockExporter, Export(false)).WillOnce(Throw(std::exception()));
 
     const std::string runtimeId = "MyRid";
     FakeSamplesProvider<ISamplesProvider> samplesProvider(runtimeId, 1);
@@ -354,7 +354,12 @@ TEST(SamplesCollectorTest, MustNotFailWhenSendingProfileThrows)
 
     collector.Start();
     ScopedCollectorStop stopCollector(collector);
+    // Wait for the worker's first collection so Export(false) fails with a pending sample,
+    // not an empty export that Stop()'s final heartbeat could alone satisfy.
+    ASSERT_TRUE(samplesProvider.WaitForCalls(1));
+
     collector.Export();
+    ASSERT_EQ(metricsSender.GetCounterCallCount(), 1u);
     collector.Stop();
 
     ASSERT_TRUE(metricsSender.WasCounterCalled());
