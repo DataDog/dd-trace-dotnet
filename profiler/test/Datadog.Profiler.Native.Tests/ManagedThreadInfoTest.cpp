@@ -13,6 +13,10 @@
 #include "RuntimeInfoHelper.h"
 #include "shared/src/native-src/string.h"
 
+#if defined(_WINDOWS) && defined(_WIN64)
+#include "MockWindowsThread.h"
+#endif
+
 #ifdef LINUX
 #include <chrono>
 
@@ -166,5 +170,96 @@ TEST(ManagedThreadInfoTest, TimerCreateCpuProfilerSkipsSignalDisabledThread)
     EXPECT_EQ(registeredDisabledThread->GetTimerId(), -1);
 
     ASSERT_TRUE(cpuProfiler.Stop());
+}
+#endif
+
+
+#if defined(_WINDOWS) && defined(_WIN64)
+class WindowsManagedThreadInfoTest : public testing::Test
+{
+protected:
+    MockWindowsThread Target;
+
+    void SetUp() override
+    {
+        ASSERT_NE(Target.Handle, nullptr);
+    }
+};
+
+TEST_F(WindowsManagedThreadInfoTest, ReleasesOnlyItsOwnSuspend)
+{
+    testing::InSequence order;
+    // SuspendThread returns the previous count: someone else already holds one suspend.
+    EXPECT_CALL(Target.Api, Suspend(Target.Handle)).WillOnce(testing::Return(1u));
+    EXPECT_CALL(Target.Api, GetContext(Target.Handle, testing::_)).WillOnce(testing::Return(TRUE));
+    ASSERT_TRUE(Target.Thread->Suspend());
+
+    // Our suspend raised the count to two. ResumeThread reports that count before decrementing it.
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(2u));
+    EXPECT_EQ(Target.Thread->Resume(), S_OK);
+    ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(&Target.Api));
+
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(0);
+    Target.Thread->Resume();
+}
+
+TEST_F(WindowsManagedThreadInfoTest, FailedSuspendDoesNotRequireResume)
+{
+    EXPECT_CALL(Target.Api, Suspend(Target.Handle)).WillOnce(testing::Return(static_cast<DWORD>(-1)));
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(0);
+
+    ASSERT_FALSE(Target.Thread->Suspend());
+    Target.Thread->Resume();
+}
+
+TEST_F(WindowsManagedThreadInfoTest, FailedResumeLeavesTheSuspendForCleanup)
+{
+    testing::InSequence order;
+    EXPECT_CALL(Target.Api, Suspend(Target.Handle)).WillOnce(testing::Return(0u));
+    EXPECT_CALL(Target.Api, GetContext(Target.Handle, testing::_)).WillOnce(testing::Return(TRUE));
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce([](HANDLE)
+    {
+        ::SetLastError(ERROR_GEN_FAILURE);
+        return static_cast<DWORD>(-1);
+    });
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(1u));
+
+    ASSERT_TRUE(Target.Thread->Suspend());
+    EXPECT_EQ(Target.Thread->Resume(), HRESULT_FROM_WIN32(ERROR_GEN_FAILURE));
+    EXPECT_EQ(Target.Thread->Resume(), S_OK);
+    ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(&Target.Api));
+
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(0);
+    Target.Thread->Resume();
+}
+
+TEST_F(WindowsManagedThreadInfoTest, FailedGetContextRollsBackItsSuspend)
+{
+    testing::InSequence order;
+    EXPECT_CALL(Target.Api, Suspend(Target.Handle)).WillOnce(testing::Return(0u));
+    EXPECT_CALL(Target.Api, GetContext(Target.Handle, testing::_)).WillOnce(testing::Return(FALSE));
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(1u));
+
+    ASSERT_FALSE(Target.Thread->Suspend());
+    ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(&Target.Api));
+
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(0);
+    Target.Thread->Resume();
+}
+
+TEST_F(WindowsManagedThreadInfoTest, DoesNotResumeAgainIfWin32ReportsNoSuspends)
+{
+    testing::InSequence order;
+    EXPECT_CALL(Target.Api, Suspend(Target.Handle)).WillOnce(testing::Return(0u));
+    EXPECT_CALL(Target.Api, GetContext(Target.Handle, testing::_)).WillOnce(testing::Return(TRUE));
+    ASSERT_TRUE(Target.Thread->Suspend());
+
+    // ResumeThread returns the previous suspend count. Zero means no suspend was left to release.
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(0u));
+    EXPECT_EQ(Target.Thread->Resume(), S_OK);
+    ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(&Target.Api));
+
+    EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(0);
+    Target.Thread->Resume();
 }
 #endif

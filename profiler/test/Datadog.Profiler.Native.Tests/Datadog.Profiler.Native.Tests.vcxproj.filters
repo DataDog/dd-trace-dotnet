@@ -152,6 +152,9 @@
     <ClCompile Include="StackSamplerLoopManagerTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="StackSamplerLoopTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="EnabledProfilersTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
@@ -281,6 +284,9 @@
       <Filter>Helpers</Filter>
     </ClInclude>
     <ClInclude Include="MockProfilerInfo.h">
+      <Filter>Helpers</Filter>
+    </ClInclude>
+    <ClInclude Include="MockWindowsThread.h">
       <Filter>Helpers</Filter>
     </ClInclude>
     <ClInclude Include="resource.h" />
