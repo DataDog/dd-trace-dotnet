@@ -1588,11 +1588,12 @@ partial class Build
                     try
                     {
                         DotNetTest(s => s
-                            .When(!RunManagedUnitTestsFromArtifacts, settings => settings
-                                .EnableNoRestore()
-                                .EnableNoBuild()
-                                .SetConfiguration(BuildConfiguration)
-                                .SetTargetPlatformAnyCPU())
+                            .EnableNoRestore()
+                            .EnableNoBuild()
+                            .SetConfiguration(BuildConfiguration)
+                            .SetTargetPlatformAnyCPU()
+                            // Restored test-SDK imports normally set this; artifact consumers have no restore state.
+                            .When(RunManagedUnitTestsFromArtifacts, settings => settings.SetProperty("IsTestProject", "true"))
                             .SetFilter(filter)
                             .SetDDEnvironmentVariables("dd-tracer-dotnet")
                             .SetFramework(targetFramework)
@@ -1604,19 +1605,7 @@ partial class Build
                             .CombineWith(testProjects, (x, project) => x
                                 .EnableTrxLogOutput(GetResultsDirectory(project))
                                 .WithDatadogLogger()
-                                .SetProjectFile(project)
-                                .When(RunManagedUnitTestsFromArtifacts, settings =>
-                                {
-                                    // A DLL input goes directly to VSTest, bypassing MSBuild and NuGet.
-                                    var directory = GetProjectBinDirectory(project.Name, targetFramework);
-                                    var assembly = directory / $"{project.Name}.dll";
-                                    if (!File.Exists(assembly))
-                                    {
-                                        throw new FileNotFoundException("The producer's managed unit-test assembly is missing", assembly);
-                                    }
-
-                                    return settings.SetProjectFile(assembly).SetTestAdapterPath(directory);
-                                })));
+                                .SetProjectFile(project)));
                     }
                     catch (Exception ex)
                     {
