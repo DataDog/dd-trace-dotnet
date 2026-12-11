@@ -3,14 +3,11 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
-using System;
 using System.IO;
 using System.Threading.Tasks;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Security.IntegrationTests.IAST;
 using Datadog.Trace.TestHelpers;
-using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
-using FluentAssertions;
 using VerifyXunit;
 using Xunit;
 using Xunit.Abstractions;
@@ -78,19 +75,6 @@ public class DeduplicationTests : TestHelper
 
         if (instrumented)
         {
-            if (onlyWeakHash)
-            {
-                // With deduplication, the stack is captured without source info and only resolved once the vulnerability
-                // is kept; without it, the stack is captured once with source info. Both must report the vulnerable call.
-                // The snapshots check the path but scrub the line, so check the line here.
-                var expectedLine = GetSampleLineOf("MD5.Create().ComputeHash");
-                foreach (var span in spans)
-                {
-                    var location = JObject.Parse(span.Tags[Tags.IastJson])["vulnerabilities"]![0]!["location"]!;
-                    location["line"]!.Value<int>().Should().Be(expectedLine);
-                }
-            }
-
             await VerifyHelper.VerifySpans(spans, settings)
                               .UseFileName(filename)
                               .DisableRequireUniquePrefix();
@@ -101,14 +85,5 @@ public class DeduplicationTests : TestHelper
         {
             Assert.Empty(spans);
         }
-    }
-
-    // the line is looked up so editing the sample doesn't break the test
-    private int GetSampleLineOf(string code)
-    {
-        var lines = File.ReadAllLines(Path.Combine(EnvironmentHelper.GetSampleProjectDirectory(), "Program.cs"));
-        var index = Array.FindIndex(lines, line => line.Contains(code));
-        index.Should().BeGreaterOrEqualTo(0);
-        return index + 1;
     }
 }

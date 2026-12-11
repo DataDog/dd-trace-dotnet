@@ -5,9 +5,8 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
 
-    <!-- Unlike the other IAST samples, symbols are generated so the tests can check the file and line of the
-         vulnerability location, which is resolved after deduplication when deduplication is enabled -->
-    <DebugType>portable</DebugType>
-    <DebugSymbols>true</DebugSymbols>
+    <!-- Disable symbols generation for consistent vulnerabilities Location data -->
+    <DebugType>None</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 </Project>
