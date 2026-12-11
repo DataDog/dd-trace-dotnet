@@ -38,8 +38,14 @@ parameters:
     type: boolean
     default: false
 
+  # false when an earlier step of the job already checked Docker
+  - name: ensureDockerReady
+    type: boolean
+    default: true
+
 steps:
-- template: ensure-docker-ready.yml
+- ${{ if eq(parameters.ensureDockerReady, true) }}:
+  - template: ensure-docker-ready.yml
 
 - ${{ if eq(parameters.build, true) }}:
   - script: |
