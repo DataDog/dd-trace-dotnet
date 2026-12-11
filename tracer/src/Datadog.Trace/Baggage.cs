@@ -55,6 +55,11 @@ internal sealed class Baggage : IDictionary<string, string?>
     }
 
     /// <summary>
+    /// Gets the baggage collection for the current execution context without initializing a new instance if none is set.
+    /// </summary>
+    internal static Baggage? CurrentOrDefault => AsyncStorage.Value;
+
+    /// <summary>
     /// Gets the count of items in this baggage instance.
     /// </summary>
     public int Count => _items?.Count ?? 0;
@@ -154,6 +159,28 @@ internal sealed class Baggage : IDictionary<string, string?>
         lock (items)
         {
             AddOrReplaceInternal(items, key, value);
+        }
+    }
+
+    /// <summary>
+    /// Sets the baggage values associated with the specified names, taking the lock only once.
+    /// </summary>
+    /// <param name="values">The baggage items to add or replace.</param>
+    public void AddOrReplaceRange(IReadOnlyDictionary<string, string?> values)
+    {
+        if (values.Count == 0)
+        {
+            return;
+        }
+
+        var items = EnsureListInitialized();
+
+        lock (items)
+        {
+            foreach (var value in values)
+            {
+                AddOrReplaceInternal(items, value.Key, value.Value);
+            }
         }
     }
 
