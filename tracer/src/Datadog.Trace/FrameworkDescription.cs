@@ -45,7 +45,7 @@ namespace Datadog.Trace
         /// <summary>
         /// Gets the [AssemblyFileVersion] of the core library (mscorlib / System.Private.CoreLib),
         /// e.g. 4.8.9366.0 or 8.0.1124.51707. Falls back to <see cref="ProductVersion"/> when it
-        /// can't be read or doesn't match the runtime major version (.NET Core 2.x/3.x).
+        /// can't be read, doesn't match the runtime major version, or the runtime is .NET Core 2.x/3.x.
         /// </summary>
         public string RuntimeFileVersion { get; }
 
