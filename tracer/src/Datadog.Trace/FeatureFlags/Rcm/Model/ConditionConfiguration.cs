@@ -6,10 +6,12 @@
 #nullable enable
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Datadog.Trace.SourceGenerators;
+using Datadog.Trace.Vendors.Newtonsoft.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 
 namespace Datadog.Trace.FeatureFlags.Rcm.Model;
@@ -17,11 +19,39 @@ namespace Datadog.Trace.FeatureFlags.Rcm.Model;
 internal sealed class ConditionConfiguration
 {
     private Regex? _regex;
+    private string? _attribute;
+    private FlagEvaluationConfiguration? _flagEvaluation;
     private object? _value;
 
     public ConditionOperator? Operator { get; set; }
 
-    public string? Attribute { get; set; }
+    public string? Attribute
+    {
+        get => _attribute;
+        set
+        {
+            _attribute = value;
+            AttributeSpecified = true;
+        }
+    }
+
+    [JsonIgnore]
+    [TestingAndPrivateOnly]
+    public bool AttributeSpecified { get; private set; }
+
+    public FlagEvaluationConfiguration? FlagEvaluation
+    {
+        get => _flagEvaluation;
+        set
+        {
+            _flagEvaluation = value;
+            FlagEvaluationSpecified = true;
+        }
+    }
+
+    [JsonIgnore]
+    [TestingAndPrivateOnly]
+    public bool FlagEvaluationSpecified { get; private set; }
 
     public object? Value
     {
@@ -41,6 +71,43 @@ internal sealed class ConditionConfiguration
     /// <summary>Leaves only the scan, which the tests compare the index with.</summary>
     [TestingAndPrivateOnly]
     internal void DropMembership() => Membership = null;
+
+    internal bool TryValidateSource(out bool isDependency, out string? dependencyKey)
+    {
+        dependencyKey = null;
+        isDependency = FlagEvaluationSpecified;
+        if (AttributeSpecified == isDependency)
+        {
+            return false;
+        }
+
+        if (!isDependency)
+        {
+            return Attribute is not null;
+        }
+
+        var descriptor = FlagEvaluation;
+        if (Operator is not ConditionOperator.ONE_OF and not ConditionOperator.NOT_ONE_OF
+         || descriptor is null
+         || descriptor.Key is not string { Length: > 0 } validatedKey
+         || Value is string
+         || Value is JObject
+         || Value is not IEnumerable values)
+        {
+            return false;
+        }
+
+        foreach (var value in values)
+        {
+            if (value is not (string or JValue { Type: JTokenType.String }))
+            {
+                return false;
+            }
+        }
+
+        dependencyKey = validatedKey;
+        return true;
+    }
 
     internal bool MatchesRegex(object attributeValue)
     {
