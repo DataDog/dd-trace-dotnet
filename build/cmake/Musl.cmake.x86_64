@@ -1,0 +1,4 @@
+# Toolchain file for the musl x86_64 build. The sysroot is harvested from alpine:3.17
+# (musl 1.2.3, gcc 12.2.1). See Musl.cmake.common and musl-sysroot.harvest.dockerfile.
+set(musl_arch x86_64)
+include(${CMAKE_CURRENT_LIST_DIR}/Musl.cmake.common)

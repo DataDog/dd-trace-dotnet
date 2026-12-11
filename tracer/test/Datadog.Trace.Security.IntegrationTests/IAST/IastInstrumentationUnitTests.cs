@@ -54,9 +54,6 @@ public class IastInstrumentationUnitTests : TestHelper
         // e.g. https://github.com/DataDog/dd-trace-dotnet/pull/5004
         // so trying the same thing here:
         SetEnvironmentVariable("DD_CLR_ENABLE_INLINING", "0");
-
-        // The sample ships e_sqlite3 from both SQLitePCLRaw 1.x (alpine-x64, via EF Core 2.1.8) and 2.x (linux-musl-x64)
-        UseNativeLibraryAlpineWorkaround();
     }
 
     public List<string> GetAspects()

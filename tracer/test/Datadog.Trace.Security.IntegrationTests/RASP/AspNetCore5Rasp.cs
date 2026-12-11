@@ -69,8 +69,6 @@ public abstract class AspNetCore5Rasp : AspNetBase, IClassFixture<AspNetCoreTest
         : base("AspNetCore5", outputHelper, "/shutdown", testName: "AspNetCore5.SecurityEnabled")
     {
         EnableRasp();
-        // The IAST endpoints use System.Data.SQLite, which needs e_sqlite3 (as in AspNetCore5IastTests)
-        UseNativeLibraryAlpineWorkaround();
         SetSecurity(true);
         EnableIast(enableIast);
         AddCookies(new Dictionary<string, string> { { "cookie-key", "cookie-value" } });
