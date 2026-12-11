@@ -89,6 +89,11 @@ build-windows:
       - artifacts/build_data/logs
       - artifacts/build_data/dumps
       - profiler/build_data/tests
+      # Runtime reference packs declared in Datadog.Trace.Tools.Analyzers.Tests.csproj.
+      - packages/microsoft.netframework.referenceassemblies.net472/1.0.2
+      - packages/netstandard.library/2.0.3
+      - packages/microsoft.netcore.platforms/1.1.0
+      - packages/microsoft.netcore.app.ref/3.1.0
     reports:
       junit:
         - artifacts/build_data/tests/*.xml
@@ -126,6 +131,10 @@ build-windows:
       - artifacts/build_data/tests
       - artifacts/build_data/logs
       - artifacts/build_data/dumps
+      # Runtime reference packs declared in Datadog.Trace.Tools.Analyzers.Tests.csproj.
+      - packages/netstandard.library/2.0.3
+      - packages/microsoft.netcore.platforms/1.1.0
+      - packages/microsoft.netcore.app.ref/3.1.0
     reports:
       junit:
         - artifacts/build_data/tests/*.xml
