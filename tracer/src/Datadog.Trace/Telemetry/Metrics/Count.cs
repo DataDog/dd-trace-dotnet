@@ -210,6 +210,11 @@ internal enum Count
     /// </summary>
     [TelemetryMetric<MetricTags.ApiError>("direct_log_api.errors", isCommon: false)] DirectLogApiErrors,
 
+    /// <summary>
+    /// The number of Activities observed by the Activity listener, tagged by the ID format of the Activity (`id_type`), the value of `Activity.DefaultIdFormat` as of when the most recent Activity source was first listened to (`default_id_type`), and the duck-type shape used to access it (`activity_shape`), and whether it was converted to a span or ignored by source or operation name (`handling`)
+    /// </summary>
+    [TelemetryMetric<MetricTags.ActivityIdType, MetricTags.ActivityDefaultIdType, MetricTags.ActivityShape, MetricTags.ActivityHandling>("activity_created", isCommon: false)] ActivityCreated,
+
 #endregion
 #region Debugger Namespace
 

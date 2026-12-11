@@ -16,6 +16,8 @@ using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Tagging;
+using Datadog.Trace.Telemetry;
+using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Serilog.Events;
 
@@ -23,6 +25,8 @@ namespace Datadog.Trace.Activity.Handlers
 {
     internal sealed class ActivityHandlerCommon
     {
+        private const string ClosedReasonTag = "closed_reason";
+
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ActivityHandlerCommon));
         internal static readonly ConcurrentDictionary<ActivityKey, ActivityMapping> ActivityMappingById = new();
 
@@ -44,6 +48,12 @@ namespace Datadog.Trace.Activity.Handlers
 
         private static int _sweepInProgress;
         private static Timer? _reconciliationTimer;
+
+        // Used to read the static Activity.DefaultIdFormat for telemetry. Re-read whenever we start
+        // listening to a new source rather than per-Activity, to keep the hot path cheap. Sources are
+        // mostly created during startup, which is also when customers typically change the default.
+        private static IActivityFormat? _activityFormat;
+        private static MetricTags.ActivityDefaultIdType _defaultIdType = MetricTags.ActivityDefaultIdType.W3C;
 
         /// <summary>
         /// Handles when a new Activity (DiagnosticSource 5.0+) is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
@@ -210,6 +220,7 @@ namespace Datadog.Trace.Activity.Handlers
                 // We check if we have to ignore the activity by the operation name value
                 if (IgnoreActivityHandler.ShouldIgnoreByOperationName(activity.OperationName))
                 {
+                    RecordActivityCreated(activity, MetricTags.ActivityHandling.IgnoredOperationName);
                     IgnoreActivityHandler.IgnoreActivity(activity, Tracer.Instance.ActiveScope?.Span as Span);
                     activityMapping = default;
                     return;
@@ -226,6 +237,8 @@ namespace Datadog.Trace.Activity.Handlers
                     activityMapping = default;
                     return;
                 }
+
+                RecordActivityCreated(activity, MetricTags.ActivityHandling.Span);
 
 #if NETCOREAPP
                 // Avoid closure allocation if we can
@@ -366,6 +379,43 @@ namespace Datadog.Trace.Activity.Handlers
             timer?.Dispose();
         }
 
+        /// <summary>
+        /// Records the activity_created metric for an Activity start that is converted to a span, or ignored by
+        /// source or operation name. Starts from disabled sources, or with an invalid ID, are not recorded.
+        /// </summary>
+        internal static void RecordActivityCreated<T>(T activity, MetricTags.ActivityHandling handling)
+            where T : IActivity
+        {
+            // Reparenting only rewrites TraceId when it's already set, so this reflects the Activity's original ID format
+            var idType = StringUtil.IsNullOrEmpty(activity.TraceId) ? MetricTags.ActivityIdType.Hierarchical : MetricTags.ActivityIdType.W3C;
+
+            // The shape is set before any listener is created, so None is unreachable once we receive Activities
+            var shape = ActivityListener.Shape switch
+            {
+                ActivityShape.Activity6 => MetricTags.ActivityShape.Activity6,
+                ActivityShape.Activity5 => MetricTags.ActivityShape.Activity5,
+                _ => MetricTags.ActivityShape.Activity,
+            };
+
+            TelemetryFactory.Metrics.RecordCountActivityCreated(idType, _defaultIdType, shape, handling);
+        }
+
+        internal static void SetActivityFormat(IActivityFormat activityFormat)
+        {
+            _activityFormat = activityFormat;
+            RefreshDefaultIdType();
+        }
+
+        internal static void RefreshDefaultIdType()
+        {
+            if (_activityFormat is { } activityFormat)
+            {
+                _defaultIdType = activityFormat.DefaultIdFormat == ActivityIdFormat.W3C
+                                     ? MetricTags.ActivityDefaultIdType.W3C
+                                     : MetricTags.ActivityDefaultIdType.Hierarchical;
+            }
+        }
+
         internal static void RunReconciliationSweep()
         {
             // Skip if a sweep is already in flight (Timer callbacks can overlap on the threadpool).
@@ -461,7 +511,7 @@ namespace Datadog.Trace.Activity.Handlers
                             }
                         }
 
-                        span.SetTag("closed_reason", "garbage_collected");
+                        span.SetTag(ClosedReasonTag, "garbage_collected");
 
                         span.Finish();
                         scope.Close();
@@ -482,6 +532,7 @@ namespace Datadog.Trace.Activity.Handlers
                      && mappings.TryRemove(kvp.Key, out var owned)
                      && owned.Scope is { } scope)
                     {
+                        scope.Span.SetTag(ClosedReasonTag, "missed_stop");
                         CloseActivityScope(activity6, scope, ActivityStatus.From(activity6));
                         missedStop++;
                     }
@@ -492,6 +543,7 @@ namespace Datadog.Trace.Activity.Handlers
                      && mappings.TryRemove(kvp.Key, out var owned)
                      && owned.Scope is { } scope)
                     {
+                        scope.Span.SetTag(ClosedReasonTag, "missed_stop");
                         CloseActivityScope(activity5, scope, default);
                         missedStop++;
                     }
@@ -502,6 +554,7 @@ namespace Datadog.Trace.Activity.Handlers
                      && mappings.TryRemove(kvp.Key, out var owned)
                      && owned.Scope is { } scope)
                     {
+                        scope.Span.SetTag(ClosedReasonTag, "missed_stop");
                         CloseLegacyActivityScope(legacyActivity, scope);
                         missedStop++;
                     }
