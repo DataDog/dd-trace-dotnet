@@ -16,7 +16,6 @@ using System.Text.RegularExpressions;
 using System.Collections.Generic;
 using System.Collections;
 using NativeValidation;
-using ProfilerStaticAnalysis;
 using Logger = Serilog.Log;
 
 partial class Build
