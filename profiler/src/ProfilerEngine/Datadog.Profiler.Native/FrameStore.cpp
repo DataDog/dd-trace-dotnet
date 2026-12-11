@@ -1142,7 +1142,7 @@ std::pair<std::string, std::string> FrameStore::GetManagedTypeName(ICorProfilerI
     return GetTypeWithNamespace(pMetadata.Get(), mdTypeToken);
 }
 
-void FrameStore::AppendArrayDimensions(std::stringstream& builder, ULONG rank, const ULONG* sizes, const ULONG* lower)
+void FrameStore::AppendArrayDimensions(std::stringstream& builder, ULONG rank, const ULONG* sizes, const int* lower)
 {
     builder << "[";
     for (ULONG i = 0; i < rank; i++)
@@ -1152,7 +1152,7 @@ void FrameStore::AppendArrayDimensions(std::stringstream& builder, ULONG rank, c
             builder << lower[i] << "...";
             if (sizes[i] != 0)
             {
-                builder << (lower[i] + sizes[i] - 1);
+                builder << (static_cast<int64_t>(lower[i]) + sizes[i] - 1);
             }
         }
         else if (sizes[i] != 0)
@@ -1322,14 +1322,15 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
             }
             else
             {
-                ULONG* lower;
+                // ECMA-335 II.23.2.13: sizes are unsigned, lower bounds are signed
                 ULONG* sizes;
+                int* lower;
                 ULONG numsizes;
-                ULONG arraysize = (sizeof(ULONG) * 2 * rank);
+                ULONG arraysize = (sizeof(ULONG) + sizeof(int)) * rank;
 
-                lower = (ULONG*)_alloca(arraysize);
-                memset(lower, 0, arraysize);
-                sizes = &lower[rank];
+                sizes = (ULONG*)_alloca(arraysize);
+                memset(sizes, 0, arraysize);
+                lower = (int*)&sizes[rank];
 
                 numsizes = CorSigUncompressData(signature);
                 if (numsizes <= rank)
@@ -1347,7 +1348,13 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
                     {
                         for (i = 0; i < numlower; i++)
                         {
-                            lower[i] = CorSigUncompressData(signature);
+                            ULONG length = CorSigUncompressSignedInt(signature, &lower[i]);
+                            if (length == (ULONG)-1)
+                            {
+                                StrAppend(builder, "[?]");
+                                return signature;
+                            }
+                            signature += length;
                         }
 
                         AppendArrayDimensions(builder, rank, sizes, lower);

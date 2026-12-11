@@ -96,7 +96,15 @@ private:
 
 public:   // global helpers
     static bool GetAssemblyName(ICorProfilerInfo4* pInfo, ModuleID moduleId, std::string& assemblyName);
-    static void AppendArrayDimensions(std::stringstream& builder, ULONG rank, const ULONG* sizes, const ULONG* lower);
+    // public for tests: decodes one element type from a signature blob and appends its name to builder
+    PCCOR_SIGNATURE ParseElementType(
+        IMetaDataImport* pMDImport,
+        PCCOR_SIGNATURE signature,
+        std::vector<std::string>& classTypeArgs,
+        ClassID* methodTypeArgs,
+        ULONG* elementType,
+        std::stringstream& builder,
+        mdToken* typeToken);
 
 private:  // global helpers
     static void FixTrailingGeneric(WCHAR* name);
@@ -117,6 +125,7 @@ private:  // global helpers
         mdTypeDef mdTokenType,
         bool isArray,
         const char* arraySuffix);
+    static void AppendArrayDimensions(std::stringstream& builder, ULONG rank, const ULONG* sizes, const int* lower);
     std::string GetMethodSignature(
         ICorProfilerInfo4* pInfo,
         IMetaDataImport2* pMetadataImport,
@@ -124,14 +133,6 @@ private:  // global helpers
         FunctionID functionId,
         mdMethodDef mdTokenFunc
         );
-    PCCOR_SIGNATURE ParseElementType(
-        IMetaDataImport* pMDImport,
-        PCCOR_SIGNATURE signature,
-        std::vector<std::string>& classTypeArgs,
-        ClassID* methodTypeArgs,
-        ULONG* elementType,
-        std::stringstream& builder,
-        mdToken* typeToken);
     static std::tuple<std::string, mdTypeDef, ULONG> GetMethodNameFromMetadata(
         IMetaDataImport2* pMetadataImport,
         mdMethodDef mdTokenFunc

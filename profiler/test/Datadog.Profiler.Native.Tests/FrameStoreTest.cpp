@@ -12,6 +12,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using namespace testing;
 
@@ -258,23 +259,64 @@ TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceho
 #endif
 
 
-static std::string FormatIntArray(ULONG rank, const ULONG* sizes, const ULONG* lower)
+// Decodes a real ELEMENT_TYPE_ARRAY signature (ECMA-335 II.23.2.13) through FrameStore::ParseElementType.
+// The whole blob must be consumed.
+static std::string ParseArraySignature(std::vector<COR_SIGNATURE> const& signature)
 {
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
+    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+
+    std::vector<std::string> classTypeArgs;
+    ULONG elementType = 0;
+    mdToken typeToken = mdTokenNil;
     std::stringstream builder;
-    builder << "int";
-    FrameStore::AppendArrayDimensions(builder, rank, sizes, lower);
+
+    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, &typeToken);
+
+    EXPECT_EQ(ELEMENT_TYPE_ARRAY, elementType);
+    EXPECT_EQ(signature.data() + signature.size(), end);
     return builder.str();
 }
 
-TEST(FrameStoreTest, AppendArrayDimensions_FormatsSizesAndLowerBounds)
+// Blob layout: ELEMENT_TYPE_ARRAY, element type, rank, numSizes, sizes..., numLoBounds, loBounds...
+// Sizes are compressed unsigned integers, lower bounds are compressed signed integers:
+//   0 -> 0x00, 1 -> 0x02, -1 -> 0x7F, -64 -> 0x01, 64 -> 0x80 0x80, -65 -> 0xBF 0x7F
+TEST(FrameStoreTest, ParseElementType_Array_NoSizesNoBounds)
 {
-    const ULONG zeros[] = {0, 0};
-    const ULONG fives[] = {5, 5};
-    const ULONG ones[] = {1, 1};
+    EXPECT_EQ("int[,]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 2, 0, 0}));
+}
 
-    // C# multi-dimensional array: no size, lower bounds 0
-    EXPECT_EQ("int[,]", FormatIntArray(2, zeros, zeros));
-    EXPECT_EQ("int[5,5]", FormatIntArray(2, fives, zeros));
-    EXPECT_EQ("int[1...,1...]", FormatIntArray(2, zeros, ones));
-    EXPECT_EQ("int[1...5]", FormatIntArray(1, fives, ones));
+TEST(FrameStoreTest, ParseElementType_Array_ZeroLowerBounds)
+{
+    // what the C# compiler emits for int[,]
+    EXPECT_EQ("int[,]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 2, 0, 2, 0x00, 0x00}));
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_SizesOnly)
+{
+    EXPECT_EQ("int[5,5]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 2, 2, 5, 5, 0}));
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_PositiveLowerBound)
+{
+    EXPECT_EQ("int[1...5]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 1, 5, 1, 0x02}));
+    EXPECT_EQ("int[1...]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 0, 1, 0x02}));
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_NegativeLowerBound)
+{
+    EXPECT_EQ("int[-1...1]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 1, 3, 1, 0x7F}));
+    EXPECT_EQ("int[-64...-62]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 1, 3, 1, 0x01}));
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_TwoByteLowerBound)
+{
+    EXPECT_EQ("int[64...]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 0, 1, 0x80, 0x80}));
+    EXPECT_EQ("int[-65...-65]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 1, 1, 1, 0xBF, 0x7F}));
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_MultiDimensionWithMissingSizesAndBounds)
+{
+    // rank 3, one size (2), two lower bounds (-1, 1): the last dimension has neither
+    EXPECT_EQ("int[-1...0,1...,]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 3, 1, 2, 2, 0x7F, 0x02}));
 }
