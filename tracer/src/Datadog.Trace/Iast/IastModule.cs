@@ -723,9 +723,7 @@ internal static partial class IastModule
         }
 
         var evidence = new Evidence(evidenceValue, ranges);
-        var vulnerability = hash is null ?
-                                new Vulnerability(vulnerabilityType, location, evidence, integrationId) :
-                                new Vulnerability(vulnerabilityType, hash.Value, location, evidence, integrationId);
+        var vulnerability = CreateVulnerability(vulnerabilityType, hash, in location, in evidence, integrationId);
 
         if (!IastSettings.DeduplicationEnabled || HashBasedDeduplication.Instance.Add(vulnerability))
         {
@@ -733,10 +731,7 @@ internal static partial class IastModule
             {
                 // keeps the identity and StackId of the location, so the hash can't change
                 location = ResolveSourceInfo(location.Value);
-
-                vulnerability = hash is null ?
-                                    new Vulnerability(vulnerabilityType, location, evidence, integrationId) :
-                                    new Vulnerability(vulnerabilityType, hash.Value, location, evidence, integrationId);
+                vulnerability = CreateVulnerability(vulnerabilityType, hash, in location, in evidence, integrationId);
             }
 
             if (isRequest)
@@ -757,6 +752,15 @@ internal static partial class IastModule
 
         return IastModuleResponse.Empty;
     }
+
+    // Vulnerability, Location and Evidence are all structs, so nothing here is boxed or heap allocated. The large
+    // structs are passed by reference ("in") so the call doesn't add copies, and it is inlined into GetScope so it
+    // costs the same as writing the expression out. It is static, so unlike a local function it can't capture.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vulnerability CreateVulnerability(string vulnerabilityType, int? hash, in Location? location, in Evidence evidence, IntegrationId integrationId)
+        => hash is null ?
+               new Vulnerability(vulnerabilityType, location, evidence, integrationId) :
+               new Vulnerability(vulnerabilityType, hash.Value, location, evidence, integrationId);
 
     // Called from GetScope, as GetLocation is, so both captures start at the same depth. Not inlined because
     // StackWalker's skip count includes this method; an extra skipped frame would only be GetScope, which is
