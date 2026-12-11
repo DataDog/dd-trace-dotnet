@@ -8,17 +8,112 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
+using Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Schema;
+using Datadog.Trace.DataStreamsMonitoring;
 using Datadog.Trace.DataStreamsMonitoring.Utils;
 using Datadog.Trace.DuckTyping;
+using Datadog.Trace.Logging;
+using Datadog.Trace.Util;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
 {
     internal static class AzureServiceBusCommon
     {
+        private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(AzureServiceBusCommon));
+
+        private static readonly EdgeTags DefaultConsumeEdgeTags = new(["direction:in", "type:servicebus"]);
+
+        // A pull receive sets its consume checkpoints in a task continuation, whose execution context is
+        // not the one the received messages are handled in, so the pathway that the next produce from the
+        // same handler should chain from cannot travel in an AsyncLocal. It is remembered here keyed by
+        // the connection the receiver was created from, and the produce side restores it for a sender
+        // built from the same connection, which is the narrowest correlation the SDK exposes. The
+        // pathway is boxed so the cross-thread hand-off is an atomic reference swap.
+        private static readonly ConditionalWeakTable<object, StrongBox<object?>> PullConsumePathwaysByConnection = new();
+
+        internal static void RememberPullConsumePathway(IServiceBusConnection? connection, PathwayContext? pathway)
+        {
+            var connectionInstance = connection?.Instance;
+            if (connectionInstance is null)
+            {
+                return;
+            }
+
+            var holder = PullConsumePathwaysByConnection.GetOrCreateValue(connectionInstance);
+            Volatile.Write(ref holder.Value, (object?)pathway);
+        }
+
+        internal static void RestoreLastPullConsumePathway(Tracer tracer, IServiceBusConnection? connection)
+        {
+            var connectionInstance = connection?.Instance;
+            if (connectionInstance is null
+                || !PullConsumePathwaysByConnection.TryGetValue(connectionInstance, out var holder))
+            {
+                return;
+            }
+
+            var pathway = (PathwayContext?)Volatile.Read(ref holder.Value);
+            var span = tracer.InternalActiveScope?.Span;
+            if (pathway is { } consumePathway
+                && (span is null || span.Context.PathwayContext is null)
+                && DataStreamsManager.GetCurrentLastConsumePathway() is null)
+            {
+                DataStreamsManager.SetLastConsumePathway(consumePathway);
+            }
+        }
+
+        internal static void SetConsumeCheckpoint(DataStreamsManager dataStreamsManager, Span span, IServiceBusReceivedMessage message, string? entityPath)
+        {
+            try
+            {
+                PathwayContext? pathwayContext = null;
+
+                if (message.ApplicationProperties is not null)
+                {
+                    var headers = new AzureHeadersCollectionAdapter(message.ApplicationProperties);
+
+                    try
+                    {
+                        pathwayContext = dataStreamsManager.ExtractPathwayContextAsBase64String(headers);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error(ex, "Error extracting PathwayContext from Azure Service Bus message");
+                    }
+                }
+
+                var consumeTime = span.StartTime.UtcDateTime;
+                var produceTime = message.EnqueuedTime.UtcDateTime;
+                var messageQueueTimeMs = Math.Max(0, (consumeTime - produceTime).TotalMilliseconds);
+                span.Tags.SetMetric(Trace.Metrics.MessageQueueTimeMs, messageQueueTimeMs);
+
+                // NOTE: the tags must be sorted in alphabetical order
+                var edgeTags = StringUtil.IsNullOrEmpty(entityPath)
+                                    ? DefaultConsumeEdgeTags
+                                    : dataStreamsManager.GetOrCreateEdgeTags(
+                                        new ServiceBusEdgeTagCacheKey(entityPath, IsConsume: true),
+                                        static k => new EdgeTags(["direction:in", $"topic:{k.EntityPath}", "type:servicebus"]));
+                var msgSize = dataStreamsManager.IsInDefaultState ? 0 : GetMessageSize(message);
+                span.SetDataStreamsCheckpoint(
+                    dataStreamsManager,
+                    CheckpointKind.Consume,
+                    edgeTags,
+                    msgSize,
+                    (long)messageQueueTimeMs,
+                    pathwayContext);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Error setting consume checkpoint on Azure Service Bus message");
+            }
+        }
+
         internal static long GetMessageSize<T>(T message)
             where T : IServiceBusMessage
         {
