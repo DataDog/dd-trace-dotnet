@@ -353,6 +353,8 @@ stages:
       env:
         DD_LOGGER_DD_API_KEY: $(ddApiKey)
 
+    - template: steps/upload-native-test-results.yml
+
     - publish: $(monitoringHome)
       displayName: Upload Windows tracer home directory
       artifact: windows-tracer-home
@@ -398,6 +400,8 @@ stages:
       retryCountOnTaskFailure: 1
       env:
         DD_LOGGER_DD_API_KEY: $(ddApiKey)
+
+    - template: steps/upload-native-test-results.yml
 
     - publish: $(monitoringHome)
       displayName: Upload Windows profiler home directory
@@ -593,6 +597,8 @@ stages:
         command: "Clean BuildProfilerHome CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
         retryCountForRunCommand: 1
         apiKey: $(DD_LOGGER_DD_API_KEY)
+
+    - template: steps/upload-native-test-results.yml
 
     - publish: $(monitoringHome)
       displayName: Uploading linux profiler home artifact
@@ -3119,6 +3125,8 @@ stages:
         apiKey: $(DD_LOGGER_DD_API_KEY)
         timeoutInMinutesForRunCommand: 30 # No retry: this target also runs the sanitizer unit tests, and retrying could mask a real intermittent finding
 
+    - template: steps/upload-native-test-results.yml
+
     - template: steps/run-in-docker.yml
       parameters:
         build: true
@@ -3200,6 +3208,8 @@ stages:
         apiKey: $(DD_LOGGER_DD_API_KEY)
         timeoutInMinutesForRunCommand: 30 # No retry: this target also runs the sanitizer unit tests, and retrying could mask a real intermittent finding
 
+    - template: steps/upload-native-test-results.yml
+
     - template: steps/run-in-docker.yml
       parameters:
         build: true
@@ -3256,6 +3266,8 @@ stages:
         command: "BuildProfilerUbsanTest -Framework net11.0"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         timeoutInMinutesForRunCommand: 30 # No retry: this target also runs the sanitizer unit tests, and retrying could mask a real intermittent finding
+
+    - template: steps/upload-native-test-results.yml
 
     - template: steps/run-in-docker.yml
       parameters:
@@ -3315,6 +3327,8 @@ stages:
         command: "BuildProfilerUbsanTest -Framework net11.0"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         timeoutInMinutesForRunCommand: 30 # No retry: this target also runs the sanitizer unit tests, and retrying could mask a real intermittent finding
+
+    - template: steps/upload-native-test-results.yml
 
     - template: steps/run-in-docker.yml
       parameters:
@@ -3379,6 +3393,8 @@ stages:
         baseImage: ubuntu
         command: "BuildProfilerTsanTest RunUnitTestsWithTsanLinux -Framework net11.0"
         apiKey: $(DD_LOGGER_DD_API_KEY)
+
+    - template: steps/upload-native-test-results.yml
 
     - publish: profiler/build_data
       displayName: Uploading Thread sanitizer test results
