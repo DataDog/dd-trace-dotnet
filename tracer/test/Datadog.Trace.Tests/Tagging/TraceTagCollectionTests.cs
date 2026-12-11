@@ -206,6 +206,8 @@ public class TraceTagCollectionTests
     [InlineData("")]                 // empty tag
     [InlineData(" ")]                // whitespace
     [InlineData("aabbccddeeff0011")] // value doesn't match trace id
+    [InlineData("1234567890ABCDEF")] // matching value with upper-case letters
+    [InlineData("1234567890abCDEF")] // matching value with mixed-case letters
     public void FixTraceIdTag_128_Add_Or_Replace(string tagValue)
     {
         var traceId = new TraceId(0x1234567890abcdef, 0x1122334455667788);
@@ -226,6 +228,19 @@ public class TraceTagCollectionTests
 
         // if upper 64 bits are not zero, the tag should be present and have the correct value
         context.PropagatedTags.GetTag(Tags.Propagated.TraceIdUpper).Should().Be("1234567890abcdef");
+    }
+
+    [Fact]
+    public void FixTraceIdTag_128_Preserves_Canonical_Tag()
+    {
+        var traceId = new TraceId(0x1234567890abcdef, 0x1122334455667788);
+        var tagValue = new string("1234567890abcdef".ToCharArray());
+        var tags = new TraceTagCollection();
+        tags.SetTag(Tags.Propagated.TraceIdUpper, tagValue);
+
+        tags.FixTraceIdTag(traceId);
+
+        tags.GetTag(Tags.Propagated.TraceIdUpper).Should().BeSameAs(tagValue);
     }
 
     [Theory]
