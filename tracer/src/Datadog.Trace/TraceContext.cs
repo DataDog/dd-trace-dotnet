@@ -18,6 +18,7 @@ using Datadog.Trace.ClrProfiler;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.ContinuousProfiler;
 using Datadog.Trace.Debugger.RateLimiting;
+using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.Iast;
 using Datadog.Trace.Logging;
@@ -159,6 +160,91 @@ namespace Datadog.Trace
         internal static TraceContext? GetTraceContext(in SpanCollection spans)
             => spans.FirstSpan?.Context.TraceContext;
 
+        internal static bool TrySetTag(TraceContext? traceContext, string key, string? value, out bool missingTraceContext)
+        {
+            missingTraceContext = false;
+
+            switch (key)
+            {
+                case Trace.Tags.Env:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    traceContext.Environment = value;
+                    return true;
+                case Trace.Tags.Version:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    traceContext.ServiceVersion = value;
+                    return true;
+                case Trace.Tags.Origin:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    traceContext.Origin = value;
+                    return true;
+                case Trace.Tags.SamplingPriority:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    // note: this tag allows numeric or string representations of the enum,
+                    // (e.g. "AutoKeep" or "1"), but try parsing as `int` first since it's much faster
+                    if (int.TryParseInvariant(value, out var samplingPriorityInt32))
+                    {
+                        traceContext.SetSamplingPriority(samplingPriorityInt32, Sampling.SamplingMechanism.Manual);
+                    }
+                    else if (Enum.TryParse<SamplingPriority>(value, out var samplingPriorityEnum))
+                    {
+                        traceContext.SetSamplingPriority((int?)samplingPriorityEnum, Sampling.SamplingMechanism.Manual);
+                    }
+
+                    return true;
+                case Trace.Tags.ManualKeep:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    if (value?.ToBoolean() == true)
+                    {
+                        // user-friendly tag to set UserKeep priority
+                        traceContext.SetSamplingPriority(SamplingPriorityValues.UserKeep, Sampling.SamplingMechanism.Manual);
+                    }
+
+                    return true;
+                case Trace.Tags.ManualDrop:
+                    if (traceContext is null)
+                    {
+                        missingTraceContext = true;
+                        return true;
+                    }
+
+                    if (value?.ToBoolean() == true)
+                    {
+                        // user-friendly tag to set UserReject priority
+                        traceContext.SetSamplingPriority(SamplingPriorityValues.UserReject, Sampling.SamplingMechanism.Manual);
+                    }
+
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private AppSecRequestContext CreateAppSecRequestContext()
         {
@@ -208,6 +294,9 @@ namespace Datadog.Trace
         {
             LazyInitializer.EnsureInitialized(ref _iastRequestContext, static () => new IastRequestContext());
         }
+
+        internal bool TrySetTag(string key, string? value)
+            => TrySetTag(this, key, value, out _);
 
         public void AddSpan(Span span)
         {

@@ -401,6 +401,23 @@ namespace Datadog.Trace
             return context;
         }
 
+        internal SpanContext CreateReservedSpanContext(string serviceName = null, string serviceNameSource = null)
+        {
+            var spanContext = CreateSpanContext(serviceName: serviceName, serviceNameSource: serviceNameSource);
+
+            if (CurrentTraceSettings.Settings.GlobalTags is { Count: > 0 } globalTags)
+            {
+                foreach (var entry in globalTags)
+                {
+                    spanContext.TraceContext.TrySetTag(entry.Key, entry.Value);
+                }
+            }
+
+            TracerManager.GitMetadataTagsProvider.TryExtractGitMetadata(out _);
+
+            return spanContext;
+        }
+
         /// <remarks>
         /// When calling this method from an integration, ensure you call
         /// <c>Tracer.Instance.TracerManager.Telemetry.IntegrationGenerateSpan</c> so that the integration is recorded,
