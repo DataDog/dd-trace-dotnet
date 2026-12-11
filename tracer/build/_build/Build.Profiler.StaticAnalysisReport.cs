@@ -182,7 +182,7 @@ internal static class StaticAnalysisReport
             {
                 finding = new Finding { Tool = tool, Check = check, Severity = severity, File = file, Line = line, Column = column, Message = message };
                 finding.ThirdParty = !IsOurCode(file);
-                finding.Criticality = CriticalityOf(finding);
+                finding.Criticality = "C4";
                 finding.Fingerprint = FingerprintOf(tool, check, file, finding.ThirdParty ? null : SourceLine(file, line), message);
                 findings[key] = finding;
             }
@@ -190,6 +190,13 @@ internal static class StaticAnalysisReport
             if (!finding.Platforms.Contains(platform))
             {
                 finding.Platforms.Add(platform);
+            }
+
+            // the most critical of the platforms (a narrowing conversion can lose data on one platform only)
+            var criticality = CriticalityOf(finding, message, platform);
+            if (string.CompareOrdinal(criticality, finding.Criticality) < 0)
+            {
+                finding.Criticality = criticality;
             }
         }
 
@@ -426,7 +433,7 @@ internal static class StaticAnalysisReport
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)), 0, 8).ToLowerInvariant();
     }
 
-    static string CriticalityOf(Finding finding)
+    static string CriticalityOf(Finding finding, string message, string platform)
     {
         if (finding.ThirdParty)
         {
@@ -447,16 +454,17 @@ internal static class StaticAnalysisReport
                                   : finding.Check == check;
             if (matches)
             {
-                return check == Narrowing && !NarrowingCanLoseData(finding.Message) ? "C2" : criticality;
+                return check == Narrowing && !NarrowingCanLoseData(message, platform) ? "C2" : criticality;
             }
         }
 
         return "C3";
     }
 
-    // A narrowing conversion can lose data when it goes from a floating-point type to an integer,
-    // or to a smaller integer. Sign changes of the same size and integer to floating-point are C2.
-    static bool NarrowingCanLoseData(string message)
+    // A narrowing conversion can lose data unless every value of the source type is exact in the target type
+    // (range and precision), with the sizes of the platform: Windows is LLP64 (long is 32-bit), Linux is LP64.
+    // An unknown type (typedef without "aka", class...) or message format counts as a possible loss.
+    static bool NarrowingCanLoseData(string message, string platform)
     {
         var match = NarrowingTypes.Match(message);
         if (!match.Success)
@@ -464,31 +472,61 @@ internal static class StaticAnalysisReport
             return true;
         }
 
-        var from = SizeOf(match.Groups["fromAka"].Success ? match.Groups["fromAka"].Value : match.Groups["from"].Value);
-        var to = SizeOf(match.Groups["toAka"].Success ? match.Groups["toAka"].Value : match.Groups["to"].Value);
-        if (from == 0 || to == 0)
+        var windows = platform.StartsWith("windows-", StringComparison.Ordinal);
+        var from = TypeOf(match.Groups["fromAka"].Success ? match.Groups["fromAka"].Value : match.Groups["from"].Value, windows);
+        var to = TypeOf(match.Groups["toAka"].Success ? match.Groups["toAka"].Value : match.Groups["to"].Value, windows);
+        if (from is null || to is null)
         {
-            return true; // unknown type
+            return true;
         }
 
-        // floating-point types have a negative size: double (-8) to float (-4) can lose data
-        return (from < 0 && to > 0) || (from > 0 && to > 0 && to < from) || (from < 0 && to < 0 && to > from);
+        var (fromBits, fromSigned, fromFloat) = from.Value;
+        var (toBits, toSigned, toFloat) = to.Value;
+        return (fromFloat, toFloat) switch
+        {
+            (true, false) => true, // the fraction is lost
+            (true, true) => toBits < fromBits, // mantissa digits
+            (false, true) => (fromSigned ? fromBits - 1 : fromBits) > toBits, // integer digits beyond the mantissa are rounded
+            _ => fromSigned ? !toSigned || toBits < fromBits : toBits < fromBits || (toSigned && toBits == fromBits),
+        };
     }
 
-    static int SizeOf(string type)
+    // (bits, signed, floating-point) of a built-in type. For floating-point types, bits are the mantissa digits.
+    static (int Bits, bool Signed, bool Float)? TypeOf(string type, bool windows)
     {
-        var name = Regex.Replace(type.Replace("std::", string.Empty), @"\b(const|volatile|unsigned|signed)\b", string.Empty).Trim();
-        return name switch
+        var words = Regex.Replace(type.Replace("std::", string.Empty), @"\b(const|volatile)\b", string.Empty)
+                         .Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
+        var unsigned = words.Remove("unsigned");
+        var signed = words.Remove("signed");
+        if (words.Count > 1)
         {
-            "" => 4, // "unsigned" alone
-            "bool" or "char" => 1,
-            "short" => 2,
-            "int" => 4,
-            "long" or "long long" or "__int64" => 8,
-            "float" => -4,
-            "double" or "long double" => -8,
-            _ => 0,
+            words.Remove("int"); // "long int", "short int"
+        }
+
+        var name = string.Join(' ', words);
+        (int Bits, bool Signed, bool Float)? result = name switch
+        {
+            "" or "int" => (32, true, false),
+            "bool" => (1, false, false),
+            "char" => (8, true, false), // signed on x86 and x64
+            "char8_t" => (8, false, false),
+            "short" => (16, true, false),
+            "char16_t" => (16, false, false),
+            "char32_t" => (32, false, false),
+            "wchar_t" => windows ? (16, false, false) : (32, true, false),
+            "long" => (windows ? 32 : 64, true, false),
+            "long long" or "__int64" => (64, true, false),
+            "float" => (24, true, true),
+            "double" => (53, true, true),
+            "long double" => (windows ? 53 : 64, true, true),
+            _ => null,
         };
+        if (result is { Float: false } && (unsigned || signed))
+        {
+            result = (result.Value.Bits, !unsigned, false);
+        }
+
+        return result;
     }
 
     static string PlatformOf(AbsolutePath file)
