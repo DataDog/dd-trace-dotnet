@@ -29,6 +29,9 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             : base("RabbitMQ", output)
         {
             SetServiceVersion("1.0.0");
+
+            // Enable the Activity listener, so we verify the RabbitMQ.Client activities don't produce extra spans
+            SetEnvironmentVariable("DD_TRACE_OTEL_ENABLED", "true");
         }
 
         public override Result ValidateIntegrationSpan(MockSpan span, string metadataSchemaVersion) =>
