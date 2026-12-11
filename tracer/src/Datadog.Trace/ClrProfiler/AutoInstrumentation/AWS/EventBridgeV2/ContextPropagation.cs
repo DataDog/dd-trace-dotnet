@@ -12,7 +12,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Text;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Shared;
+using Datadog.Trace.DataStreamsMonitoring;
 using Datadog.Trace.DuckTyping;
+using Datadog.Trace.Headers;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Util;
@@ -26,43 +28,64 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
     {
         internal const string DatadogKey = "datadog";
         internal const int MaxRequestSizeBytes = 1024 * 1024; // AWS limit for the whole request
+        internal const string UnknownTopic = "unknown";
 
         private const string JsonContentType = "application/json";
+        private const string CloudEventTypeKey = "type";
 
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ContextPropagation));
         private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
         private static readonly JsonLoadSettings LoadSettings = new() { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error };
 
-        public static void InjectIntoPutEvents<TRequest>(Tracer tracer, TRequest request, PropagationContext context)
+        public static void InjectIntoPutEvents<TRequest>(Tracer tracer, TRequest request, Span span, PropagationContext context)
             where TRequest : IAmazonEventBridgeV2PutRequest
         {
             try
             {
-                // Inject even when the request uses CONTENT_BASED deduplication. The carrier changes on every call,
-                // so EventBridge no longer deduplicates retries of the same event. Customers who rely on it can
-                // turn injection off with DD_TRACE_EVENTBRIDGEV2_INJECT_DATADOG_ATTRIBUTE_ENABLED=false.
+                // CONTENT_BASED deduplication does not work while trace context injection is on.
+                // With DeduplicationConfiguration.DeduplicationType set to CONTENT_BASED, EventBridge drops an event
+                // whose content matches an event it already received. The carrier written below (trace and span IDs,
+                // x-datadog-start-time, and the DSM pathway) is different on every call, so a retry or a repeated send
+                // of the same event no longer matches and is delivered again.
+                // Symptom: events are delivered more than once, or EventBridge sends events that deduplication should
+                // have dropped.
+                // Fix: set DD_TRACE_EVENTBRIDGEV2_INJECT_DATADOG_ATTRIBUTE_ENABLED=false. It turns off only trace context
+                // injection. The client span and the DSM checkpoint are still created, but consumers no longer join the
+                // producer's trace.
                 var entries = request.Entries;
-                if (!tracer.Settings.AwsEventBridgeV2InjectDatadogAttributeEnabled || entries is not { Count: > 0 })
+                var injectionEnabled = tracer.Settings.AwsEventBridgeV2InjectDatadogAttributeEnabled;
+                var dataStreamsManager = tracer.TracerManager.DataStreamsManager;
+                if (entries is not { Count: > 0 } || (!injectionEnabled && !dataStreamsManager.IsEnabled))
                 {
                     return;
                 }
 
-                var duckEntries = new IPutEventsRequestEntry[entries.Count];
+                var duckEntries = new IPutEventsRequestEntry?[entries.Count];
                 var updatedDetails = new string?[entries.Count];
+                var canInject = injectionEnabled;
                 long totalSize = 0;
 
+                // Every entry gets a DSM checkpoint, even when the trace context is not injected into it
                 for (var i = 0; i < entries.Count; i++)
                 {
                     if (!entries[i].TryDuckCast<IPutEventsRequestEntry>(out var entry))
                     {
                         // The request size can't be computed, so leave the whole request unchanged
-                        return;
+                        canInject = false;
+                        continue;
                     }
 
                     duckEntries[i] = entry;
                     var detail = entry.Detail;
+                    var pathwayContext = SetDataStreamsCheckpoint(dataStreamsManager, span, request.EventBusArn, GetPutEventsTopic(entry.DetailType), GetByteCount(detail));
+                    if (!canInject)
+                    {
+                        continue;
+                    }
+
                     var json = StringUtil.IsNullOrWhiteSpace(detail) ? "{}" : detail;
-                    if (TryInjectIntoJsonObject(json, CreateCarrier(tracer, context, request.EventBusArn), out var updatedDetail))
+                    var carrier = CreateCarrier(tracer, context, request.EventBusArn, dataStreamsManager, pathwayContext);
+                    if (TryInjectIntoJsonObject(json, carrier, out var updatedDetail))
                     {
                         updatedDetails[i] = updatedDetail;
                     }
@@ -73,6 +96,11 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
                                + GetResourcesByteCount(entry.Resources);
                 }
 
+                if (!canInject)
+                {
+                    return;
+                }
+
                 if (totalSize >= MaxRequestSizeBytes)
                 {
                     Log.Debug("EventBridgeV2 PutEvents request would be {Size} bytes after injection. Not injecting trace context.", totalSize);
@@ -81,9 +109,9 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
 
                 for (var i = 0; i < duckEntries.Length; i++)
                 {
-                    if (updatedDetails[i] is { } updatedDetail)
+                    if (duckEntries[i] is { } entry && updatedDetails[i] is { } updatedDetail)
                     {
-                        duckEntries[i].Detail = updatedDetail;
+                        entry.Detail = updatedDetail;
                     }
                 }
             }
@@ -93,37 +121,63 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
             }
         }
 
-        public static void InjectIntoPutRawEvents<TRequest>(Tracer tracer, TRequest request, PropagationContext context)
+        public static void InjectIntoPutRawEvents<TRequest>(Tracer tracer, TRequest request, Span span, PropagationContext context)
             where TRequest : IAmazonEventBridgeV2PutRequest
         {
             try
             {
-                // Inject even when the request uses CONTENT_BASED deduplication. The carrier changes on every call,
-                // so EventBridge no longer deduplicates retries of the same event. Customers who rely on it can
-                // turn injection off with DD_TRACE_EVENTBRIDGEV2_INJECT_DATADOG_ATTRIBUTE_ENABLED=false.
+                // CONTENT_BASED deduplication does not work while trace context injection is on.
+                // With DeduplicationConfiguration.DeduplicationType set to CONTENT_BASED, EventBridge drops an event
+                // whose content matches an event it already received. The carrier written below (trace and span IDs,
+                // x-datadog-start-time, and the DSM pathway) is different on every call, so a retry or a repeated send
+                // of the same event no longer matches and is delivered again.
+                // Symptom: events are delivered more than once, or EventBridge sends events that deduplication should
+                // have dropped.
+                // Fix: set DD_TRACE_EVENTBRIDGEV2_INJECT_DATADOG_ATTRIBUTE_ENABLED=false. It turns off only trace context
+                // injection. The client span and the DSM checkpoint are still created, but consumers no longer join the
+                // producer's trace.
                 var entries = request.Entries;
-                if (!tracer.Settings.AwsEventBridgeV2InjectDatadogAttributeEnabled || entries is not { Count: > 0 })
+                var injectionEnabled = tracer.Settings.AwsEventBridgeV2InjectDatadogAttributeEnabled;
+                var dataStreamsManager = tracer.TracerManager.DataStreamsManager;
+                if (entries is not { Count: > 0 } || (!injectionEnabled && !dataStreamsManager.IsEnabled))
                 {
                     return;
                 }
 
-                var duckEntries = new IPutRawEventsRequestEntry[entries.Count];
+                var duckEntries = new IPutRawEventsRequestEntry?[entries.Count];
                 var updatedData = new byte[]?[entries.Count];
                 var metadataCarriers = new string?[entries.Count];
+                var canInject = injectionEnabled;
                 long totalSize = 0;
 
+                // Every entry gets a DSM checkpoint, even when the trace context is not injected into it
                 for (var i = 0; i < entries.Count; i++)
                 {
                     if (!entries[i].TryDuckCast<IPutRawEventsRequestEntry>(out var entry))
                     {
                         // The request size can't be computed, so leave the whole request unchanged
-                        return;
+                        canInject = false;
+                        continue;
                     }
 
                     duckEntries[i] = entry;
                     var data = entry.Data;
-                    var carrier = CreateCarrier(tracer, context, request.EventBusArn);
-                    if (IsJsonContentType(entry.SystemMetadata) && TryInjectIntoData(data, carrier, out var newData))
+                    JObject? jsonObject = null;
+                    if (IsJsonContentType(entry.SystemMetadata) && TryReadJsonObject(data, out var parsed))
+                    {
+                        jsonObject = parsed;
+                    }
+
+                    var pathwayContext = SetDataStreamsCheckpoint(dataStreamsManager, span, request.EventBusArn, GetCloudEventType(jsonObject), data?.Length ?? 0);
+                    if (!canInject)
+                    {
+                        continue;
+                    }
+
+                    var carrier = CreateCarrier(tracer, context, request.EventBusArn, dataStreamsManager, pathwayContext);
+                    if (jsonObject is not null
+                     && TryWriteCarrier(jsonObject, carrier, out var updatedJson)
+                     && TryGetUtf8Bytes(updatedJson, out var newData))
                     {
                         updatedData[i] = newData;
                     }
@@ -136,6 +190,11 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
                     totalSize += dataSize + GetMetadataByteCount(entry.Metadata, metadataCarriers[i]);
                 }
 
+                if (!canInject)
+                {
+                    return;
+                }
+
                 if (totalSize >= MaxRequestSizeBytes)
                 {
                     Log.Debug("EventBridgeV2 PutRawEvents request would be {Size} bytes after injection. Not injecting trace context.", totalSize);
@@ -144,7 +203,11 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
 
                 for (var i = 0; i < duckEntries.Length; i++)
                 {
-                    var entry = duckEntries[i];
+                    if (duckEntries[i] is not { } entry)
+                    {
+                        continue;
+                    }
+
                     if (updatedData[i] is { } newData)
                     {
                         entry.Data = new MemoryStream(newData, 0, newData.Length, writable: true, publiclyVisible: true);
@@ -174,6 +237,57 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
         internal static bool TryInjectIntoJsonObject(string json, string carrier, [NotNullWhen(true)] out string? updatedJson)
         {
             updatedJson = null;
+            return TryParseJsonObject(json, out var jsonObject) && TryWriteCarrier(jsonObject, carrier, out updatedJson);
+        }
+
+        internal static string GetPutEventsTopic(string? detailType) => detailType ?? string.Empty;
+
+        internal static string GetCloudEventType(JObject? jsonObject)
+        {
+            if (jsonObject?.Property(CloudEventTypeKey, StringComparison.Ordinal)?.Value is { Type: JTokenType.String } token
+             && token.Value<string>() is { Length: > 0 } type)
+            {
+                return type;
+            }
+
+            return UnknownTopic;
+        }
+
+        internal static EdgeTags GetEdgeTags(DataStreamsManager dataStreamsManager, string? eventBusArn, string topic)
+            => dataStreamsManager.GetOrCreateEdgeTags(
+                new EventBridgeV2EdgeTagCacheKey(AwsEventBridgeV2Common.GetEventBusName(eventBusArn) ?? string.Empty, topic),
+                static k => new EdgeTags(
+                    k.EventBusName.Length == 0
+                        ? ["direction:out", $"topic:{k.Topic}", "type:eventbridge"]
+                        : ["direction:out", $"exchange:{k.EventBusName}", $"topic:{k.Topic}", "type:eventbridge"]));
+
+        private static PathwayContext? SetDataStreamsCheckpoint(DataStreamsManager dataStreamsManager, Span span, string? eventBusArn, string topic, long payloadSizeBytes)
+        {
+            if (!dataStreamsManager.IsEnabled)
+            {
+                return null;
+            }
+
+            span.SetDataStreamsCheckpoint(dataStreamsManager, CheckpointKind.Produce, GetEdgeTags(dataStreamsManager, eventBusArn, topic), payloadSizeBytes, timeInQueueMs: 0);
+            return span.Context.PathwayContext;
+        }
+
+        private static string CreateCarrier(Tracer tracer, PropagationContext context, string? eventBusArn, DataStreamsManager dataStreamsManager, PathwayContext? pathwayContext)
+        {
+            var carrier = EventBridgeCarrier.Create(tracer, context, eventBusArn);
+            if (pathwayContext is not null)
+            {
+                dataStreamsManager.InjectPathwayContextAsBase64String(
+                    pathwayContext,
+                    new CarrierWithDelegate<Dictionary<string, string>>(carrier, setter: static (c, key, value) => c[key] = value));
+            }
+
+            return EventBridgeCarrier.Serialize(carrier);
+        }
+
+        private static bool TryParseJsonObject(string json, [NotNullWhen(true)] out JObject? jsonObject)
+        {
+            jsonObject = null;
             try
             {
                 using var stringReader = new StringReader(json);
@@ -189,20 +303,13 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
                     return false;
                 }
 
-                var jsonObject = JObject.Load(reader, LoadSettings);
+                var loaded = JObject.Load(reader, LoadSettings);
                 if (reader.Read())
                 {
                     return false;
                 }
 
-                if (jsonObject.Property(DatadogKey, StringComparison.Ordinal) is { } existing && existing.Value.Type != JTokenType.String)
-                {
-                    // A non-string datadog value belongs to the customer
-                    return false;
-                }
-
-                jsonObject[DatadogKey] = carrier;
-                updatedJson = JsonHelper.TokenToString(jsonObject, Formatting.None);
+                jsonObject = loaded;
                 return true;
             }
             catch (Exception ex)
@@ -212,9 +319,23 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
             }
         }
 
-        private static bool TryInjectIntoData(MemoryStream? data, string carrier, [NotNullWhen(true)] out byte[]? updatedData)
+        private static bool TryWriteCarrier(JObject jsonObject, string carrier, [NotNullWhen(true)] out string? updatedJson)
         {
-            updatedData = null;
+            updatedJson = null;
+            if (jsonObject.Property(DatadogKey, StringComparison.Ordinal) is { } existing && existing.Value.Type != JTokenType.String)
+            {
+                // A non-string datadog value belongs to the customer
+                return false;
+            }
+
+            jsonObject[DatadogKey] = carrier;
+            updatedJson = JsonHelper.TokenToString(jsonObject, Formatting.None);
+            return true;
+        }
+
+        private static bool TryReadJsonObject(MemoryStream? data, [NotNullWhen(true)] out JObject? jsonObject)
+        {
+            jsonObject = null;
 
             // Only rewrite streams positioned at the start, so the bytes the SDK sends stay unambiguous
             if (data is null || data.Position != 0)
@@ -224,24 +345,29 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
 
             try
             {
-                var json = StrictUtf8.GetString(data.ToArray());
-                if (!TryInjectIntoJsonObject(json, carrier, out var updatedJson))
-                {
-                    return false;
-                }
-
-                updatedData = StrictUtf8.GetBytes(updatedJson);
-                return true;
+                return TryParseJsonObject(StrictUtf8.GetString(data.ToArray()), out jsonObject);
             }
             catch (ArgumentException)
             {
-                // Invalid UTF-8 (DecoderFallbackException and EncoderFallbackException both derive from ArgumentException)
+                // Invalid UTF-8 (DecoderFallbackException derives from ArgumentException)
                 return false;
             }
         }
 
-        private static string CreateCarrier(Tracer tracer, PropagationContext context, string? eventBusArn)
-            => EventBridgeCarrier.Serialize(EventBridgeCarrier.Create(tracer, context, eventBusArn));
+        private static bool TryGetUtf8Bytes(string value, [NotNullWhen(true)] out byte[]? bytes)
+        {
+            try
+            {
+                bytes = StrictUtf8.GetBytes(value);
+                return true;
+            }
+            catch (ArgumentException)
+            {
+                // EncoderFallbackException (for example, a lone surrogate) derives from ArgumentException
+                bytes = null;
+                return false;
+            }
+        }
 
         private static bool IsJsonContentType(object? systemMetadata)
             => systemMetadata.TryDuckCast<IPutRawEventsSystemMetadata>(out var metadata)
