@@ -1693,10 +1693,12 @@ stages:
   variables:
     targetShaId: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.sha']]
     targetBranch: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.branch']]
+    stageStatusDescription: $[ coalesce(stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.FilteredStageStatus'], 'Run succeeded') ]
   jobs:
   - template: steps/update-github-status-jobs.yml
     parameters:
       jobs: [Win]
+      successDescription: $(stageStatusDescription)
 
   - job: Win
     pool:
@@ -1871,13 +1873,18 @@ stages:
   variables:
     targetShaId: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.sha']]
     targetBranch: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.branch']]
+    RunFullMatrix: $[ stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.RunFullMatrix'] ]
+    stageStatusDescription: $[ coalesce(stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.SkippedStageStatus'], 'Run succeeded') ]
 
   jobs:
   - template: steps/update-github-status-jobs.yml
     parameters:
       jobs: [tracer]
+      allowSkipped: true
+      successDescription: $(stageStatusDescription)
 
   - job: tracer
+    condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(variables.RunFullMatrix, 'False')))
     timeoutInMinutes: 60 #default value
     strategy:
       matrix: $[stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.integration_tests_windows_iis_matrix'] ]
@@ -1948,13 +1955,18 @@ stages:
   variables:
     targetShaId: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.sha']]
     targetBranch: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.branch']]
+    RunFullMatrix: $[ stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.RunFullMatrix'] ]
+    stageStatusDescription: $[ coalesce(stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.SkippedStageStatus'], 'Run succeeded') ]
 
   jobs:
   - template: steps/update-github-status-jobs.yml
     parameters:
       jobs: [windows]
+      allowSkipped: true
+      successDescription: $(stageStatusDescription)
 
   - job: windows
+    condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(variables.RunFullMatrix, 'False')))
     timeoutInMinutes: 60 #default value
     strategy:
       matrix: $[stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.integration_tests_windows_azure_functions_matrix'] ]
@@ -2132,13 +2144,18 @@ stages:
   variables:
     targetShaId: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.sha']]
     targetBranch: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.branch']]
+    RunFullMatrix: $[ stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.RunFullMatrix'] ]
+    stageStatusDescription: $[ coalesce(stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.SkippedStageStatus'], 'Run succeeded') ]
 
   jobs:
   - template: steps/update-github-status-jobs.yml
     parameters:
       jobs: [msi_tests, fleet_installer_tests]
+      allowSkipped: true
+      successDescription: $(stageStatusDescription)
 
   - job: msi_tests
+    condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(variables.RunFullMatrix, 'False')))
     timeoutInMinutes: 60 #default value
     strategy:
       matrix: $[stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.integration_tests_windows_msi_matrix'] ]
@@ -2224,6 +2241,7 @@ stages:
       displayName: Check logs for errors
 
   - job: fleet_installer_tests
+    condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(variables.RunFullMatrix, 'False')))
     timeoutInMinutes: 60 #default value
     pool:
       name: $(windowsX64Pool)
@@ -2274,10 +2292,14 @@ stages:
   variables:
     targetShaId: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.sha']]
     targetBranch: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.branch']]
+    RunFullMatrix: $[ stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.RunFullMatrix'] ]
+    stageStatusDescription: $[ coalesce(stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.FilteredStageStatus'], 'Run succeeded') ]
   jobs:
   - template: steps/update-github-status-jobs.yml
     parameters:
       jobs: [Test, DockerTest, Serverless]
+      allowSkipped: true
+      successDescription: $(stageStatusDescription)
 
   - job: Test
     timeoutInMinutes: 90
@@ -2322,7 +2344,7 @@ stages:
           -e framework=$(publishTargetFramework) \
           -e CodeCoverageEnabled=$(CodeCoverageEnabled) \
           -e IncludeTestsRequiringDocker=false  \
-          -e Filter=$(IntegrationTestFilter) \
+          -e "Filter=$(IntegrationTestFilter)" \
           -e SampleName=$(IntegrationTestSampleName) \
           -e Area=$(area) \
           IntegrationTests
@@ -2339,7 +2361,7 @@ stages:
           -e framework=$(publishTargetFramework) \
           -e CodeCoverageEnabled=$(CodeCoverageEnabled) \
           -e IncludeTestsRequiringDocker=false  \
-          -e Filter=$(IntegrationTestFilter) \
+          -e "Filter=$(IntegrationTestFilter)" \
           -e SampleName=$(IntegrationTestSampleName) \
           -e Area=$(area) \
           IntegrationTests
@@ -2376,6 +2398,7 @@ stages:
         apiKey: $(DD_LOGGER_DD_API_KEY)
 
   - job: DockerTest
+    condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(variables.RunFullMatrix, 'False')))
     timeoutInMinutes: 60 #default value
     strategy:
       matrix: $[stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.integration_tests_linux_docker_matrix']]
@@ -2496,6 +2519,7 @@ stages:
         apiKey: $(DD_LOGGER_DD_API_KEY)
 
   - job: Serverless
+    condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(variables.RunFullMatrix, 'False')))
     timeoutInMinutes: 60
 
     variables:
@@ -3391,6 +3415,8 @@ stages:
   variables:
     targetShaId: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.sha']]
     targetBranch: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.branch']]
+    RunFullMatrix: $[ stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.RunFullMatrix'] ]
+    stageStatusDescription: $[ coalesce(stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.FilteredStageStatus'], 'Run succeeded') ]
     TestAllPackageVersions: true
     IncludeMinorPackageVersions: $[eq(variables.perform_comprehensive_testing, 'true')]
 
@@ -3399,6 +3425,8 @@ stages:
     - template: steps/update-github-status-jobs.yml
       parameters:
         jobs: [Test, DockerTest]
+        allowSkipped: true
+        successDescription: $(stageStatusDescription)
 
     - job: Test
       timeoutInMinutes: 90 #default value
@@ -3438,7 +3466,7 @@ stages:
               -e framework=$(publishTargetFramework) \
               -e CodeCoverageEnabled=$(CodeCoverageEnabled) \
               -e IncludeTestsRequiringDocker=false \
-              -e Filter=$(IntegrationTestFilter) \
+              -e "Filter=$(IntegrationTestFilter)" \
               -e SampleName=$(IntegrationTestSampleName) \
               -e Area=$(area) \
               IntegrationTests.ARM64
@@ -3473,6 +3501,7 @@ stages:
             apiKey: $(DD_LOGGER_DD_API_KEY)
 
     - job: DockerTest
+      condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(variables.RunFullMatrix, 'False')))
       timeoutInMinutes: 60 #default value
       strategy:
         matrix: $[stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.integration_tests_linux_arm64_matrix']]
@@ -4045,18 +4074,23 @@ stages:
       displayName: Add $(dotnetToolTag) build tag
 
 - stage: tool_artifacts_tests_windows
-  dependsOn: [dotnet_tool, merge_commit_id]
+  dependsOn: [dotnet_tool, generate_variables, merge_commit_id]
   variables:
     targetShaId: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.sha']]
     targetBranch: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.branch']]
+    RunFullMatrix: $[ stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.RunFullMatrix'] ]
+    stageStatusDescription: $[ coalesce(stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.SkippedStageStatus'], 'Run succeeded') ]
     runnerTool: $(System.DefaultWorkingDirectory)/$(relativeRunnerTool)
     runnerStandalone: $(System.DefaultWorkingDirectory)/$(relativeRunnerStandalone)
   jobs:
   - template: steps/update-github-status-jobs.yml
     parameters:
       jobs: [test]
+      allowSkipped: true
+      successDescription: $(stageStatusDescription)
 
   - job: test
+    condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(variables.RunFullMatrix, 'False')))
     timeoutInMinutes: 60 #default value
     strategy:
       matrix:
@@ -4132,18 +4166,23 @@ stages:
       condition: succeededOrFailed()
 
 - stage: tool_artifacts_tests_linux
-  dependsOn: [dotnet_tool, merge_commit_id]
+  dependsOn: [dotnet_tool, generate_variables, merge_commit_id]
   variables:
     targetShaId: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.sha']]
     targetBranch: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.branch']]
+    RunFullMatrix: $[ stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.RunFullMatrix'] ]
+    stageStatusDescription: $[ coalesce(stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.SkippedStageStatus'], 'Run succeeded') ]
     runnerTool: $(System.DefaultWorkingDirectory)/$(relativeRunnerTool)
     runnerStandalone: $(System.DefaultWorkingDirectory)/$(relativeRunnerStandalone)
   jobs:
   - template: steps/update-github-status-jobs.yml
     parameters:
       jobs: [test]
+      allowSkipped: true
+      successDescription: $(stageStatusDescription)
 
   - job: test
+    condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(variables.RunFullMatrix, 'False')))
     timeoutInMinutes: 60 #default value
     strategy:
       matrix:
@@ -5422,18 +5461,23 @@ stages:
 # Installer x64 (LinuxX64Installer, LinuxChiseledInstaller)
 - stage: smoke_x64_installer_tests
   dependsOn: [package_linux, generate_variables, merge_commit_id]
+  variables:
+    RunFullMatrix: $[ stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.RunFullMatrix'] ]
+    stageStatusDescription: $[ coalesce(stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.SkippedStageStatus'], 'Run succeeded') ]
   pool:
     name: $(linuxX64SmokePool)
   jobs:
   - template: steps/run-smoke-tests-linux.yml
     parameters:
       matrixVariable: smoke_x64_installer_matrix
+      skipWhenReducedMatrix: true
       artifacts:
         - linux-packages-linux-x64
 
 # Installer arm64 (LinuxArm64Installer, LinuxChiseledArm64Installer)
 - stage: smoke_arm64_installer_tests
   dependsOn: [package_arm64, generate_variables, merge_commit_id]
+  condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(dependencies.generate_variables.outputs['generate_variables_job.generate_variables_step.RunFullMatrix'], 'False')))
   pool:
     name: $(linuxArm64Pool)
   jobs:
@@ -5446,6 +5490,7 @@ stages:
 # Installer musl x64 (LinuxMuslInstaller)
 - stage: smoke_musl_x64_installer_tests
   dependsOn: [package_linux, generate_variables, merge_commit_id]
+  condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(dependencies.generate_variables.outputs['generate_variables_job.generate_variables_step.RunFullMatrix'], 'False')))
   pool:
     name: $(linuxX64SmokePool)
   jobs:
@@ -5659,6 +5704,7 @@ stages:
 # Windows TracerHome (WindowsTracerHome)
 - stage: smoke_win_tracer_home_tests
   dependsOn: [package_windows, generate_variables, merge_commit_id]
+  condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(dependencies.generate_variables.outputs['generate_variables_job.generate_variables_step.RunFullMatrix'], 'False')))
   pool:
     vmImage: windows-2025
   jobs:
@@ -5671,6 +5717,7 @@ stages:
 # Windows Fleet Installer IIS (WindowsFleetInstallerIis)
 - stage: smoke_win_fleet_tests
   dependsOn: [package_windows, generate_variables, merge_commit_id]
+  condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(dependencies.generate_variables.outputs['generate_variables_job.generate_variables_step.RunFullMatrix'], 'False')))
   pool:
     vmImage: windows-2025
   jobs:
@@ -5823,6 +5870,7 @@ stages:
 
 - stage: smoke_linux_dd_dotnet_failure_tests
   dependsOn: [generate_variables, merge_commit_id]
+  condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(dependencies.generate_variables.outputs['generate_variables_job.generate_variables_step.RunFullMatrix'], 'False')))
   variables:
     targetShaId: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.sha']]
     targetBranch: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.branch']]
