@@ -10,6 +10,7 @@ using System.Linq;
 using Datadog.Trace.AppSec.Waf.NativeBindings;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Util;
 
 namespace Datadog.Trace.AppSec.Waf.Initialization
@@ -34,9 +35,9 @@ namespace Datadog.Trace.AppSec.Waf.Initialization
             // AddNativeLoaderEnginePath;
             // The native loader sets this env var to say where it's loaded from, so the waf should be next to it
             // Use this preferentially over other options
-            if (!string.IsNullOrWhiteSpace(traceNativeEnginePath))
+            if (TryGetDirectoryName(traceNativeEnginePath, out var nativeEngineFolder))
             {
-                paths.Add(Path.GetDirectoryName(traceNativeEnginePath));
+                paths.Add(nativeEngineFolder);
             }
 
             foreach (var runtimeId in runtimeIds)
@@ -44,52 +45,80 @@ namespace Datadog.Trace.AppSec.Waf.Initialization
                 AddHomeFolders(tracerHome, paths, runtimeId);
             }
 
-            foreach (var runtimeId in runtimeIds)
+            var profilerFolder = GetProfilerFolder(GetArchAgnosticProfilerPath(frameworkDescription), GetArchSpecificProfilerPath(frameworkDescription));
+            if (profilerFolder is not null)
             {
-                AddProfilerFolders(paths, frameworkDescription, runtimeId);
-            }
-
-            return paths.Distinct().ToList();
-        }
-
-        private static void AddProfilerFolders(List<string> paths, FrameworkDescription frameworkDescription, string runtimeId)
-        {
-            var isCoreClr = frameworkDescription.IsCoreClr();
-            // Try architecture-agnostic profiler path first
-            var archAgnosticValue = isCoreClr
-                ? EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetCoreClrProfiler)
-                : EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetClrProfiler);
-
-            if (!string.IsNullOrWhiteSpace(archAgnosticValue))
-            {
-                AddRuntimeSpecificLocations(paths, Path.GetDirectoryName(archAgnosticValue), runtimeId);
-                return;
-            }
-
-            // Try architecture-specific profiler path
-            string archSpecificValue;
-            if (isCoreClr)
-            {
-                archSpecificValue = Environment.Is64BitProcess
-                    ? EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetCoreClrProfiler64)
-                    : EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetCoreClrProfiler32);
-            }
-            else
-            {
-                archSpecificValue = Environment.Is64BitProcess
-                    ? EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetClrProfiler64)
-                    : EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetClrProfiler32);
-            }
-
-            if (!string.IsNullOrWhiteSpace(archSpecificValue))
-            {
-                AddRuntimeSpecificLocations(paths, Path.GetDirectoryName(archSpecificValue), runtimeId);
+                foreach (var runtimeId in runtimeIds)
+                {
+                    AddRuntimeSpecificLocations(paths, profilerFolder, runtimeId);
+                }
             }
             else
             {
                 // this is expected under Windows, but problematic under other OSs
                 Log.Debug("Couldn't find profilerFolder");
             }
+
+            return paths.Distinct().ToList();
+        }
+
+        [TestingAndPrivateOnly]
+        internal static string GetProfilerFolder(string archAgnosticProfilerPath, string archSpecificProfilerPath)
+        {
+            if (TryGetDirectoryName(archAgnosticProfilerPath, out var folder))
+            {
+                return folder;
+            }
+
+            return TryGetDirectoryName(archSpecificProfilerPath, out folder) ? folder : null;
+        }
+
+        private static string GetArchAgnosticProfilerPath(FrameworkDescription frameworkDescription)
+            => frameworkDescription.IsCoreClr()
+                   ? EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetCoreClrProfiler)
+                   : EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetClrProfiler);
+
+        private static string GetArchSpecificProfilerPath(FrameworkDescription frameworkDescription)
+        {
+            if (frameworkDescription.IsCoreClr())
+            {
+                return Environment.Is64BitProcess
+                           ? EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetCoreClrProfiler64)
+                           : EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetCoreClrProfiler32);
+            }
+
+            return Environment.Is64BitProcess
+                       ? EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetClrProfiler64)
+                       : EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.DotNetClrProfiler32);
+        }
+
+        [TestingAndPrivateOnly]
+        internal static bool TryGetDirectoryName(string filePath, out string directory)
+        {
+            directory = null;
+            if (StringUtil.IsNullOrWhiteSpace(filePath))
+            {
+                return false;
+            }
+
+            var trimmed = filePath.Trim().Trim('"').Trim();
+            if (trimmed.Length == 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                directory = Path.GetDirectoryName(trimmed);
+            }
+            catch (Exception ex) when (ex is ArgumentException or PathTooLongException or NotSupportedException)
+            {
+                // .NET Framework throws on invalid path characters
+                Log.Warning(ex, "Ignoring invalid native library location candidate '{Path}'", filePath);
+                return false;
+            }
+
+            return !StringUtil.IsNullOrEmpty(directory);
         }
 
         private static void AddHomeFolders(string tracerHome, List<string> paths, string runtimeId)
