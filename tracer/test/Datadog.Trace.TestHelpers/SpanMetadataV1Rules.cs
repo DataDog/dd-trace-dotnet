@@ -185,6 +185,33 @@ namespace Datadog.Trace.TestHelpers
                 .Matches("component", "aspnet_core")
                 .Matches("span.kind", "server"));
 
+        public static Result IsAwsEventBridgeV2RequestV1(this MockSpan span) => Result.FromSpan(span)
+            .Properties(s => s
+                .MatchesOneOf(Name, "aws.eventbridgev2.send", "aws.eventbridgev2.request")
+                .Matches(Type, "http"))
+            .Tags(s => s
+                .Matches("aws.agent", "dotnet-aws-sdk")
+                .IsPresent("aws.operation")
+                .IsOptional("aws.region")
+                .IsOptional("region")
+                .IsOptional("aws.partition")
+                .IsPresent("aws.requestId")
+                .Matches("aws.service", "EventBridgeV2")
+                .Matches("aws_service", "EventBridgeV2")
+                .IsOptional("aws.event_bus.name")
+                .IsOptional("aws.event_bus.arn")
+                .IsPresent("http.method")
+                .IsPresent("http.status_code")
+                .IsPresent("http.url")
+                .IsOptional("peer.service")
+                .IsOptional("_dd.peer.service.source")
+                .IsOptional("_dd.peer.service.remapped_from")
+                .IsOptional("_dd.base_service")
+                .IsOptional("_dd.tags.process")
+                .IsOptional("_dd.svc_src")
+                .Matches("component", "aws-sdk")
+                .Matches("span.kind", "client"));
+
         public static Result IsAzureServiceBusInboundV1(this MockSpan span, ISet<string> excludeTags = null) => Result.FromSpan(span, excludeTags)
             .Properties(s => s
                 .MatchesOneOf(Name, "servicebus.receive", "servicebus.process", "consumer")
