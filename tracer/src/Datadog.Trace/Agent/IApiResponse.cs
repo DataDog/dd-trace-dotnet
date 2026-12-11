@@ -53,13 +53,7 @@ namespace Datadog.Trace.Agent
             return await reader.ReadToEndAsync().ConfigureAwait(false);
         }
 
-        public static async Task<T?> ReadAsTypeAsync<T>(this IApiResponse apiResponse)
-        {
-            var stream = await apiResponse.GetStreamAsync().ConfigureAwait(false);
-            return apiResponse.ReadAsType<T>(stream);
-        }
-
-        public static T? ReadAsType<T>(this IApiResponse apiResponse, Stream responseStream)
+        public static T? ReadAsType<T>(this IApiResponse apiResponse, Stream responseStream, Action<T>? onDeserialized = null)
         {
             InitiallyBufferedStream? bufferedStream = null;
             try
@@ -68,7 +62,13 @@ namespace Datadog.Trace.Agent
                 // wrap the stream in an "initially buffering" stream, so that if deserialization fails completely, we can get some details
                 using var sr = GetStreamReader(apiResponse, bufferedStream);
                 using var jsonTextReader = new JsonTextReader(sr) { ArrayPool = JsonArrayPool.Shared };
-                return JsonSerializer.Create().Deserialize<T>(jsonTextReader);
+                var value = JsonSerializer.Create().Deserialize<T>(jsonTextReader);
+                if (onDeserialized is not null && value is not null)
+                {
+                    onDeserialized(value);
+                }
+
+                return value;
             }
             catch (JsonException ex) when (bufferedStream?.GetBufferedContent() is { } buffered)
             {
