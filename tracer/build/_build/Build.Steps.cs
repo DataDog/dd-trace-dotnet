@@ -133,7 +133,7 @@ partial class Build
     [LazyPathExecutable(name: "otool")] readonly Lazy<Tool> OTool;
     [LazyPathExecutable(name: "lipo")] readonly Lazy<Tool> Lipo;
 
-    bool IsGitlab => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI_JOB_ID"));
+    static bool IsGitlab => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI_JOB_ID"));
 
     IEnumerable<MSBuildTargetPlatform> ArchitecturesForPlatformForTracer
     {
@@ -207,7 +207,11 @@ partial class Build
 
     TargetFramework[] TestingFrameworks => GetTestingFrameworks(Platform, IsArm64);
 
-    TargetFramework[] GetTestingFrameworks(PlatformFamily platform, bool isArm64 = false) => (platform, isArm64, IncludeAllTestFrameworks || RequiresThoroughTesting()) switch
+    TargetFramework[] GetTestingFrameworks(PlatformFamily platform, bool isArm64 = false) =>
+        GetTestingFrameworks(platform, isArm64, IncludeAllTestFrameworks || RequiresThoroughTesting());
+
+    TargetFramework[] GetTestingFrameworks(PlatformFamily platform, bool isArm64, bool includeAllFrameworks) =>
+        (platform, isArm64, includeAllFrameworks) switch
     {
         // we only support linux-arm64 on .NET 5+, so we run a different subset of the TFMs for ARM64
         (PlatformFamily.Linux, true, true) => new[] { TargetFramework.NET5_0, TargetFramework.NET6_0, TargetFramework.NET7_0, TargetFramework.NET8_0, TargetFramework.NET9_0, TargetFramework.NET10_0, TargetFramework.NET11_0, },
@@ -227,7 +231,9 @@ partial class Build
         var major => $"origin/release/{major}.x",
     };
 
-    bool RequiresThoroughTesting()
+    string TestComparisonBranch => string.IsNullOrEmpty(TargetBranch) ? ReleaseBranchForCurrentVersion() : $"origin/{TargetBranch}";
+
+    bool RequiresThoroughTesting(string[] changedFiles = null)
     {
         if (IsLocalBuild)
         {
@@ -235,14 +241,18 @@ partial class Build
             return true;
         }
 
-        var baseBranch = string.IsNullOrEmpty(TargetBranch) ? ReleaseBranchForCurrentVersion() : $"origin/{TargetBranch}";
+        var baseBranch = TestComparisonBranch;
         if (IsGitBaseBranch(baseBranch))
         {
             // do a full run on the main branch
             return true;
         }
 
-        var gitChangedFiles = GetGitChangedFiles(baseBranch);
+        return HasChangesRequiringThoroughTesting(changedFiles ?? GetGitChangedFiles(baseBranch));
+    }
+
+    bool HasChangesRequiringThoroughTesting(string[] gitChangedFiles)
+    {
         var integrationChangedFiles = TargetFrameworks
             .SelectMany(tfm => new[]
             {
@@ -850,6 +860,11 @@ partial class Build
                     var project = Solution.GetProject(Projects.AppSecUnitTests);
                     var frameworks = project.TryGetTargetFrameworks();
 
+                    if (Framework is not null)
+                    {
+                        frameworks = frameworks.Where(x => x == Framework).ToList();
+                    }
+
                     // dotnet test runs under x86 for net461, even on x64 platforms
                     // so copy both, just to be safe
                     if (IsWin)
@@ -1186,6 +1201,7 @@ partial class Build
     Target ExtractDebugInfoLinux => _ => _
         .Unlisted()
         .After(BuildProfilerHome, BuildTracerHome, BuildNativeLoader, BuildNativeWrapper)
+        .After(RunTracerNativeTests, RunProfilerNativeTests, RunNativeLoaderNativeTests, RunNativeWrapperNativeTests)
         .Executes(() =>
         {
             // extract debug info from everything in monitoring home and copy it to the linux symbols directory
@@ -1541,20 +1557,27 @@ partial class Build
 
     Target RunManagedUnitTests => _ => _
         .Unlisted()
+        .Requires(() => !RunManagedUnitTestsFromArtifacts || Framework != null)
         .After(CompileManagedUnitTests)
         .DependsOn(CleanTestLogs)
         .Executes(() =>
         {
             var testProjects = TracerDirectory.GlobFiles("test/**/*.Tests.csproj")
                 .Select(x => Solution.GetProject(x))
+                .Where(project => !RunManagedUnitTestsFromArtifacts || TargetsFramework(project, Framework))
                 .ToList();
 
             testProjects.ForEach(EnsureResultsDirectory);
+            if (RunManagedUnitTestsFromArtifacts && testProjects.Count == 0)
+            {
+                throw new InvalidOperationException($"No managed unit-test projects target {Framework}");
+            }
+
             var filter = string.IsNullOrWhiteSpace(Filter) && IsArm64 ? "(Category!=ArmUnsupported)&(Category!=AzureFunctions)&(SkipInCI!=True)" : Filter;
             var exceptions = new List<Exception>();
             try
             {
-                foreach (var targetFramework in TestingFrameworks.Where(x => x == Framework || Framework is null))
+                foreach (var targetFramework in Framework is not null ? new[] { Framework } : TestingFrameworks)
                 {
                     if (IsArm64 && Framework is null && targetFramework == TargetFramework.NETCOREAPP2_1)
                     {
@@ -1564,12 +1587,14 @@ partial class Build
 
                     try
                     {
-                        DotNetTest(x => x
+                        DotNetTest(s => s
                             .EnableNoRestore()
                             .EnableNoBuild()
-                            .SetFilter(filter)
                             .SetConfiguration(BuildConfiguration)
                             .SetTargetPlatformAnyCPU()
+                            // Restored test-SDK imports normally set this; artifact consumers have no restore state.
+                            .When(RunManagedUnitTestsFromArtifacts, settings => settings.SetProperty("IsTestProject", "true"))
+                            .SetFilter(filter)
                             .SetDDEnvironmentVariables("dd-tracer-dotnet")
                             .SetFramework(targetFramework)
                             .EnableCrashDumps()
@@ -3030,6 +3055,13 @@ partial class Build
         }
     }
 
+
+    private static bool TargetsFramework(Project project, TargetFramework framework)
+    {
+        var frameworks = project.TryGetTargetFrameworks()
+                      ?? throw new InvalidOperationException($"Could not determine target frameworks for project {project.Name}");
+        return frameworks.Contains(framework);
+    }
 
     private void DotnetBuild(
         Project project,

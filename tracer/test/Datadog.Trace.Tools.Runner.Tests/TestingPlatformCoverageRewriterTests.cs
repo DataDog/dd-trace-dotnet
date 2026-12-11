@@ -156,6 +156,7 @@ public sealed class TestingPlatformCoverageRewriterTests : IDisposable
              <Project Sdk="Microsoft.NET.Sdk">
                <PropertyGroup>
                  <TargetFrameworks>{targetFrameworks}</TargetFrameworks>
+                 <Platform>AnyCPU</Platform>
                  <OutputType>Exe</OutputType>
                  <AssemblyName>Sample.Tests</AssemblyName>
                  <IsTestingPlatformApplication>true</IsTestingPlatformApplication>
