@@ -81,12 +81,9 @@ namespace Datadog.Trace.FeatureFlags
         public Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, EvaluationContext? context)
             => Evaluate(flagKey, resultType, defaultValue, context, deferExposure: false);
 
-        // Leaves the exposure pending on the returned DeferredExposureMetadata, for the caller to commit
-        // after the evaluation.
-        public Evaluation EvaluateWithDeferredExposure(string flagKey, ValueType resultType, object? defaultValue, EvaluationContext? context)
-            => Evaluate(flagKey, resultType, defaultValue, context, deferExposure: true);
-
-        internal Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, EvaluationContext? context, bool deferExposure)
+        // With deferExposure, the exposure stays pending on the returned DeferredExposureMetadata, for the
+        // caller to commit after the evaluation.
+        internal Evaluation Evaluate(string flagKey, ValueType resultType, object? defaultValue, EvaluationContext? context, bool deferExposure = false, bool experimentationOptOutImmediate = false)
         {
             // Capture before evaluating: even an exception after a configuration update keeps this consent.
             var consent = _config?.ObserveFullEvaluationData == true ? "true" : "false";
@@ -103,6 +100,21 @@ namespace Datadog.Trace.FeatureFlags
                         metadata: new Dictionary<string, string>
                         {
                             ["errorCode"] = "PROVIDER_NOT_READY",
+                            [FeatureFlagMetadataKeys.ObserveFullEvaluationData] = consent
+                        });
+                }
+
+                var excludeExperiments = false;
+                if (experimentationOptOutImmediate && !ExperimentationOptOut.TryExclude(context?.Attributes, out excludeExperiments))
+                {
+                    return new Evaluation(
+                        flagKey,
+                        defaultValue,
+                        EvaluationReason.Error,
+                        error: "INVALID_CONTEXT",
+                        metadata: new Dictionary<string, string>
+                        {
+                            ["errorCode"] = "INVALID_CONTEXT",
                             [FeatureFlagMetadataKeys.ObserveFullEvaluationData] = consent
                         });
                 }
@@ -180,6 +192,11 @@ namespace Datadog.Trace.FeatureFlags
 
                 foreach (var allocation in flag.Allocations)
                 {
+                    if (excludeExperiments && allocation.DoLog != false)
+                    {
+                        continue;
+                    }
+
                     if (!IsAllocationActive(allocation, now))
                     {
                         continue;
@@ -519,7 +536,7 @@ namespace Datadog.Trace.FeatureFlags
             return (int)(intFromHash % totalShards);
         }
 
-        private static DateTime? ParseDate(string? dateString)
+        internal static DateTime? ParseDate(string? dateString)
         {
             if (dateString == null)
             {

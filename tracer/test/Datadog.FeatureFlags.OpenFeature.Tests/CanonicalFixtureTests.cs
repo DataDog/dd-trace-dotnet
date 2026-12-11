@@ -48,25 +48,36 @@ public class CanonicalFixtureTests
             {
                 var description = $"{resource.Substring(CasesPrefix.Length)}[{index}]";
                 var json = cases[index].ToString(Json.Formatting.None);
-                yield return [description, json, false];
-                yield return [description, json, true];
+                yield return [description, json, false, false];
+                yield return [description, json, true, false];
+                if (cases[index]["capabilities"]?["experimentationOptOutImmediate"] is not null)
+                {
+                    yield return [description + " immediate", json, false, true];
+                    yield return [description + " immediate", json, true, true];
+                }
             }
         }
     }
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public async Task PublicProviderMethodsMatchCanonicalFixtures(string description, string json, bool useAsync)
+    public async Task PublicProviderMethodsMatchCanonicalFixtures(string description, string json, bool useAsync, bool immediate)
     {
         Assert.False(string.IsNullOrEmpty(description));
         var testCase = (JsonLinq.JObject)ParseFixture(json);
+        if (immediate)
+        {
+            testCase["result"] = testCase["capabilities"]!["experimentationOptOutImmediate"]!.DeepClone();
+        }
+
         var evaluator = new TracerFlags.FeatureFlagsEvaluator(null, Configuration);
         using var provider = new DatadogProvider((key, type, fallback, targetingKey, attributes) =>
             new EvaluationAdapter(evaluator.Evaluate(
                 key,
                 (TracerFlags.ValueType)type,
                 fallback,
-                new TracerFlags.EvaluationContext(targetingKey, attributes))));
+                new TracerFlags.EvaluationContext(targetingKey, attributes),
+                experimentationOptOutImmediate: immediate)));
 
         var builder = EvaluationContext.Builder();
         foreach (var attribute in ((JsonLinq.JObject)testCase["attributes"]!).Properties())
@@ -121,6 +132,38 @@ public class CanonicalFixtureTests
         }
     }
 
+    [Theory]
+    [InlineData("2026-10-19", false)]
+    [InlineData("2026-10-19", true)]
+    [InlineData("2026-10-19T15:30:00", false)]
+    [InlineData("2026-10-19T15:30:00", true)]
+    public async Task ImmediateOptOutPreservesAllocationTimestampCompatibility(string timestamp, bool useAsync)
+    {
+        // These formats are accepted by allocation timestamps. Opt-out must not
+        // reject them with InvalidContext or keep the subject in the experiment.
+        var testCase = new JsonLinq.JObject
+        {
+            ["flag"] = "new-user-onboarding",
+            ["variationType"] = "STRING",
+            ["defaultValue"] = "default",
+            ["targetingKey"] = "19",
+            ["attributes"] = new JsonLinq.JObject
+            {
+                ["country"] = "UK",
+                ["dd_experimentation_opt_out_at"] = timestamp
+            },
+            ["result"] = new JsonLinq.JObject { ["value"] = "red", ["reason"] = "TARGETING_MATCH" },
+            ["capabilities"] = new JsonLinq.JObject
+            {
+                ["experimentationOptOutImmediate"] = new JsonLinq.JObject { ["value"] = "default", ["reason"] = "DEFAULT" }
+            }
+        };
+
+        var json = testCase.ToString(Json.Formatting.None);
+        await PublicProviderMethodsMatchCanonicalFixtures("Allocation timestamp compatibility", json, useAsync, immediate: false);
+        await PublicProviderMethodsMatchCanonicalFixtures("Allocation timestamp compatibility", json, useAsync, immediate: true);
+    }
+
     private static void AssertResolution<T>(JsonLinq.JObject testCase, ResolutionDetails<T> actual)
     {
         var expected = testCase["result"]!;
@@ -166,7 +209,10 @@ public class CanonicalFixtureTests
             _ => throw new InvalidOperationException($"Unsupported fixture errorCode: {errorCode}"),
         };
         Assert.Equal(expectedError, actual.ErrorType);
-        Assert.Equal(errorCode, actual.ErrorMessage);
+        var expectedMessage = expectedError == ErrorType.InvalidContext
+            ? FeatureFlagsSdk.ExperimentationOptOutInvalidContextMessage
+            : errorCode;
+        Assert.Equal(expectedMessage, actual.ErrorMessage);
     }
 
     // Timestamps in fixture attributes are strings, as the other SDKs read them, not dates.
