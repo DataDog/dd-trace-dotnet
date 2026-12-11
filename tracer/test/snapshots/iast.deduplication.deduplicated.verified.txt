@@ -19,8 +19,10 @@
       "type": "WEAK_HASH",
       "hash": -788071420,
       "location": {
+        "path": "Program.cs",
         "class": "Samples.Deduplication.Program",
-        "method": "ComputeHashNTimes"
+        "method": "ComputeHashNTimes",
+        "line": XXX
       },
       "evidence": {
         "value": "MD5"

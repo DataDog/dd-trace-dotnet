@@ -105,7 +105,7 @@ namespace Datadog.Trace.Security.Unit.Tests.IAST
             var stack = CaptureWithoutSourceInfo();
 
             stack.Should().NotBeNull();
-            stack!.GetFrames().Should().NotBeEmpty().And.OnlyContain(f => f.GetFileName() == null && f.GetFileLineNumber() == 0);
+            stack!.GetFrames().Should().NotBeEmpty().And.OnlyContain(f => f!.GetFileName() == null && f.GetFileLineNumber() == 0);
         }
 
         [Fact]
