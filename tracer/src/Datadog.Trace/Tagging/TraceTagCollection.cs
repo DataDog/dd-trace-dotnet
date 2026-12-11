@@ -23,6 +23,21 @@ namespace Datadog.Trace.Tagging
         {
         }
 
+        public TraceTagCollection(TraceTagCollection copyFrom)
+        {
+            if (copyFrom._tags is { } tags)
+            {
+                // Take the same lock as the methods that modify the tags, so the copy (and the cached header) is consistent
+                lock (tags)
+                {
+                    _tags = [.. tags];
+                    _cachedPropagationHeader = copyFrom._cachedPropagationHeader;
+                }
+            }
+
+            _samplingMechanismValue = copyFrom._samplingMechanismValue;
+        }
+
         public TraceTagCollection(List<KeyValuePair<string, string>>? tags, string? cachedPropagationHeader)
         {
             if (tags?.Count > 0)
