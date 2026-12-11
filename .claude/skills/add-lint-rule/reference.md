@@ -183,12 +183,23 @@ Do not duplicate StyleCop with a custom analyzer.
 | Tracer native CppCheck | Nuke `CppCheckNativeSrc` in `Build.Steps.cs` | Stage `static_analysis_checks_tracer` |
 | Native loader CppCheck | Nuke `CppCheckNativeLoader` in `Build.Shared.Steps.cs` | same |
 | Profiler CppCheck | `profiler/cppcheck-suppressions.txt`; `--inline-suppr` | `CheckCppCheckResults` (severity=`error`) |
-| Profiler Clang-Tidy | `profiler/.clang-tidy` plus appended `ClangTidyChecks` in `Build.Profiler.Steps.cs` | `CheckClangTidyResults` (line contains ` error:`) |
+| Profiler Clang-Tidy | Linux: `profiler/.clang-tidy` only. Windows: same file plus appended `ClangTidyChecks` in `Build.Profiler.Steps.cs` | `CheckClangTidyResults` (line contains ` error:`) |
 
-Profiler Clang-Tidy is the merge of both sources. `profiler/.clang-tidy`
-enables `readability-*`, `clang-analyzer-*`, and `cppcoreguidelines-*`.
-Command-line `-checks` is appended to that (it does not replace it). Do not
-add style checks by default; read both files before changing the set.
+Profiler Clang-Tidy on Linux (`RunClangTidyProfilerLinux`) reads only
+`profiler/.clang-tidy`: its `Checks:` and `HeaderFilterRegex`. Nuke passes
+`-config-file=profiler/.clang-tidy`, so the file also applies to
+`shared/src/native-src/` (no `.clang-tidy` there). For a local run on a shared
+file, pass `--config-file=profiler/.clang-tidy`.
+
+On Windows (`RunClangTidyProfilerWindows`), the Nuke constant `ClangTidyChecks`
+is passed as `-checks` and is appended to the `.clang-tidy` found for each file
+(it does not replace it). Shared files have no `.clang-tidy`, so they get the
+clang-tidy defaults plus `ClangTidyChecks`. A check change for both platforms
+needs both `profiler/.clang-tidy` and `ClangTidyChecks`. Do not add style checks
+by default.
+
+Vendored code next to our code (MiniUTF in `shared/src/native-src/`) is
+excluded with `// NOLINTBEGIN` / `// NOLINTEND` around the whole file.
 
 `.clang-format` is not a CI gate.
 
