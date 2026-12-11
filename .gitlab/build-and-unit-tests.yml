@@ -115,7 +115,7 @@ build-windows:
         Clean CompileManagedLoader BuildNativeTracerHome \
         CompileTracerNativeTests RunTracerNativeTests \
         BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility \
-        BuildManagedUnitTests
+        BuildManagedUnitTests BuildDdDotnet ValidateDdDotnetGlibcCompatibility
   artifacts:
     when: always
     expire_in: 2 weeks
