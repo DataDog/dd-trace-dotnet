@@ -363,6 +363,19 @@ HRESULT STDMETHODCALLTYPE CorProfiler::AssemblyLoadFinished(AssemblyID assembly_
         {
             Logger::Info("AssemblyLoadFinished: Datadog.Trace.dll v", assembly_version, " matched profiler version v",
                          expected_version);
+
+            // ModuleLoadFinished captures this unless the assembly identity wasn't available yet. Fill it in before
+            // the module ID is published for the aspects lookup, which requires it.
+            const auto manifestModuleId = assembly_info.manifest_module_id;
+            if (!GetProfilerAssemblyLoadInfo(manifestModuleId).has_value())
+            {
+                const auto& module_info = GetModuleInfo(this->info_, manifestModuleId);
+                if (module_info.IsValid() && module_info.assembly.name == managed_profiler_name)
+                {
+                    managed_profiler_load_infos.Get()->emplace(manifestModuleId, module_info);
+                }
+            }
+
             managed_profiler_loaded_app_domains.Get()->insert(
                 {assembly_info.app_domain_id, assembly_info.manifest_module_id});
 
