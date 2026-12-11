@@ -1057,6 +1057,10 @@ std::string FrameStore::GetMethodSignature(ICorProfilerInfo4* pInfo, IMetaDataIm
     mdToken returnTypeToken;
     std::stringstream returnTypeBuilder; // it is not used today
     pSigBlob = ParseElementType(pMetaData, pSigBlob, classTypeArgs, methodTypeArgs.get(), &elementType, returnTypeBuilder, &returnTypeToken);
+    if (pSigBlob == nullptr)
+    {
+        return "(?)";
+    }
     // if the return type returned back empty, should correspond to "void"
     // NOTE: elementType should be ELEMENT_TYPE_VOID in that case
 
@@ -1102,6 +1106,10 @@ std::string FrameStore::GetMethodSignature(ICorProfilerInfo4* pInfo, IMetaDataIm
         mdToken parameterTypeToken = mdTypeDefNil;
         std::stringstream parameterBuilder;
         pSigBlob = ParseElementType(pMetaData, pSigBlob, classTypeArgs, methodTypeArgs.get(), &elementType, parameterBuilder, &parameterTypeToken);
+        if (pSigBlob == nullptr)
+        {
+            return "(?)";
+        }
         builder << parameterBuilder.str();
 
         builder << " ";
@@ -1142,7 +1150,7 @@ std::pair<std::string, std::string> FrameStore::GetManagedTypeName(ICorProfilerI
     return GetTypeWithNamespace(pMetadata.Get(), mdTypeToken);
 }
 
-void FrameStore::AppendArrayDimensions(std::stringstream& builder, ULONG rank, const ULONG* sizes, const int* lower)
+void FrameStore::AppendArrayDimensions(std::stringstream& builder, ULONG rank, ULONG numsizes, const ULONG* sizes, const int* lower)
 {
     builder << "[";
     for (ULONG i = 0; i < rank; i++)
@@ -1150,12 +1158,12 @@ void FrameStore::AppendArrayDimensions(std::stringstream& builder, ULONG rank, c
         if (lower[i] != 0)
         {
             builder << lower[i] << "...";
-            if (sizes[i] != 0)
+            if (i < numsizes)
             {
                 builder << (static_cast<int64_t>(lower[i]) + sizes[i] - 1);
             }
         }
-        else if (sizes[i] != 0)
+        else if (i < numsizes)
         {
             builder << sizes[i];
         }
@@ -1306,6 +1314,10 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
 
         case ELEMENT_TYPE_SZARRAY:
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
+            if (signature == nullptr)
+            {
+                return nullptr;
+            }
             StrAppend(builder, "[]");
             break;
 
@@ -1313,6 +1325,10 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
         {
             ULONG rank;
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
+            if (signature == nullptr)
+            {
+                return nullptr;
+            }
             rank = CorSigUncompressData(signature);
 
             // The second condition is to guard against overflow bugs & shut up PREFAST
@@ -1351,13 +1367,14 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
                             ULONG length = CorSigUncompressSignedInt(signature, &lower[i]);
                             if (length == (ULONG)-1)
                             {
+                                // malformed lower bound: the rest of the signature cannot be located
                                 StrAppend(builder, "[?]");
-                                return signature;
+                                return nullptr;
                             }
                             signature += length;
                         }
 
-                        AppendArrayDimensions(builder, rank, sizes, lower);
+                        AppendArrayDimensions(builder, rank, numsizes, sizes, lower);
                     }
                 }
             }
@@ -1367,11 +1384,19 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
         case ELEMENT_TYPE_PINNED:
             // I'm not sure what to do with this...
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
+            if (signature == nullptr)
+            {
+                return nullptr;
+            }
             StrAppend(builder, "* ");
             break;
 
         case ELEMENT_TYPE_PTR:
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
+            if (signature == nullptr)
+            {
+                return nullptr;
+            }
             StrAppend(builder, "*");
             break;
 
@@ -1381,6 +1406,10 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
             // --> we need to return if it is a BYREF parameter as an 'isReference' out parameter in this method
             // Note that the "real" type just follows
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
+            if (signature == nullptr)
+            {
+                return nullptr;
+            }
             StrAppend(builder, "&");
             break;
 
@@ -1493,6 +1522,10 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
                 for (ULONG current = 1; current <= genericParameterCount; current++)
                 {
                     signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, NULL);
+                    if (signature == nullptr)
+                    {
+                        return nullptr;
+                    }
 
                     if (current != genericParameterCount)
                     {

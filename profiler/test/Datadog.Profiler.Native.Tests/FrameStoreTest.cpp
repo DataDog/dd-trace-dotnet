@@ -259,23 +259,33 @@ TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceho
 #endif
 
 
-// Decodes a real ELEMENT_TYPE_ARRAY signature (ECMA-335 II.23.2.13) through FrameStore::ParseElementType.
-// The whole blob must be consumed.
-static std::string ParseArraySignature(std::vector<COR_SIGNATURE> const& signature)
+// Decodes one element type of a signature blob through FrameStore::ParseElementType.
+// Returns the pointer returned by ParseElementType; the decoded text goes to output.
+static PCCOR_SIGNATURE ParseSignature(std::vector<COR_SIGNATURE> const& signature, ULONG& elementType, std::string& output)
 {
     testing::NiceMock<MockProfilerInfo> mockProfiler;
     FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
 
     std::vector<std::string> classTypeArgs;
-    ULONG elementType = 0;
     mdToken typeToken = mdTokenNil;
     std::stringstream builder;
 
     auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, &typeToken);
+    output = builder.str();
+    return end;
+}
+
+// Decodes a real ELEMENT_TYPE_ARRAY signature (ECMA-335 II.23.2.13) through FrameStore::ParseElementType.
+// The whole blob must be consumed.
+static std::string ParseArraySignature(std::vector<COR_SIGNATURE> const& signature)
+{
+    ULONG elementType = 0;
+    std::string output;
+    auto end = ParseSignature(signature, elementType, output);
 
     EXPECT_EQ(ELEMENT_TYPE_ARRAY, elementType);
     EXPECT_EQ(signature.data() + signature.size(), end);
-    return builder.str();
+    return output;
 }
 
 // Blob layout: ELEMENT_TYPE_ARRAY, element type, rank, numSizes, sizes..., numLoBounds, loBounds...
@@ -319,4 +329,42 @@ TEST(FrameStoreTest, ParseElementType_Array_MultiDimensionWithMissingSizesAndBou
 {
     // rank 3, one size (2), two lower bounds (-1, 1): the last dimension has neither
     EXPECT_EQ("int[-1...0,1...,]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 3, 1, 2, 2, 0x7F, 0x02}));
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_ExplicitZeroSize)
+{
+    // an encoded size of 0 is shown, unlike a missing size
+    EXPECT_EQ("int[0]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 1, 0, 0}));
+    EXPECT_EQ("int[1...0]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 1, 0, 1, 0x02}));
+    EXPECT_EQ("int[0,]", ParseArraySignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 2, 1, 0, 0}));
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_MalformedLowerBound_ReturnsNull)
+{
+    // 0xFF is not a valid compressed integer
+    ULONG elementType = 0;
+    std::string output;
+    auto end = ParseSignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 2, 0, 2, 0xFF, 0x00}, elementType, output);
+
+    EXPECT_EQ(nullptr, end);
+    EXPECT_EQ(ELEMENT_TYPE_ARRAY, elementType);
+    EXPECT_EQ("int[?]", output);
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_MalformedLowerBound_PropagatesThroughEnclosingTypes)
+{
+    ULONG elementType = 0;
+    std::string output;
+
+    // int[?][]: the enclosing SZARRAY does not append its suffix
+    EXPECT_EQ(nullptr, ParseSignature({ELEMENT_TYPE_SZARRAY, ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 0, 1, 0xFF}, elementType, output));
+    EXPECT_EQ("int[?]", output);
+
+    // array of arrays: the enclosing ARRAY does not read its rank from the rejected byte
+    EXPECT_EQ(nullptr, ParseSignature({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 0, 1, 0xFF, 1, 0, 0}, elementType, output));
+    EXPECT_EQ("int[?]", output);
+
+    // by-ref parameter
+    EXPECT_EQ(nullptr, ParseSignature({ELEMENT_TYPE_BYREF, ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 0, 1, 0xFF}, elementType, output));
+    EXPECT_EQ("int[?]", output);
 }

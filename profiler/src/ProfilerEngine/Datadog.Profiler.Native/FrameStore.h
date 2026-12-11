@@ -97,6 +97,7 @@ private:
 public:   // global helpers
     static bool GetAssemblyName(ICorProfilerInfo4* pInfo, ModuleID moduleId, std::string& assemblyName);
     // public for tests: decodes one element type from a signature blob and appends its name to builder
+    // returns the next byte to read, or nullptr if the signature is malformed
     PCCOR_SIGNATURE ParseElementType(
         IMetaDataImport* pMDImport,
         PCCOR_SIGNATURE signature,
@@ -125,7 +126,7 @@ private:  // global helpers
         mdTypeDef mdTokenType,
         bool isArray,
         const char* arraySuffix);
-    static void AppendArrayDimensions(std::stringstream& builder, ULONG rank, const ULONG* sizes, const int* lower);
+    static void AppendArrayDimensions(std::stringstream& builder, ULONG rank, ULONG numsizes, const ULONG* sizes, const int* lower);
     std::string GetMethodSignature(
         ICorProfilerInfo4* pInfo,
         IMetaDataImport2* pMetadataImport,
