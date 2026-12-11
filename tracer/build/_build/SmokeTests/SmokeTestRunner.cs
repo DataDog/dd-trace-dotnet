@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Docker.DotNet;
@@ -147,6 +148,9 @@ public static partial class SmokeTestRunner
 
             // 9. Verify snapshots
             await VerifySnapshots(scenario, httpClient, sessionToken);
+
+            // 9b. When the scenario enables the Continuous Profiler, it must have sent a profile
+            await VerifyProfileReceived(scenario, httpClient, sessionToken);
 
             // 10. Run crash test
             if (scenario.RunCrashTest)
@@ -454,6 +458,43 @@ public static partial class SmokeTestRunner
         }
 
         Logger.Information("Snapshot verification passed");
+    }
+
+    static async Task VerifyProfileReceived(SmokeTestScenario scenario, HttpClient httpClient, string sessionToken)
+    {
+        if (scenario.IsNoop || !scenario.IsProfilingEnabled)
+        {
+            Logger.Information("No-op scenario or profiling disabled, skipping profile verification");
+            return;
+        }
+
+        Logger.Information("Verifying that the test agent received a profile...");
+
+        var body = await RetryAsync(
+            "Get session requests",
+            async () =>
+            {
+                var response = await httpClient.GetAsync($"/test/session/requests?test_session_token={sessionToken}");
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadAsStringAsync();
+            },
+            RetryDelays);
+
+        using var requests = JsonDocument.Parse(body);
+        var profiles = requests.RootElement
+                               .EnumerateArray()
+                               .Count(x => x.TryGetProperty("url", out var url)
+                                        && url.GetString() is { } value
+                                        && value.Contains("/profiling/v1/input", StringComparison.Ordinal));
+
+        if (profiles == 0)
+        {
+            throw new InvalidOperationException(
+                "The test agent received no profile (/profiling/v1/input): the Continuous Profiler did not start or could not export. "
+              + "See the smoke-test container logs and the profiler logs in the logs artifact.");
+        }
+
+        Logger.Information("The test agent received {Count} profile(s)", profiles);
     }
 
     static async Task RunCrashTestAsync(

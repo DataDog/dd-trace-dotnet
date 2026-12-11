@@ -50,7 +50,6 @@ ENV DD_DOTNET_TRACER_HOME=/opt/datadog
 ENV LD_PRELOAD=/opt/datadog/continuousprofiler/Datadog.Linux.ApiWrapper.x64.so
 
 # Set the optional env vars
-ENV DD_PROFILING_ENABLED=1
 ENV DD_APPSEC_ENABLED=1
 ENV DD_TRACE_DEBUG=1
 ENV DD_REMOTE_CONFIGURATION_ENABLED=0
