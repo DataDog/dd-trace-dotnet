@@ -19,6 +19,9 @@
  * THE SOFTWARE.
  */
 
+// Vendored MiniUTF (Dropbox): clang-tidy findings are not reported for this file.
+// NOLINTBEGIN
+
 #include "miniutf.hpp"
 
 #include <algorithm>
@@ -406,3 +409,5 @@ std::string nfd(const std::string& str, bool* replacement_flag) {
 }
 
 }  // namespace miniutf
+
+// NOLINTEND

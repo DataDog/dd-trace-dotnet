@@ -20,6 +20,7 @@ using Logger = Serilog.Log;
 
 partial class Build
 {
+    // Windows only: on Linux, the checks are read from profiler/.clang-tidy.
     const string ClangTidyChecks = "clang-analyzer-*,-clang-analyzer-osx*,-clang-analyzer-optin.osx*,-cppcoreguidelines-avoid-magic-numbers,-cppcoreguidelines-pro-type-vararg,-readability-braces-around-statements";
 
     AbsolutePath ProfilerDeployDirectory => ProfilerOutputDirectory / "DDProf-Deploy";
@@ -577,7 +578,13 @@ partial class Build
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
 
-            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -checks=\"{ClangTidyChecks}\" -p {NativeBuildDirectory}", logOutput: false);
+            // The checks are defined in profiler/.clang-tidy. -config-file applies it to shared/src/native-src/
+            // too, without a .clang-tidy there (it would also change the Windows checks).
+            // The file regexes limit the analysis to our translation units. They and -header-filter (it replaces
+            // the profiler/.clang-tidy value) are anchored to the checkout root, so a parent folder cannot match.
+            var root = Regex.Escape(RootDirectory.ToString());
+            var ourCode = $"^{root}/(profiler/src|shared/src/native-src)/";
+            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -config-file={ProfilerDirectory / ".clang-tidy"} -header-filter=\"{ourCode}\" -p {NativeBuildDirectory} \"^{root}/profiler/src/\" \"^{root}/shared/src/native-src/\"", logOutput: false);
 
             await using var file = new StreamWriter(outputFile);
 
