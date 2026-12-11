@@ -18,8 +18,7 @@ namespace Datadog.Trace.Debugger.Expressions
         bool HasCondition,
         string[] Tags,
         TargetSpan? TargetSpan,
-        CaptureLimitInfo CaptureLimitInfo,
-        bool IsEmitted = false)
+        CaptureLimitInfo CaptureLimitInfo)
     {
         internal string ProbeId { get; } = ProbeId;
 

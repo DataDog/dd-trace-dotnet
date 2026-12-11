@@ -113,6 +113,7 @@ public class DynamicInstrumentationTests
         var globalRateLimiter = new GlobalRateLimiterMock();
         var snapshotUploader = new SnapshotUploaderMock();
         var logUploader = new LogUploaderMock();
+        var probeStatusPoller = new ProbeStatusPollerMock();
         var debugger = new DynamicInstrumentation(
             settings,
             new DiscoveryServiceMock(),
@@ -121,15 +122,15 @@ public class DynamicInstrumentationTests
             snapshotUploader,
             logUploader,
             new UploaderMock(),
-            new ProbeStatusPollerMock(),
+            probeStatusPoller,
             ConfigurationUpdater.Create(string.Empty, string.Empty, 0, globalRateLimiter),
             NoOpStatsd.Instance,
             globalRateLimiter,
             memoryPressureMonitor);
         var captureLimit = new CaptureLimitInfo(1, 1, 1, 1);
-        var fullSnapshotProbe = new ExpressionProbeInfo("snapshot-probe", 0, ProbeType.Snapshot, ExpressionProbeLocation.Method, EvaluateAt.Exit, null, string.Empty, false, [], null, captureLimit);
-        var logProbe = new ExpressionProbeInfo("log-probe", 0, ProbeType.Log, ExpressionProbeLocation.Method, EvaluateAt.Entry, null, string.Empty, false, [], null, captureLimit);
-        var metricProbe = new ExpressionProbeInfo("metric-probe", 0, ProbeType.Metric, ExpressionProbeLocation.Method, EvaluateAt.Entry, MetricKind.COUNT, "metric", false, [], null, captureLimit);
+        var fullSnapshotProbe = new ExpressionProbeInfo("snapshot-probe", 1, ProbeType.Snapshot, ExpressionProbeLocation.Method, EvaluateAt.Exit, null, string.Empty, false, [], null, captureLimit);
+        var logProbe = new ExpressionProbeInfo("log-probe", 2, ProbeType.Log, ExpressionProbeLocation.Method, EvaluateAt.Entry, null, string.Empty, false, [], null, captureLimit);
+        var metricProbe = new ExpressionProbeInfo("metric-probe", 3, ProbeType.Metric, ExpressionProbeLocation.Method, EvaluateAt.Entry, MetricKind.COUNT, "metric", false, [], null, captureLimit);
 
         // Emit paths must not sample memory pressure. Sampling is driven once per probe activity
         // from ProbeProcessor via RefreshMemoryPressureIfStale(), not from each snapshot/log/metric.
@@ -139,6 +140,8 @@ public class DynamicInstrumentationTests
         memSource.SampleCount.Should().Be(0);
         snapshotUploader.IncompleteReasons.Should().Be(42);
         logUploader.IncompleteReasons.Should().Be(43);
+        probeStatusPoller.MarkedEmitting.Should().Equal("snapshot-probe:1", "log-probe:2", "metric-probe:3");
+        probeStatusPoller.UpdatedProbeStatuses.Should().BeEmpty();
 
         debugger.RefreshMemoryPressureIfStale();
         memSource.SampleCount.Should().Be(1);
@@ -1705,10 +1708,13 @@ public class DynamicInstrumentationTests
     private class ProbeStatusPollerMock : IProbeStatusPoller
     {
         private readonly List<FetchProbeStatus> _updatedProbeStatuses = new();
+        private readonly List<string> _markedEmitting = new();
 
         internal bool Called { get; private set; }
 
         internal IReadOnlyList<FetchProbeStatus> UpdatedProbeStatuses => _updatedProbeStatuses;
+
+        internal IReadOnlyList<string> MarkedEmitting => _markedEmitting;
 
         public void StartPolling()
         {
@@ -1735,6 +1741,13 @@ public class DynamicInstrumentationTests
         {
             Called = true;
             _updatedProbeStatuses.Add(newProbeStatus);
+        }
+
+        public bool TryMarkEmitting(string probeId, int probeVersion)
+        {
+            Called = true;
+            _markedEmitting.Add($"{probeId}:{probeVersion}");
+            return true;
         }
 
         public string[] GetBoundedProbes()

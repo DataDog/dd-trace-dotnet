@@ -744,5 +744,47 @@ namespace Datadog.Trace.Tests.Debugger
 
             _sink.HasGeneration(probeId).Should().BeFalse();
         }
+
+        [Fact]
+        public void PollerMarksTrackedProbeAsEmittingOnce()
+        {
+            _timeLord.StopTime();
+            var probeId = Guid.NewGuid().ToString();
+            using var poller = ProbeStatusPoller.Create(_sink, _settings);
+            poller.UpdateProbe(probeId, new FetchProbeStatus(probeId, 1));
+
+            poller.TryMarkEmitting(probeId, 1);
+            _sink.GetDiagnostics().Should().Equal([new ProbeStatus(nameof(ProbeStatusSinkTests), probeId, Status.EMITTING, probeVersion: 1)]);
+
+            poller.TryMarkEmitting(probeId, 1);
+            _sink.GetDiagnostics().Should().BeEmpty();
+        }
+
+        [Fact]
+        public void PollerIgnoresLateEmittingForRemovedProbe()
+        {
+            var probeId = Guid.NewGuid().ToString();
+            using var poller = ProbeStatusPoller.Create(_sink, _settings);
+            poller.UpdateProbe(probeId, new FetchProbeStatus(probeId, 1));
+            poller.RemoveProbes([probeId]);
+
+            poller.TryMarkEmitting(probeId, 1);
+
+            _sink.GetDiagnostics().Should().BeEmpty();
+            poller.GetBoundedProbes().Should().BeEmpty();
+        }
+
+        [Fact]
+        public void PollerIgnoresLateEmittingFromPreviousProbeVersion()
+        {
+            var probeId = Guid.NewGuid().ToString();
+            using var poller = ProbeStatusPoller.Create(_sink, _settings);
+            poller.UpdateProbe(probeId, new FetchProbeStatus(probeId, 2));
+            _sink.AddProbeStatus(probeId, Status.INSTALLED, probeVersion: 2);
+
+            poller.TryMarkEmitting(probeId, 1);
+
+            _sink.GetDiagnostics().Should().Equal([new ProbeStatus(nameof(ProbeStatusSinkTests), probeId, Status.INSTALLED, probeVersion: 2)]);
+        }
     }
 }
