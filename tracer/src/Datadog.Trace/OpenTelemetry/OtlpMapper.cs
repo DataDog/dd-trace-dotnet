@@ -533,7 +533,9 @@ internal static class OtlpMapper
                     || key == "service.version"
                     || key == "service.instance.id"
                     || key == Tags.InstrumentationName
-                    || key == "http-client-handler-type"))
+                    || key == "http-client-handler-type"
+                    || key == Tags.AspNetCoreRoute
+                    || key == Tags.AspNetCoreEndpoint))
             {
                 return;
             }

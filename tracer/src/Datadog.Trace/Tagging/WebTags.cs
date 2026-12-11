@@ -88,6 +88,14 @@ namespace Datadog.Trace.Tagging
             set => (_otelTags ??= new OtelTags()).NetworkProtocolVersion = value;
         }
 
+        // OpenTelemetry-only: the actual remote connection port, rather than the logical server port.
+        [Tag(Trace.Tags.NetworkPeerPort)]
+        public int? NetworkPeerPort
+        {
+            get => _otelTags?.NetworkPeerPort;
+            set => (_otelTags ??= new OtelTags()).NetworkPeerPort = value;
+        }
+
         [Tag(Trace.Tags.HttpStatusCode, OtelName = Trace.Tags.HttpResponseStatusCode)]
         public int? HttpStatusCode { get; set; }
 
@@ -114,6 +122,8 @@ namespace Datadog.Trace.Tagging
             public int? ServerPort { get; set; }
 
             public string NetworkProtocolVersion { get; set; }
+
+            public int? NetworkPeerPort { get; set; }
         }
     }
 }
