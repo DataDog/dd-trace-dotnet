@@ -4,8 +4,16 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
+#include <cctype>
+#include <functional>
+#include <initializer_list>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "Configuration.h"
-#include "EnvironmentHelper.h"
 #include "EnvironmentVariables.h"
 #include "IHeapSnapshotManager.h"
 #include "OpSysTools.h"
@@ -14,919 +22,584 @@
 #include "shared/src/native-src/util.h"
 
 using namespace std::literals::chrono_literals;
+using EV = EnvironmentVariables;
 
 extern void unsetenv(const shared::WSTRING& name);
 extern void setenv(const shared::WSTRING& name, const shared::WSTRING& value);
 
-class ConfigurationTest : public testing::Test {
+#ifdef LINUX
+static constexpr bool IsLinux = true;
+#else
+static constexpr bool IsLinux = false;
+#endif
+
+#ifdef ARM64
+static constexpr bool IsArm64 = true;
+#else
+static constexpr bool IsArm64 = false;
+#endif
+
+namespace {
+// Sets (or only unsets) an environment variable for the lifetime of the object, then restores its previous state.
+// The restoration also happens when an ASSERT_* returns early from the test body.
+class ScopedEnvVar
+{
+public:
+    explicit ScopedEnvVar(const shared::WSTRING& name) :
+        _name{name}
+    {
+        if (shared::EnvironmentExist(_name))
+        {
+            _previousValue = shared::GetEnvironmentValue(_name);
+        }
+        unsetenv(_name);
+    }
+
+    ScopedEnvVar(const shared::WSTRING& name, const shared::WSTRING& value) :
+        ScopedEnvVar(name)
+    {
+        setenv(_name, value);
+    }
+
+    ~ScopedEnvVar()
+    {
+        if (_previousValue.has_value())
+        {
+            setenv(_name, *_previousValue);
+        }
+        else
+        {
+            unsetenv(_name);
+        }
+    }
+
+    ScopedEnvVar(const ScopedEnvVar&) = delete;
+    ScopedEnvVar& operator=(const ScopedEnvVar&) = delete;
+
 private:
-    std::vector<std::tuple<shared::WSTRING, shared::WSTRING>> _variables;
+    shared::WSTRING _name;
+    std::optional<shared::WSTRING> _previousValue;
+};
+
+class ConfigurationTest : public testing::Test
+{
 protected:
     ConfigurationTest()
     {
-        shared::WSTRING variables_to_save[]{
-            WStr("DD_INJECTION_ENABLED"),
-            WStr("DD_INJECT_FORCE"),
-            WStr("DD_TELEMETRY_FORWARDER_PATH"),
-        };
-
-        for (auto&& variable_to_save : variables_to_save)
+        // Clear every configuration env var (and SSI helpers) so inherited DD_* from the
+        // process cannot change defaults. ScopedEnvVar restores the caller's values on teardown.
+        for (auto const* variable : {
+                 &EV::ProfilerEnabled,
+                 &EV::DebugLogEnabled,
+                 &EV::LogPath,
+                 &EV::LogDirectory,
+                 &EV::DeprecatedLogDirectory,
+                 &EV::Version,
+                 &EV::ServiceName,
+                 &EV::Environment,
+                 &EV::Site,
+                 &EV::UploadInterval,
+                 &EV::AgentUrl,
+                 &EV::AgentHost,
+                 &EV::AgentPort,
+                 &EV::NamedPipeName,
+                 &EV::ApiKey,
+                 &EV::Hostname,
+                 &EV::Tags,
+                 &EV::GitRepositoryUrl,
+                 &EV::GitCommitSha,
+                 &EV::NativeFramesEnabled,
+                 &EV::CpuProfilingEnabled,
+                 &EV::WallTimeProfilingEnabled,
+                 &EV::ExceptionProfilingEnabled,
+                 &EV::AllocationProfilingEnabled,
+                 &EV::DeprecatedContentionProfilingEnabled,
+                 &EV::LockContentionProfilingEnabled,
+                 &EV::GCProfilingEnabled,
+                 &EV::HeapProfilingEnabled,
+                 &EV::HeapHandleLimit,
+                 &EV::ExceptionSampleLimit,
+                 &EV::AllocationSampleLimit,
+                 &EV::ContentionSampleLimit,
+                 &EV::ContentionDurationThreshold,
+                 &EV::CpuWallTimeSamplingRate,
+                 &EV::WalltimeThreadsThreshold,
+                 &EV::CpuTimeThreadsThreshold,
+                 &EV::CodeHotspotsThreadsThreshold,
+                 &EV::TimestampsAsLabelEnabled,
+                 &EV::ProfilesOutputDir,
+                 &EV::DevelopmentConfiguration,
+                 &EV::Agentless,
+                 &EV::CoreMinimumOverride,
+                 &EV::AllocationRecorderEnabled,
+                 &EV::DebugInfoEnabled,
+                 &EV::GcLifecycleEventsSkipProcessing,
+                 &EV::GcThreadsCpuTimeInternalEnabled,
+                 &EV::GcThreadsCpuTimeEnabled,
+                 &EV::InternalMetricsEnabled,
+                 &EV::ThreadLifetimeInternalEnabled,
+                 &EV::ThreadLifetimeEnabled,
+                 &EV::SystemCallsShieldEnabled,
+                 &EV::EtwEnabled,
+                 &EV::ManagedActivationEnabled,
+                 &EV::SsiDeployed,
+                 &EV::EtwLoggingEnabled,
+                 &EV::EtwReplayEndpoint,
+                 &EV::CpuProfilerType,
+                 &EV::CpuProfilingInterval,
+                 &EV::SsiLongLivedThreshold,
+                 &EV::HttpProfilingInternalEnabled,
+                 &EV::HttpProfilingEnabled,
+                 &EV::HttpRequestDurationThreshold,
+                 &EV::HeapSnapshotEnabled,
+                 &EV::HeapSnapshotInterval,
+                 &EV::HeapSnapshotCheckInterval,
+                 &EV::HeapSnapshotMemoryPressureThreshold,
+                 &EV::HeapSnapshotSkipTraversal,
+                 &EV::HeapSnapshotReferenceTreeFormat,
+                 &EV::MemoryFootprintEnabled,
+                 &EV::EnableProfilerArchitectureArm64,
+                 &EV::ForceHttpSampling,
+                 &EV::TestHeapSnapshotInterval,
+                 &EV::LibrariesInfoCacheStartTimeout,
+                 &EV::WatcherStartTimeout,
+                 &EV::CIVisibilityEnabled,
+                 &EV::InternalCIVisibilitySpanId,
+                 &EV::WaitHandleProfilingEnabled,
+                 &EV::UseManagedCodeCache,
+                 &_injectForce,
+                 &_telemetryForwarderPath})
         {
-            if (shared::EnvironmentExist(variable_to_save))
-            {
-                _variables.push_back(make_tuple(variable_to_save, shared::GetEnvironmentValue(variable_to_save)));
-                unsetenv(variable_to_save);
-            }
+            _isolatedVariables.push_back(std::make_unique<ScopedEnvVar>(*variable));
         }
     }
 
-    ~ConfigurationTest() override
-    {
-        for (auto&& variable_to_restore : _variables)
-        {
-            setenv(std::get<0>(variable_to_restore), std::get<1>(variable_to_restore));
-        }
-    }
+private:
+    inline static const shared::WSTRING _injectForce = WStr("DD_INJECT_FORCE");
+    inline static const shared::WSTRING _telemetryForwarderPath = WStr("DD_TELEMETRY_FORWARDER_PATH");
+
+    std::vector<std::unique_ptr<ScopedEnvVar>> _isolatedVariables;
 };
 
-TEST_F(ConfigurationTest, CheckIfDebugLogIsNotEnabledWhenVariableIsNotSet)
+// ---------------------------------------------------------------------------------------------------------------------
+// Table-driven cases: the environment to set up, and the check done on the resulting Configuration.
+// ---------------------------------------------------------------------------------------------------------------------
+
+struct EnvSetting
 {
-    unsetenv(EnvironmentVariables::DebugLogEnabled);
-    auto configuration = Configuration{};
-    ASSERT_FALSE(configuration.IsDebugLogEnabled());
+    const shared::WSTRING* name;
+    std::optional<shared::WSTRING> value; // std::nullopt means: make sure the variable is not set
+};
+
+using ConfigurationCheck = std::function<void(const Configuration&)>;
+
+struct ConfigurationCase
+{
+    std::string name;
+    std::vector<EnvSetting> environment;
+    ConfigurationCheck check;
+};
+
+// Prints the name of the case instead of the bytes of the object when a test fails
+static void PrintTo(const ConfigurationCase& configurationCase, std::ostream* os)
+{
+    *os << configurationCase.name;
 }
 
-TEST_F(ConfigurationTest, CheckIfDebugLogIsEnabledWhenEnvVariableIsSetToTrue)
+static EnvSetting Set(const shared::WSTRING& name, shared::WSTRING value)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DebugLogEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_TRUE(configuration.IsDebugLogEnabled());
+    return {&name, std::move(value)};
 }
 
-TEST_F(ConfigurationTest, CheckIfDebugLogIsEnabledWhenEnvVariableIsSetToFalse)
+static EnvSetting Unset(const shared::WSTRING& name)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DebugLogEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_FALSE(configuration.IsDebugLogEnabled());
+    return {&name, std::nullopt};
 }
 
-TEST_F(ConfigurationTest, CheckIfDebugLogIsEnabledWhenEnvVariableIsSetEmptyString)
+// The configuration value (returned by the getter) must be equal to the expected one
+template <typename Getter, typename Expected>
+static ConfigurationCheck Expect(Getter getter, Expected expected)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DebugLogEnabled, WStr(""));
-    auto configuration = Configuration{};
-    ASSERT_FALSE(configuration.IsDebugLogEnabled());
+    return [getter, expected](const Configuration& configuration) {
+        ASSERT_THAT(std::invoke(getter, configuration), ::testing::Eq(expected));
+    };
 }
 
-TEST_F(ConfigurationTest, CheckIfDebugLogIsEnabledWhenInDev)
+// The configuration value (returned by the getter) must match the given matcher
+template <typename Getter, typename Matcher>
+static ConfigurationCheck ExpectThat(Getter getter, Matcher matcher)
 {
-    unsetenv(EnvironmentVariables::DebugLogEnabled);
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DevelopmentConfiguration, WStr("1"));
-
-    auto configuration = Configuration{};
-    ASSERT_TRUE(configuration.IsDebugLogEnabled());
+    return [getter, matcher](const Configuration& configuration) {
+        ASSERT_THAT(std::invoke(getter, configuration), matcher);
+    };
 }
 
-TEST_F(ConfigurationTest, CheckIfNativeFramesIsEnabledWhenEnvVariableIsSetToTrue)
+// Builds a test name with only characters allowed by gtest: "DD_VALUE" -> "Value", "-1" -> "Minus1", "" -> "Empty"
+static std::string ToTestNamePart(const char* value)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::NativeFramesEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_TRUE(configuration.IsNativeFramesEnabled());
+    if (value == nullptr)
+    {
+        return "Unset";
+    }
+
+    if (*value == '\0')
+    {
+        return "Empty";
+    }
+
+    std::string result;
+    for (const char* c = value; *c != '\0'; ++c)
+    {
+        if (*c == '-')
+        {
+            result += "Minus";
+        }
+        else if (*c == '.')
+        {
+            result += "Point";
+        }
+        else
+        {
+            result += std::isalnum(static_cast<unsigned char>(*c)) ? *c : '_';
+        }
+    }
+    return result;
 }
 
-TEST_F(ConfigurationTest, CheckIfNativeFramesIsEnabledWhenEnvVariableIsSetToFalse)
+// One case per row: the variable is set to the row's value (nullptr = not set) and the getter must return the expected value
+template <typename Expected, typename Getter>
+static void AddValueCases(
+    std::vector<ConfigurationCase>& cases,
+    const std::string& setting,
+    const shared::WSTRING& variable,
+    Getter getter,
+    std::initializer_list<std::pair<const char*, Expected>> rows)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::NativeFramesEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_FALSE(configuration.IsNativeFramesEnabled());
+    for (auto const& [value, expected] : rows)
+    {
+        auto environment = (value == nullptr) ? Unset(variable) : Set(variable, shared::ToWSTRING(std::string(value)));
+        cases.push_back({setting + "_" + ToTestNamePart(value), {environment}, Expect(getter, expected)});
+    }
 }
 
-TEST_F(ConfigurationTest, CheckIfNativeFramesIsEnabledWhenEnvVariableIsSetEmptyString)
+static std::string CaseName(const testing::TestParamInfo<ConfigurationCase>& info)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::NativeFramesEnabled, WStr(""));
-    auto configuration = Configuration{};
-    ASSERT_FALSE(configuration.IsNativeFramesEnabled());
+    return info.param.name;
 }
 
-TEST_F(ConfigurationTest, CheckIfNativeFramesIsEnabledWhenVariableIsNotSet)
+class ConfigurationCaseTest : public ConfigurationTest, public testing::WithParamInterface<ConfigurationCase>
 {
-    unsetenv(EnvironmentVariables::NativeFramesEnabled);
-    auto configuration = Configuration{};
-    ASSERT_FALSE(configuration.IsNativeFramesEnabled());
+protected:
+    void ApplyEnvironmentAndCheck()
+    {
+        std::vector<std::unique_ptr<ScopedEnvVar>> variables;
+        for (auto const& setting : GetParam().environment)
+        {
+            if (setting.value.has_value())
+            {
+                variables.push_back(std::make_unique<ScopedEnvVar>(*setting.name, *setting.value));
+            }
+            else
+            {
+                variables.push_back(std::make_unique<ScopedEnvVar>(*setting.name));
+            }
+        }
+
+        auto configuration = Configuration{};
+        GetParam().check(configuration);
+    }
+};
+} // namespace
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Boolean settings: not set -> default, "1" -> enabled value, "0" -> false.
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace {
+struct BoolSetting
+{
+    const char* name;
+    const shared::WSTRING& variable;
+    bool (Configuration::*getter)() const;
+    bool defaultValue;
+    bool enabledValue;
+    // when not null, 'variable' takes over this internal variable
+    const shared::WSTRING* internalVariable;
+};
+} // namespace
+
+// clang-format off
+static const BoolSetting BoolSettings[] = {
+    {"DebugLog",                     EV::DebugLogEnabled,                &Configuration::IsDebugLogEnabled,                false,   true,    nullptr},
+    {"NativeFrames",                 EV::NativeFramesEnabled,            &Configuration::IsNativeFramesEnabled,            false,   true,    nullptr},
+    {"ExceptionProfiling",           EV::ExceptionProfilingEnabled,      &Configuration::IsExceptionProfilingEnabled,      true,    true,    nullptr},
+    {"ContentionProfiling",          EV::LockContentionProfilingEnabled, &Configuration::IsContentionProfilingEnabled,     true,    true,    nullptr},
+    {"CpuProfiling",                 EV::CpuProfilingEnabled,            &Configuration::IsCpuProfilingEnabled,            true,    true,    nullptr},
+    {"AllocationProfiling",          EV::AllocationProfilingEnabled,     &Configuration::IsAllocationProfilingEnabled,     false,   true,    nullptr},
+    {"TimestampAsLabel",             EV::TimestampsAsLabelEnabled,       &Configuration::IsTimestampsAsLabelEnabled,       true,    true,    nullptr},
+    {"GarbageCollectionProfiling",   EV::GCProfilingEnabled,             &Configuration::IsGarbageCollectionProfilingEnabled, true, true,    nullptr},
+    {"GcLifecycleEventsSkipped",     EV::GcLifecycleEventsSkipProcessing, &Configuration::IsGcLifecycleEventsProcessingSkipped, false, true, nullptr},
+    {"HeapProfiling",                EV::HeapProfilingEnabled,           &Configuration::IsHeapProfilingEnabled,           false,   true,    nullptr},
+    {"DebugInfo",                    EV::DebugInfoEnabled,               &Configuration::IsDebugInfoEnabled,               false,   true,    nullptr},
+    {"GcThreadsCpuTime",             EV::GcThreadsCpuTimeEnabled,        &Configuration::IsGcThreadsCpuTimeEnabled,        true,    true,    &EV::GcThreadsCpuTimeInternalEnabled},
+    {"ThreadLifetime",               EV::ThreadLifetimeEnabled,          &Configuration::IsThreadLifetimeEnabled,          true,    true,    &EV::ThreadLifetimeInternalEnabled},
+    {"SystemCallsShield",            EV::SystemCallsShieldEnabled,       &Configuration::IsSystemCallsShieldEnabled,       IsLinux, IsLinux, nullptr}, // disabled on the other platforms, even when asked
+    {"CIVisibility",                 EV::CIVisibilityEnabled,            &Configuration::IsCIVisibilityEnabled,            false,   true,    nullptr},
+    {"Etw",                          EV::EtwEnabled,                     &Configuration::IsEtwEnabled,                     !IsLinux, !IsLinux, nullptr},
+    {"EtwLogging",                   EV::EtwLoggingEnabled,              &Configuration::IsEtwLoggingEnabled,              false,   !IsLinux, nullptr},
+    {"HttpProfiling",                EV::HttpProfilingEnabled,           &Configuration::IsHttpProfilingEnabled,           false,   true,    &EV::HttpProfilingInternalEnabled},
+    {"ForceHttpSampling",            EV::ForceHttpSampling,              &Configuration::ForceHttpSampling,                false,   true,    nullptr},
+    {"WaitHandleProfiling",          EV::WaitHandleProfilingEnabled,     &Configuration::IsWaitHandleProfilingEnabled,     false,   true,    nullptr},
+    {"HeapSnapshot",                 EV::HeapSnapshotEnabled,            &Configuration::IsHeapSnapshotEnabled,            false,   true,    nullptr},
+    {"HeapSnapshotSkipTraversal",    EV::HeapSnapshotSkipTraversal,      &Configuration::IsHeapSnapshotSkipTraversal,      false,   true,    nullptr},
+    {"MemoryFootprint",              EV::MemoryFootprintEnabled,         &Configuration::IsMemoryFootprintEnabled,         false,   true,    nullptr},
+    {"UseManagedCodeCache",          EV::UseManagedCodeCache,            &Configuration::UseManagedCodeCache,              IsArm64, true,    nullptr},
+};
+// clang-format on
+
+static std::vector<ConfigurationCase> BoolCases()
+{
+    std::vector<ConfigurationCase> cases;
+
+    for (auto const& setting : BoolSettings)
+    {
+        AddValueCases<bool>(cases, setting.name, setting.variable, setting.getter, {{nullptr, setting.defaultValue}, {"1", setting.enabledValue}, {"0", false}});
+
+        if (setting.internalVariable != nullptr)
+        {
+            // the public variable takes over the internal one, which is used only when the public one is not set
+            auto const name = std::string(setting.name);
+            cases.push_back({name + "_EnabledTakesOverInternal", {Set(setting.variable, WStr("1")), Set(*setting.internalVariable, WStr("0"))}, Expect(setting.getter, true)});
+            cases.push_back({name + "_DisabledTakesOverInternal", {Set(setting.variable, WStr("0")), Set(*setting.internalVariable, WStr("1"))}, Expect(setting.getter, false)});
+            // Exercise both values: for settings whose default is true, "0" is the non-vacuous check
+            cases.push_back({name + "_InternalEnabledWhenPublicUnset", {Unset(setting.variable), Set(*setting.internalVariable, WStr("1"))}, Expect(setting.getter, true)});
+            cases.push_back({name + "_InternalDisabledWhenPublicUnset", {Unset(setting.variable), Set(*setting.internalVariable, WStr("0"))}, Expect(setting.getter, false)});
+        }
+    }
+
+    // an empty value is not a valid boolean: the default value is used
+    AddValueCases<bool>(cases, "DebugLog", EV::DebugLogEnabled, &Configuration::IsDebugLogEnabled, {{"", false}});
+    AddValueCases<bool>(cases, "NativeFrames", EV::NativeFramesEnabled, &Configuration::IsNativeFramesEnabled, {{"", false}});
+    AddValueCases<bool>(cases, "UseManagedCodeCache", EV::UseManagedCodeCache, &Configuration::UseManagedCodeCache, {{"", IsArm64}});
+
+    // debug logs are enabled by default in development mode
+    cases.push_back({"DebugLog_UnsetInDevelopmentMode", {Unset(EV::DebugLogEnabled), Set(EV::DevelopmentConfiguration, WStr("1"))}, Expect(&Configuration::IsDebugLogEnabled, true)});
+
+    // deprecated variable name for the contention profiling, overridden by the new one
+    cases.push_back({"DeprecatedContentionProfiling_One", {Unset(EV::LockContentionProfilingEnabled), Set(EV::DeprecatedContentionProfilingEnabled, WStr("1"))}, Expect(&Configuration::IsContentionProfilingEnabled, true)});
+    cases.push_back({"DeprecatedContentionProfiling_Zero", {Unset(EV::LockContentionProfilingEnabled), Set(EV::DeprecatedContentionProfilingEnabled, WStr("0"))}, Expect(&Configuration::IsContentionProfilingEnabled, false)});
+    cases.push_back({"ContentionProfiling_ZeroOverridesDeprecatedOne", {Set(EV::LockContentionProfilingEnabled, WStr("0")), Set(EV::DeprecatedContentionProfilingEnabled, WStr("1"))}, Expect(&Configuration::IsContentionProfilingEnabled, false)});
+    cases.push_back({"ContentionProfiling_OneOverridesDeprecatedZero", {Set(EV::LockContentionProfilingEnabled, WStr("1")), Set(EV::DeprecatedContentionProfilingEnabled, WStr("0"))}, Expect(&Configuration::IsContentionProfilingEnabled, true)});
+
+    return cases;
 }
 
-TEST_F(ConfigurationTest, CheckDefaultLogDirectoryWhenVariableIsNotSet)
+class ConfigurationBoolSettingTest : public ConfigurationCaseTest
 {
-    unsetenv(EnvironmentVariables::LogDirectory);
-    auto configuration = Configuration{};
-    auto expectedValue =
+};
+
+TEST_P(ConfigurationBoolSettingTest, ReturnsExpectedValue)
+{
+    ApplyEnvironmentAndCheck();
+}
+
+INSTANTIATE_TEST_SUITE_P(Settings, ConfigurationBoolSettingTest, testing::ValuesIn(BoolCases()), CaseName);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Numeric settings (limits, thresholds, ids, flags).
+// ---------------------------------------------------------------------------------------------------------------------
+
+static std::vector<ConfigurationCase> NumericCases()
+{
+    std::vector<ConfigurationCase> cases;
+
+    AddValueCases<int32_t>(cases, "AgentPort", EV::AgentPort, &Configuration::GetAgentPort, {{nullptr, 8126}, {"4242", 4242}});
+    AddValueCases<double>(cases, "MinimumCores", EV::CoreMinimumOverride, &Configuration::MinimumCores, {{nullptr, 1.0}, {"invalid", 1.0}, {"0.5", 0.5}});
+
+    AddValueCases<int32_t>(cases, "ContentionSampleLimit", EV::ContentionSampleLimit, &Configuration::ContentionSampleLimit, {{"123", 123}});
+    AddValueCases<int32_t>(cases, "ContentionDurationThreshold", EV::ContentionDurationThreshold, &Configuration::ContentionDurationThreshold, {{"123", 123}});
+    AddValueCases<int32_t>(cases, "AllocationSampleLimit", EV::AllocationSampleLimit, &Configuration::AllocationSampleLimit, {{"123", 123}});
+
+    // too small and too large values are clamped
+    AddValueCases<int32_t>(cases, "WalltimeThreadsThreshold", EV::WalltimeThreadsThreshold, &Configuration::WalltimeThreadsThreshold, {{nullptr, 5}, {"1", 5}, {"5000", 64}, {"16", 16}});
+    AddValueCases<int32_t>(cases, "CpuThreadsThreshold", EV::CpuTimeThreadsThreshold, &Configuration::CpuThreadsThreshold, {{nullptr, 64}, {"1", 5}, {"5000", 128}, {"16", 16}});
+    AddValueCases<uint32_t>(cases, "HeapHandleLimit", EV::HeapHandleLimit, &Configuration::GetHeapHandleLimit, {{nullptr, 4096}, {"1", 1024}, {"100000", 16000}, {"8000", 8000}});
+
+    // any combination of the 3 bits (binary, json, benchmark diagnostics), binary being the fallback
+    AddValueCases<uint32_t>(
+        cases, "ReferenceTreeFormat", EV::HeapSnapshotReferenceTreeFormat, &Configuration::GetReferenceTreeFormat,
+        {{nullptr, ReferenceTreeFormat_Binary},
+         {"", ReferenceTreeFormat_Binary},
+         {"0", ReferenceTreeFormat_Binary},
+         {"1", ReferenceTreeFormat_Binary},
+         {"2", ReferenceTreeFormat_Json},
+         {"3", ReferenceTreeFormat_Binary | ReferenceTreeFormat_Json},
+         {"4", ReferenceTreeFormat_Binary},
+         {"5", ReferenceTreeFormat_Binary | ReferenceTreeFormat_BenchmarkDiagnostics},
+         {"255", ReferenceTreeFormat_Binary}});
+
+    // the span id is read only when CI Visibility is enabled
+    cases.push_back({"CIVisibilitySpanId_Unset", {Unset(EV::CIVisibilityEnabled), Unset(EV::InternalCIVisibilitySpanId)}, Expect(&Configuration::GetCIVisibilitySpanId, 0ull)});
+    cases.push_back({"CIVisibilitySpanId_Set", {Set(EV::CIVisibilityEnabled, WStr("1")), Set(EV::InternalCIVisibilitySpanId, WStr("12345678909"))}, Expect(&Configuration::GetCIVisibilitySpanId, 12345678909ull)});
+    cases.push_back({"CIVisibilitySpanId_Zero", {Set(EV::CIVisibilityEnabled, WStr("1")), Set(EV::InternalCIVisibilitySpanId, WStr("0"))}, Expect(&Configuration::GetCIVisibilitySpanId, 0ull)});
+
+    return cases;
+}
+
+class ConfigurationNumericSettingTest : public ConfigurationCaseTest
+{
+};
+
+TEST_P(ConfigurationNumericSettingTest, ReturnsExpectedValue)
+{
+    ApplyEnvironmentAndCheck();
+}
+
+INSTANTIATE_TEST_SUITE_P(Settings, ConfigurationNumericSettingTest, testing::ValuesIn(NumericCases()), CaseName);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Duration settings.
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Mirrors Configuration::DefaultLibrariesInfoCacheStartTimeout and Configuration::DefaultWatcherStartTimeout, which are private
+#if defined(DD_SANITIZERS)
+static constexpr auto ExpectedDefaultLibrariesInfoCacheStartTimeout = 10s;
+static constexpr auto ExpectedDefaultWatcherStartTimeout = 10s;
+#else
+static constexpr auto ExpectedDefaultLibrariesInfoCacheStartTimeout = 2s;
+static constexpr auto ExpectedDefaultWatcherStartTimeout = 2s;
+#endif
+
+static std::vector<ConfigurationCase> DurationCases()
+{
+    std::vector<ConfigurationCase> cases;
+    using Seconds = std::chrono::seconds;
+    using Milliseconds = std::chrono::milliseconds;
+    using Nanoseconds = std::chrono::nanoseconds;
+
+    // the upload interval depends on the development mode
+    cases.push_back({"UploadInterval_UnsetInDevelopmentMode", {Unset(EV::UploadInterval), Set(EV::DevelopmentConfiguration, WStr("1"))}, Expect(&Configuration::GetUploadInterval, 20s)});
+    cases.push_back({"UploadInterval_UnsetInNonDevelopmentMode", {Unset(EV::UploadInterval), Set(EV::DevelopmentConfiguration, WStr("0"))}, Expect(&Configuration::GetUploadInterval, 60s)});
+    AddValueCases<Seconds>(cases, "UploadInterval", EV::UploadInterval, &Configuration::GetUploadInterval, {{"200", 200s}});
+
+    // the sampling rates (in milliseconds) have a minimum value
+    AddValueCases<Nanoseconds>(cases, "CpuWallTimeSamplingRate", EV::CpuWallTimeSamplingRate, &Configuration::CpuWallTimeSamplingRate, {{nullptr, 9ms}, {"123", 123ms}, {"1", 5ms}});
+    AddValueCases<Milliseconds>(cases, "CpuProfilingInterval", EV::CpuProfilingInterval, &Configuration::GetCpuProfilingInterval, {{"", 9ms}, {"42", 42ms}, {"1", 9ms}});
+
+    // not parsable and negative values are replaced by the default one
+    AddValueCases<Milliseconds>(cases, "SsiLongLivedThreshold", EV::SsiLongLivedThreshold, &Configuration::GetSsiLongLivedThreshold, {{nullptr, 30'000ms}, {"not_an_int", 30'000ms}, {"42001", 42'001ms}, {"0", 0ms}, {"-1", 30'000ms}});
+    AddValueCases<Milliseconds>(cases, "HttpRequestDurationThreshold", EV::HttpRequestDurationThreshold, &Configuration::GetHttpRequestDurationThreshold, {{nullptr, 50ms}, {"not_an_int", 50ms}, {"456", 456ms}, {"0", 0ms}, {"-1", 50ms}});
+
+    // Deliberately not one of the defaults (4200), so the test fails if the env var is ignored
+    AddValueCases<Milliseconds>(
+        cases, "LibrariesInfoCacheStartTimeout", EV::LibrariesInfoCacheStartTimeout, &Configuration::GetLibrariesInfoCacheStartTimeout,
+        {{nullptr, ExpectedDefaultLibrariesInfoCacheStartTimeout},
+         {"4200", 4200ms},
+         {"not_an_int", ExpectedDefaultLibrariesInfoCacheStartTimeout},
+         {"0", ExpectedDefaultLibrariesInfoCacheStartTimeout},
+         {"-5000", ExpectedDefaultLibrariesInfoCacheStartTimeout}});
+
+    // 0 is meaningful for this timeout: it means "do not wait for the watcher thread", so it must be honored
+    // rather than replaced by the default (see Configuration::ExtractWatcherStartTimeout).
+    AddValueCases<Milliseconds>(
+        cases, "WatcherStartTimeout", EV::WatcherStartTimeout, &Configuration::GetWatcherStartTimeout,
+        {{nullptr, ExpectedDefaultWatcherStartTimeout},
+         {"4200", 4200ms},
+         {"not_an_int", ExpectedDefaultWatcherStartTimeout},
+         {"0", 0ms},
+         {"-5000", ExpectedDefaultWatcherStartTimeout}});
+
+    return cases;
+}
+
+class ConfigurationDurationSettingTest : public ConfigurationCaseTest
+{
+};
+
+TEST_P(ConfigurationDurationSettingTest, ReturnsExpectedValue)
+{
+    ApplyEnvironmentAndCheck();
+}
+
+INSTANTIATE_TEST_SUITE_P(Settings, ConfigurationDurationSettingTest, testing::ValuesIn(DurationCases()), CaseName);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// String, path and tags settings.
+// ---------------------------------------------------------------------------------------------------------------------
+
+static std::vector<ConfigurationCase> StringCases()
+{
+    std::vector<ConfigurationCase> cases;
+    auto const expectedDirectory = fs::path(std::string("MyFolder/WhereIWantIt/ToBe"));
+    auto const directoryValue = shared::ToWSTRING(expectedDirectory.string());
+    auto const defaultLogDirectory =
 #ifdef _WINDOWS
-        WStr("C:\\ProgramData\\Datadog .NET Tracer\\logs");
+        fs::path(std::string("C:\\ProgramData\\Datadog .NET Tracer\\logs"));
 #else
-        WStr("/var/log/datadog/dotnet");
+        fs::path(std::string("/var/log/datadog/dotnet"));
 #endif
-    ASSERT_EQ(expectedValue, configuration.GetLogDirectory());
-}
-
-TEST_F(ConfigurationTest, CheckLogDirectoryWhenVariableIsSet)
-{
-    auto expectedValue = fs::path(WStr("MyFolder/WhereIWantIt/ToBe"));
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::LogDirectory, shared::ToWSTRING(expectedValue.string()));
-    auto configuration = Configuration{};
-    ASSERT_EQ(expectedValue, configuration.GetLogDirectory());
-}
-
-TEST_F(ConfigurationTest, CheckNoDefaultPprofDirectoryWhenVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::ProfilesOutputDir);
-    auto configuration = Configuration{};
-    auto expectedValue = shared::WSTRING();
-    ASSERT_EQ(expectedValue, configuration.GetProfilesOutputDirectory());
-}
-
-TEST_F(ConfigurationTest, CheckProfileDirectoryWhenVariableIsSet)
-{
-    auto expectedValue = fs::path(WStr("MyFolder/WhereIWantIt/ToBe"));
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ProfilesOutputDir, shared::ToWSTRING(expectedValue.string()));
-    auto configuration = Configuration{};
-    ASSERT_EQ(expectedValue, configuration.GetProfilesOutputDirectory());
-}
-
-TEST_F(ConfigurationTest, CheckDefaultUploadIntervalInDevMode)
-{
-    unsetenv(EnvironmentVariables::UploadInterval);
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DevelopmentConfiguration, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_EQ(20s, configuration.GetUploadInterval());
-}
-
-TEST_F(ConfigurationTest, CheckDefaultUploadIntervalInNonDevMode)
-{
-    unsetenv(EnvironmentVariables::UploadInterval);
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DevelopmentConfiguration, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_EQ(60s, configuration.GetUploadInterval());
-}
-
-TEST_F(ConfigurationTest, CheckUploadIntervalWhenVariableIsSet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::UploadInterval, WStr("200"));
-    auto configuration = Configuration{};
-    ASSERT_EQ(200s, configuration.GetUploadInterval());
-}
-
-TEST_F(ConfigurationTest, CheckDefaultSiteInDevMode)
-{
-    unsetenv(EnvironmentVariables::Site);
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DevelopmentConfiguration, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_EQ("datad0g.com", configuration.GetSite());
-}
-
-TEST_F(ConfigurationTest, CheckDefaultSiteInNonDevMode)
-{
-    unsetenv(EnvironmentVariables::Site);
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DevelopmentConfiguration, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_EQ("datadoghq.com", configuration.GetSite());
-}
-
-TEST_F(ConfigurationTest, CheckSiteWhenVariableIsSet)
-{
-    auto expectedValue = WStr("MySite");
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::Site, expectedValue);
-    auto configuration = Configuration{};
-    ASSERT_EQ(shared::ToString(expectedValue), configuration.GetSite());
-}
-
-TEST_F(ConfigurationTest, CheckVersionIfVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::Version);
-    auto configuration = Configuration{};
-    ASSERT_EQ("Unspecified-Version", configuration.GetVersion());
-}
-
-TEST_F(ConfigurationTest, CheckVersionWhenVariableIsSet)
-{
-    auto expectedValue = WStr("MyVersion");
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::Version, expectedValue);
-    auto configuration = Configuration{};
-    ASSERT_EQ(shared::ToString(expectedValue), configuration.GetVersion());
-}
-
-TEST_F(ConfigurationTest, CheckEnvironmentIfVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::Environment);
-    auto configuration = Configuration{};
-    ASSERT_EQ("Unspecified-Environment", configuration.GetEnvironment());
-}
-
-TEST_F(ConfigurationTest, CheckEnvrionmentWhenVariableIsSet)
-{
-    auto expectedValue = WStr("MyEnv");
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::Environment, expectedValue);
-    auto configuration = Configuration{};
-    ASSERT_EQ(shared::ToString(expectedValue), configuration.GetEnvironment());
-}
-
-TEST_F(ConfigurationTest, CheckHostnameIfVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::Hostname);
-    auto configuration = Configuration{};
-    ASSERT_EQ(OpSysTools::GetHostname(), configuration.GetHostname());
-}
-
-TEST_F(ConfigurationTest, CheckHostnameWhenVariableIsSet)
-{
-    auto expectedValue = WStr("Myhost");
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::Environment, expectedValue);
-    auto configuration = Configuration{};
-    ASSERT_EQ(shared::ToString(expectedValue), configuration.GetEnvironment());
-}
-
-TEST_F(ConfigurationTest, CheckAgentUrlIfVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::AgentUrl);
-    auto configuration = Configuration{};
-    ASSERT_EQ("", configuration.GetAgentUrl());
-}
-
-TEST_F(ConfigurationTest, CheckAgentUrlWhenVariableIsSet)
-{
-    auto expectedValue = WStr("MyAgentUrl");
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::AgentUrl, expectedValue);
-    auto configuration = Configuration{};
-    ASSERT_EQ(shared::ToString(expectedValue), configuration.GetAgentUrl());
-}
-
-TEST_F(ConfigurationTest, CheckAgentHostIfVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::AgentHost);
-    auto configuration = Configuration{};
-    ASSERT_EQ("localhost", configuration.GetAgentHost());
-}
-
-TEST_F(ConfigurationTest, CheckAgentHostWhenVariableIsSet)
-{
-    auto expectedValue = WStr("MyAgenthost");
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::AgentHost, expectedValue);
-    auto configuration = Configuration{};
-    ASSERT_EQ(shared::ToString(expectedValue), configuration.GetAgentHost());
-}
-
-TEST_F(ConfigurationTest, CheckAgentPortIfVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::AgentPort);
-    auto configuration = Configuration{};
-    ASSERT_EQ(8126, configuration.GetAgentPort());
-}
-
-TEST_F(ConfigurationTest, CheckAgentPortWhenVariableIsSet)
-{
-    auto expectedValue = WStr("4242");
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::AgentPort, expectedValue);
-    auto configuration = Configuration{};
-    ASSERT_EQ(4242, configuration.GetAgentPort());
-}
-
-TEST_F(ConfigurationTest, CheckApiKeyIfVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::ApiKey);
-    auto configuration = Configuration{};
-    ASSERT_EQ("", configuration.GetApiKey());
-}
-
-TEST_F(ConfigurationTest, CheckApiKeyWhenVariableIsSet)
-{
-    auto expectedValue = WStr("4242XXX");
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ApiKey, expectedValue);
-    auto configuration = Configuration{};
-    ASSERT_EQ(shared::ToString(expectedValue), configuration.GetApiKey());
-}
-
-TEST_F(ConfigurationTest, CheckApplicationNameIfVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::ServiceName);
-    auto configuration = Configuration{};
-    ASSERT_EQ(OpSysTools::GetProcessName(), configuration.GetServiceName());
-}
-
-TEST_F(ConfigurationTest, CheckApplicationNameWhenVariableIsSet)
-{
-    auto expectedValue = WStr("MyApplication");
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ServiceName, expectedValue);
-    auto configuration = Configuration{};
-    ASSERT_EQ(shared::ToString(expectedValue), configuration.GetServiceName());
-}
-
-TEST_F(ConfigurationTest, CheckUserTagsWhenVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::Tags);
-    auto configuration = Configuration{};
-    EXPECT_THAT(configuration.GetUserTags(), ::testing::IsEmpty());
-}
-
-TEST_F(ConfigurationTest, CheckUserTagsWhenVariableIsSet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::Tags, WStr("foo:bar,lab1:val1"));
-    auto configuration = Configuration{};
-    EXPECT_THAT(configuration.GetUserTags(), ::testing::ContainerEq(tags{{"foo", "bar"}, {"lab1", "val1"}}));
-}
-
-TEST_F(ConfigurationTest, CheckUserTagsWhenVariableIsSetWithIncompleteTag)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::Tags, WStr("foo:bar,foobar:barbar,lab1:"));
-    auto configuration = Configuration{};
-    EXPECT_THAT(configuration.GetUserTags(), ::testing::ContainerEq(tags{{"foo", "bar"}, {"foobar", "barbar"}, {"lab1", ""}}));
-}
-
-TEST_F(ConfigurationTest, CheckDefaultMinimumCoresThresholdWhenNoValue)
-{
-    auto configuration = Configuration{};
-    ASSERT_EQ(configuration.MinimumCores(), 1.0);
-}
-
-TEST_F(ConfigurationTest, CheckDefaultMinimumCoresThresholdWhenInvalidValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CoreMinimumOverride, WStr("invalid"));
-    auto configuration = Configuration{};
-    ASSERT_EQ(configuration.MinimumCores(), 1.0);
-}
-
-TEST_F(ConfigurationTest, CheckMinimumCoresThresholdWhenVariableIsSet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CoreMinimumOverride, WStr("0.5"));
-    auto configuration = Configuration{};
-    ASSERT_EQ(configuration.MinimumCores(), 0.5);
-}
-
-TEST_F(ConfigurationTest, CheckExceptionProfilingIsEnabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsExceptionProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckExceptionProfilingIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ExceptionProfilingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsExceptionProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckExceptionProfilingIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ExceptionProfilingEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsExceptionProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckContentionProfilingIsEnabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsContentionProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckContentionProfilingIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::LockContentionProfilingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsContentionProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckContentionProfilingIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::LockContentionProfilingEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsContentionProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckDeprecatedContentionProfilingIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DeprecatedContentionProfilingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsContentionProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckDeprecatedContentionProfilingIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DeprecatedContentionProfilingEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsContentionProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckLockProfilingOverrideContentionEnvVarIfSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar1(EnvironmentVariables::LockContentionProfilingEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::DeprecatedContentionProfilingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsContentionProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckLockProfilingOverrideContentionEnvVarIfSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar1(EnvironmentVariables::LockContentionProfilingEnabled, WStr("1"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::DeprecatedContentionProfilingEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsContentionProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckContentionSampleLimitIfEnvVarSet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ContentionSampleLimit, WStr("123"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.ContentionSampleLimit(), 123);
-}
-
-TEST_F(ConfigurationTest, CheckContentionDurationThresholdIfEnvVarSet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ContentionDurationThreshold, WStr("123"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.ContentionDurationThreshold(), 123);
-}
-
-TEST_F(ConfigurationTest, CheckCpuProfilingIsEnabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsCpuProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckCpuProfilingIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsCpuProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckCpuProfilingIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilingEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsCpuProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckCpuWallTimeSamplingRateIfEnvVarSet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuWallTimeSamplingRate, WStr("123"));
-    auto configuration = Configuration{};
-    auto rate = configuration.CpuWallTimeSamplingRate();
-    ASSERT_THAT(rate, std::chrono::nanoseconds(123000000));
-}
-
-TEST_F(ConfigurationTest, CheckCpuWallTimeSamplingRateIfNotSet)
-{
-    auto configuration = Configuration{};
-    auto rate = configuration.CpuWallTimeSamplingRate();
-    auto count = rate.count();
-    ASSERT_THAT(rate, std::chrono::nanoseconds(9000000));
-}
-
-TEST_F(ConfigurationTest, CheckCpuWallTimeSamplingRateIfTooSmallValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuWallTimeSamplingRate, WStr("1"));
-    auto configuration = Configuration{};
-    auto rate = configuration.CpuWallTimeSamplingRate();
-    auto count = rate.count();
-    ASSERT_THAT(rate, std::chrono::nanoseconds(5000000));
-}
-
-TEST_F(ConfigurationTest, CheckAllocationProfilingIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsAllocationProfilingEnabled(), false);
-}
 
-TEST_F(ConfigurationTest, CheckAllocationProfilingIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::AllocationProfilingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsAllocationProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckAllocationProfilingIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::AllocationProfilingEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsAllocationProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckAllocationSampleLimitIfEnvVarSet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::AllocationSampleLimit, WStr("123"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.AllocationSampleLimit(), 123);
-}
-
-TEST_F(ConfigurationTest, CheckNamedPipeIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    EXPECT_EQ(configuration.GetNamedPipeName(), std::string());
-}
-
-TEST_F(ConfigurationTest, CheckNamedPipePathWhenProvided)
-{
-    std::string expectedPath = R"(\\.\mypipe\comeon)";
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::NamedPipeName, shared::ToWSTRING(expectedPath));
-    auto configuration = Configuration{};
-    EXPECT_EQ(configuration.GetNamedPipeName(), expectedPath);
-}
-
-TEST_F(ConfigurationTest, CheckTimestampAsLabelIsEnabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsTimestampsAsLabelEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckTimestampAsLabelIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::TimestampsAsLabelEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsTimestampsAsLabelEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckTimestampAsLabelIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::TimestampsAsLabelEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsTimestampsAsLabelEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckWallTimeThreadsThresholdIfNoValue)
-{
-    auto configuration = Configuration{};
-    auto threshold = configuration.WalltimeThreadsThreshold();
-    ASSERT_THAT(threshold, 5);
-}
-
-TEST_F(ConfigurationTest, CheckWallTimeThreadsThresholdIfTooSmallValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::WalltimeThreadsThreshold, WStr("1"));
-    auto configuration = Configuration{};
-    auto threshold = configuration.WalltimeThreadsThreshold();
-    ASSERT_THAT(threshold, 5);
-}
-
-TEST_F(ConfigurationTest, CheckWallTimeThreadsThresholdIfTooLargeValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::WalltimeThreadsThreshold, WStr("5000"));
-    auto configuration = Configuration{};
-    auto threshold = configuration.WalltimeThreadsThreshold();
-    ASSERT_THAT(threshold, 64);
-}
-
-TEST_F(ConfigurationTest, CheckWallTimeThreadsThresholdIfCorrectValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::WalltimeThreadsThreshold, WStr("16"));
-    auto configuration = Configuration{};
-    auto threshold = configuration.WalltimeThreadsThreshold();
-    ASSERT_THAT(threshold, 16);
-}
-
-TEST_F(ConfigurationTest, CheckCpuThreadsThresholdIfNoValue)
-{
-    auto configuration = Configuration{};
-    auto threshold = configuration.CpuThreadsThreshold();
-    ASSERT_THAT(threshold, 64);
-}
-
-TEST_F(ConfigurationTest, CheckCpuThreadsThresholdIfTooSmallValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuTimeThreadsThreshold, WStr("1"));
-    auto configuration = Configuration{};
-    auto threshold = configuration.CpuThreadsThreshold();
-    ASSERT_THAT(threshold, 5);
-}
-
-TEST_F(ConfigurationTest, CheckCpuThreadsThresholdIfTooLargeValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuTimeThreadsThreshold, WStr("5000"));
-    auto configuration = Configuration{};
-    auto threshold = configuration.CpuThreadsThreshold();
-    ASSERT_THAT(threshold, 128);
-}
-
-TEST_F(ConfigurationTest, CheckCpuThreadsThresholdIfCorrectValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuTimeThreadsThreshold, WStr("16"));
-    auto configuration = Configuration{};
-    auto threshold = configuration.CpuThreadsThreshold();
-    ASSERT_THAT(threshold, 16);
-}
-
-TEST_F(ConfigurationTest, CheckGarbageCollectionProfilingIsEnabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsGarbageCollectionProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckGarbageCollectionProfilingIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::GCProfilingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsGarbageCollectionProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckGarbageCollectionProfilingIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::GCProfilingEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsGarbageCollectionProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckGcLifecycleEventsProcessingIsNotSkippedByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsGcLifecycleEventsProcessingSkipped(), false);
-}
-
-TEST_F(ConfigurationTest, CheckGcLifecycleEventsProcessingIsSkippedIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::GcLifecycleEventsSkipProcessing, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsGcLifecycleEventsProcessingSkipped(), true);
-}
-
-TEST_F(ConfigurationTest, CheckGcLifecycleEventsProcessingIsNotSkippedIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::GcLifecycleEventsSkipProcessing, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsGcLifecycleEventsProcessingSkipped(), false);
-}
-
-TEST_F(ConfigurationTest, CheckHeapProfilingIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsHeapProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckHeapProfilingIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapProfilingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsHeapProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckHeapProfilingIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapProfilingEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsHeapProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckDebugInfoIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsDebugInfoEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckDebugInfoIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DebugInfoEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsDebugInfoEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckDebugInfoIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::DebugInfoEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsDebugInfoEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckGcThreadsCpuTimeEnabledTakesOverInternal)
-{
-    EnvironmentHelper::EnvironmentVariable ev1(EnvironmentVariables::GcThreadsCpuTimeEnabled, WStr("1"));
-    EnvironmentHelper::EnvironmentVariable ev2(EnvironmentVariables::GcThreadsCpuTimeInternalEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    auto expectedValue = true;
-    ASSERT_THAT(configuration.IsGcThreadsCpuTimeEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckGcThreadsCpuTimeDisabledTakesOverInternal)
-{
-    EnvironmentHelper::EnvironmentVariable ev1(EnvironmentVariables::GcThreadsCpuTimeEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ev2(EnvironmentVariables::GcThreadsCpuTimeInternalEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue = false;
-    ASSERT_THAT(configuration.IsGcThreadsCpuTimeEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckInternalGcThreadsCpuTimeProfilingIsTakenIntoAccount)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::GcThreadsCpuTimeInternalEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue = true;
-    ASSERT_THAT(configuration.IsGcThreadsCpuTimeEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckGcThreadsCpuTimeIsEnabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsGcThreadsCpuTimeEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckGcThreadsCpuTimeIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::GcThreadsCpuTimeEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsGcThreadsCpuTimeEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckGcThreadsCpuTimeIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::GcThreadsCpuTimeEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsGcThreadsCpuTimeEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckThreadLifetimeEnabledTakesOverInternal)
-{
-    EnvironmentHelper::EnvironmentVariable ev1(EnvironmentVariables::ThreadLifetimeEnabled, WStr("1"));
-    EnvironmentHelper::EnvironmentVariable ev2(EnvironmentVariables::ThreadLifetimeInternalEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    auto expectedValue = true;
-    ASSERT_THAT(configuration.IsThreadLifetimeEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckThreadLifetimeDisabledTakesOverInternal)
-{
-    EnvironmentHelper::EnvironmentVariable ev1(EnvironmentVariables::ThreadLifetimeEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ev2(EnvironmentVariables::ThreadLifetimeInternalEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue = false;
-    ASSERT_THAT(configuration.IsThreadLifetimeEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckInternalThreadLifetimeProfilingIsTakenIntoAccount)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ThreadLifetimeInternalEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue = true;
-    ASSERT_THAT(configuration.IsThreadLifetimeEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckThreadLifetimeIsEnabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsThreadLifetimeEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckThreadLifetimeIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ThreadLifetimeEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsThreadLifetimeEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckThreadLifetimeIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ThreadLifetimeEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsThreadLifetimeEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckGitMetadataIfNotSet)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetGitRepositoryUrl(), "");
-    ASSERT_THAT(configuration.GetGitCommitSha(), "");
-}
-
-TEST_F(ConfigurationTest, CheckGitMetadataIfSet)
-{
-    std::string expectedRepoUrl = "http://dotnet";
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::GitRepositoryUrl, shared::ToWSTRING(expectedRepoUrl));
-    std::string expectedCommitSha = "42";
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::GitCommitSha, shared::ToWSTRING(expectedCommitSha));
-
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetGitRepositoryUrl(), expectedRepoUrl);
-    ASSERT_THAT(configuration.GetGitCommitSha(), expectedCommitSha);
-}
-
-TEST_F(ConfigurationTest, CheckSystemCallsShieldIsEnabledByDefault)
-{
-    auto configuration = Configuration{};
-    auto expectedValue =
-#ifdef LINUX
-        true;
-#else
-        false;
-#endif
-    ASSERT_THAT(configuration.IsSystemCallsShieldEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckSystemCallsShieldIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SystemCallsShieldEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue =
-#ifdef LINUX
-        true;
-#else
-        false; // even other platform it's disabled
-#endif
-    ASSERT_THAT(configuration.IsSystemCallsShieldEnabled(), expectedValue);
-}
+    cases.push_back({"LogDirectory_Unset", {Unset(EV::LogDirectory)}, Expect(&Configuration::GetLogDirectory, defaultLogDirectory)});
+    cases.push_back({"LogDirectory_Set", {Set(EV::LogDirectory, directoryValue)}, Expect(&Configuration::GetLogDirectory, expectedDirectory)});
+    cases.push_back({"ProfilesOutputDirectory_Unset", {Unset(EV::ProfilesOutputDir)}, Expect(&Configuration::GetProfilesOutputDirectory, fs::path())});
+    cases.push_back({"ProfilesOutputDirectory_Set", {Set(EV::ProfilesOutputDir, directoryValue)}, Expect(&Configuration::GetProfilesOutputDirectory, expectedDirectory)});
 
-TEST_F(ConfigurationTest, CheckSystemCallsShieldIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SystemCallsShieldEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    auto expectedValue = false;
-    ASSERT_THAT(configuration.IsSystemCallsShieldEnabled(), expectedValue);
-}
+    // the site depends on the development mode
+    cases.push_back({"Site_UnsetInDevelopmentMode", {Unset(EV::Site), Set(EV::DevelopmentConfiguration, WStr("1"))}, Expect(&Configuration::GetSite, "datad0g.com")});
+    cases.push_back({"Site_UnsetInNonDevelopmentMode", {Unset(EV::Site), Set(EV::DevelopmentConfiguration, WStr("0"))}, Expect(&Configuration::GetSite, "datadoghq.com")});
 
-TEST_F(ConfigurationTest, CheckCIVisibilityEnabledDefaultValueIfNotSet)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsCIVisibilityEnabled(), false);
-}
+    AddValueCases<const char*>(cases, "Site", EV::Site, &Configuration::GetSite, {{"MySite", "MySite"}});
+    AddValueCases<const char*>(cases, "Version", EV::Version, &Configuration::GetVersion, {{nullptr, "Unspecified-Version"}, {"MyVersion", "MyVersion"}});
+    AddValueCases<const char*>(cases, "Environment", EV::Environment, &Configuration::GetEnvironment, {{nullptr, "Unspecified-Environment"}, {"MyEnv", "MyEnv"}});
+    AddValueCases<const char*>(cases, "AgentUrl", EV::AgentUrl, &Configuration::GetAgentUrl, {{nullptr, ""}, {"MyAgentUrl", "MyAgentUrl"}});
+    AddValueCases<const char*>(cases, "AgentHost", EV::AgentHost, &Configuration::GetAgentHost, {{nullptr, "localhost"}, {"MyAgenthost", "MyAgenthost"}});
+    AddValueCases<const char*>(cases, "ApiKey", EV::ApiKey, &Configuration::GetApiKey, {{nullptr, ""}, {"4242XXX", "4242XXX"}});
+    AddValueCases<const char*>(cases, "Hostname", EV::Hostname, &Configuration::GetHostname, {{"Myhost", "Myhost"}});
+    AddValueCases<const char*>(cases, "ServiceName", EV::ServiceName, &Configuration::GetServiceName, {{"MyApplication", "MyApplication"}});
 
-TEST_F(ConfigurationTest, CheckCIVisibilityEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CIVisibilityEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsCIVisibilityEnabled(), true);
-}
+    // the default values are computed from the running process
+    cases.push_back({"Hostname_Unset", {Unset(EV::Hostname)}, [](const Configuration& configuration) { ASSERT_EQ(OpSysTools::GetHostname(), configuration.GetHostname()); }});
+    cases.push_back({"ServiceName_Unset", {Unset(EV::ServiceName)}, [](const Configuration& configuration) { ASSERT_EQ(OpSysTools::GetProcessName(), configuration.GetServiceName()); }});
 
-TEST_F(ConfigurationTest, CheckCIVisibilityEnabledIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CIVisibilityEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsCIVisibilityEnabled(), false);
-}
+    AddValueCases<const char*>(cases, "NamedPipeName", EV::NamedPipeName, &Configuration::GetNamedPipeName, {{nullptr, ""}, {R"(\\.\mypipe\comeon)", R"(\\.\mypipe\comeon)"}});
 
-TEST_F(ConfigurationTest, CheckCIVisibilitySpanIdDefaultValueIfNotSet)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetCIVisibilitySpanId(), 0ull);
-}
+    // Windows named pipe paths are not supported on Linux
+    if (!IsLinux)
+    {
+        AddValueCases<const char*>(cases, "EtwReplayEndpoint", EV::EtwReplayEndpoint, &Configuration::GetEtwReplayEndpoint, {{R"(\\.\pipe\DD_ETW_FOR_TEST)", R"(\\.\pipe\DD_ETW_FOR_TEST)"}});
+    }
+    AddValueCases<const char*>(cases, "EtwReplayEndpoint", EV::EtwReplayEndpoint, &Configuration::GetEtwReplayEndpoint, {{nullptr, ""}});
 
-TEST_F(ConfigurationTest, CheckCIVisibilitySpanIdValueIfSet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CIVisibilityEnabled, WStr("1"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::InternalCIVisibilitySpanId, WStr("12345678909"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetCIVisibilitySpanId(), 12345678909ull);
-}
+    cases.push_back({"GitMetadata_Unset", {Unset(EV::GitRepositoryUrl), Unset(EV::GitCommitSha)}, [](const Configuration& configuration) {
+                         ASSERT_THAT(configuration.GetGitRepositoryUrl(), "");
+                         ASSERT_THAT(configuration.GetGitCommitSha(), "");
+                     }});
+    cases.push_back({"GitMetadata_Set", {Set(EV::GitRepositoryUrl, WStr("http://dotnet")), Set(EV::GitCommitSha, WStr("42"))}, [](const Configuration& configuration) {
+                         ASSERT_THAT(configuration.GetGitRepositoryUrl(), "http://dotnet");
+                         ASSERT_THAT(configuration.GetGitCommitSha(), "42");
+                     }});
 
-TEST_F(ConfigurationTest, CheckCIVisibilitySpanIdValueIfSetTo0)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CIVisibilityEnabled, WStr("1"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::InternalCIVisibilitySpanId, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetCIVisibilitySpanId(), 0ull);
-}
+    cases.push_back({"UserTags_Unset", {Unset(EV::Tags)}, ExpectThat(&Configuration::GetUserTags, ::testing::IsEmpty())});
+    cases.push_back({"UserTags_Set", {Set(EV::Tags, WStr("foo:bar,lab1:val1"))}, ExpectThat(&Configuration::GetUserTags, ::testing::ContainerEq(tags{{"foo", "bar"}, {"lab1", "val1"}}))});
+    cases.push_back({"UserTags_SetWithIncompleteTag", {Set(EV::Tags, WStr("foo:bar,foobar:barbar,lab1:"))}, ExpectThat(&Configuration::GetUserTags, ::testing::ContainerEq(tags{{"foo", "bar"}, {"foobar", "barbar"}, {"lab1", ""}}))});
 
-TEST_F(ConfigurationTest, CheckEtwIsEnabledByDefault)
-{
-    auto configuration = Configuration{};
-    auto expectedValue =
-#ifdef LINUX
-        false;
-#else
-        true;
-#endif
-    ASSERT_THAT(configuration.IsEtwEnabled(), expectedValue);
+    return cases;
 }
 
-TEST_F(ConfigurationTest, CheckEtwIsEnabledIfEnvVarSetToTrue)
+class ConfigurationStringSettingTest : public ConfigurationCaseTest
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::EtwEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue =
-#ifdef LINUX
-        false;
-#else
-        true;
-#endif
-    ASSERT_THAT(configuration.IsEtwEnabled(), expectedValue);
-}
+};
 
-TEST_F(ConfigurationTest, CheckEtwIsDisabledIfEnvVarSetToFalse)
+TEST_P(ConfigurationStringSettingTest, ReturnsExpectedValue)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::EtwEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    auto expectedValue = false;
-    ASSERT_THAT(configuration.IsEtwEnabled(), expectedValue);
+    ApplyEnvironmentAndCheck();
 }
 
-TEST_F(ConfigurationTest, CheckEtwReplayEndpointIsEmptyIfEnvVarNotSet)
-{
-    auto configuration = Configuration{};
-    std::string expectedValue = "";
-    ASSERT_THAT(configuration.GetEtwReplayEndpoint(), expectedValue);
-}
+INSTANTIATE_TEST_SUITE_P(Settings, ConfigurationStringSettingTest, testing::ValuesIn(StringCases()), CaseName);
 
-// Windows named pipe paths are not supported on Linux
-#ifndef LINUX
-TEST_F(ConfigurationTest, CheckEtwReplayEndpointIfEnvVarIsSet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::EtwReplayEndpoint, WStr("\\\\.\\pipe\\DD_ETW_FOR_TEST"));
-    auto configuration = Configuration{};
-    std::string expectedValue = "\\\\.\\pipe\\DD_ETW_FOR_TEST";
-    ASSERT_THAT(configuration.GetEtwReplayEndpoint(), expectedValue);
-}
-#endif
+// ---------------------------------------------------------------------------------------------------------------------
+// Single Step Instrumentation and enablement status: several variables with precedence rules, kept as explicit tests.
+// ---------------------------------------------------------------------------------------------------------------------
 
 TEST_F(ConfigurationTest, CheckSsiNotDeployedByDefault)
 {
@@ -936,90 +609,83 @@ TEST_F(ConfigurationTest, CheckSsiNotDeployedByDefault)
 
 TEST_F(ConfigurationTest, CheckSsiIsDeployedIfEnvVarConstainsProfiler)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr("tracer,profiler"));
+    ScopedEnvVar ar(EV::SsiDeployed, WStr("tracer,profiler"));
     auto configuration = Configuration{};
-    auto expectedValue = DeploymentMode::SingleStepInstrumentation;
-    ASSERT_THAT(configuration.GetDeploymentMode(), expectedValue);
+    ASSERT_THAT(configuration.GetDeploymentMode(), DeploymentMode::SingleStepInstrumentation);
 }
 
 TEST_F(ConfigurationTest, CheckSsiIsDeployedIfEnvVarDoesNotContainProfiler)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr("tracer"));
+    ScopedEnvVar ar(EV::SsiDeployed, WStr("tracer"));
     auto configuration = Configuration{};
-    auto expectedValue = DeploymentMode::SingleStepInstrumentation;
-    ASSERT_THAT(configuration.GetDeploymentMode(), expectedValue);
+    ASSERT_THAT(configuration.GetDeploymentMode(), DeploymentMode::SingleStepInstrumentation);
 }
 
 TEST_F(ConfigurationTest, CheckSsiIsDeployedIfEnvVarIsEmpty)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr(""));
+    ScopedEnvVar ar(EV::SsiDeployed, WStr(""));
     auto configuration = Configuration{};
-    auto expectedValue = DeploymentMode::SingleStepInstrumentation;
-    ASSERT_THAT(configuration.GetDeploymentMode(), expectedValue);
+    ASSERT_THAT(configuration.GetDeploymentMode(), DeploymentMode::SingleStepInstrumentation);
 }
 
 TEST_F(ConfigurationTest, CheckSsiIsDeployedIfProfilerEnabledVarIsSetToTrue)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr("profiler,tracer"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ProfilerEnabled, WStr("1"));
+    ScopedEnvVar ar(EV::SsiDeployed, WStr("profiler,tracer"));
+    ScopedEnvVar ar2(EV::ProfilerEnabled, WStr("1"));
     auto configuration = Configuration{};
-    auto expectedValue = DeploymentMode::SingleStepInstrumentation;
-    ASSERT_THAT(configuration.GetDeploymentMode(), expectedValue);
+    ASSERT_THAT(configuration.GetDeploymentMode(), DeploymentMode::SingleStepInstrumentation);
 }
 
 TEST_F(ConfigurationTest, CheckSsiIsDeployedIfProfilerEnabledVarIsEmpty)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr("profiler,tracer"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ProfilerEnabled, WStr(""));
+    ScopedEnvVar ar(EV::SsiDeployed, WStr("profiler,tracer"));
+    ScopedEnvVar ar2(EV::ProfilerEnabled, WStr(""));
     auto configuration = Configuration{};
-    auto expectedValue = DeploymentMode::SingleStepInstrumentation;
-    ASSERT_THAT(configuration.GetDeploymentMode(), expectedValue);
+    ASSERT_THAT(configuration.GetDeploymentMode(), DeploymentMode::SingleStepInstrumentation);
 }
 
 TEST_F(ConfigurationTest, CheckSsiIsDeployedIfProfilerEnabledVarIsSetToFalse)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr("profiler,tracer"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ProfilerEnabled, WStr("0"));
+    ScopedEnvVar ar(EV::SsiDeployed, WStr("profiler,tracer"));
+    ScopedEnvVar ar2(EV::ProfilerEnabled, WStr("0"));
     auto configuration = Configuration{};
-    auto expectedValue = DeploymentMode::SingleStepInstrumentation;
-    ASSERT_THAT(configuration.GetDeploymentMode(), expectedValue);
+    ASSERT_THAT(configuration.GetDeploymentMode(), DeploymentMode::SingleStepInstrumentation);
 }
-
 
 // with Stable Configuration, ALL enablement/SSI decisions are delayed at runtime so by default become disabled
 // Use the DD_PROFILING_MANAGED_ACTIVATION_ENABLED kill switch to test per env vars configuration
 TEST_F(ConfigurationTest, CheckStandbyIfSsiEnabledAndStableConfigurationByDefault)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr("tracer,profiler"));
+    ScopedEnvVar ar(EV::SsiDeployed, WStr("tracer,profiler"));
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::Standby);
 }
 
 TEST_F(ConfigurationTest, CheckStandbyIfSsiEnabledAndStableConfigurationEnabled)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ManagedActivationEnabled, WStr("1"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::SsiDeployed, WStr("tracer,profiler"));
+    ScopedEnvVar ar(EV::ManagedActivationEnabled, WStr("1"));
+    ScopedEnvVar ar2(EV::SsiDeployed, WStr("tracer,profiler"));
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::Standby);
 }
 
 TEST_F(ConfigurationTest, CheckStandbyIfSsiEnvVarDoesNotContainProfilerAndStableConfigurationByDefault)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr("tracer"));
+    ScopedEnvVar ar(EV::SsiDeployed, WStr("tracer"));
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::Standby);
 }
 
 TEST_F(ConfigurationTest, CheckStandbyIfSsiEnvVarEmptyAndStableConfigurationByDefault)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr(""));
+    ScopedEnvVar ar(EV::SsiDeployed, WStr(""));
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::Standby);
 }
 
 TEST_F(ConfigurationTest, CheckSsiIsActivatedIfProfilerEnvVarConstainsAutoAndStableConfigurationByDefault)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ProfilerEnabled, WStr("auto"));
+    ScopedEnvVar ar(EV::ProfilerEnabled, WStr("auto"));
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::Standby);
 }
@@ -1032,706 +698,210 @@ TEST_F(ConfigurationTest, CheckProfilerEnablementIfEnvVarIsNotSetAndStableConfig
 
 TEST_F(ConfigurationTest, CheckProfilerIsDisabledIfEnvVarIsEmptyAndStableConfigurationByDefault)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ProfilerEnabled, WStr("  "));
+    ScopedEnvVar ar(EV::ProfilerEnabled, WStr("  "));
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::Standby);
 }
 
 TEST_F(ConfigurationTest, CheckProfilerEnablementIfEnvVarIsToTrueAndStableConfigurationByDefault)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ProfilerEnabled, WStr("1 ")); // add a space on purpose to ensure that it's correctly parsed
+    ScopedEnvVar ar(EV::ProfilerEnabled, WStr("1 ")); // add a space on purpose to ensure that it's correctly parsed
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::Standby);
 }
 
 TEST_F(ConfigurationTest, CheckProfilerEnablementIfEnvVarIsNotParsableAndStableConfigurationByDefault)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ProfilerEnabled, WStr("not_parsable_ "));
+    ScopedEnvVar ar(EV::ProfilerEnabled, WStr("not_parsable_ "));
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::Standby);
 }
 
 TEST_F(ConfigurationTest, CheckProfilerEnablementIfEnvVarIsToFalseAndStableConfigurationByDefault)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ProfilerEnabled, WStr("  0 ")); // add a space on purpose to ensure that it's correctly parsed
+    ScopedEnvVar ar(EV::ProfilerEnabled, WStr("  0 ")); // add a space on purpose to ensure that it's correctly parsed
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::Standby);
 }
 
 // use the Stable Configuration kill switch to validate per env vars enablement configuration
-TEST_F(ConfigurationTest, CheckNoMoreSupportedSsiActivationModeIfEnvVarConstainsProfiler)
+class ConfigurationEnablementTest : public ConfigurationTest
 {
-#ifdef ARM64
-    EnvironmentHelper::EnvironmentVariable arArm64(EnvironmentVariables::EnableProfilerArchitectureArm64, WStr("1"));
-#endif
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::SsiDeployed, WStr("profiler"));
+protected:
+    ConfigurationEnablementTest() :
+        _killSwitch{EV::ManagedActivationEnabled, WStr("0")}
+    {
+    }
+
+    // the profiler is not enabled by default on ARM64: the architecture must be explicitly enabled
+    void EnableArchitecture()
+    {
+        if constexpr (IsArm64)
+        {
+            _architecture.emplace(EV::EnableProfilerArchitectureArm64, WStr("1"));
+        }
+    }
+
+private:
+    ScopedEnvVar _killSwitch;
+    std::optional<ScopedEnvVar> _architecture;
+};
+
+TEST_F(ConfigurationEnablementTest, CheckNoMoreSupportedSsiActivationModeIfEnvVarConstainsProfiler)
+{
+    EnableArchitecture();
+    ScopedEnvVar ar(EV::SsiDeployed, WStr("profiler"));
     auto configuration = Configuration{};
-    auto expectedValue = EnablementStatus::NotSet;
-    ASSERT_THAT(configuration.GetEnablementStatus(), expectedValue);
+    ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::NotSet);
 }
 
-TEST_F(ConfigurationTest, CheckSsiIsDisableddIfEnvVarDoesNotContainProfiler)
+TEST_F(ConfigurationEnablementTest, CheckSsiIsDisableddIfEnvVarDoesNotContainProfiler)
 {
-#ifdef ARM64
-    EnvironmentHelper::EnvironmentVariable arArm64(EnvironmentVariables::EnableProfilerArchitectureArm64, WStr("1"));
-#endif
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::SsiDeployed, WStr("tracer"));
+    EnableArchitecture();
+    ScopedEnvVar ar(EV::SsiDeployed, WStr("tracer"));
     auto configuration = Configuration{};
-    auto expectedValue = EnablementStatus::NotSet;
-    ASSERT_THAT(configuration.GetEnablementStatus(), expectedValue);
+    ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::NotSet);
 }
 
-TEST_F(ConfigurationTest, CheckSsiIsDisabledIfEnvVarIsEmpty)
+TEST_F(ConfigurationEnablementTest, CheckSsiIsDisabledIfEnvVarIsEmpty)
 {
-#ifdef ARM64
-    EnvironmentHelper::EnvironmentVariable arArm64(EnvironmentVariables::EnableProfilerArchitectureArm64, WStr("1"));
-#endif
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::SsiDeployed, WStr(""));
+    EnableArchitecture();
+    ScopedEnvVar ar(EV::SsiDeployed, WStr(""));
     auto configuration = Configuration{};
-    auto expectedValue = EnablementStatus::NotSet;
-    ASSERT_THAT(configuration.GetEnablementStatus(), expectedValue);
+    ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::NotSet);
 }
 
-TEST_F(ConfigurationTest, CheckSsiIsActivatedIfProfilerEnvVarConstainsAuto)
+TEST_F(ConfigurationEnablementTest, CheckSsiIsActivatedIfProfilerEnvVarConstainsAuto)
 {
-#ifdef ARM64
-    EnvironmentHelper::EnvironmentVariable arArm64(EnvironmentVariables::EnableProfilerArchitectureArm64, WStr("1"));
-#endif
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ProfilerEnabled, WStr("auto"));
+    EnableArchitecture();
+    ScopedEnvVar ar(EV::ProfilerEnabled, WStr("auto"));
     auto configuration = Configuration{};
-    auto expectedValue = EnablementStatus::Auto;
-    ASSERT_THAT(configuration.GetEnablementStatus(), expectedValue);
+    ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::Auto);
 }
 
-TEST_F(ConfigurationTest, CheckProfilerEnablementIfEnvVarIsNotSet)
+TEST_F(ConfigurationEnablementTest, CheckProfilerEnablementIfEnvVarIsNotSet)
 {
-#ifdef ARM64
-    EnvironmentHelper::EnvironmentVariable arArm64(EnvironmentVariables::EnableProfilerArchitectureArm64, WStr("1"));
-#endif
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
+    EnableArchitecture();
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::NotSet) << "Env var is not set. Profiler enablement should be the default one.";
 }
 
-TEST_F(ConfigurationTest, CheckProfilerIsDisabledIfEnvVarIsEmpty)
+TEST_F(ConfigurationEnablementTest, CheckProfilerIsDisabledIfEnvVarIsEmpty)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ProfilerEnabled, WStr("  "));
+    ScopedEnvVar ar(EV::ProfilerEnabled, WStr("  "));
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::ManuallyDisabled);
 }
 
-TEST_F(ConfigurationTest, CheckProfilerEnablementIfEnvVarIsToTrue)
+TEST_F(ConfigurationEnablementTest, CheckProfilerEnablementIfEnvVarIsToTrue)
 {
-#ifdef ARM64
-    EnvironmentHelper::EnvironmentVariable arArm64(EnvironmentVariables::EnableProfilerArchitectureArm64, WStr("1"));
-#endif
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ProfilerEnabled, WStr("1 ")); // add a space on purpose to ensure that it's correctly parsed
+    EnableArchitecture();
+    ScopedEnvVar ar(EV::ProfilerEnabled, WStr("1 ")); // add a space on purpose to ensure that it's correctly parsed
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::ManuallyEnabled) << "Env var is to 1. Profiler must be enabled.";
 }
 
-TEST_F(ConfigurationTest, CheckProfilerEnablementIfEnvVarIsNotParsable)
+TEST_F(ConfigurationEnablementTest, CheckProfilerEnablementIfEnvVarIsNotParsable)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ProfilerEnabled, WStr("not_parsable_ "));
+    ScopedEnvVar ar(EV::ProfilerEnabled, WStr("not_parsable_ "));
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::ManuallyDisabled) << "Profiler must disabled is value for DD_PROLIFER_ENABLED cannot be converted to bool.";
 }
 
-TEST_F(ConfigurationTest, CheckProfilerEnablementIfEnvVarIsToFalse)
+TEST_F(ConfigurationEnablementTest, CheckProfilerEnablementIfEnvVarIsToFalse)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ProfilerEnabled, WStr("  0 ")); // add a space on purpose to ensure that it's correctly parsed
+    ScopedEnvVar ar(EV::ProfilerEnabled, WStr("  0 ")); // add a space on purpose to ensure that it's correctly parsed
     auto configuration = Configuration{};
     ASSERT_THAT(configuration.GetEnablementStatus(), EnablementStatus::ManuallyDisabled) << "Env var is to 0. Profiler must be disabled.";
 }
 
-TEST_F(ConfigurationTest, CheckEtwLoggingIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsEtwLoggingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckEtwLoggingIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::EtwLoggingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue =
-#ifdef LINUX
-        false;
-#else
-        true;
-#endif
-    ASSERT_THAT(configuration.IsEtwLoggingEnabled(), expectedValue);
-}
+// ---------------------------------------------------------------------------------------------------------------------
+// CPU profiler type: depends on the platform and on the available slots of the signal queue.
+// ---------------------------------------------------------------------------------------------------------------------
 
 // The signal queue is a host-wide resource shared by every process of the same user, so the cases
 // checking how the environment variable is parsed pass a headroom large enough to never trigger the
 // fallback, whatever state the machine running the tests is in.
 static constexpr std::optional<std::uint64_t> PlentyOfSignalQueueSlots = 10 * Configuration::MinimumFreeSignalQueueSlots;
 
+#ifdef _WINDOWS
+static constexpr auto DefaultCpuProfilerType = CpuProfilerType::ManualCpuTime;
+#else
+static constexpr auto DefaultCpuProfilerType = CpuProfilerType::TimerCreate;
+#endif
+#ifdef LINUX
+static constexpr auto TimerCreateRequestedCpuProfilerType = CpuProfilerType::TimerCreate;
+#else
+static constexpr auto TimerCreateRequestedCpuProfilerType = CpuProfilerType::ManualCpuTime;
+#endif
+
 TEST_F(ConfigurationTest, CheckDefaultCpuProfilerType)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilerType, WStr(""));
-    auto expected =
-#ifdef _WINDOWS
-        CpuProfilerType::ManualCpuTime;
-#else
-        CpuProfilerType::TimerCreate;
-#endif
-    ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, PlentyOfSignalQueueSlots), expected);
+    ScopedEnvVar ar(EV::CpuProfilerType, WStr(""));
+    ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, PlentyOfSignalQueueSlots), DefaultCpuProfilerType);
 }
 
 TEST_F(ConfigurationTest, CheckDefaultCpuProfilerTypeWhenEnvVarNotSet)
 {
-    auto expected =
-#ifdef _WINDOWS
-        CpuProfilerType::ManualCpuTime;
-#else
-        CpuProfilerType::TimerCreate;
-#endif
-    ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, PlentyOfSignalQueueSlots), expected);
+    ScopedEnvVar ar(EV::CpuProfilerType);
+    ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, PlentyOfSignalQueueSlots), DefaultCpuProfilerType);
 }
 
 TEST_F(ConfigurationTest, CheckUnknownCpuProfilerType)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilerType, WStr("UnknownCpuProfilerType"));
-    auto expected =
-#ifdef _WINDOWS
-        CpuProfilerType::ManualCpuTime;
-#else
-        CpuProfilerType::TimerCreate;
-#endif
-    ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, PlentyOfSignalQueueSlots), expected);
+    ScopedEnvVar ar(EV::CpuProfilerType, WStr("UnknownCpuProfilerType"));
+    ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, PlentyOfSignalQueueSlots), DefaultCpuProfilerType);
 }
 
 TEST_F(ConfigurationTest, CheckManualCpuProfilerType)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilerType, WStr("ManualCpuTime"));
+    ScopedEnvVar ar(EV::CpuProfilerType, WStr("ManualCpuTime"));
     ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, PlentyOfSignalQueueSlots), CpuProfilerType::ManualCpuTime);
 }
 
 TEST_F(ConfigurationTest, CheckTimerCreateCpuProfilerType)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilerType, WStr("TimerCreate"));
-    auto expected =
-#ifdef LINUX
-        CpuProfilerType::TimerCreate;
-#else
-        CpuProfilerType::ManualCpuTime;
-#endif
-    ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, PlentyOfSignalQueueSlots), expected);
+    ScopedEnvVar ar(EV::CpuProfilerType, WStr("TimerCreate"));
+    ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, PlentyOfSignalQueueSlots), TimerCreateRequestedCpuProfilerType);
 }
 
 #ifdef LINUX
 TEST_F(ConfigurationTest, CheckCpuProfilerTypeFallsBackWhenSignalQueueIsTooSmall)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilerType, WStr("TimerCreate"));
+    ScopedEnvVar ar(EV::CpuProfilerType, WStr("TimerCreate"));
     auto availableSlots = Configuration::MinimumFreeSignalQueueSlots - 1;
     ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, availableSlots), CpuProfilerType::ManualCpuTime);
 }
 
 TEST_F(ConfigurationTest, CheckCpuProfilerTypeFallsBackWhenSignalQueueIsExhausted)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilerType, WStr("TimerCreate"));
+    ScopedEnvVar ar(EV::CpuProfilerType, WStr("TimerCreate"));
     ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, 0), CpuProfilerType::ManualCpuTime);
 }
 
 TEST_F(ConfigurationTest, CheckCpuProfilerTypeIsKeptWhenSignalQueueIsJustLargeEnough)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilerType, WStr("TimerCreate"));
+    ScopedEnvVar ar(EV::CpuProfilerType, WStr("TimerCreate"));
     auto availableSlots = Configuration::MinimumFreeSignalQueueSlots;
     ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, availableSlots), CpuProfilerType::TimerCreate);
 }
 
 TEST_F(ConfigurationTest, CheckCpuProfilerTypeToManualWhenSignalQueueIsUnknown)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilerType, WStr("TimerCreate"));
+    ScopedEnvVar ar(EV::CpuProfilerType, WStr("TimerCreate"));
     ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, std::nullopt), CpuProfilerType::ManualCpuTime);
 }
 
 // No timer is ever created when CPU profiling is off, so there is nothing to fall back from.
 TEST_F(ConfigurationTest, CheckCpuProfilerTypeIsKeptWhenCpuProfilingIsDisabled)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilerType, WStr("TimerCreate"));
+    ScopedEnvVar ar(EV::CpuProfilerType, WStr("TimerCreate"));
     ASSERT_THAT(Configuration::ExtractCpuProfilerType(false, 0), CpuProfilerType::TimerCreate);
 }
 
 TEST_F(ConfigurationTest, CheckManualCpuProfilerTypeIsKeptWhenSignalQueueIsExhausted)
 {
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilerType, WStr("ManualCpuTime"));
+    ScopedEnvVar ar(EV::CpuProfilerType, WStr("ManualCpuTime"));
     ASSERT_THAT(Configuration::ExtractCpuProfilerType(true, 0), CpuProfilerType::ManualCpuTime);
 }
 #endif
-
-TEST_F(ConfigurationTest, CheckDefaultCpuProfilingInterval)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilingInterval, WStr(""));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetCpuProfilingInterval(), 9ms);
-}
-
-TEST_F(ConfigurationTest, CheckCpuProfilingIntervalSetInEnvVar)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilingInterval, WStr("42"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetCpuProfilingInterval(), 42ms);
-}
-
-TEST_F(ConfigurationTest, CheckCpuProfilingIntervalIsNotBelowDefault)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::CpuProfilingInterval, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetCpuProfilingInterval(), 9ms);
-}
-
-TEST_F(ConfigurationTest, CheckLongLivedThresholdWhenEnvVarNotSet)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetSsiLongLivedThreshold(), 30'000ms);
-}
-
-TEST_F(ConfigurationTest, CheckLongLivedThresholdWhenEnvVarNotParsable)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiLongLivedThreshold, WStr("not_an_int"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetSsiLongLivedThreshold(), 30'000ms);
-}
-
-TEST_F(ConfigurationTest, CheckLongLivedThresholdWhenEnvVarIsCorrectlySet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiLongLivedThreshold, WStr("42001"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetSsiLongLivedThreshold(), 42'001ms);
-}
-
-TEST_F(ConfigurationTest, CheckLongLivedThresholdIsSetToZero)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiLongLivedThreshold, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetSsiLongLivedThreshold(), 0ms);
-}
-
-TEST_F(ConfigurationTest, CheckLongLivedThresholdIsDefaultIfSetToNegativeValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiLongLivedThreshold, WStr("-1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetSsiLongLivedThreshold(), 30'000ms);
-}
-
-TEST_F(ConfigurationTest, CheckHttpRequestThresholdWhenEnvVarNotSet)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetHttpRequestDurationThreshold(), 50ms);
-}
-
-TEST_F(ConfigurationTest, CheckHttpRequestThresholdWhenEnvVarNotParsable)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HttpRequestDurationThreshold, WStr("not_an_int"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetHttpRequestDurationThreshold(), 50ms);
-}
-
-TEST_F(ConfigurationTest, CheckHttpRequestThresholdWhenEnvVarIsCorrectlySet)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HttpRequestDurationThreshold, WStr("456"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetHttpRequestDurationThreshold(), 456ms);
-}
-
-TEST_F(ConfigurationTest, CheckHttpRequestThresholdIsSetToZero)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HttpRequestDurationThreshold, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetHttpRequestDurationThreshold(), 0ms);
-}
-
-TEST_F(ConfigurationTest, CheckHttpRequestThresholdIsDefaultIfSetToNegativeValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HttpRequestDurationThreshold, WStr("-1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetHttpRequestDurationThreshold(), 50ms);
-}
-
-TEST_F(ConfigurationTest, CheckHttpProfilingIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    auto expectedValue = false;
-    ASSERT_THAT(configuration.IsHttpProfilingEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckHttpProfilingIsDisabledIfEnvVarIsDisabled)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HttpProfilingEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    auto expectedValue = false;
-    ASSERT_THAT(configuration.IsHttpProfilingEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckHttpProfilingIsEnabledIfEnvVarIsEnabled)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HttpProfilingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue = true;
-    ASSERT_THAT(configuration.IsHttpProfilingEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckHttpProfilingEnabledTakesOverInternal)
-{
-    EnvironmentHelper::EnvironmentVariable ev1(EnvironmentVariables::HttpProfilingEnabled, WStr("1"));
-    EnvironmentHelper::EnvironmentVariable ev2(EnvironmentVariables::HttpProfilingInternalEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    auto expectedValue = true;
-    ASSERT_THAT(configuration.IsHttpProfilingEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckHttpProfilingdisabledTakesOverInternal)
-{
-    EnvironmentHelper::EnvironmentVariable ev1(EnvironmentVariables::HttpProfilingEnabled, WStr("0"));
-    EnvironmentHelper::EnvironmentVariable ev2(EnvironmentVariables::HttpProfilingInternalEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue = false;
-    ASSERT_THAT(configuration.IsHttpProfilingEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckInternalHttpProfilingIsTakenIntoAccount)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HttpProfilingInternalEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue = true;
-    ASSERT_THAT(configuration.IsHttpProfilingEnabled(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckForceHttpSamplingIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    auto expectedValue = false;
-    ASSERT_THAT(configuration.ForceHttpSampling(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckForceHttpSamplingIsDisabledIfEnvVarIsDisabled)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ForceHttpSampling, WStr("0"));
-    auto configuration = Configuration{};
-    auto expectedValue = false;
-    ASSERT_THAT(configuration.ForceHttpSampling(), expectedValue);
-}
-
-TEST_F(ConfigurationTest, CheckForceHttpSamplingIsEnabledIfEnvVarIsEnabled)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ForceHttpSampling, WStr("1"));
-    auto configuration = Configuration{};
-    auto expectedValue = true;
-    ASSERT_THAT(configuration.ForceHttpSampling(), expectedValue);
-}
-
-// Mirrors Configuration::DefaultLibrariesInfoCacheStartTimeout, which is private
-#if defined(DD_SANITIZERS)
-static constexpr auto ExpectedDefaultLibrariesInfoCacheStartTimeout = 10s;
-#else
-static constexpr auto ExpectedDefaultLibrariesInfoCacheStartTimeout = 2s;
-#endif
-
-#if defined(DD_SANITIZERS)
-TEST_F(ConfigurationTest, CheckLibrariesInfoCacheStartTimeoutWhenEnvVarNotSetUnderSanitizers)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetLibrariesInfoCacheStartTimeout(), 10s);
-}
-#else
-TEST_F(ConfigurationTest, CheckLibrariesInfoCacheStartTimeoutWhenEnvVarNotSet)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetLibrariesInfoCacheStartTimeout(), 2s);
-}
-#endif
-
-TEST_F(ConfigurationTest, CheckLibrariesInfoCacheStartTimeoutWhenEnvVarIsCorrectlySet)
-{
-    // Deliberately not one of the defaults, so the test fails if the env var is ignored
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::LibrariesInfoCacheStartTimeout, WStr("4200"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetLibrariesInfoCacheStartTimeout(), 4200ms);
-}
-
-TEST_F(ConfigurationTest, CheckLibrariesInfoCacheStartTimeoutIsDefaultWhenEnvVarIsNotParsable)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::LibrariesInfoCacheStartTimeout, WStr("not_an_int"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetLibrariesInfoCacheStartTimeout(), ExpectedDefaultLibrariesInfoCacheStartTimeout);
-}
-
-TEST_F(ConfigurationTest, CheckLibrariesInfoCacheStartTimeoutIsDefaultWhenEnvVarIsZero)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::LibrariesInfoCacheStartTimeout, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetLibrariesInfoCacheStartTimeout(), ExpectedDefaultLibrariesInfoCacheStartTimeout);
-}
-
-TEST_F(ConfigurationTest, CheckLibrariesInfoCacheStartTimeoutIsDefaultWhenEnvVarIsNegative)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::LibrariesInfoCacheStartTimeout, WStr("-5000"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetLibrariesInfoCacheStartTimeout(), ExpectedDefaultLibrariesInfoCacheStartTimeout);
-}
-
-// Mirrors Configuration::DefaultWatcherStartTimeout, which is private
-#if defined(DD_SANITIZERS)
-static constexpr auto ExpectedDefaultWatcherStartTimeout = 10s;
-#else
-static constexpr auto ExpectedDefaultWatcherStartTimeout = 2s;
-#endif
-
-TEST_F(ConfigurationTest, CheckWatcherStartTimeoutWhenEnvVarNotSet)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetWatcherStartTimeout(), ExpectedDefaultWatcherStartTimeout);
-}
-
-TEST_F(ConfigurationTest, CheckWatcherStartTimeoutWhenEnvVarIsCorrectlySet)
-{
-    // Deliberately not one of the defaults, so the test fails if the env var is ignored
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::WatcherStartTimeout, WStr("4200"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetWatcherStartTimeout(), 4200ms);
-}
-
-TEST_F(ConfigurationTest, CheckWatcherStartTimeoutIsDefaultWhenEnvVarIsNotParsable)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::WatcherStartTimeout, WStr("not_an_int"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetWatcherStartTimeout(), ExpectedDefaultWatcherStartTimeout);
-}
-
-// 0 is meaningful for this timeout: it means "do not wait for the watcher thread", so it must be
-// honored rather than replaced by the default (see Configuration::ExtractWatcherStartTimeout).
-TEST_F(ConfigurationTest, CheckWatcherStartTimeoutIsHonoredWhenEnvVarIsZero)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::WatcherStartTimeout, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetWatcherStartTimeout(), 0ms);
-}
-
-TEST_F(ConfigurationTest, CheckWatcherStartTimeoutIsDefaultWhenEnvVarIsNegative)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::WatcherStartTimeout, WStr("-5000"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetWatcherStartTimeout(), ExpectedDefaultWatcherStartTimeout);
-}
-
-TEST_F(ConfigurationTest, CheckWaitHandleProfilingIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsWaitHandleProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckWaitHandleProfilingIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::WaitHandleProfilingEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsWaitHandleProfilingEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckWaitHandleProfilingIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::WaitHandleProfilingEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsWaitHandleProfilingEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckHeapSnapshotIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsHeapSnapshotEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckHeapSnapshotIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsHeapSnapshotEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckHeapSnapshotIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsHeapSnapshotEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckHeapSnapshotSkipTraversalIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsHeapSnapshotSkipTraversal(), false);
-}
-
-TEST_F(ConfigurationTest, CheckHeapSnapshotSkipTraversalIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotSkipTraversal, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsHeapSnapshotSkipTraversal(), true);
-}
-
-TEST_F(ConfigurationTest, CheckHeapSnapshotSkipTraversalIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotSkipTraversal, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsHeapSnapshotSkipTraversal(), false);
-}
-
-TEST_F(ConfigurationTest, CheckHeapHandleLimitIfNoValue)
-{
-    auto configuration = Configuration{};
-    auto threshold = configuration.GetHeapHandleLimit();
-    ASSERT_THAT(threshold, 4096);
-}
-
-TEST_F(ConfigurationTest, CheckHeapHandleLimitIfTooSmallValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapHandleLimit, WStr("1"));
-    auto configuration = Configuration{};
-    auto threshold = configuration.GetHeapHandleLimit();
-    ASSERT_THAT(threshold, 1024);
-}
-
-TEST_F(ConfigurationTest, CheckHeapHandleLimitIfTooLargeValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapHandleLimit, WStr("100000"));
-    auto configuration = Configuration{};
-    auto threshold = configuration.GetHeapHandleLimit();
-    ASSERT_THAT(threshold, 16000);
-}
-
-TEST_F(ConfigurationTest, CheckHeapHandleLimitIfCorrectValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapHandleLimit, WStr("8000"));
-    auto configuration = Configuration{};
-    auto threshold = configuration.GetHeapHandleLimit();
-    ASSERT_THAT(threshold, 8000);
-}
-
-TEST_F(ConfigurationTest, CheckMemoryFootprintIsDisabledByDefault)
-{
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsMemoryFootprintEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckMemoryFootprintIsEnabledIfEnvVarSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::MemoryFootprintEnabled, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsMemoryFootprintEnabled(), true);
-}
-
-TEST_F(ConfigurationTest, CheckMemoryFootprintIsDisabledIfEnvVarSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::MemoryFootprintEnabled, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.IsMemoryFootprintEnabled(), false);
-}
-
-TEST_F(ConfigurationTest, CheckIfUseManagedCodeCacheIsEnabledWhenEnvVariableIsSetToTrue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::UseManagedCodeCache, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_TRUE(configuration.UseManagedCodeCache());
-}
-
-TEST_F(ConfigurationTest, CheckIfUseManagedCodeCacheIsDisabledWhenEnvVariableIsSetToFalse)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::UseManagedCodeCache, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_FALSE(configuration.UseManagedCodeCache());
-}
-
-TEST_F(ConfigurationTest, CheckIfUseManagedCodeCacheIsDisabledWhenEnvVariableIsSetEmptyString)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::UseManagedCodeCache, WStr(""));
-    auto configuration = Configuration{};
-    #ifdef ARM64
-        ASSERT_TRUE(configuration.UseManagedCodeCache());
-    #else
-        ASSERT_FALSE(configuration.UseManagedCodeCache());
-    #endif
-}
-
-TEST_F(ConfigurationTest, CheckIfUseManagedCodeCacheUsesDefaultWhenVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::UseManagedCodeCache);
-    auto configuration = Configuration{};
-#ifdef ARM64
-    ASSERT_TRUE(configuration.UseManagedCodeCache());
-#else
-    ASSERT_FALSE(configuration.UseManagedCodeCache());
-#endif
-}
-
-TEST_F(ConfigurationTest, CheckReferenceTreeFormatDefaultsToBinaryWhenVariableIsNotSet)
-{
-    unsetenv(EnvironmentVariables::HeapSnapshotReferenceTreeFormat);
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetReferenceTreeFormat(), ReferenceTreeFormat_Binary);
-}
-
-TEST_F(ConfigurationTest, CheckReferenceTreeFormatIsBinaryWhenEnvVarSetToBinary)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotReferenceTreeFormat, WStr("1"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetReferenceTreeFormat(), ReferenceTreeFormat_Binary);
-}
-
-TEST_F(ConfigurationTest, CheckReferenceTreeFormatIsJsonWhenEnvVarSetToJson)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotReferenceTreeFormat, WStr("2"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetReferenceTreeFormat(), ReferenceTreeFormat_Json);
-}
-
-TEST_F(ConfigurationTest, CheckReferenceTreeFormatIsBinaryAndJsonWhenEnvVarSetToThree)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotReferenceTreeFormat, WStr("3"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetReferenceTreeFormat(), ReferenceTreeFormat_Binary | ReferenceTreeFormat_Json);
-}
-
-TEST_F(ConfigurationTest, CheckReferenceTreeFormatFallsBackToBinaryWhenEnvVarSetToZero)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotReferenceTreeFormat, WStr("0"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetReferenceTreeFormat(), ReferenceTreeFormat_Binary);
-}
-
-TEST_F(ConfigurationTest, CheckReferenceTreeFormatFallsBackToBinaryWhenEnvVarSetToInvalidBit)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotReferenceTreeFormat, WStr("4"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetReferenceTreeFormat(), ReferenceTreeFormat_Binary);
-}
-
-TEST_F(ConfigurationTest, CheckReferenceTreeFormatEnablesBenchmarkDiagnosticsWhenCombinedWithOutputFormat)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotReferenceTreeFormat, WStr("5"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetReferenceTreeFormat(), ReferenceTreeFormat_Binary | ReferenceTreeFormat_BenchmarkDiagnostics);
-}
-
-TEST_F(ConfigurationTest, CheckReferenceTreeFormatFallsBackToBinaryWhenEnvVarSetToLargeValue)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotReferenceTreeFormat, WStr("255"));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetReferenceTreeFormat(), ReferenceTreeFormat_Binary);
-}
-
-TEST_F(ConfigurationTest, CheckReferenceTreeFormatFallsBackToBinaryWhenEnvVarSetToEmptyString)
-{
-    EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::HeapSnapshotReferenceTreeFormat, WStr(""));
-    auto configuration = Configuration{};
-    ASSERT_THAT(configuration.GetReferenceTreeFormat(), ReferenceTreeFormat_Binary);
-}
-

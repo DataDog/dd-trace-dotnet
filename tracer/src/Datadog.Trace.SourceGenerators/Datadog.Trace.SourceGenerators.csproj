@@ -12,7 +12,7 @@
   <ItemGroup>
     <PackageReference Include="System.Reflection.Emit" Version="4.7.0" />
     <PackageReference Include="System.Reflection.Emit.Lightweight" Version="4.7.0" />
-    <PackageReference Include="System.Text.Json" Version="10.0.7" PrivateAssets="all" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <!-- YamlReader/EquatableArray live in the Nuke _build project so the native-config

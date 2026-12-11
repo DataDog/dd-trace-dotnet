@@ -688,6 +688,7 @@ namespace Datadog.Profiler.IntegrationTests.Exceptions
 
             var exceptionSamples = run.Profiles.ExceptionSamples();
             exceptionSamples.Should().NotBeEmpty();
+            FinalizerSignalProfilingHelper.AssertNotDisabledForNonSignalProfiler(run);
 
             // this test always succeeds: it is used to display the differences between sampled and real exceptions
             Dictionary<string, int> profiledExceptions = GetProfiledExceptions(exceptionSamples);

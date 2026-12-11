@@ -89,6 +89,9 @@
     <ClCompile Include="AdaptiveSamplerTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="AllocationsProviderTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="OpSysToolsTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
@@ -208,6 +211,9 @@
     <ClCompile Include="CpuSampleProviderTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="GarbageCollectionProvidersTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="CoreLibModuleProviderTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
@@ -259,6 +265,9 @@
       <Filter>Helpers</Filter>
     </ClInclude>
     <ClInclude Include="RuntimeInfoHelper.h">
+      <Filter>Helpers</Filter>
+    </ClInclude>
+    <ClInclude Include="ScopedSampleValuesCount.h">
       <Filter>Helpers</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\SecurityDescriptorHelpers.h" />
