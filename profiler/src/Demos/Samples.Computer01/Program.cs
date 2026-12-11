@@ -47,6 +47,7 @@ namespace Samples.Computer01
         ReferenceChain,  // parameter = scenario number (1-7)
         TieredCompilation,
         FailedAllocations,
+        CollectibleAssemblyUnload,
     }
 
     public class Program
@@ -90,6 +91,7 @@ namespace Samples.Computer01
             // 31: reference chain scenarios
             // 32: tiered compilation hot worker (Tier 1)
             // 33: allocations that fail with a caught OutOfMemoryException (needs a GC heap hard limit)
+            // 34: load, run and unload an assembly in a collectible AssemblyLoadContext, on n threads
             //
             Console.WriteLine($"{Environment.NewLine}Usage:{Environment.NewLine} > {Process.GetCurrentProcess().ProcessName} " +
             $"[--service] [--iterations <number of iterations to execute>] " +

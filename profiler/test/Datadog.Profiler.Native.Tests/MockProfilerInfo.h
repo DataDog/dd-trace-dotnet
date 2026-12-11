@@ -17,7 +17,11 @@
 // must be balanced by a matching Release() before destruction.
 class MockProfilerInfo : public ICorProfilerInfo9 {
 public:
-    MockProfilerInfo() = default;
+    MockProfilerInfo() {
+        // Same result as the other stubs unless a test sets an expectation
+        ON_CALL(*this, GetFunctionInfo).WillByDefault(testing::Return(E_NOTIMPL));
+        ON_CALL(*this, GetFunctionInfo2).WillByDefault(testing::Return(E_NOTIMPL));
+    }
     virtual ~MockProfilerInfo() {
         EXPECT_EQ(_refCount.load(), 1u) << "MockProfilerInfo destroyed with unbalanced COM AddRef/Release";
     }
@@ -39,7 +43,17 @@ public:
         return count;
     }
 
-    // Mocked methods (5 total - only what ManagedCodeCache uses)
+    // Mocked methods: what ManagedCodeCache uses, and GetFunctionInfo2 (the first call of FrameStore to
+    // resolve a managed frame)
+    MOCK_METHOD(HRESULT, GetFunctionInfo,
+        (FunctionID functionId, ClassID* pClassId, ModuleID* pModuleId, mdToken* pToken),
+        (override, Calltype(STDMETHODCALLTYPE)));
+
+    MOCK_METHOD(HRESULT, GetFunctionInfo2,
+        (FunctionID funcId, COR_PRF_FRAME_INFO frameInfo, ClassID* pClassId, ModuleID* pModuleId,
+         mdToken* pToken, ULONG32 cTypeArgs, ULONG32* pcTypeArgs, ClassID typeArgs[]),
+        (override, Calltype(STDMETHODCALLTYPE)));
+
     MOCK_METHOD(HRESULT, GetFunctionFromIP,
         (LPCBYTE ip, FunctionID* pFunctionId),
         (override, Calltype(STDMETHODCALLTYPE)));
@@ -67,7 +81,6 @@ public:
 
     // All other ICorProfilerInfo4 methods - stub with E_NOTIMPL
     STDMETHOD(GetClassIDInfo)(ClassID classId, ModuleID* pModuleId, mdTypeDef* pTypeDefToken) override { return E_NOTIMPL; }
-    STDMETHOD(GetFunctionInfo)(FunctionID functionId, ClassID* pClassId, ModuleID* pModuleId, mdToken* pToken) override { return E_NOTIMPL; }
     STDMETHOD(SetEventMask)(DWORD dwEvents) override { return E_NOTIMPL; }
     STDMETHOD(SetEnterLeaveFunctionHooks)(FunctionEnter* pFuncEnter, FunctionLeave* pFuncLeave, FunctionTailcall* pFuncTailcall) override { return E_NOTIMPL; }
     STDMETHOD(SetFunctionIDMapper)(FunctionIDMapper* pFunc) override { return E_NOTIMPL; }
@@ -92,7 +105,6 @@ public:
     // ICorProfilerInfo2
     STDMETHOD(DoStackSnapshot)(ThreadID thread, StackSnapshotCallback* callback, ULONG32 infoFlags, void* clientData, BYTE* context, ULONG32 contextSize) override { return E_NOTIMPL; }
     STDMETHOD(SetEnterLeaveFunctionHooks2)(FunctionEnter2* pFuncEnter, FunctionLeave2* pFuncLeave, FunctionTailcall2* pFuncTailcall) override { return E_NOTIMPL; }
-    STDMETHOD(GetFunctionInfo2)(FunctionID funcId, COR_PRF_FRAME_INFO frameInfo, ClassID* pClassId, ModuleID* pModuleId, mdToken* pToken, ULONG32 cTypeArgs, ULONG32* pcTypeArgs, ClassID typeArgs[]) override { return E_NOTIMPL; }
     STDMETHOD(GetStringLayout)(ULONG* pBufferLengthOffset, ULONG* pStringLengthOffset, ULONG* pBufferOffset) override { return E_NOTIMPL; }
     STDMETHOD(GetClassLayout)(ClassID classID, COR_FIELD_OFFSET rFieldOffset[], ULONG cFieldOffset, ULONG* pcFieldOffset, ULONG* pulClassSize) override { return E_NOTIMPL; }
     STDMETHOD(GetClassIDInfo2)(ClassID classId, ModuleID* pModuleId, mdTypeDef* pTypeDefToken, ClassID* pParentClassId, ULONG32 cNumTypeArgs, ULONG32* pcNumTypeArgs, ClassID typeArgs[]) override { return E_NOTIMPL; }
