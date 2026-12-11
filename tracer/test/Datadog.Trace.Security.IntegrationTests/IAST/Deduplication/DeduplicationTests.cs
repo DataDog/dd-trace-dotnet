@@ -78,6 +78,20 @@ public class DeduplicationTests : TestHelper
 
         if (instrumented)
         {
+            if (onlyWeakHash)
+            {
+                // With deduplication, the stack is captured without source info and only resolved once the vulnerability
+                // is kept; without it, the stack is captured once with source info. Both must report the vulnerable call.
+                // The snapshots scrub the line, so check it here.
+                var expectedLine = GetSampleLineOf("MD5.Create().ComputeHash");
+                foreach (var span in spans)
+                {
+                    var location = JObject.Parse(span.Tags[Tags.IastJson])["vulnerabilities"]![0]!["location"]!;
+                    location["path"]!.Value<string>().Should().Be("Program.cs");
+                    location["line"]!.Value<int>().Should().Be(expectedLine);
+                }
+            }
+
             await VerifyHelper.VerifySpans(spans, settings)
                               .UseFileName(filename)
                               .DisableRequireUniquePrefix();
@@ -87,37 +101,6 @@ public class DeduplicationTests : TestHelper
         else
         {
             Assert.Empty(spans);
-        }
-    }
-
-    // With deduplication, the stack is captured without source info and only resolved once the vulnerability is
-    // kept; without it, the stack is captured once with source info. Both must report the vulnerable call.
-    [SkippableTheory]
-    [Trait("Category", "EndToEnd")]
-    [Trait("RunOnWindows", "True")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ReportsTheFileAndLineOfTheVulnerableCall(bool deduplicationEnabled)
-    {
-        SetEnvironmentVariable("DD_IAST_ENABLED", "1");
-        SetEnvironmentVariable("DD_IAST_DEDUPLICATION_ENABLED", deduplicationEnabled.ToString());
-        SetEnvironmentVariable("DD_APPSEC_STACK_TRACE_ENABLED", "false");
-
-        var expectedSpanCount = deduplicationEnabled ? 1 : 5;
-        var expectedLine = GetSampleLineOf("MD5.Create().ComputeHash");
-
-        using var agent = EnvironmentHelper.GetMockAgent();
-        agent.Configuration.SpanMetaStructs = false;
-
-        using var process = await RunSampleAndWaitForExit(agent, "5");
-        var spans = await agent.WaitForSpansAsync(expectedSpanCount, operationName: ExpectedOperationName);
-
-        spans.Should().HaveCount(expectedSpanCount);
-        foreach (var span in spans)
-        {
-            var location = JObject.Parse(span.Tags[Tags.IastJson])["vulnerabilities"]![0]!["location"]!;
-            location["path"]!.Value<string>().Should().Be("Program.cs");
-            location["line"]!.Value<int>().Should().Be(expectedLine);
         }
     }
 

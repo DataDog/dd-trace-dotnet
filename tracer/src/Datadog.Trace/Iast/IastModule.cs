@@ -753,9 +753,6 @@ internal static partial class IastModule
         return IastModuleResponse.Empty;
     }
 
-    // Vulnerability, Location and Evidence are all structs, so nothing here is boxed or heap allocated. The large
-    // structs are passed by reference ("in") so the call doesn't add copies, and it is inlined into GetScope so it
-    // costs the same as writing the expression out. It is static, so unlike a local function it can't capture.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vulnerability CreateVulnerability(string vulnerabilityType, int? hash, in Location? location, in Evidence evidence, IntegrationId integrationId)
         => hash is null ?
