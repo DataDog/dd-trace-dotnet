@@ -709,18 +709,31 @@ internal static partial class IastModule
             return IastModuleResponse.Empty;
         }
 
-        var location = addLocation ? GetLocation(externalStack, currentSpan) : null;
+        // Resolving source info (PDB file/line) is most of the cost of a stack walk, and the dedup hash doesn't
+        // need it (Location hashes only include class and method). When deduplication is enabled, a hot sink keeps
+        // producing duplicates that are dropped, so capture the stack without source info and resolve it only once
+        // the vulnerability is kept. Without deduplication every detection is reported, and an external stack is
+        // already captured, so in those cases a single capture resolves it up front.
+        var deferSourceInfo = IastSettings.DeduplicationEnabled && externalStack is null;
+
+        var location = addLocation ? GetLocation(externalStack, currentSpan, needSourceInfo: !deferSourceInfo) : null;
         if (addLocation && location is null)
         {
             return IastModuleResponse.Empty;
         }
 
-        var vulnerability = (hash is null) ?
-            new Vulnerability(vulnerabilityType, location, new Evidence(evidenceValue, ranges), integrationId) :
-            new Vulnerability(vulnerabilityType, (int)hash, location, new Evidence(evidenceValue, ranges), integrationId);
+        var evidence = new Evidence(evidenceValue, ranges);
+        var vulnerability = CreateVulnerability(vulnerabilityType, hash, in location, in evidence, integrationId);
 
         if (!IastSettings.DeduplicationEnabled || HashBasedDeduplication.Instance.Add(vulnerability))
         {
+            if (deferSourceInfo && location is not null)
+            {
+                // keeps the identity and StackId of the location, so the hash can't change
+                location = ResolveSourceInfo(location.Value);
+                vulnerability = CreateVulnerability(vulnerabilityType, hash, in location, in evidence, integrationId);
+            }
+
             if (isRequest)
             {
                 traceContext?.SetSamplingPriority(SamplingPriorityValues.UserKeep, SamplingMechanism.Asm);
@@ -740,9 +753,21 @@ internal static partial class IastModule
         return IastModuleResponse.Empty;
     }
 
-    private static Location? GetLocation(StackTrace? stack = null, Span? currentSpan = null)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vulnerability CreateVulnerability(string vulnerabilityType, int? hash, in Location? location, in Evidence evidence, IntegrationId integrationId)
+        => hash is null ?
+               new Vulnerability(vulnerabilityType, location, evidence, integrationId) :
+               new Vulnerability(vulnerabilityType, hash.Value, location, evidence, integrationId);
+
+    // Called from GetScope, as GetLocation is, so both captures start at the same depth. Not inlined because
+    // StackWalker's skip count includes this method; an extra skipped frame would only be GetScope, which is
+    // filtered out anyway, but this keeps both captures aligned without relying on that.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Location ResolveSourceInfo(Location location) => location.WithSourceInfo(StackWalker.GetStackTrace(true));
+
+    private static Location? GetLocation(StackTrace? stack = null, Span? currentSpan = null, bool needSourceInfo = true)
     {
-        stack ??= StackWalker.GetStackTrace();
+        stack ??= StackWalker.GetStackTrace(needSourceInfo);
         if (stack is null)
         {
             return null;
