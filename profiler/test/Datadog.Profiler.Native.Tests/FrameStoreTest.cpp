@@ -310,3 +310,38 @@ TEST(FrameStoreTest, ParseElementType_ArrayRank100_UsesHeapBuffer)
 {
     CheckArrayBoundsAreParsed(100);
 }
+
+// The array shape is read after the nested element type is parsed: check that nested arrays
+// (no sizes nor lower bounds) consume the whole signature and keep the dimensions in order.
+static void CheckNestedArrayIsParsed(std::vector<COR_SIGNATURE> signature, ULONG expectedElementType, const std::string& expectedName)
+{
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
+    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    std::vector<std::string> classTypeArgs;
+    ULONG elementType = 0;
+    std::stringstream builder;
+
+    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+
+    EXPECT_EQ(expectedElementType, elementType);
+    EXPECT_EQ(signature.data() + signature.size(), end);
+    EXPECT_EQ(expectedName, builder.str());
+}
+
+TEST(FrameStoreTest, ParseElementType_ArrayOfArray_ParsesBothShapes)
+{
+    // int[,] used as the element type of a rank 3 array
+    CheckNestedArrayIsParsed(
+        {ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 2, 0, 0, 3, 0, 0},
+        ELEMENT_TYPE_ARRAY,
+        "int[,][,,]");
+}
+
+TEST(FrameStoreTest, ParseElementType_SzArrayOfArray_ParsesShape)
+{
+    // int[,] used as the element type of a single dimension array
+    CheckNestedArrayIsParsed(
+        {ELEMENT_TYPE_SZARRAY, ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 2, 0, 0},
+        ELEMENT_TYPE_SZARRAY,
+        "int[,][]");
+}
