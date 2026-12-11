@@ -82,12 +82,11 @@ public class DeduplicationTests : TestHelper
             {
                 // With deduplication, the stack is captured without source info and only resolved once the vulnerability
                 // is kept; without it, the stack is captured once with source info. Both must report the vulnerable call.
-                // The snapshots scrub the line, so check it here.
+                // The snapshots check the path but scrub the line, so check the line here.
                 var expectedLine = GetSampleLineOf("MD5.Create().ComputeHash");
                 foreach (var span in spans)
                 {
                     var location = JObject.Parse(span.Tags[Tags.IastJson])["vulnerabilities"]![0]!["location"]!;
-                    location["path"]!.Value<string>().Should().Be("Program.cs");
                     location["line"]!.Value<int>().Should().Be(expectedLine);
                 }
             }
