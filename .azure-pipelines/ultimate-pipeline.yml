@@ -1,8 +1,13 @@
 # Change the default BuildId to not include a '.' in the name (use '_' instead)
 name: $(Date:yyyyMMdd)-$(Rev:rr)
 
-# master/hotfix branches should always run
+# master/hotfix branches should always run.
+# `batch: true` (applies to every branch below; PR builds and schedules are unaffected): while a CI
+# build of a branch runs, further pushes are coalesced into one build of the latest commit. See
+# "Batched CI builds" in .gitlab/download-azure-artifacts-helper.sh for the consequences. Code that
+# looks for CI builds by reason must accept both IndividualCI and BatchedCI.
 trigger:
+  batch: true
   branches:
     include:
       - master
@@ -259,6 +264,42 @@ stages:
         env:
           GITHUB_TOKEN: $(retrieve_github_token.GITHUB_APP_TOKEN)
           PR_NUMBER: $(System.PullRequest.PullRequestNumber)
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+    # With `trigger: batch: true`, a CI build can cover several pushed commits but only builds the
+    # latest one. List the commits since the previous CI build of this branch, so that a failure can
+    # be attributed to one of them. Runs for both CI reasons, as which one Azure reports for a
+    # batched trigger isn't relied upon. Informational only: any error fails open.
+    - ${{ if in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI') }}:
+      - bash: |
+          API="$(System.CollectionUri)$(System.TeamProject)/_apis/build"
+          AUTH=(-H "Authorization: Bearer $SYSTEM_ACCESSTOKEN")
+          LABEL=""
+          # Previous CI build of this branch (queued before this one), whatever its result
+          PREV=$(curl -sf $(CURL_RETRY_FLAGS) "${AUTH[@]}" \
+              "$API/builds?definitions=$(System.DefinitionId)&branchName=$(Build.SourceBranch)&reasonFilter=individualCI,batchedCI&queryOrder=queueTimeDescending&\$top=20&api-version=7.1" \
+            | jq -r --argjson cur "$(Build.BuildId)" '[.value[] | select(.id < $cur)][0] | "\(.id) \(.sourceVersion)"' || true)
+          PREV_ID=${PREV%% *}
+          if [[ "$PREV_ID" =~ ^[0-9]+$ ]] && CHANGES=$(curl -sf $(CURL_RETRY_FLAGS) "${AUTH[@]}" \
+              "$API/changes?fromBuildId=$PREV_ID&toBuildId=$(Build.BuildId)&\$top=100&api-version=7.1-preview.2"); then
+            LABEL="since the previous CI build $PREV_ID (${PREV#* })"
+          elif CHANGES=$(curl -sf $(CURL_RETRY_FLAGS) "${AUTH[@]}" "$API/builds/$(Build.BuildId)/changes?\$top=100&api-version=7.1"); then
+            # Azure computes a build's own associated changes itself (possibly against the last
+            # successful build), so this list may include commits that an earlier build already covered.
+            LABEL="as associated with this build by Azure DevOps (may include commits already built by an earlier failed/canceled build)"
+          else
+            echo "Unable to fetch the commits included in this build"
+            exit 0
+          fi
+          COUNT=$(echo "$CHANGES" | jq -r '.value | length' || echo 0)
+          echo "Commits $LABEL: $COUNT. Only $(Build.SourceVersion) is built:"
+          # Author names and messages come from commits, so stop them from being parsed as logging commands
+          echo "$CHANGES" | jq -r 'def safe: gsub("[\u0000-\u001f\u007f]"; " ") | gsub("#+"; "#") | gsub("vso\\["; "vso("); .value[]? | "  \(.id[0:12] | safe) \(.author.displayName // "unknown" | safe): \((.message // "") | split("\n")[0] | safe)"' || true
+          if [[ "$COUNT" =~ ^[0-9]+$ ]] && [[ "$COUNT" -gt 1 ]]; then
+            echo "##vso[task.logissue type=warning]This build covers $COUNT commits $LABEL (see 'List commits covered by this CI build' in the merge_commit_id stage). If it fails, the culprit may be any of them."
+          fi
+        displayName: List commits covered by this CI build
+        continueOnError: true
+        env:
           SYSTEM_ACCESSTOKEN: $(System.AccessToken)
     - bash: |
         TARGET_BRANCH=$SYSTEM_PULLREQUEST_TARGETBRANCH
@@ -4681,7 +4722,7 @@ stages:
   condition: |
       or(
         and( succeeded()
-          , eq( variables['Build.Reason'], 'IndividualCI')
+          , in( variables['Build.Reason'], 'IndividualCI', 'BatchedCI')
           , eq( variables['isMainOrReleaseBranch'], true)
         ),
         and( in( dependencies.upload_to_azure.result, 'Succeeded')
