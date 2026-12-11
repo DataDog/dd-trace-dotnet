@@ -364,6 +364,144 @@ public class TestOptimizationFeatureTests : SettingsTestsBase
     }
 
     [Fact]
+    public void CoverageBackfillCapabilityReasonIsResolvedAtStartupForTestFilter()
+    {
+        ClearCoverageBackfillEnvironment();
+        try
+        {
+            Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.TestSessionCommand, "dotnet test --filter FullyQualifiedName~Smoke");
+            var settings = CreateSettings((ConfigurationKeys.CIVisibility.CodeCoveragePath, "/tmp/datadog-coverage"));
+            var testOptimization = CreateTestOptimization(settings, Directory.GetCurrentDirectory());
+            var feature = TestOptimizationSkippableFeature.Create(
+                settings,
+                CreateRemoteSettingsResponse(testsSkippingEnabled: true),
+                new TestOptimizationClientStub(),
+                testOptimization.Object);
+
+            feature.CoverageBackfillUnsupportedReason.Should()
+                   .Be("A test filter was detected; backend coverage may include candidates outside the executed subset.");
+        }
+        finally
+        {
+            ClearCoverageBackfillEnvironment();
+        }
+    }
+
+    [Fact]
+    public void CoverageBackfillCapabilityReasonIsResolvedAtStartupForMicrosoftCodeCoverage()
+    {
+        ClearCoverageBackfillEnvironment();
+        try
+        {
+            Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.TestSessionCommand, "dotnet test --collect \"Code Coverage\"");
+            var settings = CreateSettings();
+            var testOptimization = CreateTestOptimization(settings, Directory.GetCurrentDirectory());
+            var feature = TestOptimizationSkippableFeature.Create(
+                settings,
+                CreateRemoteSettingsResponse(testsSkippingEnabled: true),
+                new TestOptimizationClientStub(),
+                testOptimization.Object);
+
+            feature.CoverageBackfillUnsupportedReason.Should()
+                   .Be("Microsoft CodeCoverage requires collect format or runsettings that declare XML output for ITR coverage backfill.");
+        }
+        finally
+        {
+            ClearCoverageBackfillEnvironment();
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void CoverageBackfillSummaryRequiresBackendAndLocalCapability(bool backendCoverageBackfillSafe, bool localCapabilitySafe)
+    {
+        var unsupportedReason = localCapabilitySafe ? string.Empty : "unsupported";
+
+        TestOptimizationSkippableFeature
+           .IsCoverageBackfillSafe(backendCoverageBackfillSafe, unsupportedReason)
+           .Should()
+           .Be(backendCoverageBackfillSafe && localCapabilitySafe);
+    }
+
+    [Fact]
+    public void CoverageBackfillSkipGateAllowsConfiguredTestFilter()
+    {
+        ClearCoverageBackfillEnvironment();
+        var workspacePath = Path.Combine(Path.GetTempPath(), $"dd-trace-dotnet-skippable-feature-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(workspacePath);
+        try
+        {
+            Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.TestSessionCommand, "dotnet test --filter FullyQualifiedName~Smoke --collect \"XPlat Code Coverage\"");
+            var settings = CreateSettings((ConfigurationKeys.CIVisibility.ItrCoverageBackfillAllowTestFilter, "true"));
+            var remoteSettings = CreateRemoteSettingsResponse(testsSkippingEnabled: true);
+            var candidate = new SkippableTest("SimplePassTest", "Samples.XUnitTests.TestSuite", parameters: null, configurations: null, missingLineCodeCoverage: false);
+            var response = new TestOptimizationClient.SkippableTestsResponse(
+                correlationId: "correlation-id",
+                tests: [candidate],
+                CoverageBackfillData.FromBackendCoverage(new Dictionary<string, string> { ["src/Calculator.cs"] = "wA==" }),
+                isCoverageBackfillSafe: true);
+            var client = new TestOptimizationClientStub(skippableTestsResponse: response);
+            var testOptimization = CreateTestOptimization(settings, workspacePath, runId: "injected-run");
+            var skippableFeature = TestOptimizationSkippableFeature.Create(settings, remoteSettings, client, testOptimization.Object);
+
+            skippableFeature.GetSkippableTestsFromSuiteAndName("Samples.XUnitTests.TestSuite", "SimplePassTest", "Samples.XUnitTests").Should().ContainSingle();
+            skippableFeature.CanSkipWithCoverageBackfill(candidate, "Samples.XUnitTests", out var reason).Should().BeTrue();
+            skippableFeature.RecordTestSkipCoverageBackfill(candidate, "Samples.XUnitTests");
+
+            reason.Should().BeEmpty();
+            skippableFeature.IsCoverageBackfillSafe().Should().BeTrue();
+            skippableFeature.GetCoverageBackfillData().IsPresent.Should().BeTrue();
+        }
+        finally
+        {
+            ClearCoverageBackfillEnvironment();
+            if (Directory.Exists(workspacePath))
+            {
+                Directory.Delete(workspacePath, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void CoverageBackfillSkipGateRequiresCoverageMapWhenTestFilterIsAllowed()
+    {
+        ClearCoverageBackfillEnvironment();
+        var workspacePath = Path.Combine(Path.GetTempPath(), $"dd-trace-dotnet-skippable-feature-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(workspacePath);
+        try
+        {
+            Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.TestSessionCommand, "dotnet test --filter FullyQualifiedName~Smoke --collect \"XPlat Code Coverage\"");
+            var settings = CreateSettings((ConfigurationKeys.CIVisibility.ItrCoverageBackfillAllowTestFilter, "true"));
+            var remoteSettings = CreateRemoteSettingsResponse(testsSkippingEnabled: true);
+            var candidate = new SkippableTest("SimplePassTest", "Samples.XUnitTests.TestSuite", parameters: null, configurations: null, missingLineCodeCoverage: false);
+            var response = new TestOptimizationClient.SkippableTestsResponse(
+                correlationId: "correlation-id",
+                tests: [candidate],
+                CoverageBackfillData.Missing,
+                isCoverageBackfillSafe: true);
+            var client = new TestOptimizationClientStub(skippableTestsResponse: response);
+            var testOptimization = CreateTestOptimization(settings, workspacePath, runId: "injected-run");
+            var skippableFeature = TestOptimizationSkippableFeature.Create(settings, remoteSettings, client, testOptimization.Object);
+
+            skippableFeature.GetSkippableTestsFromSuiteAndName("Samples.XUnitTests.TestSuite", "SimplePassTest", "Samples.XUnitTests").Should().ContainSingle();
+            skippableFeature.CanSkipWithCoverageBackfill(candidate, "Samples.XUnitTests", out var reason).Should().BeFalse();
+
+            reason.Should().Contain("coverage map");
+        }
+        finally
+        {
+            ClearCoverageBackfillEnvironment();
+            if (Directory.Exists(workspacePath))
+            {
+                Directory.Delete(workspacePath, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void CoverageBackfillSkipGateAllowsTargetFrameworkSelectionWhenBackendConfigurationsAreHomogeneous()
     {
         ClearCoverageBackfillEnvironment();

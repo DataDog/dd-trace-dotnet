@@ -48,6 +48,7 @@ namespace Datadog.Trace.Ci.Configuration
 
             // Tests skipping
             TestsSkippingEnabled = config.WithKeys(ConfigurationKeys.CIVisibility.TestsSkippingEnabled).AsBool();
+            AllowTestFilterForCoverageBackfill = config.WithKeys(ConfigurationKeys.CIVisibility.ItrCoverageBackfillAllowTestFilter).AsBool(false);
 
             // Code coverage
             CodeCoverageEnabled = config.WithKeys(ConfigurationKeys.CIVisibility.CodeCoverage).AsBool();
@@ -215,6 +216,11 @@ namespace Datadog.Trace.Ci.Configuration
         /// Gets a value indicating whether the Intelligent Test Runner Tests skipping feature is enabled.
         /// </summary>
         public bool? TestsSkippingEnabled { get; private set; }
+
+        /// <summary>
+        /// Gets a value indicating whether coverage backfill may be used when a test filter is detected.
+        /// </summary>
+        public bool AllowTestFilterForCoverageBackfill { get; }
 
         /// <summary>
         /// Gets a value indicating whether the Intelligent Test Runner is enabled.

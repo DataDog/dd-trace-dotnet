@@ -194,7 +194,7 @@ internal static class CoverageBackfillCapability
             return true;
         }
 
-        if (HasUnsupportedSelection(command, allowTargetFrameworkSelection, out reason, out requiresBackendConfigurationValidation))
+        if (HasUnsupportedSelection(command, allowTargetFrameworkSelection, settings.AllowTestFilterForCoverageBackfill, out reason, out requiresBackendConfigurationValidation))
         {
             return false;
         }
@@ -595,10 +595,11 @@ internal static class CoverageBackfillCapability
     /// </summary>
     /// <param name="command">Parsed command to inspect.</param>
     /// <param name="allowTargetFrameworkSelection">Whether target-framework selectors can be deferred to backend configuration validation.</param>
+    /// <param name="allowTestFilter">Whether an explicit configuration allows detected test filters.</param>
     /// <param name="reason">Reason why the command scope is unsafe.</param>
     /// <param name="requiresBackendConfigurationValidation">Whether the backend response must prove a homogeneous configuration scope.</param>
     /// <returns>True when coverage-active skipping must be disabled for aggregate safety.</returns>
-    private static bool HasUnsupportedSelection(CoverageBackfillCommandLine command, bool allowTargetFrameworkSelection, out string reason, out bool requiresBackendConfigurationValidation)
+    private static bool HasUnsupportedSelection(CoverageBackfillCommandLine command, bool allowTargetFrameworkSelection, bool allowTestFilter, out string reason, out bool requiresBackendConfigurationValidation)
     {
         requiresBackendConfigurationValidation = false;
         if (command.HasUnexpandedResponseFileReferenceIncludingDotnetCoverageChildCommand() ||
@@ -608,9 +609,10 @@ internal static class CoverageBackfillCapability
             return true;
         }
 
-        if (command.HasOptionIncludingDotnetCoverageChildCommand(UnsupportedTestFilterOptions) ||
-            command.HasTestingPlatformCommandLineArgumentOptionIncludingDotnetCoverageChildCommand(UnsupportedTestFilterOptions) ||
-            command.HasAnyNonEmptyEffectiveMsBuildPropertyIncludingDotnetCoverageChildCommand(UnsupportedTestFilterProperties, requireActiveCoverletMsBuildProject: false))
+        if (!allowTestFilter &&
+            (command.HasOptionIncludingDotnetCoverageChildCommand(UnsupportedTestFilterOptions) ||
+             command.HasTestingPlatformCommandLineArgumentOptionIncludingDotnetCoverageChildCommand(UnsupportedTestFilterOptions) ||
+             command.HasAnyNonEmptyEffectiveMsBuildPropertyIncludingDotnetCoverageChildCommand(UnsupportedTestFilterProperties, requireActiveCoverletMsBuildProject: false)))
         {
             reason = "A test filter was detected; backend coverage may include candidates outside the executed subset.";
             return true;
@@ -631,16 +633,16 @@ internal static class CoverageBackfillCapability
 
         // Explicit project, solution, and assembly targets are safe here because coverage-active skipping uses
         // a testhost-scoped skippable request keyed by test.bundle once backfill is required. Local filters and
-        // framework selectors are still rejected because they can narrow execution within the same bundle.
+        // framework selectors are still rejected because they can narrow execution within the same bundle unless explicitly allowed.
 
         var vstestTestCaseFilter = EnvironmentHelpers.GetEnvironmentVariable(PlatformKeys.VstestTestCaseFilter);
-        if (!StringUtil.IsNullOrWhiteSpace(vstestTestCaseFilter))
+        if (!allowTestFilter && !StringUtil.IsNullOrWhiteSpace(vstestTestCaseFilter))
         {
             reason = "A VSTest testcase filter was detected in the environment.";
             return true;
         }
 
-        if (command.HasRunSettingsTestCaseFilterIncludingDotnetCoverageChildCommand())
+        if (!allowTestFilter && command.HasRunSettingsTestCaseFilterIncludingDotnetCoverageChildCommand())
         {
             reason = "A runsettings testcase filter was detected.";
             return true;
