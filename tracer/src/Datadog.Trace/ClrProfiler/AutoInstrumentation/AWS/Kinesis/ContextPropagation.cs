@@ -26,24 +26,77 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
         private const string KinesisKey = "_datadog";
         private const int MaxKinesisDataSize = 1024 * 1024; // 1MB
         private const int MaxDsmHeaderSize = 34;
+        private const int MaxPutRecordsRequestSize = 5 * 1024 * 1024;
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ContextPropagation));
+
+        internal enum DataShape
+        {
+            NotAnObject,
+            Spliceable,
+            NeedsFullParse,
+        }
 
         public static void InjectTraceIntoRecords<TRecordsRequest>(Tracer tracer, TRecordsRequest request, Scope? scope, string? streamName)
             where TRecordsRequest : IContainsRecords
         {
-            // request.Records is not null and has at least one element
-            if (request.Records is not { Count: > 0 })
+            if (request.Records is not { Count: > 0 } records)
             {
                 return;
             }
 
-            if (request.Records[0].DuckCast<IContainsData>() is { } record)
+            long requestSize = 0;
+            foreach (var entry in records)
             {
-                InjectTraceIntoData(tracer, record, scope, streamName);
+                requestSize += GetRecordSize(entry);
+            }
+
+            var carriers = new CarrierCache();
+            foreach (var entry in records)
+            {
+                if (entry?.DuckCast<IContainsData>() is not { } record)
+                {
+                    continue;
+                }
+
+                var originalData = record.Data;
+                var originalPosition = originalData?.Position ?? 0;
+                var originalLength = originalData?.Length ?? 0;
+
+                InjectTraceIntoData(tracer, record, scope, streamName, carriers);
+
+                var growth = (record.Data?.Length ?? 0) - originalLength;
+                if (requestSize + growth > MaxPutRecordsRequestSize)
+                {
+                    record.Data = originalData;
+                    if (originalData is not null)
+                    {
+                        originalData.Position = originalPosition;
+                    }
+
+                    continue;
+                }
+
+                requestSize += growth;
             }
         }
 
+        private static long GetRecordSize(object? entry)
+        {
+            if (entry is null)
+            {
+                return 0;
+            }
+
+            var dataLength = entry.DuckCast<IContainsData>().Data?.Length ?? 0;
+            var partitionKey = entry.TryDuckCast<IContainsPartitionKey>(out var keyed) ? keyed.PartitionKey : null;
+            return dataLength + (partitionKey is null ? 0 : Encoding.UTF8.GetByteCount(partitionKey));
+        }
+
         public static void InjectTraceIntoData<TRecordRequest>(Tracer tracer, TRecordRequest record, Scope? scope, string? streamName)
+            where TRecordRequest : IContainsData
+            => InjectTraceIntoData(tracer, record, scope, streamName, new CarrierCache());
+
+        private static void InjectTraceIntoData<TRecordRequest>(Tracer tracer, TRecordRequest record, Scope? scope, string? streamName, CarrierCache carriers)
             where TRecordRequest : IContainsData
         {
             if (scope is null)
@@ -51,19 +104,17 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                 return;
             }
 
-            Dictionary<string, object>? jsonData = null;
-            if (record.Data is not null)
-            {
-                jsonData = ParseDataObject(record.Data);
-            }
+            var shape = InspectData(record.Data, out var content, out var insertAt);
+            var jsonData = shape == DataShape.NeedsFullParse ? ParseDataObject(record.Data!) : null;
+            var isNonEmptyObject = shape == DataShape.Spliceable || jsonData?.Count > 0;
 
-            var propagatedContext = new Dictionary<string, object>();
+            var includePathway = false;
             if (scope.Span.Context != null && !StringUtil.IsNullOrEmpty(streamName))
             {
                 var dataStreamsManager = tracer.TracerManager.DataStreamsManager;
                 if (dataStreamsManager is { IsEnabled: true })
                 {
-                    var payloadSize = jsonData?.Count > 0 && record.Data != null ? record.Data.Length : 0;
+                    var payloadSize = isNonEmptyObject ? record.Data!.Length : 0;
                     var edgeTags = dataStreamsManager.GetOrCreateEdgeTags(
                         new KinesisEdgeTagCacheKey(streamName, IsConsume: false),
                         static k => new EdgeTags(["direction:out", $"topic:{k.StreamName}", "type:kinesis"]));
@@ -74,20 +125,12 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                         payloadSizeBytes: payloadSize,
                         timeInQueueMs: 0);
 
-                    var adapter = new KinesisContextAdapter();
-                    // We should not inject context if its size is comparable to the message size itself.
-                    // This block doesn't modify the payload, the actual injection will happen later and only if the
-                    // payload was parsed to json.
-                    if (payloadSize != 0 && payloadSize > MaxDsmHeaderSize)
-                    {
-                        dataStreamsManager.InjectPathwayContextAsBase64String(scope.Span.Context.PathwayContext, adapter);
-                    }
-
-                    propagatedContext = adapter.GetDictionary();
+                    // In default mode, we should not inject context if its size is comparable to the message size itself.
+                    includePathway = payloadSize != 0 && (!dataStreamsManager.IsInDefaultState || payloadSize > MaxDsmHeaderSize);
                 }
             }
 
-            if (jsonData is null || jsonData.Count == 0)
+            if (!isNonEmptyObject)
             {
                 return;
             }
@@ -96,11 +139,17 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
             {
                 try
                 {
-                    var propagationContext = new PropagationContext(context, Baggage.Current);
-                    tracer.TracerManager.SpanContextPropagator.Inject(propagationContext, propagatedContext, default(DictionaryGetterAndSetter));
-                    jsonData[KinesisKey] = propagatedContext;
+                    MemoryStream memoryStreamData;
+                    if (shape == DataShape.Spliceable)
+                    {
+                        memoryStreamData = SpliceContext(content, insertAt, carriers.GetSpliceBytes(tracer, context, includePathway));
+                    }
+                    else
+                    {
+                        jsonData![KinesisKey] = carriers.GetCarrier(tracer, context, includePathway);
+                        memoryStreamData = DictionaryToMemoryStream(jsonData);
+                    }
 
-                    var memoryStreamData = DictionaryToMemoryStream(jsonData);
                     if (memoryStreamData.Length > MaxKinesisDataSize)
                     {
                         return;
@@ -113,6 +162,108 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                     Log.Debug("Unable to inject trace context to Kinesis data.");
                 }
             }
+        }
+
+        [TestingAndPrivateOnly]
+        internal static DataShape InspectData(MemoryStream? data, out ArraySegment<byte> content, out int insertAt)
+        {
+            content = default;
+            insertAt = 0;
+            if (data is null || data.Length == 0)
+            {
+                return DataShape.NotAnObject;
+            }
+
+            content = data.TryGetBuffer(out var buffer) ? buffer : new ArraySegment<byte>(data.ToArray());
+            var bytes = content.Array!;
+            var offset = content.Offset;
+            var count = content.Count;
+
+            var start = 0;
+            if (count >= 3 && bytes[offset] == 0xEF && bytes[offset + 1] == 0xBB && bytes[offset + 2] == 0xBF)
+            {
+                start = 3;
+            }
+            else if (count >= 2 && ((bytes[offset] == 0xFE && bytes[offset + 1] == 0xFF) || (bytes[offset] == 0xFF && bytes[offset + 1] == 0xFE)))
+            {
+                return DataShape.NeedsFullParse;
+            }
+            else if (count >= 4 && bytes[offset] == 0x00 && bytes[offset + 1] == 0x00 && bytes[offset + 2] == 0xFE && bytes[offset + 3] == 0xFF)
+            {
+                return DataShape.NeedsFullParse;
+            }
+
+            var first = start;
+            while (first < count && bytes[offset + first] is 0x20 or 0x09 or 0x0D or 0x0A)
+            {
+                first++;
+            }
+
+            if (first >= count || bytes[offset + first] != (byte)'{')
+            {
+                return DataShape.NotAnObject;
+            }
+
+#if NET6_0_OR_GREATER
+            return InspectObject(new ReadOnlySpan<byte>(bytes, offset + start, count - start), start, out insertAt);
+#else
+            return DataShape.NeedsFullParse;
+#endif
+        }
+
+#if NET6_0_OR_GREATER
+        private static DataShape InspectObject(ReadOnlySpan<byte> json, int start, out int insertAt)
+        {
+            insertAt = 0;
+            try
+            {
+                var reader = new System.Text.Json.Utf8JsonReader(json);
+                if (!reader.Read() || reader.TokenType != System.Text.Json.JsonTokenType.StartObject)
+                {
+                    return DataShape.NeedsFullParse;
+                }
+
+                var objectStart = (int)reader.TokenStartIndex;
+                var hasProperties = false;
+                while (reader.Read() && reader.TokenType == System.Text.Json.JsonTokenType.PropertyName)
+                {
+                    if (reader.ValueTextEquals(KinesisKey))
+                    {
+                        return DataShape.NeedsFullParse;
+                    }
+
+                    hasProperties = true;
+                    reader.Read();
+                    reader.Skip();
+                }
+
+                if (reader.TokenType != System.Text.Json.JsonTokenType.EndObject || reader.Read())
+                {
+                    return DataShape.NeedsFullParse;
+                }
+
+                if (!hasProperties)
+                {
+                    return DataShape.NotAnObject;
+                }
+
+                insertAt = start + objectStart + 1;
+                return DataShape.Spliceable;
+            }
+            catch (Exception)
+            {
+                return DataShape.NeedsFullParse;
+            }
+        }
+#endif
+
+        private static MemoryStream SpliceContext(ArraySegment<byte> content, int insertAt, byte[] carrier)
+        {
+            var buffer = new byte[content.Count + carrier.Length];
+            Buffer.BlockCopy(content.Array!, content.Offset, buffer, 0, insertAt);
+            Buffer.BlockCopy(carrier, 0, buffer, insertAt, carrier.Length);
+            Buffer.BlockCopy(content.Array!, content.Offset + insertAt, buffer, insertAt + carrier.Length, content.Count - insertAt);
+            return new MemoryStream(buffer);
         }
 
         [TestingAndPrivateOnly]
@@ -136,7 +287,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
             // Convert the MemoryStream to a string
             // Default values for StreamReader, but with leaveOpen:true
             using var streamReader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true,  bufferSize: 1024, leaveOpen: true);
-            using var reader = new JsonTextReader(streamReader) { ArrayPool = JsonArrayPool.Shared };
+            using var reader = new JsonTextReader(streamReader) { ArrayPool = JsonArrayPool.Shared, DateParseHandling = DateParseHandling.None };
             var serializer = new JsonSerializer();
 
             // Deserialize the JSON string into a Dictionary<string, object>
@@ -158,6 +309,62 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
             // Reset the stream position before using it
             memoryStream.Position = 0;
             return memoryStream;
+        }
+
+        private sealed class CarrierCache
+        {
+            private Dictionary<string, object>? _withPathway;
+            private Dictionary<string, object>? _withoutPathway;
+            private byte[]? _withPathwayBytes;
+            private byte[]? _withoutPathwayBytes;
+
+            public Dictionary<string, object> GetCarrier(Tracer tracer, SpanContext context, bool includePathway)
+            {
+                if ((includePathway ? _withPathway : _withoutPathway) is { } cached)
+                {
+                    return cached;
+                }
+
+                var adapter = new KinesisContextAdapter();
+                if (includePathway)
+                {
+                    tracer.TracerManager.DataStreamsManager?.InjectPathwayContextAsBase64String(context.PathwayContext, adapter);
+                }
+
+                var carrier = adapter.GetDictionary();
+                tracer.TracerManager.SpanContextPropagator.Inject(new PropagationContext(context, Baggage.Current), carrier, default(DictionaryGetterAndSetter));
+
+                if (includePathway)
+                {
+                    _withPathway = carrier;
+                }
+                else
+                {
+                    _withoutPathway = carrier;
+                }
+
+                return carrier;
+            }
+
+            public byte[] GetSpliceBytes(Tracer tracer, SpanContext context, bool includePathway)
+            {
+                if ((includePathway ? _withPathwayBytes : _withoutPathwayBytes) is { } cached)
+                {
+                    return cached;
+                }
+
+                var bytes = EncodingHelpers.Utf8NoBom.GetBytes($"\"{KinesisKey}\":{JsonHelper.SerializeObject(GetCarrier(tracer, context, includePathway))},");
+                if (includePathway)
+                {
+                    _withPathwayBytes = bytes;
+                }
+                else
+                {
+                    _withoutPathwayBytes = bytes;
+                }
+
+                return bytes;
+            }
         }
     }
 }

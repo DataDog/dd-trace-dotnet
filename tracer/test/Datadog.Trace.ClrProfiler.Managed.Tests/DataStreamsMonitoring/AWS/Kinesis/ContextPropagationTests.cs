@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Amazon.Kinesis.Model;
@@ -152,6 +153,258 @@ public class ContextPropagationTests
     }
 
     [Fact]
+    public async Task InjectTraceIntoRecords_WithJsonRecords_AddsTraceContextToEveryRecord()
+    {
+        var request = GeneratePutRecordsRequest(
+            new List<MemoryStream>
+            {
+                ContextPropagation.DictionaryToMemoryStream(PersonDictionary),
+                ContextPropagation.DictionaryToMemoryStream(PokemonDictionary),
+                ContextPropagation.DictionaryToMemoryStream(PersonDictionary)
+            });
+
+        var proxy = request.DuckCast<IPutRecordsRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecords", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoRecords(tracer, proxy, scope, "streamname");
+
+        var pathwayHashes = new List<ulong>();
+        foreach (var entry in proxy.Records)
+        {
+            var context = ReadInjectedContext(entry.DuckCast<IContainsData>());
+            context.Should().NotBeNull();
+            context!["x-datadog-trace-id"].Should().Be(scope?.Span.TraceId.ToString());
+            var pathway = context["dd-pathway-ctx-base64"].Should().BeOfType<string>().Subject;
+            pathwayHashes.Add(PathwayContextEncoder.Decode(Convert.FromBase64String(pathway))!.Value.Hash.Value);
+        }
+
+        pathwayHashes.Should().HaveCount(3);
+        pathwayHashes.Should().AllBeEquivalentTo(pathwayHashes[0]);
+    }
+
+    [Fact]
+    public async Task InjectTraceIntoData_WithDateStrings_LeavesThemUnchanged()
+    {
+        const string timestamp = "2026-12-07T10:15:30.1234567+02:00";
+        var proxy = new PutRecordRequest
+        {
+            StreamName = StreamName,
+            Data = new MemoryStream(Encoding.UTF8.GetBytes($"{{\"ts\":\"{timestamp}\",\"name\":\"Jordan Gonzalez\"}}"))
+        }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        var json = Encoding.UTF8.GetString(proxy.Data!.ToArray());
+        json.Should().Contain($"\"ts\":\"{timestamp}\"");
+        json.Should().Contain($"\"{DatadogKey}\"");
+    }
+
+#if NET6_0_OR_GREATER
+    [Theory]
+    [InlineData("{ \"price\" : 1.10, \"exp\": 1e3, \"ts\": \"2026-12-07T10:15:30+02:00\", \"a\": 1, \"a\": 2 }")]
+    [InlineData("{\"nested\":{\"_datadog\":\"not top level\"},\"msg\":\"€ — 日本\"}")]
+    public async Task InjectTraceIntoData_WithJsonObject_LeavesExistingBytesUnchanged(string json)
+    {
+        var proxy = new PutRecordRequest { StreamName = StreamName, Data = new MemoryStream(Encoding.UTF8.GetBytes(json)) }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        var output = Encoding.UTF8.GetString(proxy.Data!.ToArray());
+        output.Should().StartWith($"{{\"{DatadogKey}\":{{");
+        output.Should().EndWith("," + json.Substring(1));
+        ReadInjectedContext(proxy)!["x-datadog-trace-id"].Should().Be(scope?.Span.TraceId.ToString());
+    }
+
+    [Fact]
+    public async Task InjectTraceIntoData_WithUtf8Bom_KeepsBomAndInjects()
+    {
+        var bom = new byte[] { 0xEF, 0xBB, 0xBF };
+        var json = Encoding.UTF8.GetBytes("{\"a\":1}");
+        var proxy = new PutRecordRequest { StreamName = StreamName, Data = new MemoryStream([.. bom, .. json]) }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        var output = proxy.Data!.ToArray();
+        output.Take(3).Should().Equal(bom);
+        Encoding.UTF8.GetString(output, 3, output.Length - 3).Should().StartWith($"{{\"{DatadogKey}\":").And.EndWith(",\"a\":1}");
+    }
+#endif
+
+    [Fact]
+    public async Task InjectTraceIntoData_WithExistingDatadogKey_ReplacesIt()
+    {
+        var proxy = new PutRecordRequest
+        {
+            StreamName = StreamName,
+            Data = new MemoryStream(Encoding.UTF8.GetBytes("{\"_datadog\":{\"x-datadog-trace-id\":\"1\"},\"a\":1}"))
+        }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        var output = Encoding.UTF8.GetString(proxy.Data!.ToArray());
+        output.Split([$"\"{DatadogKey}\""], StringSplitOptions.None).Should().HaveCount(2);
+        ReadInjectedContext(proxy)!["x-datadog-trace-id"].Should().Be(scope?.Span.TraceId.ToString());
+    }
+
+    [Fact]
+    public async Task InjectTraceIntoData_WithLenientJson_StillInjects()
+    {
+        var proxy = new PutRecordRequest { StreamName = StreamName, Data = new MemoryStream(Encoding.UTF8.GetBytes("{'name':'Jordan', /* comment */ 'age':24}")) }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        ReadInjectedContext(proxy).Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("[1,2,3]")]
+    [InlineData("{}")]
+    [InlineData("  { }  ")]
+    [InlineData("\"just a string\"")]
+    public async Task InjectTraceIntoData_WithNonObjectOrEmptyObject_LeavesDataUnchanged(string json)
+    {
+        var data = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        var proxy = new PutRecordRequest { StreamName = StreamName, Data = data }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        proxy.Data.Should().BeSameAs(data);
+        Encoding.UTF8.GetString(proxy.Data!.ToArray()).Should().Be(json);
+    }
+
+    [Fact]
+    public async Task InjectTraceIntoData_WithSmallRecordInDefaultMode_SkipsPathwayContext()
+    {
+        var proxy = new PutRecordRequest { StreamName = StreamName, Data = SmallJsonRecord() }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        var context = ReadInjectedContext(proxy);
+        context.Should().ContainKey("x-datadog-trace-id");
+        context.Should().NotContainKey("dd-pathway-ctx-base64");
+    }
+
+    [Fact]
+    public async Task InjectTraceIntoData_WithSmallRecordAndDsmExplicitlyEnabled_AddsPathwayContext()
+    {
+        var proxy = new PutRecordRequest { StreamName = StreamName, Data = SmallJsonRecord() }.DuckCast<IPutRecordRequest>();
+
+        await using var tracer = GetDsmEnabledTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecord", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoData(tracer, proxy, scope, "streamname");
+
+        ReadInjectedContext(proxy).Should().ContainKey("dd-pathway-ctx-base64");
+    }
+
+    [Fact]
+    public async Task InjectTraceIntoRecords_WithSmallAndLargeRecordsInDefaultMode_AddsPathwayOnlyToLargeRecords()
+    {
+        var request = GeneratePutRecordsRequest(
+            new List<MemoryStream>
+            {
+                SmallJsonRecord(),
+                ContextPropagation.DictionaryToMemoryStream(PersonDictionary),
+                SmallJsonRecord(),
+                ContextPropagation.DictionaryToMemoryStream(PokemonDictionary)
+            });
+
+        var proxy = request.DuckCast<IPutRecordsRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecords", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoRecords(tracer, proxy, scope, "streamname");
+
+        var contexts = proxy.Records.Cast<object>().Select(r => ReadInjectedContext(r.DuckCast<IContainsData>())).ToList();
+        contexts.Should().OnlyContain(c => c != null && (string)c["x-datadog-trace-id"] == scope!.Span.TraceId.ToString());
+        contexts[0].Should().NotContainKey("dd-pathway-ctx-base64");
+        contexts[1].Should().ContainKey("dd-pathway-ctx-base64");
+        contexts[2].Should().NotContainKey("dd-pathway-ctx-base64");
+        contexts[3].Should().ContainKey("dd-pathway-ctx-base64");
+    }
+
+    [Fact]
+    public async Task InjectTraceIntoRecords_WithMixedRecords_InjectsOnlyJsonRecords()
+    {
+        var plainData = new MemoryStream(Encoding.UTF8.GetBytes("Jordan Gonzalez"));
+        var request = GeneratePutRecordsRequest(
+            new List<MemoryStream>
+            {
+                plainData,
+                ContextPropagation.DictionaryToMemoryStream(PokemonDictionary)
+            });
+
+        var proxy = request.DuckCast<IPutRecordsRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecords", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoRecords(tracer, proxy, scope, "streamname");
+
+        var firstRecord = proxy.Records[0].DuckCast<IContainsData>();
+        firstRecord.Data.Should().BeSameAs(plainData);
+        Encoding.UTF8.GetString(firstRecord.Data!.ToArray()).Should().Be("Jordan Gonzalez");
+
+        ReadInjectedContext(proxy.Records[1].DuckCast<IContainsData>()).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task InjectTraceIntoRecords_NearRequestSizeLimit_StopsInjectingBeforeExceedingIt()
+    {
+        const int maxRequestSize = 5 * 1024 * 1024;
+        const int recordCount = 10;
+        const int headroom = 1000;
+        var partitionKeyLength = Guid.NewGuid().ToString().Length;
+        var emptyBlobRecordLength = ContextPropagation.DictionaryToMemoryStream(new Dictionary<string, object> { { "blob", string.Empty } }).Length;
+        var blobLength = ((maxRequestSize - headroom) / recordCount) - partitionKeyLength - (int)emptyBlobRecordLength;
+
+        var records = new List<MemoryStream>();
+        for (var i = 0; i < recordCount; i++)
+        {
+            records.Add(ContextPropagation.DictionaryToMemoryStream(new Dictionary<string, object> { { "blob", new string('x', blobLength) } }));
+        }
+
+        var request = GeneratePutRecordsRequest(records);
+        var proxy = request.DuckCast<IPutRecordsRequest>();
+
+        await using var tracer = GetTracer();
+        var scope = AwsKinesisCommon.CreateScope(tracer, "PutRecords", SpanKinds.Producer, null, out _);
+        ContextPropagation.InjectTraceIntoRecords(tracer, proxy, scope, "streamname");
+
+        long totalSize = 0;
+        var injected = 0;
+        for (var i = 0; i < recordCount; i++)
+        {
+            var record = proxy.Records[i].DuckCast<IContainsData>();
+            totalSize += record.Data!.Length + partitionKeyLength;
+            if (ReadInjectedContext(record) is not null)
+            {
+                injected++;
+            }
+            else
+            {
+                record.Data.Should().BeSameAs(records[i]);
+            }
+        }
+
+        totalSize.Should().BeLessOrEqualTo(maxRequestSize);
+        injected.Should().BeInRange(1, recordCount - 1);
+    }
+
+    [Fact]
     public async Task InjectTraceIntoRecords_WithString_SkipsAddingTraceContext()
     {
         const string person = "Jordan Gonzalez";
@@ -293,9 +546,28 @@ public class ContextPropagationTests
         personMemoryStream.ToArray().Should().BeEquivalentTo(PersonJsonStringBytes);
     }
 
+    private static Dictionary<string, object> ReadInjectedContext(IContainsData record)
+    {
+        var dataDictionary = JsonConvert.DeserializeObject<Dictionary<string, object>>(Encoding.UTF8.GetString(record.Data!.ToArray()));
+        return dataDictionary.TryGetValue(DatadogKey, out var datadogDictionary)
+                   ? JsonConvert.DeserializeObject<Dictionary<string, object>>(datadogDictionary.ToString())
+                   : null;
+    }
+
     private static ScopedTracer GetTracer(string schemaVersion = "v1")
     {
         var settings = TracerSettings.Create(new() { { ConfigurationKeys.MetadataSchemaVersion, schemaVersion } });
+        var writerMock = new Mock<IAgentWriter>();
+        var samplerMock = new Mock<ITraceSampler>();
+        return TracerHelper.Create(settings, writerMock.Object, samplerMock.Object);
+    }
+
+    private static MemoryStream SmallJsonRecord()
+        => ContextPropagation.DictionaryToMemoryStream(new Dictionary<string, object> { { "a", 1 } });
+
+    private static ScopedTracer GetDsmEnabledTracer()
+    {
+        var settings = TracerSettings.Create(new() { { ConfigurationKeys.DataStreamsMonitoring.Enabled, true } });
         var writerMock = new Mock<IAgentWriter>();
         var samplerMock = new Mock<ITraceSampler>();
         return TracerHelper.Create(settings, writerMock.Object, samplerMock.Object);
