@@ -9,6 +9,7 @@ using System;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using Datadog.Trace.SourceGenerators;
 
 namespace Datadog.Trace.Debugger.Expressions;
 
@@ -21,12 +22,14 @@ internal struct EvaluationBudget
     // Reusing one field keeps this hot-path struct compact.
     private long _deadlineOrRemainingStopwatchTicks;
     private int _operationsUntilTimeCheck;
+    private int _budgetMilliseconds;
     private EvaluationBudgetState _state;
 
-    private EvaluationBudget(long deadlineTimestamp)
+    private EvaluationBudget(long deadlineTimestamp, int budgetMilliseconds)
     {
         _deadlineOrRemainingStopwatchTicks = deadlineTimestamp;
         _operationsUntilTimeCheck = OperationsBeforeTimeCheck;
+        _budgetMilliseconds = budgetMilliseconds;
         _state = EvaluationBudgetState.Running;
     }
 
@@ -49,7 +52,7 @@ internal struct EvaluationBudget
         var now = Stopwatch.GetTimestamp();
         var duration = ToStopwatchTicks(maxEvaluationTimeInMilliseconds);
         var deadline = long.MaxValue - now <= duration ? long.MaxValue : now + duration;
-        return new EvaluationBudget(deadline);
+        return new EvaluationBudget(deadline, maxEvaluationTimeInMilliseconds);
     }
 
     internal static void ThrowIfExceeded(ref EvaluationBudget budget)
@@ -60,6 +63,25 @@ internal struct EvaluationBudget
     internal static void ThrowIfExceededImmediately(ref EvaluationBudget budget)
     {
         budget.ThrowIfExceededImmediately();
+    }
+
+    // .NET 6+ keys its process-wide Regex cache, shared with customer code, on the match timeout: each distinct
+    // value takes an entry, and a miss re-parses the pattern. There, halve budget - 1 ms, what is left after under
+    // 1 ms of evaluation, until it fits in the whole milliseconds left. Older runtimes don't key on the timeout.
+    [TestingAndPrivateOnly]
+    internal static int GetRegexMatchTimeoutMilliseconds(int budgetMilliseconds, int remainingMilliseconds)
+    {
+#if NET6_0_OR_GREATER
+        var timeout = budgetMilliseconds - 1;
+        while (timeout > 1 && timeout > remainingMilliseconds)
+        {
+            timeout /= 2;
+        }
+
+        return Math.Max(1, timeout);
+#else
+        return Math.Max(1, remainingMilliseconds);
+#endif
     }
 
     private static long ToStopwatchTicks(int milliseconds)
@@ -128,7 +150,7 @@ internal struct EvaluationBudget
         _state = EvaluationBudgetState.Running;
     }
 
-    internal TimeSpan GetRemainingTimeout()
+    internal TimeSpan GetRegexMatchTimeout()
     {
         ThrowIfTimeExceeded();
 
@@ -138,8 +160,8 @@ internal struct EvaluationBudget
             MarkTimedOutAndThrow();
         }
 
-        var milliseconds = Math.Max(1, (int)(remainingStopwatchTicks / StopwatchTicksPerMillisecond));
-        return TimeSpan.FromMilliseconds(milliseconds);
+        var remainingMilliseconds = (int)(remainingStopwatchTicks / StopwatchTicksPerMillisecond);
+        return TimeSpan.FromMilliseconds(GetRegexMatchTimeoutMilliseconds(_budgetMilliseconds, remainingMilliseconds));
     }
 
     internal void MarkTimedOut()
