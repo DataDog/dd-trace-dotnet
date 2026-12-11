@@ -115,12 +115,13 @@ partial class Build : NukeBuild
                     bool isChanged = false;
                     var forceExplorationTestsWithVariableName = $"force_run_tests_with_{changedTeamValue.VariableName}";
 
-                    if (Environment.GetEnvironmentVariable("BUILD_REASON") == "Schedule" && bool.Parse(Environment.GetEnvironmentVariable("isMainBranch") ?? "false"))
+                    // Azure DevOps upper-cases pipeline variable names, so read them through Nuke, which matches names case-insensitively on Linux too
+                    if (Environment.GetEnvironmentVariable("BUILD_REASON") == "Schedule" && bool.Parse(EnvironmentInfo.GetVariable<string>("isMainBranch") ?? "false"))
                     {
                         Logger.Information("Running scheduled build on master, forcing all tests to run regardless of whether there has been a change.");
                         isChanged = true;
                     }
-                    else if (bool.Parse(Environment.GetEnvironmentVariable(forceExplorationTestsWithVariableName) ?? "false"))
+                    else if (bool.Parse(EnvironmentInfo.GetVariable<string>(forceExplorationTestsWithVariableName) ?? "false"))
                     {
                         Logger.Information($"{forceExplorationTestsWithVariableName} was set - forcing exploration tests");
                         isChanged = true;

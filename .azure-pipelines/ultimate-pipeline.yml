@@ -308,8 +308,10 @@ stages:
   - job: generate_variables_job
     timeoutInMinutes: 60 #default value
     dependsOn: []
+    # Runs on the smoke pool rather than the busy x64/Windows pools: Managed DevOps Pools have no job
+    # priority, so this short job, which gates most stages, would otherwise queue behind long test jobs
     pool:
-      name: $(windowsX64Pool)
+      name: $(linuxX64SmokePool)
 
     steps:
     - template: steps/clone-repo.yml
@@ -317,10 +319,14 @@ stages:
         targetShaId: $(targetShaId)
         targetBranch: $(targetBranch)
 
-    - powershell: |
-        tracer/build.ps1 GenerateVariables
+    - template: steps/install-latest-dotnet-sdk.yml
+
+    - bash: |
+        ./tracer/build.sh GenerateVariables --target-branch "$TARGET_BRANCH"
       displayName: Generate Matrices
       name: generate_variables_step
+      env:
+        TARGET_BRANCH: $(targetBranch)
 
 - stage: build_windows_tracer
   dependsOn: [merge_commit_id]
@@ -627,8 +633,9 @@ stages:
         alpine:
           baseImage: alpine
           artifactSuffix: linux-musl-x64
+    # Short job on the critical path to SSI artifacts and system tests, so keep it off the busy x64 pool
     pool:
-      name: $(linuxX64Pool)
+      name: $(linuxX64SmokePool)
 
     steps:
     - template: steps/clone-repo.yml
