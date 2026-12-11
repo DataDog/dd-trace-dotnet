@@ -11,8 +11,6 @@ using System.Xml.Linq;
 using Nuke.Common.IO;
 using Logger = Serilog.Log;
 
-namespace ProfilerStaticAnalysis;
-
 /// <summary>
 /// Reads the cppcheck and clang-tidy result files of the profiler static analysis jobs and writes
 /// one report, grouped and ordered by criticality, compared with the committed baseline.
@@ -69,13 +67,25 @@ internal static class StaticAnalysisReport
     };
 
     static readonly string[] OurCode = { "profiler/src/", "shared/src/native-src/" };
-    static readonly string[] RequiredPlatforms = { "linux-x64", "windows-x64", "windows-x86" };
+    static readonly string[] VendoredCode = { "shared/src/native-src/miniutf" }; // third-party code inside our folders
+
+    // Inputs ("tool/platform") of a complete run. The MSVC lines are in the Windows clang-tidy logs.
+    static readonly string[] RequiredInputs =
+    {
+        "cppcheck/linux-x64", "clang-tidy/linux-x64",
+        "cppcheck/windows-x64", "clang-tidy/windows-x64", "msvc/windows-x64",
+        "cppcheck/windows-x86", "clang-tidy/windows-x86", "msvc/windows-x86",
+    };
+
     static readonly string[] CiRoots = { "/project/", "D:/a/_work/1/s/" };
 
     static readonly Regex ClangTidyLine = new(@"^(?<file>.+?):(?<line>\d+):(?<col>\d+): (?<sev>warning|error): (?<msg>.*) \[(?<check>[^\]]+)\]\s*$", RegexOptions.Compiled);
     static readonly Regex MsvcLine = new(@"^\s*(?<file>[A-Za-z]:\\[^(]+)\((?<line>\d+)(?:,(?<col>\d+))?\): (?<sev>warning|error) (?<check>C\d+): (?<msg>.*?)(?: \[[^\]]+\])?\s*$", RegexOptions.Compiled);
     static readonly Regex NarrowingTypes = new(@"from '(?<from>[^']+)'(?: \(aka '(?<fromAka>[^']+)'\))? to (?:signed type )?'(?<to>[^']+)'(?: \(aka '(?<toAka>[^']+)'\))?", RegexOptions.Compiled);
     static readonly Regex Numbers = new(@"\d+", RegexOptions.Compiled);
+    static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled);
+    static readonly Regex Aka = new(@" \(aka '[^']*'\)", RegexOptions.Compiled);
+    static readonly Regex TemplateArguments = new(@"<[^<>']*>", RegexOptions.Compiled);
 
     static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -108,6 +118,7 @@ internal static class StaticAnalysisReport
         public string Check { get; set; }
         public string File { get; set; }
         public string Criticality { get; set; }
+        public List<string> Platforms { get; set; } = new();
         public string Verdict { get; set; }
         public string Reason { get; set; }
     }
@@ -130,18 +141,31 @@ internal static class StaticAnalysisReport
         var roots = CiRoots.Append(rootDirectory.ToString().Replace('\\', '/').TrimEnd('/') + "/").ToArray();
         var findings = new Dictionary<string, Finding>();
         var inputs = new List<string>();
-        var platforms = new HashSet<string>();
+        var analyzed = new HashSet<string>(); // "tool/platform"
+        var sources = new Dictionary<string, string[]>();
+
+        string SourceLine(string file, int line)
+        {
+            if (!sources.TryGetValue(file, out var lines))
+            {
+                var path = Path.Combine(rootDirectory, file);
+                lines = File.Exists(path) ? File.ReadAllLines(path) : Array.Empty<string>();
+                sources[file] = lines;
+            }
+
+            return line >= 1 && line <= lines.Length ? lines[line - 1] : null;
+        }
 
         void Add(string tool, string check, string severity, string file, int line, int column, string message, string platform)
         {
             file = NormalizePath(file, roots);
-            var key = $"{tool}|{check}|{file}|{line}|{column}|{message}";
+            var key = DeduplicationKey(tool, check, file, line, message);
             if (!findings.TryGetValue(key, out var finding))
             {
                 finding = new Finding { Tool = tool, Check = check, Severity = severity, File = file, Line = line, Column = column, Message = message };
                 finding.ThirdParty = !IsOurCode(file);
                 finding.Criticality = CriticalityOf(finding);
-                finding.Fingerprint = FingerprintOf(tool, check, file, message);
+                finding.Fingerprint = FingerprintOf(tool, check, file, finding.ThirdParty ? null : SourceLine(file, line), message);
                 findings[key] = finding;
             }
 
@@ -154,7 +178,7 @@ internal static class StaticAnalysisReport
         foreach (var file in cppcheckFiles.OrderBy(f => f.ToString(), StringComparer.Ordinal))
         {
             var platform = PlatformOf(file);
-            platforms.Add(platform);
+            analyzed.Add($"{CppCheck}/{platform}");
             var count = 0;
             foreach (var error in XDocument.Load(file).Descendants("error"))
             {
@@ -176,7 +200,12 @@ internal static class StaticAnalysisReport
         foreach (var file in clangTidyFiles.OrderBy(f => f.ToString(), StringComparer.Ordinal))
         {
             var platform = PlatformOf(file);
-            platforms.Add(platform);
+            analyzed.Add($"{ClangTidy}/{platform}");
+            if (platform.StartsWith("windows-", StringComparison.Ordinal))
+            {
+                analyzed.Add($"{Msvc}/{platform}");
+            }
+
             var clangTidyCount = 0;
             var msvcCount = 0;
             foreach (var line in File.ReadLines(file))
@@ -235,7 +264,10 @@ internal static class StaticAnalysisReport
         }
 
         var found = all.Select(f => f.Fingerprint).ToHashSet();
-        var gone = known.Values.Where(e => !found.Contains(e.Fingerprint)).OrderBy(e => e.Tool, StringComparer.Ordinal).ThenBy(e => e.Check, StringComparer.Ordinal).ThenBy(e => e.File, StringComparer.Ordinal).ToList();
+        var missingInputs = RequiredInputs.Where(i => !analyzed.Contains(i)).ToList();
+        var notFound = known.Values.Where(e => !found.Contains(e.Fingerprint)).ToList();
+        var notChecked = notFound.Count(e => !WasAnalyzed(e, analyzed, missingInputs));
+        var gone = notFound.Where(e => WasAnalyzed(e, analyzed, missingInputs)).OrderBy(e => e.Tool, StringComparer.Ordinal).ThenBy(e => e.Check, StringComparer.Ordinal).ThenBy(e => e.File, StringComparer.Ordinal).ToList();
         var newGroups = GroupFindings(all.Where(f => f.Status == New));
         var knownGroups = GroupFindings(all.Where(f => f.Status == Known));
         var thirdPartyGroups = GroupFindings(all.Where(f => f.Status == ThirdPartyStatus));
@@ -255,32 +287,61 @@ internal static class StaticAnalysisReport
                 TopFiles = TopFiles(g.Findings).Select(t => new { File = t.Key, Count = t.Value }),
             }),
             gone,
+            notChecked,
         };
         File.WriteAllText(outputDirectory / "static-analysis-report.json", JsonSerializer.Serialize(json, new JsonSerializerOptions(JsonOptions) { WriteIndented = true }));
-        File.WriteAllText(outputDirectory / "static-analysis-report.md", FormatMarkdown(inputs, baseline is null ? null : baselineFile, all, newGroups, knownGroups, thirdPartyGroups, gone));
+        File.WriteAllText(outputDirectory / "static-analysis-report.md", FormatMarkdown(inputs, baseline is null ? null : baselineFile, all, newGroups, knownGroups, thirdPartyGroups, gone, notChecked));
 
         Logger.Information("Static analysis report: {Total} findings ({New} new, {Known} known), {Gone} gone baseline entries. Written to {Directory}",
                            all.Count, all.Count(f => f.Status == New), all.Count(f => f.Status == Known), gone.Count, outputDirectory);
 
-        // Baseline entries have no platform: updating from a partial set of result files would remove the entries of the missing platforms.
-        var missingPlatforms = RequiredPlatforms.Where(p => !platforms.Contains(p)).ToList();
-        if (updateBaseline && missingPlatforms.Count > 0)
+        // Updating from a partial set of result files would remove the entries of the missing analyzers and platforms.
+        if (updateBaseline && missingInputs.Count > 0)
         {
-            Logger.Error("Baseline not updated: no result files for {Platforms}", string.Join(", ", missingPlatforms));
+            Logger.Error("Baseline not updated: no result files for {Inputs}", string.Join(", ", missingInputs));
         }
         else if (updateBaseline)
         {
+            var platformsOf = all.GroupBy(f => f.Fingerprint).ToDictionary(g => g.Key, g => g.SelectMany(f => f.Platforms).Distinct().OrderBy(p => p, StringComparer.Ordinal).ToList());
             var entries = known.Values.Where(e => found.Contains(e.Fingerprint)).ToList();
+            entries.ForEach(e => e.Platforms = platformsOf[e.Fingerprint]);
             entries.AddRange(all.Where(f => f.Status == New)
                                 .GroupBy(f => f.Fingerprint)
                                 .Select(g => g.First())
-                                .Select(f => new BaselineEntry { Fingerprint = f.Fingerprint, Tool = f.Tool, Check = f.Check, File = f.File, Criticality = f.Criticality, Verdict = Untriaged, Reason = string.Empty }));
+                                .Select(f => new BaselineEntry { Fingerprint = f.Fingerprint, Tool = f.Tool, Check = f.Check, File = f.File, Criticality = f.Criticality, Platforms = platformsOf[f.Fingerprint], Verdict = Untriaged, Reason = string.Empty }));
             WriteBaseline(baselineFile, entries);
             Logger.Information("Baseline {File} updated: {Count} entries", baselineFile, entries.Count);
         }
     }
 
-    static bool IsOurCode(string file) => OurCode.Any(p => file.StartsWith(p, StringComparison.Ordinal));
+    static bool IsOurCode(string file) =>
+        OurCode.Any(p => file.StartsWith(p, StringComparison.Ordinal)) && !VendoredCode.Any(p => file.StartsWith(p, StringComparison.Ordinal));
+
+    // No column, and the message without what depends on the platform: x64 and x86 report the same finding once.
+    // Other findings of the same check on the same line (one per uninitialized member, for example) stay apart.
+    static string DeduplicationKey(string tool, string check, string file, int line, string message) => $"{tool}|{check}|{file}|{line}|{CanonicalMessage(message)}";
+
+    // Without numbers, template arguments and "(aka '...')": they change with the platform (size_t, __int64...).
+    static string CanonicalMessage(string message)
+    {
+        message = Aka.Replace(message, string.Empty);
+        string previous;
+        do
+        {
+            previous = message;
+            message = TemplateArguments.Replace(message, "<>");
+        }
+        while (message != previous);
+
+        return Numbers.Replace(message, "#");
+    }
+
+    // A baseline entry is gone only if the run analyzed all the platforms where it was found, with its tool.
+    // Old entries without platforms need a complete run.
+    static bool WasAnalyzed(BaselineEntry entry, HashSet<string> analyzed, List<string> missingInputs) =>
+        entry.Platforms is { Count: > 0 }
+            ? entry.Platforms.All(p => analyzed.Contains($"{entry.Tool}/{p}"))
+            : missingInputs.Count == 0;
 
     static string NormalizePath(string path, IEnumerable<string> roots)
     {
@@ -302,11 +363,12 @@ internal static class StaticAnalysisReport
         return root is null ? normalized : normalized.Substring(root.Length);
     }
 
-    // No line and no numbers: a finding moved by a few lines stays known. Findings of one file with the same
-    // check and message (numbers apart) share one fingerprint, so one baseline entry covers all of them.
-    static string FingerprintOf(string tool, string check, string file, string message)
+    // Tool, check, file, canonical message and the text of the source line (spaces collapsed, empty if not found).
+    // No line number: a finding moved by a few lines stays known. The source line tells apart two sites with the same message.
+    static string FingerprintOf(string tool, string check, string file, string sourceLine, string message)
     {
-        var text = $"{tool}|{check}|{file}|{Numbers.Replace(message, "#")}";
+        var site = Spaces.Replace(sourceLine?.Trim() ?? string.Empty, " ");
+        var text = $"{tool}|{check}|{file}|{CanonicalMessage(message)}|{site}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)), 0, 8).ToLowerInvariant();
     }
 
@@ -397,7 +459,7 @@ internal static class StaticAnalysisReport
 
     static string ToolName(string tool) => tool == Msvc ? "MSVC code analysis" : tool;
 
-    static string FormatMarkdown(List<string> inputs, AbsolutePath baselineFile, List<Finding> all, List<Group> newGroups, List<Group> knownGroups, List<Group> thirdPartyGroups, List<BaselineEntry> gone)
+    static string FormatMarkdown(List<string> inputs, AbsolutePath baselineFile, List<Finding> all, List<Group> newGroups, List<Group> knownGroups, List<Group> thirdPartyGroups, List<BaselineEntry> gone, int notChecked)
     {
         var sb = new StringBuilder();
         sb.AppendLine("# Profiler static analysis report").AppendLine();
@@ -416,7 +478,7 @@ internal static class StaticAnalysisReport
             sb.AppendLine($"| {ToolName(tool)} | {string.Join(" | ", counts)} | {ofTool.Count} | {ofTool.Count(f => f.Status == New)} |");
         }
 
-        sb.AppendLine().AppendLine($"Findings: {all.Count} ({all.Count(f => f.Status == New)} new, {all.Count(f => f.Status == Known)} known, {all.Count(f => f.Status == ThirdPartyStatus)} third-party). Gone baseline entries: {gone.Count}.");
+        sb.AppendLine().AppendLine($"Findings: {all.Count} ({all.Count(f => f.Status == New)} new, {all.Count(f => f.Status == Known)} known, {all.Count(f => f.Status == ThirdPartyStatus)} third-party). Gone baseline entries: {gone.Count}. Baseline entries not checked (platform or tool not in the inputs): {notChecked}.");
 
         sb.AppendLine().AppendLine($"## New findings ({newGroups.Sum(g => g.Findings.Count)})").AppendLine();
         newGroups.ForEach(g => WriteGroup(sb, g, withVerdicts: false));
