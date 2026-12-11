@@ -35,7 +35,7 @@ namespace Datadog.Trace.Logging.DirectSubmission
         // OpenTelemetry OTLP logs defaults (OTEL_BLRP_* environment variables)
         internal const int OtlpBatchSizeLimit = 512;        // OTEL_BLRP_MAX_EXPORT_BATCH_SIZE
         internal const int OtlpQueueSizeLimit = 2048;       // OTEL_BLRP_MAX_QUEUE_SIZE
-        internal const int OtlpBatchPeriodSeconds = 1;      // OTEL_BLRP_SCHEDULE_DELAY
+        internal const int OtlpBatchPeriodMs = 1000;        // OTEL_BLRP_SCHEDULE_DELAY
 
         private const string IntakePrefix = "https://http-intake.logs.";
         private const string DefaultSite = "datadoghq.com";
@@ -51,7 +51,7 @@ namespace Datadog.Trace.Logging.DirectSubmission
             IntegrationId.XUnit,
         };
 
-        public DirectLogSubmissionSettings(IConfigurationSource? source, IConfigurationTelemetry telemetry, bool otlpLogsEnabled = false)
+        public DirectLogSubmissionSettings(IConfigurationSource? source, IConfigurationTelemetry telemetry, bool otlpLogsEnabled, bool otlpLogsExportEnabled, OverrideErrorLog errorLog)
         {
             source ??= NullConfigurationSource.Instance;
             var config = new ConfigurationBuilder(source, telemetry);
@@ -91,26 +91,57 @@ namespace Datadog.Trace.Logging.DirectSubmission
 
             GlobalTags = new ReadOnlyDictionary<string, string>(globalTags ?? []);
 
-            var defaultBatchSize = otlpLogsEnabled ? OtlpBatchSizeLimit : DatadogDefaultBatchSizeLimit;
-            var defaultQueueSize = otlpLogsEnabled ? OtlpQueueSizeLimit : DatadogDefaultQueueSizeLimit;
-            var defaultBatchPeriod = otlpLogsEnabled ? OtlpBatchPeriodSeconds : DatadogDefaultBatchPeriodSeconds;
+            if (otlpLogsExportEnabled)
+            {
+                var otelQueueSize = config
+                                   .WithKeys(ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize)
+                                   .AsInt32Result(x => x > 0, converter: null);
+                QueueSizeLimit = config
+                                .WithKeys(ConfigurationKeys.DirectLogSubmission.QueueSizeLimit)
+                                .AsInt32Result(x => x > 0, converter: null)
+                                .OverrideWith(in otelQueueSize, errorLog, OtlpQueueSizeLimit);
 
-            BatchSizeLimit = config
-                                               .WithKeys(ConfigurationKeys.DirectLogSubmission.BatchSizeLimit)
-                                               .AsInt32(defaultBatchSize, x => x > 0)
-                                               .Value;
+                var otelBatchSize = config
+                                   .WithKeys(ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize)
+                                   .AsInt32Result(x => x > 0, converter: null);
+                BatchSizeLimit = config
+                                .WithKeys(ConfigurationKeys.DirectLogSubmission.BatchSizeLimit)
+                                .AsInt32Result(x => x > 0, converter: null)
+                                .OverrideWith(in otelBatchSize, errorLog, OtlpBatchSizeLimit);
 
-            QueueSizeLimit = config
-                                               .WithKeys(ConfigurationKeys.DirectLogSubmission.QueueSizeLimit)
-                                               .AsInt32(defaultQueueSize, x => x > 0)
-                                               .Value;
+                if (BatchSizeLimit > QueueSizeLimit)
+                {
+                    var fallbackBatchSize = Math.Min(OtlpBatchSizeLimit, QueueSizeLimit);
+                    Log.Warning<int, int, int>(
+                        $"OTLP logs batch size {{BatchSize}} ({ConfigurationKeys.DirectLogSubmission.BatchSizeLimit} or {ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize}) is greater than the queue size {{QueueSize}} ({ConfigurationKeys.DirectLogSubmission.QueueSizeLimit} or {ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize}). Using {{FallbackBatchSize}} instead.",
+                        BatchSizeLimit,
+                        QueueSizeLimit,
+                        fallbackBatchSize);
+                    telemetry.Record(ConfigurationKeys.DirectLogSubmission.BatchSizeLimit, fallbackBatchSize, ConfigurationOrigins.Calculated);
+                    BatchSizeLimit = fallbackBatchSize;
+                }
 
-            var seconds = config
-                     .WithKeys(ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds)
-                     .AsInt32(defaultBatchPeriod, x => x > 0)
-                     .Value;
+                BatchPeriod = GetOtlpBatchPeriod(config, telemetry, errorLog);
+            }
+            else
+            {
+                BatchSizeLimit = config
+                                                   .WithKeys(ConfigurationKeys.DirectLogSubmission.BatchSizeLimit)
+                                                   .AsInt32(DatadogDefaultBatchSizeLimit, x => x > 0)
+                                                   .Value;
 
-            BatchPeriod = TimeSpan.FromSeconds(seconds);
+                QueueSizeLimit = config
+                                                   .WithKeys(ConfigurationKeys.DirectLogSubmission.QueueSizeLimit)
+                                                   .AsInt32(DatadogDefaultQueueSizeLimit, x => x > 0)
+                                                   .Value;
+
+                var seconds = config
+                         .WithKeys(ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds)
+                         .AsInt32(DatadogDefaultBatchPeriodSeconds, x => x > 0)
+                         .Value;
+
+                BatchPeriod = TimeSpan.FromSeconds(seconds);
+            }
 
             AzureFunctionsHostEnabled = config.WithKeys(ConfigurationKeys.DirectLogSubmission.AzureFunctionsHostEnabled)
                                               .AsBool(false);
@@ -294,6 +325,39 @@ namespace Datadog.Trace.Logging.DirectSubmission
         public bool IsIntegrationEnabled(IntegrationId integrationId)
         {
             return IsEnabled && _enabledIntegrations is not null && _enabledIntegrations[(int)integrationId];
+        }
+
+        private static TimeSpan GetOtlpBatchPeriod(ConfigurationBuilder config, IConfigurationTelemetry telemetry, OverrideErrorLog errorLog)
+        {
+            // The Datadog key is in seconds and the OpenTelemetry key in milliseconds, so OverrideWith() can't be used
+            var datadogConfig = config.WithKeys(ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds).AsInt32Result(x => x > 0, converter: null);
+            var otelConfig = config.WithKeys(ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs).AsInt32Result(x => x > 0, converter: null);
+            var datadogSeconds = datadogConfig.ConfigurationResult;
+            var otelMilliseconds = otelConfig.ConfigurationResult;
+
+            if (datadogSeconds.IsPresent && otelMilliseconds.IsPresent)
+            {
+                errorLog.LogDuplicateConfiguration(datadogConfig.Key, otelConfig.Key);
+            }
+
+            if (datadogSeconds is { Result: var seconds, IsValid: true })
+            {
+                return TimeSpan.FromSeconds(seconds);
+            }
+
+            if (!datadogSeconds.IsPresent && otelMilliseconds.IsPresent)
+            {
+                if (otelMilliseconds is { Result: var milliseconds, IsValid: true })
+                {
+                    return TimeSpan.FromMilliseconds(milliseconds);
+                }
+
+                errorLog.LogInvalidConfiguration(otelConfig.Key);
+            }
+
+            var defaultPeriod = TimeSpan.FromMilliseconds(OtlpBatchPeriodMs);
+            telemetry.Record(datadogConfig.Key, (int)defaultPeriod.TotalSeconds, ConfigurationOrigins.Default);
+            return defaultPeriod;
         }
     }
 }
