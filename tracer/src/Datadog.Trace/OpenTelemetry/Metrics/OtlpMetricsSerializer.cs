@@ -12,6 +12,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.OpenTelemetry.Common;
 
 #nullable enable
 
@@ -73,7 +74,8 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
                 sb.Append(copy[i].Key).Append('=');
                 if (copy[i].Value is not null)
                 {
-                    sb.Append(copy[i].Value);
+                    // Distinguish typed scope attributes such as int 1 and string "1".
+                    sb.Append(copy[i].Value!.GetType().FullName).Append(':').Append(copy[i].Value);
                 }
             }
 
@@ -263,7 +265,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
             for (int i = 0; i < meterTags.Length; i++)
             {
                 var tag = meterTags[i];
-                var attributeData = SerializeKeyValue(tag.Key, tag.Value?.ToString() ?? string.Empty);
+                var attributeData = SerializeKeyValue(tag.Key, tag.Value);
                 WriteTag(writer, FieldNumbers.ScopeAttributes, LengthDelimited);
                 WriteVarInt(writer, attributeData.Length);
                 writer.Write(attributeData);
@@ -393,7 +395,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
 
             foreach (var tag in metric.Tags)
             {
-                var attrData = SerializeKeyValue(tag.Key, tag.Value?.ToString() ?? string.Empty);
+                var attrData = SerializeKeyValue(tag.Key, tag.Value);
                 WriteTag(writer, FieldNumbers.NumberDataPointAttributes, LengthDelimited);
                 WriteVarInt(writer, attrData.Length);
                 writer.Write(attrData);
@@ -426,7 +428,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
 
             foreach (var tag in metric.Tags)
             {
-                var attrData = SerializeKeyValue(tag.Key, tag.Value?.ToString() ?? string.Empty);
+                var attrData = SerializeKeyValue(tag.Key, tag.Value);
                 WriteTag(writer, FieldNumbers.NumberDataPointAttributes, LengthDelimited);
                 WriteVarInt(writer, attrData.Length);
                 writer.Write(attrData);
@@ -451,7 +453,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
 
             foreach (var tag in metric.Tags)
             {
-                var attrData = SerializeKeyValue(tag.Key, tag.Value?.ToString() ?? string.Empty);
+                var attrData = SerializeKeyValue(tag.Key, tag.Value);
                 WriteTag(writer, FieldNumbers.HistogramDataPointAttributes, LengthDelimited);
                 WriteVarInt(writer, attrData.Length);
                 writer.Write(attrData);
@@ -496,27 +498,50 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
             return buffer.ToArray();
         }
 
-        private byte[] SerializeKeyValue(string key, string value)
+        // The primitive -> AnyValue oneof dispatch lives in OtlpAnyValueMapper, shared with the trace
+        // serializer. This type only supplies the protobuf writes for each case the mapper selects.
+        private byte[] SerializeKeyValue(string key, object? value)
+            => SerializeKeyValueCore(key, SerializeAnyValue(value));
+
+        private byte[] SerializeAnyValue(object? value, bool expandArrays = true)
+        {
+            using var buffer = new MemoryStream();
+            using var writer = new BinaryWriter(buffer, Encoding.UTF8);
+
+            // A null value writes nothing, which is how an unset AnyValue is encoded.
+            var sink = new AnyValueSink(this, writer);
+            OtlpAnyValueMapper.Write(ref sink, value, expandArrays);
+
+            return buffer.ToArray();
+        }
+
+        private byte[] SerializeArrayValue(Array array)
+        {
+            using var buffer = new MemoryStream();
+            using var writer = new BinaryWriter(buffer, Encoding.UTF8);
+
+            foreach (var item in array)
+            {
+                // ArrayValue.values (field 1, LEN) -> AnyValue. Elements never expand further,
+                // which caps recursion depth at 1 and matches the trace serializer.
+                var elementData = SerializeAnyValue(item, expandArrays: false);
+                WriteTag(writer, FieldNumbers.ArrayValueValues, LengthDelimited);
+                WriteVarInt(writer, elementData.Length);
+                writer.Write(elementData);
+            }
+
+            return buffer.ToArray();
+        }
+
+        private byte[] SerializeKeyValueCore(string key, byte[] anyValueData)
         {
             using var buffer = new MemoryStream();
             using var writer = new BinaryWriter(buffer, Encoding.UTF8);
 
             WriteStringField(writer, FieldNumbers.Key, key);
-
-            var anyValueData = SerializeStringAnyValue(value);
             WriteTag(writer, FieldNumbers.Value, LengthDelimited);
             WriteVarInt(writer, anyValueData.Length);
             writer.Write(anyValueData);
-
-            return buffer.ToArray();
-        }
-
-        private byte[] SerializeStringAnyValue(string value)
-        {
-            using var buffer = new MemoryStream();
-            using var writer = new BinaryWriter(buffer, Encoding.UTF8);
-
-            WriteStringField(writer, FieldNumbers.StringValue, value);
 
             return buffer.ToArray();
         }
@@ -547,7 +572,11 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
             WriteVarInt(writer, (uint)value);
         }
 
+        // Widening a uint to ulong cannot set a bit above bit 31, so the emitted bytes are unchanged.
         private void WriteVarInt(BinaryWriter writer, uint value)
+            => WriteVarInt(writer, (ulong)value);
+
+        private void WriteVarInt(BinaryWriter writer, ulong value)
         {
             while (value >= 0x80)
             {
@@ -580,6 +609,64 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
             writer.Write(resourceMetricsData);
 
             return buffer.ToArray();
+        }
+
+        /// <summary>
+        /// Writes the AnyValue oneof case chosen by <see cref="OtlpAnyValueMapper"/> into an AnyValue buffer.
+        /// </summary>
+        private readonly struct AnyValueSink : IOtlpAnyValueSink
+        {
+            private readonly OtlpMetricsSerializer _serializer;
+            private readonly BinaryWriter _writer;
+
+            public AnyValueSink(OtlpMetricsSerializer serializer, BinaryWriter writer)
+            {
+                _serializer = serializer;
+                _writer = writer;
+            }
+
+            public void WriteString(string value)
+            {
+                // An empty string still selects StringValue; only a null value leaves the AnyValue unset.
+                _serializer.WriteTag(_writer, FieldNumbers.StringValue, LengthDelimited);
+                _serializer.WriteString(_writer, value);
+            }
+
+            public void WriteChar(char value) => WriteString(value.ToString());
+
+            public void WriteBool(bool value)
+            {
+                _serializer.WriteTag(_writer, FieldNumbers.BoolValue, VarInt);
+                _serializer.WriteVarInt(_writer, value ? 1u : 0u);
+            }
+
+            public void WriteInt(long value)
+            {
+                _serializer.WriteTag(_writer, FieldNumbers.IntValue, VarInt);
+                // Protobuf int64 uses a sign-extended, ten-byte varint for negative values.
+                _serializer.WriteVarInt(_writer, unchecked((ulong)value));
+            }
+
+            public void WriteDouble(double value)
+            {
+                _serializer.WriteTag(_writer, FieldNumbers.DoubleValue, Fixed64);
+                _writer.Write(value);
+            }
+
+            public void WriteBytes(byte[] value)
+            {
+                _serializer.WriteTag(_writer, FieldNumbers.BytesValue, LengthDelimited);
+                _serializer.WriteVarInt(_writer, value.Length);
+                _writer.Write(value);
+            }
+
+            public void WriteArray(Array value)
+            {
+                var arrayData = _serializer.SerializeArrayValue(value);
+                _serializer.WriteTag(_writer, FieldNumbers.ArrayValue, LengthDelimited);
+                _serializer.WriteVarInt(_writer, arrayData.Length);
+                _writer.Write(arrayData);
+            }
         }
 
         public static class FieldNumbers
@@ -641,6 +728,14 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
 
             // AnyValue
             public const int StringValue = 1;
+            public const int BoolValue = 2;
+            public const int IntValue = 3;
+            public const int DoubleValue = 4;
+            public const int ArrayValue = 5;
+            public const int BytesValue = 7;
+
+            // ArrayValue
+            public const int ArrayValueValues = 1;
         }
     }
 }
