@@ -75,7 +75,15 @@ namespace Datadog.Trace
         [TestingAndPrivateOnly]
         internal static string GetRuntimeFileVersion(Assembly coreLibrary, Version runtimeVersion, string fallback)
         {
-            // .NET Core 2.x/3.x CoreLib file versions are 4.6.x / 4.700.x, which don't identify the runtime
+#if !NETFRAMEWORK
+            // .NET Core 2.x/3.x CoreLib file versions are 4.6.x / 4.700.x, which don't identify the runtime,
+            // and a 2.x runtime version can stay at 4.x when its product version doesn't parse (e.g. 2.1.0-rc1)
+            if (runtimeVersion.Major < 5)
+            {
+                return fallback;
+            }
+#endif
+
             var fileVersion = GetAssemblyFileVersion(coreLibrary);
             return fileVersion is not null
                 && Version.TryParse(fileVersion, out var parsed)

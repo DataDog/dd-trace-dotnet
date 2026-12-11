@@ -35,18 +35,28 @@ public class FrameworkDescriptionTests
     }
 #endif
 
-    [Fact]
-    public void GetRuntimeFileVersion_MajorMismatch_ReturnsFallback()
+    [Theory]
+#if NETFRAMEWORK
+    [InlineData("4.8.9366.0", 4, "4.8.9366.0")]
+    [InlineData("4.8.9366.0", 99, "fallback")]
+#else
+    [InlineData("8.0.1124.51707", 8, "8.0.1124.51707")]
+    [InlineData("8.0.1124.51707", 99, "fallback")]
+    [InlineData("4.700.20.56602", 3, "fallback")]
+    [InlineData("4.6.27817.01", 4, "fallback")]
+#endif
+    [InlineData(null, 4, "fallback")]
+    [InlineData(null, 8, "fallback")]
+    public void GetRuntimeFileVersion_ReturnsFileVersionOnlyWhenItIdentifiesTheRuntime(string fileVersion, int runtimeMajor, string expected)
     {
-        FrameworkDescription.GetRuntimeFileVersion(typeof(object).Assembly, new Version(99, 0), "fallback").Should().Be("fallback");
-    }
+        var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("CoreLibStub"), AssemblyBuilderAccess.Run);
+        if (fileVersion is not null)
+        {
+            var ctor = typeof(AssemblyFileVersionAttribute).GetConstructor([typeof(string)]);
+            assembly.SetCustomAttribute(new CustomAttributeBuilder(ctor, [fileVersion]));
+        }
 
-    [Fact]
-    public void GetRuntimeFileVersion_WithoutAttribute_ReturnsFallback()
-    {
-        var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("NoFileVersion"), AssemblyBuilderAccess.Run);
-
-        FrameworkDescription.GetRuntimeFileVersion(assembly, new Version(4, 0), "fallback").Should().Be("fallback");
+        FrameworkDescription.GetRuntimeFileVersion(assembly, new Version(runtimeMajor, 0), "fallback").Should().Be(expected);
     }
 
 #if NETFRAMEWORK
