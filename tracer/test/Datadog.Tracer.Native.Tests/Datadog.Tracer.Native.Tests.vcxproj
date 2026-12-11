@@ -95,6 +95,7 @@
     <ClCompile Include="integration_test.cpp" />
     <ClCompile Include="clr_helper_test.cpp" />
     <ClCompile Include="dataflow_test.cpp" />
+    <ClCompile Include="debugger_signature_match_test.cpp" />
     <ClCompile Include="rejit_concurrency_test.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

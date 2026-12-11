@@ -8,6 +8,10 @@ using namespace trace;
 
 namespace debugger
 {
+// Names a CLASS or VALUETYPE signature element the way probe signatures do: a nested type with its
+// enclosing types joined by '+' (Ns.Outer+Inner), as Type.FullName writes it.
+shared::WSTRING GetTypeFullName(const ComPtr<IMetaDataImport2>& metadataImport, mdToken token);
+
 /// <summary>
 /// DebuggerRejitPreprocessor
 /// </summary>

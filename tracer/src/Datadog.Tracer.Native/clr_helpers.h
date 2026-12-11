@@ -456,6 +456,9 @@ enum MethodArgumentTypeFlag
     TypeFlagPinnedType = 0x08
 };
 
+// Names the type that a CLASS or VALUETYPE signature element points to.
+using SigTypeTokenNameFormatter = shared::WSTRING (*)(const ComPtr<IMetaDataImport2>& pImport, mdToken token);
+
 // Represents a segment inside a larger signature (Method Signature / Local Var Signature) of
 // an Argument, Local or Return Value.
 struct TypeSignature
@@ -465,6 +468,7 @@ struct TypeSignature
     PCCOR_SIGNATURE pbBase;
     mdToken GetTypeTok(const ComPtr<IMetaDataEmit2>& pEmit, mdAssemblyRef corLibRef) const;
     shared::WSTRING GetTypeTokName(ComPtr<IMetaDataImport2>& pImport) const;
+    shared::WSTRING GetTypeTokName(ComPtr<IMetaDataImport2>& pImport, SigTypeTokenNameFormatter formatTypeToken) const;
     std::tuple<unsigned, int> GetElementTypeAndFlags() const;
     bool MayBeByRefLike() const;
     ULONG GetSignature(PCCOR_SIGNATURE& data) const;

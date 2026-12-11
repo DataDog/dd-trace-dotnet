@@ -9,6 +9,55 @@
 namespace debugger
 {
 
+shared::WSTRING GetTypeFullName(const ComPtr<IMetaDataImport2>& metadataImport, const mdToken token)
+{
+    // Valid metadata has no nesting cycles; the bound only keeps a corrupt image from looping forever.
+    constexpr int maxNestingDepth = 64;
+
+    shared::WSTRING fullName;
+    auto current = token;
+    for (int depth = 0; depth < maxNestingDepth; depth++)
+    {
+        WCHAR name[kNameMaxSize]{};
+        ULONG nameLength = 0;
+        mdToken enclosing = mdTokenNil;
+        HRESULT hr = E_FAIL;
+        if (TypeFromToken(current) == mdtTypeDef)
+        {
+            hr = metadataImport->GetTypeDefProps(current, name, kNameMaxSize, &nameLength, nullptr, nullptr);
+            if (SUCCEEDED(hr) && metadataImport->GetNestedClassProps(current, &enclosing) != S_OK)
+            {
+                enclosing = mdTokenNil;
+            }
+        }
+        else if (TypeFromToken(current) == mdtTypeRef)
+        {
+            // A nested TypeRef's resolution scope is the TypeRef of its enclosing type.
+            hr = metadataImport->GetTypeRefProps(current, &enclosing, name, kNameMaxSize, &nameLength);
+            if (TypeFromToken(enclosing) != mdtTypeRef || IsNilToken(enclosing))
+            {
+                enclosing = mdTokenNil;
+            }
+        }
+
+        if (FAILED(hr) || nameLength == 0)
+        {
+            break;
+        }
+
+        fullName = fullName.empty() ? shared::WSTRING(name) : shared::WSTRING(name) + WStr("+") + fullName;
+        if (enclosing == mdTokenNil)
+        {
+            return fullName;
+        }
+
+        current = enclosing;
+    }
+
+    // A TypeSpec, or metadata we could not walk: name it as GetTypeTokName does.
+    return GetTypeInfo(metadataImport, token).name;
+}
+
 // DebuggerRejitPreprocessor
 
 DebuggerRejitPreprocessor::DebuggerRejitPreprocessor(CorProfiler* corProfiler,
@@ -321,10 +370,12 @@ bool DebuggerRejitPreprocessor::CheckExactSignatureMatch(ComPtr<IMetaDataImport2
     Logger::Debug("    * Comparing signature for method: ", functionInfo.type.name, ".", functionInfo.name);
     for (unsigned int i = 0; i < numOfArgs && (i + thisArg) < numOfArgsTargetMethod; i++)
     {
-        const auto argumentTypeName = methodArguments[i].GetTypeTokName(metadataImport);
+        const auto argumentTypeName = methodArguments[i].GetTypeTokName(metadataImport, GetTypeFullName);
         const auto integrationArgumentTypeName = targetMethod.signature_types[i + thisArg];
         Logger::Debug("        -> ", argumentTypeName, " = ", integrationArgumentTypeName);
-        if (argumentTypeName != integrationArgumentTypeName && integrationArgumentTypeName != WStr("_"))
+        // Also accept a nested type's leaf name (Inner): the symbol database writes nested TypeRefs that way.
+        if (argumentTypeName != integrationArgumentTypeName && integrationArgumentTypeName != WStr("_") &&
+            methodArguments[i].GetTypeTokName(metadataImport) != integrationArgumentTypeName)
         {
             argumentsMismatch = true;
             break;
