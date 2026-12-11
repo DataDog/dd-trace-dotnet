@@ -1,9 +1,9 @@
 # Returns the content-addressed Windows build image without contacting the registry.
 $ErrorActionPreference = 'Stop'
 
-$imageBase = $env:SHADOW_WINDOWS_BUILD_IMAGE_BASE
-if ([string]::IsNullOrWhiteSpace($imageBase)) {
-    $imageBase = $env:WINDOWS_BUILD_IMAGE_BASE
+$imageBase = $env:WINDOWS_BUILD_IMAGE_BASE
+if ($env:CI_PIPELINE_SOURCE -eq 'parent_pipeline' -and -not [string]::IsNullOrWhiteSpace($env:SHADOW_WINDOWS_BUILD_IMAGE_BASE)) {
+    $imageBase = $env:SHADOW_WINDOWS_BUILD_IMAGE_BASE
 }
 if ([string]::IsNullOrWhiteSpace($imageBase)) {
     throw 'Set WINDOWS_BUILD_IMAGE_BASE or forward SHADOW_WINDOWS_BUILD_IMAGE_BASE from the parent pipeline'
