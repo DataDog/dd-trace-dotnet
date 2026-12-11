@@ -62,7 +62,7 @@ variables:
     LLMVAL_SETUP_PRESET: "setup-calibration"
 
 shadow-build-unit-tests:
-  stage: build
+  stage: .post
   needs:
     - job: check-windows-ci-image
       artifacts: false
