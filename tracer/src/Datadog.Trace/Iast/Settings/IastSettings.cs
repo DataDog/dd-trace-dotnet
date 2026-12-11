@@ -49,9 +49,9 @@ internal sealed class IastSettings
     {
         var config = new ConfigurationBuilder(source, telemetry);
         WeakCipherAlgorithms = config.WithKeys(ConfigurationKeys.Iast.WeakCipherAlgorithms).AsString(WeakCipherAlgorithmsDefault);
-        WeakCipherAlgorithmsArray = WeakCipherAlgorithms.Split(Separators.Comma, System.StringSplitOptions.RemoveEmptyEntries);
+        WeakCipherAlgorithmsArray = TracerSettings.TrimSplitString(WeakCipherAlgorithms, Separators.Comma);
         WeakHashAlgorithms = config.WithKeys(ConfigurationKeys.Iast.WeakHashAlgorithms).AsString(WeakHashAlgorithmsDefault);
-        WeakHashAlgorithmsArray = WeakHashAlgorithms.Split(Separators.Comma, System.StringSplitOptions.RemoveEmptyEntries);
+        WeakHashAlgorithmsArray = TracerSettings.TrimSplitString(WeakHashAlgorithms, Separators.Comma);
         Enabled = config.WithKeys(ConfigurationKeys.Iast.Enabled).AsBool(false);
         DeduplicationEnabled = config.WithKeys(ConfigurationKeys.Iast.IsIastDeduplicationEnabled).AsBool(true);
         RequestSampling = config
