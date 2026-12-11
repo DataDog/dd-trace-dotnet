@@ -112,15 +112,19 @@ internal static class StaticAnalysisReport
         public bool ThirdParty { get; set; }
         public string Criticality { get; set; }
         public string Fingerprint { get; set; }
+        public string Site { get; set; }
         public List<string> Platforms { get; set; } = new();
         public string Status { get; set; }
         public string Verdict { get; set; }
         public string Reason { get; set; }
     }
 
+    // One entry per finding of our code: several findings with the same fingerprint have one entry each.
     public class BaselineEntry
     {
         public string Fingerprint { get; set; }
+        public string Site { get; set; }
+        public int Line { get; set; }
         public string Tool { get; set; }
         public string Check { get; set; }
         public string File { get; set; }
@@ -183,7 +187,8 @@ internal static class StaticAnalysisReport
                 finding = new Finding { Tool = tool, Check = check, Severity = severity, File = file, Line = line, Column = column, Message = message };
                 finding.ThirdParty = !IsOurCode(file);
                 finding.Criticality = "C4";
-                finding.Fingerprint = FingerprintOf(tool, check, file, finding.ThirdParty ? null : SourceLine(file, line), message);
+                finding.Fingerprint = FingerprintOf(tool, check, file, message);
+                finding.Site = finding.ThirdParty ? string.Empty : SiteOf(SourceLine(file, line));
                 findings[key] = finding;
             }
 
@@ -288,22 +293,51 @@ internal static class StaticAnalysisReport
         var baseline = File.Exists(baselineFile)
                            ? JsonSerializer.Deserialize<Baseline>(File.ReadAllText(baselineFile), JsonOptions) ?? new Baseline()
                            : null;
-        var known = (baseline?.Entries ?? new List<BaselineEntry>())
-                   .Where(e => !string.IsNullOrEmpty(e.Fingerprint) && IsOurCode(e.File))
-                   .GroupBy(e => e.Fingerprint)
-                   .ToDictionary(g => g.Key, g => g.First());
-
         var all = findings.Values
                           .OrderBy(f => f.Criticality, StringComparer.Ordinal).ThenBy(f => f.Tool, StringComparer.Ordinal).ThenBy(f => f.Check, StringComparer.Ordinal).ThenBy(f => f.File, StringComparer.Ordinal).ThenBy(f => f.Line)
                           .ToList();
+        all.ForEach(f => f.Platforms.Sort(StringComparer.Ordinal));
+
+        // Findings of our code and baseline entries with the same fingerprint are paired, each entry at most once:
+        // first the entries with the same site (source line text), then the others, the nearest line first.
+        // An entry must share a platform with the finding.
+        // The findings left are new; the entries left are not found.
+        var pools = (baseline?.Entries ?? new List<BaselineEntry>())
+                   .Where(e => !string.IsNullOrEmpty(e.Fingerprint) && IsOurCode(e.File))
+                   .GroupBy(e => e.Fingerprint)
+                   .ToDictionary(g => g.Key, g => g.OrderBy(e => e.Line).ToList());
+        var matched = new Dictionary<Finding, BaselineEntry>();
+        foreach (var group in all.Where(f => !f.ThirdParty).GroupBy(f => f.Fingerprint))
+        {
+            if (!pools.TryGetValue(group.Key, out var pool))
+            {
+                continue;
+            }
+
+            var ordered = group.OrderBy(f => f.Line).ToList();
+            foreach (var sameSite in new[] { true, false })
+            {
+                foreach (var finding in ordered.Where(f => !matched.ContainsKey(f)))
+                {
+                    var entry = pool.Where(e => (!sameSite || e.Site == finding.Site) && (e.Platforms is not { Count: > 0 } || e.Platforms.Intersect(finding.Platforms).Any()))
+                                    .OrderBy(e => Math.Abs(e.Line - finding.Line))
+                                    .FirstOrDefault();
+                    if (entry is not null)
+                    {
+                        matched[finding] = entry;
+                        pool.Remove(entry);
+                    }
+                }
+            }
+        }
+
         foreach (var finding in all)
         {
-            finding.Platforms.Sort(StringComparer.Ordinal);
             if (finding.ThirdParty)
             {
                 finding.Status = ThirdPartyStatus;
             }
-            else if (known.TryGetValue(finding.Fingerprint, out var entry))
+            else if (matched.TryGetValue(finding, out var entry))
             {
                 finding.Status = Known;
                 finding.Verdict = entry.Verdict;
@@ -315,10 +349,9 @@ internal static class StaticAnalysisReport
             }
         }
 
-        var found = all.Select(f => f.Fingerprint).ToHashSet();
-        var notFound = known.Values.Where(e => !found.Contains(e.Fingerprint)).ToList();
+        var notFound = pools.Values.SelectMany(p => p).ToList();
         var notChecked = notFound.Count(e => !WasAnalyzed(e, analyzed, missingInputs));
-        var gone = notFound.Where(e => WasAnalyzed(e, analyzed, missingInputs)).OrderBy(e => e.Tool, StringComparer.Ordinal).ThenBy(e => e.Check, StringComparer.Ordinal).ThenBy(e => e.File, StringComparer.Ordinal).ToList();
+        var gone = notFound.Where(e => WasAnalyzed(e, analyzed, missingInputs)).OrderBy(e => e.Tool, StringComparer.Ordinal).ThenBy(e => e.Check, StringComparer.Ordinal).ThenBy(e => e.File, StringComparer.Ordinal).ThenBy(e => e.Line).ToList();
         var newGroups = GroupFindings(all.Where(f => f.Status == New));
         var knownGroups = GroupFindings(all.Where(f => f.Status == Known));
         var thirdPartyGroups = GroupFindings(all.Where(f => f.Status == ThirdPartyStatus));
@@ -355,13 +388,16 @@ internal static class StaticAnalysisReport
         }
         else if (updateBaseline)
         {
-            var platformsOf = all.GroupBy(f => f.Fingerprint).ToDictionary(g => g.Key, g => g.SelectMany(f => f.Platforms).Distinct().OrderBy(p => p, StringComparer.Ordinal).ToList());
-            var entries = known.Values.Where(e => found.Contains(e.Fingerprint)).ToList();
-            entries.ForEach(e => e.Platforms = platformsOf[e.Fingerprint]);
-            entries.AddRange(all.Where(f => f.Status == New)
-                                .GroupBy(f => f.Fingerprint)
-                                .Select(g => g.First())
-                                .Select(f => new BaselineEntry { Fingerprint = f.Fingerprint, Tool = f.Tool, Check = f.Check, File = f.File, Criticality = f.Criticality, Platforms = platformsOf[f.Fingerprint], Verdict = Untriaged, Reason = string.Empty }));
+            // the known findings keep their verdict, with their current site and line; the new ones are untriaged
+            var entries = all.Where(f => !f.ThirdParty)
+                             .Select(f => new BaselineEntry
+                              {
+                                  Fingerprint = f.Fingerprint, Site = f.Site, Line = f.Line, Tool = f.Tool, Check = f.Check, File = f.File, Criticality = f.Criticality, Platforms = f.Platforms,
+                                  Verdict = matched.TryGetValue(f, out var e) ? e.Verdict : Untriaged,
+                                  Reason = e?.Reason ?? string.Empty,
+                              })
+                             .ToList();
+            entries.AddRange(notFound.Where(e => !WasAnalyzed(e, analyzed, missingInputs))); // not checked by this run
             WriteBaseline(baselineFile, entries);
             Logger.Information("Baseline {File} updated: {Count} entries", baselineFile, entries.Count);
         }
@@ -424,14 +460,16 @@ internal static class StaticAnalysisReport
         return root is null ? normalized : normalized.Substring(root.Length);
     }
 
-    // Tool, check, file, canonical message and the text of the source line (spaces collapsed, empty if not found).
-    // No line number: a finding moved by a few lines stays known. The source line tells apart two sites with the same message.
-    static string FingerprintOf(string tool, string check, string file, string sourceLine, string message)
-    {
-        var site = Spaces.Replace(sourceLine?.Trim() ?? string.Empty, " ");
-        var text = $"{tool}|{check}|{file}|{CanonicalMessage(message)}|{site}";
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)), 0, 8).ToLowerInvariant();
-    }
+    // Tool, check, file and canonical message. No line number: a finding moved by a few lines stays known.
+    static string FingerprintOf(string tool, string check, string file, string message) =>
+        Hash($"{tool}|{check}|{file}|{CanonicalMessage(message)}", 8);
+
+    // Text of the source line (spaces collapsed): tells apart the findings with the same fingerprint.
+    // Read from the checkout the report runs in, which must be the analyzed commit (true in CI).
+    static string SiteOf(string sourceLine) =>
+        sourceLine is null ? string.Empty : Hash(Spaces.Replace(sourceLine.Trim(), " "), 4);
+
+    static string Hash(string text, int bytes) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)), 0, bytes).ToLowerInvariant();
 
     static string CriticalityOf(Finding finding, string message, string platform)
     {
@@ -602,9 +640,9 @@ internal static class StaticAnalysisReport
         sb.AppendLine($"## Gone baseline entries ({gone.Count})").AppendLine();
         if (gone.Count > 0)
         {
-            sb.AppendLine("| Criticality | Tool | Check | File | Verdict |");
+            sb.AppendLine("| Criticality | Tool | Check | File (baseline line) | Verdict |");
             sb.AppendLine("|---|---|---|---|---|");
-            gone.ForEach(e => sb.AppendLine($"| {e.Criticality} | {ToolName(e.Tool)} | `{e.Check}` | `{e.File}` | {e.Verdict} |"));
+            gone.ForEach(e => sb.AppendLine($"| {e.Criticality} | {ToolName(e.Tool)} | `{e.Check}` | `{e.File}:{e.Line}` | {e.Verdict} |"));
         }
 
         return sb.ToString();
@@ -639,7 +677,7 @@ internal static class StaticAnalysisReport
     // One entry per line, sorted, so that the diffs of the committed baseline stay readable.
     static void WriteBaseline(AbsolutePath file, List<BaselineEntry> entries)
     {
-        var lines = entries.OrderBy(e => e.Criticality, StringComparer.Ordinal).ThenBy(e => e.Tool, StringComparer.Ordinal).ThenBy(e => e.Check, StringComparer.Ordinal).ThenBy(e => e.File, StringComparer.Ordinal).ThenBy(e => e.Fingerprint, StringComparer.Ordinal)
+        var lines = entries.OrderBy(e => e.Criticality, StringComparer.Ordinal).ThenBy(e => e.Tool, StringComparer.Ordinal).ThenBy(e => e.Check, StringComparer.Ordinal).ThenBy(e => e.File, StringComparer.Ordinal).ThenBy(e => e.Line).ThenBy(e => e.Fingerprint, StringComparer.Ordinal).ThenBy(e => e.Site, StringComparer.Ordinal)
                            .Select(e => "    " + JsonSerializer.Serialize(e, JsonOptions));
         File.WriteAllText(file, "{\n  \"entries\": [\n" + string.Join(",\n", lines) + "\n  ]\n}\n");
     }
