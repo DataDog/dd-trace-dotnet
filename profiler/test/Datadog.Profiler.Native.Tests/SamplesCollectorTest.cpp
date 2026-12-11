@@ -339,6 +339,7 @@ TEST(SamplesCollectorTest, MustNotFailWhenSendingProfileThrows)
     testing::NiceMock<MockExporter> mockExporter;
     EXPECT_CALL(mockExporter, Add(_)).Times(AtLeast(1));
     EXPECT_CALL(mockExporter, Export(false)).WillOnce(Throw(std::exception()));
+    EXPECT_CALL(mockExporter, Export(true)).WillOnce(Return(true));
 
     const std::string runtimeId = "MyRid";
     FakeSamplesProvider<ISamplesProvider> samplesProvider(runtimeId, 1);
