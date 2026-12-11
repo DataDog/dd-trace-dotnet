@@ -5,6 +5,7 @@
 #include "corprof.h"
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -66,6 +67,8 @@ private:
     std::atomic<ModuleID> managed_profiler_domain_neutral_module_id{0};
     // Uses a dedicated lock because these accesses do not all happen under module_ids.
     Synchronized<std::unordered_map<AppDomainID, ModuleID>> managed_profiler_loaded_app_domains;
+    // Captured in ModuleLoadFinished, before Datadog.Trace.dll runs code, so Dataflow never has to query it later.
+    Synchronized<std::unordered_map<ModuleID, ModuleInfo>> managed_profiler_load_infos;
     std::unordered_set<AppDomainID> first_jit_compilation_app_domains;
     bool is_desktop_iis = false;
 
@@ -267,6 +270,7 @@ public:
     // Dataflow helper methods
     //
     ModuleID GetProfilerAssemblyModuleId(AppDomainID appDomainId);
+    std::optional<ModuleInfo> GetProfilerAssemblyLoadInfo(ModuleID moduleId);
 };
 
 // Note: Generally you should not have a single, global callback implementation,

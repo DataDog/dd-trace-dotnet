@@ -28,6 +28,59 @@ ModuleIDWithLifetime LiveModule(ModuleID moduleId)
     return {moduleId, std::make_shared<ModuleLifetime>()};
 }
 
+constexpr ModuleID aspectsModuleId = 77;
+constexpr AppDomainID aspectsAppDomainId = 5;
+
+trace::ModuleInfo AspectsModuleLoadInfo()
+{
+    return trace::ModuleInfo(aspectsModuleId, WStr("C:\\tracer\\Datadog.Trace.dll"),
+                             trace::AssemblyInfo(3, WStr("Datadog.Trace"), aspectsModuleId, aspectsAppDomainId,
+                                                 WStr("TestDomain")),
+                             0);
+}
+
+// Serves Datadog.Trace.dll's load-time module info instead of the global profiler's.
+class LoadTimeInfoDataflow : public iast::Dataflow
+{
+public:
+    using iast::Dataflow::Dataflow;
+    using iast::Dataflow::ResolveAspectsModule;
+
+    bool serveLoadTimeInfo = true;
+
+protected:
+    std::optional<trace::ModuleInfo> GetProfilerAssemblyLoadInfo(ModuleID moduleId) override
+    {
+        if (!serveLoadTimeInfo || moduleId != aspectsModuleId)
+        {
+            return std::nullopt;
+        }
+
+        return AspectsModuleLoadInfo();
+    }
+};
+
+struct DataflowWithRejitHandler
+{
+    MockCorProfilerInfo mockProfiler;
+    std::shared_ptr<RejitHandler> handler;
+    std::unique_ptr<LoadTimeInfoDataflow> dataflow;
+
+    explicit DataflowWithRejitHandler(std::vector<ModuleID> preloadedModules = {})
+    {
+        auto runtimeInfo = MakeTestRuntimeInformation();
+        auto offloader = std::make_shared<RejitWorkOffloader>(&mockProfiler);
+        handler = std::make_shared<RejitHandler>(static_cast<ICorProfilerInfo7*>(&mockProfiler), offloader);
+        dataflow = std::make_unique<LoadTimeInfoDataflow>(&mockProfiler, handler, preloadedModules, runtimeInfo);
+    }
+
+    ~DataflowWithRejitHandler()
+    {
+        dataflow.reset();
+        handler->Shutdown();
+    }
+};
+
 #ifdef _WIN32
 constexpr mdMemberRef aspectTarget = 0x0A000001;
 
@@ -334,4 +387,81 @@ TEST(DataflowTests, NothingIsResolvedWhenTheProfilerQueryInterfaceFailed)
     EXPECT_EQ(0, mockProfiler.getModuleInfo2CallCount);
 
     delete dataflow;
+}
+
+TEST(DataflowTests, AspectsModuleIsBuiltFromItsLoadTimeInfo)
+{
+    DataflowWithRejitHandler test;
+    test.handler->RegisterModule(aspectsModuleId);
+
+    auto moduleInfo = test.dataflow->ResolveAspectsModule(aspectsModuleId);
+
+    ASSERT_NE(nullptr, moduleInfo);
+    EXPECT_EQ(WStr("Datadog.Trace"), moduleInfo->_name);
+    EXPECT_EQ(WStr("C:\\tracer\\Datadog.Trace.dll"), moduleInfo->_path);
+    EXPECT_EQ(0, test.mockProfiler.getModuleInfo2CallCount);
+    EXPECT_EQ(0, test.mockProfiler.getAssemblyInfoCallCount);
+    EXPECT_EQ(moduleInfo, test.dataflow->GetModuleInfo(aspectsModuleId));
+}
+
+TEST(DataflowTests, PreloadedAspectsModuleIsBuiltFromItsLoadTimeInfo)
+{
+    // With managed activation Dataflow is created after Datadog.Trace.dll loaded, so it sits in the preload list
+    // and is drained from another module's ModuleLoadFinished.
+    DataflowWithRejitHandler test({aspectsModuleId});
+
+    test.dataflow->ModuleLoaded(LiveModule(99));
+
+    // Only the newly loaded module goes through the profiling API.
+    EXPECT_EQ(1, test.mockProfiler.getModuleInfo2CallCount);
+    EXPECT_NE(nullptr, test.dataflow->GetModuleInfo(aspectsModuleId));
+    EXPECT_EQ(1, test.mockProfiler.getModuleInfo2CallCount);
+}
+
+TEST(DataflowTests, AspectsModuleIsNotResolvedAfterItUnloads)
+{
+    DataflowWithRejitHandler test;
+    test.handler->RegisterModule(aspectsModuleId);
+    test.handler->RemoveModule(aspectsModuleId);
+
+    EXPECT_EQ(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
+    EXPECT_EQ(0, test.mockProfiler.getModuleInfo2CallCount);
+}
+
+TEST(DataflowTests, AspectsModuleThatNeverLoadedIsNotResolved)
+{
+    DataflowWithRejitHandler test;
+
+    EXPECT_EQ(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
+    EXPECT_EQ(0, test.mockProfiler.getModuleInfo2CallCount);
+
+    test.handler->RegisterModule(aspectsModuleId);
+    EXPECT_NE(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
+}
+
+TEST(DataflowTests, AspectsModuleWithoutLoadTimeInfoIsNotResolved)
+{
+    // Unload erases the load info without Dataflow's lock, so it can disappear after the lifetime check passed.
+    DataflowWithRejitHandler test;
+    test.dataflow->serveLoadTimeInfo = false;
+    test.handler->RegisterModule(aspectsModuleId);
+
+    EXPECT_EQ(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
+    EXPECT_EQ(0, test.mockProfiler.getModuleInfo2CallCount);
+
+    test.dataflow->serveLoadTimeInfo = true;
+    EXPECT_NE(nullptr, test.dataflow->ResolveAspectsModule(aspectsModuleId));
+}
+
+TEST(ClrHelpersTests, ModuleInfoResolvesPathsLongerThanMaxPath)
+{
+    // Datadog.Trace.dll's load-time info comes from here, and the aspects module is not resolved without it.
+    MockCorProfilerInfo mockProfiler;
+    mockProfiler.modulePathToServe = L"/" + std::wstring(300, L'a') + L"/Datadog.Trace.dll";
+
+    const auto moduleInfo = trace::GetModuleInfo(&mockProfiler, aspectsModuleId);
+
+    ASSERT_TRUE(moduleInfo.IsValid());
+    EXPECT_EQ(mockProfiler.modulePathToServe.size(), moduleInfo.path.size());
+    EXPECT_EQ(2, mockProfiler.getModuleInfo2CallCount);
 }
