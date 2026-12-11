@@ -2133,6 +2133,7 @@ stages:
         command: "ProfilerStaticAnalysisReport"
         condition: succeededOrFailed()
         continueOnError: true
+        ensureDockerReady: false # its failure would fail the job; the steps above already checked Docker
 
     - publish: profiler/build_data
       displayName: Publish Static Analysis Results
