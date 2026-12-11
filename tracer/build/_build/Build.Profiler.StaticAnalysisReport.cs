@@ -25,6 +25,7 @@ internal static class StaticAnalysisReport
     const string Known = "known";
     const string ThirdPartyStatus = "third-party"; // not compared with the baseline: only our code is triaged
     const string Narrowing = "cppcoreguidelines-narrowing-conversions";
+    static readonly string[] StatusOrder = { New, Known, ThirdPartyStatus };
 
     // Criticality of a finding: C1 likely bug, C2 risky pattern, C3 style or readability, C4 noise.
     // Every finding in third-party code is C4. Otherwise the first matching row wins.
@@ -80,7 +81,10 @@ internal static class StaticAnalysisReport
     static readonly string[] CiRoots = { "/project/", "D:/a/_work/1/s/" };
 
     static readonly Regex ClangTidyLine = new(@"^(?<file>.+?):(?<line>\d+):(?<col>\d+): (?<sev>warning|error): (?<msg>.*) \[(?<check>[^\]]+)\]\s*$", RegexOptions.Compiled);
-    static readonly Regex MsvcLine = new(@"^\s*(?<file>[A-Za-z]:\\[^(]+)\((?<line>\d+)(?:,(?<col>\d+))?\): (?<sev>warning|error) (?<check>C\d+): (?<msg>.*?)(?: \[[^\]]+\])?\s*$", RegexOptions.Compiled);
+    // "<file>(<line>[,<col>]): warning Cxxxx: <message> [<project>]", with an optional MSBuild node prefix ("  1>").
+    // The file ends at the "(<line>): warning Cxxxx:" boundary: it can be relative and contain '('.
+    // Continuation lines of a multi-line message ("warning C4244:         with") are skipped.
+    static readonly Regex MsvcLine = new(@"^\s*(?:\d+>)?(?<file>[^""<>|?*]+?)\((?<line>\d+)(?:,(?<col>\d+))?\)\s*:\s*(?<sev>warning|error) (?<check>C\d+): (?<msg>\S.*?)(?: \[[^\]]+\])?\s*$", RegexOptions.Compiled);
     static readonly Regex NarrowingTypes = new(@"from '(?<from>[^']+)'(?: \(aka '(?<fromAka>[^']+)'\))? to (?:signed type )?'(?<to>[^']+)'(?: \(aka '(?<toAka>[^']+)'\))?", RegexOptions.Compiled);
     static readonly Regex Numbers = new(@"\d+", RegexOptions.Compiled);
     static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled);
@@ -276,7 +280,7 @@ internal static class StaticAnalysisReport
         {
             inputs,
             baseline = baseline is null ? null : Path.GetFileName(baselineFile),
-            findings = all,
+            findings = all.OrderBy(f => Array.IndexOf(StatusOrder, f.Status)), // same order as the Markdown
             groups = GroupFindings(all).Select(g => new
             {
                 g.Tool,
@@ -345,10 +349,18 @@ internal static class StaticAnalysisReport
 
     static string NormalizePath(string path, IEnumerable<string> roots)
     {
+        // ".." removes the previous ordinary segment. It is dropped at an absolute root ("/", "D:")
+        // and kept when there is nothing to remove ("../../src/Foo.cpp").
         var parts = new List<string>();
         foreach (var part in path.Trim().Replace('\\', '/').Split('/'))
         {
-            if (part == ".." && parts.Count > 0 && parts[^1] != string.Empty)
+            var atRoot = parts.Count == 1 && (parts[0] == string.Empty || parts[0].EndsWith(':'));
+            if (part == ".." && atRoot)
+            {
+                continue;
+            }
+
+            if (part == ".." && parts.Count > 0 && parts[^1] != "..")
             {
                 parts.RemoveAt(parts.Count - 1);
             }
