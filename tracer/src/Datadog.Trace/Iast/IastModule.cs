@@ -766,7 +766,7 @@ internal static partial class IastModule
     // StackWalker's skip count includes this method; an extra skipped frame would only be GetScope, which is
     // filtered out anyway, but this keeps both captures aligned without relying on that.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Location ResolveSourceInfo(Location location) => location.WithSourceInfo(StackWalker.GetStackTrace(needSourceInfo: true));
+    private static Location ResolveSourceInfo(Location location) => location.WithSourceInfo(StackWalker.GetStackTrace(true));
 
     private static Location? GetLocation(StackTrace? stack = null, Span? currentSpan = null, bool needSourceInfo = true)
     {

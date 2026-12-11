@@ -117,7 +117,7 @@ namespace Datadog.Trace.Security.Unit.Tests.IAST
         // StackWalker skips its own frame and its immediate caller, so going through this helper
         // leaves the target frame on whoever called it.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static StackTrace? Capture() => StackWalker.GetStackTrace();
+        private static StackTrace? Capture() => StackWalker.GetStackTrace(true);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static StackTrace? CaptureWithoutSourceInfo() => StackWalker.GetStackTrace(needSourceInfo: false);
@@ -130,7 +130,7 @@ namespace Datadog.Trace.Security.Unit.Tests.IAST
                 return RecurseUntilTheStackIsNearlyExhausted();
             }
 
-            return StackWalker.GetStackTrace();
+            return StackWalker.GetStackTrace(true);
         }
     }
 }
