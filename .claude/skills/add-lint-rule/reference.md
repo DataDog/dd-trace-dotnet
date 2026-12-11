@@ -185,10 +185,10 @@ Do not duplicate StyleCop with a custom analyzer.
 | Profiler CppCheck | `profiler/cppcheck-suppressions.txt`; `--inline-suppr` | `CheckCppCheckResults` (severity=`error`) |
 | Profiler Clang-Tidy | Linux: `profiler/.clang-tidy` only. Windows: same file plus appended `ClangTidyChecks` in `Build.Profiler.Steps.cs` | `CheckClangTidyResults` (line contains ` error:`) |
 
-Profiler Clang-Tidy on Linux (`RunClangTidyProfilerLinux`) reads only
-`profiler/.clang-tidy`: its `Checks:` and `HeaderFilterRegex`. Nuke passes
-`-config-file=profiler/.clang-tidy`, so the file also applies to
-`shared/src/native-src/` (no `.clang-tidy` there). For a local run on a shared
+Profiler Clang-Tidy on Linux (`RunClangTidyProfilerLinux`) reads the checks
+only from `profiler/.clang-tidy`. Nuke passes `-config-file=profiler/.clang-tidy`,
+so the file also applies to `shared/src/native-src/` (no `.clang-tidy` there),
+and `-header-filter` (the `HeaderFilterRegex` anchored to the checkout root). For a local run on a shared
 file, pass `--config-file=profiler/.clang-tidy`.
 
 On Windows (`RunClangTidyProfilerWindows`), the Nuke constant `ClangTidyChecks`

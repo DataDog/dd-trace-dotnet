@@ -578,10 +578,13 @@ partial class Build
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
 
-            // The checks and the header filter are defined in profiler/.clang-tidy. -config-file applies it to
-            // shared/src/native-src/ too, without a .clang-tidy there (it would also change the Windows checks).
-            // The file regexes limit the analysis to our translation units.
-            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -config-file={ProfilerDirectory / ".clang-tidy"} -p {NativeBuildDirectory} /profiler/src/ /shared/src/native-src/", logOutput: false);
+            // The checks are defined in profiler/.clang-tidy. -config-file applies it to shared/src/native-src/
+            // too, without a .clang-tidy there (it would also change the Windows checks).
+            // The file regexes limit the analysis to our translation units. They and -header-filter (it replaces
+            // the profiler/.clang-tidy value) are anchored to the checkout root, so a parent folder cannot match.
+            var root = Regex.Escape(RootDirectory.ToString());
+            var ourCode = $"^{root}/(profiler/src|shared/src/native-src)/";
+            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -config-file={ProfilerDirectory / ".clang-tidy"} -header-filter=\"{ourCode}\" -p {NativeBuildDirectory} \"^{root}/profiler/src/\" \"^{root}/shared/src/native-src/\"", logOutput: false);
 
             await using var file = new StreamWriter(outputFile);
 
