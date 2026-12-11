@@ -198,7 +198,6 @@ sigprocmask
 sigsetjmp
 snprintf
 socket
-sprintf
 sscanf
 stat
 statfs

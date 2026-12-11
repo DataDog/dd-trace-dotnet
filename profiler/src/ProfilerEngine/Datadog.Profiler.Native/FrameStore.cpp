@@ -1057,6 +1057,10 @@ std::string FrameStore::GetMethodSignature(ICorProfilerInfo4* pInfo, IMetaDataIm
     mdToken returnTypeToken;
     std::stringstream returnTypeBuilder; // it is not used today
     pSigBlob = ParseElementType(pMetaData, pSigBlob, classTypeArgs, methodTypeArgs.get(), &elementType, returnTypeBuilder, &returnTypeToken);
+    if (pSigBlob == nullptr)
+    {
+        return "(?)";
+    }
     // if the return type returned back empty, should correspond to "void"
     // NOTE: elementType should be ELEMENT_TYPE_VOID in that case
 
@@ -1102,6 +1106,10 @@ std::string FrameStore::GetMethodSignature(ICorProfilerInfo4* pInfo, IMetaDataIm
         mdToken parameterTypeToken = mdTypeDefNil;
         std::stringstream parameterBuilder;
         pSigBlob = ParseElementType(pMetaData, pSigBlob, classTypeArgs, methodTypeArgs.get(), &elementType, parameterBuilder, &parameterTypeToken);
+        if (pSigBlob == nullptr)
+        {
+            return "(?)";
+        }
         builder << parameterBuilder.str();
 
         builder << " ";
@@ -1140,6 +1148,32 @@ std::pair<std::string, std::string> FrameStore::GetManagedTypeName(ICorProfilerI
     // (such as the state machine generated for an async method): GetTypeWithNamespace() rebuilds
     // them and, for a type that is not nested, splits the namespace from the type name
     return GetTypeWithNamespace(pMetadata.Get(), mdTypeToken);
+}
+
+void FrameStore::AppendArrayDimensions(std::stringstream& builder, ULONG rank, ULONG numsizes, const ULONG* sizes, const int* lower)
+{
+    builder << "[";
+    for (ULONG i = 0; i < rank; i++)
+    {
+        if (lower[i] != 0)
+        {
+            builder << lower[i] << "...";
+            if (i < numsizes)
+            {
+                builder << (static_cast<int64_t>(lower[i]) + sizes[i] - 1);
+            }
+        }
+        else if (i < numsizes)
+        {
+            builder << sizes[i];
+        }
+
+        if (i < (rank - 1))
+        {
+            builder << ",";
+        }
+    }
+    builder << "]";
 }
 
 // use Peter Sollich way in ClrProfiler to parse the binary signature
@@ -1280,6 +1314,10 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
 
         case ELEMENT_TYPE_SZARRAY:
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
+            if (signature == nullptr)
+            {
+                return nullptr;
+            }
             StrAppend(builder, "[]");
             break;
 
@@ -1287,6 +1325,10 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
         {
             ULONG rank;
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
+            if (signature == nullptr)
+            {
+                return nullptr;
+            }
             rank = CorSigUncompressData(signature);
 
             // The second condition is to guard against overflow bugs & shut up PREFAST
@@ -1296,14 +1338,15 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
             }
             else
             {
-                ULONG* lower;
+                // ECMA-335 II.23.2.13: sizes are unsigned, lower bounds are signed
                 ULONG* sizes;
+                int* lower;
                 ULONG numsizes;
-                ULONG arraysize = (sizeof(ULONG) * 2 * rank);
+                ULONG arraysize = (sizeof(ULONG) + sizeof(int)) * rank;
 
-                lower = (ULONG*)_alloca(arraysize);
-                memset(lower, 0, arraysize);
-                sizes = &lower[rank];
+                sizes = (ULONG*)_alloca(arraysize);
+                memset(sizes, 0, arraysize);
+                lower = (int*)&sizes[rank];
 
                 numsizes = CorSigUncompressData(signature);
                 if (numsizes <= rank)
@@ -1321,49 +1364,17 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
                     {
                         for (i = 0; i < numlower; i++)
                         {
-                            lower[i] = CorSigUncompressData(signature);
+                            ULONG length = CorSigUncompressSignedInt(signature, &lower[i]);
+                            if (length == (ULONG)-1)
+                            {
+                                // malformed lower bound: the rest of the signature cannot be located
+                                StrAppend(builder, "[?]");
+                                return nullptr;
+                            }
+                            signature += length;
                         }
 
-                        StrAppend(builder, "[");
-                        for (i = 0; i < rank; i++)
-                        {
-                            if ((sizes[i] != 0) && (lower[i] != 0))
-                            {
-                                char sizeBuffer[100];
-                                if (lower[i] == 0)
-                                {
-#ifdef _WINDOWS
-                                    sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d", sizes[i]);
-#else
-                                    sprintf(sizeBuffer, "%d", sizes[i]);
-#endif
-                                }
-                                else
-                                {
-#ifdef _WINDOWS
-                                    sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d...", lower[i]);
-#else
-                                    sprintf(sizeBuffer, "%d...", lower[i]);
-#endif
-                                    if (sizes[i] != 0)
-                                    {
-#ifdef _WINDOWS
-                                        sprintf_s(sizeBuffer, ARRAY_LEN(sizeBuffer), "%d...%d", lower[i], (lower[i] + sizes[i] + 1));
-#else
-                                        sprintf(sizeBuffer, "%d...%d", lower[i], (lower[i] + sizes[i] + 1));
-#endif
-                                    }
-                                }
-                                StrAppend(builder, sizeBuffer);
-                            }
-
-                            if (i < (rank - 1))
-                            {
-                                StrAppend(builder, ",");
-                            }
-                        }
-
-                        StrAppend(builder, "]");
+                        AppendArrayDimensions(builder, rank, numsizes, sizes, lower);
                     }
                 }
             }
@@ -1373,11 +1384,19 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
         case ELEMENT_TYPE_PINNED:
             // I'm not sure what to do with this...
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
+            if (signature == nullptr)
+            {
+                return nullptr;
+            }
             StrAppend(builder, "* ");
             break;
 
         case ELEMENT_TYPE_PTR:
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
+            if (signature == nullptr)
+            {
+                return nullptr;
+            }
             StrAppend(builder, "*");
             break;
 
@@ -1387,6 +1406,10 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
             // --> we need to return if it is a BYREF parameter as an 'isReference' out parameter in this method
             // Note that the "real" type just follows
             signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, typeToken);
+            if (signature == nullptr)
+            {
+                return nullptr;
+            }
             StrAppend(builder, "&");
             break;
 
@@ -1499,6 +1522,10 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
                 for (ULONG current = 1; current <= genericParameterCount; current++)
                 {
                     signature = ParseElementType(pMDImport, signature, classTypeArgs, methodTypeArgs, &eType, builder, NULL);
+                    if (signature == nullptr)
+                    {
+                        return nullptr;
+                    }
 
                     if (current != genericParameterCount)
                     {
