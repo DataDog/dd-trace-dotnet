@@ -13,6 +13,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cstdlib>
+
 #include "shared/src/native-src/dd_filesystem.hpp"
 
 namespace WrappedFunctionsTest {
@@ -123,6 +125,35 @@ TEST(WrappedFunctionsTest, CallLargeFileFunctions)
     struct stat buf = {};
     ASSERT_EQ(0, xstat64Fn(statVersion, "/proc/self/exe", &buf));
     ASSERT_TRUE(S_ISREG(buf.st_mode));
+}
+
+// getFolder is the wrapper helper used to locate dd-dotnet next to the wrapper library.
+// Its result is freed by the caller, so it must be NULL or heap memory.
+using getFolder_t = char* (*)(const char*);
+
+TEST(WrappedFunctionsTest, GetFolderReturnsNullForBareFilename)
+{
+    auto getFolderFn = (getFolder_t)dlsym(RTLD_DEFAULT, "getFolder");
+    ASSERT_NE(nullptr, getFolderFn);
+    ASSERT_EQ(nullptr, getFolderFn("Datadog.Linux.ApiWrapper.x64.so"));
+}
+
+TEST(WrappedFunctionsTest, GetFolderReturnsCallerOwnedFolder)
+{
+    auto getFolderFn = (getFolder_t)dlsym(RTLD_DEFAULT, "getFolder");
+    ASSERT_NE(nullptr, getFolderFn);
+
+    const char* path = "/opt/datadog/linux-x64/Datadog.Linux.ApiWrapper.x64.so";
+    char* folder = getFolderFn(path);
+    ASSERT_NE(nullptr, folder);
+    ASSERT_NE(path, folder);
+    ASSERT_STREQ("/opt/datadog/linux-x64", folder);
+    free(folder);
+
+    folder = getFolderFn("/Datadog.Linux.ApiWrapper.x64.so");
+    ASSERT_NE(nullptr, folder);
+    ASSERT_STREQ("", folder);
+    free(folder);
 }
 
 } // namespace WrappedFunctionsTest

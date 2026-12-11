@@ -123,6 +123,9 @@ private:  // global helpers
         FunctionID functionId,
         mdMethodDef mdTokenFunc
         );
+#ifdef DD_TEST
+public: // for tests
+#endif
     PCCOR_SIGNATURE ParseElementType(
         IMetaDataImport* pMDImport,
         PCCOR_SIGNATURE signature,
@@ -131,6 +134,9 @@ private:  // global helpers
         ULONG* elementType,
         std::stringstream& builder,
         mdToken* typeToken);
+#ifdef DD_TEST
+private:
+#endif
     static std::tuple<std::string, mdTypeDef, ULONG> GetMethodNameFromMetadata(
         IMetaDataImport2* pMetadataImport,
         mdMethodDef mdTokenFunc

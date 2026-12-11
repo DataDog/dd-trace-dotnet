@@ -9,8 +9,11 @@
 #include "MetricsRegistry.h"
 #include "MockProfilerInfo.h"
 
+#include <algorithm>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <vector>
 
 using namespace testing;
 
@@ -256,3 +259,54 @@ TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceho
 }
 #endif
 
+// ParseElementType keeps the bounds of an array in a 32-entry stack buffer (the CLR limit)
+// and switches to the heap above it. Parse an `int` array of the given rank where every
+// dimension has its own lower bound and size, to check that all the bounds are read.
+static void CheckArrayBoundsAreParsed(ULONG rank)
+{
+    ASSERT_LT(rank, 0x80u) << "values must fit in a 1-byte compressed integer";
+
+    std::vector<COR_SIGNATURE> signature = {ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, (COR_SIGNATURE)rank};
+    signature.push_back((COR_SIGNATURE)rank); // number of sizes
+    for (ULONG i = 0; i < rank; i++)
+    {
+        signature.push_back(1); // size
+    }
+    signature.push_back((COR_SIGNATURE)rank); // number of lower bounds
+    for (ULONG i = 0; i < rank; i++)
+    {
+        signature.push_back((COR_SIGNATURE)(i + 1)); // lower bound
+    }
+
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
+    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    std::vector<std::string> classTypeArgs;
+    ULONG elementType = 0;
+    std::stringstream builder;
+
+    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+
+    EXPECT_EQ(ELEMENT_TYPE_ARRAY, elementType);
+    // Consuming the whole signature means every size and lower bound was read. The text is not
+    // compared: only the shape is checked, the bounds format is fixed in a separate change.
+    EXPECT_EQ(signature.data() + signature.size(), end);
+    auto name = builder.str();
+    EXPECT_EQ(0u, name.rfind("int[", 0));
+    EXPECT_EQ(']', name.back());
+    EXPECT_EQ(rank - 1, static_cast<ULONG>(std::count(name.begin(), name.end(), ',')));
+}
+
+TEST(FrameStoreTest, ParseElementType_ArrayRank32_UsesStackBuffer)
+{
+    CheckArrayBoundsAreParsed(32);
+}
+
+TEST(FrameStoreTest, ParseElementType_ArrayRank33_UsesHeapBuffer)
+{
+    CheckArrayBoundsAreParsed(33);
+}
+
+TEST(FrameStoreTest, ParseElementType_ArrayRank100_UsesHeapBuffer)
+{
+    CheckArrayBoundsAreParsed(100);
+}
