@@ -577,6 +577,17 @@ supportedConfigurations:
     product: CIVisibility
     const_name: ImpactedTestsDetectionEnabled
     documentation: Configuration key for enabling Impacted Tests Detection.
+  DD_CIVISIBILITY_ITR_COVERAGE_BACKFILL_ALLOW_TEST_FILTER:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'false'
+    product: CIVisibility
+    const_name: ItrCoverageBackfillAllowTestFilter
+    documentation: |-
+      Configuration key for allowing Intelligent Test Runner coverage backfill when a test filter is detected.
+      When enabled, coverage totals may include code covered by tests outside the filter.
+      Default value is false (disabled).
   DD_CIVISIBILITY_ITR_ENABLED:
   - implementation: A
     scope: managed

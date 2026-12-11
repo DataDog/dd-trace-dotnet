@@ -11,6 +11,11 @@ namespace Datadog.Trace.Ci;
 internal interface ITestOptimizationSkippableFeature : ITestOptimizationFeature
 {
     /// <summary>
+    /// Gets the startup capability reason that prevents safe coverage backfill, or <c>null</c> when the local setup is backfillable.
+    /// </summary>
+    string? CoverageBackfillUnsupportedReason { get; }
+
+    /// <summary>
     /// Starts the unscoped skippable-tests request if it hasn't started yet, then waits for the pending requests.
     /// Test framework integrations call it before running a test module, so only processes that run tests send the request.
     /// </summary>
