@@ -47,7 +47,6 @@ namespace Datadog.InstrumentedAssemblyGenerator
                 return;
             }
 
-            // TODO: Add parent type (declaring type) to be able to identify two nested types with the same name (internal ticket id 1029) -- see also MetadataNameParser.Parse
             foreach (var tokensAndName in module.TokensAndNames)
             {
                 switch (tokensAndName.Key.Table)
@@ -99,10 +98,7 @@ namespace Datadog.InstrumentedAssemblyGenerator
 
                     case MetadataTable.Field:
                         {
-                            // TODO: Add parent type (declaring type) to be able to identify two nested types with the same name (internal ticket id 1029) -- see also MetadataNameParser.Parse
-                            // For now we choose the first one just to make it work.
-                            var typeToAddField = OriginalModule.GetTypes().FirstOrDefault(t =>
-                                                            t.Name.String.Equals(tokensAndName.Value.Type, StringComparison.InvariantCultureIgnoreCase));
+                            var typeToAddField = FindTypeDef(OriginalModule, tokensAndName.Value.Type);
                             typeToAddField?.Fields.Add(
                                 new FieldDefUser(tokensAndName.Value.MethodOrField,
                                                  new FieldSig(tokensAndName.Value.ReturnTypeSig.GetTypeSig(OriginalModule, _instrumentedAssemblyGeneratorContext, _importedTypes)),
@@ -155,9 +151,7 @@ namespace Datadog.InstrumentedAssemblyGenerator
                                                            MethodAttributes.PinvokeImpl);
                             }
 
-                            OriginalModule.Types.SingleOrDefault(t =>
-                                                                     t.FullName.Equals(tokensAndName.Value.Type, StringComparison.InvariantCultureIgnoreCase) ||
-                                                                     t.Name.String.Equals(tokensAndName.Value.Type, StringComparison.InvariantCultureIgnoreCase))?.Methods.Add(method);
+                            FindTypeDef(OriginalModule, tokensAndName.Value.Type)?.Methods.Add(method);
 
                             _allImportedMembers.Add(method);
                             break;
@@ -381,6 +375,32 @@ namespace Datadog.InstrumentedAssemblyGenerator
             }
         }
 
+        /// <summary>
+        /// Find a TypeDef by the name the instrumentation logs give it, which is its dnlib full name ("Namespace.Outer/Nested").
+        /// Logs written by a native loader that didn't add the enclosing types name a nested type by its own name only;
+        /// then the first type with that name is taken, which is wrong when two nested types share it.
+        /// </summary>
+        internal static TypeDef FindTypeDef(ModuleDef module, string typeName)
+        {
+            var type = module.GetTypes().FirstOrDefault(t => t.FullName.Equals(typeName, StringComparison.InvariantCultureIgnoreCase));
+            if (type != null)
+            {
+                return type;
+            }
+
+            var typesWithName = module.GetTypes().Where(t => t.Name.String.Equals(typeName, StringComparison.InvariantCultureIgnoreCase)).ToList();
+            if (typesWithName.Count > 1)
+            {
+                Logger.Warn($"{typeName}: {typesWithName.Count} types have this name, taking {typesWithName[0].FullName}");
+            }
+            else if (typesWithName.Count == 0)
+            {
+                Logger.Warn($"{typeName}: type not found in {module.Name}");
+            }
+
+            return typesWithName.FirstOrDefault();
+        }
+
         private ITypeDefOrRef ImportTypeRef(string typeName)
         {
             var moduleToImportFrom = _instrumentedAssemblyGeneratorContext.AllLoadedModules.Where(loadedModule =>
@@ -412,7 +432,7 @@ namespace Datadog.InstrumentedAssemblyGenerator
 
             if (moduleToImportFrom.Any())
             {
-                var typeDefToImport = moduleToImportFrom.SelectMany(m => m.Types).
+                var typeDefToImport = moduleToImportFrom.SelectMany(m => m.GetTypes()).
                     SingleOrDefault(t => t.FullName.Equals(typeName, StringComparison.InvariantCultureIgnoreCase));
                 if (typeDefToImport != null)
                 {
@@ -429,13 +449,15 @@ namespace Datadog.InstrumentedAssemblyGenerator
 
             Type typeToImport = null;
             bool isSingle = true;
+            // Reflection separates nested types with '+' where dnlib uses '/'
+            string reflectionTypeName = typeName.Replace('/', '+');
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
                 try
                 {
                     foreach (var type in assembly.SafeGetTypes())
                     {
-                        if (type.FullName?.Equals(typeName, StringComparison.InvariantCultureIgnoreCase) == true)
+                        if (type.FullName?.Equals(reflectionTypeName, StringComparison.InvariantCultureIgnoreCase) == true)
                         {
                             if (typeToImport != null)
                             {

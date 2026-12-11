@@ -220,7 +220,17 @@ HRESULT MetadataInterfaces::DefineTypeRefByName(mdToken tkResolutionScope, LPCWS
 {
     const auto hr =
         m_metadataInterfaces.As<IMetaDataEmit>(IID_IMetaDataEmit)->DefineTypeRefByName(tkResolutionScope, szName, ptr);
-    if (SUCCEEDED(hr)) WriteMetadataChange(ptr, szName);
+    if (SUCCEEDED(hr))
+    {
+        // A nested TypeRef is written with its enclosing type ("Namespace.Outer/Nested")
+        const auto metadataImport = m_metadataInterfaces.As<IMetaDataImport>(IID_IMetaDataImport);
+        shared::WSTRING qualifiedName;
+        if (FAILED(GetQualifiedTypeName(metadataImport, *ptr, qualifiedName)))
+        {
+            qualifiedName = szName;
+        }
+        WriteMetadataChange(ptr, qualifiedName);
+    }
     return hr;
 }
 
@@ -293,9 +303,10 @@ HRESULT MetadataInterfaces::DefineField(mdTypeDef td, LPCWSTR szName, DWORD dwFi
         const auto tempHr = MemberSignature::GetMemberFullName(
             td, szName, m_metadataInterfaces.As<IMetaDataImport>(IID_IMetaDataImport), fullName);
 
-        if (SUCCEEDED(tempHr))
+        // The field type follows the IMAGE_CEE_CS_CALLCONV_FIELD byte
+        if (SUCCEEDED(tempHr) && cbSigBlob > 1)
         {
-            const auto field = MemberSignature(pvSigBlob, cbSigBlob, 0);
+            const auto field = MemberSignature(pvSigBlob, cbSigBlob, 1);
             const auto fieldTypeSig =
                 field.TypeSigToString(m_metadataInterfaces.As<IMetaDataImport2>(IID_IMetaDataImport2));
             WriteMetadataChange(pmd, fullName + WStr("?") + fieldTypeSig + WStr("?") + IntToHex(dwFieldFlags));
