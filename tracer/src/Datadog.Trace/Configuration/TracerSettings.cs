@@ -266,13 +266,15 @@ namespace Datadog.Trace.Configuration
                             .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Key))
                             .ToDictionary(kvp => kvp.Key.Trim(), kvp => Uri.UnescapeDataString(kvp.Value?.Trim() ?? string.Empty));
 
-            OtlpLogsTimeoutMs = config
-                            .WithKeys(ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsTimeoutMs, includeAliases: false)
-                            .AsInt32(validator: x => x > 0)
-                            // An invalid signal-specific value is ignored, so the general timeout applies
-                            ?? config
+            var otlpTimeoutMs = config
                             .WithKeys(ConfigurationKeys.OpenTelemetry.ExporterOtlpTimeoutMs)
                             .AsInt32(defaultValue: 10_000, validator: x => x > 0).Value;
+
+            // The general timeout is the default of the logs-specific one, so an unset or invalid
+            // logs value falls back to it and the applied value is recorded under the logs key
+            OtlpLogsTimeoutMs = config
+                            .WithKeys(ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsTimeoutMs, includeAliases: false)
+                            .AsInt32(defaultValue: otlpTimeoutMs, validator: x => x > 0).Value;
 
             var otelLogsExporter = config
                     .WithKeys(ConfigurationKeys.OpenTelemetry.LogsExporter);
