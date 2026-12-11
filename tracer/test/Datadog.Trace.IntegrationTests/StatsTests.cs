@@ -12,6 +12,7 @@ using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.ExtensionMethods;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.PlatformHelpers;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.Stats;
@@ -385,7 +386,7 @@ namespace Datadog.Trace.IntegrationTests
             using (var scope = CreateCommonSpan(tracer, finishSpansOnClose, settings))
             {
                 span1 = scope.Span;
-                span1.Error = true;
+                span1.SetStatus(Status.Error);
             }
 
             await tracer.FlushAsync();
@@ -413,7 +414,7 @@ namespace Datadog.Trace.IntegrationTests
             using (var scope = CreateCommonSpan(tracer, finishSpansOnClose, settings))
             {
                 span3 = scope.Span;
-                span3.Error = true;
+                span3.SetStatus(Status.Error);
             }
 
             await tracer.FlushAsync();
@@ -429,7 +430,7 @@ namespace Datadog.Trace.IntegrationTests
                 span4 = scope.Span;
 
                 using var innerScope = tracer.StartActiveInternal("child", finishOnClose: finishSpansOnClose);
-                innerScope.Span.Error = true;
+                innerScope.Span.SetStatus(Status.Error);
             }
 
             await tracer.FlushAsync();

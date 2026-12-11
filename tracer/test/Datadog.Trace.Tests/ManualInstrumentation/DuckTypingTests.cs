@@ -17,6 +17,7 @@ using Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.Ci;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.ManualInstrumentation.Ci.Proxies;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DuckTyping;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
@@ -59,6 +60,18 @@ public class DuckTypingTests
         manualSpan.SpanId.Should().Be(span.SpanId);
         manualSpan.SetException(new Exception("MyException"));
         manualSpan.Error.Should().Be(span.Error).And.BeTrue();
+        span.Status.Should().Be(Status.Error.WithDescription("MyException"));
+
+        manualSpan.Error = false;
+        manualSpan.Error.Should().BeFalse();
+        span.Error.Should().BeFalse();
+        span.Status.Should().Be(Status.Unset);
+        span.GetTag(Tags.ErrorMsg).Should().Be("MyException");
+
+        manualSpan.Error = true;
+        manualSpan.Error.Should().BeTrue();
+        span.Error.Should().BeTrue();
+        span.Status.Should().Be(Status.Error.WithDescription("MyException"));
         manualSpan.Type.Should().Be(span.Type);
         manualSpan.OperationName.Should().Be(span.OperationName);
         manualSpan.ResourceName.Should().Be(span.ResourceName);

@@ -10,10 +10,15 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
+using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
+using Datadog.Trace.ExtensionMethods;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Sampling;
+using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
+using Datadog.Trace.Tests.Agent.MessagePack;
 using Datadog.Trace.Tests.Util;
 using FluentAssertions;
 using Moq;
@@ -440,7 +445,10 @@ namespace Datadog.Trace.Tests
             span.SetException(exception, markAsError);
 
             span.Error.Should().Be(markAsError);
+            span.Status.Should().Be(markAsError ? Status.Error.WithDescription(exception.Message) : Status.Unset);
             span.GetTag(Tags.ErrorMsg).Should().Be(exception.Message);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(markAsError ? null : exception.Message);
+
             span.GetTag(Tags.ErrorType).Should().Be(exception.GetType().ToString());
             span.GetTag(Tags.ErrorStack).Should().Be(exception.ToString());
             span.SpanEvents.Should().BeNullOrEmpty();
@@ -456,10 +464,187 @@ namespace Datadog.Trace.Tests
             span.SetException(exception, markAsError);
 
             span.Error.Should().Be(markAsError);
+            span.Status.Should().Be(markAsError ? Status.Error : Status.Unset);
             span.GetTag(Tags.ErrorMsg).Should().BeNull();
             span.GetTag(Tags.ErrorType).Should().BeNull();
             span.GetTag(Tags.ErrorStack).Should().BeNull();
             span.SpanEvents.Should().ContainSingle();
+        }
+
+        [Fact]
+        public void SetException_AggregateException_UsesFirstInnerExceptionMessageInStatus()
+        {
+            var span = CreateSpan();
+            var inner = new InvalidOperationException("inner error");
+            var aggregate = new AggregateException("outer error", inner);
+
+            span.SetException(aggregate);
+
+            span.Status.Should().Be(Status.Error.WithDescription("inner error"));
+            span.GetTag(Tags.ErrorMsg).Should().Be("inner error");
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+        }
+
+        [Fact]
+        public void SetStatus_DirectAssignmentAndDescriptionSemantics()
+        {
+            var span = CreateSpan();
+            span.Status.Should().Be(Status.Unset);
+            span.Error.Should().BeFalse();
+
+            span.SetStatus(Status.Ok, "ignored description");
+            span.Status.Should().Be(Status.Ok);
+            span.Error.Should().BeFalse();
+
+            span.SetStatus(Status.Error.WithDescription("from status"));
+            span.Status.Should().Be(Status.Error.WithDescription("from status"));
+            span.Error.Should().BeTrue();
+            span.GetTag(Tags.ErrorMsg).Should().Be("from status");
+
+            span.SetStatus(Status.Error.WithDescription("old"), "overridden");
+            span.Status.Should().Be(Status.Error.WithDescription("overridden"));
+
+            // Direct reassignment allows transitioning out of Ok/Error without OTel lock-in;
+            // under Datadog semantics, clearing Error preserves the previous description in Tags.ErrorMsg.
+            span.SetStatus(Status.Ok);
+            span.Status.Should().Be(Status.Ok);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("overridden");
+
+            span.SetStatus(Status.Error, "failed again");
+            span.SetStatus(Status.Unset);
+            span.Status.Should().Be(Status.Unset);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("failed again");
+        }
+
+        [Theory]
+        [CombinatorialData]
+        public void SetStatus_TransitionFromErrorToNonError_PreservesErrorMsgOnlyInDatadogSemantics(
+            bool openTelemetrySemanticsEnabled,
+            bool transitionToOk)
+        {
+            var span = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+            span.SetStatus(Status.Error, "boom");
+
+            var targetStatus = transitionToOk ? Status.Ok : Status.Unset;
+            span.SetStatus(targetStatus);
+
+            span.Status.Should().Be(targetStatus);
+            span.Error.Should().BeFalse();
+
+            var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
+            byte[] bytes = [];
+            var length = formatter.Serialize(ref bytes, 0, new TraceChunkModel(new SpanCollection([span])), SpanFormatterResolver.Instance);
+            var serialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length)).Should().ContainSingle().Subject;
+            serialized.Error.Should().Be(0);
+
+            var expectedMsg = openTelemetrySemanticsEnabled ? null : "boom";
+            span.GetTag(Tags.ErrorMsg).Should().Be(expectedMsg);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(expectedMsg);
+            SpanMessagePackFormatterTests.CountMetaKeyOccurrences(bytes, length, Tags.ErrorMsg).Should().Be(openTelemetrySemanticsEnabled ? 0 : 1);
+            if (expectedMsg is not null)
+            {
+                serialized.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(expectedMsg);
+            }
+            else
+            {
+                serialized.Tags.Should().NotContainKey(Tags.ErrorMsg);
+            }
+        }
+
+        [Fact]
+        public void ISpanErrorAndErrorMsgTag_StayInSyncWithStatus()
+        {
+            var span = CreateSpan();
+            ISpan ispan = span;
+
+            // Pre-existing error.msg tag on non-error span stays in Tags until promoted into Status.Description
+            ispan.SetTag(Tags.ErrorMsg, "prior message");
+            span.Status.Should().Be(Status.Unset);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("prior message");
+
+            ispan.Error = true;
+            span.Status.Should().Be(Status.Error.WithDescription("prior message"));
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+
+            // Re-setting Error = true preserves description; SetTag updates/clears description without writing to Tags
+            ispan.Error = true;
+            span.Status.Should().Be(Status.Error.WithDescription("prior message"));
+
+            span.SetTag(Tags.ErrorMsg, "updated");
+            span.Status.Should().Be(Status.Error.WithDescription("updated"));
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+
+            span.SetTag(Tags.ErrorMsg, null);
+            span.Status.Should().Be(Status.Error);
+            span.GetTag(Tags.ErrorMsg).Should().BeNull();
+
+            // Setting Error = false clears Error to Unset, preserves description in Tags under DD semantics, and preserves Ok
+            span.SetStatus(Status.Error, "cleared");
+            ispan.Error = false;
+            span.Status.Should().Be(Status.Unset);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("cleared");
+
+            span.SetStatus(Status.Ok);
+            ispan.Error = false;
+            span.Status.Should().Be(Status.Ok);
+        }
+
+        [Theory]
+        [InlineData(false, 500, true, null, false, "The HTTP response has status code 500.")]
+        [InlineData(false, 400, false, "bad request", true, "bad request")]
+        [InlineData(true, 500, true, null, false, null)]
+        [InlineData(true, 500, true, "details", false, "details")]
+        public void SetHttpStatusCode_ErrorStatus_SetsStatusAndPromotesPriorErrorMsg(
+            bool openTelemetrySemanticsEnabled,
+            int statusCode,
+            bool isServer,
+            string priorErrorMsg,
+            bool priorViaNonErrorException,
+            string expectedDescription)
+        {
+            var settings = new TracerSettings().Manager.InitialMutableSettings;
+            var span = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+
+            if (priorViaNonErrorException)
+            {
+                span.SetException(new InvalidOperationException(priorErrorMsg), markAsError: false);
+                span.Status.Should().Be(Status.Unset);
+                span.Tags.GetTag(Tags.ErrorMsg).Should().Be(priorErrorMsg);
+            }
+            else if (priorErrorMsg is not null)
+            {
+                span.SetTag(Tags.ErrorMsg, priorErrorMsg);
+            }
+
+            span.SetHttpStatusCode(statusCode, isServer: isServer, settings);
+
+            span.Status.Should().Be(Status.Error.WithDescription(expectedDescription));
+            span.GetTag(Tags.ErrorMsg).Should().Be(expectedDescription);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+            if (openTelemetrySemanticsEnabled)
+            {
+                span.GetTag(Tags.ErrorType).Should().Be(statusCode.ToString());
+            }
+        }
+
+        [Fact]
+        public void SetException_OtelSemantics_PreservesExistingErrorMsgAndRecordsExceptionEvent()
+        {
+            var span = CreateSpan(openTelemetrySemanticsEnabled: true);
+            span.SetTag(Tags.ErrorMsg, "details");
+
+            var exception = new InvalidOperationException("boom");
+            span.SetException(exception, markAsError: true);
+
+            span.Status.Should().Be(Status.Error.WithDescription("details"));
+            span.GetTag(Tags.ErrorMsg).Should().Be("details");
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+
+            var ev = span.SpanEvents.Should().ContainSingle().Subject;
+            ev.Name.Should().Be("exception");
+            ev.Attributes.Should().Contain(a => a.Key == "exception.type" && (string)a.Value == exception.GetType().ToString());
+            ev.Attributes.Should().Contain(a => a.Key == "exception.message" && (string)a.Value == exception.Message);
+            ev.Attributes.Should().Contain(a => a.Key == "exception.stacktrace" && (string)a.Value == exception.ToString());
         }
 
         [Fact]

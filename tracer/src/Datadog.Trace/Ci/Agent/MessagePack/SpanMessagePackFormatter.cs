@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Datadog.Trace.Ci.Tagging;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Processors;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Util;
@@ -179,7 +180,7 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
         }
 
         offset += MessagePackBinary.WriteStringBytes(ref bytes, offset, ErrorBytes);
-        offset += MessagePackBinary.WriteByte(ref bytes, offset, (byte)(value.Error ? 1 : 0));
+        offset += MessagePackBinary.WriteByte(ref bytes, offset, (byte)(value.Status.StatusCode == StatusCode.Error ? 1 : 0));
 
         ITagProcessor[]? tagProcessors = null;
         if (context.TraceContext?.Tracer is Tracer tracer)
@@ -221,6 +222,11 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
         // Write span tags
         var tagWriter = new TagWriter(this, tagProcessors, bytes, offset);
         tags.EnumerateTags(ref tagWriter, span.OpenTelemetrySemanticsEnabled);
+        if (span.Status.Description is { } errorMessage)
+        {
+            tagWriter.Process(new TagItem<string>(Trace.Tags.ErrorMsg, errorMessage, default));
+        }
+
         bytes = tagWriter.Bytes;
         offset = tagWriter.Offset;
         count += tagWriter.Count;

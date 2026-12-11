@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
@@ -188,8 +189,7 @@ public class OtlpTracesProtobufSerializerTests
         var ddSpan = CreateSpan();
         ddSpan.AddEvent(new SpanEvent("test-event", DateTimeOffset.UtcNow));
         ddSpan.AddLink(new SpanLink(new SpanContext(parent: null, new TraceContext(new StubDatadogTracer()), serviceName: "linked")));
-        ddSpan.SetTag("otel.status_code", "STATUS_CODE_ERROR");
-        ddSpan.SetTag(Tags.ErrorMsg, "oops");
+        ddSpan.SetStatus(Status.Error, "oops");
 
         var span = SerializeAndParse(CreateChunk(ddSpan));
 
@@ -203,39 +203,51 @@ public class OtlpTracesProtobufSerializerTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void SerializeSpans_ErrorSpanWithoutOtelStatusCodeTag_EmitsErrorStatus(bool openTelemetrySemanticsEnabled)
+    public void SerializeSpans_ErrorStatus_EmitsErrorStatusWithoutMessage(bool openTelemetrySemanticsEnabled)
     {
-        // Our own instrumentation marks spans as errors via span.Error and never sets "otel.status_code"
         var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
-        ddSpan.Error = true;
-        ddSpan.GetTag("otel.status_code").Should().BeNull();
+        ddSpan.SetStatus(Status.Error);
 
         var span = SerializeAndParse(CreateChunk(ddSpan), openTelemetrySemanticsEnabled);
 
-        OtlpStatusCode? actualStatusCode = span.Status?.Code;
-        actualStatusCode.Should().Be(OtlpStatusCode.Error);
+        span.Status.Should().NotBeNull();
+        span.Status.Code.Should().Be(OtlpStatusCode.Error);
+        span.Status.Message.Should().BeEmpty();
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void SerializeSpans_NonErrorSpanWithoutOtelStatusCodeTag_OmitsStatus(bool openTelemetrySemanticsEnabled)
+    public void SerializeSpans_UnsetStatus_OmitsStatus(bool openTelemetrySemanticsEnabled)
     {
         var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
-        ddSpan.Error.Should().BeFalse();
-        ddSpan.GetTag("otel.status_code").Should().BeNull();
+        ddSpan.Status.Should().Be(Status.Unset);
 
         var span = SerializeAndParse(CreateChunk(ddSpan), openTelemetrySemanticsEnabled);
 
         span.Status.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SerializeSpans_OkStatus_EmitsOkStatusWithoutMessage(bool openTelemetrySemanticsEnabled)
+    {
+        var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+        ddSpan.SetStatus(Status.Ok, "ignored");
+
+        var span = SerializeAndParse(CreateChunk(ddSpan), openTelemetrySemanticsEnabled);
+
+        span.Status.Should().NotBeNull();
+        span.Status.Code.Should().Be(OtlpStatusCode.Ok);
+        span.Status.Message.Should().BeEmpty();
+    }
+
     [Fact]
-    public void SerializeSpans_ErrorSpanWithoutOtelStatusCodeTag_UsesErrorMsgAsStatusMessage()
+    public void SerializeSpans_ErrorStatusWithDescription_EmitsStatusCodeAndMessage()
     {
         var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: true);
-        ddSpan.Error = true;
-        ddSpan.SetTag(Tags.ErrorMsg, "oops");
+        ddSpan.SetStatus(Status.Error.WithDescription("oops"));
 
         var span = SerializeAndParse(CreateChunk(ddSpan), openTelemetrySemanticsEnabled: true);
 
@@ -243,19 +255,17 @@ public class OtlpTracesProtobufSerializerTests
         span.Status.Message.Should().Be("oops");
     }
 
-    [Theory]
-    [InlineData("STATUS_CODE_OK", OtlpStatusCode.Ok)]
-    [InlineData("STATUS_CODE_ERROR", OtlpStatusCode.Error)]
-    public void SerializeSpans_ErrorSpanWithExplicitOtelStatusCodeTag_KeepsTheTagValue(string otelStatusCode, OtlpStatusCode expectedStatusCode)
+    [Fact]
+    public void SerializeSpans_ReassignedStatus_EmitsLatestStatus()
     {
-        // A status set through the OTel API wins over span.Error
         var ddSpan = CreateSpan(openTelemetrySemanticsEnabled: true);
-        ddSpan.Error = true;
-        ddSpan.SetTag("otel.status_code", otelStatusCode);
+        ddSpan.SetStatus(Status.Error, "transient failure");
+        ddSpan.SetStatus(Status.Ok);
 
         var span = SerializeAndParse(CreateChunk(ddSpan), openTelemetrySemanticsEnabled: true);
 
-        span.Status.Code.Should().Be(expectedStatusCode);
+        span.Status.Code.Should().Be(OtlpStatusCode.Ok);
+        span.Status.Message.Should().BeEmpty();
     }
 
     // Under OTel semantics SetHttpStatusCode sets error.type instead of error.msg, and per the

@@ -14,6 +14,7 @@ using Datadog.Trace.Debugger;
 using Datadog.Trace.Debugger.ExceptionAutoInstrumentation;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.Logging;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Telemetry;
@@ -77,9 +78,36 @@ namespace Datadog.Trace
         internal string Type { get; set; }
 
         /// <summary>
-        /// Gets or sets a value indicating whether this span represents an error
+        /// Gets the status of this span.
         /// </summary>
-        internal bool Error { get; set; }
+        internal Status Status { get; private set; }
+
+        /// <summary>
+        /// Gets the effective error message for this span, preferring <see cref="Status.Description"/>
+        /// and falling back to any non-error <c>error.msg</c> tag stored in <see cref="Tags"/>.
+        /// </summary>
+        internal string ErrorMessage => Status.Description ?? Tags.GetTag(Trace.Tags.ErrorMsg);
+
+        /// <summary>
+        /// Gets a value indicating whether this span represents an error.
+        /// The private setter exists as the backing entry point for <see cref="ISpan.Error"/>
+        /// and Datadog.Trace.Manual duck-typing. Internal code should call <see cref="SetStatus"/> instead.
+        /// </summary>
+        internal bool Error
+        {
+            get => Status.StatusCode == StatusCode.Error;
+            private set
+            {
+                if (value && Status.StatusCode != StatusCode.Error)
+                {
+                    SetStatus(Status.Error, Tags.GetTag(Trace.Tags.ErrorMsg));
+                }
+                else if (!value && Status.StatusCode == StatusCode.Error)
+                {
+                    SetStatus(Status.Unset);
+                }
+            }
+        }
 
         /// <summary>
         /// Gets a value indicating whether OpenTelemetry trace semantics are enabled for this span.
@@ -160,6 +188,26 @@ namespace Datadog.Trace
         public void Dispose()
         {
             Finish();
+        }
+
+        /// <summary>
+        /// Sets the status of this span.
+        /// </summary>
+        /// <param name="status">The status to assign to this span.</param>
+        /// <param name="description">Optional error description (only applied when status is <see cref="StatusCode.Error"/>).</param>
+        internal void SetStatus(Status status, string description = null)
+        {
+            var previousDescription = Status.Description;
+            Status = description is not null ? status.WithDescription(description) : status;
+
+            if (Status.StatusCode == StatusCode.Error)
+            {
+                Tags.SetTag(Trace.Tags.ErrorMsg, null);
+            }
+            else if (!OpenTelemetrySemanticsEnabled && previousDescription is not null)
+            {
+                Tags.SetTag(Trace.Tags.ErrorMsg, previousDescription);
+            }
         }
 
         /// <summary>
@@ -388,6 +436,17 @@ namespace Datadog.Trace
                     Tags.SetTag(key, value);
                     Context.TraceContext.CurrentTraceSettings.Schema.RemapPeerService(Tags);
                     break;
+                case Trace.Tags.ErrorMsg:
+                    if (Status.StatusCode == StatusCode.Error)
+                    {
+                        Status = Status.WithDescription(value);
+                    }
+                    else
+                    {
+                        Tags.SetTag(key, value);
+                    }
+
+                    break;
                 default:
                     Tags.SetTag(key, value);
                     break;
@@ -431,11 +490,11 @@ namespace Datadog.Trace
         /// <param name="markAsError">Whether to mark the span as an error. BlockExceptions are never marked as errors.</param>
         internal void SetException(Exception exception, bool markAsError)
         {
-            if (exception != null && exception is not AppSec.BlockException)
+            if (exception is not null and not AppSec.BlockException)
             {
                 if (markAsError)
                 {
-                    Error = true;
+                    SetStatus(Status.Error, ErrorMessage);
                 }
 
                 try
@@ -492,6 +551,7 @@ namespace Datadog.Trace
                 Trace.Tags.Version => Context.TraceContext?.ServiceVersion,
                 Trace.Tags.Origin => Context.TraceContext?.Origin,
                 Trace.Tags.TraceId => Context.RawTraceId,
+                Trace.Tags.ErrorMsg => ErrorMessage,
                 _ => Tags.GetTag(key)
             };
         }

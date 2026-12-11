@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Agent.TraceSamplers;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.Tests.Util;
 using FluentAssertions;
@@ -122,6 +123,50 @@ public class TraceFilterTests
         span.ResourceName = "GET /healthcheck";
         span.SetTag("env", "prod");
         filter.ShouldKeepTrace(span).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(null, @"error.msg:.*timeout.*", true, "downstream timeout", false)]
+    [InlineData(null, @"error.msg:.*timeout.*", true, "bad request", true)]
+    [InlineData(null, @"error.msg:.*timeout.*", false, "downstream timeout", false)]
+    [InlineData(null, @"error.msg:.*timeout.*", false, "bad request", true)]
+    [InlineData(null, @"error.msg:.*timeout.*", false, null, true)]
+    [InlineData(null, @"^error.msg$", true, "bad request", false)]
+    [InlineData(null, @"^error.msg$", false, "bad request", false)]
+    [InlineData(null, @"^error.msg$", false, null, true)]
+    [InlineData(@"error.msg:^fatal:.*", null, true, "fatal: disk full", true)]
+    [InlineData(@"error.msg:^fatal:.*", null, true, "warning: slow", false)]
+    [InlineData(@"error.msg:^fatal:.*", null, false, "fatal: disk full", true)]
+    [InlineData(@"error.msg:^fatal:.*", null, false, null, false)]
+    public void FilterTagsRegex_ErrorMsg_MatchesStatusDescriptionAndFallbackTag(
+        string requirePattern,
+        string rejectPattern,
+        bool isError,
+        string errorMsg,
+        bool expectedKeep)
+    {
+        var filter = new TraceFilter(new AgentTraceFilterConfig(
+            null,
+            null,
+            requirePattern is not null ? [requirePattern] : null,
+            rejectPattern is not null ? [rejectPattern] : null,
+            null));
+
+        var span = CreateRootSpan();
+        if (isError)
+        {
+            span.SetStatus(Status.Error, errorMsg);
+        }
+        else if (errorMsg is not null)
+        {
+            span.SetTag(Tags.ErrorMsg, errorMsg);
+        }
+        else
+        {
+            span.SetStatus(Status.Ok);
+        }
+
+        filter.ShouldKeepTrace(span).Should().Be(expectedKeep);
     }
 
     private static Span CreateRootSpan()
