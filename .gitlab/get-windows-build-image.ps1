@@ -1,9 +1,12 @@
 # Returns the content-addressed Windows build image without contacting the registry.
 $ErrorActionPreference = 'Stop'
 
-$imageBase = $env:WINDOWS_BUILD_IMAGE_BASE
+$imageBase = $env:SHADOW_WINDOWS_BUILD_IMAGE_BASE
 if ([string]::IsNullOrWhiteSpace($imageBase)) {
-    throw 'WINDOWS_BUILD_IMAGE_BASE must be configured or forwarded by the parent pipeline'
+    $imageBase = $env:WINDOWS_BUILD_IMAGE_BASE
+}
+if ([string]::IsNullOrWhiteSpace($imageBase)) {
+    throw 'Set WINDOWS_BUILD_IMAGE_BASE or forward SHADOW_WINDOWS_BUILD_IMAGE_BASE from the parent pipeline'
 }
 
 $hash = @(& "$PSScriptRoot/../tracer/build/_build/docker/gitlab/compute-image-hash.ps1")

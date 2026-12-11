@@ -81,6 +81,7 @@ shadow-build-unit-tests:
   variables:
     SHADOW_ALL_TEST_FRAMEWORKS: $run_all_test_frameworks
     SHADOW_LINUX_CI_IMAGE_BASE: $LINUX_CI_IMAGE_BASE
+    SHADOW_WINDOWS_BUILD_IMAGE_BASE: $WINDOWS_BUILD_IMAGE_BASE
 
 check-windows-ci-image:
   stage: build

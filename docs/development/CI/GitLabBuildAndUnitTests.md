@@ -46,7 +46,7 @@ Producers build the test projects' declared frameworks once; the generated matri
 
 Native suites run in `native-unit-tests-windows` and four `native-unit-tests-linux-*` jobs covering x64/ARM64 and glibc/musl. Producers publish native test output folders and required profiler shared libraries, not CMake/MSBuild intermediate trees. Linux native jobs consume the matching tracer and profiler producers; Windows consumes `build-windows`. They invoke only directory setup and native run targets, without cleaning, restoring or compiling product/test projects. The profiler runner adds its deployed-library directory to `LD_LIBRARY_PATH` and retains the wrapper's existing `LD_PRELOAD` setup. Managed-test triggers keep their build-only dependencies, so native and managed execution can proceed independently; native failures still fail the shadow aggregate.
 
-Forward required variables explicitly across nested triggers: variables inherited from the root are not automatically forwarded again. In particular, the Windows test trigger forwards `WINDOWS_BUILD_IMAGE_BASE`.
+Forward required variables explicitly across nested triggers: variables inherited from the root are not automatically forwarded again. The root and Windows test triggers explicitly pass `SHADOW_WINDOWS_BUILD_IMAGE_BASE`; the Windows image helper prefers this resolved value over `WINDOWS_BUILD_IMAGE_BASE`, preserving manual and scheduled repository overrides without forwarding unrelated pipeline variables. Root jobs continue to use `WINDOWS_BUILD_IMAGE_BASE`.
 
 Generator containers must also receive `GITLAB_CI` for NUKE to detect the GitLab host. `CI_JOB_ID` alone is insufficient: without host detection, NUKE treats execution as local and selects all frameworks.
 

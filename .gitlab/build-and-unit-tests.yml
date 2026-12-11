@@ -303,7 +303,7 @@ unit-tests-windows:
   variables:
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
     # Variables inherited from the root pipeline are not automatically forwarded again.
-    WINDOWS_BUILD_IMAGE_BASE: $WINDOWS_BUILD_IMAGE_BASE
+    SHADOW_WINDOWS_BUILD_IMAGE_BASE: $SHADOW_WINDOWS_BUILD_IMAGE_BASE
 
 .child-pipeline-linux:
   stage: test
