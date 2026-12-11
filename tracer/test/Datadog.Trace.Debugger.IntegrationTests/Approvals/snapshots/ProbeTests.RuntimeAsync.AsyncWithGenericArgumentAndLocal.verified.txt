@@ -1,0 +1,153 @@
+[
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "generic": {
+                "fields": {
+                  "BaseMessage": {
+                    "fields": {
+                      "Message": {
+                        "type": "String",
+                        "value": "Hello"
+                      }
+                    },
+                    "type": "Generic"
+                  },
+                  "Generic": {
+                    "fields": {
+                      "Message": {
+                        "type": "String",
+                        "value": "AsyncWithGenericArgumentAndLocal"
+                      }
+                    },
+                    "type": "Generic"
+                  }
+                },
+                "type": "NestedAsyncGenericClass`1"
+              },
+              "input": {
+                "type": "String",
+                "value": ".RunAsync"
+              },
+              "this": {
+                "fields": {
+                  "BaseMessage": {
+                    "fields": {
+                      "Message": {
+                        "type": "String",
+                        "value": "Hello"
+                      }
+                    },
+                    "type": "Generic"
+                  }
+                },
+                "type": "NestedAsyncGenericClass`1"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "generic": {
+                "fields": {
+                  "BaseMessage": {
+                    "fields": {
+                      "Message": {
+                        "type": "String",
+                        "value": "Hello"
+                      }
+                    },
+                    "type": "Generic"
+                  },
+                  "Generic": {
+                    "fields": {
+                      "Message": {
+                        "type": "String",
+                        "value": "AsyncWithGenericArgumentAndLocal"
+                      }
+                    },
+                    "type": "Generic"
+                  }
+                },
+                "type": "NestedAsyncGenericClass`1"
+              },
+              "input": {
+                "type": "String",
+                "value": ".RunAsync"
+              },
+              "this": {
+                "fields": {
+                  "BaseMessage": {
+                    "fields": {
+                      "Message": {
+                        "type": "String",
+                        "value": "Hello"
+                      }
+                    },
+                    "type": "Generic"
+                  }
+                },
+                "type": "NestedAsyncGenericClass`1"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "String",
+                "value": "AsyncWithGenericArgumentAndLocal.RunAsync.Hello.MethodSamples.Probes.TestRuns.Shared.Generic - Array"
+              },
+              "list": {
+                "elements": [
+                  {
+                    "fields": {
+                      "Message": {
+                        "type": "String",
+                        "value": "Hello"
+                      }
+                    },
+                    "type": "Generic"
+                  }
+                ],
+                "size": 1,
+                "type": "List`1"
+              },
+              "output": {
+                "type": "String",
+                "value": "AsyncWithGenericArgumentAndLocal.RunAsync.Hello."
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "Method",
+            "type": "Samples.Probes.TestRuns.SmokeTests.AsyncWithGenericArgumentAndLocal+NestedAsyncGenericClass`1"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Method",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncWithGenericArgumentAndLocal+NestedAsyncGenericClass`1",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  }
+]

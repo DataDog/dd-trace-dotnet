@@ -1,0 +1,34 @@
+[
+  {
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "diagnostics": {
+        "exception": null,
+        "probeId": "17c1e39c-e46c-828e-4e02-21be0f3b5358",
+        "probeVersion": 0,
+        "runtimeId": "scrubbed",
+        "status": "EMITTING"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "diagnostic",
+    "message": "Emitted probe 17c1e39c-e46c-828e-4e02-21be0f3b5358.",
+    "service": "probes"
+  },
+  {
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "diagnostics": {
+        "exception": null,
+        "probeId": "6472b5e1-0002-4c7e-9a52-3d6f1c2e8a02",
+        "probeVersion": 0,
+        "runtimeId": "scrubbed",
+        "status": "EMITTING"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "diagnostic",
+    "message": "Emitted probe 6472b5e1-0002-4c7e-9a52-3d6f1c2e8a02.",
+    "service": "probes"
+  }
+]

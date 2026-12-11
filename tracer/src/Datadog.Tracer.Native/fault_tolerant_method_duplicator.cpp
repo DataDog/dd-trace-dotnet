@@ -41,8 +41,8 @@ void fault_tolerant::FaultTolerantMethodDuplicator::DuplicateOne(const ModuleID 
     // .NET 11 runtime-async methods are not supported by fault-tolerant instrumentation.
     // Declining here rather than in the rewriter is deliberate: FaultTolerantRewriter::RewriteInternal
     // runs ahead of DebuggerMethodRewriter::Rewrite, so the guard there never sees these methods.
-    // Not duplicating means IsKickoffMethod is never true for them, and the normal path - which does
-    // decline runtime-async - is the one that runs.
+    // Not duplicating means IsKickoffMethod is never true for them, so they are instrumented by the
+    // normal rewriter path, without the fault-tolerant fallback.
     if (trace::IsMiAsync(functionInfo.method_impl_flags))
     {
         Logger::Debug("    * Skipping fault-tolerant duplication of .NET 11 runtime-async method: ",

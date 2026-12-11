@@ -25,7 +25,7 @@ public class ProbeAttributeBase : Attribute
     public int Phase { get; }
     public string[] SkipOnFrameworks { get; }
     public bool Unlisted { get; }
-    public int ExpectedNumberOfSnapshots { get; }
+    public int ExpectedNumberOfSnapshots { get; set; }
     public bool CaptureSnapshot { get; set; }
     public string EvaluateAt { get; }
     public string ConditionJson { get; set; }
