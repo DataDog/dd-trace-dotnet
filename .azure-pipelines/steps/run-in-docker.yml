@@ -30,8 +30,22 @@ parameters:
     type: number
     default: 0
 
+  - name: condition
+    type: string
+    default: succeeded()
+
+  - name: continueOnError
+    type: boolean
+    default: false
+
+  # false when an earlier step of the job already checked Docker
+  - name: ensureDockerReady
+    type: boolean
+    default: true
+
 steps:
-- template: ensure-docker-ready.yml
+- ${{ if eq(parameters.ensureDockerReady, true) }}:
+  - template: ensure-docker-ready.yml
 
 - ${{ if eq(parameters.build, true) }}:
   - script: |
@@ -46,6 +60,7 @@ steps:
         --file "$(System.DefaultWorkingDirectory)/tracer/build/_build/docker/${{ parameters.baseImage }}.dockerfile" \
         "$(System.DefaultWorkingDirectory)/tracer/build/_build"
     displayName: Build ${{ parameters.baseImage }} Docker image
+    condition: ${{ parameters.condition }}
     retryCountOnTaskFailure: 5
 - script: |
     sdkVersion=$(dotnetCoreSdkLatestVersion)
@@ -126,6 +141,8 @@ steps:
         dd-trace-dotnet/${{ parameters.baseImage }}-${{ parameters.target }}:$sdkVersion \
         dotnet /build/bin/Debug/_build.dll ${{ parameters.command }}
   displayName: Run '${{ parameters.command }}' in Docker
+  condition: ${{ parameters.condition }}
+  continueOnError: ${{ parameters.continueOnError }}
   timeoutInMinutes: ${{ parameters.timeoutInMinutesForRunCommand }}
   retryCountOnTaskFailure: ${{ parameters.retryCountForRunCommand }}
   env:
