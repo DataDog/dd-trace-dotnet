@@ -70,12 +70,15 @@ internal static class StaticAnalysisReport
     static readonly string[] OurCode = { "profiler/src/", "shared/src/native-src/" };
     static readonly string[] VendoredCode = { "shared/src/native-src/miniutf" }; // third-party code inside our folders
 
-    // Inputs ("tool/platform") of a complete run. The MSVC lines are in the Windows clang-tidy logs.
+    // Inputs ("tool/platform/project") of a complete run. The project is the result file name before "-cppcheck"
+    // or "-clang-tidy". The MSVC lines are in the Windows clang-tidy logs. cppcheck checks two Windows projects.
     static readonly string[] RequiredInputs =
     {
-        "cppcheck/linux-x64", "clang-tidy/linux-x64",
-        "cppcheck/windows-x64", "clang-tidy/windows-x64", "msvc/windows-x64",
-        "cppcheck/windows-x86", "clang-tidy/windows-x86", "msvc/windows-x86",
+        "cppcheck/linux-x64/linux-profiler", "clang-tidy/linux-x64/linux-profiler",
+        "cppcheck/windows-x64/Datadog.Profiler.Native", "cppcheck/windows-x64/Datadog.Profiler.Native.Windows",
+        "clang-tidy/windows-x64/windows-profiler", "msvc/windows-x64/windows-profiler",
+        "cppcheck/windows-x86/Datadog.Profiler.Native", "cppcheck/windows-x86/Datadog.Profiler.Native.Windows",
+        "clang-tidy/windows-x86/windows-profiler", "msvc/windows-x86/windows-profiler",
     };
 
     static readonly string[] CiRoots = { "/project/", "D:/a/_work/1/s/" };
@@ -132,6 +135,8 @@ internal static class StaticAnalysisReport
         public List<BaselineEntry> Entries { get; set; } = new();
     }
 
+    record RawFinding(string Tool, string Check, string Severity, string File, int Line, int Column, string Message);
+
     public record Group(string Tool, string Check, string Criticality, List<Finding> Findings);
 
     public static void Generate(
@@ -145,15 +150,24 @@ internal static class StaticAnalysisReport
         var roots = CiRoots.Append(rootDirectory.ToString().Replace('\\', '/').TrimEnd('/') + "/").ToArray();
         var findings = new Dictionary<string, Finding>();
         var inputs = new List<string>();
-        var analyzed = new HashSet<string>(); // "tool/platform"
+        var failedInputs = new List<string>();
+        var read = new HashSet<string>(); // "tool/platform/project" of the files read without error
         var sources = new Dictionary<string, string[]>();
 
         string SourceLine(string file, int line)
         {
             if (!sources.TryGetValue(file, out var lines))
             {
-                var path = Path.Combine(rootDirectory, file);
-                lines = File.Exists(path) ? File.ReadAllLines(path) : Array.Empty<string>();
+                try
+                {
+                    var path = Path.Combine(rootDirectory, file);
+                    lines = File.Exists(path) ? File.ReadAllLines(path) : Array.Empty<string>();
+                }
+                catch (Exception)
+                {
+                    lines = Array.Empty<string>(); // not a readable file: no source text
+                }
+
                 sources[file] = lines;
             }
 
@@ -179,63 +193,90 @@ internal static class StaticAnalysisReport
             }
         }
 
-        foreach (var file in cppcheckFiles.OrderBy(f => f.ToString(), StringComparer.Ordinal))
+        // A file that cannot be read adds no finding and does not count as analyzed.
+        void Read(AbsolutePath file, string tool, Func<List<RawFinding>, List<string>> readFile)
         {
             var platform = PlatformOf(file);
-            analyzed.Add($"{CppCheck}/{platform}");
-            var count = 0;
-            foreach (var error in XDocument.Load(file).Descendants("error"))
+            var project = ProjectOf(file, tool);
+            var raw = new List<RawFinding>();
+            try
             {
-                var location = error.Element("location");
-                Add(CppCheck,
-                    (string)error.Attribute("id"),
-                    (string)error.Attribute("severity"),
-                    (string)location?.Attribute("file") ?? (string)error.Attribute("file0") ?? string.Empty,
-                    (int?)location?.Attribute("line") ?? 0,
-                    (int?)location?.Attribute("column") ?? 0,
-                    (string)error.Attribute("msg"),
-                    platform);
-                count++;
+                var counts = readFile(raw);
+                raw.ForEach(r => Add(r.Tool, r.Check, r.Severity, r.File, r.Line, r.Column, r.Message, platform));
+                inputs.Add($"{Path.GetFileName(file)} ({platform}): {string.Join(", ", counts)}");
+                read.Add($"{tool}/{platform}/{project}");
+                if (tool == ClangTidy && platform.StartsWith("windows-", StringComparison.Ordinal))
+                {
+                    read.Add($"{Msvc}/{platform}/{project}");
+                }
             }
+            catch (Exception ex)
+            {
+                failedInputs.Add($"{Path.GetFileName(file)} ({platform}): {ex.GetType().Name}: {ex.Message}");
+                Logger.Warning("Static analysis result file {File} could not be read: {Error}", file, ex.Message);
+            }
+        }
 
-            inputs.Add($"{Path.GetFileName(file)} ({platform}): {count} cppcheck findings");
+        foreach (var file in cppcheckFiles.OrderBy(f => f.ToString(), StringComparer.Ordinal))
+        {
+            Read(file, CppCheck, raw =>
+            {
+                var errors = XDocument.Load(file).Descendants("error").ToList();
+                foreach (var error in errors)
+                {
+                    var location = error.Element("location");
+                    raw.Add(new RawFinding(
+                        CppCheck,
+                        (string)error.Attribute("id"),
+                        (string)error.Attribute("severity"),
+                        (string)location?.Attribute("file") ?? (string)error.Attribute("file0") ?? string.Empty,
+                        (int?)location?.Attribute("line") ?? 0,
+                        (int?)location?.Attribute("column") ?? 0,
+                        (string)error.Attribute("msg")));
+                }
+
+                return new List<string> { $"{errors.Count} cppcheck findings" };
+            });
         }
 
         foreach (var file in clangTidyFiles.OrderBy(f => f.ToString(), StringComparer.Ordinal))
         {
-            var platform = PlatformOf(file);
-            analyzed.Add($"{ClangTidy}/{platform}");
-            if (platform.StartsWith("windows-", StringComparison.Ordinal))
+            Read(file, ClangTidy, raw =>
             {
-                analyzed.Add($"{Msvc}/{platform}");
-            }
-
-            var clangTidyCount = 0;
-            var msvcCount = 0;
-            foreach (var line in File.ReadLines(file))
-            {
-                var match = ClangTidyLine.Match(line);
-                if (match.Success)
+                var lines = File.ReadAllLines(file);
+                var clangTidyCount = 0;
+                var msvcCount = 0;
+                foreach (var line in lines)
                 {
-                    // aliases are listed as "check1,check2": the first one is the check id
-                    Add(ClangTidy, match.Groups["check"].Value.Split(',')[0], match.Groups["sev"].Value, match.Groups["file"].Value,
-                        int.Parse(match.Groups["line"].Value), int.Parse(match.Groups["col"].Value), match.Groups["msg"].Value, platform);
-                    clangTidyCount++;
-                    continue;
+                    var match = ClangTidyLine.Match(line);
+                    if (match.Success)
+                    {
+                        // aliases are listed as "check1,check2": the first one is the check id
+                        raw.Add(new RawFinding(ClangTidy, match.Groups["check"].Value.Split(',')[0], match.Groups["sev"].Value, match.Groups["file"].Value,
+                            int.Parse(match.Groups["line"].Value), int.Parse(match.Groups["col"].Value), match.Groups["msg"].Value));
+                        clangTidyCount++;
+                        continue;
+                    }
+
+                    match = MsvcLine.Match(line);
+                    if (match.Success)
+                    {
+                        raw.Add(new RawFinding(Msvc, match.Groups["check"].Value, match.Groups["sev"].Value, match.Groups["file"].Value,
+                            int.Parse(match.Groups["line"].Value), match.Groups["col"].Success ? int.Parse(match.Groups["col"].Value) : 0,
+                            match.Groups["msg"].Value));
+                        msvcCount++;
+                    }
                 }
 
-                match = MsvcLine.Match(line);
-                if (match.Success)
-                {
-                    Add(Msvc, match.Groups["check"].Value, match.Groups["sev"].Value, match.Groups["file"].Value,
-                        int.Parse(match.Groups["line"].Value), match.Groups["col"].Success ? int.Parse(match.Groups["col"].Value) : 0,
-                        match.Groups["msg"].Value, platform);
-                    msvcCount++;
-                }
-            }
-
-            inputs.Add($"{Path.GetFileName(file)} ({platform}): {clangTidyCount} clang-tidy lines, {msvcCount} MSVC code analysis lines");
+                return new List<string> { $"{clangTidyCount} clang-tidy lines", $"{msvcCount} MSVC code analysis lines" };
+            });
         }
+
+        // A tool/platform is analyzed when its files were read and none of its expected project files is missing.
+        var missingInputs = RequiredInputs.Where(i => !read.Contains(i)).ToList();
+        var analyzed = read.Select(i => i.Substring(0, i.LastIndexOf('/')))
+                           .Where(tp => !missingInputs.Any(m => m.StartsWith(tp + "/", StringComparison.Ordinal)))
+                           .ToHashSet();
 
         var baseline = File.Exists(baselineFile)
                            ? JsonSerializer.Deserialize<Baseline>(File.ReadAllText(baselineFile), JsonOptions) ?? new Baseline()
@@ -268,7 +309,6 @@ internal static class StaticAnalysisReport
         }
 
         var found = all.Select(f => f.Fingerprint).ToHashSet();
-        var missingInputs = RequiredInputs.Where(i => !analyzed.Contains(i)).ToList();
         var notFound = known.Values.Where(e => !found.Contains(e.Fingerprint)).ToList();
         var notChecked = notFound.Count(e => !WasAnalyzed(e, analyzed, missingInputs));
         var gone = notFound.Where(e => WasAnalyzed(e, analyzed, missingInputs)).OrderBy(e => e.Tool, StringComparer.Ordinal).ThenBy(e => e.Check, StringComparer.Ordinal).ThenBy(e => e.File, StringComparer.Ordinal).ToList();
@@ -279,6 +319,8 @@ internal static class StaticAnalysisReport
         var json = new
         {
             inputs,
+            failedInputs,
+            missingInputs,
             baseline = baseline is null ? null : Path.GetFileName(baselineFile),
             findings = all.OrderBy(f => Array.IndexOf(StatusOrder, f.Status)), // same order as the Markdown
             groups = GroupFindings(all).Select(g => new
@@ -294,7 +336,7 @@ internal static class StaticAnalysisReport
             notChecked,
         };
         File.WriteAllText(outputDirectory / "static-analysis-report.json", JsonSerializer.Serialize(json, new JsonSerializerOptions(JsonOptions) { WriteIndented = true }));
-        File.WriteAllText(outputDirectory / "static-analysis-report.md", FormatMarkdown(inputs, baseline is null ? null : baselineFile, all, newGroups, knownGroups, thirdPartyGroups, gone, notChecked));
+        File.WriteAllText(outputDirectory / "static-analysis-report.md", FormatMarkdown(inputs, failedInputs, missingInputs, baseline is null ? null : baselineFile, all, newGroups, knownGroups, thirdPartyGroups, gone, notChecked));
 
         Logger.Information("Static analysis report: {Total} findings ({New} new, {Known} known), {Gone} gone baseline entries. Written to {Directory}",
                            all.Count, all.Count(f => f.Status == New), all.Count(f => f.Status == Known), gone.Count, outputDirectory);
@@ -302,7 +344,7 @@ internal static class StaticAnalysisReport
         // Updating from a partial set of result files would remove the entries of the missing analyzers and platforms.
         if (updateBaseline && missingInputs.Count > 0)
         {
-            Logger.Error("Baseline not updated: no result files for {Inputs}", string.Join(", ", missingInputs));
+            Logger.Error("Baseline not updated: no readable result files for {Inputs}", string.Join(", ", missingInputs));
         }
         else if (updateBaseline)
         {
@@ -456,6 +498,13 @@ internal static class StaticAnalysisReport
         return (name.Contains("linux", StringComparison.OrdinalIgnoreCase) ? "linux-" : "windows-") + arch;
     }
 
+    static string ProjectOf(AbsolutePath file, string tool)
+    {
+        var name = Path.GetFileNameWithoutExtension(file);
+        var index = name.IndexOf($"-{tool}", StringComparison.OrdinalIgnoreCase);
+        return index > 0 ? name.Substring(0, index) : name;
+    }
+
     static List<Group> GroupFindings(IEnumerable<Finding> findings) =>
         findings.GroupBy(f => (f.Tool, f.Check, f.Criticality))
                 .Select(g => new Group(g.Key.Tool, g.Key.Check, g.Key.Criticality, g.ToList()))
@@ -471,12 +520,23 @@ internal static class StaticAnalysisReport
 
     static string ToolName(string tool) => tool == Msvc ? "MSVC code analysis" : tool;
 
-    static string FormatMarkdown(List<string> inputs, AbsolutePath baselineFile, List<Finding> all, List<Group> newGroups, List<Group> knownGroups, List<Group> thirdPartyGroups, List<BaselineEntry> gone, int notChecked)
+    static string FormatMarkdown(List<string> inputs, List<string> failedInputs, List<string> missingInputs, AbsolutePath baselineFile, List<Finding> all, List<Group> newGroups, List<Group> knownGroups, List<Group> thirdPartyGroups, List<BaselineEntry> gone, int notChecked)
     {
         var sb = new StringBuilder();
         sb.AppendLine("# Profiler static analysis report").AppendLine();
         sb.AppendLine("Inputs:");
         inputs.ForEach(i => sb.AppendLine($"- {i}"));
+        if (failedInputs.Count > 0)
+        {
+            sb.AppendLine().AppendLine("Input files that could not be read (not analyzed):");
+            failedInputs.ForEach(i => sb.AppendLine($"- {i}"));
+        }
+
+        if (missingInputs.Count > 0)
+        {
+            sb.AppendLine().AppendLine($"Missing inputs (tool/platform/project): {string.Join(", ", missingInputs)}");
+        }
+
         sb.AppendLine().AppendLine(baselineFile is null ? "Baseline: none" : $"Baseline: `{Path.GetFileName(baselineFile)}`").AppendLine();
         sb.AppendLine("Criticality: C1 likely bug, C2 risky pattern, C3 style or readability, C4 noise (third-party code, tool setup).").AppendLine();
 
