@@ -17,6 +17,8 @@ using Datadog.Trace.Ci;
 using Datadog.Trace.ClrProfiler;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.ContinuousProfiler;
+using Datadog.Trace.Debugger;
+using Datadog.Trace.Debugger.ExceptionAutoInstrumentation;
 using Datadog.Trace.Debugger.RateLimiting;
 using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.Iast;
@@ -44,6 +46,9 @@ namespace Datadog.Trace
         private AppSecRequestContext? _appSecRequestContext;
         private OtelTraceState? _otelTraceState;
         private DebuggerSamplingCoordinator? _debuggerSamplingCoordinator;
+
+        // Exception Replay's call tracking for this trace, started with the root span and ended when the root span finishes.
+        private ShadowStackTree? _exceptionReplayShadowStack;
 
         // Lazily created on the first feature-flag evaluation for this trace; null until then, so
         // traces that never evaluate a flag pay nothing. State dies with the TraceContext.
@@ -192,6 +197,15 @@ namespace Datadog.Trace
             return LazyInitializer.EnsureInitialized(ref _featureFlagEnrichment, static () => new SpanEnrichmentState());
         }
 
+        internal void EndExceptionReplayRequest()
+        {
+            if (_exceptionReplayShadowStack is { } tree)
+            {
+                _exceptionReplayShadowStack = null;
+                ShadowStackHolder.EndRequest(tree);
+            }
+        }
+
         /// <summary> Gets the Live Debugger sampling coordinator for this trace, creating it on first use. </summary>
         internal DebuggerSamplingCoordinator GetOrCreateDebuggerSamplingCoordinator()
         {
@@ -212,9 +226,10 @@ namespace Datadog.Trace
         public void AddSpan(Span span)
         {
             // first span added is the local root span
-            if (Interlocked.CompareExchange(ref _rootSpan, span, null) == null)
+            if (Interlocked.CompareExchange(ref _rootSpan, span, null) is null &&
+                DebuggerManager.Instance.ExceptionReplay is { } exceptionReplay)
             {
-                span.MarkSpanForExceptionReplay();
+                _exceptionReplayShadowStack = exceptionReplay.BeginRequest();
             }
 
             lock (_rootSpan)

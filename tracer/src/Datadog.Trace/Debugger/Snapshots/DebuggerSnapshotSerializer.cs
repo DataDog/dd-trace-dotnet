@@ -82,6 +82,8 @@ namespace Datadog.Trace.Debugger.Snapshots
             HashSet<object> collectionsBeingSerialized,
             ref uint incompleteReasons)
         {
+            var startDepth = jsonWriter.Top;
+
             try
             {
                 if (Redaction.Instance.ShouldRedact(variableName, type, out var redactionReason))
@@ -143,6 +145,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             {
                 Log.Error(e, "Error serializing object {VariableName} Depth={CurrentDepth} FieldsOnly={FieldsOnly}", variableName, currentDepth, fieldsOnly);
                 DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.RuntimeError);
+                CloseOpenContainers(jsonWriter, startDepth);
             }
 
             return false;
@@ -160,7 +163,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             HashSet<object> collectionsBeingSerialized,
             ref uint incompleteReasons)
         {
-            var objectOpened = false;
+            var startDepth = jsonWriter.Top;
 
             try
             {
@@ -171,7 +174,7 @@ namespace Datadog.Trace.Debugger.Snapshots
 
                 if (!fieldsOnly)
                 {
-                    objectOpened = WriteTypeAndValue(source, type, callToString, jsonWriter, variableName, limitInfo, ref incompleteReasons);
+                    WriteTypeAndValue(source, type, callToString, jsonWriter, variableName, limitInfo, ref incompleteReasons);
                 }
 
                 if (!callToString)
@@ -183,6 +186,8 @@ namespace Datadog.Trace.Debugger.Snapshots
             }
             catch (OperationCanceledException)
             {
+                // Write the reason on this object, not inside whatever the canceled member left open.
+                CloseOpenContainers(jsonWriter, startDepth + 1);
                 WriteNotCapturedReason(jsonWriter, NotCapturedReason.timeout, ref incompleteReasons);
                 return false;
             }
@@ -194,14 +199,26 @@ namespace Datadog.Trace.Debugger.Snapshots
             }
             finally
             {
-                if (objectOpened)
-                {
-                    jsonWriter.WriteEndObject();
-                }
+                // Closes this object, and anything a failed write left open inside it.
+                CloseOpenContainers(jsonWriter, startDepth);
             }
         }
 
-        private static bool WriteTypeAndValue(
+        // Closes containers above depth and completes a dangling property with null, so a member that fails half-written doesn't break the ones after it.
+        private static void CloseOpenContainers(JsonWriter jsonWriter, int depth)
+        {
+            while (jsonWriter.Top > depth)
+            {
+                jsonWriter.WriteEnd();
+            }
+
+            if (jsonWriter.WriteState == WriteState.Property)
+            {
+                jsonWriter.WriteNull();
+            }
+        }
+
+        private static void WriteTypeAndValue(
             object source,
             Type type,
             bool callToString,
@@ -210,15 +227,12 @@ namespace Datadog.Trace.Debugger.Snapshots
             CaptureLimitInfo limitInfo,
             ref uint incompleteReasons)
         {
-            var opened = false;
-
             if (variableName != null)
             {
                 jsonWriter.WritePropertyName(variableName);
             }
 
             jsonWriter.WriteStartObject();
-            opened = true;
             jsonWriter.WritePropertyName("type");
             jsonWriter.WriteValue(type.Name);
 
@@ -232,8 +246,6 @@ namespace Datadog.Trace.Debugger.Snapshots
                 jsonWriter.WritePropertyName("value");
                 WriteStringValue(jsonWriter, source.ToString(), limitInfo, ref incompleteReasons);
             }
-
-            return opened;
         }
 
         private static void WriteStringValue(JsonWriter jsonWriter, string stringValue, CaptureLimitInfo limitInfo, ref uint incompleteReasons)
