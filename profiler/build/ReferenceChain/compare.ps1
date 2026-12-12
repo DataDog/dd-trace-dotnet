@@ -1,3 +1,4 @@
+#requires -Version 7.5
 [CmdletBinding(DefaultParameterSetName = "Compare", PositionalBinding = $true)]
 param(
     [Parameter(Mandatory = $true, Position = 0, ParameterSetName = "Compare")]
@@ -18,6 +19,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot/Pairing.ps1"
 
 function Get-Median
 {
@@ -52,17 +54,18 @@ function Get-MetricMedian
         return Get-Median -Values @(
             $Results.Runs | ForEach-Object {
                 $value = $_.PSObject.Properties[$Property]
-                if ($null -ne $value) { [double]$value.Value }
+                if ($null -ne $value -and $null -ne $value.Value) { [double]$value.Value }
             })
     }
 
     $perRun = @(
         foreach ($run in @($Results.Runs))
         {
+            if (!$run.PSObject.Properties['Dumps']) { continue }
             Get-Median -Values @(
                 $run.Dumps | ForEach-Object {
                     $value = $_.PSObject.Properties[$Property]
-                    if ($null -ne $value) { [double]$value.Value }
+                    if ($null -ne $value -and $null -ne $value.Value) { [double]$value.Value }
                 })
         }
     )
@@ -124,14 +127,14 @@ document.getElementById('title').textContent=`${data.BaselineLabel} → ${data.C
 document.getElementById('subtitle').textContent=`Reference-chain benchmark comparison • medians are calculated per process, then across processes`;
 const key=['WallTime','CpuTime','HeapDumpDuration','TraversalDuration'];
 document.getElementById('cards').innerHTML=key.map(name=>{const r=rows.find(x=>x.Name===name);const change=r.PercentChange===null?'n/a':`${r.PercentChange>0?'+':''}${fmt(r.PercentChange,1)}%`;return `<div class="card"><div class="label">${r.Label}</div><div class="value ${r.Status}">${change}</div><div class="muted">${fmt(r.Baseline,2)} → ${fmt(r.Candidate,2)} ${r.Unit}</div></div>`}).join('');
-if(data.Warnings.length){document.getElementById('warningsPanel').style.display='block';document.getElementById('warnings').innerHTML=data.Warnings.map(x=>`<div class="warning">${x}</div>`).join('')}
+if(data.Warnings.length){document.getElementById('warningsPanel').style.display='block';for(const x of data.Warnings){const div=document.createElement('div');div.className='warning';div.textContent=x;document.getElementById('warnings').append(div)}}
 document.getElementById('metrics').innerHTML=rows.map(r=>{const values=[r.Baseline,r.Candidate].filter(x=>x!==null);const max=Math.max(...values,0.0001);const bp=r.Baseline===null?0:100*r.Baseline/max,cp=r.Candidate===null?0:100*r.Candidate/max;const delta=r.PercentChange===null?'n/a':`${r.PercentChange>0?'+':''}${fmt(r.PercentChange,1)}%`;return `<div class="metric"><div><strong>${r.Label}</strong><div class="muted">${r.Better==='context'?'workload/context':`${r.Better} is better`}</div></div><div class="bars"><div class="barrow"><span>Baseline</span><div class="track"><div class="bar base" style="width:${bp}%"></div></div><span>${fmt(r.Baseline)} ${r.Unit}</span></div><div class="barrow"><span>Candidate</span><div class="track"><div class="bar candidate" style="width:${cp}%"></div></div><span>${fmt(r.Candidate)} ${r.Unit}</span></div></div><div class="delta ${r.Status}">${delta}</div></div>`}).join('');
-document.getElementById('table').innerHTML=`<thead><tr><th>Metric</th><th>Baseline</th><th>Candidate</th><th>Delta</th><th>Change</th></tr></thead><tbody>${rows.map(r=>{const delta=r.Baseline===null||r.Candidate===null?null:r.Candidate-r.Baseline;return `<tr><td>${r.Label}</td><td>${fmt(r.Baseline)} ${r.Unit}</td><td>${fmt(r.Candidate)} ${r.Unit}</td><td>${fmt(delta)} ${r.Unit}</td><td class="${r.Status}">${r.PercentChange===null?'n/a':`${r.PercentChange>0?'+':''}${fmt(r.PercentChange,1)}%`}</td></tr>`}).join('')}</tbody>`;
+document.getElementById('table').innerHTML=`<thead><tr><th>Metric</th><th>Baseline</th><th>Candidate</th><th>Delta</th><th>Change</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.Label}</td><td>${fmt(r.Baseline)} ${r.Unit}</td><td>${fmt(r.Candidate)} ${r.Unit}</td><td>${fmt(r.Delta)} ${r.Unit}</td><td>${r.PercentChange===null?'n/a':`${fmt(r.PercentChange,1)}%`}</td></tr>`).join('')}</tbody>`;
 document.getElementById('footer').textContent=`Baseline: ${data.BaselinePath} • Candidate: ${data.CandidatePath} • Generated ${data.CreatedUtc}`;
 </script></body></html>
 '@
 
-    $template.Replace("__DATA__", $json) | Set-Content -LiteralPath $Path -Encoding UTF8
+    $template.Replace("__DATA__", $json) | Out-File -LiteralPath $Path -Encoding UTF8 -NoClobber
 }
 
 function Get-ReferenceChainLabelDirectory
@@ -246,11 +249,20 @@ if (-not (Test-Path -LiteralPath $candidateResultsPath -PathType Leaf))
     throw "Missing '$candidateResultsPath'. Run run.ps1 for the candidate first."
 }
 
-$baseline = Get-Content -LiteralPath $baselineResultsPath -Raw | ConvertFrom-Json
-$candidate = Get-Content -LiteralPath $candidateResultsPath -Raw | ConvertFrom-Json
+$baseline = Get-Content -LiteralPath $baselineResultsPath -Raw | ConvertFrom-Json -DateKind String
+$candidate = Get-Content -LiteralPath $candidateResultsPath -Raw | ConvertFrom-Json -DateKind String
+if ($baseline.Label -cne $BaselineLabel -or $candidate.Label -cne $CandidateLabel) { throw 'Label mismatch.' }
+$evidence = Get-PairEvidence $baseline $candidate $OutputRoot
+$legacy = $baseline.SchemaVersion -lt 5 -and $candidate.SchemaVersion -lt 5
 
 $definitions = @(
-    [pscustomobject]@{ Name = "WallTime"; Label = "Process wall time"; Scope = "run"; Property = "WallTimeMs"; Scale = 0.001; Unit = "s"; Better = "lower" }
+    [pscustomobject]@{ Name = "WallTime"; Label = $(if ($legacy) { 'Process elapsed' } else { 'Fixed-work wall' }); Scope = "run"; Property = "WallTimeMs"; Scale = 1; Unit = "ms"; Better = "lower" }
+    [pscustomobject]@{ Name = "WorkUnits"; Label = "Fixed work"; Scope = "run"; Property = "WorkUnits"; Scale = 1; Unit = "units"; Better = "context" }
+    [pscustomobject]@{ Name = "Throughput"; Label = "Throughput"; Scope = "run"; Property = "ThroughputPerSecond"; Scale = 1; Unit = "units/s"; Better = "higher" }
+    [pscustomobject]@{ Name = "CpuPerUnit"; Label = "CPU per work unit"; Scope = "run"; Property = "CpuMsPerWorkUnit"; Scale = 1; Unit = "ms"; Better = "lower" }
+    [pscustomobject]@{ Name = "PeakPrivate"; Label = "Sampled peak private"; Scope = "run"; Property = "SampledPeakPrivateBytes"; Scale = 1; Unit = "bytes"; Better = "lower" }
+    [pscustomobject]@{ Name = "PeakWorkingSet"; Label = "Peak working set"; Scope = "run"; Property = "PeakWorkingSetBytes"; Scale = 1; Unit = "bytes"; Better = "lower" }
+    [pscustomobject]@{ Name = "CompletedDumps"; Label = "Completed dumps"; Scope = "run"; Property = "CompletedDumps"; Scale = 1; Unit = "dumps"; Better = "context" }
     [pscustomobject]@{ Name = "CpuTime"; Label = "Process CPU time"; Scope = "run"; Property = "CpuTimeMs"; Scale = 0.001; Unit = "s"; Better = "lower" }
     [pscustomobject]@{ Name = "CpuPercent"; Label = "Average CPU usage"; Scope = "run"; Property = "AverageCpuPercent"; Scale = 1; Unit = "%"; Better = "context" }
     [pscustomobject]@{ Name = "PrivateMemory"; Label = "Private memory"; Scope = "run"; Property = "PrivateBytes"; Scale = (1 / 1MB); Unit = "MiB"; Better = "lower" }
@@ -296,25 +308,18 @@ $metricRows = @(
     {
         $baselineRaw = Get-MetricMedian -Results $baseline -Scope $definition.Scope -Property $definition.Property
         $candidateRaw = Get-MetricMedian -Results $candidate -Scope $definition.Scope -Property $definition.Property
+        if (!$legacy -and $definition.Name -eq 'WallTime')
+        {
+            if ($baseline.SchemaVersion -lt 5) { $baselineRaw = $null }
+            if ($candidate.SchemaVersion -lt 5) { $candidateRaw = $null }
+        }
         $baselineValue = if ($null -eq $baselineRaw) { $null } else { $baselineRaw * $definition.Scale }
         $candidateValue = if ($null -eq $candidateRaw) { $null } else { $candidateRaw * $definition.Scale }
-        $percentChange = Get-PercentChange -Baseline $baselineValue -Candidate $candidateValue
-        $status = "context"
-        if ($definition.Better -ne "context" -and $null -ne $percentChange)
+        $delta = $percentChange = $null
+        if (($evidence.Valid -or $legacy) -and $null -ne $baselineValue -and $null -ne $candidateValue)
         {
-            if ([Math]::Abs($percentChange) -lt 1)
-            {
-                $status = "unchanged"
-            }
-            elseif (($definition.Better -eq "lower" -and $percentChange -lt 0) -or
-                    ($definition.Better -eq "higher" -and $percentChange -gt 0))
-            {
-                $status = "improved"
-            }
-            else
-            {
-                $status = "regressed"
-            }
+            $delta = $candidateValue - $baselineValue
+            $percentChange = Get-PercentChange -Baseline $baselineValue -Candidate $candidateValue
         }
 
         [pscustomobject][ordered]@{
@@ -322,15 +327,16 @@ $metricRows = @(
             Label = $definition.Label
             Unit = $definition.Unit
             Better = $definition.Better
-            Baseline = $(if ($null -eq $baselineValue) { $null } else { [Math]::Round($baselineValue, 4) })
-            Candidate = $(if ($null -eq $candidateValue) { $null } else { [Math]::Round($candidateValue, 4) })
-            PercentChange = $(if ($null -eq $percentChange) { $null } else { [Math]::Round($percentChange, 2) })
-            Status = $status
+            Baseline = $baselineValue
+            Candidate = $candidateValue
+            Delta = $delta
+            PercentChange = $percentChange
+            Status = 'context'
         }
     }
 )
 
-$warnings = @()
+$warnings = @("Inconclusive: $($evidence.Reason). No exact speedup inferred.")
 $rootWorkloadMetric = if ([int]$baseline.SchemaVersion -ge 2 -and [int]$candidate.SchemaVersion -ge 2) { "ObservedRoots" } else { "ParsedRoots" }
 foreach ($metricName in @("SurvivingObjects", "HeapBytes", $rootWorkloadMetric, "TraversedObjects"))
 {
@@ -352,7 +358,10 @@ else
 }
 
 $comparison = [pscustomobject][ordered]@{
-    SchemaVersion = 2
+    SchemaVersion = 3
+    Evidence = $evidence
+    Decision = 'inconclusive'
+    ValidationOverheadMs = $null
     CreatedUtc = [DateTime]::UtcNow.ToString("O")
     BaselineLabel = $baseline.Label
     CandidateLabel = $candidate.Label
@@ -365,7 +374,11 @@ $comparison = [pscustomobject][ordered]@{
 }
 
 $comparisonJsonPath = [IO.Path]::ChangeExtension($OutputPath, ".json")
-$comparison | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $comparisonJsonPath -Encoding UTF8
+if ($comparisonJsonPath -eq $OutputPath -or (Test-Path -LiteralPath $OutputPath))
+{
+    throw 'Provide a new HTML comparison path.'
+}
+$comparison | ConvertTo-Json -Depth 10 | Out-File -LiteralPath $comparisonJsonPath -Encoding UTF8 -NoClobber
 Write-ComparisonDashboard -Comparison $comparison -Path $OutputPath
 
 Write-Host "Comparison: $comparisonJsonPath"
