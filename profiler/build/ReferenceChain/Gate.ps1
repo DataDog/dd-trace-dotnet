@@ -48,11 +48,13 @@ function Get-Queue
             $row
             continue
         }
+        # The marker is authoritative even if the orphan's trace is locked.
+        [IO.File]::Move($path, (Join-Path $Gate.Root "$($row.Id).abandoned"))
         if ($row.State -in 'waiting', 'active')
         {
-            Write-Trace 'orphan-invalid' @{} $row.Id
+            try { Write-Trace 'orphan-invalid' @{} $row.Id }
+            catch { Write-Warning 'Orphan trace unavailable. Retained the invalidation marker.' }
         }
-        [IO.File]::Move($path, (Join-Path $Gate.Root "$($row.Id).abandoned"))
     }
 }
 
