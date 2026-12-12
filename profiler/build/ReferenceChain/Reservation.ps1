@@ -3,6 +3,7 @@ $PromptSeconds = 30
 $ReminderSeconds = $LeadSeconds + 2 * $PromptSeconds
 $SampleSeconds = 1
 $MaxGapSeconds = 2
+$S1Duration = [timespan]::FromHours(4)
 
 function Get-Now { [datetimeoffset]::UtcNow }
 function Wait-Tick { Start-Sleep -Milliseconds 200 }
@@ -39,7 +40,7 @@ function Assert-Plan($Plan)
     }
     if ([IO.Path]::GetExtension($Plan.Driver) -ne '.ps1') { throw 'Expected PowerShell driver.' }
     $bounds = @{
-        Seed = @(0, 2147483647); DurationSeconds = @(1, 14400); WarmupSeconds = @(1, 3600)
+        Seed = @(0, 2147483647); DurationSeconds = @(1, $S1Duration.TotalSeconds); WarmupSeconds = @(1, 3600)
         OverheadSeconds = @(1, 1800); DrainSeconds = @(1, 1800); CoolingSeconds = @(61, 1800)
         FreeMiB = @(1, 1048576); MaxExternalPercent = @(1, 50); MaxPagesPerSecond = @(0, 100000)
         MinFrequencyPercent = @(1, 500)
@@ -68,10 +69,10 @@ function Assert-Plan($Plan)
         {
             $Plan[$key] = [datetimeoffset]::ParseExact($Plan[$key], "yyyy-MM-dd'T'HH:mm:ss'Z'", $null, 'AssumeUniversal')
         }
-        if ($Plan.DurationSeconds -ne 14400 -or $Plan.StartUtc -le (Get-Now).AddSeconds($ReminderSeconds + 2 * $PromptSeconds) -or
+        if ($Plan.DurationSeconds -ne $S1Duration.TotalSeconds -or $Plan.StartUtc -le (Get-Now).AddSeconds($ReminderSeconds + 2 * $PromptSeconds) -or
             ($Plan.EndUtc - $Plan.StartUtc).TotalSeconds -lt $Plan.Total)
         {
-            throw 'S1 needs advance approval and a full four hours per variant plus overhead.'
+            throw "S1 needs advance approval and $($S1Duration.TotalHours) hours per variant plus overhead."
         }
     }
 }
@@ -116,7 +117,7 @@ Up to $minutes min including drain, cooling, warm-up and one run per variant
 Participating builds, tests, indexing and exploratory work will wait $pause.
 Please leave the laptop idle. Close or Cancel to stop. No answer in $PromptSeconds seconds defers.
 "@
-    if ($Plan.Scheduled) { $message += "`nFour hours per variant. Reminder confirmation required before the window." }
+    if ($Plan.Scheduled) { $message += "`n$($S1Duration.TotalHours) hours per variant. Reminder confirmation required before the window." }
     $expiry = $now.AddSeconds($PromptSeconds)
     try { $delivered = Show-Notice $message $action }
     catch { $delivered = $false }
@@ -337,9 +338,11 @@ function Invoke-Reservation($Plan)
         Set-Notice 'Waiting for active local work to finish.'
         Write-Trace draining
         $deadline = (Get-Now).AddSeconds($Plan.DrainSeconds)
-        while (!(Update-Queue $lease drained))
+        while ($true)
         {
+            $drained = Update-Queue $lease drained
             if ((Get-Now) -ge $deadline) { throw 'drain-timeout' }
+            if ($drained) { break }
             Wait-Tick
             Assert-Available
         }

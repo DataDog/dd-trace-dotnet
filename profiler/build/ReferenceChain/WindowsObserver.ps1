@@ -77,13 +77,32 @@ function Send-Release($Message)
     return 'sent'
 }
 
+function New-ProcessorCounter($Name)
+{
+    [Diagnostics.PerformanceCounter]::new('Processor Information', $Name, '_Total')
+}
+
+function Initialize-ProcessorCounters
+{
+    $Run.Frequency = New-ProcessorCounter '% Processor Performance'
+    # Some Windows hosts omit the optional throttling counter entirely.
+    $Run.Limit = try { New-ProcessorCounter '% Performance Limit' } catch { $null }
+}
+
+function Read-PerformanceLimit
+{
+    if ($null -ne $Run.Limit)
+    {
+        try { $Run.Limit.NextValue() } catch { $null }
+    }
+}
+
 function New-Observer
 {
     $Run.Job = [ReferenceChain.WindowsJob]::new($Run.Id)
     $Run.Observer = [ReferenceChain.WindowsHostObserver]::new()
     $Run.Pages = [Diagnostics.PerformanceCounter]::new('Memory', 'Pages Input/sec')
-    $Run.Frequency = [Diagnostics.PerformanceCounter]::new('Processor Information', '% Processor Performance', '_Total')
-    $Run.Limit = [Diagnostics.PerformanceCounter]::new('Processor Information', '% Performance Limit', '_Total')
+    Initialize-ProcessorCounters
     $null = $Run.Observer.ActivityChanged()
 }
 
@@ -91,12 +110,11 @@ function Read-Sensors
 {
     $sensor = [ReferenceChain.WindowsHostObserver]::Sample()
     $job = $Run.Job.Read()
-    $limit = try { $Run.Limit.NextValue() } catch { $null }
     @{
         Total = $sensor.Total; Busy = $sensor.Busy
         AC = $sensor.AC; Plan = $sensor.Plan; FreeMiB = $sensor.FreeMiB
         Activity = $Run.Observer.ActivityChanged(); Pages = $Run.Pages.NextValue()
-        Frequency = $Run.Frequency.NextValue(); Limit = $limit
+        Frequency = $Run.Frequency.NextValue(); Limit = Read-PerformanceLimit
         Cpu = $job.Cpu; Active = $job.Active
     }
 }

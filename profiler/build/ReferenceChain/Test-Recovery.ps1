@@ -2,7 +2,7 @@
 # Synthetic processes only. No production queue, Windows observer or dialog.
 param(
     [Parameter(Mandatory)][string] $Scratch,
-    [ValidateSet('parent', 'owner', 'child', 'descendant')][string] $Role = 'parent',
+    [ValidateSet('parent', 'owner', 'child', 'descendant', 'shared')][string] $Role = 'parent',
     [ValidatePattern('\A[0-9a-f]{32}\z')][string] $Token
 )
 
@@ -50,6 +50,13 @@ function New-TestGate
     @{ Root = $root; Queue = $queue; Mutex = "Local\$Token-queue" }
 }
 
+if ($Role -eq 'shared')
+{
+    $Gate = New-TestGate
+    # Use the same strict-mode exit boundary as Invoke-Laptop. No actual crash.
+    exit (Invoke-LocalWork $pwsh @('-NoProfile', '-NonInteractive', '-Command', 'exit -1073741819'))
+}
+
 if ($Role -eq 'owner')
 {
     $Gate = New-TestGate
@@ -92,6 +99,23 @@ if ($Role -eq 'owner')
         throw
     }
     throw 'Expected cancellation'
+}
+
+$Token = New-QueueId
+$Gate = New-TestGate
+$shared = Start-Worker shared
+try
+{
+    if (!$shared.WaitForExit(30000)) { throw 'Shared wrapper timeout' }
+    if ($shared.ExitCode -ne -1073741819 -or @(Get-Queue).Count -ne 0)
+    {
+        throw 'Shared wrapper failed to preserve synthetic 0xC0000005 or release its lease'
+    }
+}
+finally
+{
+    if (!$shared.HasExited) { $shared.Kill($true); $null = $shared.WaitForExit(30000) }
+    $shared.Dispose()
 }
 
 foreach ($mode in 'cancel', 'crash')

@@ -7,7 +7,7 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Windows x64 require
 Add-Type -Path "$PSScriptRoot\WindowsJob.cs"
 . "$PSScriptRoot\Gate.ps1"
 . "$PSScriptRoot\Reservation.ps1"
-# Never import the live UI or observer. No production gate path or mutex is used.
+# No production gate path, mutex, UI or host observation is used.
 $testId = New-QueueId
 $root = Join-Path $Scratch "synthetic-$testId"
 $Gate = @{ Root = $root; Queue = (Join-Path $root 'queue'); Mutex = "Local\test-$testId" }
@@ -78,6 +78,34 @@ Assert (![ReferenceChain.WindowsJob]::HasChildren($jobId)) 'job released'
 $exitCode = Invoke-LocalWork (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile', '-NonInteractive', '-Command', 'exit 23')
 Assert ($exitCode -eq 23 -and @(Get-Queue).Count -eq 0) 'shared command exit status and release'
 
+# Load only function definitions in a child scope. Substitute the counter
+# factory before exercising initialization; never start a live observer.
+& {
+    . "$PSScriptRoot\WindowsObserver.ps1"
+    function New-ProcessorCounter($Name)
+    {
+        if ($Name -eq $missing) { throw 'synthetic missing counter' }
+        $counter = [pscustomobject]@{}
+        $counter | Add-Member ScriptMethod NextValue { if ($failRead) { throw 'synthetic read failure' }; return 85 }
+        return $counter
+    }
+
+    $Run = @{}
+    $missing = '% Performance Limit'
+    $failRead = $false
+    Initialize-ProcessorCounters
+    Assert ($null -ne $Run.Frequency -and $null -eq $Run.Limit -and $null -eq (Read-PerformanceLimit)) 'optional counter absent'
+    $missing = ''
+    Initialize-ProcessorCounters
+    Assert ((Read-PerformanceLimit) -eq 85) 'optional counter available'
+    $failRead = $true
+    Assert ($null -eq (Read-PerformanceLimit)) 'optional counter read failed'
+    $missing = '% Processor Performance'
+    $failure = ''
+    try { Initialize-ProcessorCounters } catch { $failure = $_.Exception.Message }
+    Assert ($failure -eq 'synthetic missing counter') 'required counter failure must propagate'
+}
+
 function New-Plan
 {
     @{
@@ -94,6 +122,11 @@ function Write-Trace($Event, $Data = @{}, $Id = $Run.Id)
 {
     & $trace $Event $Data $Id
     if ($Event -eq 'requested') { $sim.Id = $Id }
+    if ($Event -eq 'draining' -and $sim.Case -like 'drain-*')
+    {
+        $sim.ReleaseAt = $sim.Now + $Plan.DrainSeconds
+        if ($sim.Case -eq 'drain-early') { $sim.ReleaseAt-- }
+    }
     if ($Event -eq 'launch-requested')
     {
         switch ($sim.Case)
@@ -109,6 +142,12 @@ function Write-Trace($Event, $Data = @{}, $Id = $Run.Id)
 function Wait-Tick
 {
     $sim.Now++
+    if ($sim.Now -eq $sim.ReleaseAt)
+    {
+        if ($sim.Case -eq 'drain-late') { $sim.Now += 0.25 }
+        Exit-Queue $sim.Local
+        $sim.Local = $null
+    }
     if ($sim.Case -eq 'slot') { $sim.Now += 150 }
 }
 function Get-AwakeTicks
@@ -147,7 +186,7 @@ function Read-Decision
     }
     if ($sim.Case -eq 'reminder-boundary' -and $sim.Now -eq 180) { return 'Cancel' }
     if ($sim.Case -eq 'lead' -and $sim.Now -eq 30) { return 'Cancel' }
-    if ($sim.Case -in 'cancel', 'window', 'popup-cancel' -and $sim.Starts -ge 1) { return 'Cancel' }
+    if ($sim.Case -in 'cancel', 'window', 'popup-cancel', 'drain-early' -and $sim.Starts -ge 1) { return 'Cancel' }
     return $Run.Decision
 }
 function Set-Notice($Text) {}
@@ -227,6 +266,7 @@ function Test-Case($Case, $Expected, $Starts = 0)
     $sim = @{
         Case = $Case; Now = 0; Starts = 0; Tree = 0L; Stopped = 0; Released = 0
         Prompts = 0; Labels = @(); Observed = 0; Output = @{}; SessionChanged = $false
+        Local = $null; ReleaseAt = $null
     }
     $plan = New-Plan | ConvertTo-Json | ConvertFrom-Json -AsHashtable -DateKind String
     if ($Case -in 'window', 'missed-reminder', 'reminder-boundary', 'slot')
@@ -236,10 +276,10 @@ function Test-Case($Case, $Expected, $Starts = 0)
         $plan.StartUtc = '2030-01-01T00:05:00Z'
         $plan.EndUtc = '2030-01-01T17:00:00Z'
     }
-    if ($Case -eq 'drain')
+    if ($Case -like 'drain*')
     {
-        $local = Enter-Queue (New-QueueId) -Local
-        Assert (Update-Queue $local local) 'active local build'
+        $sim.Local = Enter-Queue (New-QueueId) -Local
+        Assert (Update-Queue $sim.Local local) 'active local build'
     }
     if ($Case -eq 'slot')
     {
@@ -251,7 +291,7 @@ function Test-Case($Case, $Expected, $Starts = 0)
     catch { $failure = $_.Exception.Message }
     finally
     {
-        if ($Case -eq 'drain') { Exit-Queue $local }
+        if ($sim.Local) { Exit-Queue $sim.Local }
         if ($Case -eq 'slot') { Exit-Queue $other }
     }
     Assert ($sim.ContainsKey('Id')) "$Case did not reach request: $failure"
@@ -265,6 +305,11 @@ function Test-Case($Case, $Expected, $Starts = 0)
     if ($Case -eq 'delivery-error') { Assert ('notice-missed' -in $events) 'failed notice delivery' }
     if ($Case -eq 'missed-reminder') { Assert ('reminder-missed' -in $events) 'failed reminder delivery' }
     if ($Case -eq 'reminder-boundary') { Assert ($sim.Prompts -eq 1) 'no reminder after cancellation' }
+    if ($Case -like 'drain-*') { Assert ($null -eq $sim.Local) "$Case build finished during last tick" }
+    if ($Expected -eq 'drain-timeout')
+    {
+        Assert ('exclusive' -notin $events -and !$sim.Observed) "$Case cannot enter exclusive mode"
+    }
     if ($Case -like 'approve-*')
     {
         Assert ('notice-accepted' -notin $events -and 'blocking' -notin $events) 'refusal must win in the same message cycle'
@@ -311,7 +356,7 @@ function Test-Case($Case, $Expected, $Starts = 0)
     if ($Case -eq 'window')
     {
         Assert-Order $events @('schedule-delivered', 'schedule-accepted', 'reminder-delivered', 'reminder-accepted', 'blocking', 'exclusive') $Starts
-        Assert ($sim.Prompts -eq 2 -and $sim.Observed -eq 300 -and $sim.Text.Contains('Four hours')) 'S1 timing'
+        Assert ($sim.Prompts -eq 2 -and $sim.Observed -eq 300 -and $sim.Text.Contains('4 hours per variant')) 'S1 timing'
         Assert (([datetimeoffset]($rows | Where-Object event -eq blocking).utc - $epoch).TotalSeconds -eq 300) 'no early S1 blocking'
     }
     Write-Host "$Case : $Expected"
@@ -335,6 +380,9 @@ Test-Case session session-changed
 Test-Case lead cancelled-or-session-changed
 Test-Case lead-sleep sleep-or-monitor-gap
 Test-Case drain drain-timeout
+Test-Case drain-early cancelled-or-session-changed 1
+Test-Case drain-deadline drain-timeout
+Test-Case drain-late drain-timeout
 Test-Case hot cooling-timeout
 Test-Case cancel cancelled-or-session-changed 1
 Test-Case popup-cancel cancelled-or-session-changed 1
