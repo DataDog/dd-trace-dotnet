@@ -1,0 +1,306 @@
+// Windows x64 interop for the standalone PowerShell reservation wrapper.
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
+using static ReferenceChain.WindowsChecks;
+
+namespace ReferenceChain;
+
+internal static class WindowsChecks
+{
+    internal static void Check(bool success)
+    {
+        if (!success)
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+    }
+}
+
+/// <summary>Owns the command trees associated with one queue lease.</summary>
+public sealed class WindowsJob : IDisposable
+{
+    private readonly SafeFileHandle job;
+    private SafeFileHandle process;
+
+    /// <summary>Creates a kill-on-close job named for the lease before launching any command.</summary>
+    public WindowsJob(string id)
+    {
+        job = CreateJobObject(IntPtr.Zero, Name(id));
+        Check(!job.IsInvalid && Marshal.GetLastWin32Error() != 183);
+        // JobObjectExtendedLimitInformation, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        var limits = new Limits { Flags = 0x2000 };
+        Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<Limits>()));
+    }
+
+    private static string Name(string id) => @"Global\Datadog.ReferenceChain." + id;
+
+    /// <summary>Checks for surviving job members before recovering an abandoned lease.</summary>
+    public static bool HasChildren(string id)
+    {
+        using var existing = OpenJobObject(4 /* JOB_OBJECT_QUERY */, false, Name(id));
+        if (existing.IsInvalid)
+        {
+            Check(Marshal.GetLastWin32Error() == 2); // ERROR_FILE_NOT_FOUND
+            return false;
+        }
+
+        return Read(existing).Active != 0;
+    }
+
+    /// <summary>Returns cumulative accounting. Active reaches zero only after the entire tree exits.</summary>
+    public Accounting Read() => Read(job);
+
+    private static Accounting Read(SafeFileHandle handle)
+    {
+        Check(QueryInformationJobObject(handle, 1, out var info, Marshal.SizeOf<Accounting>(), IntPtr.Zero));
+        return info;
+    }
+
+    /// <summary>Reads the most recently started root's status after it exits.</summary>
+    public uint ExitCode()
+    {
+        Check(GetExitCodeProcess(process, out var code));
+        return code;
+    }
+
+    /// <summary>Waits only for the root. Check Read().Active before releasing shared work.</summary>
+    public bool WaitForRoot(uint milliseconds)
+    {
+        var result = WaitForSingleObject(process, milliseconds);
+        Check(result != uint.MaxValue);
+        return result == 0;
+    }
+
+    /// <summary>Returns creation-to-exit time for a finished root, excluding polling delays.</summary>
+    public TimeSpan RootLifetime()
+    {
+        Check(GetProcessTimes(process, out var created, out var exited, out _, out _));
+        return TimeSpan.FromTicks(exited - created);
+    }
+
+    /// <summary>Starts a root directly in this job. Wait for the previous tree to exit before reusing the job.</summary>
+    public void Start(string executable, string[] arguments, string directory)
+    {
+        var command = new StringBuilder(Quote(executable));
+        foreach (var argument in arguments ?? [])
+        {
+            command.Append(' ').Append(Quote(argument));
+        }
+
+        IntPtr bytes = IntPtr.Zero;
+        InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref bytes);
+        var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>(), Attributes = Marshal.AllocHGlobal(bytes) };
+        var initialized = false;
+        var handle = Marshal.AllocHGlobal(IntPtr.Size);
+        try
+        {
+            initialized = InitializeProcThreadAttributeList(startup.Attributes, 1, 0, ref bytes);
+            Check(initialized);
+            Marshal.WriteIntPtr(handle, job.DangerousGetHandle());
+            Check(UpdateProcThreadAttribute(startup.Attributes, 0, 0x2000D /* JOB_LIST */, handle, IntPtr.Size, IntPtr.Zero, IntPtr.Zero));
+            Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, 0x80000 /* EXTENDED_STARTUPINFO_PRESENT */,
+                                IntPtr.Zero, directory, ref startup, out var child));
+            process?.Dispose();
+            process = new SafeFileHandle(child.Process, true);
+            new SafeFileHandle(child.Thread, true).Dispose();
+        }
+        finally
+        {
+            GC.KeepAlive(job);
+            if (initialized)
+            {
+                DeleteProcThreadAttributeList(startup.Attributes);
+            }
+
+            Marshal.FreeHGlobal(startup.Attributes);
+            Marshal.FreeHGlobal(handle);
+        }
+    }
+
+    private static string Quote(string value)
+    {
+        if (value.Contains('\0'))
+        {
+            throw new ArgumentException("NUL in command");
+        }
+
+        return "\"" + Regex.Replace(value, @"(\\*)(""|\z)", m =>
+            m.Groups[1].Value + m.Groups[1].Value + (m.Groups[2].Length == 0 ? "" : "\\\"")) + "\"";
+    }
+
+    /// <summary>Terminates and drains all surviving job members, including descendants, then closes the handles.</summary>
+    public void Dispose()
+    {
+        try
+        {
+            if (Read().Active != 0)
+            {
+                Check(TerminateJobObject(job, 1));
+                while (Read().Active != 0)
+                {
+                    System.Threading.Thread.Sleep(50);
+                }
+            }
+        }
+        finally
+        {
+            process?.Dispose();
+            job.Dispose();
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Accounting
+    {
+        public long User, Kernel, PeriodUser, PeriodKernel;
+        public uint Faults, Processes, Active, Terminated;
+        public long Cpu => User + Kernel;
+    }
+
+    // Only the fields used above are exposed. These are the Windows SDK x64 layouts.
+    [StructLayout(LayoutKind.Explicit, Size = 144)]
+    private struct Limits { [FieldOffset(16)] public uint Flags; }
+    [StructLayout(LayoutKind.Explicit, Size = 112)]
+    private struct StartupInfo { [FieldOffset(0)] public int Size; [FieldOffset(104)] public IntPtr Attributes; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Child { public IntPtr Process, Thread; public uint ProcessId, ThreadId; }
+
+    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle CreateJobObject(IntPtr security, string name);
+    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle OpenJobObject(int access, bool inherit, string name);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool SetInformationJobObject(SafeFileHandle job, int kind, ref Limits limits, int size);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, out Accounting info, int size, IntPtr returned);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool TerminateJobObject(SafeFileHandle job, uint status);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern uint WaitForSingleObject(SafeFileHandle process, uint milliseconds);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(SafeFileHandle process, out uint code);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool GetProcessTimes(SafeFileHandle process, out long creation, out long exit, out long kernel, out long user);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr bytes);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool UpdateProcThreadAttribute(IntPtr list, int flags, nint key, IntPtr value, nint size, IntPtr old, IntPtr returned);
+    [DllImport("kernel32")]
+    private static extern void DeleteProcThreadAttributeList(IntPtr list);
+    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CreateProcess(string app, StringBuilder command, IntPtr ps, IntPtr ts, bool inherit, int flags,
+                                             IntPtr environment, string directory, ref StartupInfo startup, out Child child);
+}
+
+/// <summary>Provides local session checks and host samples for one reservation.</summary>
+public sealed class WindowsHostObserver
+{
+    private uint lastActivity;
+
+    /// <summary>Checks for the active console desktop before showing or acting on a notice.</summary>
+    public static bool Interactive()
+    {
+        using var current = Process.GetCurrentProcess();
+        if (!Environment.UserInteractive || current.SessionId != WTSGetActiveConsoleSessionId())
+        {
+            return false;
+        }
+
+        var desktop = OpenInputDesktop(0, false, 1);
+        if (desktop == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            var name = new StringBuilder(256);
+            return GetUserObjectInformation(desktop, 2, name, name.Capacity * 2, out _) &&
+                   name.ToString().Equals("Default", StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            CloseDesktop(desktop);
+        }
+    }
+
+    /// <summary>
+    /// Discard the first result to establish a baseline. Subsequent calls compare
+    /// opaque activity markers in memory without reading input events or values.
+    /// </summary>
+    public bool ActivityChanged()
+    {
+        var marker = new Activity { Size = 8 };
+        Check(GetLastInputInfo(ref marker));
+        var changed = marker.Tick != lastActivity;
+        lastActivity = marker.Tick;
+        return changed;
+    }
+
+    /// <summary>Samples host counters, power state and memory during cooling and execution.</summary>
+    public static Sensors Sample()
+    {
+        Check(GetSystemTimes(out var idle, out var kernel, out var user));
+        Check(GetSystemPowerStatus(out var power));
+        var status = PowerGetActiveScheme(IntPtr.Zero, out var scheme);
+        if (status != 0)
+        {
+            throw new Win32Exception((int)status);
+        }
+        try
+        {
+            var memory = new Memory { Size = Marshal.SizeOf<Memory>() };
+            Check(GlobalMemoryStatusEx(ref memory));
+            return new Sensors(kernel + user, kernel + user - idle, power.Line == 1,
+                               Marshal.PtrToStructure<Guid>(scheme), memory.Available >> 20);
+        }
+        finally
+        {
+            LocalFree(scheme);
+        }
+    }
+
+    /// <summary>Reads awake time in 100 ns units for detecting sleep and enforcing the lead time.</summary>
+    public static long AwakeTicks()
+    {
+        Check(QueryUnbiasedInterruptTime(out var awake));
+        return awake;
+    }
+
+    public record Sensors(long Total, long Busy, bool AC, Guid Plan, long FreeMiB);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Activity { public uint Size, Tick; }
+    [StructLayout(LayoutKind.Explicit, Size = 64)]
+    private struct Memory { [FieldOffset(0)] public int Size; [FieldOffset(16)] public long Available; }
+
+    [DllImport("kernel32")]
+    private static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("user32")]
+    private static extern IntPtr OpenInputDesktop(int flags, bool inherit, int access);
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    private static extern bool GetUserObjectInformation(IntPtr obj, int index, StringBuilder name, int bytes, out int needed);
+    [DllImport("user32")]
+    private static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32", SetLastError = true)]
+    private static extern bool GetLastInputInfo(ref Activity activity);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool QueryUnbiasedInterruptTime(out long awake);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool GlobalMemoryStatusEx(ref Memory memory);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool GetSystemPowerStatus(out PowerStatus power);
+    [StructLayout(LayoutKind.Explicit, Size = 12)]
+    private struct PowerStatus { [FieldOffset(0)] public byte Line; }
+    [DllImport("powrprof")]
+    private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
+    [DllImport("kernel32")]
+    private static extern IntPtr LocalFree(IntPtr pointer);
+}

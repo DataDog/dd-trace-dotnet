@@ -1,0 +1,131 @@
+function New-QueueId { [guid]::NewGuid().ToString('N') }
+
+# Only queue mutations run under the mutex. File handles, not timestamps,
+# establish ownership even if the wrapper crashes while holding the mutex.
+function Invoke-QueueLock([scriptblock] $Action)
+{
+    $mutex = [Threading.Mutex]::new($false, $Gate.Mutex)
+    try
+    {
+        try { $held = $mutex.WaitOne(2000) }
+        catch [Threading.AbandonedMutexException] { $held = $true }
+        if (!$held) { throw 'queue-unavailable' }
+        try { & $Action }
+        finally { $mutex.ReleaseMutex() }
+    }
+    finally { $mutex.Dispose() }
+}
+
+function Test-Survivor($Id)
+{
+    [ReferenceChain.WindowsJob]::HasChildren($Id)
+}
+
+function Get-Queue
+{
+    foreach ($path in [IO.Directory]::GetFiles($Gate.Queue) | Sort-Object)
+    {
+        if ([IO.Path]::GetFileName($path) -cnotmatch '^(\d{19})-([0-9a-f]{32})\.(waiting|active|queued|local)$')
+        {
+            throw 'malformed-queue'
+        }
+
+        $row = @{ Sequence = [long]$Matches[1]; Id = $Matches[2]; State = $Matches[3]; Path = $path }
+        try
+        {
+            $probe = [IO.File]::Open($path, 'Open', 'Read', 'Delete')
+            $probe.Dispose()
+        }
+        catch [IO.IOException]
+        {
+            if (($_.Exception.HResult -band 65535) -ne 32) { throw }
+            $row
+            continue
+        }
+
+        if (Test-Survivor $row.Id)
+        {
+            $row
+            continue
+        }
+        # The marker is authoritative even if the orphan's trace is locked.
+        [IO.File]::Move($path, (Join-Path $Gate.Root "$($row.Id).abandoned"))
+        if ($row.State -in 'waiting', 'active')
+        {
+            try { Write-Trace 'orphan-invalid' @{} $row.Id }
+            catch { Write-Warning 'Orphan trace unavailable. Retained the invalidation marker.' }
+        }
+    }
+}
+
+function Enter-Queue($Id, [switch] $Local)
+{
+    Invoke-QueueLock {
+        $rows = @(Get-Queue)
+        $sequence = if ($rows.Count) { $rows[-1].Sequence + 1 } else { 1 }
+        $state = if ($Local) { 'queued' } else { 'waiting' }
+        $path = Join-Path $Gate.Queue ('{0:d19}-{1}.{2}' -f $sequence, $Id, $state)
+        @{ Path = $path; Id = $Id; Stream = [IO.File]::Open($path, 'CreateNew', 'Write', 'Delete') }
+    }
+}
+
+function Update-Queue($Lease, [ValidateSet('local', 'head', 'active', 'drained')] $Step)
+{
+    Invoke-QueueLock {
+        $rows = @(Get-Queue)
+        if ($Lease.Path -notin $rows.Path) { throw 'lost-lease' }
+        if ($Step -eq 'drained')
+        {
+            return $Lease.Path.EndsWith('.active') -and 'local' -notin $rows.State
+        }
+        if ('active' -in $rows.State) { return $false }
+        if ($Step -ne 'local')
+        {
+            $waiting = @($rows | Where-Object State -eq 'waiting')
+            if ($waiting[0].Id -ne $Lease.Id) { return $false }
+            if ($Step -eq 'head') { return 'queued' -notin $rows.State }
+        }
+        $next = [IO.Path]::ChangeExtension($Lease.Path, $Step)
+        [IO.File]::Move($Lease.Path, $next)
+        $Lease.Path = $next
+        return $true
+    }
+}
+
+function Exit-Queue($Lease)
+{
+    try
+    {
+        Invoke-QueueLock {
+            if (Test-Survivor $Lease.Id) { throw 'child-still-running' }
+            [IO.File]::Move($Lease.Path, (Join-Path $Gate.Root "$($Lease.Id).released"))
+        }
+    }
+    finally { $Lease.Stream.Dispose() }
+}
+
+function Invoke-LocalWork($Executable, $Arguments)
+{
+    $apps = @(Get-Command $Executable -CommandType Application -ErrorAction Stop)
+    if ($apps.Count -ne 1 -or $apps[0].Extension -ne '.exe') { throw 'Specify one executable.' }
+
+    $id = New-QueueId
+    $lease = Enter-Queue $id -Local
+    try
+    {
+        while (!(Update-Queue $lease local)) { Start-Sleep -Seconds 1 }
+        $job = [ReferenceChain.WindowsJob]::new($id)
+        try
+        {
+            $job.Start($apps[0].Source, $Arguments, $PWD.ProviderPath)
+            # Wait on the command handle; poll accounting only for descendants
+            # that outlive it. Bounded waits let PowerShell handle cancellation.
+            while (!$job.WaitForRoot(500)) { continue }
+            while ($job.Read().Active) { Start-Sleep -Milliseconds 200 }
+            # PowerShell exit expects Int32. Preserve all bits of the Windows DWORD.
+            return [BitConverter]::ToInt32([BitConverter]::GetBytes($job.ExitCode()), 0)
+        }
+        finally { $job.Dispose() }
+    }
+    finally { Exit-Queue $lease }
+}
