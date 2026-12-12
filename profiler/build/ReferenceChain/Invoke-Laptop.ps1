@@ -27,9 +27,7 @@ $Gate = @{ Root = $root; Queue = (Join-Path $root 'queue'); Mutex = 'Global\Data
 $null = [IO.Directory]::CreateDirectory($Gate.Queue)
 if ($PSCmdlet.ParameterSetName -eq 'Shared')
 {
-    $app = Get-Command $Executable -CommandType Application -ErrorAction Stop
-    if ($app.Count -ne 1 -or $app.Extension -ne '.exe') { throw 'Specify one executable.' }
-    exit (Invoke-LocalWork $app.Source $Arguments)
+    exit (Invoke-LocalWork $Executable $Arguments)
 }
 
 $plan = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json -AsHashtable -DateKind String

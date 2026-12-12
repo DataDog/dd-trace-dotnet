@@ -106,6 +106,9 @@ function Exit-Queue($Lease)
 
 function Invoke-LocalWork($Executable, $Arguments)
 {
+    $apps = @(Get-Command $Executable -CommandType Application -ErrorAction Stop)
+    if ($apps.Count -ne 1 -or $apps[0].Extension -ne '.exe') { throw 'Specify one executable.' }
+
     $id = New-QueueId
     $lease = Enter-Queue $id -Local
     try
@@ -114,12 +117,13 @@ function Invoke-LocalWork($Executable, $Arguments)
         $job = [ReferenceChain.WindowsJob]::new($id)
         try
         {
-            $job.Start($Executable, $Arguments, $PWD.ProviderPath)
+            $job.Start($apps[0].Source, $Arguments, $PWD.ProviderPath)
             # Wait on the command handle; poll accounting only for descendants
             # that outlive it. Bounded waits let PowerShell handle cancellation.
             while (!$job.WaitForRoot(500)) { continue }
             while ($job.Read().Active) { Start-Sleep -Milliseconds 200 }
-            return $job.ExitCode()
+            # PowerShell exit expects Int32. Preserve all bits of the Windows DWORD.
+            return [BitConverter]::ToInt32([BitConverter]::GetBytes($job.ExitCode()), 0)
         }
         finally { $job.Dispose() }
     }
