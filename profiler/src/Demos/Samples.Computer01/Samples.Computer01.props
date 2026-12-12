@@ -1,8 +1,6 @@
 <Project>
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <!-- Preserve the assembly name for smoke test discovery and profile assertions. -->
-    <AssemblyName>Samples.Computer01</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>

@@ -75,8 +75,6 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
         public string ServiceName { get; set; }
 
-        public string ArtifactSuffix { get; set; } = string.Empty;
-
         // Host a framework-dependent sample on the exact runtime running the test,
         // without changing which target-framework artifact we launch.
         public bool UseTestRuntime { get; set; }
@@ -204,7 +202,7 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
         private string GetApplicationPath()
         {
-            return Path.Combine(GetApplicationOutputFolderPath(_appName + ArtifactSuffix), _framework, GetApplicationAssemblyFileName());
+            return Path.Combine(GetApplicationOutputFolderPath(_appName), _framework, GetApplicationAssemblyFileName());
         }
 
         private (string Executor, string Arguments) BuildTestCommandLine()

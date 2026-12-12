@@ -1,7 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>net11.0</TargetFrameworks>
+    <AssemblyName>Samples.Computer01</AssemblyName>
     <PackageId>Samples.Computer01.RuntimeAsync</PackageId>
+    <!-- Resolve launch profile loader paths relative to the project, regardless of the caller's working directory. -->
+    <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
     <Features>$(Features);runtime-async=on</Features>
     <DefineConstants>$(DefineConstants);COMPUTER01_RUNTIME_ASYNC</DefineConstants>
   </PropertyGroup>

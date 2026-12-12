@@ -1,7 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <TargetFrameworks>net11.0</TargetFrameworks>
+    <AssemblyName>Samples.BuggyBits</AssemblyName>
     <PackageId>Samples.BuggyBits.RuntimeAsync</PackageId>
+    <!-- Resolve launch profile loader paths relative to the project, regardless of the caller's working directory. -->
+    <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
     <Features>$(Features);runtime-async=on</Features>
   </PropertyGroup>
 

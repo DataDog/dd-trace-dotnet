@@ -8,10 +8,11 @@
       "commandName": "Project",
       "commandLineArgs": "--scenario 34 --async-case all --dump-async-stacks --iterations 1",
       "environmentVariables": {
-        "COR_ENABLE_PROFILING": "1",
-        "COR_PROFILER": "{846F5F1C-F9AE-4B07-969E-05C26BC060D8}",
         "CORECLR_ENABLE_PROFILING": "1",
         "CORECLR_PROFILER": "{846F5F1C-F9AE-4B07-969E-05C26BC060D8}",
+        "CORECLR_PROFILER_PATH_64": "../../../../artifacts/monitoring-home/win-x64/Datadog.Trace.ClrProfiler.Native.dll",
+        "CORECLR_PROFILER_PATH_32": "../../../../artifacts/monitoring-home/win-x86/Datadog.Trace.ClrProfiler.Native.dll",
+        "DD_DOTNET_TRACER_HOME": "../../../../artifacts/monitoring-home",
         "COMPlus_EnableDiagnostics": "1",
         "DOTNET_gcServer": "0",
         "DOTNET_gcConcurrent": "1",
@@ -31,6 +32,21 @@
         "DD_INTERNAL_USE_DEVELOPMENT_CONFIGURATION": "true"
       },
       "nativeDebugging": true
+    },
+    "Tracer+Profiler (Linux x64)": {
+      "commandName": "Project",
+      "commandLineArgs": "--scenario 34 --async-case all --dump-async-stacks --iterations 1",
+      "environmentVariables": {
+        "CORECLR_ENABLE_PROFILING": "1",
+        "CORECLR_PROFILER": "{846F5F1C-F9AE-4B07-969E-05C26BC060D8}",
+        "CORECLR_PROFILER_PATH": "../../../../artifacts/monitoring-home/linux-x64/Datadog.Trace.ClrProfiler.Native.so",
+        "LD_PRELOAD": "../../../../artifacts/monitoring-home/linux-x64/Datadog.Linux.ApiWrapper.x64.so",
+        "DD_DOTNET_TRACER_HOME": "../../../../artifacts/monitoring-home",
+        "DD_PROFILING_ENABLED": "1",
+        "DD_PROFILING_MANAGED_ACTIVATION_ENABLED": "0",
+        "DD_ENV": "apm-profiling-local",
+        "DD_SERVICE": "dd-dotnet-runtimeasync"
+      }
     }
   }
 }

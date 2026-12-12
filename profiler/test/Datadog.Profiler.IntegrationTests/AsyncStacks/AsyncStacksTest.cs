@@ -21,20 +21,28 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         private const string ScenarioType = AppModule + ".AsyncStackScenarios";
         private const string CopyBodyPrefix = "<CopyToAsync>g__Core|";
 
-        [TestAppFact(TestApplication.Computer01, TestFramework.Net10, TestFramework.Net11)]
-        public void CapturesPhysicalAsyncStacks(TestAppContext app)
+        [TestAppFact(TestApplication.Computer01, TestFramework.Net10)]
+        public void CapturesPhysicalAsyncStacksWithCompilerAsync(TestAppContext app) =>
+            CheckPhysicalAsyncStacks(app, runtimeAsync: false);
+
+        [TestAppFact(TestApplication.Computer01RuntimeAsync, TestFramework.Net11)]
+        public void CapturesPhysicalAsyncStacksWithRuntimeAsync(TestAppContext app) =>
+            CheckPhysicalAsyncStacks(app, runtimeAsync: true);
+
+        private void CheckPhysicalAsyncStacks(TestAppContext app, bool runtimeAsync)
         {
-            bool runtimeAsync = app.Framework == TestFramework.Net11;
             var runner = new TestApplicationRunner(app, output, "--scenario 34 --dump-async-stacks")
             {
-                ArtifactSuffix = runtimeAsync ? ".RuntimeAsync" : string.Empty,
                 UseTestRuntime = true,
-                TestDurationInSeconds = 20,
+                // On x86 the CLR-assisted walk samples fewer threads per second.
+                TestDurationInSeconds = Environment.Is64BitProcess ? 20 : 40,
                 MaxTestRunDuration = TimeSpan.FromMinutes(2),
             };
             EnvironmentHelper.DisableDefaultProfilers(runner);
             runner.Environment.SetVariable(EnvironmentVariables.CpuProfilerEnabled, "1");
             runner.Environment.SetVariable(EnvironmentVariables.WallTimeProfilerEnabled, "1");
+            // A marker lasts ~83 ms and may resume on any worker. Don't rotate only five threads per tick.
+            runner.Environment.SetVariable(EnvironmentVariables.WallTimeThreadsThreshold, "64");
 
             using var run = runner.Run();
             Assert.True(run.UploadCount > 0, "The profiler did not upload any profiles.");
@@ -94,7 +102,11 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             string sampleType)
         {
             var dispatch = new ExpectedFrame("thread pool dispatch", frame => frame.Module == CoreLib && frame.Type == "ThreadPoolWorkQueue" && frame.Function == "Dispatch");
-            var v2Dispatch = new ExpectedFrame("runtime-async dispatch", frame => frame.Module == CoreLib && frame.Type.Contains("RuntimeAsyncTask", StringComparison.Ordinal) && frame.Function == "DispatchContinuations");
+            // On Linux the sampled stack may go straight from the copy body to the thread pool.
+            // Require a frame below the resumed body so a truncated stack cannot prove caller absence.
+            var copyDispatch = new ExpectedFrame("runtime-async or thread pool dispatch", frame =>
+                dispatch.Matches(frame) ||
+                (frame.Module == CoreLib && frame.Type.Contains("RuntimeAsyncTask", StringComparison.Ordinal) && frame.Function == "DispatchContinuations"));
             var copyBody = new ExpectedFrame("Stream.CopyToAsync body", frame => frame.Module == CoreLib && frame.Type == "Stream" && frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal));
             var gatedLeaf = AsyncBody("GatedLeafAsync", runtimeAsync);
             var gatedMiddle = AsyncBody("GatedMiddleAsync", runtimeAsync);
@@ -115,15 +127,15 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             Require("task", "TaskAdapterMarker", [AsyncBody("TaskAdapterAsync", runtimeAsync)]);
 
             Require("copy", "BeforeCopyReadMarker", [copyBody, copyEntry]);
-            Require("copy", "SingleWriteMarker", [copyBody, v2Dispatch], [copyEntry]);
+            Require("copy", "SingleWriteMarker", [copyBody, copyDispatch], [copyEntry]);
             Require("copy", "SingleCopyReturnedMarker", [copyEntry]);
 
             // Both occurrences of the same BCL body must be present in one stack, on opposite
             // sides of the bridge; separate samples or the two native variants don't count.
             Require("nested-copy", "BeforeNestedCopyReadMarker", [copyBody, bridge, copyBody, nestedEntry]);
-            Require("nested-copy", "InnerWriteMarker", [copyBody, v2Dispatch], [bridge, nestedEntry]);
+            Require("nested-copy", "InnerWriteMarker", [copyBody, copyDispatch], [bridge, nestedEntry]);
             Require("nested-copy", "BridgeReturnedMarker", [bridge]);
-            Require("nested-copy", "OuterWriteMarker", [copyBody, v2Dispatch], [nestedEntry]);
+            Require("nested-copy", "OuterWriteMarker", [copyBody, copyDispatch], [nestedEntry]);
             Require("nested-copy", "NestedCopyReturnedMarker", [nestedEntry]);
 
             var completionDriver = AppFrame("CompleteAndWait");
