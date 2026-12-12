@@ -13,12 +13,17 @@
 #include "GCDescReader.h"
 #include "MemoryFaultGuard.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <new>
+#include <random>
+#include <set>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #ifdef LINUX
 #include <sys/mman.h>
@@ -284,7 +289,211 @@ ClassID BuildFakeMethodTableNoPointers(std::uint8_t* storage, size_t storageSize
     *flags = 0;
     return reinterpret_cast<ClassID>(mtBase);
 }
+
+// The oracle sees only fixture indices, never addresses, GCDesc, bitmap or tree nodes.
+struct GraphObject
+{
+    size_t type;
+    std::vector<size_t> edges;
+};
+
+using Graph = std::vector<GraphObject>;
+using Path = std::vector<size_t>;
+
+struct ObjectPaths
+{
+    std::vector<Path> occurrences;
+    std::set<size_t> identities;
+};
+
+void Expand(const Graph& graph, const Path& path, ObjectPaths& result)
+{
+    // Pin the legacy boundary independently of MaxTreeDepth: depth 128 still
+    // reports its outgoing edges, but their targets won't be expanded.
+    if (path.size() > 128)
+    {
+        return;
+    }
+
+    // Claim all siblings before descending, then expand last sibling first.
+    // Even a cycle or another slot pointing at the same object counts as an edge.
+    std::vector<Path> firstVisits;
+    for (size_t target : graph.at(path.back()).edges)
+    {
+        Path child = path;
+        child.push_back(target);
+        result.occurrences.push_back(child);
+        if (result.identities.insert(target).second)
+        {
+            firstVisits.push_back(std::move(child));
+        }
+    }
+    for (auto it = firstVisits.rbegin(); it != firstVisits.rend(); ++it)
+    {
+        Expand(graph, *it, result);
+    }
+}
+
+ObjectPaths Walk(const Graph& graph, size_t root)
+{
+    ObjectPaths result{{{root}}, {root}};
+    Expand(graph, {root}, result);
+    return result;
+}
+
+using TypeCounts = std::map<std::pair<RootCategory, Path>, uint64_t>;
+
+void ReadCounts(const TypeTreeNode& node, RootCategory category, Path path, const std::map<ClassID, size_t>& types, TypeCounts& counts)
+{
+    path.push_back(types.at(node.typeID));
+    EXPECT_EQ(node.totalSize, 0u);
+    EXPECT_TRUE(counts.emplace(std::make_pair(category, path), node.instanceCount).second);
+    node.ForEachChild([&](const TypeTreeNode& child) { ReadCounts(child, category, path, types, counts); });
+}
+
+void CheckProjection(const Graph& graph, const std::vector<std::pair<size_t, RootCategory>>& roots)
+{
+    // Materialize the same graph independently as fixed-width, null-padded objects.
+    size_t slots = 1;
+    size_t typeCount = 0;
+    for (const auto& object : graph)
+    {
+        slots = (std::max)(slots, object.edges.size());
+        typeCount = (std::max)(typeCount, object.type + 1);
+    }
+
+    struct alignas(64) MethodTable
+    {
+        std::uint8_t storage[4096];
+    };
+    std::vector<MethodTable> tables(typeCount);
+    std::vector<ClassID> classes(typeCount);
+    std::map<ClassID, size_t> types;
+    const size_t stride = slots + 2;
+    const size_t bytes = stride * sizeof(uintptr_t);
+    for (size_t i = 0; i < typeCount; ++i)
+    {
+        auto& storage = tables[i].storage;
+        classes[i] = BuildFakeMethodTableWithRefs(storage, sizeof(storage), static_cast<ptrdiff_t>(slots), bytes);
+        types.emplace(classes[i], i);
+    }
+
+    std::vector<uintptr_t> heap(graph.size() * stride);
+    auto address = [&](size_t id) { return reinterpret_cast<uintptr_t>(&heap.at(id * stride)); };
+    testing::NiceMock<GraphMockProfiler> profiler;
+    for (size_t id = 0; id < graph.size(); ++id)
+    {
+        const auto& object = graph[id];
+        heap[id * stride] = classes[object.type];
+        std::transform(object.edges.begin(), object.edges.end(), heap.begin() + id * stride + 1, address);
+        profiler.AddObject(address(id), classes[object.type], bytes);
+    }
+
+    auto* info = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    NullFrameStore frames;
+    TypeReferenceTree tree;
+    InlineVTCache cache(info, nullptr);
+    ReferenceChainTraverser traverser(info, &frames, tree, cache, VisitedAddressBitmap::PageStorageBytes * 16);
+    TypeCounts expected;
+    size_t peak = 0;
+    for (const auto& [root, category] : roots)
+    {
+        const auto paths = Walk(graph, root);
+        peak = (std::max)(peak, paths.identities.size());
+        for (auto path : paths.occurrences)
+        {
+            for (auto& id : path)
+            {
+                id = graph.at(id).type;
+            }
+            ++expected[{category, path}];
+        }
+
+        traverser.TraverseFromSingleRoot({address(root), category, classes[graph[root].type], bytes});
+        ASSERT_EQ(traverser.GetStopReason(), ReferenceChainTraverser::TraversalStopReason::None);
+        ASSERT_EQ(traverser.GetFaultCount(), 0u);
+        ASSERT_TRUE(traverser.IsGCDescTrusted());
+        ASSERT_EQ(traverser.GetVisitedPeakEntryCount(), peak);
+        TypeCounts actual;
+        for (const auto& [key, entry] : tree._roots)
+        {
+            ReadCounts(entry->node, key.category, {}, types, actual);
+        }
+        ASSERT_EQ(actual, expected);
+    }
+}
+
+void CheckGraph(Graph graph, const std::vector<std::pair<size_t, RootCategory>>& roots)
+{
+    ASSERT_NO_FATAL_FAILURE(CheckProjection(graph, roots));
+
+    // A wrong link between two instances of the same type can be invisible
+    // after aggregation. Replay the fixture with a distinct type per object so
+    // every observed path identifies its actual objects, including revisits.
+    for (size_t id = 0; id < graph.size(); ++id)
+    {
+        graph[id].type = id;
+    }
+    ASSERT_NO_FATAL_FAILURE(CheckProjection(graph, roots));
+}
 } // namespace
+
+TEST(ReferenceChainOracleTest, DistinguishesObjectPathsFromAggregatedTypePaths)
+{
+    // Wrappers 1 and 2 have the same type. Only 2 owns the rare object 4.
+    // Both retain hub 3, which points back to the root. Object 5 is unreachable.
+    Graph graph{{0, {1, 2, 1}}, {1, {3}}, {1, {3, 4}}, {2, {0}}, {3, {}}, {3, {}}};
+    const auto result = Walk(graph, 0);
+    EXPECT_EQ(result.occurrences, (std::vector<Path>{{0}, {0, 1}, {0, 2}, {0, 1}, {0, 2, 3}, {0, 2, 4}, {0, 2, 3, 0}, {0, 1, 3}}));
+    EXPECT_EQ(result.identities, (std::set<size_t>{0, 1, 2, 3, 4}));
+    auto wrongOwner = graph;
+    std::swap(wrongOwner[1].edges, wrongOwner[2].edges);
+    EXPECT_NE(result.occurrences, Walk(wrongOwner, 0).occurrences);
+    CheckGraph(graph, {{0, RootCategory::Stack}, {0, RootCategory::Stack}, {1, RootCategory::Handle}, {2, RootCategory::Handle}});
+}
+
+TEST(ReferenceChainOracleTest, CountsAtDepthBoundaryAndDoesNotRediscoverFromShallowerBranch)
+{
+    Graph graph(131, {0, {}});
+    for (size_t i = 0; i < 129; ++i)
+    {
+        graph[i].edges.push_back(i + 1);
+    }
+    graph[0].edges.insert(graph[0].edges.begin(), 130);
+    graph[130] = {1, {128}};
+    const auto result = Walk(graph, 0);
+    EXPECT_EQ(result.identities.size(), 130u);
+    EXPECT_FALSE(result.identities.contains(129));
+    EXPECT_EQ(result.occurrences.back(), (Path{0, 130, 128}));
+    CheckGraph(graph, {{0, RootCategory::Stack}, {1, RootCategory::Stack}, {2, RootCategory::Stack}});
+}
+
+TEST(ReferenceChainOracleTest, PreservesRareSuffixAmongWideAliases)
+{
+    Graph graph{{0, std::vector<size_t>(256, 1)}, {1, {}}, {1, {3}}, {2, {}}};
+    graph[0].edges.back() = 2;
+    CheckGraph(graph, {{0, RootCategory::StaticVariable}});
+}
+
+TEST(ReferenceChainOracleTest, MatchesSeededGraphs)
+{
+    for (uint32_t seed = 0; seed < 1000; ++seed)
+    {
+        SCOPED_TRACE(seed);
+        std::mt19937 random(seed);
+        Graph graph(2 + random() % 23);
+        for (auto& object : graph)
+        {
+            object.type = random() % 7;
+            object.edges.resize(random() % 9);
+            for (auto& target : object.edges)
+            {
+                target = random() % graph.size();
+            }
+        }
+        ASSERT_NO_FATAL_FAILURE(CheckGraph(graph, {{0, RootCategory::Stack}, {1, RootCategory::Stack}, {0, RootCategory::Handle}}));
+    }
+}
 
 #ifdef _WINDOWS
 TEST(ReferenceChainTraverserFaultTest, SehGuardCatchesAccessViolation)

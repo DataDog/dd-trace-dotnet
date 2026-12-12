@@ -215,6 +215,8 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
 
                 // Verify equivalent reference chains exist in both trees
                 AssertSameChains(jsonTree, binTree);
+                ReferenceTreeComparator.Compare(jsonTree, binTree).TreeDifferences.Should().BeEmpty(
+                    "paired output for {0} must preserve complete paths, first fields and counts", stem);
             }
         }
 

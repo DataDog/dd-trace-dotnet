@@ -1,0 +1,177 @@
+// <copyright file="ReferenceTreeComparator.cs" company="Datadog">
+// Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
+// </copyright>
+
+using System.Text.Json;
+
+namespace ReferenceChainModel;
+
+/// <summary>
+/// Compares v1 counted output. Only the caller can establish that two complete
+/// walks had the same ordered roots, snapshot and metadata cache state.
+/// </summary>
+public static class ReferenceTreeComparator
+{
+    /// <summary>
+    /// Compare two JSON or DDRT files and, when both are supplied, their matching
+    /// histogram files. Malformed inputs throw rather than returning a match.
+    /// </summary>
+    public static Comparison CompareFiles(string expected, string actual, string? expectedHistogram = null, string? actualHistogram = null)
+    {
+        var trees = Compare(ReferenceTreeLoader.LoadFromFile(expected), ReferenceTreeLoader.LoadFromFile(actual));
+        if (expectedHistogram is null || actualHistogram is null)
+        {
+            return trees;
+        }
+
+        return trees with { HistogramDifferences = Diff(ReadHistogram(expectedHistogram), ReadHistogram(actualHistogram)) };
+    }
+
+    /// <summary>
+    /// Compare preloaded trees independently of file I/O and histogram validation.
+    /// </summary>
+    public static Comparison Compare(ReferenceTree expected, ReferenceTree actual) =>
+        new(Diff(Index(expected), Index(actual)), null);
+
+    private static List<Difference> Diff(Node[] expected, Node[] actual)
+    {
+        List<Difference> differences = [];
+        List<string> path = [];
+        CompareSiblings(expected, actual);
+        return differences;
+
+        // Merge sorted siblings. Only materialize full paths for disagreements:
+        // large equal trees may have long, heavily repeated prefixes.
+        void CompareSiblings(Node[] left, Node[] right)
+        {
+            var i = 0;
+            var j = 0;
+            string? previous = null;
+            var ordinal = 0;
+            while (i < left.Length || j < right.Length)
+            {
+                var order = i == left.Length ? 1 : j == right.Length ? -1 : string.CompareOrdinal(left[i].Label, right[j].Label);
+                var label = order <= 0 ? left[i].Label : right[j].Label;
+                var before = order <= 0 ? left[i++] : null;
+                var after = order >= 0 ? right[j++] : null;
+                ordinal = label == previous ? ordinal + 1 : 0;
+                previous = label;
+                path.Add(ordinal == 0 ? label : $"{label}#{ordinal}");
+                if (before?.Value != after?.Value)
+                {
+                    differences.Add(new(string.Join("/", path), before?.Value, after?.Value));
+                }
+
+                CompareSiblings(before?.Children ?? [], after?.Children ?? []);
+                path.RemoveAt(path.Count - 1);
+            }
+        }
+    }
+
+    private static Node[] Index(ReferenceTree tree)
+    {
+        if (tree.Version != 1)
+        {
+            throw new InvalidDataException($"Unsupported reference tree version {tree.Version}.");
+        }
+
+        foreach (var root in tree.Roots)
+        {
+            if (root.InstanceCount <= 0 || !RootCategoryHelper.IsValidCategory(root.CategoryCode))
+            {
+                throw new InvalidDataException("Invalid root instance count or category.");
+            }
+        }
+
+        // Quote each component so punctuation inside a name cannot create a path.
+        var names = tree.TypeTable.Select(name => JsonSerializer.Serialize(name)).ToArray();
+        return Canonicalize(tree.Roots);
+
+        Node[] Canonicalize(IReadOnlyList<ReferenceNode> siblings)
+        {
+            if (siblings.Count == 0)
+            {
+                return [];
+            }
+
+            var nodes = new Node[siblings.Count];
+            for (var i = 0; i < nodes.Length; i++)
+            {
+                var node = siblings[i];
+                if ((uint)node.TypeIndex >= tree.TypeTable.Count || tree.TypeTable[node.TypeIndex] is null or "" ||
+                    node.InstanceCount < 0 || node.TotalSize < 0)
+                {
+                    throw new InvalidDataException($"Invalid type index, count or size at type index {node.TypeIndex}.");
+                }
+
+                var label = node is ReferenceRootNode root
+                                ? JsonSerializer.Serialize<string?[]>([root.CategoryCode, root.FieldName, tree.TypeTable[node.TypeIndex]])
+                                : names[node.TypeIndex];
+                nodes[i] = new(label, new(node.InstanceCount, node.TotalSize), Canonicalize(node.Children));
+            }
+
+            Array.Sort(nodes);
+            return nodes;
+        }
+    }
+
+    private static Node[] ReadHistogram(string path)
+    {
+        using var stream = File.OpenRead(path);
+        using var document = JsonDocument.Parse(stream);
+        var entries = document.RootElement.EnumerateArray().Select(row =>
+        {
+            if (row.GetArrayLength() != 3 || row[0].GetString() is null or "" || row[1].GetInt64() < 0 || row[2].GetInt64() < 0)
+            {
+                throw new InvalidDataException("Expected [type, instance count, total bytes] in histogram.");
+            }
+
+            return new Node(JsonSerializer.Serialize(row[0].GetString()), new(row[1].GetInt64(), row[2].GetInt64()), []);
+        });
+        return entries.Order().ToArray();
+    }
+
+    public readonly record struct Totals(long Instances, long Bytes);
+
+    public sealed record Difference(string Path, Totals? Expected, Totals? Actual);
+
+    public sealed record Comparison(IReadOnlyList<Difference> TreeDifferences, IReadOnlyList<Difference>? HistogramDifferences)
+    {
+        public bool TreeMatches => TreeDifferences.Count == 0;
+
+        // Unknown if either histogram is unavailable. A tree isn't a heap histogram.
+        public bool? HistogramMatches => HistogramDifferences is null ? null : HistogramDifferences.Count == 0;
+
+        // Neither wire format preserves object addresses or individual owners.
+        public bool? ObjectPathsMatch => null;
+
+        public bool? UniqueIdentitiesMatch => null;
+    }
+
+    // Distinct ClassIDs can resolve to identical names. Sort ties by the whole
+    // subtree so neither row order nor merging same-name siblings can hide loss.
+    private sealed record Node(string Label, Totals Value, Node[] Children) : IComparable<Node>
+    {
+        public int CompareTo(Node? other)
+        {
+            if (other is null)
+            {
+                return 1;
+            }
+
+            var order = string.CompareOrdinal(Label, other.Label);
+            if (order == 0)
+            {
+                order = Value.Instances.CompareTo(other.Value.Instances);
+            }
+
+            if (order == 0)
+            {
+                order = Value.Bytes.CompareTo(other.Value.Bytes);
+            }
+
+            return order != 0 ? order : Children.AsSpan().SequenceCompareTo(other.Children);
+        }
+    }
+}
