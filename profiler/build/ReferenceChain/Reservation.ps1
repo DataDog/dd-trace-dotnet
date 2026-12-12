@@ -2,6 +2,7 @@ $LeadSeconds = 60
 $PromptSeconds = 30
 $ReminderSeconds = $LeadSeconds + 2 * $PromptSeconds
 $SampleSeconds = 1
+$QuietSeconds = 60
 $MaxGapSeconds = 2
 $ClockStepTolerance = [timespan]::FromMilliseconds(500).Ticks
 $ClockDriftPpm = 100
@@ -43,7 +44,7 @@ function Assert-Plan($Plan)
     if ([IO.Path]::GetExtension($Plan.Driver) -ne '.ps1') { throw 'Expected PowerShell driver.' }
     $bounds = @{
         Seed = @(0, 2147483647); DurationSeconds = @(1, $S1Duration.TotalSeconds); WarmupSeconds = @(1, 3600)
-        OverheadSeconds = @(1, 1800); DrainSeconds = @(1, 1800); CoolingSeconds = @(61, 1800)
+        OverheadSeconds = @(1, 1800); DrainSeconds = @(1, 1800); CoolingSeconds = @(($QuietSeconds + $SampleSeconds), 1800)
         FreeMiB = @(1, 1048576); MaxExternalPercent = @(1, 50); MaxPagesPerSecond = @(0, 100000)
         MinFrequencyPercent = @(1, 500)
     }
@@ -240,6 +241,12 @@ function Wait-Sample
     {
         Wait-Tick
         Assert-Available
+        # LastTick was read before this nonblocking root-handle check. A late
+        # poll cannot credit time after exit, even if descendants are active.
+        if ($Run.Phase -eq 'running' -and $null -eq $Run.MinimumProven -and $Run.LastTick -ge $Run.MinimumTick)
+        {
+            $Run.MinimumProven = Test-DriverRunning
+        }
         $delta = ((Get-Now) - $Run.Previous.Time).TotalSeconds
         if ($delta -lt 0) { throw 'clock-changed' }
     } while ($delta -lt $SampleSeconds)
@@ -264,7 +271,7 @@ function Invoke-Variant($Variant)
             $quiet = Get-Now
         }
         if ((Get-Now) -gt $deadline) { throw 'cooling-timeout' }
-    } while (((Get-Now) - $quiet).TotalSeconds -lt 60)
+    } while (((Get-Now) - $quiet).TotalSeconds -lt $QuietSeconds)
 
     $Run.Phase = 'running'
     Set-Notice "Running $Variant"
@@ -275,6 +282,10 @@ function Invoke-Variant($Variant)
     $deadline = (Get-Now).AddSeconds($Plan.Budget)
     if ($deadline -gt $Run.End) { throw 'insufficient-window' }
     Start-Variant $Variant $label
+    # Anchor only after process creation returns. UTC is for scheduling and
+    # diagnostics, not proof of elapsed work.
+    $Run.MinimumTick = (Get-AwakeTicks) + [timespan]::FromSeconds($Plan.DurationSeconds + $Plan.WarmupSeconds).Ticks
+    $Run.MinimumProven = $null
     $Run.Started = $true
     Write-Trace launch @{ label = $label }
     do
@@ -284,9 +295,8 @@ function Invoke-Variant($Variant)
         if ((Get-Now) -gt $deadline) { throw 'variant-timeout' }
     } while ($Run.Previous.Active)
     if ((Get-VariantExitCode) -ne 0) { throw 'driver-failed' }
-    # A lower bound on completeness only. Workload timings belong to the driver.
+    if (!$Run.MinimumProven) { throw 'incomplete' }
     $lifetime = Get-VariantLifetime
-    if ($lifetime.TotalSeconds -lt ($Plan.DurationSeconds + $Plan.WarmupSeconds)) { throw 'incomplete' }
     Write-Trace finished @{ label = $label; driverLifetimeMs = $lifetime.TotalMilliseconds }
 }
 

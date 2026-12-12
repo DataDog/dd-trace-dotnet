@@ -138,6 +138,11 @@ function Start-Variant($Variant, $Label)
     ), $PWD.ProviderPath)
 }
 
+function Test-DriverRunning
+{
+    return !$Run.Job.WaitForRoot(0)
+}
+
 function Get-VariantExitCode
 {
     $Run.Job.ExitCode()

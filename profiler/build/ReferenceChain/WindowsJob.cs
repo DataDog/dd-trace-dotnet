@@ -94,7 +94,7 @@ public sealed class WindowsJob : IDisposable
         return result == 0;
     }
 
-    /// <summary>Returns creation-to-exit time for a finished root, excluding polling delays.</summary>
+    /// <summary>Returns the finished root's UTC timestamp difference for diagnostics only.</summary>
     public TimeSpan RootLifetime()
     {
         Check(GetProcessTimes(process, out var created, out var exited, out _, out _));
@@ -304,10 +304,10 @@ public sealed class WindowsHostObserver
         }
     }
 
-    /// <summary>Reads awake time in 100 ns units for detecting sleep and enforcing the lead time.</summary>
+    /// <summary>Reads precise monotonic awake time in 100 ns units for sleep checks and minimum durations.</summary>
     public static long AwakeTicks()
     {
-        Check(QueryUnbiasedInterruptTime(out var awake));
+        QueryUnbiasedInterruptTimePrecise(out var awake);
         return awake;
     }
 
@@ -344,8 +344,8 @@ public sealed class WindowsHostObserver
     private static extern bool GetLastInputInfo(ref Activity activity);
     [DllImport("kernel32", SetLastError = true)]
     private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
-    [DllImport("kernel32", SetLastError = true)]
-    private static extern bool QueryUnbiasedInterruptTime(out long awake);
+    [DllImport("kernel32")]
+    private static extern void QueryUnbiasedInterruptTimePrecise(out long awake);
     [DllImport("kernel32", SetLastError = true)]
     private static extern bool GlobalMemoryStatusEx(ref Memory memory);
     [DllImport("kernel32", SetLastError = true)]

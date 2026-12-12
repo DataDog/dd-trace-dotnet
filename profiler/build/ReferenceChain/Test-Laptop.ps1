@@ -323,14 +323,74 @@ function Start-Variant($Variant, $Label)
 {
     $sim.Starts++
     $sim.Launch = $sim.Now
+    $sim.RootSeconds = if ($sim.Case -eq 'early' -and $sim.Starts -eq 2) { 2.1 } else { 3 }
     $sim.Labels += $Label
     $sim.Output[$Variant] = if ($sim.Case -eq 'reduced' -and $Variant -eq 'C') { 1 } else { 3 }
 }
+function Test-DriverRunning { ($sim.Now - $sim.Launch) -le $sim.RootSeconds }
 function Get-VariantExitCode { if ($sim.Case -eq 'exit') { return 1 }; return 0 }
-function Get-VariantLifetime
-{
-    if ($sim.Case -eq 'early' -and $sim.Starts -eq 2) { return [timespan]::FromSeconds(2.1) }
-    [timespan]::FromSeconds($sim.Now - $sim.Launch)
+function Get-VariantLifetime { [timespan]::FromSeconds($sim.RootSeconds) }
+
+# Exercise the real variant loop near the end of S1. The UTC duration is on
+# the wrong side of the cutoff in both cases, while descendants outlive the root.
+& {
+    $Plan = New-Plan
+    $Plan.Profile = 'S1'
+    $Plan.DurationSeconds = 14400
+    $Plan.WarmupSeconds = 10
+    $Plan.Budget = 14420
+    $minimum = [timespan]::FromSeconds(14410).Ticks
+    function Get-AwakeTicks { $clock.Tick }
+    function Get-Now { $epoch.AddTicks([long]($clock.Tick * $rate)) }
+    function Test-Interactive { $true }
+    function Read-Decision {}
+    function Wait-Tick { $clock.Tick += [timespan]::FromMilliseconds(200).Ticks }
+    function Start-Variant
+    {
+        $clock.Tick += [timespan]::FromMilliseconds(800).Ticks
+        $clock.Created = $clock.Tick
+    }
+    function Write-Trace($Event)
+    {
+        if ($Event -eq 'launch')
+        {
+            # Seed the last successful observation one second before the minimum.
+            $clock.Tick = $clock.Created + $minimum - [timespan]::TicksPerSecond
+            $Run.LastTick = $clock.Tick
+            $Run.LastClock = $Run.Previous.Time = Get-Now
+        }
+    }
+    function Test-DriverRunning
+    {
+        $clock.Probe = $clock.Tick - $clock.Created
+        return $clock.Probe -lt $rootTicks
+    }
+    function Get-Observation
+    {
+        $active = $Run.Phase -eq 'running' -and $clock.Tick -lt $clock.Created + $rootTicks + 2 * [timespan]::TicksPerSecond
+        $Run.Previous = @{ Time = Get-Now; Active = $active }
+    }
+    function Get-VariantExitCode { 0 }
+    function Get-VariantLifetime { [timespan]::FromTicks([long]($rootTicks * $rate)) }
+
+    foreach ($ppm in 50, -50)
+    {
+        $rate = 1 + $ppm / 1e6
+        $early = $ppm -gt 0
+        $offset = if ($early) { -600 } else { 600 }
+        $rootTicks = $minimum + [timespan]::FromMilliseconds($offset).Ticks
+        $clock = @{ Tick = 0L; Created = 0L; Probe = 0L }
+        $Run = @{
+            Id = New-QueueId; Started = $false; Previous = @{ Time = $epoch }; End = $epoch.AddDays(1)
+            ClockStart = $epoch; LastClock = $epoch; AwakeStart = 0L; LastTick = 0L
+        }
+        Assert (((Get-VariantLifetime).Ticks -ge $minimum) -eq $early) 'UTC alone gives the wrong S1 outcome'
+        $failure = ''
+        try { Invoke-Variant C } catch { $failure = $_.Exception.Message }
+        Assert ($clock.Probe -eq $minimum) 'probe root after creation, before waiting for descendants'
+        if ($early) { Assert ($failure -eq 'incomplete') 'fast UTC cannot rescue an early exit' }
+        else { Assert (!$failure) "slow UTC cannot reject a proven minimum: $failure" }
+    }
 }
 
 function Assert-Order($Events, $Expected, $Starts)
@@ -527,4 +587,56 @@ foreach ($change in @(
 }
 Assert ([IO.Directory]::GetFiles($root, '*.released', 'AllDirectories').Length -eq 0) 'released leases do not accumulate'
 Assert ([IO.File]::Exists("$root\$($a.Id).abandoned")) 'released-lease cleanup preserves abandoned evidence'
+
+# Only this separate fixture intentionally retains files. Run with warnings
+# promoted to errors to verify that failed deletion cannot replace a result.
+& {
+    $root = Join-Path $root 'retirement'
+    $Gate = @{ Root = $root; Queue = (Join-Path $root 'queue'); Mutex = "Local\retirement-$testId" }
+    $null = [IO.Directory]::CreateDirectory($Gate.Queue)
+    $WarningPreference = 'Stop'
+    $delete = ${function:Remove-RetiredLease}
+    $paths = [Collections.Generic.List[string]]::new()
+    function Remove-RetiredLease($Path)
+    {
+        $paths.Add($Path)
+        if ($mode -eq 'denied') { throw [UnauthorizedAccessException]::new('synthetic denial') }
+        if ($mode -eq 'booking' -and $paths.Count -gt 1) { & $delete $Path; return }
+        $watcher = [IO.File]::Open($Path, 'Open', 'Read', 'Read')
+        try { & $delete $Path }
+        finally { $watcher.Dispose() }
+    }
+    $mode = 'locked'
+    $status = Invoke-LocalWork (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile', '-NonInteractive', '-Command', 'exit 29')
+    Assert ($status -eq 29 -and [IO.File]::Exists($paths[0])) 'locked retired lease preserves shared exit status'
+    $mode = 'denied'
+    $paths.Clear()
+    Test-Case normal complete 4
+    Assert ([IO.File]::Exists($paths[0])) 'access denial preserves completed reservation and released record'
+    $mode = 'booking'
+    $paths.Clear()
+    Test-Case window cancelled-or-session-changed 1
+    $booking = [IO.Path]::GetFileName($paths[0]).Split('-')[0]
+    Assert ($paths.Count -eq 2 -and [IO.Path]::GetFileName($paths[1]).StartsWith("$booking-")) 'S1 reuses its booking ID'
+    Assert ([IO.File]::Exists($paths[0]) -and ![IO.File]::Exists($paths[1])) 'later retirement leaves held booking file intact'
+
+    $lease = Enter-Queue (New-QueueId)
+    $script:survivor = $lease.Id
+    $reason = ''
+    try { Exit-Queue $lease } catch { $reason = $_.Exception.Message }
+    finally { $script:survivor = '' }
+    Assert ($reason -eq 'child-still-running' -and [IO.File]::Exists($lease.Path)) 'failed retirement remains fatal'
+    Assert (@(Get-Queue).Count -eq 0) 'abandoned test lease recovered after child exit'
+
+    $lease = Enter-Queue (New-QueueId)
+    $suffix = New-QueueId
+    $existing = Join-Path $root "$($lease.Id)-$suffix.released"
+    [IO.File]::WriteAllText($existing, 'synthetic collision')
+    function New-QueueId { $suffix }
+    $failed = $false
+    try { Exit-Queue $lease } catch [IO.IOException] { $failed = $true }
+    Assert ($failed -and [IO.File]::Exists($lease.Path)) 'move failure remains fatal'
+    Assert ([IO.File]::ReadAllText($existing) -eq 'synthetic collision') 'never overwrite or delete an unrelated file'
+    Assert (@(Get-Queue).Count -eq 0) 'failed move recovered on next scan'
+}
 Write-Host "Synthetic tests passed. Traces: $root"

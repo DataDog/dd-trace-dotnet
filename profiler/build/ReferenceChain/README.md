@@ -96,6 +96,12 @@ before appending a diagnostic. That marker invalidates the block even if the
 trace cannot be written. Only the wrapper that closed admission sends a release
 notification. Its delivery status is separate from the block result.
 
+Each lease leaves the queue by a non-overwriting move to a unique
+`<block-id>-<retirement-id>.released` file. A surviving child or failed move
+prevents release. If a watcher blocks subsequent deletion, the wrapper warns
+and leaves that file outside the queue. It cannot block another retirement
+under the same S1 block ID or change the command status or block result.
+
 Keep `<block-id>.jsonl` with every driver artifact, including failures. The
 block ID is also the reservation ID. Notice events contain only the decision,
 timestamp and correlation ID. The trace separates queue, notice, lead, drain,
@@ -109,8 +115,15 @@ block. Sampling cannot guarantee detection of sub-second interference.
 
 `launch-requested` is intent only. The wrapper rechecks cancellation, clock
 continuity and the available window before starting a process. `launch` follows
-process creation. `driverLifetimeMs` uses Windows creation and exit times to
-reject early exits; it cannot verify work done inside the driver.
+process creation. To prove a minimum lifetime, the wrapper starts counting
+monotonic awake time **after** root creation returns. At the first check at or
+after warm-up plus duration, the root process itself must still be running.
+Polling delays and surviving descendants cannot turn an early exit into a pass.
+A root exiting before that check is inconclusive even if it finished just past
+the cutoff. Allow for the 200 ms polling cadence and scheduling delays in
+driver teardown and the overhead budget. `driverLifetimeMs` is the difference
+between Windows UTC creation and exit timestamps, for diagnostics only. Only
+the driver can establish actual workload duration and completion.
 
 Only a final `released` row with `result: complete`, verified permission and
 all driver results can qualify for later analysis. `result` describes the block,

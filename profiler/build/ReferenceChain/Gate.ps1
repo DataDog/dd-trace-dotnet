@@ -123,6 +123,11 @@ function Update-Queue($Lease, [ValidateSet('local', 'head', 'active', 'drained')
     }
 }
 
+function Remove-RetiredLease($Path)
+{
+    [IO.File]::Delete($Path)
+}
+
 function Exit-Queue($Lease)
 {
     $released = $null
@@ -130,17 +135,24 @@ function Exit-Queue($Lease)
     {
         $released = Invoke-QueueLock {
             if (Test-Survivor $Lease.Id) { throw 'child-still-running' }
-            $path = Join-Path $Gate.Root "$($Lease.Id).released"
-            if ([IO.Path]::Exists($path)) { throw 'Release path already in use.' }
-            [IO.File]::Move($Lease.Path, $path, $true)
+            # A booking and its run have one block ID but retire distinct files.
+            $path = Join-Path $Gate.Root "$($Lease.Id)-$(New-QueueId).released"
+            [IO.File]::Move($Lease.Path, $path)
             return $path
         }
     }
     finally
     {
         $Lease.Stream.Dispose()
-        # Only remove a lease that this invocation successfully retired.
-        if ($released) { [IO.File]::Delete($released) }
+        # The move, not deletion of the retired file, releases admission.
+        if ($released)
+        {
+            try { Remove-RetiredLease $released }
+            catch [IO.IOException], [UnauthorizedAccessException]
+            {
+                Write-Warning 'Could not delete a retired laptop lease.' -WarningAction Continue
+            }
+        }
     }
 }
 
