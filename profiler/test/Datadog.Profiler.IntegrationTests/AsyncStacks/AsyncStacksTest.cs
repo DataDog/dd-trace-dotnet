@@ -214,17 +214,31 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             ManagedFrame[] managedFrames)
         {
             var markerFrame = AppFrame(marker);
-            var candidates = stacks.Where(stack => stack.Any(markerFrame.Matches)).ToArray();
-            if (candidates.Any(stack => Matches(stack) && MatchesManagedFrames(stack)))
+            var caseMarker = caseName switch
             {
-                return;
+                "when-all" => "BurnWhenAll",
+                "when-all-fault" => "BurnWhenAllFault",
+                "when-all-overlap-fault" => "BurnWhenAllOverlapFault",
+                "when-all-parallel-fault" => "BurnWhenAllParallelFault",
+                _ => null,
+            };
+            foreach (var stack in stacks)
+            {
+                if (IsCandidate(stack) && Matches(stack) && MatchesManagedFrames(stack))
+                {
+                    return;
+                }
             }
 
+            var candidates = stacks.Where(IsCandidate).ToArray();
             var observed = string.Join($"{Environment.NewLine}{Environment.NewLine}", candidates.Select(stack => stack.ToString()).Distinct().Take(5));
             var missingCallers = absent is null ? string.Empty : $" without [{string.Join(", ", absent.Select(frame => frame.Name))}]";
             Assert.Fail($"No {sampleType} stack for {caseName}/{marker} contained [{string.Join(", ", callers.Select(frame => frame.Name))}]{missingCallers} "
                       + $"and matched the selected live StackTrace frames in order:{Environment.NewLine}{string.Join(Environment.NewLine, managedFrames)}"
                       + $"{Environment.NewLine}Matched {candidates.Length} of {stacks.Count} samples by marker. Observed stacks:{Environment.NewLine}{observed}");
+
+            bool IsCandidate(StackTrace stack) =>
+                stack.Any(markerFrame.Matches) && (caseMarker is null || stack.Any(AppFrame(caseMarker).Matches));
 
             bool Matches(StackTrace stack)
             {

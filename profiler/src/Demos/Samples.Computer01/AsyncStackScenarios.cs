@@ -41,14 +41,15 @@ namespace Samples.Computer01
             ["outcome"] = AsCase(RunOutcome),
             ["timer-chain"] = () => RunTimerChainAsync(throwOnLeave: false),
             ["timer-chain-fault"] = () => RunTimerChainAsync(throwOnLeave: true),
-            ["when-all"] = () => RunWhenAllAsync(fault: false),
-            ["when-all-fault"] = () => RunWhenAllAsync(fault: true),
+            ["when-all"] = () => RunWhenAllAsync(fault: false, overlap: false),
+            ["when-all-fault"] = () => RunWhenAllAsync(fault: true, overlap: false),
             ["when-all-overlap-fault"] = () => RunWhenAllAsync(fault: true, overlap: true),
             ["when-all-parallel-fault"] = RunWhenAllParallelAsync,
         };
 
         private static uint _workSink;
         private static int _nextWhenAllInvocation;
+        private static volatile string _activeCase;
         private static volatile ConcurrentQueue<(string Marker, StackTrace Trace)> _stackSnapshots;
 
         [ThreadStatic]
@@ -103,8 +104,8 @@ namespace Samples.Computer01
 #else
             const bool expectedRuntimeAsync = false;
 #endif
-            Check(IsRuntimeAsync(typeof(AsyncStackScenarios), nameof(GatedLeafAsync)) == expectedRuntimeAsync, "Unexpected async lowering in Computer01.");
-            Check(IsRuntimeAsync(typeof(NestedCopySource), "NestedReadBridgeAsync") == expectedRuntimeAsync, "Unexpected async lowering in the stream override.");
+            Check(IsRuntimeAsync(typeof(AsyncStackScenarios), nameof(GatedLeafAsync), prefix: false) == expectedRuntimeAsync, "Unexpected async lowering in Computer01.");
+            Check(IsRuntimeAsync(typeof(NestedCopySource), "NestedReadBridgeAsync", prefix: false) == expectedRuntimeAsync, "Unexpected async lowering in the stream override.");
             Console.WriteLine($"Computer01 runtime-async: {expectedRuntimeAsync}");
 
             if (Environment.Version.Major == 11 && (all || name.Equals("copy", StringComparison.OrdinalIgnoreCase) || name.Equals("nested-copy", StringComparison.OrdinalIgnoreCase)))
@@ -139,6 +140,7 @@ namespace Samples.Computer01
 
                         if (all || name.Equals(caseName, StringComparison.OrdinalIgnoreCase))
                         {
+                            _activeCase = caseName;
                             if (capturedCases is not null)
                             {
                                 var capturedCase = new CaseStackSnapshots(caseName);
@@ -169,6 +171,7 @@ namespace Samples.Computer01
             }
             finally
             {
+                _activeCase = null;
                 // Include completed stages if the first pass ended early.
                 DumpCapturedStacks();
             }
@@ -216,7 +219,7 @@ namespace Samples.Computer01
             }
         }
 
-        private static bool IsRuntimeAsync(Type type, string name, bool prefix = false)
+        private static bool IsRuntimeAsync(Type type, string name, bool prefix)
         {
             const MethodImplAttributes runtimeAsync = (MethodImplAttributes)0x2000;
             foreach (var method in type.GetMethods(BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance))
@@ -312,25 +315,28 @@ namespace Samples.Computer01
         private static async Task RunTimerChainAsync(bool throwOnLeave)
         {
             // Observe through a separate task so the harness doesn't join the demo's continuation chain.
-            var operation = throwOnLeave ? TimerChainOuterCatchesAsync() : TimerChainOuterAsync();
+            var startTimer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var operation = throwOnLeave ? TimerChainOuterCatchesAsync(startTimer.Task) : TimerChainOuterAsync(startTimer.Task);
+            Check(!operation.IsCompleted, "The timer chain did not suspend.");
+            startTimer.SetResult();
             var result = await operation.WaitAsync(OperationTimeout).ConfigureAwait(false);
             Check(result == (throwOnLeave ? -1 : 43), "Incorrect timer chain result.");
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static async Task<int> TimerChainOuterAsync()
+        private static async Task<int> TimerChainOuterAsync(Task startTimer)
         {
-            var result = await TimerChainMiddleAsync(2, throwOnLeave: false);
+            var result = await TimerChainMiddleAsync(startTimer, throwOnLeave: false);
             TimerChainOuterMarker();
             return result + 1;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static async Task<int> TimerChainOuterCatchesAsync()
+        private static async Task<int> TimerChainOuterCatchesAsync(Task startTimer)
         {
             try
             {
-                var result = await TimerChainMiddleAsync(2, throwOnLeave: true);
+                var result = await TimerChainMiddleAsync(startTimer, throwOnLeave: true);
                 return result + 1;
             }
             catch (ExpectedFailure)
@@ -341,22 +347,23 @@ namespace Samples.Computer01
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static async Task<int> TimerChainMiddleAsync(int factor, bool throwOnLeave)
+        private static async Task<int> TimerChainMiddleAsync(Task startTimer, bool throwOnLeave)
         {
-            var value = await TimerChainLeafAsync(throwOnLeave);
+            var value = await TimerChainLeafAsync(startTimer, throwOnLeave);
             TimerChainMiddleMarker();
-            return value * factor;
+            return value * 2;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static async Task<int> TimerChainLeafAsync(bool throwOnLeave)
+        private static async Task<int> TimerChainLeafAsync(Task startTimer, bool throwOnLeave)
         {
             if (!throwOnLeave)
             {
                 TimerChainBeforeDelayMarker();
             }
 
-            await Task.Delay(100);
+            await startTimer.ConfigureAwait(false);
+            await Task.Delay(100).ConfigureAwait(false);
             if (throwOnLeave)
             {
                 TimerChainThrowMarker();
@@ -393,7 +400,7 @@ namespace Samples.Computer01
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static async Task RunWhenAllAsync(bool fault, bool overlap = false)
+        private static async Task RunWhenAllAsync(bool fault, bool overlap)
         {
             int invocation = Interlocked.Increment(ref _nextWhenAllInvocation);
             var flow = WhenAllFlowEvents.Log;
@@ -854,6 +861,31 @@ namespace Samples.Computer01
         {
             // Capture on the executing thread; format and print only after the first pass.
             _stackSnapshots?.Enqueue((marker, new StackTrace(fNeedFileInfo: false)));
+            return _activeCase switch
+            {
+                "when-all" => BurnWhenAll(milliseconds),
+                "when-all-fault" => BurnWhenAllFault(milliseconds),
+                "when-all-overlap-fault" => BurnWhenAllOverlapFault(milliseconds),
+                "when-all-parallel-fault" => BurnWhenAllParallelFault(milliseconds),
+                _ => SpinCpu(milliseconds),
+            };
+        }
+
+        // Keep a distinct physical frame for each case even when they share the same workload markers.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static uint BurnWhenAll(int milliseconds) => _workSink = SpinCpu(milliseconds);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static uint BurnWhenAllFault(int milliseconds) => _workSink = SpinCpu(milliseconds);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static uint BurnWhenAllOverlapFault(int milliseconds) => _workSink = SpinCpu(milliseconds);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static uint BurnWhenAllParallelFault(int milliseconds) => _workSink = SpinCpu(milliseconds);
+
+        private static uint SpinCpu(int milliseconds)
+        {
             var end = Stopwatch.GetTimestamp() + (milliseconds == 0 ? Stopwatch.Frequency / 12 : Stopwatch.Frequency * milliseconds / 1000);
             var state = _workSink;
             do
