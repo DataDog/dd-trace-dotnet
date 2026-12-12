@@ -35,13 +35,14 @@ function Show-Notice($Text, $Action)
         $button = [Windows.Forms.Button]::new()
         $button.AutoSize = $true
         $button.Text = if ($role -eq 'Approve') { $Action } else { $role }
-        $button.Add_Click({ if (!$Run.Decision) { $Run.Decision = $this.Text } })
+        $button.Add_Click({ Set-Decision $this.Text })
         $panel.Controls.Add($button)
         $Run.Buttons[$role] = $button
     }
     $form.AcceptButton = $Run.Buttons.Defer
     $form.CancelButton = $Run.Buttons.Cancel
     $form.ActiveControl = $Run.Buttons.Defer
+    $form.Add_FormClosing({ Set-Decision 'dismissed' })
     $form.Show()
     $form.Activate()
     [Windows.Forms.Application]::DoEvents()
@@ -51,7 +52,7 @@ function Show-Notice($Text, $Action)
 function Read-Decision
 {
     [Windows.Forms.Application]::DoEvents()
-    if (!$Run.Form.Visible) { return 'dismissed' }
+    if (!$Run.Form.Visible) { Set-Decision 'dismissed' }
     return $Run.Decision
 }
 
@@ -70,11 +71,10 @@ function Close-Notice
 
 function Send-Release($Message)
 {
-    if (Test-Interactive)
-    {
-        # Timed, informational only. Its return value can never grant permission.
-        $null = (New-Object -ComObject WScript.Shell).Popup($Message, 10, 'Reference-chain benchmark', 0x40040)
-    }
+    if (!(Test-Interactive)) { return 'unavailable' }
+    # Timed, informational only. Its return value can never grant permission.
+    $null = (New-Object -ComObject WScript.Shell).Popup($Message, 10, 'Reference-chain benchmark', 0x40040)
+    return 'sent'
 }
 
 function New-Observer
@@ -117,11 +117,7 @@ function Get-VariantExitCode
     $Run.Job.ExitCode()
 }
 
-function Stop-Observer
+function Get-VariantLifetime
 {
-    if ($Run.Job) { $Run.Job.Dispose() }
-    foreach ($counter in $Run.Pages, $Run.Frequency, $Run.Limit)
-    {
-        if ($counter) { $counter.Dispose() }
-    }
+    $Run.Job.RootLifetime()
 }

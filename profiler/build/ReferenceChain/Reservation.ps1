@@ -18,7 +18,9 @@ function Assert-Plan($Plan)
     if ($Plan -isnot [Collections.IDictionary] -or $Plan.Ticket -cnotmatch '\APROF-[1-9]\d{0,7}\z' -or
         $Plan.Workload -cnotmatch '\AW([0-9]|1[0-5])\z' -or $Plan.Scale -cnotmatch '\A[a-zA-Z0-9]{1,16}\z' -or
         $Plan.Profile -cnotmatch '\A[a-zA-Z0-9_]{1,48}\z' -or $Plan.Binaries -isnot [Collections.IDictionary] -or
-        ($Plan.Binaries.Keys | Sort-Object) -join ',' -cnotin 'B0,C,P', 'B0,B0m,C,P')
+        $Plan.Binaries.Count -notin 3, 4 -or 'B0' -cnotin $Plan.Binaries.Keys -or
+        'P' -cnotin $Plan.Binaries.Keys -or 'C' -cnotin $Plan.Binaries.Keys -or
+        ($Plan.Binaries.Count -eq 4 -and 'B0m' -cnotin $Plan.Binaries.Keys))
     {
         throw 'Invalid ticket, workload, profile, scale or comparator set.'
     }
@@ -86,9 +88,18 @@ function Assert-Clock
     $Run.LastTick = $awake
 }
 
+function Set-Decision($Choice)
+{
+    # DoEvents may dispatch several clicks before we read the decision.
+    # A refusal overrides approval and cannot be undone by a later click.
+    if ($null -eq $Run.Decision -or $Choice -in 'Cancel', 'dismissed', 'Defer')
+    {
+        $Run.Decision = $Choice
+    }
+}
+
 function Request-Permission($Stage)
 {
-    $Run.Decision = $null
     $now = Get-Now
     $Run.ClockStart = $now
     $Run.LastTick = $Run.AwakeStart = Get-AwakeTicks
@@ -107,7 +118,13 @@ Please leave the laptop idle. Close or Cancel to stop. No answer in $PromptSecon
 "@
     if ($Plan.Scheduled) { $message += "`nFour hours per variant. Reminder confirmation required before the window." }
     $expiry = $now.AddSeconds($PromptSeconds)
-    if (!(Show-Notice $message $action)) { throw 'missed' }
+    try { $delivered = Show-Notice $message $action }
+    catch { $delivered = $false }
+    if (!$delivered)
+    {
+        Write-Trace "$Stage-missed"
+        throw 'missed'
+    }
     Write-Trace "$Stage-delivered"
     do
     {
@@ -160,6 +177,7 @@ function Wait-Window
         Assert-Available
         Wait-Tick
     }
+    Assert-Available
     Close-Notice
 }
 
@@ -237,12 +255,14 @@ function Invoke-Variant($Variant)
     $Run.Phase = 'running'
     Set-Notice "Running $Variant"
     Assert-Available
-    $start = Get-Now
-    $deadline = $start.AddSeconds($Plan.Budget)
+    Write-Trace launch-requested @{ label = $label }
+    # Trace I/O can stall. Pump cancellation and recheck the window after it.
+    Assert-Available
+    $deadline = (Get-Now).AddSeconds($Plan.Budget)
     if ($deadline -gt $Run.End) { throw 'insufficient-window' }
-    Write-Trace launch @{ label = $label }
-    $Run.Started = $true
     Start-Variant $Variant $label
+    $Run.Started = $true
+    Write-Trace launch @{ label = $label }
     do
     {
         $reason = Wait-Sample
@@ -250,8 +270,19 @@ function Invoke-Variant($Variant)
         if ((Get-Now) -gt $deadline) { throw 'variant-timeout' }
     } while ($Run.Previous.Active)
     if ((Get-VariantExitCode) -ne 0) { throw 'driver-failed' }
-    if (((Get-Now) - $start).TotalSeconds -lt ($Plan.DurationSeconds + $Plan.WarmupSeconds)) { throw 'incomplete' }
-    Write-Trace finished @{ label = $label }
+    # A lower bound on completeness only. Workload timings belong to the driver.
+    $lifetime = Get-VariantLifetime
+    if ($lifetime.TotalSeconds -lt ($Plan.DurationSeconds + $Plan.WarmupSeconds)) { throw 'incomplete' }
+    Write-Trace finished @{ label = $label; driverLifetimeMs = $lifetime.TotalMilliseconds }
+}
+
+function Stop-Observer
+{
+    if ($Run.Job) { $Run.Job.Dispose() }
+    foreach ($counter in $Run.Pages, $Run.Frequency, $Run.Limit)
+    {
+        if ($counter) { $counter.Dispose() }
+    }
 }
 
 function Invoke-Reservation($Plan)
@@ -265,6 +296,7 @@ function Invoke-Reservation($Plan)
         Previous = $null; Variant = $null; Phase = $null; Started = $false
     }
     $lease = $null
+    $blocked = $false
     $result = 'invalid'
     Write-Trace requested @{
         order = $order; seed = $Plan.Seed; budgetSeconds = $Plan.Total
@@ -294,6 +326,7 @@ function Invoke-Reservation($Plan)
             if (($Run.End - (Get-Now)).TotalSeconds -lt $Plan.Total) { throw 'insufficient-window' }
         }
         if (!(Update-Queue $lease active)) { throw 'lost-lease' }
+        $blocked = $true
         Write-Trace blocking
         while ((Get-AwakeTicks) -lt $lead)
         {
@@ -334,20 +367,31 @@ function Invoke-Reservation($Plan)
     }
     finally
     {
-        $message = 'Reservation cleanup failed. Check the gate before resuming work.'
         try
         {
             try { Stop-Observer }
             finally { if ($lease) { Exit-Queue $lease } }
-            $message = "Block $result. Reservation ended; queued work can resume."
-            $cpu = if ($Run.Previous) { ($self.TotalProcessorTime - $baseline).TotalMilliseconds }
-            if ($Run.Previous) { $self.Dispose() }
-            Write-Trace released @{ result = $result; samples = $Run.Samples; observerWallMs = $Run.ObserverMs; wrapperCpuMs = $cpu }
         }
         finally
         {
-            Close-Notice
-            Send-Release $message
+            try { Close-Notice }
+            catch { Write-Warning 'Could not close the reservation notice.' }
+        }
+        $cpu = if ($Run.Previous) { ($self.TotalProcessorTime - $baseline).TotalMilliseconds }
+        if ($Run.Previous) { $self.Dispose() }
+        $notification = 'not-owner'
+        if ($blocked)
+        {
+            try { $notification = Send-Release "Block $result. This reservation ended; queued work can resume." }
+            catch { $notification = 'failed' }
+        }
+        # The gate has no matched control series or output comparison. A valid
+        # reservation is never itself a performance or equivalence decision.
+        Write-Trace released @{
+            result = $result; notification = $notification; samples = $Run.Samples
+            observerWallMs = $Run.ObserverMs; wrapperCpuMs = $cpu
+            verdict = 'inconclusive'
+            verdictReason = if ($result -eq 'complete') { 'controls-overhead-and-parity-unverified' } else { 'invalid-block' }
         }
     }
     return $Run.Id

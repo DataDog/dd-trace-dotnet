@@ -91,8 +91,10 @@ plan. The gate never changes settings or stops unrelated work.
 all participating worktrees must have access. A global mutex serializes queue
 changes. Live file handles retain queue positions; never clear them by age.
 Windows assigns processes atomically to a kill-on-close job. The next entrant
-checks for surviving children and marks abandoned blocks invalid. On normal
-release queued commands resume and the user gets a notification.
+checks for surviving children and moves a stale lease to `<block-id>.abandoned`
+before appending a diagnostic. That marker invalidates the block even if the
+trace cannot be written. Only the wrapper that closed admission sends a release
+notification. Its delivery status is separate from the block result.
 
 Keep `<block-id>.jsonl` with every driver artifact, including failures. The
 block ID is also the reservation ID. Notice events contain only the decision,
@@ -105,20 +107,34 @@ required. Missing required sensors, gaps over two seconds, activity, competing
 load, power changes, sleep, cancellation and errors invalidate the **whole**
 block. Sampling cannot guarantee detection of sub-second interference.
 
+`launch-requested` is intent only. The wrapper rechecks cancellation, clock
+continuity and the available window before starting a process. `launch` follows
+process creation. `driverLifetimeMs` uses Windows creation and exit times to
+reject early exits; it cannot verify work done inside the driver.
+
 Only a final `released` row with `result: complete`, verified permission and
-all driver results can qualify. No automatic retry: archive invalid, missing or
+all driver results can qualify for later analysis. `result` describes the block,
+not the candidate. The gate always records `verdict: inconclusive` with
+`verdictReason`: either the block is invalid or matched controls, observer
+overhead and output parity remain unverified. A separate trial report must
+justify keep, reject or inconclusive. Less output cannot prove an exact speedup.
+
+No automatic retry: archive invalid, missing or
 partial blocks as **inconclusive**. Requeue a complete block under new labels
-and fresh permission within the trial's retry budget. Never splice fragments
-or count less output as an exact speedup. Measure observer impact separately
+and fresh permission within the trial's retry budget. Never splice fragments.
+Measure observer impact separately
 with matched controls: `observerWallMs` is sensor and trace time, `wrapperCpuMs`
 includes orchestration, `treeCpuMs` is the driver's process tree. These costs
 are not interchangeable. Compare delivery, deferral and expiry counts before
 adding any optional reminder.
 
 Test with `.\Test-Laptop.ps1 -Scratch <private-test-directory>`. It uses an
-isolated synthetic queue, fake clock, decisions and sensors, and a short
-synthetic child process. It never opens the live gate or displays a dialog.
-Live delivery, host calibration and performance remain unverified.
+isolated synthetic queue, fake clock, decisions and sensors. `Test-Recovery.ps1`
+checks actual Windows job cleanup with test-owned processes and a queued waiter
+on cancellation and owner termination. Neither script opens the live gate or
+displays a dialog. **M0 decision: keep the gate for controlled validation** based
+on synthetic consent, exclusion and recovery checks. Live delivery, host
+calibration and performance remain unverified.
 
 ## Record an implementation
 

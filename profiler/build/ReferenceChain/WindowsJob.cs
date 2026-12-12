@@ -21,11 +21,13 @@ internal static class WindowsChecks
     }
 }
 
+/// <summary>Owns the command trees associated with one queue lease.</summary>
 public sealed class WindowsJob : IDisposable
 {
     private readonly SafeFileHandle job;
     private SafeFileHandle process;
 
+    /// <summary>Creates a kill-on-close job named for the lease before launching any command.</summary>
     public WindowsJob(string id)
     {
         job = CreateJobObject(IntPtr.Zero, Name(id));
@@ -37,6 +39,7 @@ public sealed class WindowsJob : IDisposable
 
     private static string Name(string id) => @"Global\Datadog.ReferenceChain." + id;
 
+    /// <summary>Checks for surviving job members before recovering an abandoned lease.</summary>
     public static bool HasChildren(string id)
     {
         using var existing = OpenJobObject(4 /* JOB_OBJECT_QUERY */, false, Name(id));
@@ -49,6 +52,7 @@ public sealed class WindowsJob : IDisposable
         return Read(existing).Active != 0;
     }
 
+    /// <summary>Returns cumulative accounting. Active reaches zero only after the entire tree exits.</summary>
     public Accounting Read() => Read(job);
 
     private static Accounting Read(SafeFileHandle handle)
@@ -57,12 +61,14 @@ public sealed class WindowsJob : IDisposable
         return info;
     }
 
+    /// <summary>Reads the most recently started root's status after it exits.</summary>
     public uint ExitCode()
     {
         Check(GetExitCodeProcess(process, out var code));
         return code;
     }
 
+    /// <summary>Waits only for the root. Check Read().Active before releasing shared work.</summary>
     public bool WaitForRoot(uint milliseconds)
     {
         var result = WaitForSingleObject(process, milliseconds);
@@ -70,12 +76,18 @@ public sealed class WindowsJob : IDisposable
         return result == 0;
     }
 
-    // Supply the job at creation: even a wrapper crash between creation and return
-    // cannot leave an unassigned child. Never evaluate the command in a shell.
+    /// <summary>Returns creation-to-exit time for a finished root, excluding polling delays.</summary>
+    public TimeSpan RootLifetime()
+    {
+        Check(GetProcessTimes(process, out var created, out var exited, out _, out _));
+        return TimeSpan.FromTicks(exited - created);
+    }
+
+    /// <summary>Starts a root directly in this job. Wait for the previous tree to exit before reusing the job.</summary>
     public void Start(string executable, string[] arguments, string directory)
     {
         var command = new StringBuilder(Quote(executable));
-        foreach (var argument in arguments)
+        foreach (var argument in arguments ?? [])
         {
             command.Append(' ').Append(Quote(argument));
         }
@@ -121,6 +133,7 @@ public sealed class WindowsJob : IDisposable
             m.Groups[1].Value + m.Groups[1].Value + (m.Groups[2].Length == 0 ? "" : "\\\"")) + "\"";
     }
 
+    /// <summary>Terminates and drains all surviving job members, including descendants, then closes the handles.</summary>
     public void Dispose()
     {
         try
@@ -172,6 +185,8 @@ public sealed class WindowsJob : IDisposable
     [DllImport("kernel32", SetLastError = true)]
     private static extern bool GetExitCodeProcess(SafeFileHandle process, out uint code);
     [DllImport("kernel32", SetLastError = true)]
+    private static extern bool GetProcessTimes(SafeFileHandle process, out long creation, out long exit, out long kernel, out long user);
+    [DllImport("kernel32", SetLastError = true)]
     private static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr bytes);
     [DllImport("kernel32", SetLastError = true)]
     private static extern bool UpdateProcThreadAttribute(IntPtr list, int flags, nint key, IntPtr value, nint size, IntPtr old, IntPtr returned);
@@ -182,10 +197,12 @@ public sealed class WindowsJob : IDisposable
                                              IntPtr environment, string directory, ref StartupInfo startup, out Child child);
 }
 
+/// <summary>Provides local session checks and host samples for one reservation.</summary>
 public sealed class WindowsHostObserver
 {
     private uint lastActivity;
 
+    /// <summary>Checks for the active console desktop before showing or acting on a notice.</summary>
     public static bool Interactive()
     {
         using var current = Process.GetCurrentProcess();
@@ -212,7 +229,10 @@ public sealed class WindowsHostObserver
         }
     }
 
-    // Compare opaque activity markers in memory. No input events or values are read.
+    /// <summary>
+    /// Discard the first result to establish a baseline. Subsequent calls compare
+    /// opaque activity markers in memory without reading input events or values.
+    /// </summary>
     public bool ActivityChanged()
     {
         var marker = new Activity { Size = 8 };
@@ -222,11 +242,16 @@ public sealed class WindowsHostObserver
         return changed;
     }
 
+    /// <summary>Samples host counters, power state and memory during cooling and execution.</summary>
     public static Sensors Sample()
     {
         Check(GetSystemTimes(out var idle, out var kernel, out var user));
         Check(GetSystemPowerStatus(out var power));
-        Check(PowerGetActiveScheme(IntPtr.Zero, out var scheme) == 0);
+        var status = PowerGetActiveScheme(IntPtr.Zero, out var scheme);
+        if (status != 0)
+        {
+            throw new Win32Exception((int)status);
+        }
         try
         {
             var memory = new Memory { Size = Marshal.SizeOf<Memory>() };
@@ -240,6 +265,7 @@ public sealed class WindowsHostObserver
         }
     }
 
+    /// <summary>Reads awake time in 100 ns units for detecting sleep and enforcing the lead time.</summary>
     public static long AwakeTicks()
     {
         Check(QueryUnbiasedInterruptTime(out var awake));

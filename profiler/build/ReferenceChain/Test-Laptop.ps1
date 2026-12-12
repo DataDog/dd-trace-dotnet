@@ -12,6 +12,7 @@ $testId = New-QueueId
 $root = Join-Path $Scratch "synthetic-$testId"
 $Gate = @{ Root = $root; Queue = (Join-Path $root 'queue'); Mutex = "Local\test-$testId" }
 $null = [IO.Directory]::CreateDirectory($Gate.Queue)
+& "$PSScriptRoot\Test-Recovery.ps1" -Scratch $root
 
 function Assert($Condition, $Message)
 {
@@ -49,6 +50,19 @@ Assert ((Get-Content "$root\$($a.Id).jsonl" | ConvertFrom-Json).event -eq 'orpha
 Exit-Queue $test
 Exit-Queue $b
 
+$orphan = Enter-Queue (New-QueueId)
+Assert (Update-Queue $orphan active) 'simulate owner of locked trace'
+$locked = [IO.File]::Open("$root\$($orphan.Id).jsonl", 'CreateNew', 'Write', 'None')
+try
+{
+    $orphan.Stream.Dispose()
+    $waiting = Enter-Queue (New-QueueId) -Local
+    Assert (Update-Queue $waiting local) 'orphan trace failure cannot wedge admission'
+    Assert ([IO.File]::Exists("$root\$($orphan.Id).abandoned")) 'durable invalidation despite trace failure'
+    Exit-Queue $waiting
+}
+finally { $locked.Dispose() }
+
 # Exercise atomic job assignment with a synthetic executable, never a workload.
 $jobId = New-QueueId
 $job = [ReferenceChain.WindowsJob]::new($jobId)
@@ -57,6 +71,7 @@ try
     $job.Start((Join-Path $PSHOME 'pwsh.exe'), @('-NoProfile', '-NonInteractive', '-Command', 'exit 17'), $root)
     Assert ($job.WaitForRoot(30000)) 'synthetic process timeout'
     Assert ($job.ExitCode() -eq 17 -and $job.Read().Processes -eq 1) 'job accounting and exit status'
+    Assert ($job.RootLifetime().Ticks -gt 0) 'actual process lifetime'
 }
 finally { $job.Dispose() }
 Assert (![ReferenceChain.WindowsJob]::HasChildren($jobId)) 'job released'
@@ -74,13 +89,34 @@ function New-Plan
     }
 }
 
-function Wait-Tick { $sim.Now++ }
+$trace = ${function:Write-Trace}
+function Write-Trace($Event, $Data = @{}, $Id = $Run.Id)
+{
+    & $trace $Event $Data $Id
+    if ($Event -eq 'requested') { $sim.Id = $Id }
+    if ($Event -eq 'launch-requested')
+    {
+        switch ($sim.Case)
+        {
+            'write-stall' { $sim.Now += 3 }
+            'write-cancel' { Set-Decision Cancel }
+            'write-session' { $sim.SessionChanged = $true }
+            'write-expired' { $Run.End = Get-Now }
+            'write-short' { $Run.End = (Get-Now).AddSeconds($Plan.Budget - 1) }
+        }
+    }
+}
+function Wait-Tick
+{
+    $sim.Now++
+    if ($sim.Case -eq 'slot') { $sim.Now += 150 }
+}
 function Get-AwakeTicks
 {
     if ($sim.Case -eq 'lead-sleep' -and $sim.Now -gt 20) { return 200000000L }
     return $sim.Now * 10000000L
 }
-function Test-Interactive { !($sim.Case -eq 'session' -and $sim.Now -ge 1) }
+function Test-Interactive { !$sim.SessionChanged -and !($sim.Case -eq 'session' -and $sim.Now -ge 1) }
 function Show-Notice($Text, $Action)
 {
     $sim.Action = $Action
@@ -88,6 +124,7 @@ function Show-Notice($Text, $Action)
     $sim.Shown = $sim.Now
     $sim.Text = $Text
     $sim.Id = $Run.Id
+    if ($sim.Case -eq 'delivery-error') { throw 'Private host details: do not log' }
     return $sim.Case -ne 'missing' -and !($sim.Case -eq 'missed-reminder' -and $sim.Prompts -eq 2)
 }
 function Read-Decision
@@ -103,15 +140,24 @@ function Read-Decision
             'silence' { return }
             'expired' { $sim.Now += 30 }
             'malformed' { return 'yes' }
+            'approve-cancel' { Set-Decision $sim.Action; Set-Decision Cancel; Set-Decision $sim.Action; return $Run.Decision }
+            'approve-close' { Set-Decision $sim.Action; Set-Decision dismissed; return $Run.Decision }
         }
         return $sim.Action
     }
+    if ($sim.Case -eq 'reminder-boundary' -and $sim.Now -eq 180) { return 'Cancel' }
     if ($sim.Case -eq 'lead' -and $sim.Now -eq 30) { return 'Cancel' }
-    if ($sim.Case -in 'cancel', 'window' -and $sim.Starts -ge 1) { return 'Cancel' }
+    if ($sim.Case -in 'cancel', 'window', 'popup-cancel' -and $sim.Starts -ge 1) { return 'Cancel' }
+    return $Run.Decision
 }
 function Set-Notice($Text) {}
 function Close-Notice {}
-function Send-Release($Message) { $sim.Released++ }
+function Send-Release($Message)
+{
+    $sim.Released++
+    if ($sim.Case -in 'popup-cancel', 'popup-complete') { throw 'Private host details: do not log' }
+    return 'sent'
+}
 function New-Observer { $sim.Observed = $sim.Now }
 function Stop-Observer { $sim.Stopped++ }
 function Read-Sensors
@@ -127,7 +173,8 @@ function Read-Sensors
     if ($sim.Case -eq 'between' -and !$running -and $sim.Starts) { $sample.Busy += 1000000 }
     if ($running)
     {
-        $sim.Tree += 9000000
+        # Less simulated output also consumes less CPU, even without an optimization.
+        $sim.Tree += 3000000 * $sim.Output[$Run.Variant]
         $sample.Cpu = $sample.Busy = $sim.Tree
         if ($sim.Now -lt $sim.Launch + 3) { $sample.Active = 1 }
         if ($sim.Starts -eq 2)
@@ -154,17 +201,35 @@ function Start-Variant($Variant, $Label)
     $sim.Starts++
     $sim.Launch = $sim.Now
     $sim.Labels += $Label
+    $sim.Output[$Variant] = if ($sim.Case -eq 'reduced' -and $Variant -eq 'C') { 1 } else { 3 }
 }
 function Get-VariantExitCode { if ($sim.Case -eq 'exit') { return 1 }; return 0 }
+function Get-VariantLifetime
+{
+    if ($sim.Case -eq 'early' -and $sim.Starts -eq 2) { return [timespan]::FromSeconds(2.1) }
+    [timespan]::FromSeconds($sim.Now - $sim.Launch)
+}
+
+function Assert-Order($Events, $Expected, $Starts)
+{
+    $last = -1
+    foreach ($name in $Expected)
+    {
+        $index = $Events.IndexOf($name)
+        Assert ($index -gt $last -and @($Events -ceq $name).Count -eq 1) "missing, repeated or out of order: $name"
+        $last = $index
+    }
+    Assert ($Events.IndexOf('launch') -gt $last -and @($Events -eq 'launch').Count -eq $Starts) 'launch after exclusive access'
+}
 
 function Test-Case($Case, $Expected, $Starts = 0)
 {
     $sim = @{
         Case = $Case; Now = 0; Starts = 0; Tree = 0L; Stopped = 0; Released = 0
-        Prompts = 0; Labels = @(); Observed = 0
+        Prompts = 0; Labels = @(); Observed = 0; Output = @{}; SessionChanged = $false
     }
     $plan = New-Plan | ConvertTo-Json | ConvertFrom-Json -AsHashtable -DateKind String
-    if ($Case -in 'window', 'missed-reminder')
+    if ($Case -in 'window', 'missed-reminder', 'reminder-boundary', 'slot')
     {
         $plan.Profile = 'S1'
         $plan.DurationSeconds = 14400
@@ -176,36 +241,68 @@ function Test-Case($Case, $Expected, $Starts = 0)
         $local = Enter-Queue (New-QueueId) -Local
         Assert (Update-Queue $local local) 'active local build'
     }
+    if ($Case -eq 'slot')
+    {
+        $other = Enter-Queue (New-QueueId)
+        Assert (Update-Queue $other active) 'another owner closes admission'
+    }
     $failure = ''
-    try { $null = Invoke-Reservation $plan }
+    try { $id = Invoke-Reservation $plan }
     catch { $failure = $_.Exception.Message }
-    finally { if ($Case -eq 'drain') { Exit-Queue $local } }
-    Assert ($sim.ContainsKey('Id')) "$Case did not reach notice: $failure"
+    finally
+    {
+        if ($Case -eq 'drain') { Exit-Queue $local }
+        if ($Case -eq 'slot') { Exit-Queue $other }
+    }
+    Assert ($sim.ContainsKey('Id')) "$Case did not reach request: $failure"
     $raw = Get-Content "$root\$($sim.Id).jsonl"
     $rows = @($raw | ConvertFrom-Json)
     $events = $rows.event
-    Assert ($sim.Stopped -eq 1 -and $sim.Released -eq 1 -and $events[-1] -eq 'released') "$Case release"
+    Assert ($sim.Stopped -eq 1 -and $events[-1] -eq 'released') "$Case release"
+    Assert ($sim.Released -eq [int]('blocking' -in $events)) "$Case only the owner notifies release"
+    if ($Case -like 'popup-*') { Assert ($rows[-1].notification -eq 'failed') 'popup failure recorded' }
+    if ($Case -eq 'slot') { Assert ($rows[-1].notification -eq 'not-owner' -and !$sim.Prompts) 'no false release' }
+    if ($Case -eq 'delivery-error') { Assert ('notice-missed' -in $events) 'failed notice delivery' }
+    if ($Case -eq 'missed-reminder') { Assert ('reminder-missed' -in $events) 'failed reminder delivery' }
+    if ($Case -eq 'reminder-boundary') { Assert ($sim.Prompts -eq 1) 'no reminder after cancellation' }
+    if ($Case -like 'approve-*')
+    {
+        Assert ('notice-accepted' -notin $events -and 'blocking' -notin $events) 'refusal must win in the same message cycle'
+    }
+    Assert ($rows[-1].verdict -eq 'inconclusive') 'reservation is not a performance verdict'
     Assert ($sim.Starts -eq $Starts) "$Case launched $($sim.Starts): $failure"
     Assert (@(Get-Queue).Count -eq 0) "$Case leaked lease"
     Assert (!($raw -match 'Private host details')) 'no exception text in trace'
     if ($Expected -eq 'complete')
     {
-        Assert (!$failure -and $rows[-1].result -eq 'complete') "$Case $failure"
+        Assert (!$failure -and $rows[-1].result -eq 'complete' -and $id -eq $sim.Id) "$Case $failure"
+        Assert ($rows[-1].verdictReason -eq 'controls-overhead-and-parity-unverified') 'missing performance evidence'
+        if ($Case -eq 'reduced')
+        {
+            $samples = $rows | Where-Object event -eq sample
+            $baseline = ($samples | Where-Object variant -eq B0 | Measure-Object treeCpuMs -Sum).Sum
+            $candidate = ($samples | Where-Object variant -eq C | Measure-Object treeCpuMs -Sum).Sum
+            Assert ($candidate -lt $baseline) 'reduced output lowers recorded candidate CPU'
+            Assert ($sim.Output.C -lt $sim.Output.B0 -and $rows[-1].verdict -ne 'keep') 'less output cannot prove an exact speedup'
+        }
         Assert (($sim.Labels | Sort-Object -Unique).Count -eq 4) 'unique labels'
         Assert ($sim.Observed -eq 61 -and $sim.Prompts -eq 1) 'one acknowledgement and 60-second lead'
-        Assert ($events.IndexOf('notice-accepted') -lt $events.IndexOf('blocking')) 'acknowledgement before blocking'
+        Assert-Order $events @('notice-delivered', 'notice-accepted', 'blocking', 'exclusive') $Starts
         $launches = @($rows | Where-Object event -eq launch)
         $first = if ($Case -eq 'cool') { 130 } else { 121 }
         Assert (([datetimeoffset]$launches[0].utc - $epoch).TotalSeconds -eq $first) 'continuous quiet before launch'
         Assert ($rows[-1].samples -ge 252 -and $rows[-1].observerWallMs -gt 0) 'observer costs'
         $control = ($rows | Where-Object event -eq sample | Measure-Object -Property treeCpuMs -Sum).Sum
-        Assert ($control -eq 10800) 'synthetic process CPU separate from observer'
+        $expectedCpu = if ($Case -eq 'reduced') { 9000 } else { 10800 }
+        Assert ($control -eq $expectedCpu) 'synthetic process CPU separate from observer'
         Write-Host "Synthetic tree CPU: $control ms; observer wall: $($rows[-1].observerWallMs) ms; wrapper CPU: $($rows[-1].wrapperCpuMs) ms"
     }
     else
     {
         Assert ($failure -like "Inconclusive: $Expected *" -and $rows[-1].result -eq 'invalid') "$Case $failure"
         Assert ($rows[-2].reason -eq $Expected) "$Case invalid reason"
+        Assert ($rows[-1].verdictReason -eq 'invalid-block') 'invalid block reason'
+        if ($Case -like 'write-*') { Assert ('launch-requested' -in $events -and 'launch' -notin $events) 'recheck after trace' }
         if ('notice-accepted' -notin $events -and 'reminder-accepted' -notin $events)
         {
             Assert ('blocking' -notin $events) "$Case must not block"
@@ -213,6 +310,7 @@ function Test-Case($Case, $Expected, $Starts = 0)
     }
     if ($Case -eq 'window')
     {
+        Assert-Order $events @('schedule-delivered', 'schedule-accepted', 'reminder-delivered', 'reminder-accepted', 'blocking', 'exclusive') $Starts
         Assert ($sim.Prompts -eq 2 -and $sim.Observed -eq 300 -and $sim.Text.Contains('Four hours')) 'S1 timing'
         Assert (([datetimeoffset]($rows | Where-Object event -eq blocking).utc - $epoch).TotalSeconds -eq 300) 'no early S1 blocking'
     }
@@ -220,8 +318,13 @@ function Test-Case($Case, $Expected, $Starts = 0)
 }
 
 Test-Case normal complete 4
+Test-Case reduced complete 4
+Test-Case popup-complete complete 4
 Test-Case cool complete 4
 Test-Case missing missed
+Test-Case delivery-error missed
+Test-Case approve-cancel cancelled
+Test-Case approve-close deferred
 Test-Case close deferred
 Test-Case defer deferred
 Test-Case malformed deferred
@@ -234,6 +337,12 @@ Test-Case lead-sleep sleep-or-monitor-gap
 Test-Case drain drain-timeout
 Test-Case hot cooling-timeout
 Test-Case cancel cancelled-or-session-changed 1
+Test-Case popup-cancel cancelled-or-session-changed 1
+Test-Case write-stall sleep-or-monitor-gap
+Test-Case write-cancel cancelled-or-session-changed
+Test-Case write-session cancelled-or-session-changed
+Test-Case write-expired deadline
+Test-Case write-short insufficient-window
 Test-Case exit driver-failed 1
 Test-Case cpu competing-load 2
 Test-Case between competing-load 1
@@ -245,11 +354,18 @@ Test-Case power power 2
 Test-Case lost unavailable 2
 Test-Case sleep sleep-or-monitor-gap 2
 Test-Case short incomplete 2
+Test-Case early incomplete 2
 Test-Case timeout variant-timeout 2
 Test-Case window cancelled-or-session-changed 1
 Test-Case missed-reminder missed
+Test-Case reminder-boundary cancelled-or-session-changed
+Test-Case slot missed-slot
 
 foreach ($change in @(
+    @{ Binaries = @{ 'B0,C,P' = $PSCommandPath } },
+    @{ Binaries = @{ 'B0,B0m' = $PSCommandPath; P = $PSCommandPath; C = $PSCommandPath } },
+    @{ Binaries = @{ B0 = $PSCommandPath; P = $PSCommandPath; c = $PSCommandPath } },
+    @{ Binaries = @{ B0 = $PSCommandPath; P = $PSCommandPath; C = (Join-Path $root 'missing.dll') } },
     @{ Seed = -1 }, @{ CoolingSeconds = 60 }, @{ Ticket = "PROF-1`n" }, @{ Workload = 'W16' },
     @{ Binaries = @{ C = 'missing' } }, @{ DurationSeconds = '2' }, @{ Driver = 'relative.ps1' },
     @{ Profile = 'S1'; DurationSeconds = 14400; StartUtc = '2030-01-01T00:05:00Z'; EndUtc = '2030-01-01T00:06:00Z' }
@@ -258,7 +374,21 @@ foreach ($change in @(
     $bad = New-Plan
     foreach ($key in $change.Keys) { $bad[$key] = $change[$key] }
     $rejected = $false
-    try { Assert-Plan $bad } catch { $rejected = $true }
+    try { Assert-Plan $bad }
+    catch
+    {
+        $rejected = $true
+        # A lone C is a malformed comparison, even when its path is also bad.
+        # Only a valid comparator set should reach the file checks.
+        if ($bad.Binaries['C'] -eq 'missing')
+        {
+            Assert ($_.Exception.Message -like '*comparator set*') 'reject lone candidate before inspecting its path'
+        }
+        if ($bad.Binaries['C'] -eq (Join-Path $root 'missing.dll'))
+        {
+            Assert ($_.Exception.Message -like '*prepared files*') 'missing file in a valid comparator set'
+        }
+    }
     Assert $rejected "invalid plan: $($change.Keys)"
 }
 Write-Host "Synthetic tests passed. Traces: $root"
