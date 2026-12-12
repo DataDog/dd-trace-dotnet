@@ -196,7 +196,7 @@ inline bool LooksLikeValidSeriesCount(ptrdiff_t count, SIZE_T objectSize)
 // callback: invoked for each non-null reference found, with
 // (slotAddress, refAddress, offsetFromObject).
 template <typename TCallback>
-inline void EnumerateObjectRefs(ClassID classID, uintptr_t objectAddress, SIZE_T objectSize, TCallback&& callback)
+inline void EnumerateObjectRefs(ClassID classID, uintptr_t objectAddress, SIZE_T objectSize, TCallback&& callback, uint64_t* slots = nullptr)
 {
     auto* mt = reinterpret_cast<const ptrdiff_t*>(classID);
     ptrdiff_t seriesCount = mt[-1];
@@ -243,6 +243,10 @@ inline void EnumerateObjectRefs(ClassID classID, uintptr_t objectAddress, SIZE_T
         {
             auto* slot = rangeStart + j;
             uintptr_t refValue = *slot;
+            if (slots != nullptr)
+            {
+                ++*slots;
+            }
             if (refValue != 0)
             {
                 ULONG refOffset = static_cast<ULONG>(s.offset + j * sizeof(void*));
@@ -259,7 +263,7 @@ inline void EnumerateObjectRefs(ClassID classID, uintptr_t objectAddress, SIZE_T
 //   callback: invoked for each non-null reference found, with
 //             (slotAddress, refAddress, offsetFromObject).
 template <typename TCallback>
-inline void EnumerateVTArrayRefs(ClassID arrayClassID, uintptr_t arrayAddress, uint64_t totalElements, TCallback&& callback)
+inline void EnumerateVTArrayRefs(ClassID arrayClassID, uintptr_t arrayAddress, uint64_t totalElements, TCallback&& callback, uint64_t* slots = nullptr)
 {
     auto* mt = reinterpret_cast<const ptrdiff_t*>(arrayClassID);
     ptrdiff_t seriesCount = mt[-1];
@@ -307,6 +311,10 @@ inline void EnumerateVTArrayRefs(ClassID arrayClassID, uintptr_t arrayAddress, u
             {
                 auto* slot = cur;
                 uintptr_t refValue = *cur;
+                if (slots != nullptr)
+                {
+                    ++*slots;
+                }
                 if (refValue != 0)
                 {
                     ULONG refOffset = static_cast<ULONG>(

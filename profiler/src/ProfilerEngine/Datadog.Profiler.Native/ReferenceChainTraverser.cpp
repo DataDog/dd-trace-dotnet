@@ -17,12 +17,14 @@ ReferenceChainTraverser::ReferenceChainTraverser(
     TypeReferenceTree& tree,
     InlineVTCache& inlineVTCache,
     size_t visitedMemoryLimitBytes,
-    bool benchmarkEnabled)
+    bool benchmarkEnabled,
+    ReferenceChainDiagnostics::StorageTracker* storage)
     : _pCorProfilerInfo(pCorProfilerInfo),
       _pFrameStore(pFrameStore),
       _tree(tree),
       _inlineVTCache(inlineVTCache),
-      _visited(visitedMemoryLimitBytes, benchmarkEnabled),
+      _storage(storage),
+      _visited(visitedMemoryLimitBytes, benchmarkEnabled, storage),
       _objectsTraversed(0),
       _rootsProcessed(0),
       _benchmarkStats(benchmarkEnabled ? std::make_unique<BenchmarkStats>() : nullptr)
@@ -59,7 +61,7 @@ void ReferenceChainTraverser::TraverseFromSingleRoot(const RootInfo& root)
     {
         objectsBefore = _objectsTraversed;
         edgesBefore = GetBenchmarkEdgeCount();
-        benchmarkStart = OpSysTools::GetHighPrecisionTimestamp();
+        benchmarkStart = ReferenceChainDiagnostics::Now();
     }
 
     // The guards below only recover from memory access faults. Anything else -- a
@@ -80,7 +82,8 @@ void ReferenceChainTraverser::TraverseFromSingleRoot(const RootInfo& root)
 
     if (_benchmarkStats != nullptr)
     {
-        auto duration = OpSysTools::GetHighPrecisionTimestamp() - benchmarkStart;
+        auto duration = ReferenceChainDiagnostics::Now() - benchmarkStart;
+        _benchmarkStats->walk += duration;
         uint64_t durationNs = static_cast<uint64_t>(duration.count());
         uint64_t objects = _objectsTraversed - objectsBefore;
         uint64_t edges = GetBenchmarkEdgeCount() - edgesBefore;
@@ -158,11 +161,20 @@ void ReferenceChainTraverser::SeedRoot(const RootInfo& root)
 {
     _rootCategoryCounts[static_cast<int>(root.category)]++;
 
-    TypeTreeNode* rootNode = _tree.AddRoot(root.classID, root.category, root.fieldName);
+    TypeTreeNode* rootNode = _tree.AddRoot(root.classID, root.category, root.fieldName, _storage);
+    if (_benchmarkStats)
+    {
+        _benchmarkStats->acceptedRoots++;
+    }
 
     _visited.ClearForRoot();
     _traversalStack.clear();
+    auto capacity = _traversalStack.capacity();
     _traversalStack.reserve(_traversalStackHighWatermark);
+    if (_storage && capacity != _traversalStack.capacity())
+    {
+        RecordVectorGrowth(capacity * sizeof(TraversalFrame));
+    }
 
     if (_visited.TryMarkFirstVisit(root.address) == VisitedAddressBitmap::VisitResult::CapacityExceeded)
     {
@@ -343,6 +355,29 @@ uint64_t ReferenceChainTraverser::GetBenchmarkEdgeCount() const
            _benchmarkStats->revisitReferences;
 }
 
+void ReferenceChainTraverser::RecordVectorGrowth(size_t oldBytes)
+{
+    _storage->current.vectors = _traversalStack.capacity() * sizeof(TraversalFrame)
+                              + _dimSizesScratch.capacity() * sizeof(ULONG32)
+                              + _dimBoundsScratch.capacity() * sizeof(int);
+    _storage->Observe(oldBytes);
+}
+
+void ReferenceChainTraverser::WriteDiagnostics(std::ostream& out) const
+{
+    if (_benchmarkStats)
+    {
+        out << ",\"acceptedRoots\":" << _benchmarkStats->acceptedRoots << ",\"slots\":" << _benchmarkStats->slots
+            << ",\"edges\":" << _benchmarkStats->edges << ",\"depthLoss\":" << _benchmarkStats->depthLoss
+            << ",\"faults\":" << _faultCount << ",\"stopReason\":" << static_cast<int>(_stopReason)
+            << ",\"layoutTrusted\":" << (_gcDescTrusted ? "true" : "false")
+            << ",\"bitmapPages\":" << _visited.GetAllocatedPageCount()
+            << ",\"heapPageSpanBytes\":" << _visited.GetHeapPageSpanBytes()
+            << ",\"bitmapIndexCapacity\":" << _visited.GetPageIndexCapacity()
+            << ",\"bitmapCapHits\":" << _visited.GetCapacityExceededCount();
+    }
+}
+
 void ReferenceChainTraverser::LogStats() const
 {
     // avoid calculation overhead when debug logging is not enabled
@@ -513,6 +548,10 @@ void ReferenceChainTraverser::DrainTraversalStack()
 
         if (frame.depth > MaxTreeDepth)
         {
+            if (_benchmarkStats)
+            {
+                _benchmarkStats->depthLoss++;
+            }
             continue;
         }
 
@@ -595,7 +634,7 @@ void ReferenceChainTraverser::DrainTraversalStack()
 #endif
                         ProcessDiscoveredRef(refAddr, frame.treeNode, frame.depth);
                     }
-                });
+                }, _benchmarkStats ? &_benchmarkStats->slots : nullptr);
         }
         else
         {
@@ -613,7 +652,7 @@ void ReferenceChainTraverser::DrainTraversalStack()
 
                     InlineVTOwner owner = GetInlineValueTypeOwner(frame.treeNode, frame.depth, offset, *vtInfo);
                     ProcessDiscoveredRef(refAddr, owner.node, owner.depth);
-                });
+                }, _benchmarkStats ? &_benchmarkStats->slots : nullptr);
         }
     }
 }
@@ -653,8 +692,18 @@ void ReferenceChainTraverser::EnqueueValueTypeArrayChildren(
     }
     else
     {
+        auto sizes = _dimSizesScratch.capacity();
         _dimSizesScratch.resize(rank);
+        if (_storage && sizes != _dimSizesScratch.capacity())
+        {
+            RecordVectorGrowth(sizes * sizeof(ULONG32));
+        }
+        auto bounds = _dimBoundsScratch.capacity();
         _dimBoundsScratch.resize(rank);
+        if (_storage && bounds != _dimBoundsScratch.capacity())
+        {
+            RecordVectorGrowth(bounds * sizeof(int));
+        }
         dimensionSizes = _dimSizesScratch.data();
         dimensionLowerBounds = _dimBoundsScratch.data();
     }
@@ -700,7 +749,7 @@ void ReferenceChainTraverser::EnqueueValueTypeArrayChildren(
             }
 
             ProcessDiscoveredRef(refAddr, currentNode, depth);
-        });
+        }, _benchmarkStats ? &_benchmarkStats->slots : nullptr);
 }
 
 void ReferenceChainTraverser::AddInlineValueTypeInstances(TypeTreeNode* currentNode, const InlineVTCache::InlineVTInfo& vtInfo)
@@ -708,7 +757,7 @@ void ReferenceChainTraverser::AddInlineValueTypeInstances(TypeTreeNode* currentN
     for (const auto& field : vtInfo.fields)
     {
         ClassID vtClassID = field.classID;
-        TypeTreeNode* vtNode = currentNode->GetOrCreateChild(vtClassID);
+        TypeTreeNode* vtNode = currentNode->GetOrCreateChild(vtClassID, _storage);
         vtNode->AddInstance();
 
         const InlineVTCache::InlineVTInfo* nestedInfo = GetInlineVTInfoCached(vtClassID);
@@ -739,7 +788,7 @@ ReferenceChainTraverser::InlineVTOwner ReferenceChainTraverser::GetInlineValueTy
             continue;
         }
 
-        TypeTreeNode* vtNode = currentNode->GetOrCreateChild(field.classID);
+        TypeTreeNode* vtNode = currentNode->GetOrCreateChild(field.classID, _storage);
 
         const InlineVTCache::InlineVTInfo* nestedInfo = GetInlineVTInfoCached(field.classID);
         if (nestedInfo != nullptr)
@@ -860,6 +909,10 @@ bool ReferenceChainTraverser::TryGetClassIDForFirstVisit(uintptr_t objectAddress
 
 bool ReferenceChainTraverser::ProcessDiscoveredRef(uintptr_t refAddress, TypeTreeNode* parentNode, uint32_t depth)
 {
+    if (_benchmarkStats)
+    {
+        _benchmarkStats->edges++;
+    }
     if (!_gcDescTrusted || (_stopReason != TraversalStopReason::None))
     {
         if (_benchmarkStats != nullptr)
@@ -887,7 +940,7 @@ bool ReferenceChainTraverser::ProcessDiscoveredRef(uintptr_t refAddress, TypeTre
             return false;
         }
 
-        TypeTreeNode* childNode = parentNode->GetOrCreateChild(targetClassID);
+        TypeTreeNode* childNode = parentNode->GetOrCreateChild(targetClassID, _storage);
         childNode->AddInstance();
 
         if (!GCDesc::ContainsGCPointers(targetClassID))
@@ -928,7 +981,7 @@ bool ReferenceChainTraverser::ProcessDiscoveredRef(uintptr_t refAddress, TypeTre
 
     if (targetClassID != 0)
     {
-        TypeTreeNode* childNode = parentNode->GetOrCreateChild(targetClassID);
+        TypeTreeNode* childNode = parentNode->GetOrCreateChild(targetClassID, _storage);
         childNode->AddInstance();
     }
 
@@ -944,7 +997,12 @@ void ReferenceChainTraverser::PushTraversalFrameIfScannable(
 {
     if (layoutSize != 0 && GCDesc::ContainsGCPointers(classID))
     {
+        auto capacity = _traversalStack.capacity();
         _traversalStack.push_back({objectAddress, treeNode, depth, classID, layoutSize});
+        if (_storage && capacity != _traversalStack.capacity())
+        {
+            RecordVectorGrowth(capacity * sizeof(TraversalFrame));
+        }
     }
 }
 

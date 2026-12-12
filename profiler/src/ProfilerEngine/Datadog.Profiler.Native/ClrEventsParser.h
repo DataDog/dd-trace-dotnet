@@ -365,6 +365,7 @@ private:
     IGCDumpListener* _pGCDumpListener = nullptr;
     bool _skipReferenceChain = false;
     bool _skipGcLifecycleEvents = false;
+    std::optional<ReferenceChainDiagnostics::Suspension> _diagnosticSuspension;
 
     template <typename... Args>
     void LogGcEvent(Args const&... args);

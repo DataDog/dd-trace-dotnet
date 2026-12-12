@@ -223,6 +223,9 @@
     <ClCompile Include="InlineVTCacheTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="ReferenceChainDiagnosticsTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="ReferenceChainTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>

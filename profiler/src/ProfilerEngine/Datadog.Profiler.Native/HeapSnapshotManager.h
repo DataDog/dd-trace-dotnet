@@ -119,6 +119,8 @@ protected:
         uint32_t memPressure) override;
 
     // inherited via IGCDumpListener
+    void OnDiagnosticRestart(int32_t number, std::optional<ReferenceChainDiagnostics::Pause> pause) override;
+    void OnDiagnosticStaticBatch() override;
     void OnBulkNodes(
         uint32_t index,
         uint32_t count,
@@ -154,6 +156,7 @@ private:
         }
     };
 
+    struct HandlerTimer;
     struct ReferenceChainBenchmarkStats
     {
         std::array<uint64_t, RootCategoryCount> observedRoots{};
@@ -165,9 +168,46 @@ private:
         uint64_t sizeLookupFailed = 0;
         uint64_t rootGetClassFromObjectCalls = 0;
         std::unordered_set<uintptr_t> rootAddresses;
+        uint64_t dumpId = 0;
+        int32_t gcNumber = -1;
+        bool histogramOnly = false;
+        uint64_t nodeBatches = 0;
+        uint64_t edgeBatches = 0;
+        uint64_t rootBatches = 0;
+        uint64_t staticBatches = 0;
+        uint64_t runtimeEdges = 0;
+        ReferenceChainDiagnostics::Time start{};
+        ReferenceChainDiagnostics::Handlers handlers;
+        std::optional<ReferenceChainDiagnostics::Time> cpu;
+        std::optional<ReferenceChainDiagnostics::Pause> pause;
+        ReferenceChainDiagnostics::StorageTracker storage;
 
-        void Reset()
+        void ObserveRoot(uintptr_t address)
         {
+            auto buckets = rootAddresses.bucket_count();
+            if (rootAddresses.insert(address).second)
+            {
+                storage.Insert(storage.current.rootIndex, rootAddresses, buckets);
+            }
+            else
+            {
+                duplicateAddresses++;
+            }
+        }
+
+        void Reset(size_t histogramBuckets, size_t treeBuckets)
+        {
+            dumpId++;
+            gcNumber = -1;
+            nodeBatches = edgeBatches = rootBatches = staticBatches = runtimeEdges = 0;
+            handlers = {};
+            cpu = 0ns;
+            pause.reset();
+            storage = {};
+            storage.current.histogram = histogramBuckets * sizeof(void*);
+            storage.current.tree = treeBuckets * sizeof(void*);
+            storage.current.rootIndex = rootAddresses.bucket_count() * sizeof(void*);
+            storage.Observe();
             observedRoots.fill(0);
             traversalCalls = 0;
             duplicateAddresses = 0;
@@ -191,7 +231,8 @@ private:
     void StartGCDump();
     void OnEndGCDump();
     void CleanupSession();
-    void StartAsyncSnapshotIfNeeded();
+    const char* StartAsyncSnapshotIfNeeded();
+    void LogDumpDiagnostics();
 
     // Inspects the types met during the last traversal: MUST NOT be called while a dump is
     // in progress because it may load types (see InlineVTCache::ResolvePendingTypes).

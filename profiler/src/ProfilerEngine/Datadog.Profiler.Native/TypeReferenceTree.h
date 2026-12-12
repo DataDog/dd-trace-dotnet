@@ -5,6 +5,7 @@
 
 #include "cor.h"
 #include "corprof.h"
+#include "ReferenceChainDiagnostics.h"
 #include "ReferenceChainTypes.h"
 #include "shared/src/native-src/string.h"
 #include <algorithm>
@@ -50,7 +51,7 @@ public:
     }
 
     // Get or create a child node for the given type.
-    TypeTreeNode* GetOrCreateChild(ClassID childTypeID)
+    TypeTreeNode* GetOrCreateChild(ClassID childTypeID, ReferenceChainDiagnostics::StorageTracker* storage = nullptr)
     {
         for (size_t i = 0; i < _inlineChildCount; i++)
         {
@@ -76,6 +77,11 @@ public:
             InlineChild& entry = _inlineChildren[_inlineChildCount++];
             entry.typeID = childTypeID;
             entry.node = std::move(child);
+            if (storage != nullptr)
+            {
+                storage->current.tree += sizeof(TypeTreeNode);
+                storage->Observe();
+            }
             return childPtr;
         }
 
@@ -84,10 +90,19 @@ public:
             auto overflowChildren = std::make_unique<OverflowChildren>();
             overflowChildren->reserve(InlineChildCapacity);
             _overflowChildren = std::move(overflowChildren);
+            if (storage != nullptr)
+            {
+                storage->current.tree += sizeof(OverflowChildren) + _overflowChildren->bucket_count() * sizeof(void*);
+            }
         }
 
         auto child = std::make_unique<TypeTreeNode>(childTypeID);
+        auto buckets = _overflowChildren->bucket_count();
         auto it = _overflowChildren->try_emplace(childTypeID, std::move(child)).first;
+        if (storage != nullptr)
+        {
+            storage->Insert(storage->current.tree, *_overflowChildren, buckets, sizeof(TypeTreeNode));
+        }
         return it->second.get();
     }
 
@@ -212,13 +227,24 @@ public:
 
     // Add or update a root for the given (type, category).
     // Returns a pointer to the root's TypeTreeNode for use during traversal.
-    TypeTreeNode* AddRoot(ClassID typeID, RootCategory category, const WCHAR* fieldName = nullptr)
+    TypeTreeNode* AddRoot(ClassID typeID, RootCategory category, const WCHAR* fieldName = nullptr,
+                          ReferenceChainDiagnostics::StorageTracker* storage = nullptr)
     {
         RootKey key{typeID, category};
+        auto buckets = _roots.bucket_count();
         auto [it, inserted] = _roots.try_emplace(key, nullptr);
         if (inserted)
         {
+            if (storage != nullptr)
+            {
+                storage->Insert(storage->current.tree, _roots, buckets);
+            }
             it->second = std::make_unique<TypeRootNode>(typeID, category);
+            if (storage != nullptr)
+            {
+                storage->current.tree += sizeof(TypeRootNode);
+                storage->Observe();
+            }
         }
         it->second->AddInstance(fieldName);
         return &it->second->node;

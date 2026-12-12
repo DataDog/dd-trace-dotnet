@@ -56,13 +56,16 @@ public:
         TypeReferenceTree& tree,
         InlineVTCache& inlineVTCache,
         size_t visitedMemoryLimitBytes = DefaultVisitedMemoryLimitBytes,
-        bool benchmarkEnabled = false);
+        bool benchmarkEnabled = false,
+        ReferenceChainDiagnostics::StorageTracker* storage = nullptr);
 
     // Traverse from a single root (called from OnBulkRoot* event handlers).
     // A fresh bitmap epoch is used per root for cycle detection within that root's graph.
     void TraverseFromSingleRoot(const RootInfo& root);
 
     void LogStats() const;
+    void WriteDiagnostics(std::ostream& out) const;
+    std::chrono::nanoseconds GetWalkTime() const { return _benchmarkStats ? _benchmarkStats->walk : std::chrono::nanoseconds::zero(); }
 
     size_t GetVisitedPeakEntryCount() const { return _visited.GetPeakEntryCount(); }
     size_t GetVisitedPeakMemorySize() const { return _visited.GetPeakMemorySize(); }
@@ -218,11 +221,13 @@ private:
 
     uint64_t GetBenchmarkFirstVisitReferenceCount() const;
     uint64_t GetBenchmarkEdgeCount() const;
+    void RecordVectorGrowth(size_t oldBytes);
 
     ICorProfilerInfo12* _pCorProfilerInfo;
     IFrameStore* _pFrameStore;
     TypeReferenceTree& _tree;
     InlineVTCache& _inlineVTCache;
+    ReferenceChainDiagnostics::StorageTracker* _storage;
 
     // Per-root cycle detection. Bitmap pages persist across roots while an epoch
     // provides an O(1) logical clear.
@@ -277,6 +282,11 @@ private:
         uint64_t terminalStopEdgeSkips = 0;
         uint64_t firstVisitLeafReferences = 0;
         uint64_t revisitReferences = 0;
+        uint64_t slots = 0;
+        uint64_t edges = 0;
+        uint64_t acceptedRoots = 0;
+        uint64_t depthLoss = 0;
+        std::chrono::nanoseconds walk{};
         RootWork rootWork[RootCategoryCount] = {};
     };
 
