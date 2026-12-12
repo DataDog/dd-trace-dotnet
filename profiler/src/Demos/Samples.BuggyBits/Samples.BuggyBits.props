@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <Platforms>AnyCPU;x64;x86</Platforms>
+    <!-- Preserve the assembly name for smoke-test discovery and profile comparisons. -->
+    <AssemblyName>Samples.BuggyBits</AssemblyName>
+    <RootNamespace>Samples.BuggyBits</RootNamespace>
+    <!-- Program.cs provides the attribute used by the git metadata integration test. -->
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\Shared\Util\Datadog.Demos.Util.csproj" />
+  </ItemGroup>
+</Project>

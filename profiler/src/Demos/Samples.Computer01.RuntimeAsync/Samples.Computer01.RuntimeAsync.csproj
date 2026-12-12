@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net11.0</TargetFrameworks>
+    <PackageId>Samples.Computer01.RuntimeAsync</PackageId>
+    <Features>$(Features);runtime-async=on</Features>
+    <DefineConstants>$(DefineConstants);COMPUTER01_RUNTIME_ASYNC</DefineConstants>
+  </PropertyGroup>
+
+  <Import Project="..\Samples.Computer01\Samples.Computer01.props" />
+
+  <ItemGroup>
+    <Compile Include="..\Samples.Computer01\**\*.cs"
+             Exclude="..\Samples.Computer01\**\bin\**;..\Samples.Computer01\**\obj\**"
+             LinkBase="Workloads" />
+  </ItemGroup>
+</Project>

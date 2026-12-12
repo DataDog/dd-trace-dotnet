@@ -7,6 +7,7 @@ using System;
 using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using FluentAssertions.Execution;
 using Xunit.Abstractions;
@@ -73,6 +74,12 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
         public EnvironmentHelper Environment { get; }
 
         public string ServiceName { get; set; }
+
+        public string ArtifactSuffix { get; set; } = string.Empty;
+
+        // Host a framework-dependent sample on the exact runtime running the test,
+        // without changing which target-framework artifact we launch.
+        public bool UseTestRuntime { get; set; }
 
         public int TestDurationInSeconds { get; set; } = 10;
 
@@ -181,6 +188,11 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
         private string GetApplicationAssemblyFileName()
         {
+            if (UseTestRuntime)
+            {
+                return $"{_appAssembly}.dll";
+            }
+
             var extension = string.Empty;
             if (EnvironmentHelper.IsRunningOnWindows())
             {
@@ -192,7 +204,7 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
         private string GetApplicationPath()
         {
-            return Path.Combine(GetApplicationOutputFolderPath(_appName), _framework, GetApplicationAssemblyFileName());
+            return Path.Combine(GetApplicationOutputFolderPath(_appName + ArtifactSuffix), _framework, GetApplicationAssemblyFileName());
         }
 
         private (string Executor, string Arguments) BuildTestCommandLine()
@@ -208,6 +220,20 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
             if (!string.IsNullOrEmpty(_commandLine))
             {
                 arguments += $" {_commandLine}";
+            }
+
+            if (UseTestRuntime)
+            {
+                var runtimeDirectory = Path.TrimEndingDirectorySeparator(RuntimeEnvironment.GetRuntimeDirectory());
+                var runtimeVersion = Path.GetFileName(runtimeDirectory);
+                var muxerName = EnvironmentHelper.IsRunningOnWindows() ? "dotnet.exe" : "dotnet";
+                var muxer = Path.GetFullPath(Path.Combine(runtimeDirectory, "..", "..", "..", muxerName));
+                if (!File.Exists(muxer))
+                {
+                    throw new FileNotFoundException("Unable to find the dotnet host for the test runtime.", muxer);
+                }
+
+                return (muxer, $"exec --fx-version {runtimeVersion} \"{applicationPath}\" {arguments}");
             }
 
             return (applicationPath, arguments);
