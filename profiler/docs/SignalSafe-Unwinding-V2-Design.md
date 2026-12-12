@@ -1,14 +1,17 @@
-# Signal-Safe Unwinding V2: cDAC, CoreCLR Reuse, and Two ICorProfilerInfo16 Candidates
+# Signal-Safe Unwinding V2: cDAC, CoreCLR Reuse, and Three Unwinding Candidates
 
 This document answers one question: what should CoreCLR expose so that the Linux profiler can
 walk managed stacks from inside a `SIGPROF` / `SIGUSR1` handler? It studies the `cDAC`
 (`StackWalk` contract), how `ClrMD` uses it, and which CoreCLR C++ parts can be reused. It then
-specifies two candidate `ICorProfilerInfo16` APIs:
+specifies three candidates:
 
 - **Candidate A, `DoStackSnapshotSignalSafe`** (execution API): the CLR walks the stack inside
   the signal handler.
 - **Candidate B, `GetCodeUnwindInfo`** (unwind-data API): the CLR gives per-code-version unwind
   data outside signals. The profiler unwinds by hand (B1) or feeds `DataDog/libunwind` (B2).
+- **Candidate C, "B-lite"** (frame-pointer walk, inspired by `opentelemetry-ebpf-profiler`): the
+  profiler walks the `FP` chain, classifies IPs with coarse code ranges taken from CoreCLR, and
+  fixes frame 0 outside the signal. No `UNWIND_INFO` interpretation and no per-method cache.
 
 The companion document [DoStackSnapshot-And-Unwinders.md](DoStackSnapshot-And-Unwinders.md)
 (added by [PROF-17183](https://datadoghq.atlassian.net/browse/PROF-17183)) describes
@@ -22,9 +25,11 @@ The companion document [DoStackSnapshot-And-Unwinders.md](DoStackSnapshot-And-Un
 - [2. Reuse matrix: cDAC vs CoreCLR C++ internals](#2-reuse-matrix-cdac-vs-coreclr-c-internals)
 - [3. Candidate A: DoStackSnapshotSignalSafe](#3-candidate-a-dostacksnapshotsignalsafe)
 - [4. Candidate B: GetCodeUnwindInfo](#4-candidate-b-getcodeunwindinfo)
-- [5. Comparison, scoping, and benchmark plan](#5-comparison-scoping-and-benchmark-plan)
+- [5. Candidate C: frame-pointer walk with CoreCLR code ranges (B-lite)](#5-candidate-c-frame-pointer-walk-with-coreclr-code-ranges-b-lite)
+- [6. Comparison, scoping, and benchmark plan](#6-comparison-scoping-and-benchmark-plan)
 - [Appendix A. API Proposal draft: Candidate A](#appendix-a-api-proposal-draft-candidate-a)
 - [Appendix B. API Proposal draft: Candidate B](#appendix-b-api-proposal-draft-candidate-b)
+- [Appendix C. API Proposal draft: Candidate C](#appendix-c-api-proposal-draft-candidate-c)
 
 ## 0. Sources and conventions
 
@@ -34,6 +39,7 @@ The companion document [DoStackSnapshot-And-Unwinders.md](DoStackSnapshot-And-Un
 | `DataDog/dd-trace-dotnet` | `d89223ca76` (`master`) | `dd:` |
 | `microsoft/clrmd` | `main` (`ClrInfo.cs` last changed in `a2d396b9`, 2026-10-28) | `clrmd:` |
 | `DataDog/libunwind` | branches `gleocadie/v1.8.3-custom-1` and `-custom-4` (the files cited are identical) | `libunwind:` |
+| `open-telemetry/opentelemetry-ebpf-profiler` | `0a250cdc` (`main`, same pin as [DoStackSnapshot-And-Unwinders.md](DoStackSnapshot-And-Unwinders.md)) | `otel:` |
 
 A citation is `prefix:path:line`. `cdac/` is short for `runtime:src/native/managed/cdac/`.
 `StackWalk/` is short for
@@ -980,22 +986,292 @@ trace-cache flush) without removing any B1 work.
 | Easy to upstream: data API like `GetCodeInfo4` / `GetILToNativeMapping3`. | Explicit `Frame` crossings are not covered (native frames rely on `libunwind`). |
 | Useful to other profilers and to eBPF-style tools. | Stubs need the extra `GetRuntimeStubRanges` snapshot. |
 
-## 5. Comparison, scoping, and benchmark plan
+## 5. Candidate C: frame-pointer walk with CoreCLR code ranges (B-lite)
 
-| | Candidate A | Candidate B (B1) |
+### 5.1 Goal and idea
+
+Candidate B has two costs for the profiler: it must keep a per-method `ManagedCodeCache` with
+unwind data, and it must interpret (or translate) `UNWIND_INFO` for x64 and arm64. Candidate C
+removes both, following `opentelemetry-ebpf-profiler`:
+
+- `otel` never interprets `UNWIND_INFO` and keeps no JIT-callback cache. For JIT and R2R frames,
+  `unwind_one_dotnet_frame` follows the frame-pointer chain with `unwinder_unwind_frame_pointer`
+  ("All dotnet frames have frame pointer", `otel:support/ebpf/dotnet_tracer.ebpf.c:286,293,331`).
+- It knows which IPs are .NET code from CoreCLR's own structures, walked from user space and
+  copied into an eBPF map (`SynchronizeMappings`, `otel:interpreter/dotnet/instance.go:699`;
+  `addRange`, `:242-275`): the range section list or map, and the stub range lists
+  (`walkRangeList`, `:299`, called at `:835-884`). The nibble map gives the code start only for
+  symbolization (`dotnet_find_code_start` `:43`, `dotnet10_find_code_start` `:185` in
+  `dotnet_tracer.ebpf.c`).
+- Leaf stubs are flagged by range kind: precode, fixup precode, stub link, thunk heap, delegate
+  invoke and VSD vtable stubs get `codeFlagLeaf` (`instance.go:253-257`). They unwind with the
+  return address at `[SP]` on x64 or in `LR` on arm64 (`dotnet_tracer.ebpf.c:304-326`).
+- Known gap: "Early prologue and epilogue may skip a frame" (`dotnet_tracer.ebpf.c:329`).
+
+**Why the `FP` chain is enough for every frame but frame 0.** CoreCLR builds frame chains on
+Linux: "The JIT proactively generates frame register frames (with `RBP` as a frame register) in
+order to aid the native OS tooling" (`runtime:docs/design/coreclr/botr/clr-abi.md:581`), and
+"For ARM and ARM64, we will also always use a frame pointer" (`clr-abi.md:185`). `libcoreclr.so`
+itself is built with `-fno-omit-frame-pointer` (`runtime:eng/native/configurecompiler.cmake:630-632`).
+Every caller frame is stopped at a call site, after its prolog, so its `FP` link is set. Only
+frame 0 can be inside a prolog, an epilog, or a method without a frame (see [5.5](#55-limits)).
+
+In-signal, Candidate C reads **only the thread's stack and registers**. It never dereferences
+runtime memory, so a collectible unload cannot make the signal handler fault.
+
+### 5.2 Code-range source: C1 vs C2
+
+The signal handler needs one answer per IP: "managed (JIT / R2R), stub (leaf or not), or native".
+Range sections are coarse (one per code heap, R2R image, or stub heap), so the table has
+hundreds of entries, not one per method.
+
+| | **C1: profiler reads CoreCLR's maps** | **C2: small runtime API** |
 |---|---|---|
-| Runtime product LOC | about 1,300 | about 530 |
-| Runtime test LOC | about 700 | about 600 |
-| Profiler LOC | about 500 (call site, fall back to `libunwind`) | about 1,500 to 2,000 |
-| Runtime files | `corprof.idl`, `corerror.xml`, `proftoeeinterfaceimpl.*`, new `signalsafestackwalk.*`, `codeman.*`, `dynamicmethod.cpp`, `unwinder/*`, `threads.h` | `corprof.idl`, `corerror.xml`, `proftoeeinterfaceimpl.*`, `codeman.*` |
-| Correctness at leaf / prolog / epilog | runtime unwinder | as good as the translation; verified by the oracle test |
-| Explicit `Frame` crossings | yes (`FULL`) | no |
-| Upstream risk | high (in-signal runtime code, new invariants) | low to medium (data API) |
+| Source | `ExecutionManagerCodeRangeMapAddress` global, `RangeSectionMap` / `RangeSectionFragment` / `RangeSection` / `CodeRangeMapRangeList` fields from the contract descriptor (`runtime:src/coreclr/vm/datadescriptor/datadescriptor.inc:1087-1115,1876`) | `ICorProfilerInfo16::GetCodeRanges` (IDL below) |
+| Where it runs | Sampler thread, like `otel`'s `SynchronizeMappings`. It publishes an immutable sorted array; the signal handler binary-searches it. (Reading the map in-signal is lock-free only for non-collectible fragments, [2.2](#22-a-rangesectionmap-collectible-unload-and-unwindinfotable).) | Sampler thread; same published array |
+| Kind | `RangeSection::_flags` (`CODEHEAP`, `RANGELIST`, `COLLECTIBLE`, `runtime:src/coreclr/vm/codeman.h:777-781`); R2R when `R2RModule != 0`; stub kind from `RangeListType` (`StubCodeBlockKind`, `codeman.h:91-113`) | returned by the runtime |
+| Change detection | Poll: re-walk on a timer, or when a sample hits an IP outside every range | Generation counter: `S_FALSE` when nothing changed |
+| Runtime change | none (works on stock .NET 10) | about 300 LOC |
+| Risks | Reads runtime memory that the runtime mutates; a collectible fragment can be freed during the walk (needs non-faulting reads, for example `process_vm_readv` on self, as `otel` reads from another process); descriptor fields can change per version | none beyond a new API; the runtime takes its own lock |
+| Versions | .NET 10+ only with the descriptor ([5.7](#57-version-support)) | only the runtime that ships it |
 
-### 5.1 Benchmark workloads
+C2 IDL:
+
+```idl
+typedef enum
+{
+    COR_PRF_CODE_RANGE_JIT         = 1, // code heap: JIT, DynamicMethod, IL stubs
+    COR_PRF_CODE_RANGE_READYTORUN  = 2, // R2R image
+    COR_PRF_CODE_RANGE_STUB        = 3, // RANGELIST section; stubKind is set
+    COR_PRF_CODE_RANGE_INTERPRETER = 4
+} COR_PRF_CODE_RANGE_KIND;
+
+typedef enum
+{
+    COR_PRF_CODE_RANGE_LEAF        = 0x1, // no frame: return address at [SP] (x64) or in LR (arm64)
+    COR_PRF_CODE_RANGE_COLLECTIBLE = 0x2
+} COR_PRF_CODE_RANGE_FLAGS;
+
+typedef struct _COR_PRF_CODE_RANGE
+{
+    UINT_PTR startAddress; // inclusive
+    UINT_PTR endAddress;   // exclusive
+    ULONG32  kind;         // COR_PRF_CODE_RANGE_KIND
+    ULONG32  stubKind;     // StubCodeBlockKind value when kind == STUB, else 0
+    ULONG32  flags;        // COR_PRF_CODE_RANGE_FLAGS
+    ULONG32  reserved;
+} COR_PRF_CODE_RANGE;
+
+interface ICorProfilerInfo16 : ICorProfilerInfo15
+{
+    // Not signal-safe. Snapshot of all code ranges. Returns S_FALSE and copies nothing when
+    // knownGeneration is still current. Call with cRanges = 0 to get the count.
+    HRESULT GetCodeRanges(
+        [in]  ULONG64             knownGeneration,
+        [out] ULONG64            *pGeneration,
+        [in]  ULONG32             cRanges,
+        [out] ULONG32            *pcRanges,
+        [out, size_is(cRanges), length_is(*pcRanges)] COR_PRF_CODE_RANGE ranges[]);
+}
+```
+
+A generation counter replaces a new callback interface: the runtime increments it in
+`AddRangeSection` / `RemoveRangeSection`, and the profiler polls from its sampler thread.
+
+### 5.3 Managed frames and stubs
+
+The walk is the one `HybridUnwinder::UnwindManagedFrames` already does on arm64
+(`dd:profiler/src/ProfilerEngine/Datadog.Profiler.Native.Linux/HybridUnwinder.cpp:149-259`), with
+the range table replacing `ManagedCodeCache::IsManaged` and its timed locks:
+
+1. Frame 0: if its range has the `LEAF` flag, the caller is at `[SP]` (x64) or `LR` (arm64).
+   Otherwise record the IP and go to step 2.
+2. Loop: `ip = [FP + 8]`, `FP = [FP]`, with `FP` inside the stack bounds and strictly increasing
+   (`IsValidFp`). Strip PAC from `ip` on arm64 with `PointerAuthenticationMask`
+   (`datadescriptor.inc:946`, set in `runtime:src/coreclr/vm/cdacplatformmetadata.cpp:20-21`).
+3. A native IP keeps the current behavior: `libunwind` for the native part on x64
+   (`Backtrace2Unwinder`) and the bounded native skip on arm64.
+4. Frame 0 data for the fix-up ([5.4](#54-frame-0-in-a-prolog-or-epilog)): copy `IP`, `SP`, `FP`,
+   `LR` and the first 32 stack words (256 bytes, inside the stack bounds) into the sample.
+
+Symbolization (IP to `FunctionID`) stays outside the signal, with `GetFunctionFromIP` and a
+small result cache, as the sampler thread does today.
+
+### 5.4 Frame 0 in a prolog or epilog
+
+The real JIT shapes, checked in `runtime:src/coreclr/jit/`:
+
+| | x64 (Linux) | arm64 |
+|---|---|---|
+| Prolog | `push rbp` (`codegencommon.cpp:5589`), `push` of callee-saved registers, `sub rsp, N` (or probe), then **at the end** `lea rbp, [rsp + N]` (`codegencommon.cpp:5694-5700`; on Unix `N` is the total frame size, `codegenxarch.cpp:7159-7165`) | Frame types 1 to 5 (`codegenarmarch.cpp:4441-5010`): for example `stp fp, lr, [sp, #-framesz]!` then `mov fp, sp`, or `sub sp, sp, #framesz; stp fp, lr, [sp, #outsz]; add fp, sp, #outsz`. `paciasp` first when `JitPacEnabled` (default 0, `jitconfigvalues.h:143`; R2R code may use PAC, `cdacplatformmetadata.cpp:15`) |
+| Epilog | `add rsp, N`, `pop` callee-saved, `pop rbp`, `ret` (`codegenxarch.cpp:10501,10505,10514`) | `ldp fp, lr, [sp], #framesz` or `ldp fp, lr, [sp, #outsz]` + `add sp`, then `ret` (`codegenarm64.cpp:35-230`) |
+| Gap window | from `push rbp` until `lea rbp`: `RBP` is still the caller's, the return address is at `[SP + 8 * pushes + alloc]`; at `ret`: at `[SP]` | before `FP` is set and after `ldp fp, lr`: `FP` is the caller's, the return address is in `LR` |
+
+In the gap window the `FP` walk does not crash: it starts from the caller's `FP` and **skips the
+caller**. The fix-up runs **outside the signal**, on the frame 0 data copied in [5.3](#53-managed-frames-and-stubs),
+and inserts the missing return address when frame 0 was in a gap. Two ways to know the window:
+
+| | **(a) Runtime returns frame-chain gaps** | **(b) Pattern matching** |
+|---|---|---|
+| How | `GetCodeFrameChainGaps(codeStart)` (IDL below): per region (root, cold part, funclet), the offset ranges where the `FP` chain is not valid and where the return address is | Decode the code bytes from the code start (from `GetFunctionFromIP` + `GetCodeInfo4`) with the fixed sequences above: x64 `55` (`push rbp`), `41 5x` / `5x` (`push`), `48 83 EC` / `48 81 EC` (`sub rsp`), `48 8D AC 24` (`lea rbp`), `5D C3` (`pop rbp; ret`); arm64 `stp x29, x30`, `mov x29, sp` / `add x29, sp`, `ldp x29, x30`, `ret` |
+| Size | 2 to 6 rows of 16 bytes per region, smaller than `GetCodeUnwindInfo` | no data from the runtime |
+| Runtime change | about 250 LOC: x64 from `UNWIND_INFO` prolog codes plus the epilog recognizer of `amd64/unwinder.cpp:1223`; arm64 from `.xdata` epilog scopes | none |
+| Risks | another API | JIT shape changes (x64 APX `push2` / `pop2`, `genPushCalleeSavedRegistersFromMaskAPX`, `codegenxarch.cpp:10114`), stack probes, OSR prologs, PAC; code may be freed before the fix-up (then skip the fix-up) |
+
+(a) IDL:
+
+```idl
+typedef struct _COR_PRF_FRAME_CHAIN_GAP
+{
+    UINT_PTR beginAddress;      // absolute, inclusive
+    UINT_PTR endAddress;        // absolute, exclusive
+    LONG32   spToReturnAddress; // return address at [SP + n]; -1: in LR (arm64)
+    ULONG32  reserved;          // FP holds the caller's FP for every IP in the gap
+} COR_PRF_FRAME_CHAIN_GAP;
+
+interface ICorProfilerInfo16 : ICorProfilerInfo15
+{
+    // Not signal-safe. Gaps of one code version (root, cold part, funclets).
+    // A method without a frame pointer has one gap that covers its whole body.
+    HRESULT GetCodeFrameChainGaps(
+        [in]  UINT_PTR                pNativeCodeStartAddress,
+        [in]  ULONG32                 cGaps,
+        [out] ULONG32                *pcGaps,
+        [out, size_is(cGaps), length_is(*pcGaps)] COR_PRF_FRAME_CHAIN_GAP gaps[]);
+}
+```
+
+On arm64 (a) is almost free: inside every gap the return address is in `LR`. On x64 the
+`spToReturnAddress` per prolog step is the only part that needs unwind data, and the runtime
+computes it.
+
+### 5.5 Limits
+
+| Case | Effect with the `FP` walk | Mitigation |
+|---|---|---|
+| x64 methods without a frame | The JIT omits `RBP` frames for small methods: optimized, IL at most 100 bytes, at most 3 blocks, no loop, at most one non-tail call, no indirect call, no P/Invoke (`rpMustCreateEBPFrame`, `runtime:src/coreclr/jit/regalloc.cpp:112-158`; `DEFAULT_MAX_INLINE_SIZE`, `jit/compiler.h:12789-12790`). `RBP` stays callee-saved, so the chain is not broken, but such a method is **missing** when it is not frame 0 | As frame 0: one (a) gap covering the body. In the middle of the stack: not recoverable without unwind data; measure it with the oracle test |
+| arm64 methods without a frame | none: frames are forced ("Temporary ARM64 force frame pointer", `regalloc.cpp:160-167`) | |
+| Funclets | x64 and arm64 funclets keep the parent's `FP` and do not push it (`codegenxarch.cpp:10782-10790`, `codegenarm64.cpp:1163-1172`). The funclet and the EH dispatch frames below it are skipped; the walk continues at the parent method | Acceptable (the parent method is reported). Report a funclet frame 0 by its IP |
+| OSR (x64) | The OSR prolog pushes a fake return address (`push rax`) then a copy of the Tier0 saved `RBP` (`codegencommon.cpp:5562,5576-5580`). The step out of the OSR frame reads the fake slot: one wrong IP, and the real caller (in the Tier0 frame) is lost | Flag OSR code versions (an `OSR` flag in (a), or `GetCodeInfo4` + tiering info) and read the caller from the Tier0 frame; verify arm64 in the prototype |
+| `Frame` crossings (P/Invoke, `InlinedCallFrame`, reverse P/Invoke) | Native code without frame pointers breaks the chain; `libunwind` handles the native part as today | Optional: walk `Thread::m_pFrame` with descriptor offsets (`datadescriptor.inc:43`) to re-enter managed code, as Candidate A `FULL` does |
+| x64 epilog detection | only the `ret` instruction is in a gap (`RBP` is restored by `pop rbp` just before) | (a) or a one-byte check of `C3` at the IP |
+| arm64 PAC on `LR` | signed return addresses when PAC is on | strip with the mask; never authenticate ([2.4](#24-c-the-in-tree-c-unwinder)) |
+| Non-leaf stubs (VSD resolve, call counting) | they have frames or tail-jump; `otel` does not flag them leaf | follow the `FP` chain |
+
+### 5.6 Estimated LOC, test plan, and trade-offs
+
+| Variant | Runtime product | Runtime tests | Profiler |
+|---|---|---|---|
+| C1 + (b) | 0 | 0 | about 1,300: descriptor JSON parser 300, map and stub-list walker 300, published range array 150, walk changes 150, x64 + arm64 pattern fix-up 400 |
+| C2 + (a) | about 550: `corprof.idl` 60, `proftoeeinterfaceimpl.*` 180, generation + enumeration in `codeman.*` 60, gap computation 250 | about 500 | about 600: range snapshot 150, walk changes 150, fix-up from gaps 300 |
+
+Test plan `src/tests/profiler/coderanges/` (C2 + (a)), same layout and matrix as
+[4.7](#47-test-plan-srctestsprofilercodeunwindinfo):
+
+- **Coverage:** every sampled IP that `GetFunctionFromIP` resolves is inside a `JIT` or
+  `READYTORUN` range; the IP of a precode, VSD and call-counting stub hit by a sample is in a
+  `STUB` range with the right `stubKind`.
+- **Generation:** it changes after a new code heap, an R2R image load, and a collectible ALC
+  unload; it does not change in a steady loop.
+- **Gaps:** at markers, the profilee raises `SIGUSR1`; the test profiler does the `FP` walk plus
+  the fix-up and compares with a synchronous `DoStackSnapshot`. Add methods built to be
+  frameless on x64 (one call, no loop), funclets, and OSR loops.
+- **Matrix:** `Checked` `Core_Root`, `RunCrossGen2=1`, `DOTNET_JitStress=2` (changes frame
+  shapes), `DOTNET_GCStress=0xC`, collectible ALC unload loop, Linux x64 and arm64.
+
+C1 + (b) needs no runtime change: test it in `dd-trace-dotnet` with the same oracle (synchronous
+`DoStackSnapshot` at markers) on stock .NET 10.
+
+| Pro | Con |
+|---|---|
+| No `UNWIND_INFO` interpreter and no per-method unwind cache in the profiler. | x64 frameless methods are lost in the middle of the stack. |
+| The signal handler reads only the stack: no unload race, no locks. | OSR (x64) and funclets need special cases. |
+| Smallest or zero runtime change; C1 + (b) runs on .NET 10 today. | C1 depends on runtime internals and on the descriptor version; (b) depends on JIT code shapes. |
+| Same approach as a profiler that already works in production (`otel`). | Frame 0 fix-up needs data captured in-signal (256 bytes per sample). |
+
+### 5.7 Version support
+
+- `otel` supports only .NET 6 to 10: `version < 6.0.0 || version >= 11.0.0` is rejected
+  (`otel:interpreter/dotnet/dotnet.go:168`).
+- It uses the cDAC contract descriptor only from .NET 10 ("Introspection data present in CDAC
+  starting dotnet 10", `otel:interpreter/dotnet/data.go:249`). For .NET 6 to 9 it hard-codes
+  struct offsets and DAC-table slots per major version (`data.go:250-340`), with notes that
+  `_DEBUG` builds and `FEATURE_GDBJIT` change them (`data.go:265,267,278`).
+- The code-range structure changed: a `RangeSection` linked list on .NET 6 and 7
+  (`walkRangeSectionList`, `instance.go:410`), the `RangeSectionMap` from .NET 8
+  (`walkRangeSectionMap`, `instance.go:514`; selected in `data.go:283-309`). The nibble-map format
+  changed in .NET 10 (`dotnet10_find_code_start`, selected when the `ExecutionManager` contract is
+  version 2 or more, `instance.go:260`).
+- The frame-pointer guarantee (`clr-abi.md:581`, `regalloc.cpp:112-167`) is not tied to these
+  versions.
+
+Consequences:
+
+- **C1** is clean only from .NET 10 (descriptor). .NET 6 to 9 need per-version offset tables, and
+  each new major version must be checked.
+- **C2** (like A and B) exists only on the runtime that ships `ICorProfilerInfo16`. Older
+  runtimes keep today's unwinder.
+
+```mermaid
+flowchart TB
+    subgraph Sources["Code ranges, outside signals (sampler thread)"]
+        C1["C1: walk RangeSectionMap + stub RangeLists<br/>via contract descriptor offsets (.NET 10+)"]
+        C2["C2: ICorProfilerInfo16::GetCodeRanges<br/>generation counter"]
+        SNAP["Immutable sorted range array<br/>JIT / R2R / stub kind / leaf flag"]
+    end
+    subgraph Signal["SIGPROF / SIGUSR1 handler: stack and registers only"]
+        REGS["ucontext: IP, SP, FP, LR"]
+        CLASS["Binary search IP in range array"]
+        LEAF["Leaf stub: RA at [SP] (x64) or LR (arm64)"]
+        FPW["FP chain: ip = [FP+8], FP = [FP], PAC strip"]
+        NAT["Native IP: libunwind (x64) or bounded skip (arm64)"]
+        COPY["Copy frame 0: IP, SP, FP, LR, 32 stack words"]
+    end
+    subgraph After["Outside signals"]
+        FIX["Frame 0 fix-up: (a) GetCodeFrameChainGaps<br/>or (b) prolog/epilog pattern match"]
+        SYM["GetFunctionFromIP: symbolize"]
+        OUT["Callstack"]
+    end
+    C1 --> SNAP
+    C2 --> SNAP
+    SNAP --> CLASS
+    REGS --> CLASS
+    REGS --> COPY
+    CLASS -->|"stub, leaf"| LEAF
+    CLASS -->|"JIT or R2R"| FPW
+    CLASS -->|"none"| NAT
+    LEAF --> FPW
+    FPW -->|"next IP native"| NAT
+    FPW --> FIX
+    NAT --> FIX
+    COPY --> FIX
+    FIX --> SYM
+    SYM --> OUT
+```
+
+## 6. Comparison, scoping, and benchmark plan
+
+| | Candidate A | Candidate B (B1) | Candidate C |
+|---|---|---|---|
+| Runtime product LOC | about 1,300 | about 530 | 0 (C1 + (b)) or about 550 (C2 + (a)) |
+| Runtime test LOC | about 700 | about 600 | 0 or about 500 |
+| Profiler LOC | about 500 (call site, fall back to `libunwind`) | about 1,500 to 2,000 | about 1,300 (C1 + (b)) or about 600 (C2 + (a)) |
+| Runtime files | `corprof.idl`, `corerror.xml`, `proftoeeinterfaceimpl.*`, new `signalsafestackwalk.*`, `codeman.*`, `dynamicmethod.cpp`, `unwinder/*`, `threads.h` | `corprof.idl`, `corerror.xml`, `proftoeeinterfaceimpl.*`, `codeman.*` | none (C1 + (b)); `corprof.idl`, `proftoeeinterfaceimpl.*`, `codeman.*` (C2 + (a)) |
+| Profiler keeps a per-method cache / interprets `UNWIND_INFO` | no / no | yes / yes | no / no |
+| Correctness at leaf / prolog / epilog | runtime unwinder | as good as the translation; verified by the oracle test | frame 0 fix-up; x64 frameless methods lost mid-stack; OSR (x64) special case |
+| Explicit `Frame` crossings | yes (`FULL`) | no | no (optional `m_pFrame` walk) |
+| Runtime code or runtime memory read in-signal | yes | no | no (stack only) |
+| Upstream risk | high (in-signal runtime code, new invariants) | low to medium (data API) | none (C1) or low (C2: two small data APIs) |
+| Runtime versions | only the runtime that ships `ICorProfilerInfo16` | only the runtime that ships `ICorProfilerInfo16` | C1: .NET 10+ (descriptor), .NET 6 to 9 with per-version offset tables; C2: only the runtime that ships `ICorProfilerInfo16` |
+
+Older runtimes keep today's unwinder for A, B and C2.
+
+### 6.1 Benchmark workloads
 
 Run with `DD_INTERNAL_PROFILING_EXPERIMENTAL_UNWINDER` = `default` | `clr_snapshot` (A) |
-`clr_unwind_info` (B1), on Linux x64 and arm64, same machine, 5 runs each.
+`clr_unwind_info` (B1) | `clr_fp_chain` (C), on Linux x64 and arm64, same machine, 5 runs each.
+`clr_fp_chain` starts as C1 + (b) on stock .NET 10 (no runtime change), then C2 + (a) on the
+prototype runtime.
 
 1. `Samples.Computer01` `PiComputation` and `FibonacciComputation` (CPU-bound, deep managed stacks).
 2. `Samples.Computer01` `TieredCompilation` (code-version churn, OSR).
@@ -1004,8 +1280,9 @@ Run with `DD_INTERNAL_PROFILING_EXPERIMENTAL_UNWINDER` = `default` | `clr_snapsh
 4. `Samples.ExceptionGenerator` (funclets).
 5. `Samples.BuggyBits` / `Samples.Website-AspNetCore01` under load (realistic mix, P/Invoke).
 6. A collectible ALC load/unload loop (new small scenario).
+7. Small-method call chains (x64 frameless methods, new small scenario) to measure C's gap.
 
-### 5.2 Metrics and decision rubric
+### 6.2 Metrics and decision rubric
 
 | Metric | Weight | Measure |
 |---|---|---|
@@ -1019,8 +1296,11 @@ Run with `DD_INTERNAL_PROFILING_EXPERIMENTAL_UNWINDER` = `default` | `clr_snapsh
 Rules:
 
 - A candidate with any crash or hang in the stress matrix is out.
-- If completeness differs by less than 2 points, the cheaper upstream path (B) wins.
-- A wins only if it beats B by at least 5 points of completeness or halves the discard rate.
+- If completeness differs by less than 2 points, the cheapest path wins, in this order: C, B, A.
+- B wins over C only if it beats C by at least 2 points of completeness (for example on x64
+  frameless methods or OSR).
+- A wins only if it beats the best of B and C by at least 5 points of completeness or halves the
+  discard rate.
 
 ## Appendix A. API Proposal draft: Candidate A
 
@@ -1147,3 +1427,52 @@ HRESULT CacheUnwindInfo(ICorProfilerInfo16* info, UINT_PTR codeStart)
 - The unwind format becomes a documented contract for profilers (it already is one for the DAC
   and cDAC: `StackWalk.md` states the Windows-style format on all platforms).
 - Profilers must handle code-version lifetime themselves.
+
+## Appendix C. API Proposal draft: Candidate C
+
+> Ready to file on `dotnet/runtime` with label `area-Diagnostics-coreclr`, title
+> `[API Proposal]: ICorProfilerInfo16::GetCodeRanges and GetCodeFrameChainGaps for frame-pointer stack walks`.
+> It must not contain internal links. File it only if the benchmark picks C2 + (a).
+
+### Background and motivation
+
+On Linux, CoreCLR keeps frame pointers in JIT and ReadyToRun code (`clr-abi.md`), so a sampling
+profiler can walk managed frames in a signal handler by following the frame-pointer chain. Two
+pieces are missing: which address ranges hold managed code or runtime stubs (and which stubs have
+no frame), and where frame 0 is when the signal lands in a prolog, an epilog, or a method without
+a frame pointer. Profilers either read runtime internals (as eBPF profilers do, with per-version
+offsets) or keep a per-method cache from JIT callbacks.
+
+### API Proposal
+
+The IDL in section 5 of this document: `ICorProfilerInfo16::GetCodeRanges`,
+`ICorProfilerInfo16::GetCodeFrameChainGaps`, `COR_PRF_CODE_RANGE`, `COR_PRF_CODE_RANGE_KIND`,
+`COR_PRF_CODE_RANGE_FLAGS`, `COR_PRF_FRAME_CHAIN_GAP`.
+
+### API Usage
+
+```cpp
+// Sampler thread, not in a signal handler.
+void RefreshRanges(ICorProfilerInfo16* info, RangeTable& table)
+{
+    ULONG64 generation = 0;
+    ULONG32 count = 0;
+    if (info->GetCodeRanges(table.Generation(), &generation, 0, &count, nullptr) == S_FALSE)
+        return; // unchanged
+    std::vector<COR_PRF_CODE_RANGE> ranges(count);
+    if (SUCCEEDED(info->GetCodeRanges(0, &generation, count, &count, ranges.data())))
+        table.Publish(std::move(ranges), generation); // sorted, swapped with a release store
+}
+```
+
+### Alternative Designs
+
+- Candidate A (`DoStackSnapshotSignalSafe`): the runtime walks in the signal handler.
+- Candidate B (`GetCodeUnwindInfo`): full unwind data per code version; the profiler interprets it.
+- Reading `RangeSectionMap` through the cDAC contract descriptor: no runtime change, but it
+  depends on runtime internals and needs non-faulting reads.
+
+### Risks
+
+- x64 methods without a frame pointer are still missing in the middle of the stack.
+- Frame-chain gaps become a documented contract on the JIT's prolog and epilog shapes.
