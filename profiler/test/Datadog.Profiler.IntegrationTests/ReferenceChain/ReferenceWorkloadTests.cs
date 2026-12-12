@@ -196,6 +196,7 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
             int[] expected = param == 33 ? [20, 20, 20, 20, 0, 20] : [8, 16, 20, 0, 10, 18, 0];
             counts.Should().Equal(expected);
             rows.Should().Contain(row => row.GetProperty("event").GetString() == "episodeInterrupted" && row.GetProperty("details").GetProperty("cycle").GetInt32() == 1);
+            rows.Select(row => row.GetProperty("event").GetString()).Should().NotContain("batch").And.NotContain("workEnd");
             rows.Last().GetProperty("workUnits").GetInt32().Should().Be(ticks * 16);
             w.Root.Should().BeNull();
         }
@@ -228,10 +229,67 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
             });
         }
 
+        [Theory]
+        [InlineData(32, "ordered-16", 1024)]
+        [InlineData(35, "shared", 8)]
+        [InlineData(36, "cache", 1024)]
+        public void WorkEndPrecedesWaitAndIdentifiesTheBatch(int param, string variant, int units)
+        {
+            var w = new ReferenceWorkload(param, "32", "7", "L1", variant);
+            var rows = new List<JsonElement>();
+            w.Run(
+                _ =>
+                {
+                    rows.Select(row => row.GetProperty("event").GetString()).Should().Equal("ready", "workEnd");
+                    return true;
+                },
+                line => rows.Add(ParseMarker(line)));
+            var batch = rows.Single(row => row.GetProperty("event").GetString() == "workEnd");
+            batch.GetProperty("param").GetInt32().Should().Be(param);
+            batch.GetProperty("seed").GetInt32().Should().Be(7);
+            batch.GetProperty("scale").GetInt32().Should().Be(32);
+            batch.GetProperty("profile").GetString().Should().Be("L1");
+            batch.GetProperty("variant").GetString().Should().Be(variant);
+            batch.GetProperty("workUnits").GetInt32().Should().Be(units);
+            batch.GetProperty("elapsedMs").GetDouble().Should().BePositive();
+            foreach (var row in rows.Skip(1))
+            {
+                row.TryGetProperty("managedLimitBytes", out _).Should().BeFalse();
+            }
+
+            long? observed = GetManagedLimit(GC.GetConfigurationVariables());
+            rows[0].TryGetProperty("managedLimitBytes", out var bytes).Should().Be(observed.HasValue);
+            if (observed.HasValue)
+            {
+                bytes.GetInt64().Should().Be(observed.Value);
+            }
+        }
+
+        [Fact]
+        public void OnlyAnObservedByteLimitCanVerifyL1()
+        {
+            var config = new Dictionary<string, object>();
+            GetManagedLimit(config).Should().BeNull();
+            config["GCHeapHardLimit"] = "0";
+            GetManagedLimit(config).Should().BeNull();
+            config["GCHeapHardLimit"] = ulong.MaxValue;
+            GetManagedLimit(config).Should().BeNull();
+            config["GCHeapHardLimit"] = 0UL;
+            GetManagedLimit(config).Should().Be(0);
+            config["GCHeapHardLimitPercent"] = 70;
+            GetManagedLimit(config).Should().BeNull();
+            config["GCHeapHardLimitPercent"] = 0;
+            config["GCHeapHardLimit"] = 2147483648UL;
+            GetManagedLimit(config).Should().Be(2147483648L);
+            config["GCHeapHardLimitLOH"] = 1048576L;
+            GetManagedLimit(config).Should().BeNull();
+        }
+
         [Fact]
         public void GrowthDoublesTouchedBuffersAtFixedCount()
         {
             var w = new ReferenceWorkload(37, "1", null, null, "grow");
+            var events = new List<string>();
             int calls = 0;
             w.Run(
                 _ =>
@@ -242,8 +300,9 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
                     buffer.Last().Should().Be(1);
                     return calls == 2;
                 },
-                _ => { });
+                line => events.Add(ParseMarker(line).GetProperty("event").GetString()));
             calls.Should().Be(2);
+            events.Should().Equal("ready", "growth", "stop", "released");
         }
 
         [Theory]
@@ -317,9 +376,22 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
                     row.GetProperty("param").GetInt32().Should().Be(param);
                     row.GetProperty("scale").GetInt32().Should().Be(scale);
                     row.GetProperty("seed").GetInt32().Should().Be(37);
+                    if (param is not (32 or 35 or 36))
+                    {
+                        row.GetProperty("workUnits").GetInt64().Should().Be(0);
+                    }
+
                     events.Add(row.GetProperty("event").GetString());
                 });
-            events.Should().Equal("ready", "batch", "stop", "released");
+            if (param is 32 or 35 or 36)
+            {
+                events.Should().Equal("ready", "workEnd", "stop", "released");
+            }
+            else
+            {
+                events.Should().Equal("ready", "stop", "released");
+            }
+
             w.WorkerCount.Should().Be(0);
             w.HandleCount.Should().Be(0);
             w.Root.Should().BeNull();

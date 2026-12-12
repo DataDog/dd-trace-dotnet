@@ -88,18 +88,25 @@ namespace Samples.Computer01
             var clock = new Stopwatch();
             void Mark(string name, object details)
             {
-                write("RC_WORKLOAD " + JsonSerializer.Serialize(new
+                double elapsedMs = clock.Elapsed.TotalMilliseconds;
+                var marker = new Dictionary<string, object>
                 {
-                    @event = name,
-                    param = _param,
-                    seed = _seed,
-                    scale = _scale,
-                    profile = _profile,
-                    variant = _variant,
-                    workUnits = _workUnits,
-                    elapsedMs = clock.ElapsedMilliseconds,
-                    details
-                }));
+                    ["event"] = name,
+                    ["param"] = _param,
+                    ["seed"] = _seed,
+                    ["scale"] = _scale,
+                    ["profile"] = _profile,
+                    ["variant"] = _variant,
+                    ["workUnits"] = _workUnits,
+                    ["elapsedMs"] = elapsedMs,
+                    ["details"] = details
+                };
+                if (name == "ready" && ReadManagedLimit() is long limit)
+                {
+                    marker["managedLimitBytes"] = limit;
+                }
+
+                write("RC_WORKLOAD " + JsonSerializer.Serialize(marker));
             }
 
             try
@@ -120,15 +127,20 @@ namespace Samples.Computer01
                 };
 
                 Mark("ready", manifest);
-                clock.Start();
                 if (_param is 33 or 34)
                 {
+                    clock.Start();
                     RunEpisodes(waitForStop, Mark, clock);
                 }
                 else
                 {
+                    clock.Start();
                     RunBatch();
-                    Mark("batch", null);
+                    if (_workUnits > 0)
+                    {
+                        Mark("workEnd", null);
+                    }
+
                     if (_param == 37 && _variant == "grow")
                     {
                         if (!waitForStop(TimeSpan.FromSeconds(5)))
@@ -168,6 +180,55 @@ namespace Samples.Computer01
             }
 
             Mark("released", new { handles = HandleCount, workers = WorkerCount });
+        }
+
+        private static long? ReadManagedLimit()
+        {
+#if NET7_0_OR_GREATER
+            try
+            {
+                return ManagedLimitBytes(GC.GetConfigurationVariables());
+            }
+            catch (PlatformNotSupportedException)
+            {
+                return null;
+            }
+#else
+            return null;
+#endif
+        }
+
+        private static long? ManagedLimitBytes(IReadOnlyDictionary<string, object> configuration)
+        {
+            const string key = "GCHeapHardLimit";
+            long? limit = null;
+            foreach (var setting in configuration)
+            {
+                if (!setting.Key.StartsWith(key, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                long? value = setting.Value switch
+                {
+                    ulong bytes when bytes <= long.MaxValue => (long)bytes,
+                    long bytes when bytes >= 0 => bytes,
+                    uint bytes => bytes,
+                    int bytes when bytes >= 0 => bytes,
+                    _ => null
+                };
+                if (setting.Key == key)
+                {
+                    limit = value;
+                }
+                else if (value != 0)
+                {
+                    // A percentage or per-heap limit cannot be reported as a single byte limit.
+                    return null;
+                }
+            }
+
+            return limit;
         }
 
         private static int Parse(string text, int minimum, int maximum)

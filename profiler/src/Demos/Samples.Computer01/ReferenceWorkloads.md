@@ -18,9 +18,22 @@ Set these four optional variables **on the child only**:
 Record one immutable label `rc-m2-<shape>-W<n>-<scale>-<profile>-<seed>-<run>`
 per trial. Start at `RC_WORKLOAD ` followed by a single JSON line with `event`
 `ready`; setup precedes this boundary. Every line has `param`, `scale`, `seed`,
-`profile`, `variant`, cumulative `workUnits`, `elapsedMs` since readiness and
-event-specific `details`. `batch` marks a completed fixed batch; static graphs
-then wait for stop. `stop` precedes cleanup, `released` confirms worker joins,
+`profile`, `variant`, cumulative `workUnits`, monotonic `elapsedMs` since
+readiness and event-specific `details`. On .NET 7+ `ready` also includes
+top-level `managedLimitBytes` when the GC reports a numeric `GCHeapHardLimit`
+without competing percentage or per-heap limits. Zero means the runtime
+reported unset. Missing means unknown, never a value inferred from the
+requested profile, environment or available memory.
+
+Only W8 and W12 (1024 requests) and W11 (8 collectible module loads) emit
+one `workEnd`. Its `elapsedMs` is the unrounded duration of that batch after
+`ready` output and before marker serialization or waiting. A nonpositive
+duration cannot support throughput. W1–W7 and W13–W15 have no fixed batch:
+setup, growth and holding a graph are not throughput work. W9/W10 emit
+timed episode markers, never `workEnd`. Absence of fixed-work evidence in
+these cases is intentional; never substitute process lifetime.
+
+`stop` precedes cleanup, `released` confirms worker joins,
 handle release and root cleanup. Use a timeout that includes setup and the entire
 observation window. These are app markers, not profiler diagnostics or proof
 that the profiler saw the intended roots.

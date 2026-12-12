@@ -121,10 +121,6 @@ namespace Samples.Computer01
 
                 _workUnits = 8;
             }
-            else
-            {
-                _workUnits = 1;
-            }
         }
 
         private object BuildBuffers()
