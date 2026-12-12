@@ -11,8 +11,8 @@
     <Compile Include="..\Samples.BuggyBits\**\*.cs"
              Exclude="..\Samples.BuggyBits\**\bin\**;..\Samples.BuggyBits\**\obj\**"
              LinkBase="Workload" />
-    <Content Include="..\Samples.BuggyBits\Views\**\*.cshtml" Link="Views\%(RecursiveDir)%(Filename)%(Extension)" />
-    <Content Include="..\Samples.BuggyBits\wwwroot\**\*" Link="wwwroot\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Content Include="..\Samples.BuggyBits\Views\**\*.cshtml" LinkBase="Views" />
+    <Content Include="..\Samples.BuggyBits\wwwroot\**\*" LinkBase="wwwroot" />
     <Content Include="..\Samples.BuggyBits\*.json" Link="%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
