@@ -22,8 +22,11 @@ at callback delivery, not UTC or runtime emission times.
   duplicate, reversed or mismatched pair invalidates the affected measurement.
   No `restartEnd` means no completed pause, even if `gcEnd` arrived.
 - `heapStats`: sizes of gen2, LOH and (v2) POH, pinned objects and handles.
-  `heapHistory`: observed heap count, pause mode, memory pressure and mechanism
-  flags. Generation size is not live, committed or fragmented bytes. Require
+  `heapHistory`: `heapCount` is the observed CLR `NumHeaps` for this GC, a
+  positive JSON integer (for example, `"heapCount":4`). A zero count is
+  unavailable; omit the field and keep pause mode, pressure and mechanism
+  flags. These events do not report `managedLimitBytes` or establish GC settings.
+  Generation size is not live, committed or fragmented bytes. Require
   independent runtime data for committed bytes, per-generation fragmentation,
   effective server/background settings and hard limits. Do not infer settings
   from requested values or a single GC.

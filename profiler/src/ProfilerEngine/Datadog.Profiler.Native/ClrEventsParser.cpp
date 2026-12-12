@@ -893,10 +893,7 @@ void ClrEventsParser::OnGCGlobalHeapHistory(std::chrono::nanoseconds timestamp, 
     gc.memPressure = payload.MemPressure;
     if (_diagnosticSuspension)
     {
-        rc::Emit("heapHistory", gc.Number, 0, [&](auto& out) {
-            out << ",\"heaps\":" << payload.NumHeaps << ",\"pauseMode\":" << payload.PauseMode
-                << ",\"memPressure\":" << payload.MemPressure << ",\"mechanisms\":" << payload.GlobalMechanisms;
-        });
+        rc::Emit("heapHistory", gc.Number, 0, [&](auto& out) { rc::WriteHeapHistory(out, payload); });
     }
 
     // check if the collection was compacting

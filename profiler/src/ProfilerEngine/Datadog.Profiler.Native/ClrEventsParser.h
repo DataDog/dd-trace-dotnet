@@ -11,6 +11,7 @@
 #include <chrono>
 #include <map>
 #include <math.h>
+#include <ostream>
 #include <shared_mutex>
 #include <string>
 #include <vector>
@@ -259,6 +260,18 @@ struct WaitHandleWaitStopPayload // for .NET 9+
 
 #pragma pack()
 
+namespace ReferenceChainDiagnostics
+{
+inline void WriteHeapHistory(std::ostream& out, const GCGlobalHeapPayload& payload)
+{
+    if (payload.NumHeaps > 0)
+    {
+        out << ",\"heapCount\":" << payload.NumHeaps;
+    }
+    out << ",\"pauseMode\":" << payload.PauseMode << ",\"memPressure\":" << payload.MemPressure
+        << ",\"mechanisms\":" << payload.GlobalMechanisms;
+}
+}
 
 class IContentionListener;
 

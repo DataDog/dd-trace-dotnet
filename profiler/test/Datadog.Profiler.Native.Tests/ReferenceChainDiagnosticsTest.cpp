@@ -2,6 +2,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
 
 #include "gtest/gtest.h"
+#include "ClrEventsParser.h"
 #include "GCDescReader.h"
 #include "ReferenceChainDiagnostics.h"
 #include "TypeReferenceTree.h"
@@ -20,6 +21,25 @@ TEST(ReferenceChainDiagnosticsTest, EmitsSingleLineEventsWithOnlyAvailableIdenti
     std::ostringstream attempt;
     rc::WriteEvent(attempt, 10ns, "sessionStart", -1, 3, [](auto&) {});
     EXPECT_EQ("RC_DIAGNOSTIC {\"event\":\"sessionStart\",\"timestampMs\":0.000010,\"dumpId\":3}", attempt.str());
+}
+
+TEST(ReferenceChainDiagnosticsTest, HeapHistoryReportsOnlyPositiveCountsAsJsonIntegers)
+{
+    GCGlobalHeapPayload payload{};
+    payload.PauseMode = 1;
+    payload.MemPressure = 65;
+    payload.GlobalMechanisms = 2;
+    auto serialize = [&](uint32_t count) {
+        payload.NumHeaps = count;
+        std::ostringstream out;
+        rc::WriteEvent(out, 2ms, "heapHistory", 7, 0, [&](auto& fields) { rc::WriteHeapHistory(fields, payload); });
+        return out.str();
+    };
+
+    EXPECT_EQ("RC_DIAGNOSTIC {\"event\":\"heapHistory\",\"timestampMs\":2.000000,\"gcNumber\":7,"
+              "\"heapCount\":4,\"pauseMode\":1,\"memPressure\":65,\"mechanisms\":2}", serialize(4));
+    EXPECT_EQ("RC_DIAGNOSTIC {\"event\":\"heapHistory\",\"timestampMs\":2.000000,\"gcNumber\":7,"
+              "\"pauseMode\":1,\"memPressure\":65,\"mechanisms\":2}", serialize(0));
 }
 
 TEST(ReferenceChainDiagnosticsTest, RetainedStorageRemainsDistinctAcrossSyntheticCleanupEvents)
