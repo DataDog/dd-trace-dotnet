@@ -47,6 +47,14 @@ For example `G1_Server_On_2_0_50_Forced_Walk`. Keep within the gate's
 48-character limit. `rc-m0-` is the gate correlation prefix; raw results
 use `rc-m1-` with the same suffix. Each invocation launches one child.
 
+Append an optional `_shape` after the mode. M2 shapes contain alphanumeric
+components separated by hyphens, never literal underscores. Encode **only**
+those hyphens as underscores, preserving case: `same_1`, `ordered_64`,
+`closed_32_2`. Empty components are invalid. For space, `D` means `Default`
+and `S`/`W` mean `Server`/`Workstation` in their respective fields. Thus
+`D_S_On_0_0_50_Forced_Walk_closed_32_2` passes `Default` and `closed-32-2`
+to the sample. Use ordinary hyphens in exploratory `-Shape` arguments.
+
 - `Forced` sets threshold zero and the test interval (default 10 s).
   `Live` clears both overrides and keeps production admission and cadence.
   `Disabled`, `Histogram` and `Walk` select snapshot cost controls. In a
@@ -70,15 +78,36 @@ use `rc-m1-` with the same suffix. Each invocation launches one child.
 Exploratory flags include `-Param`, `-Scale`, `-Seed`, `-Profile`, `-Shape`,
 `-Gc`, `-Background`, `-HeapCount`, `-ManagedLimitMiB`, `-Policy` and `-Mode`.
 For new scenarios only, the child receives `REFERENCE_CHAIN_PROFILE`,
-`REFERENCE_CHAIN_SEED`, optional `REFERENCE_CHAIN_SCALE` and optional
-`REFERENCE_CHAIN_VARIANT` (shape, never B0/P/C). The CLI stays
-`--scenario 31 --param N --timeout seconds` including warm-up.
+`REFERENCE_CHAIN_SEED`, `REFERENCE_CHAIN_SCALE` and `REFERENCE_CHAIN_VARIANT`
+(shape, never B0/P/C). Omitted shapes use M2's per-scenario default; omitted
+scale defaults to 128 (1 for W13) where allowed. The CLI stays
+`--scenario 31 --param N --timeout seconds`.
 
 Preserve one-line `RC_WORKLOAD ` JSON from stdout and `RC_DIAGNOSTIC `
-JSON from logs, including `gcNumber` and `dumpId` when present. A single
-`workEnd` marker must report matching numeric `param`, `scale`, `seed`,
-positive `workUnits` and `elapsedMs` for the measured batch alone. The
-process horizon and gate times are never scored as fixed-work wall time.
+JSON from logs, including `gcNumber` and `dumpId` when present. Check numeric
+`param`, `scale`, `seed` and case-sensitive `profile`, `variant` against the
+launch. The process horizon and gate times are never fixed-work wall time.
+
+- **Fixed batches** require `ready`, one `workEnd`, `stop` and a clean
+  `released`. Pair equal work only: W8/W12 run 1024 requests and W11 loads
+  8 modules. Use the positive, unrounded `workEnd.elapsedMs` for that batch.
+  W1–W7 and W13–W15 have no batch and cannot provide fixed-work comparisons.
+  W0's pinned recordings remain descriptive.
+- **W9/W10** (33/34) run continuously. Reserve one extra second per variant
+  in the overhead for setup; the child timeout includes this allowance,
+  warm-up and duration. From `ready` to the last episode boundary require at
+  least warm-up plus duration, then `stop` and `released` with zero workers
+  and handles. Setup, delayed shutdown and cleanup cannot fill a short window.
+  Require M2's phase and cycle order, monotonic elapsed times, cumulative
+  work (16 requests per 250 ms tick), scheduled boundaries and at least one
+  `episodeEnd` (16 ticks, or 1200 for S1). Only the last episode may be
+  `episodeInterrupted`. Even on its final tick this is not a completed phase.
+  Report `CompletedEpisodes`, `InterruptedEpisodes`, `WindowElapsedMs` and
+  observed cumulative `WorkUnits` including the partial tail. Pair identical
+  configured horizons and settings, not equal request counts. Fixed-work wall,
+  throughput and CPU per fixed unit are unavailable. S1 acceptance additionally
+  requires all four checkpoints; fragments are never pooled.
+
 Record the sample's runtime and GC mode (`Interactive`/`Batch` startup
 latency is a background GC proxy, not evidence of concurrent induced GCs).
 Require observed `heapCount` for G1, `managedLimitBytes` for L1 (0 for

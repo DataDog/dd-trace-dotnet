@@ -19,6 +19,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot/Workload.ps1"
 . "$PSScriptRoot/Pairing.ps1"
 
 function Get-Median
@@ -257,7 +258,10 @@ $legacy = $baseline.SchemaVersion -lt 5 -and $candidate.SchemaVersion -lt 5
 
 $definitions = @(
     [pscustomobject]@{ Name = "WallTime"; Label = $(if ($legacy) { 'Process elapsed' } else { 'Fixed-work wall' }); Scope = "run"; Property = "WallTimeMs"; Scale = 1; Unit = "ms"; Better = "lower" }
-    [pscustomobject]@{ Name = "WorkUnits"; Label = "Fixed work"; Scope = "run"; Property = "WorkUnits"; Scale = 1; Unit = "units"; Better = "context" }
+    [pscustomobject]@{ Name = "WorkUnits"; Label = "Observed work"; Scope = "run"; Property = "WorkUnits"; Scale = 1; Unit = "units"; Better = "context" }
+    [pscustomobject]@{ Name = "Window"; Label = "Observed stream duration"; Scope = "run"; Property = "WindowElapsedMs"; Scale = 1; Unit = "ms"; Better = "context" }
+    [pscustomobject]@{ Name = "Episodes"; Label = "Completed episodes"; Scope = "run"; Property = "CompletedEpisodes"; Scale = 1; Unit = "episodes"; Better = "context" }
+    [pscustomobject]@{ Name = "Interrupted"; Label = "Interrupted episodes"; Scope = "run"; Property = "InterruptedEpisodes"; Scale = 1; Unit = "episodes"; Better = "context" }
     [pscustomobject]@{ Name = "Throughput"; Label = "Throughput"; Scope = "run"; Property = "ThroughputPerSecond"; Scale = 1; Unit = "units/s"; Better = "higher" }
     [pscustomobject]@{ Name = "CpuPerUnit"; Label = "CPU per work unit"; Scope = "run"; Property = "CpuMsPerWorkUnit"; Scale = 1; Unit = "ms"; Better = "lower" }
     [pscustomobject]@{ Name = "PeakPrivate"; Label = "Sampled peak private"; Scope = "run"; Property = "SampledPeakPrivateBytes"; Scale = 1; Unit = "bytes"; Better = "lower" }

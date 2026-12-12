@@ -5,6 +5,9 @@ function New-WorkloadStartInfo($Application, $Settings, $Environment, $Directory
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $start.RedirectStandardError = $true
     $timeout = $Settings.DurationSeconds + $Settings.WarmupSeconds
+    # Computer01 starts its timeout before the stream signals readiness. Budget
+    # one second of setup in the gate overhead; never subtract setup from work.
+    if ($Settings.Param -in 33, 34) { $timeout++ }
     foreach ($arg in '--scenario', '31', '--param', $Settings.Param, '--timeout', $timeout)
     {
         $start.ArgumentList.Add([string]$arg)
@@ -134,6 +137,108 @@ function Read-Markers($Paths, $Prefix)
     }
 }
 
+function Test-WorkMarker($Marker, $Settings)
+{
+    return $Marker -is [Collections.IDictionary] -and $Marker['event'] -is [string] -and
+        $Marker['param'] -is [long] -and $Marker.param -eq $Settings.Param -and
+        $Marker['seed'] -is [long] -and $Marker.seed -eq $Settings.Seed -and
+        $Marker['scale'] -is [long] -and $Marker.scale -eq $Settings.Scale -and
+        $Marker['profile'] -is [string] -and $Marker.profile -ceq $Settings.Profile -and
+        $Marker['variant'] -is [string] -and $Marker.variant -ceq $Settings.Shape -and
+        $Marker['workUnits'] -is [long] -and $Marker.workUnits -ge 0 -and
+        ($Marker['elapsedMs'] -is [double] -or $Marker['elapsedMs'] -is [long]) -and
+        [double]::IsFinite($Marker.elapsedMs) -and $Marker.elapsedMs -ge 0
+}
+
+function Test-WorkSequence($Markers, $Settings)
+{
+    if ($Markers.Count -lt 4) { return $false }
+    $elapsed = 0
+    foreach ($marker in $Markers)
+    {
+        if (!(Test-WorkMarker $marker $Settings) -or $marker.elapsedMs -lt $elapsed) { return $false }
+        $elapsed = $marker.elapsedMs
+    }
+    $ready = $Markers[0]
+    $stop = $Markers[-2]
+    $release = $Markers[-1]
+    return $ready.event -ceq 'ready' -and $ready.workUnits -eq 0 -and $ready.elapsedMs -eq 0 -and
+        $stop.event -ceq 'stop' -and $stop.workUnits -eq $Markers[-3].workUnits -and
+        $release.event -ceq 'released' -and $release.workUnits -eq $stop.workUnits -and
+        $release['details'] -is [Collections.IDictionary] -and
+        $release.details['workers'] -is [long] -and $release.details.workers -eq 0 -and
+        $release.details['handles'] -is [long] -and $release.details.handles -eq 0
+}
+
+function Get-FixedBatch($Markers, $Settings)
+{
+    if ($Settings.Param -notin 32, 35, 36 -or $Markers.Count -ne 4 -or !(Test-WorkSequence $Markers $Settings)) { return }
+    $expected = if ($Settings.Param -eq 35) { 8 } else { 1024 }
+    $batch = $Markers[1]
+    if ($batch.event -ceq 'workEnd' -and $batch.workUnits -eq $expected -and $batch.elapsedMs -gt 0) { return $batch }
+}
+
+function Get-StreamWindow($Markers, $Settings)
+{
+    # M2 repeats these phases indefinitely. Stop is checked after doing the
+    # tick's requests, so even an interrupted final tick is not an episodeEnd.
+    if ($Settings.Param -eq 33)
+    {
+        if ($Settings.Shape -cnotin 'low', 'high') { return }
+        $phases = 'coldFill', 'plateau', 'eviction', 'churn', 'sawtooth', 'pressure'
+    }
+    else
+    {
+        if ($Settings.Shape -cne 'leak') { return }
+        $phases = 'staircase', 'fastLeak', 'burst', 'release', 'resize', 'oscillation', 'recovery'
+    }
+    $ticks = if ($Settings.Profile -eq 'S1') { 1200 } else { 16 }
+    $horizon = 1000 * ($Settings.WarmupSeconds + $Settings.DurationSeconds)
+    if ($Markers.Count -lt 5 -or $Markers.Count % 2 -ne 1 -or !(Test-WorkSequence $Markers $Settings)) { return }
+    $ready = $Markers[0]
+    if ($ready['details'] -isnot [Collections.IDictionary] -or $ready.details['tickMs'] -isnot [long] -or
+        $ready.details.tickMs -ne 250 -or $ready.details['capacity'] -isnot [long] -or
+        $ready.details.capacity -ne $Settings.Scale) { return }
+
+    $units = $complete = $interrupted = 0
+    for ($i = 1; $i -lt $Markers.Count - 2; $i += 2)
+    {
+        $start = $Markers[$i]
+        $end = $Markers[$i + 1]
+        $phase = $phases[$complete % $phases.Count]
+        $cycle = [math]::Floor($complete / $phases.Count)
+        if ($start.event -cne 'episodeStart' -or $start.workUnits -ne $units -or
+            $start['details'] -isnot [Collections.IDictionary] -or $end['details'] -isnot [Collections.IDictionary] -or
+            $start.details['owner'] -cne 'Root' -or $start.details['phase'] -cne $phase -or
+            $start.details['cycle'] -isnot [long] -or $start.details.cycle -ne $cycle -or
+            $end.details['phase'] -cne $phase -or $end.details['cycle'] -isnot [long] -or
+            $end.details.cycle -ne $cycle) { return }
+        if ($end.event -ceq 'episodeEnd')
+        {
+            $complete++
+            $scheduled = $complete * $ticks * 250
+            if ($end.details['scheduledMs'] -isnot [long] -or $end.details.scheduledMs -ne $scheduled -or
+                $end.elapsedMs -lt $scheduled) { return }
+            $units += 16 * $ticks
+        }
+        elseif ($end.event -ceq 'episodeInterrupted' -and $i + 1 -eq $Markers.Count - 3)
+        {
+            $tick = $end.details['tick']
+            if ($tick -isnot [long] -or $tick -lt 1 -or $tick -gt $ticks -or
+                $end.elapsedMs -lt ($complete * $ticks + $tick - 1) * 250) { return }
+            $units += 16 * $tick
+            $interrupted++
+        }
+        else { return }
+        if ($end.workUnits -ne $units) { return }
+    }
+    if (!$complete -or $end.elapsedMs -lt $horizon) { return }
+    return @{
+        WindowElapsedMs = $end.elapsedMs; WorkUnits = $units
+        CompletedEpisodes = $complete; InterruptedEpisodes = $interrupted
+    }
+}
+
 function Get-WorkEvidence($Directory, $Settings)
 {
     $stdout = Join-Path $Directory stdout.log
@@ -168,28 +273,35 @@ function Get-WorkEvidence($Directory, $Settings)
     }
 
     # A process timeout is a horizon, never the duration of a completed batch.
-    $wall = $units = $throughput = $null
-    $batches = @($markers | Where-Object { $_.event -eq 'workEnd' })
-    if ($batches.Count -eq 1)
+    $wall = $units = $throughput = $windowMs = $complete = $interrupted = $null
+    if ($Settings.Param -in 33, 34)
     {
-        $batch = $batches[0]
-        if ($batch['param'] -is [long] -and $batch.param -eq $Settings.Param -and
-            $batch['seed'] -is [long] -and $batch.seed -eq $Settings.Seed -and
-            $batch['scale'] -is [long] -and $batch.scale -eq $Settings.Scale -and
-            $batch['workUnits'] -is [long] -and $batch.workUnits -gt 0 -and
-            ($batch['elapsedMs'] -is [double] -or $batch['elapsedMs'] -is [long]) -and
-            [double]::IsFinite($batch.elapsedMs) -and $batch.elapsedMs -gt 0)
+        $window = Get-StreamWindow $markers $Settings
+        if (!$window) { $issues += 'stream-window-unverified' }
+        else
+        {
+            $windowMs = $window.WindowElapsedMs
+            $units = $window.WorkUnits
+            $complete = $window.CompletedEpisodes
+            $interrupted = $window.InterruptedEpisodes
+        }
+    }
+    else
+    {
+        $batch = Get-FixedBatch $markers $Settings
+        if ($batch)
         {
             $wall = $batch.elapsedMs
             $units = $batch.workUnits
             $throughput = 1000 * $units / $wall
         }
+        else { $issues += 'fixed-work-unverified' }
     }
-    if (!$units) { $issues += 'fixed-work-unverified' }
     return @{
         Runtime = $runtime; Gc = $gc; Background = $background
         HeapObservations = $observations; LimitObservations = $limits
         WallTimeMs = $wall; WorkUnits = $units; ThroughputPerSecond = $throughput
+        WindowElapsedMs = $windowMs; CompletedEpisodes = $complete; InterruptedEpisodes = $interrupted
         Markers = $markers; Diagnostics = $diagnostics; Issues = $issues
     }
 }

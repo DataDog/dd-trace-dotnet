@@ -100,17 +100,78 @@ foreach ($gc in 'Server', 'Workstation')
     finally { foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
 }
 
+function New-StreamLines($Settings, $Completed, $TailTick, $EndMs)
+{
+    $identity = @{
+        param = $Settings.Param; scale = $Settings.Scale; seed = $Settings.Seed
+        profile = $Settings.Profile; variant = $Settings.Shape
+    }
+    function Mark($Name, $Details)
+    {
+        $data = $identity + @{ event = $Name; elapsedMs = $elapsed; workUnits = $units; details = $Details }
+        'RC_WORKLOAD ' + ($data | ConvertTo-Json -Compress)
+    }
+    $elapsed = $units = 0
+    Mark ready @{ expectedRetainer = 'Root'; capacity = $Settings.Scale; pageBytes = 4096; tickMs = 250 }
+    $phases = if ($Settings.Param -eq 33) { 'coldFill', 'plateau', 'eviction', 'churn', 'sawtooth', 'pressure' }
+        else { 'staircase', 'fastLeak', 'burst', 'release', 'resize', 'oscillation', 'recovery' }
+    for ($index = 0; $index -le $Completed; $index++)
+    {
+        $phase = $phases[$index % $phases.Count]
+        $key = @{ cycle = [int][math]::Floor($index / $phases.Count); phase = $phase }
+        Mark episodeStart ($key + @{ owner = 'Root'; leak = $Settings.Param -eq 34 -and $phase -notin 'release', 'recovery' })
+        if ($index -eq $Completed)
+        {
+            $units += 16 * $TailTick
+            $elapsed = $EndMs
+            Mark episodeInterrupted ($key + @{ tick = $TailTick; count = 128; payloadBytes = 524288 })
+        }
+        else
+        {
+            if ($Settings.Profile -eq 'S1') { $elapsed += 300000; $units += 19200 }
+            else { $elapsed += 4000; $units += 256 }
+            Mark episodeEnd ($key + @{ scheduledMs = $elapsed; count = 128; payloadBytes = 524288 })
+        }
+    }
+    Mark stop $null
+    Mark released @{ handles = 0; workers = 0 }
+}
+
 function Invoke-Synthetic($StartInfo, $Settings, $Directory)
 {
     $lines = @('Runtime version: 10.0.1', 'GC Mode: Server (Interactive)')
-    if ($Settings.Param -ne 7)
+    if ($Settings.Param -in 33, 34)
     {
-        $lines += 'RC_WORKLOAD {"event":"workEnd","param":36,"seed":7,"scale":100000,"workUnits":10,"elapsedMs":125}'
+        Assert ($StartInfo.ArgumentList[-1] -eq ($Settings.DurationSeconds + $Settings.WarmupSeconds + 1)) 'Stream setup allowance'
+        if ($Settings.Profile -eq 'S1') { $lines += New-StreamLines $Settings 2 1200 900000 }
+        elseif ($Settings.Shape -eq 'high') { $lines += New-StreamLines $Settings 2 9 10100 }
+        else { $lines += New-StreamLines $Settings 2 8 10000 }
+    }
+    elseif ($Settings.Param -ne 7)
+    {
+        $identity = @{
+            param = $Settings.Param; seed = $Settings.Seed; scale = $Settings.Scale
+            profile = $StartInfo.Environment['REFERENCE_CHAIN_PROFILE']; variant = $StartInfo.Environment['REFERENCE_CHAIN_VARIANT']
+        }
+        $units = 0
+        $ready = $identity + @{ event = 'ready'; workUnits = 0; elapsedMs = 0; details = @{} }
+        if ($Settings.Profile -eq 'L1') { $ready.managedLimitBytes = 268435456 }
+        $lines += 'RC_WORKLOAD ' + ($ready | ConvertTo-Json -Compress)
+        if ($Settings.Param -in 32, 35, 36)
+        {
+            $units = if ($Settings.Param -eq 35) { 8 } else { 1024 }
+            $batch = $identity + @{ event = 'workEnd'; workUnits = $units; elapsedMs = 125.125; details = $null }
+            $lines += 'RC_WORKLOAD ' + ($batch | ConvertTo-Json -Compress)
+        }
+        $stop = $identity + @{ event = 'stop'; workUnits = $units; elapsedMs = 50000; details = $null }
+        $lines += 'RC_WORKLOAD ' + ($stop | ConvertTo-Json -Compress)
+        $stop.event = 'released'
+        $stop.details = @{ workers = 0; handles = 0 }
+        $lines += 'RC_WORKLOAD ' + ($stop | ConvertTo-Json -Compress)
     }
     $lines | Set-Content -LiteralPath "$Directory/stdout.log"
     $log = "$Directory/logs/DD-DotNet-Profiler-Native-Samples.Computer01-fixture.log"
-    $limit = $Settings.ManagedLimitBytes
-    "debug RC_DIAGNOSTIC {`"event`":`"settings`",`"heapCount`":2,`"managedLimitBytes`":$limit,`"gcNumber`":1}" |
+    'debug RC_DIAGNOSTIC {"event":"settings","heapCount":2,"gcNumber":1}' |
         Set-Content -LiteralPath $log
     if ($Settings.Mode -eq 'Histogram')
     {
@@ -140,6 +201,8 @@ function Read-Result($Label)
     & $runner @options -Label g1 -Profile G1 -Param 36 -Scale 100000 -Seed 7 -HeapCount 2 -Policy Live
     & $runner @options -Label l1 -Profile L1 -Param 36 -Scale 100000 -Seed 7 -ManagedLimitMiB 256 -Mode Histogram -Policy Live
     & $runner @options -Label s1 -Profile S1 -Param 33 -DurationSeconds 900 -Policy Live
+    & $runner @options -Label w9 -Param 33 -Scale 128 -Shape high -DurationSeconds 10 -Policy Live -Seed 7
+    & $runner @options -Label w10 -Param 34 -DurationSeconds 10 -Policy Live -Seed 7
     function Invoke-Failed { return @{ ExitCode = 17 } }
     & {
         Set-Alias Invoke-Workload Invoke-Failed
@@ -150,13 +213,66 @@ function Read-Result($Label)
     $l1 = Read-Result l1
     Assert (!$g1.Runs[0].Issues.Count -and !$l1.Runs[0].Issues.Count) 'Effective settings'
     Assert ($g1.Runs[0].CompletedDumps -eq 0 -and $g1.Runs[0].Diagnostics[0].gcNumber -eq 1) 'Zero dump'
-    Assert ($l1.Runs[0].Dumps[0].HeapBytes -eq 1234 -and $l1.Runs[0].WallTimeMs -eq 125) 'Histogram and fixed work'
+    Assert ($l1.Runs[0].Dumps[0].HeapBytes -eq 1234 -and $l1.Runs[0].WallTimeMs -eq 125.125) 'Histogram and fixed work'
+    $fixed = @(Read-Markers "$root/g1/run-01/stdout.log" 'RC_WORKLOAD ')
+    $fixed[1].elapsedMs = 0.0125
+    Assert ((Get-FixedBatch $fixed $g1.Configuration).elapsedMs -eq 0.0125) 'Sub-millisecond batch'
+    $fixed[1].variant = 'other'
+    Assert (!(Get-FixedBatch $fixed $g1.Configuration)) 'Mismatched fixed shape'
+    $fixed[1].variant = 'cache'
+    $fixed[1].event = 'stop'
+    Assert (!(Get-FixedBatch $fixed $g1.Configuration)) 'Stop cannot stand in for a batch'
     Assert ((Import-Csv "$root/g1/results.csv").CompletedDumps -eq '0') 'Preserved zero-dump window'
     Assert ((Read-Result s1).Configuration.RunCount -eq 1) 'S1 process count'
+    foreach ($name in 'w9', 'w10', 's1')
+    {
+        $stream = (Read-Result $name).Runs[0]
+        Assert (!$stream.Issues.Count -and $stream.CompletedEpisodes -eq 2 -and $stream.InterruptedEpisodes -eq 1) "$name episodes"
+        Assert ($null -eq $stream.WallTimeMs -and $null -eq $stream.CpuMsPerWorkUnit -and
+            $null -eq $stream.ThroughputPerSecond -and $stream.WindowElapsedMs -gt 0) "$name is not a fixed batch"
+    }
     $g1.Configuration.HeapCount = 4
     Assert ((Get-WorkEvidence "$root/g1/run-01" $g1.Configuration).Issues -contains 'heap-count-unverified-or-collapsed') 'Collapsed GC'
     $l1.Configuration.ManagedLimitBytes = 512MB
     Assert ((Get-WorkEvidence "$root/l1/run-01" $l1.Configuration).Issues -contains 'managed-limit-unverified') 'Wrong limit'
+}
+
+& {
+    $s1 = (Read-Result s1).Configuration
+    $s1.DurationSeconds = 14400
+    $s1.WarmupSeconds = 1
+    $fixture = "$root/stream.log"
+    New-StreamLines $s1 48 4 14401000 | Set-Content $fixture
+    $markers = @(Read-Markers $fixture 'RC_WORKLOAD ')
+    $window = Get-StreamWindow $markers $s1
+    Assert ($window.CompletedEpisodes -eq 48 -and $window.InterruptedEpisodes -eq 1) 'Four hours plus warm-up'
+    $markers[-3].elapsedMs--
+    Assert (!(Get-StreamWindow $markers $s1)) 'Setup or delayed stop cannot supply missing time'
+    $markers[-3].elapsedMs++
+    $markers[-3].details.tick = 1201
+    Assert (!(Get-StreamWindow $markers $s1)) 'Bad interrupted tick'
+
+    $w10 = (Read-Result w10).Configuration
+    foreach ($mutate in @(
+        { $m[0].param = 33 }, { $m[1].seed = 8 }, { $m[1].scale = 129 },
+        { $m[2].profile = 'L1' }, { $m[-1].variant = 'Leak' }, { $m[1].details.phase = 'burst' },
+        { $m[2].details.cycle++ }, { $m[2].details.scheduledMs++ }, { $m[2].event = 'episodeInterrupted' },
+        { $m[3].elapsedMs-- }, { $m[4].workUnits-- }, { $m[-2].event = 'workEnd' },
+        { $m[-1].details.handles++ }, { $m[-1].details.workers++ }, { $m[-1].event = 'stop' }
+    ))
+    {
+        $m = @(Read-Markers "$root/w10/run-01/stdout.log" 'RC_WORKLOAD ')
+        & $mutate
+        Assert (!(Get-StreamWindow $m $w10)) "Invalid W10 markers: $mutate"
+    }
+    $m = @(Read-Markers "$root/w10/run-01/stdout.log" 'RC_WORKLOAD ')
+    Assert (!(Get-StreamWindow $m[0..6] $w10)) 'Missing stop and cleanup'
+    $w10.Profile = 'L1'
+    $w10.ManagedLimitBytes = 0
+    $dir = (New-Item -ItemType Directory -Path "$root/no-limit/logs").Parent.FullName
+    New-StreamLines $w10 2 8 10000 | Set-Content "$dir/stdout.log"
+    $evidence = Get-WorkEvidence $dir $w10
+    Assert ($evidence.Issues -contains 'managed-limit-unverified' -and $evidence.CompletedEpisodes -eq 2) 'Absent L1 settings'
 }
 $sample = [pscustomobject]@{ TotalProcessorTime = [timespan]::FromSeconds(1); PrivateMemorySize64 = 5; WorkingSet64 = 6 }
 1..4 | ForEach-Object { $null = Write-Checkpoint $root $_ ($_ * 3600000) $sample }
@@ -184,6 +300,7 @@ foreach ($variant in $trace[0].order)
     $row.ReservationId = $id
     $row.Validity = 'pending-release'
     $row.Runs[0].WallTimeMs = @{ P = 110; C = 100; B0 = 125 }[$variant]
+    $row.Runs[0].Markers[1].elapsedMs = $row.Runs[0].WallTimeMs
     $row | ConvertTo-Json -Depth 12 | Set-Content "$root/$label/results.json"
     foreach ($event in 'cooling', 'launch-requested', 'launch') { $trace += @{ event = $event; label = $row.GateLabel } }
     $trace += @{ event = 'sample'; phase = 'running'; variant = $variant; ac = $true; activity = $false
@@ -216,6 +333,29 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
     $launched = Get-Content "$launchRoot/$previous/results.json" -Raw | ConvertFrom-Json
     Assert ($launched.Validity -eq 'pending-release' -and $launched.Configuration.Param -eq 36 -and
         $launched.Configuration.Policy -eq 'Live' -and $launched.Configuration.HeapCount -eq 2) 'Gate profile binding'
+    foreach ($case in @(
+        @{ Workload = 'W1'; Encoded = 'same_1'; Shape = 'same-1' },
+        @{ Workload = 'W3'; Encoded = 'closed_32_2'; Shape = 'closed-32-2' },
+        @{ Workload = 'W8'; Encoded = 'ordered_64'; Shape = 'ordered-64' }
+    ))
+    {
+        $profileId = "D_S_On_0_0_50_Live_Walk_$($case.Encoded)"
+        $shapeGateLabel = "rc-m0-P-$($case.Workload)-128-$profileId-7-$id"
+        function Get-LaunchTrace
+        {
+            $trace[0..5]
+            foreach ($event in 'cooling', 'launch-requested') { @{ event = $event; block = $id; utc = $utc; label = $shapeGateLabel } }
+        }
+        $launch = {
+            & $runner -OutputRoot $launchRoot -ApplicationPath $app -BinaryPath $binary -Variant P -Label $shapeGateLabel `
+                -BlockId $id -Workload $case.Workload -Scale 128 -Profile $profileId -Seed 7 -DurationSeconds 50 -WarmupSeconds 1
+        }
+        if ($case.Workload -eq 'W8') { & $launch }
+        else { Assert-Throws $launch 'fixed-work-unverified' }
+        $shapeLabel = $shapeGateLabel.Replace('rc-m0-', 'rc-m1-')
+        $shapeRow = Get-Content "$launchRoot/$shapeLabel/results.json" -Raw | ConvertFrom-Json
+        Assert ($shapeRow.Configuration.Shape -ceq $case.Shape -and $shapeRow.Runs[0].Markers[0].variant -ceq $case.Shape) 'Shape decoding'
+    }
 }
 & {
     Set-Alias Read-Reservation Get-SyntheticTrace
@@ -249,6 +389,44 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
     $b = Read-Result $base
     $c.ReservationId = 'b' * 32
     Assert (!(Get-PairEvidence $b $c $root).Valid) 'Spliced reservations'
+}
+& {
+    $streamId = 'c' * 32
+    $streamSuffix = "W9-128-Default_Server_On_0_0_10_Live_Walk_high-7-$streamId"
+    $streamTrace = ($trace | ConvertTo-Json -Depth 8).Replace($suffix, $streamSuffix).Replace($id, $streamId) |
+        ConvertFrom-Json -AsHashtable -DateKind String
+    function Get-StreamTrace { $streamTrace }
+    Set-Alias Read-Reservation Get-StreamTrace
+    foreach ($variant in 'B0', 'P', 'C')
+    {
+        $row = Read-Result w9
+        $row.ReservationId = $streamId
+        $row.Label = "rc-m1-$variant-$streamSuffix"
+        $row.GateLabel = "rc-m0-$variant-$streamSuffix"
+        $row.Validity = 'pending-release'
+        if ($variant -ne 'C')
+        {
+            $run = $row.Runs[0]
+            $run.WorkUnits = 640
+            $run.WindowElapsedMs = 10000
+            $run.Markers[-3].details.tick = 8
+            foreach ($m in $run.Markers[-3..-1]) { $m.workUnits = 640; $m.elapsedMs = 10000 }
+        }
+        $folder = New-Item -ItemType Directory -Path "$root/$($row.Label)"
+        $row | ConvertTo-Json -Depth 12 | Set-Content "$folder/results.json"
+    }
+    $b = "rc-m1-B0-$streamSuffix"
+    $c = "rc-m1-C-$streamSuffix"
+    & $compare $b $c -OutputRoot $root
+    $pair = Get-Content "$root/$c/comparison-vs-$b.json" -Raw | ConvertFrom-Json
+    Assert $pair.Evidence.Valid "Timed work may differ: $($pair.Evidence.Reason)"
+    Assert (($pair.Metrics | Where-Object Name -eq WorkUnits).Delta -eq 16 -and
+        $null -eq ($pair.Metrics | Where-Object Name -eq WallTime).Delta) 'Timed work is not fixed wall time'
+    $control = Read-Result $b
+    $control.Configuration.DurationSeconds = 9
+    Assert (!(Get-PairEvidence $control (Read-Result $c) $root).Valid) 'Mismatched horizon'
+    $streamTrace[-3].activity = $true
+    Assert (!(Get-PairEvidence (Read-Result $b) (Read-Result $c) $root).Valid) 'Contaminated stream'
 }
 foreach ($label in 'oldA', 'oldB')
 {

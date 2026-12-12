@@ -24,7 +24,7 @@ param(
     [ValidateRange(1, 39)] [int] $Param = 7,
     [ValidateRange(1, [int]::MaxValue)] [int] $Scale,
     [ValidateRange(0, [int]::MaxValue)] [int] $Seed = 0,
-    [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string] $Shape,
+    [ValidatePattern('^[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*$')] [string] $Shape,
     [ValidateSet('Forced', 'Live')] [string] $Policy = 'Forced',
     [ValidateSet('Disabled', 'Histogram', 'Walk')] [string] $Mode = 'Walk',
     [string] $Profile = 'Default',
@@ -616,13 +616,16 @@ if ($BlockId)
     }
     $RunCount = 1
     $Param = if ($Workload -eq 'W0') { 7 } else { 24 + [int]$Workload.Substring(1) }
-    if ($Profile -cnotmatch '^(Default|G1|L1|S1)_(Server|Workstation)_(On|Off)_(0|2|4)_(0|256|512|1024|2048)_(\d+)_(Forced|Live)_(Disabled|Histogram|Walk|Controls)(?:_(\w+))?$' -or
+    if ($Profile.Length -gt 48 -or
+        $Profile -cnotmatch '^(Default|D|G1|L1|S1)_(Server|Workstation|S|W)_(On|Off)_(0|2|4)_(0|256|512|1024|2048)_(\d+)_(Forced|Live)_(Disabled|Histogram|Walk|Controls)(?:_([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*))?$' -or
         [int]$Matches[6] -ne $DurationSeconds)
     {
         throw 'Invalid or mismatched reservation profile.'
     }
-    $Profile, $Gc, $Background, $HeapCount, $ManagedLimitMiB, $Policy = $Matches[1,2,3,4,5,7]
-    if ($Matches[9]) { $Shape = $Matches[9] }
+    $Profile = if ($Matches[1] -eq 'D') { 'Default' } else { $Matches[1] }
+    $Gc = if ($Matches[2].StartsWith('S')) { 'Server' } else { 'Workstation' }
+    $Background, $HeapCount, $ManagedLimitMiB, $Policy = $Matches[3,4,5,7]
+    if ($Matches[9]) { $Shape = $Matches[9].Replace('_', '-') }
     $controls = $Matches[8] -eq 'Controls'
     if ($controls -and $Variant -eq 'B0m') { throw 'Cost controls need exactly B0, P and C.' }
     $Mode = if ($controls) { @{ B0 = 'Disabled'; P = 'Histogram'; C = 'Walk' }[$Variant] } else { $Matches[8] }
@@ -637,6 +640,19 @@ if ($Profile -cnotin 'Default', 'G1', 'L1', 'S1' -or ($HeapCount -and $Gc -ne 'S
     throw 'Unsupported GC, limit, duration or workload/profile pairing.'
 }
 if ($Param -lt 25 -and ($Shape -or (!$BlockId -and $Scale))) { throw 'Legacy shapes cannot be scaled.' }
+if ($Param -ge 25)
+{
+    # Match the sample defaults explicitly so missing flags never mean
+    # "accept any effective shape" in a marker or comparison.
+    if (!$Shape)
+    {
+        $Shape = @(
+            'same-1', 'equal-1', 'closed-32-2', 'first-32-2', 'owners', 'middle', 'single', 'ordered-64',
+            'low', 'leak', 'disjoint', 'cache', 'buffers-1024', 'sparse', 'packed'
+        )[$Param - 25]
+    }
+    if (!$Scale) { $Scale = if ($Param -eq 37) { 1 } else { 128 } }
+}
 if ($Profile -eq 'S1') { $RunCount = 1 }
 $settings = [ordered]@{
     Configuration = $Configuration; Architecture = $Architecture; Framework = $Framework
@@ -742,7 +758,8 @@ try
         $row.GcPauseTimeMs = $metrics['metric.runtime.dotnet.gc.pause_time']
         $evidence = Get-WorkEvidence $runDirectory $settings
         foreach ($key in $evidence.Keys) { $row[$key] = $evidence[$key] }
-        $row.CpuMsPerWorkUnit = if ($row.WorkUnits) { $row.CpuTimeMs / $row.WorkUnits }
+        $row.CpuMsPerWorkUnit = if ($row.WallTimeMs -and $row.WorkUnits) { $row.CpuTimeMs / $row.WorkUnits }
+        if ($row.WindowElapsedMs -gt $row.ProcessElapsedMs) { $row.Issues += 'impossible-stream-duration' }
         $row.Dumps = @(Get-NativeDumpRecords $logDirectory $Mode)
         $row.CompletedDumps = $row.Dumps.Count
         if ($Mode -eq 'Disabled' -and $row.CompletedDumps) { throw 'Unexpected disabled-mode dump.' }
@@ -784,6 +801,9 @@ $flatRows = foreach ($run in $results.Runs)
             Run = $run.Run
             ProcessElapsedMs = $run.ProcessElapsedMs
             WorkUnits = $run.WorkUnits
+            WindowElapsedMs = $run.WindowElapsedMs
+            CompletedEpisodes = $run.CompletedEpisodes
+            InterruptedEpisodes = $run.InterruptedEpisodes
             CompletedDumps = $run.CompletedDumps
             WallTimeMs = $run.WallTimeMs
             CpuTimeMs = $run.CpuTimeMs

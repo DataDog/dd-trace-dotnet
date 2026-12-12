@@ -132,11 +132,11 @@ function Get-PairEvidence($Baseline, $Candidate, $Root)
         {
             if ($label -cnotmatch '^rc-m1-(B0m?|C|P)-[A-Za-z0-9_-]+$') { throw 'Invalid driver label.' }
             $variant = $Matches[1]
-            $row = Get-Content -LiteralPath (Join-Path $Root "$label/results.json") -Raw | ConvertFrom-Json -DateKind String
+            $row = Get-Content -LiteralPath (Join-Path $Root "$label/results.json") -Raw | ConvertFrom-Json -AsHashtable -DateKind String
             if ($row.Label -cne $label -or $row.ReservationId -cne $id -or $row.SchemaVersion -ne 5 -or
                 $row.GateLabel -cne ($label -creplace '^rc-m1-', 'rc-m0-') -or $row.Validity -cne 'pending-release' -or
                 $row.Runs.Count -ne 1 -or $row.Runs[0].ExitCode -ne 0 -or $row.Runs[0].Issues.Count -or
-                !$row.Runs[0].WorkUnits -or !$row.Runs[0].WallTimeMs -or !$row.Runs[0].Runtime)
+                !$row.Runs[0].WorkUnits -or !$row.Runs[0].Runtime)
             {
                 throw 'Incomplete or unverified process.'
             }
@@ -159,17 +159,47 @@ function Get-PairEvidence($Baseline, $Candidate, $Root)
                 }
                 elseif ($row.Configuration.$key -cne $Baseline.Configuration.$key) { throw "Mismatched $key." }
             }
-            foreach ($key in 'WorkUnits', 'Runtime', 'Gc', 'Background', 'Affinity')
+            foreach ($key in 'Runtime', 'Gc', 'Background', 'Affinity')
             {
                 if ($row.Runs[0].$key -cne $Baseline.Runs[0].$key) { throw "Mismatched $key." }
             }
             $run = $row.Runs[0]
             if (!$run.Affinity -or $run.Gc -ne $row.Configuration.Gc -or $run.Background -ne $row.Configuration.Background -or
-                $run.WorkUnits -isnot [long] -or $run.WorkUnits -le 0 -or $run.WallTimeMs -le 0 -or
+                $run.WorkUnits -isnot [long] -or $run.WorkUnits -le 0 -or
                 $run.ProcessElapsedMs -lt 1000 * ($row.Configuration.WarmupSeconds + $row.Configuration.DurationSeconds) -or
                 $run.CompletedDumps -ne $run.Dumps.Count -or ($row.Configuration.Mode -eq 'Disabled' -and $run.CompletedDumps))
             {
                 throw 'Invalid work, horizon or effective settings.'
+            }
+            if ($row.Configuration.Profile -eq 'L1' -and (!$run.LimitObservations.Count -or
+                @($run.LimitObservations | Where-Object { $_.managedLimitBytes -isnot [long] -or
+                    $_.managedLimitBytes -ne $row.Configuration.ManagedLimitBytes }).Count))
+            {
+                throw 'Unverified managed limit.'
+            }
+            if ($row.Configuration.Param -in 33, 34)
+            {
+                $window = Get-StreamWindow $run.Markers $row.Configuration
+                if (!$window -or $null -ne $run.WallTimeMs -or $run.WindowElapsedMs -ne $window.WindowElapsedMs -or
+                    $run.WindowElapsedMs -gt $run.ProcessElapsedMs -or $run.WorkUnits -ne $window.WorkUnits -or
+                    $run.CompletedEpisodes -ne $window.CompletedEpisodes -or $run.InterruptedEpisodes -ne $window.InterruptedEpisodes)
+                {
+                    throw 'Unverified stream window.'
+                }
+                if ($row.Configuration.Profile -eq 'S1' -and ($row.Configuration.DurationSeconds -ne 14400 -or
+                    ($run.Checkpoints.Hour -join ',') -ne '1,2,3,4'))
+                {
+                    throw 'Incomplete S1 window.'
+                }
+            }
+            else
+            {
+                $batch = Get-FixedBatch $run.Markers $row.Configuration
+                if (!$batch -or $run.WorkUnits -ne $Baseline.Runs[0].WorkUnits -or $run.WallTimeMs -le 0 -or
+                    $batch.workUnits -ne $run.WorkUnits -or $batch.elapsedMs -ne $run.WallTimeMs)
+                {
+                    throw 'Mismatched or missing fixed work.'
+                }
             }
             if ($row.Configuration.Policy -eq 'Forced' -and $row.Configuration.Mode -ne 'Disabled' -and
                 ($run.CompletedDumps -lt 3 -or (!$row.Configuration.Controls -and $run.CompletedDumps -ne $Baseline.Runs[0].CompletedDumps)))
