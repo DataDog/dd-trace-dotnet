@@ -6,6 +6,120 @@ generates a self-contained HTML dashboard.
 
 It does not build anything. Build the profiler and Computer01 before using it.
 
+## Laptop launch contract (Windows)
+
+The commands below this section still work directly. They are **exploratory**,
+never acceptance evidence. All cooperating agents on the laptop must use the
+same wrapper for heavy work, across tickets and worktrees. Use a fresh x64
+PowerShell 7.5+ process in the local console session. Do not elevate, automate
+the dialog, use a remote desktop or nest wrappers. CI and lightweight remote
+work do not need the gate.
+
+For local builds, tests, indexing and exploratory runs use shared access:
+
+```powershell
+.\Invoke-Laptop.ps1 -Executable "$PSHOME\pwsh.exe" -Arguments @('-NoProfile', '-File', "$PWD\run.ps1", '-Label', 'exploratory-01')
+```
+
+Pass a single `.exe` and an argument array, not a shell command string.
+Use foreground commands and disable persistent build servers for that command:
+shared access lasts until the whole job exits. The exit code is the root
+command's. Do not use a wrapper to launch a persistent editor or service.
+
+### One acceptance block
+
+Build all binaries and prepare inputs first. Supply a **trusted local** JSON
+plan to `.\Invoke-Laptop.ps1 -PlanPath <path>`. This executes the specified
+driver; inspect it and the plan before use. The example is illustrative, not a
+calibration or a runnable workload:
+
+```json
+{
+  "Ticket": "PROF-17192",
+  "Workload": "W12",
+  "Scale": "100K",
+  "Profile": "Server_default_unset_50s",
+  "Seed": 37,
+  "Driver": "C:\\prepared\\driver.ps1",
+  "Binaries": {
+    "B0": "C:\\prepared\\control.dll",
+    "B0m": "C:\\prepared\\instrumented.dll",
+    "P": "C:\\prepared\\previous.dll",
+    "C": "C:\\prepared\\candidate.dll"
+  },
+  "DurationSeconds": 50,
+  "WarmupSeconds": 10,
+  "OverheadSeconds": 30,
+  "DrainSeconds": 300,
+  "CoolingSeconds": 180,
+  "FreeMiB": 8192,
+  "MaxExternalPercent": 5,
+  "MaxPagesPerSecond": 10,
+  "MinFrequencyPercent": 75
+}
+```
+
+- Use B0 (clean `d89223ca76cb0e83f0e6f5d7dc04b1a330fd6c36`), P and C,
+  plus B0m for the matched instrumented control. Freeze all other inputs.
+  Set free memory for the largest variant. Calibrate the CPU, paging and
+  frequency thresholds from idle and repeated controls before comparisons.
+  Budget startup, teardown, sampling and scheduling slack in overhead.
+- The same prepared `.ps1` driver runs once per variant, in seeded random order,
+  with `-Variant -Label -BlockId -BinaryPath -Workload -Scale -Profile -Seed
+  -DurationSeconds -WarmupSeconds` as named value pairs. It must wait for the
+  workload, time only the workload boundary, preserve raw rows under the new
+  label, and exit zero only for complete work. The wrapper's launch and finish
+  times include setup and polling; **do not score them**. Legacy `run.ps1` is
+  not this driver. Use a new seed per paired block, identical within the block.
+- For S1 use profile `S1` or `S1_…`, `DurationSeconds: 14400` and add `StartUtc`
+  and `EndUtc` (`yyyy-MM-ddTHH:mm:ssZ`). Allow more than three minutes' notice,
+  and reserve drain plus cooling, four hours, warm-up and overhead **per
+  variant** with slack. Keep the wrapper running. The user approves the window
+  in advance and confirms a reminder two minutes before it. No shared work
+  pauses before the window. A missed slot requires a new request.
+
+The FIFO head asks the active user before closing admission. Defer is the
+default. Dismissal, timeout (30 seconds), failed delivery or a session change
+cannot grant permission. Close the status window or click Cancel to stop.
+After a 60-second cancellable lead, existing work has a bounded drain. Each
+variant needs at least 60 continuous quiet seconds on AC under the same power
+plan. The gate never changes settings or stops unrelated work.
+
+### Evidence and recovery
+
+`%ProgramData%\Datadog.ReferenceChain` is the single trusted host directory;
+all participating worktrees must have access. A global mutex serializes queue
+changes. Live file handles retain queue positions; never clear them by age.
+Windows assigns processes atomically to a kill-on-close job. The next entrant
+checks for surviving children and marks abandoned blocks invalid. On normal
+release queued commands resume and the user gets a notification.
+
+Keep `<block-id>.jsonl` with every driver artifact, including failures. The
+block ID is also the reservation ID. Notice events contain only the decision,
+timestamp and correlation ID. The trace separates queue, notice, lead, drain,
+cooling and driver intervals. Roughly once per second it reports job CPU,
+external CPU (host busy minus the job), memory, paging, frequency relative to
+nominal, performance limit if available, and an activity flag, never input.
+English Windows performance counters and at most 64 logical processors are
+required. Missing required sensors, gaps over two seconds, activity, competing
+load, power changes, sleep, cancellation and errors invalidate the **whole**
+block. Sampling cannot guarantee detection of sub-second interference.
+
+Only a final `released` row with `result: complete`, verified permission and
+all driver results can qualify. No automatic retry: archive invalid, missing or
+partial blocks as **inconclusive**. Requeue a complete block under new labels
+and fresh permission within the trial's retry budget. Never splice fragments
+or count less output as an exact speedup. Measure observer impact separately
+with matched controls: `observerWallMs` is sensor and trace time, `wrapperCpuMs`
+includes orchestration, `treeCpuMs` is the driver's process tree. These costs
+are not interchangeable. Compare delivery, deferral and expiry counts before
+adding any optional reminder.
+
+Test with `.\Test-Laptop.ps1 -Scratch <private-test-directory>`. It uses an
+isolated synthetic queue, fake clock, decisions and sensors, and a short
+synthetic child process. It never opens the live gate or displays a dialog.
+Live delivery, host calibration and performance remain unverified.
+
 ## Record an implementation
 
 ```powershell
