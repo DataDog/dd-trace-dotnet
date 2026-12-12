@@ -1,8 +1,10 @@
-﻿$LeadSeconds = 60
+$LeadSeconds = 60
 $PromptSeconds = 30
 $ReminderSeconds = $LeadSeconds + 2 * $PromptSeconds
 $SampleSeconds = 1
 $MaxGapSeconds = 2
+$ClockStepTolerance = [timespan]::FromMilliseconds(500).Ticks
+$ClockDriftPpm = 100
 $S1Duration = [timespan]::FromHours(4)
 
 function Get-Now { [datetimeoffset]::UtcNow }
@@ -80,20 +82,28 @@ function Assert-Plan($Plan)
 function Assert-Clock
 {
     $awake = Get-AwakeTicks
-    $elapsed = ((Get-Now) - $Run.ClockStart).Ticks
-    if ([math]::Abs($elapsed - ($awake - $Run.AwakeStart)) -gt 5000000 -or
-        $awake -lt $Run.LastTick -or $awake - $Run.LastTick -gt $MaxGapSeconds * [timespan]::TicksPerSecond)
+    $now = Get-Now
+    $step = $awake - $Run.LastTick
+    $wallStep = ($now - $Run.LastClock).Ticks
+    $elapsed = $awake - $Run.AwakeStart
+    # UTC can slew relative to the hardware clock over a long S1 run. Allow
+    # gradual drift, but never increase the tolerance for a single sleep/step.
+    $drift = [math]::Abs(($now - $Run.ClockStart).Ticks - $elapsed)
+    if ($step -lt 0 -or $wallStep -lt 0 -or $step -gt $MaxGapSeconds * [timespan]::TicksPerSecond -or
+        [math]::Abs($wallStep - $step) -gt $ClockStepTolerance -or
+        $drift -gt $ClockStepTolerance + $elapsed * $ClockDriftPpm / 1e6)
     {
         throw 'sleep-or-monitor-gap'
     }
     $Run.LastTick = $awake
+    $Run.LastClock = $now
 }
 
 function Set-Decision($Choice)
 {
     # DoEvents may dispatch several clicks before we read the decision.
     # A refusal overrides approval and cannot be undone by a later click.
-    if ($null -eq $Run.Decision -or $Choice -in 'Cancel', 'dismissed', 'Defer')
+    if ($Choice -in 'Cancel', 'dismissed', 'Defer' -or (!$Run.Accepted -and $null -eq $Run.Decision))
     {
         $Run.Decision = $Choice
     }
@@ -102,7 +112,8 @@ function Set-Decision($Choice)
 function Request-Permission($Stage)
 {
     $now = Get-Now
-    $Run.ClockStart = $now
+    $Run.Accepted = $false
+    $Run.LastClock = $Run.ClockStart = $now
     $Run.LastTick = $Run.AwakeStart = Get-AwakeTicks
     $action = if ($Stage -eq 'schedule') { 'Approve window' } else { "Start after $LeadSeconds seconds" }
     $earliest = if ($Plan.Scheduled) { $Plan.StartUtc } else { $now.AddSeconds($LeadSeconds) }
@@ -135,6 +146,8 @@ Please leave the laptop idle. Close or Cancel to stop. No answer in $PromptSecon
         Assert-Clock
         if ($decision -ceq $action)
         {
+            # Ignore a queued second approval, but keep listening for refusals.
+            $Run.Accepted = $true
             $Run.Decision = $null
             Write-Trace "$Stage-accepted"
             return
@@ -164,7 +177,7 @@ function Wait-Head($Lease, $Deadline)
 
 function Wait-Window
 {
-    $booking = Enter-Queue (New-QueueId)
+    $booking = Enter-Queue $Run.Id
     try
     {
         Wait-Head $booking $Plan.StartUtc.AddSeconds(-$ReminderSeconds - $PromptSeconds)

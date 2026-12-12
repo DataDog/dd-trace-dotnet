@@ -1,5 +1,36 @@
 function New-QueueId { [guid]::NewGuid().ToString('N') }
 
+function Test-Elevated
+{
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try
+    {
+        $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
+    finally { $identity.Dispose() }
+}
+
+function New-GateDirectory($Path)
+{
+    [IO.Directory]::CreateDirectory($Path)
+}
+
+function Initialize-LaptopGate
+{
+    if ($null -ne $env:DD_REFERENCECHAIN_GATE_ACTIVE) { throw 'Nested laptop wrappers are not supported.' }
+    if (Test-Elevated) { throw 'Run the laptop wrapper without elevation.' }
+    # Validate the root before creating anything beneath it.
+    foreach ($path in $Gate.Root, $Gate.Queue)
+    {
+        $directory = New-GateDirectory $path
+        if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        {
+            throw 'Laptop gate directories must not be reparse points.'
+        }
+    }
+}
+
 # Only queue mutations run under the mutex. File handles, not timestamps,
 # establish ownership even if the wrapper crashes while holding the mutex.
 function Invoke-QueueLock([scriptblock] $Action)
@@ -94,14 +125,23 @@ function Update-Queue($Lease, [ValidateSet('local', 'head', 'active', 'drained')
 
 function Exit-Queue($Lease)
 {
+    $released = $null
     try
     {
-        Invoke-QueueLock {
+        $released = Invoke-QueueLock {
             if (Test-Survivor $Lease.Id) { throw 'child-still-running' }
-            [IO.File]::Move($Lease.Path, (Join-Path $Gate.Root "$($Lease.Id).released"))
+            $path = Join-Path $Gate.Root "$($Lease.Id).released"
+            if ([IO.Path]::Exists($path)) { throw 'Release path already in use.' }
+            [IO.File]::Move($Lease.Path, $path, $true)
+            return $path
         }
     }
-    finally { $Lease.Stream.Dispose() }
+    finally
+    {
+        $Lease.Stream.Dispose()
+        # Only remove a lease that this invocation successfully retired.
+        if ($released) { [IO.File]::Delete($released) }
+    }
 }
 
 function Invoke-LocalWork($Executable, $Arguments)

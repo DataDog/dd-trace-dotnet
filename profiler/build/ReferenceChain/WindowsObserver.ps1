@@ -1,3 +1,5 @@
+$NoticeTitle = 'Reference-chain benchmark'
+
 function Test-Interactive
 {
     [ReferenceChain.WindowsHostObserver]::Interactive()
@@ -5,13 +7,19 @@ function Test-Interactive
 
 function Get-AwakeTicks { [ReferenceChain.WindowsHostObserver]::AwakeTicks() }
 
+function Test-NoticeDelivery($Form)
+{
+    # Windows can deny foreground focus even when the topmost notice is visible.
+    return $Form.Visible -and (Test-Interactive)
+}
+
 function Show-Notice($Text, $Action)
 {
     if (!(Test-Interactive)) { return $false }
     Add-Type -AssemblyName System.Windows.Forms
     $form = [Windows.Forms.Form]::new()
     $Run.Form = $form
-    $form.Text = 'Reference-chain benchmark'
+    $form.Text = $NoticeTitle
     $form.StartPosition = 'CenterScreen'
     $form.TopMost = $true
     $form.MaximizeBox = $false
@@ -46,7 +54,7 @@ function Show-Notice($Text, $Action)
     $form.Show()
     $form.Activate()
     [Windows.Forms.Application]::DoEvents()
-    return $form.Visible -and $form.ContainsFocus -and (Test-Interactive)
+    return Test-NoticeDelivery $form
 }
 
 function Read-Decision
@@ -73,7 +81,7 @@ function Send-Release($Message)
 {
     if (!(Test-Interactive)) { return 'unavailable' }
     # Timed, informational only. Its return value can never grant permission.
-    $null = (New-Object -ComObject WScript.Shell).Popup($Message, 10, 'Reference-chain benchmark', 0x40040)
+    $null = (New-Object -ComObject WScript.Shell).Popup($Message, 10, $NoticeTitle, 0x40040)
     return 'sent'
 }
 

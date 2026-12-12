@@ -19,6 +19,39 @@ function Assert($Condition, $Message)
     if (!$Condition) { throw "FAILED: $Message ($root)" }
 }
 
+# Simulate the token and each directory independently. Reject the root before
+# attempting to create a queue through it, and restore the caller's environment.
+& {
+    function Test-Elevated { $case -eq 'elevated' }
+    function New-GateDirectory($Path)
+    {
+        $visited.Add($Path)
+        $attributes = [IO.FileAttributes]::Directory
+        if ($Path -eq $case) { $attributes = $attributes -bor [IO.FileAttributes]::ReparsePoint }
+        @{ Attributes = $attributes }
+    }
+
+    $previous = $env:DD_REFERENCECHAIN_GATE_ACTIVE
+    try
+    {
+        foreach ($case in 'nested', 'elevated', $Gate.Root, $Gate.Queue, 'normal')
+        {
+            $env:DD_REFERENCECHAIN_GATE_ACTIVE = if ($case -eq 'nested') { '1' } else { $null }
+            $visited = [Collections.Generic.List[string]]::new()
+            $reason = ''
+            try { Initialize-LaptopGate } catch { $reason = $_.Exception.Message }
+            switch ($case)
+            {
+                'nested' { Assert ($reason -like 'Nested*' -and !$visited.Count) 'reject nested launch before gate access' }
+                'elevated' { Assert ($reason -like '*without elevation*' -and !$visited.Count) 'reject elevated launch before gate access' }
+                'normal' { Assert (!$reason -and $visited.Count -eq 2) 'allow ordinary launch' }
+                default { Assert ($reason -like '*reparse points*' -and $visited[-1] -eq $case) 'stop at redirected directory' }
+            }
+        }
+    }
+    finally { $env:DD_REFERENCECHAIN_GATE_ACTIVE = $previous }
+}
+
 function Test-Survivor($Id) { $Id -eq $script:survivor }
 $script:survivor = ''
 function Get-Now { $script:epoch.AddSeconds($sim.Now) }
@@ -68,6 +101,10 @@ $jobId = New-QueueId
 $job = [ReferenceChain.WindowsJob]::new($jobId)
 try
 {
+    $duplicateRejected = $false
+    try { [ReferenceChain.WindowsJob]::new($jobId).Dispose() }
+    catch { $duplicateRejected = $_.Exception.GetBaseException().NativeErrorCode -eq 183 }
+    Assert $duplicateRejected 'reject duplicate job ownership'
     $job.Start((Join-Path $PSHOME 'pwsh.exe'), @('-NoProfile', '-NonInteractive', '-Command', 'exit 17'), $root)
     Assert ($job.WaitForRoot(30000)) 'synthetic process timeout'
     Assert ($job.ExitCode() -eq 17 -and $job.Read().Processes -eq 1) 'job accounting and exit status'
@@ -75,6 +112,8 @@ try
 }
 finally { $job.Dispose() }
 Assert (![ReferenceChain.WindowsJob]::HasChildren($jobId)) 'job released'
+# Reuse immediately, without waiting for finalization of the rejected handle.
+[ReferenceChain.WindowsJob]::new($jobId).Dispose()
 $exitCode = Invoke-LocalWork (Join-Path $PSHOME 'pwsh.exe') @('-NoProfile', '-NonInteractive', '-Command', 'exit 23')
 Assert ($exitCode -eq 23 -and @(Get-Queue).Count -eq 0) 'shared command exit status and release'
 
@@ -82,6 +121,16 @@ Assert ($exitCode -eq 23 -and @(Get-Queue).Count -eq 0) 'shared command exit sta
 # factory before exercising initialization; never start a live observer.
 & {
     . "$PSScriptRoot\WindowsObserver.ps1"
+    function Test-Interactive { $interactive }
+    $interactive = $true
+    $form = @{ Visible = $true; ContainsFocus = $false }
+    Assert (Test-NoticeDelivery $form) 'visible notice does not require foreground focus'
+    $interactive = $false
+    Assert (!(Test-NoticeDelivery $form)) 'inactive session cannot deliver a notice'
+    $interactive = $true
+    $form.Visible = $false
+    Assert (!(Test-NoticeDelivery $form)) 'hidden notice is not delivered'
+
     function New-ProcessorCounter($Name)
     {
         if ($Name -eq $missing) { throw 'synthetic missing counter' }
@@ -106,6 +155,39 @@ Assert ($exitCode -eq 23 -and @(Get-Queue).Count -eq 0) 'shared command exit sta
     Assert ($failure -eq 'synthetic missing counter') 'required counter failure must propagate'
 }
 
+# Exercise the last ticks of a four-variant S1 block without a real wait.
+& {
+    function Get-AwakeTicks { $awake }
+    function Get-Now { $wall }
+    $step = [timespan]::FromMilliseconds(200).Ticks
+    foreach ($ppm in -50, 50, 200)
+    {
+        $awake = [timespan]::FromHours(16).Ticks
+        $prior = $awake - $step
+        $Run = @{
+            ClockStart = $epoch; AwakeStart = 0L; LastTick = $prior
+            LastClock = $epoch.AddTicks($prior + [long]($prior * $ppm / 1e6))
+        }
+        $wall = $epoch.AddTicks($awake + [long]($awake * $ppm / 1e6))
+        if ($ppm -eq 200)
+        {
+            $reason = ''
+            try { Assert-Clock } catch { $reason = $_.Exception.Message }
+            Assert ($reason -eq 'sleep-or-monitor-gap') 'reject excessive cumulative drift even with a small step'
+            continue
+        }
+        Assert-Clock
+        Assert ($Run.LastClock -eq $wall -and $Run.LastTick -eq $awake) 'accept 16h S1 clock drift'
+
+        # The accumulated allowance must never mask a sudden wall-clock step.
+        $wall = $wall.AddMilliseconds(800)
+        $awake += $step
+        $reason = ''
+        try { Assert-Clock } catch { $reason = $_.Exception.Message }
+        Assert ($reason -eq 'sleep-or-monitor-gap') 'reject a 600 ms step even late in S1'
+    }
+}
+
 function New-Plan
 {
     @{
@@ -122,6 +204,8 @@ function Write-Trace($Event, $Data = @{}, $Id = $Run.Id)
 {
     & $trace $Event $Data $Id
     if ($Event -eq 'requested') { $sim.Id = $Id }
+    if ($Event -eq 'schedule-delivered') { $sim.BookingId = @(Get-Queue | Where-Object State -eq waiting)[0].Id }
+    if ($Event -eq 'notice-accepted' -and $sim.Case -eq 'double-approve') { Set-Decision $sim.Action }
     if ($Event -eq 'draining' -and $sim.Case -like 'drain-*')
     {
         $sim.ReleaseAt = $sim.Now + $Plan.DrainSeconds
@@ -175,7 +259,7 @@ function Read-Decision
         {
             'defer' { return 'Defer' }
             'reject' { return 'Cancel' }
-            'close' { return 'dismissed' }
+            'approve-defer' { Set-Decision $sim.Action; Set-Decision Defer; Set-Decision $sim.Action; return $Run.Decision }
             'silence' { return }
             'expired' { $sim.Now += 30 }
             'malformed' { return 'yes' }
@@ -356,6 +440,7 @@ function Test-Case($Case, $Expected, $Starts = 0)
     if ($Case -eq 'window')
     {
         Assert-Order $events @('schedule-delivered', 'schedule-accepted', 'reminder-delivered', 'reminder-accepted', 'blocking', 'exclusive') $Starts
+        Assert ($sim.BookingId -eq $sim.Id) 'S1 booking lease matches the reservation trace'
         Assert ($sim.Prompts -eq 2 -and $sim.Observed -eq 300 -and $sim.Text.Contains('4 hours per variant')) 'S1 timing'
         Assert (([datetimeoffset]($rows | Where-Object event -eq blocking).utc - $epoch).TotalSeconds -eq 300) 'no early S1 blocking'
     }
@@ -363,6 +448,7 @@ function Test-Case($Case, $Expected, $Starts = 0)
 }
 
 Test-Case normal complete 4
+Test-Case double-approve complete 4
 Test-Case reduced complete 4
 Test-Case popup-complete complete 4
 Test-Case cool complete 4
@@ -370,7 +456,7 @@ Test-Case missing missed
 Test-Case delivery-error missed
 Test-Case approve-cancel cancelled
 Test-Case approve-close deferred
-Test-Case close deferred
+Test-Case approve-defer deferred
 Test-Case defer deferred
 Test-Case malformed deferred
 Test-Case reject cancelled
@@ -439,4 +525,6 @@ foreach ($change in @(
     }
     Assert $rejected "invalid plan: $($change.Keys)"
 }
+Assert ([IO.Directory]::GetFiles($root, '*.released', 'AllDirectories').Length -eq 0) 'released leases do not accumulate'
+Assert ([IO.File]::Exists("$root\$($a.Id).abandoned")) 'released-lease cleanup preserves abandoned evidence'
 Write-Host "Synthetic tests passed. Traces: $root"

@@ -1,10 +1,15 @@
-// Windows x64 interop for the standalone PowerShell reservation wrapper.
+// <copyright file="WindowsJob.cs" company="Datadog">
+// Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
+// </copyright>
+
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 using static ReferenceChain.WindowsChecks;
 
@@ -31,10 +36,18 @@ public sealed class WindowsJob : IDisposable
     public WindowsJob(string id)
     {
         job = CreateJobObject(IntPtr.Zero, Name(id));
-        Check(!job.IsInvalid && Marshal.GetLastWin32Error() != 183);
-        // JobObjectExtendedLimitInformation, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        var limits = new Limits { Flags = 0x2000 };
-        Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<Limits>()));
+        try
+        {
+            Check(!job.IsInvalid && Marshal.GetLastWin32Error() != 183); // ERROR_ALREADY_EXISTS
+            // JobObjectExtendedLimitInformation, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            var limits = new Limits { Flags = 0x2000 };
+            Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf<Limits>()));
+        }
+        catch
+        {
+            job.Dispose();
+            throw;
+        }
     }
 
     private static string Name(string id) => @"Global\Datadog.ReferenceChain." + id;
@@ -45,8 +58,13 @@ public sealed class WindowsJob : IDisposable
         using var existing = OpenJobObject(4 /* JOB_OBJECT_QUERY */, false, Name(id));
         if (existing.IsInvalid)
         {
-            Check(Marshal.GetLastWin32Error() == 2); // ERROR_FILE_NOT_FOUND
-            return false;
+            var error = Marshal.GetLastWin32Error();
+            return error switch
+            {
+                2 => false, // ERROR_FILE_NOT_FOUND
+                5 => true, // ERROR_ACCESS_DENIED: cannot prove that the job is empty.
+                _ => throw new Win32Exception(error)
+            };
         }
 
         return Read(existing).Active != 0;
@@ -92,7 +110,7 @@ public sealed class WindowsJob : IDisposable
             command.Append(' ').Append(Quote(argument));
         }
 
-        IntPtr bytes = IntPtr.Zero;
+        var bytes = IntPtr.Zero;
         InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref bytes);
         var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>(), Attributes = Marshal.AllocHGlobal(bytes) };
         var initialized = false;
@@ -143,7 +161,7 @@ public sealed class WindowsJob : IDisposable
                 Check(TerminateJobObject(job, 1));
                 while (Read().Active != 0)
                 {
-                    System.Threading.Thread.Sleep(50);
+                    Thread.Sleep(50);
                 }
             }
         }
@@ -159,16 +177,29 @@ public sealed class WindowsJob : IDisposable
     {
         public long User, Kernel, PeriodUser, PeriodKernel;
         public uint Faults, Processes, Active, Terminated;
-        public long Cpu => User + Kernel;
+        public readonly long Cpu => User + Kernel;
     }
 
     // Only the fields used above are exposed. These are the Windows SDK x64 layouts.
     [StructLayout(LayoutKind.Explicit, Size = 144)]
-    private struct Limits { [FieldOffset(16)] public uint Flags; }
+    private struct Limits
+    {
+        [FieldOffset(16)] public uint Flags;
+    }
+
     [StructLayout(LayoutKind.Explicit, Size = 112)]
-    private struct StartupInfo { [FieldOffset(0)] public int Size; [FieldOffset(104)] public IntPtr Attributes; }
+    private struct StartupInfo
+    {
+        [FieldOffset(0)] public int Size;
+        [FieldOffset(104)] public IntPtr Attributes;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
-    private struct Child { public IntPtr Process, Thread; public uint ProcessId, ThreadId; }
+    private struct Child
+    {
+        public IntPtr Process, Thread;
+        public uint ProcessId, ThreadId;
+    }
 
     [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern SafeFileHandle CreateJobObject(IntPtr security, string name);
@@ -200,13 +231,19 @@ public sealed class WindowsJob : IDisposable
 /// <summary>Provides local session checks and host samples for one reservation.</summary>
 public sealed class WindowsHostObserver
 {
+    private static readonly int SessionId;
     private uint lastActivity;
+
+    static WindowsHostObserver()
+    {
+        using var current = Process.GetCurrentProcess();
+        SessionId = current.SessionId;
+    }
 
     /// <summary>Checks for the active console desktop before showing or acting on a notice.</summary>
     public static bool Interactive()
     {
-        using var current = Process.GetCurrentProcess();
-        if (!Environment.UserInteractive || current.SessionId != WTSGetActiveConsoleSessionId())
+        if (!Environment.UserInteractive || SessionId != WTSGetActiveConsoleSessionId())
         {
             return false;
         }
@@ -219,9 +256,11 @@ public sealed class WindowsHostObserver
 
         try
         {
-            var name = new StringBuilder(256);
-            return GetUserObjectInformation(desktop, 2, name, name.Capacity * 2, out _) &&
-                   name.ToString().Equals("Default", StringComparison.OrdinalIgnoreCase);
+            const string expected = "Default";
+            Span<char> name = stackalloc char[256];
+            return GetUserObjectInformation(desktop, 2, ref name[0], name.Length * sizeof(char), out var bytes) &&
+                   bytes == (expected.Length + 1) * sizeof(char) &&
+                   MemoryExtensions.Equals(name[..expected.Length], expected, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -275,16 +314,30 @@ public sealed class WindowsHostObserver
     public record Sensors(long Total, long Busy, bool AC, Guid Plan, long FreeMiB);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Activity { public uint Size, Tick; }
+    private struct Activity
+    {
+        public uint Size, Tick;
+    }
+
     [StructLayout(LayoutKind.Explicit, Size = 64)]
-    private struct Memory { [FieldOffset(0)] public int Size; [FieldOffset(16)] public long Available; }
+    private struct Memory
+    {
+        [FieldOffset(0)] public int Size;
+        [FieldOffset(16)] public long Available;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 12)]
+    private struct PowerStatus
+    {
+        [FieldOffset(0)] public byte Line;
+    }
 
     [DllImport("kernel32")]
     private static extern uint WTSGetActiveConsoleSessionId();
     [DllImport("user32")]
     private static extern IntPtr OpenInputDesktop(int flags, bool inherit, int access);
     [DllImport("user32", CharSet = CharSet.Unicode)]
-    private static extern bool GetUserObjectInformation(IntPtr obj, int index, StringBuilder name, int bytes, out int needed);
+    private static extern bool GetUserObjectInformation(IntPtr obj, int index, ref char name, int bytes, out int needed);
     [DllImport("user32")]
     private static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32", SetLastError = true)]
@@ -297,8 +350,6 @@ public sealed class WindowsHostObserver
     private static extern bool GlobalMemoryStatusEx(ref Memory memory);
     [DllImport("kernel32", SetLastError = true)]
     private static extern bool GetSystemPowerStatus(out PowerStatus power);
-    [StructLayout(LayoutKind.Explicit, Size = 12)]
-    private struct PowerStatus { [FieldOffset(0)] public byte Line; }
     [DllImport("powrprof")]
     private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
     [DllImport("kernel32")]

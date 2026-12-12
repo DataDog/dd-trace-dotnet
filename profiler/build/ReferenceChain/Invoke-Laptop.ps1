@@ -24,11 +24,17 @@ Add-Type -Path "$PSScriptRoot\WindowsJob.cs"
 
 $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Datadog.ReferenceChain'
 $Gate = @{ Root = $root; Queue = (Join-Path $root 'queue'); Mutex = 'Global\Datadog.ReferenceChain.Queue' }
-$null = [IO.Directory]::CreateDirectory($Gate.Queue)
-if ($PSCmdlet.ParameterSetName -eq 'Shared')
+Initialize-LaptopGate
+try
 {
-    exit (Invoke-LocalWork $Executable $Arguments)
-}
+    # Inherited by both shared commands and exclusive drivers.
+    $env:DD_REFERENCECHAIN_GATE_ACTIVE = '1'
+    if ($PSCmdlet.ParameterSetName -eq 'Shared')
+    {
+        exit (Invoke-LocalWork $Executable $Arguments)
+    }
 
-$plan = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json -AsHashtable -DateKind String
-Invoke-Reservation $plan
+    $plan = Get-Content -LiteralPath $PlanPath -Raw | ConvertFrom-Json -AsHashtable -DateKind String
+    Invoke-Reservation $plan
+}
+finally { $env:DD_REFERENCECHAIN_GATE_ACTIVE = $null }
