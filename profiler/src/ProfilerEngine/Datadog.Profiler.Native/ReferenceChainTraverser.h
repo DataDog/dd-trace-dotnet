@@ -64,7 +64,7 @@ public:
     void TraverseFromSingleRoot(const RootInfo& root);
 
     void LogStats() const;
-    void WriteDiagnostics(std::ostream& out) const;
+    void WriteDiagnostics(ReferenceChainDiagnostics::Fields& out) const;
     std::chrono::nanoseconds GetWalkTime() const { return _benchmarkStats ? _benchmarkStats->walk : std::chrono::nanoseconds::zero(); }
 
     size_t GetVisitedPeakEntryCount() const { return _visited.GetPeakEntryCount(); }
@@ -100,6 +100,8 @@ public:
     }
 
 #ifdef DD_TEST
+    friend class ReferenceChainLifecycleTest;
+
     // Direct references in the synthetic GCDesc fixtures, including revisits.
     struct TestEdge
     {

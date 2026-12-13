@@ -59,6 +59,9 @@ class HeapSnapshotManager
     public IGCDumpListener,
     public ServiceBase
 {
+#ifdef DD_TEST
+    friend class ReferenceChainLifecycleTest;
+#endif
 public:
     HeapSnapshotManager(
         IConfiguration* pConfiguration,
@@ -119,6 +122,7 @@ protected:
         uint32_t memPressure) override;
 
     // inherited via IGCDumpListener
+    std::shared_ptr<ReferenceChainDiagnostics::Recorder> GetDiagnosticRecorder() const override { return _diagnostics; }
     void OnDiagnosticRestart(int32_t number, std::optional<ReferenceChainDiagnostics::Pause> pause) override;
     void OnDiagnosticStaticBatch() override;
     void OnBulkNodes(
@@ -171,6 +175,12 @@ private:
         uint64_t dumpId = 0;
         int32_t gcNumber = -1;
         bool histogramOnly = false;
+        bool completed = false;
+        bool exportInvalid = false;
+        bool histogramExported = false;
+        bool treeExported = false;
+        uint64_t exportSequence = 0;
+        uint64_t pendingHistogramDump = 0;
         uint64_t nodeBatches = 0;
         uint64_t edgeBatches = 0;
         uint64_t rootBatches = 0;
@@ -199,6 +209,7 @@ private:
         {
             dumpId++;
             gcNumber = -1;
+            completed = exportInvalid = histogramExported = treeExported = false;
             nodeBatches = edgeBatches = rootBatches = staticBatches = runtimeEdges = 0;
             handlers = {};
             cpu = 0ns;
@@ -230,7 +241,7 @@ private:
     void MainLoopIteration();
     void StartGCDump();
     void OnEndGCDump();
-    void CleanupSession();
+    bool CleanupSession();
     const char* StartAsyncSnapshotIfNeeded();
     void LogDumpDiagnostics();
 
@@ -249,6 +260,7 @@ private:
     uint32_t _memPressureThreshold;
     uint32_t _referenceTreeFormat;
     bool _isReferenceChainBenchmarkEnabled;
+    std::shared_ptr<ReferenceChainDiagnostics::Recorder> _diagnostics;
     std::unique_ptr<ReferenceChainBenchmarkStats> _pReferenceChainBenchmarkStats;
     bool _delayFirstSnapshot;
     uint64_t _runtimeSessionKeywords;
@@ -306,14 +318,15 @@ private:
     std::unique_ptr<TypeReferenceTree> _typeReferenceTree;
     std::unique_ptr<ReferenceChainTraverser> _pReferenceChainTraverser;
 
-    // Set to true once a raw object-header/GCDesc reader fails its runtime self-test
+    // Set once a raw object-header/GCDesc reader fails its runtime self-test
     // during a dump, or once memory access faults exhaust the budget on several
     // consecutive dumps.
     // When set, subsequent dumps skip reference-chain traversal entirely (no
     // traverser is created) while the class histogram continues to work.
-    bool _gcDescDisabled = false;
+    enum class DisableCause { None, Layout, RepeatedFaults };
+    DisableCause _disableCause = DisableCause::None;
 
-    // Transient platform capability signal, kept separate from _gcDescDisabled:
+    // Transient platform capability signal, kept separate from _disableCause:
     // Linux may retry signal-handler installation at the next dump.
     bool _faultGuardUnavailable = false;
 

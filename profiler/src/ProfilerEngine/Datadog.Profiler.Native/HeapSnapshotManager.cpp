@@ -150,6 +150,7 @@ HeapSnapshotManager::HeapSnapshotManager(
     _isReferenceChainBenchmarkEnabled = (_referenceTreeFormat & ReferenceTreeFormat_BenchmarkDiagnostics) != 0;
     if (_isReferenceChainBenchmarkEnabled)
     {
+        _diagnostics = std::make_shared<rc::Recorder>();
         _pReferenceChainBenchmarkStats = std::make_unique<ReferenceChainBenchmarkStats>();
         _pReferenceChainBenchmarkStats->histogramOnly = pConfiguration->IsHeapSnapshotSkipTraversal();
     }
@@ -278,7 +279,7 @@ void HeapSnapshotManager::MainLoopIteration()
     {
         // close the session + start/stop the fake session to reset the keywords/verbosity
         _shouldCleanupHeapDumpSession.store(false);
-        CleanupSession();
+        bool sessionComplete = CleanupSession();
 
         // Note: GetClassFromObject/GetObjectSize2 can only be called from within ICorProfilerCallback methods.
         // They fail with CORPROF_E_UNSUPPORTED_CALL_SEQUENCE from another thread, and crash the CLR after a GC.
@@ -293,7 +294,8 @@ void HeapSnapshotManager::MainLoopIteration()
         if (auto* stats = _pReferenceChainBenchmarkStats.get())
         {
             std::lock_guard lock(_histogramLock);
-            rc::Emit("cleanup", stats->gcNumber, stats->dumpId, [&](auto& out) {
+            _diagnostics->Emit("cleanup", stats->gcNumber, stats->dumpId, [&](auto& out) {
+                out << ",\"complete\":" << (sessionComplete ? "true" : "false");
                 stats->storage.current.WriteCleanup(out, _pInlineVTCache->GetMemorySize(), _pInlineVTCache->GetCachedTypeCount());
             });
         }
@@ -344,7 +346,16 @@ std::string HeapSnapshotManager::GetAndClearHeapSnapshotText()
     {
         stats->storage.current.histogram = _classHistogram.bucket_count() * sizeof(void*);
         auto elapsed = rc::Now() - begin;
-        rc::Emit("histogramExport", stats->gcNumber, stats->dumpId, [&](auto& out) {
+        stats->exportSequence++;
+        stats->exportInvalid |= !stats->completed || stats->histogramExported || stats->treeExported;
+        stats->histogramExported = true;
+        // ProfileExporter fetches the two files separately. Do not certify a
+        // pair until the second read returns data from this same dump.
+        bool expectsTree = !_typeReferenceTree->IsEmpty();
+        stats->pendingHistogramDump = expectsTree ? stats->dumpId : 0;
+        _diagnostics->Emit("histogramExport", stats->gcNumber, stats->dumpId, [&](auto& out) {
+            out << ",\"exportSequence\":" << stats->exportSequence << ",\"exportStatus\":\""
+                << (stats->exportInvalid ? "invalid" : expectsTree ? "pending" : "histogramOnly") << "\"";
             out << ",\"exportMs\":" << rc::Ms(elapsed) << ",\"outputBytes\":" << heapSnapshotText.size()
                 << ",\"retainedTrackedBytes\":" << stats->storage.current.Total();
         });
@@ -383,15 +394,20 @@ std::vector<IHeapSnapshotManager::FileEntry> HeapSnapshotManager::GetAndClearRef
     {
         stats->storage.current.tree = _typeReferenceTree->_roots.bucket_count() * sizeof(void*);
         auto elapsed = rc::Now() - begin;
-        rc::Emit("treeExport", stats->gcNumber, stats->dumpId, [&](auto& out) {
+        stats->exportInvalid |= !stats->completed || stats->treeExported || stats->pendingHistogramDump != stats->dumpId;
+        stats->treeExported = true;
+        _diagnostics->Emit("treeExport", stats->gcNumber, stats->dumpId, [&](auto& out) {
             size_t bytes = 0;
             for (const auto& file : result)
             {
                 bytes += file.second.size();
             }
-            out << ",\"exportMs\":" << rc::Ms(elapsed) << ",\"outputBytes\":" << bytes
+            out << ",\"exportSequence\":" << stats->exportSequence << ",\"histogramDumpId\":" << stats->pendingHistogramDump
+                << ",\"exportStatus\":\"" << (stats->exportInvalid || !bytes ? "invalid" : "paired") << "\""
+                << ",\"exportMs\":" << rc::Ms(elapsed) << ",\"outputBytes\":" << bytes
                 << ",\"retainedTrackedBytes\":" << stats->storage.current.Total();
         });
+        stats->pendingHistogramDump = 0;
     }
     return result;
 }
@@ -717,7 +733,7 @@ void HeapSnapshotManager::OnGarbageCollectionStart(
                 std::lock_guard lock(_histogramLock);
                 stats->gcNumber = number;
                 stats->start = rc::Now();
-                rc::Emit("dumpStart", number, stats->dumpId, [](auto&) {});
+                _diagnostics->Emit("dumpStart", number, stats->dumpId, [](auto&) {});
             }
         }
     }
@@ -770,7 +786,7 @@ void HeapSnapshotManager::OnGarbageCollectionEnd(
         }
         else if (_isReferenceChainBenchmarkEnabled)
         {
-            rc::Emit("decision", number, 0, [](auto& out) { out << ",\"decision\":\"busy\""; });
+            _diagnostics->Emit("decision", number, 0, [](auto& out) { out << ",\"decision\":\"busy\""; });
         }
     }
     else
@@ -778,7 +794,7 @@ void HeapSnapshotManager::OnGarbageCollectionEnd(
         auto decision = StartAsyncSnapshotIfNeeded();
         if (_isReferenceChainBenchmarkEnabled)
         {
-            rc::Emit("decision", number, 0, [&](auto& out) {
+            _diagnostics->Emit("decision", number, 0, [&](auto& out) {
                 out << ",\"decision\":\"" << decision << "\",\"generation\":" << generation
                     << ",\"reason\":" << static_cast<uint32_t>(reason);
             });
@@ -885,7 +901,7 @@ void HeapSnapshotManager::StartGCDump()
     {
         if (_isReferenceChainBenchmarkEnabled)
         {
-            rc::Emit("sessionBusy", -1, 0, [](auto&) {});
+            _diagnostics->Emit("sessionBusy", -1, 0, [](auto&) {});
         }
         // TODO: log a message and probably stop the current session
         return;
@@ -913,9 +929,15 @@ void HeapSnapshotManager::StartGCDump()
     // reset the class histogram and reference tree
     {
         std::lock_guard lock(_histogramLock);
+        auto* stats = _pReferenceChainBenchmarkStats.get();
+        if (stats && stats->dumpId && (!_classHistogram.empty() || !_typeReferenceTree->IsEmpty()))
+        {
+            _diagnostics->Emit("exportInvalid", stats->gcNumber, stats->dumpId, [](auto& out) {
+                out << ",\"reason\":\"overwritten\"";
+            });
+        }
         _classHistogram.clear();
         _typeReferenceTree->Clear();
-        auto* stats = _pReferenceChainBenchmarkStats.get();
         if (stats)
         {
             stats->Reset(_classHistogram.bucket_count(), _typeReferenceTree->_roots.bucket_count());
@@ -934,7 +956,7 @@ void HeapSnapshotManager::StartGCDump()
             _consecutiveFaultyDumps = 0;
             _pReferenceChainTraverser.reset();
         }
-        else if (_gcDescDisabled)
+        else if (_disableCause != DisableCause::None)
         {
             _pReferenceChainTraverser.reset();
         }
@@ -973,7 +995,7 @@ void HeapSnapshotManager::StartGCDump()
     auto* stats = _pReferenceChainBenchmarkStats.get();
     if (stats)
     {
-        rc::Emit("sessionStart", -1, stats->dumpId, [](auto&) {});
+        _diagnostics->Emit("sessionStart", -1, stats->dumpId, [](auto&) {});
     }
     _isHeapDumpInProgress.store(true);
     auto begin = stats ? rc::Now() : 0ns;
@@ -981,7 +1003,7 @@ void HeapSnapshotManager::StartGCDump()
     if (stats)
     {
         auto elapsed = rc::Now() - begin;
-        rc::Emit("sessionReturn", -1, stats->dumpId, [&](auto& out) {
+        _diagnostics->Emit("sessionReturn", -1, stats->dumpId, [&](auto& out) {
             out << ",\"sessionMs\":" << rc::Ms(elapsed) << ",\"hresult\":" << static_cast<int32_t>(hr);
         });
     }
@@ -999,7 +1021,8 @@ void HeapSnapshotManager::LogDumpDiagnostics()
     auto& stats = *_pReferenceChainBenchmarkStats;
     auto* walk = _pReferenceChainTraverser.get();
     auto elapsed = rc::Now() - stats.start;
-    rc::Emit("dumpEnd", stats.gcNumber, stats.dumpId, [&](auto& out) {
+    stats.completed = true;
+    _diagnostics->Emit("dumpEnd", stats.gcNumber, stats.dumpId, [&](auto& out) {
         out << ",\"dumpMs\":" << rc::Ms(elapsed)
             << ",\"nodeBatches\":" << stats.nodeBatches << ",\"edgeBatches\":" << stats.edgeBatches
             << ",\"rootBatches\":" << stats.rootBatches << ",\"staticBatches\":" << stats.staticBatches
@@ -1025,9 +1048,15 @@ void HeapSnapshotManager::LogDumpDiagnostics()
         }
         else
         {
+            const char* skipReason = _disableCause == DisableCause::RepeatedFaults ? "repeatedFaults" : "layoutDisabled";
             out << ",\"skipReason\":\"" << (stats.histogramOnly ? "configured" :
-                    (_faultGuardUnavailable ? "faultGuard" : "layoutDisabled")) << "\"";
+                    (_faultGuardUnavailable ? "faultGuard" : skipReason)) << "\"";
         }
+        // The inline cache, serializers and exported buffers are not part of
+        // this traversal-only high water mark. Never score it as a full peak.
+        out << ",\"completePeakAvailable\":false,\"exportInvalid\":" << (stats.exportInvalid ? "true" : "false")
+            << ",\"pendingTypes\":" << _pInlineVTCache->GetPendingTypeCount()
+            << ",\"cacheBytes\":" << _pInlineVTCache->GetMemorySize();
         const auto& peak = stats.storage.peak;
         out << ",\"peakTrackedBytes\":" << peak.Total() << ",\"bitmapBytes\":" << peak.bitmap
             << ",\"vectorBytes\":" << peak.vectors << ",\"treeBytes\":" << peak.tree
@@ -1080,7 +1109,16 @@ void HeapSnapshotManager::OnEndGCDump()
     // Traversal itself was done incrementally during OnBulkRoot* callbacks.
     if (_pReferenceChainTraverser)
     {
-        _pReferenceChainTraverser->LogStats();
+        if (_isReferenceChainBenchmarkEnabled)
+        {
+            // Benchmark stats enumerate the same tree the exporter clears.
+            std::lock_guard lock(_histogramLock);
+            _pReferenceChainTraverser->LogStats();
+        }
+        else
+        {
+            _pReferenceChainTraverser->LogStats();
+        }
 
         _lastTraversalFaultCount = _pReferenceChainTraverser->GetFaultCount();
 
@@ -1097,7 +1135,7 @@ void HeapSnapshotManager::OnEndGCDump()
         // In all cases the class histogram is unaffected and continues to be produced.
         if (!_pReferenceChainTraverser->IsGCDescTrusted())
         {
-            _gcDescDisabled = true;
+            _disableCause = DisableCause::Layout;
             Log::Warn("Reference-chain traversal has been disabled for the remainder of the process "
                       "because a raw CLR layout reader failed its self-test. "
                       "Heap class histograms are unaffected.");
@@ -1112,7 +1150,7 @@ void HeapSnapshotManager::OnEndGCDump()
 
             if (_consecutiveFaultyDumps >= MaxConsecutiveFaultyDumps)
             {
-                _gcDescDisabled = true;
+                _disableCause = DisableCause::RepeatedFaults;
                 Log::Warn("Reference-chain traversal has been disabled for the remainder of the process "
                           "after ", MaxConsecutiveFaultyDumps, " consecutive dumps hit the memory access "
                           "fault budget. Heap class histograms are unaffected.");
@@ -1155,11 +1193,15 @@ void HeapSnapshotManager::OnEndGCDump()
         // Traversal only runs during this dump's GC callbacks. All policy state
         // needed by future dumps has now been copied to the manager, so release
         // the dump-local visited bitmap and traversal stack promptly.
-        _pReferenceChainTraverser.reset();
         if (auto* stats = _pReferenceChainBenchmarkStats.get())
         {
             std::lock_guard lock(_histogramLock);
+            _pReferenceChainTraverser.reset();
             stats->storage.ReleaseTraversal();
+        }
+        else
+        {
+            _pReferenceChainTraverser.reset();
         }
     }
 
@@ -1176,18 +1218,20 @@ void HeapSnapshotManager::OnEndGCDump()
     _shouldCleanupHeapDumpSession.store(true);
 }
 
-void HeapSnapshotManager::CleanupSession()
+bool HeapSnapshotManager::CleanupSession()
 {
+    auto* stats = _pReferenceChainBenchmarkStats.get();
+    bool complete = false;
     if (_session != 0)
     {
-        auto* stats = _pReferenceChainBenchmarkStats.get();
         auto begin = stats ? rc::Now() : 0ns;
         auto hr = _pCorProfilerInfo->EventPipeStopSession(_session);
+        complete = SUCCEEDED(hr);
         _session = 0;
         if (stats)
         {
             auto elapsed = rc::Now() - begin;
-            rc::Emit("sessionStop", stats->gcNumber, stats->dumpId, [&](auto& out) {
+            _diagnostics->Emit("sessionStop", stats->gcNumber, stats->dumpId, [&](auto& out) {
                 out << ",\"stopMs\":" << rc::Ms(elapsed) << ",\"hresult\":" << static_cast<int32_t>(hr);
             });
         }
@@ -1209,16 +1253,41 @@ void HeapSnapshotManager::CleanupSession()
              _runtimeSessionVerbosity,
              nullptr}};
         EVENTPIPE_SESSION tempSession = 0;
+        if (stats)
+        {
+            _diagnostics->Emit("resetSessionStart", stats->gcNumber, stats->dumpId, [](auto&) {});
+        }
+        auto begin = stats ? rc::Now() : 0ns;
         HRESULT hr = _pCorProfilerInfo->EventPipeStartSession(
             1,
             providers,
             false,
             &tempSession);
-        if (SUCCEEDED(hr) && (tempSession != 0))
+        bool started = SUCCEEDED(hr) && tempSession != 0;
+        if (stats)
         {
-            _pCorProfilerInfo->EventPipeStopSession(tempSession);
+            auto elapsed = rc::Now() - begin;
+            _diagnostics->Emit("resetSessionReturn", stats->gcNumber, stats->dumpId, [&](auto& out) {
+                out << ",\"sessionMs\":" << rc::Ms(elapsed) << ",\"hresult\":" << static_cast<int32_t>(hr)
+                    << ",\"started\":" << (started ? "true" : "false");
+            });
         }
+        if (!started)
+        {
+            return false;
+        }
+        begin = stats ? rc::Now() : 0ns;
+        hr = _pCorProfilerInfo->EventPipeStopSession(tempSession);
+        if (stats)
+        {
+            auto elapsed = rc::Now() - begin;
+            _diagnostics->Emit("resetSessionStop", stats->gcNumber, stats->dumpId, [&](auto& out) {
+                out << ",\"stopMs\":" << rc::Ms(elapsed) << ",\"hresult\":" << static_cast<int32_t>(hr);
+            });
+        }
+        complete &= SUCCEEDED(hr);
     }
+    return complete;
 }
 
 HeapSnapshotManager::MemoryStats HeapSnapshotManager::ComputeMemoryStats() const

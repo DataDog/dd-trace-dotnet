@@ -57,7 +57,11 @@ ClrEventsParser::ClrEventsParser(
     _skipGcLifecycleEvents = pConfiguration->IsGcLifecycleEventsProcessingSkipped();
     if ((pConfiguration->GetReferenceTreeFormat() & ReferenceTreeFormat_BenchmarkDiagnostics) != 0)
     {
-        _diagnosticSuspension.emplace();
+        _diagnostics = pGCDumpListener ? pGCDumpListener->GetDiagnosticRecorder() : nullptr;
+        if (!_diagnostics)
+        {
+            _diagnostics = std::make_shared<rc::Recorder>();
+        }
     }
 
     ResetGC(_gcInProgress);
@@ -354,7 +358,7 @@ ClrEventsParser::ParseGcEvent(std::chrono::nanoseconds timestamp, DWORD id, DWOR
             }
 
             LogGcEvent("  count = ", payload.Count);
-            if (_diagnosticSuspension)
+            if (_diagnostics)
             {
                 _pGCDumpListener->OnDiagnosticStaticBatch();
             }
@@ -427,7 +431,7 @@ ClrEventsParser::ParseGcEvent(std::chrono::nanoseconds timestamp, DWORD id, DWOR
     else if (id == EVENT_GC_SUSPEND_EE_BEGIN)
     {
         //LogGcEvent("OnGCSuspendEEBegin");
-        OnGCSuspendEEBegin(timestamp);
+        OnGCSuspendEEBegin(timestamp, version, cbEventData, pEventData);
     }
     else if (id == EVENT_GC_RESTART_EE_END)
     {
@@ -476,9 +480,9 @@ ClrEventsParser::ParseGcEvent(std::chrono::nanoseconds timestamp, DWORD id, DWOR
             handles = payload.GCHandleCount;
         }
 
-        if (_diagnosticSuspension && (version == 1 || version == 2))
+        if (_diagnostics && (version == 1 || version == 2))
         {
-            rc::Emit("heapStats", GetCurrentGC().Number, 0, [&](auto& out) {
+            _diagnostics->Emit("heapStats", GetCurrentGC().Number, 0, [&](auto& out) {
                 out << ",\"pinnedObjects\":" << pinned << ",\"handles\":" << handles
                     << ",\"gen2Bytes\":" << gen2Size << ",\"lohBytes\":" << lohSize;
                 if (version == 2)
@@ -719,17 +723,19 @@ void ClrEventsParser::OnGCTriggered()
 
 void ClrEventsParser::OnGCStart(std::chrono::nanoseconds timestamp, GCStartPayload& payload)
 {
-    if (_diagnosticSuspension)
+    if (_diagnostics)
     {
-        _diagnosticSuspension->Start(payload.Count);
-        rc::Emit("gcStart", payload.Count, 0, [&](auto& out) {
+        _diagnosticSuspension.Start(payload.Count);
+        _diagnostics->Emit("gcStart", payload.Count, 0, [&](auto& out) {
             out << ",\"generation\":" << payload.Depth << ",\"reason\":" << payload.Reason
                 << ",\"type\":" << payload.Type;
             if (payload.Reason <= GCReason::LowMemoryHostBlocking)
             {
+                // Match GarbageCollectionProvider: reason 9 is blocking low memory.
                 const bool induced = payload.Reason == GCReason::Induced || payload.Reason == GCReason::InducedNotForced ||
-                                     payload.Reason == GCReason::InducedLowMemory || payload.Reason == GCReason::InducedCompacting;
-                out << ",\"induced\":" << (induced ? "true" : "false");
+                                     payload.Reason == GCReason::InducedCompacting;
+                out << ",\"induced\":" << (induced ? "true" : "false")
+                    << ",\"memoryPressure\":" << (payload.Reason == GCReason::InducedLowMemory ? "true" : "false");
             }
         });
     }
@@ -755,37 +761,51 @@ void ClrEventsParser::OnGCStart(std::chrono::nanoseconds timestamp, GCStartPaylo
 
 void ClrEventsParser::OnGCEnd(GCEndPayload& payload)
 {
-    if (_diagnosticSuspension)
+    if (_diagnostics)
     {
-        rc::Emit("gcEnd", payload.Count, 0, [](auto&) {});
+        _diagnostics->Emit("gcEnd", payload.Count, 0, [](auto&) {});
         if (_pGCDumpListener == nullptr)
         {
-            rc::Emit("decision", payload.Count, 0, [](auto& out) { out << ",\"decision\":\"disabled\""; });
+            _diagnostics->Emit("decision", payload.Count, 0, [](auto& out) { out << ",\"decision\":\"disabled\""; });
         }
     }
 }
 
-void ClrEventsParser::OnGCSuspendEEBegin(std::chrono::nanoseconds timestamp)
+void ClrEventsParser::OnGCSuspendEEBegin(std::chrono::nanoseconds timestamp, DWORD version, ULONG size, LPCBYTE data)
 {
     // we don't know yet what will be the next GC corresponding to this suspension
     // so it is kept until next GCStart
     _suspensionStart = timestamp;
-    if (_diagnosticSuspension)
+    if (_diagnostics)
     {
         auto begin = rc::Now();
-        _diagnosticSuspension->Begin(begin);
-        rc::Emit("suspendBegin", -1, 0, [&](auto& out) { out << ",\"beginMs\":" << rc::Ms(begin); });
+        GCSuspendEEBeginV1Payload payload{};
+        ULONG offset = 0;
+        bool decoded = version == 1 && data && EventsParserHelper::Read(payload, data, size, offset);
+        std::optional<uint32_t> count;
+        if (decoded && (payload.Reason == COR_PRF_SUSPEND_FOR_GC || payload.Reason == COR_PRF_SUSPEND_FOR_GC_PREP))
+        {
+            count = payload.Count;
+        }
+        _diagnosticSuspension.Begin(begin, count);
+        _diagnostics->Emit("suspendBegin", count ? static_cast<int32_t>(*count) : -1, 0, [&](auto& out) {
+            out << ",\"beginMs\":" << rc::Ms(begin);
+            if (decoded)
+            {
+                out << ",\"reason\":" << payload.Reason;
+            }
+        });
     }
 }
 
 void ClrEventsParser::OnGCRestartEEEnd(std::chrono::nanoseconds timestamp)
 {
     GCDetails& gc = GetCurrentGC();
-    if (_diagnosticSuspension)
+    if (_diagnostics)
     {
         auto end = rc::Now();
-        auto pause = _diagnosticSuspension->Restart(gc.Number, end, gc.Type == GCType::BackgroundGC);
-        rc::Emit("restartEnd", gc.Number, 0, [&](auto& out) {
+        auto pause = _diagnosticSuspension.Restart(gc.Number, end, gc.Type == GCType::BackgroundGC);
+        _diagnostics->Emit("restartEnd", pause ? gc.Number : -1, 0, [&](auto& out) {
             out << ",\"endMs\":" << rc::Ms(end);
             if (pause)
             {
@@ -891,9 +911,9 @@ void ClrEventsParser::OnGCGlobalHeapHistory(std::chrono::nanoseconds timestamp, 
     }
     gc.HasGlobalHeapHistoryBeenReceived = true;
     gc.memPressure = payload.MemPressure;
-    if (_diagnosticSuspension)
+    if (_diagnostics)
     {
-        rc::Emit("heapHistory", gc.Number, 0, [&](auto& out) { rc::WriteHeapHistory(out, payload); });
+        _diagnostics->Emit("heapHistory", gc.Number, 0, [&](auto& out) { rc::WriteHeapHistory(out, payload); });
     }
 
     // check if the collection was compacting

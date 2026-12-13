@@ -3,15 +3,60 @@
 
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <iomanip>
 #include <locale>
 #include <optional>
 #include <ostream>
+#include <type_traits>
+#include <variant>
 
 namespace ReferenceChainDiagnostics
 {
+class Recorder;
+
+// Collect only numeric values and static string literals. Never retain the
+// callbacks, CLR payloads, or references into per-dump state on the writer.
+class Fields
+{
+public:
+    template <typename T>
+    Fields& operator<<(T value)
+    {
+        if (_count == _values.size())
+        {
+            _overflow = true;
+            return *this;
+        }
+        if constexpr (std::is_integral_v<T>)
+        {
+            _values[_count++] = static_cast<std::conditional_t<std::is_signed_v<T>, int64_t, uint64_t>>(value);
+        }
+        else
+        {
+            _values[_count++] = value;
+        }
+        return *this;
+    }
+
+    void operator()(std::ostream& out) const
+    {
+        for (size_t i = 0; i < _count; i++)
+        {
+            std::visit([&](auto value) { out << value; }, _values[i]);
+        }
+    }
+
+    bool Overflowed() const { return _overflow; }
+
+private:
+    std::array<std::variant<int64_t, uint64_t, double, const char*>, 112> _values;
+    size_t _count = 0;
+    bool _overflow = false;
+};
+
 using Time = std::chrono::nanoseconds;
 
 inline Time Now()
@@ -27,7 +72,7 @@ inline double Ms(Time time)
 // Event names and string values are constants. Never include application
 // strings, addresses or stack data.
 template <typename T>
-void WriteEvent(std::ostream& out, Time timestamp, const char* event, int32_t gc, uint64_t dump, T fields)
+void WriteEvent(std::ostream& out, Time timestamp, const char* event, int32_t gc, uint64_t dump, const T& fields)
 {
     out.imbue(std::locale::classic());
     out << std::fixed << std::setprecision(6)
@@ -55,10 +100,11 @@ struct Pause
 class Suspension
 {
 public:
-    void Begin(Time now)
+    void Begin(Time now, std::optional<uint32_t> count)
     {
-        _ambiguous = _begin.has_value();
+        _ambiguous = _begin.has_value() || !count;
         _begin = now;
+        _count = count;
         _gc.reset();
     }
 
@@ -73,7 +119,8 @@ public:
         std::optional<Pause> result;
         // Only an already active background GC may take additional pauses
         // without another GCStart between the suspension and restart.
-        if (!_ambiguous && number >= 0 && _begin && now >= *_begin && (_gc == number || (!_gc && background)))
+        if (!_ambiguous && number >= 0 && _count == static_cast<uint32_t>(number) && _begin && now >= *_begin &&
+            (_gc == number || (!_gc && background)))
         {
             result = Pause{*_begin, now};
         }
@@ -83,6 +130,7 @@ public:
 
 private:
     std::optional<Time> _begin;
+    std::optional<uint32_t> _count;
     std::optional<int32_t> _gc;
     bool _ambiguous = false;
 };
@@ -115,7 +163,8 @@ struct Handlers
         group += end - begin;
     }
 
-    void Write(std::ostream& out, std::optional<Pause> pause, Time walk) const
+    template <typename T>
+    void Write(T& out, std::optional<Pause> pause, Time walk) const
     {
         out << ",\"callbacks\":" << callbacks;
         if (!valid || callbacks == 0 || walk < Time::zero() || walk > roots + statics)
@@ -151,7 +200,8 @@ struct Storage
         return bitmap + vectors + tree + histogram + rootIndex + transient;
     }
 
-    void WriteCleanup(std::ostream& out, size_t cacheBytes, size_t cacheEntries) const
+    template <typename T>
+    void WriteCleanup(T& out, size_t cacheBytes, size_t cacheEntries) const
     {
         out << ",\"retainedTrackedBytes\":" << Total()
             << ",\"cacheBytes\":" << cacheBytes << ",\"cacheEntries\":" << cacheEntries;

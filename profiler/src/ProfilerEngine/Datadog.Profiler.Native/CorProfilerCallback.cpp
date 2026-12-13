@@ -1201,6 +1201,13 @@ void CorProfilerCallback::DisposeInternal()
             DisposeServices();
         }
 
+        // Event sources have stopped and the final export has completed.
+        // Drain the diagnostic writer now, not during native library unload.
+        if (_pEventPipeEventsManager)
+        {
+            _pEventPipeEventsManager->ReleaseDiagnostics();
+        }
+
         ICorProfilerInfo9* pCorProfilerInfoCodeCache = _pCorProfilerInfoCodeCache;
         if (pCorProfilerInfoCodeCache != nullptr)
         {

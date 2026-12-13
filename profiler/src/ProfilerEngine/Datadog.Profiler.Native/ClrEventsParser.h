@@ -179,6 +179,13 @@ struct ContentionStartV2Payload // for .NET Core/ 5+
     uint64_t LockOwnerThreadID;
 };
 
+struct GCSuspendEEBeginV1Payload
+{
+    uint32_t Reason;
+    uint32_t Count;
+    uint16_t ClrInstanceID;
+};
+
 struct GCStartPayload
 {
     uint32_t Count;
@@ -262,7 +269,8 @@ struct WaitHandleWaitStopPayload // for .NET 9+
 
 namespace ReferenceChainDiagnostics
 {
-inline void WriteHeapHistory(std::ostream& out, const GCGlobalHeapPayload& payload)
+template <typename T>
+void WriteHeapHistory(T& out, const GCGlobalHeapPayload& payload)
 {
     if (payload.NumHeaps > 0)
     {
@@ -299,6 +307,9 @@ struct GCDetails
 
 class ClrEventsParser
 {
+#ifdef DD_TEST
+    friend class ReferenceChainLifecycleTest;
+#endif
 public:
     static const int64_t KEYWORD_GC =                             0x1;
     static const int64_t KEYWORD_CONTENTION =                  0x4000;
@@ -332,6 +343,7 @@ public:
         );
 
     void Register(IGarbageCollectionsListener* pGarbageCollectionsListener);
+    void ReleaseDiagnostics() { _diagnostics.reset(); }
 
 private:
     void ParseGcEvent(std::chrono::nanoseconds timestamp, DWORD id, DWORD version, ULONG cbEventData, LPCBYTE pEventData);
@@ -345,7 +357,7 @@ private:
     void OnGCTriggered();
     void OnGCStart(std::chrono::nanoseconds timestamp, GCStartPayload& payload);
     void OnGCEnd(GCEndPayload& payload);
-    void OnGCSuspendEEBegin(std::chrono::nanoseconds timestamp);
+    void OnGCSuspendEEBegin(std::chrono::nanoseconds timestamp, DWORD version, ULONG size, LPCBYTE data);
     void OnGCRestartEEEnd(std::chrono::nanoseconds timestamp);
     void OnGCHeapStats(std::chrono::nanoseconds timestamp, uint64_t gen2Size, uint64_t lohSize, uint64_t pohSize);
     void OnGCGlobalHeapHistory(std::chrono::nanoseconds timestamp, GCGlobalHeapPayload& payload);
@@ -378,7 +390,8 @@ private:
     IGCDumpListener* _pGCDumpListener = nullptr;
     bool _skipReferenceChain = false;
     bool _skipGcLifecycleEvents = false;
-    std::optional<ReferenceChainDiagnostics::Suspension> _diagnosticSuspension;
+    std::shared_ptr<ReferenceChainDiagnostics::Recorder> _diagnostics;
+    ReferenceChainDiagnostics::Suspension _diagnosticSuspension;
 
     template <typename... Args>
     void LogGcEvent(Args const&... args);

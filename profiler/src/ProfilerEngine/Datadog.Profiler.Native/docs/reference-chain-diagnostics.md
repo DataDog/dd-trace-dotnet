@@ -11,14 +11,21 @@ binary output. No new wire format, forced collection or changed limit.
 Read one JSON object after `RC_DIAGNOSTIC ` in each native log line. Partition
 by process before joining. Absent fields/events mean **unavailable**, not zero.
 `timestampMs` and interval endpoints are process-local steady-clock observations
-at callback delivery, not UTC or runtime emission times.
+at callback delivery, not UTC or runtime emission times. The diagnostic writer
+has 256 bounded slots. Producers capture numeric values and literal tokens
+without waiting. A native thread formats and logs them. A `dropped` record
+invalidates the whole process, including the GC-only control; do not interpolate
+missing rows. Legacy benchmark logging is still part of the observer cost.
 
 - `gcStart`/`gcEnd`: `gcNumber`, generation and raw CLR reason/type on start.
-  Keep induced reasons (1, 7, 9, 10) separate from natural collections. Only a
+  Only reasons 1, 7 and 10 are `induced`. Reason 9 (`memoryPressure`) is
+  blocking low memory, matching the GC provider's counters. Only a
   `dumpStart` links the selected induced GC to a `dumpId`; other induced events
   are not evidence of a snapshot.
 - `suspendBegin`/`restartEnd`: join on `beginMs` returned with the paired end.
-  Keep all pairs per GC, including multiple background pauses. An orphan,
+  Only v1 suspend payloads for GC (1) or GC preparation (7) with matching
+  collection counts qualify. An extra pause without another GC start must
+  match the active background GC. Keep all pairs per GC. An orphan,
   duplicate, reversed or mismatched pair invalidates the affected measurement.
   No `restartEnd` means no completed pause, even if `gcEnd` arrived.
 - `heapStats`: sizes of gen2, LOH and (v2) POH, pinned objects and handles.
@@ -34,6 +41,9 @@ at callback delivery, not UTC or runtime emission times.
   `interval`. Keep no-dump windows. `sessionBusy` records a rejected start;
   `sessionStart`, `sessionReturn` and `sessionStop` identify each attempt and
   include HRESULTs on return. The start call can contain the entire induced GC.
+  `resetSessionStart`, `resetSessionReturn` and `resetSessionStop` time the
+  separate provider reset when required. Missing primary sessions, failed
+  starts, null reset handles and failed stops invalidate `cleanup.complete`.
 - `dumpEnd`: `dumpMs` starts at the manager's induced GC start. `firstBatchMs`
   and `lastBatchMs` bound serialized handler work inside the histogram lock.
   Counts distinguish node, edge, root and static batches from callbacks (one
@@ -44,7 +54,8 @@ at callback delivery, not UTC or runtime emission times.
   `stopReason` is `TraversalStopReason` (0 = none); also check `layoutTrusted`,
   `faults`, `bitmapCapHits` and `skipReason`. Compare `bitmapPages` against
   `heapPageSpanBytes` (first to last visited 1 MiB page, inclusive). This is
-  not measured fragmentation. Never infer parity from fewer rows.
+  not measured fragmentation. `layoutDisabled` and `repeatedFaults` distinguish
+  permanent skips. Never infer parity from fewer rows.
 - `suspensionMs = nodeHandlerMs + edgeHandlerMs + rootHandlerExclusiveMs +
   walkMs + residualMs`. Walk time is nested inside root handlers and subtracted
   once. Residual includes runtime work, parser work, lock waits, gaps and
@@ -58,11 +69,43 @@ at callback delivery, not UTC or runtime emission times.
   `transientBytes` (old buffers during growth). Maps estimate value payload plus
   a pointer per bucket. This excludes allocator overhead, implementation-specific
   links, field text, serializer scratch, fixed objects and the separate inline
-  cache. It is not private bytes or a hard memory bound.
+  cache. `completePeakAvailable:false` means a full native peak, including
+  cache/pending index growth and simultaneous serializer buffers, is unavailable.
+  `pendingTypes` and `cacheBytes` at dump end are snapshots, not maxima.
+  Do not score the traversal estimate as a complete peak or a hard memory bound.
 - `cleanup` reports retained tracked storage after session cleanup and metadata
   resolution, with `cacheBytes` and `cacheEntries` separate. `histogramExport`
   and `treeExport` report serialization/clear time, output bytes and retained
   storage independently. Export can precede cleanup. Never add retained samples.
+  Require `exportStatus:paired` on the tree with the histogram's `exportSequence`
+  and matching `histogramDumpId` and `dumpId`, or `histogramOnly` for a planned
+  histogram control. A `pending` histogram alone is insufficient. Reject both
+  sides on `invalid`, `exportInvalid`, an unpaired read or a split export.
+
+## Offline checks and common fixtures
+
+`profiler/build/ReferenceChain/Test-M3Evidence.ps1` exercises `M3Evidence.ps1`
+using synthetic cold/warm records. It starts no workloads. The fixtures are
+not recordings or proof of accuracy. Use the pure functions on normalized
+hashtables only after checking the original rows, pairing and host provenance:
+
+- `Compare-M3Pause` takes one `dumpEnd` with the process ID from its log and
+  independent runtime pairs (`processId`, `gcNumber`, `suspendBeginMs`,
+  `restartEndMs`). Use one process lifetime per join. It rejects ambiguous
+  identities, missing boundaries and disjoint totals outside log rounding;
+  retain the signed diagnostic-minus-runtime difference. Check it against
+  independently calibrated clock resolution and delivery error, never a
+  universal tolerance.
+- `Compare-M3Controls` takes one complete matched block. `cell` includes
+  workload, scale, profile and cold/warm phase. Preserve immutable labels,
+  binary hashes, measured work, manifest hash and verified canonical output
+  hashes with the raw rows. Supply only workload-boundary `workMs`. Interpret
+  `histogram` as histogram minus off, `walk` as walk minus histogram. The
+  `diagnostic`, `clock`, `observer` and `validation` deltas are each against
+  `walk`, changing only the named observer. A clock calibration needs matched
+  read counts, resolution and an empty-probe control. Never disable mandatory
+  gate monitoring. The helper rejects incomplete or inconsistent comparisons
+  and cannot grant acceptance. Keep invalid raw blocks and their reasons.
 
 ## Evidence status
 

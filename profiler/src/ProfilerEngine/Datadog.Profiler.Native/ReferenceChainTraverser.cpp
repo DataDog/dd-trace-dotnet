@@ -363,7 +363,7 @@ void ReferenceChainTraverser::RecordVectorGrowth(size_t oldBytes)
     _storage->Observe(oldBytes);
 }
 
-void ReferenceChainTraverser::WriteDiagnostics(std::ostream& out) const
+void ReferenceChainTraverser::WriteDiagnostics(ReferenceChainDiagnostics::Fields& out) const
 {
     if (_benchmarkStats)
     {
