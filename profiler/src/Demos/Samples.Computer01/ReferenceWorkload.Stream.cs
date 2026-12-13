@@ -43,7 +43,6 @@ namespace Samples.Computer01
                 _ when _profile.StartsWith("S1_", StringComparison.Ordinal) => 1200,
                 _ => 16
             };
-            var pages = (byte[][])Root;
             int count = 0;
             int bytes = PageBytes;
             long deadline = 0;
@@ -67,19 +66,9 @@ namespace Samples.Computer01
                         };
 
                         int size = phase == "resize" ? 1024 * (1 + ((tick - 1) * 4 / ticks)) : PageBytes;
-                        if (target < count)
-                        {
-                            Array.Clear(pages, target, count - target);
-                        }
-
-                        for (int i = size == bytes ? count : 0; i < target; i++)
-                        {
-                            pages[i] = new byte[size];
-                        }
-
+                        RunTick(count, bytes, target, size, phase);
                         bytes = size;
                         count = target;
-                        Requests(pages, count, bytes, phase);
                         deadline += TickMs;
                         if (waitForStop(TimeSpan.FromMilliseconds(Math.Max(0, deadline - clock.ElapsedMilliseconds))))
                         {
@@ -93,9 +82,21 @@ namespace Samples.Computer01
             }
         }
 
+        // Do not carry a second, direct stack root to the page array across waits.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void Requests(byte[][] pages, int count, int bytes, string phase)
+        private void RunTick(int previousCount, int previousBytes, int count, int bytes, string phase)
         {
+            var pages = (byte[][])Root;
+            if (count < previousCount)
+            {
+                Array.Clear(pages, count, previousCount - count);
+            }
+
+            for (int i = previousBytes == bytes ? previousCount : 0; i < count; i++)
+            {
+                pages[i] = new byte[bytes];
+            }
+
             for (int i = 0; i < 16; i++)
             {
                 var request = new byte[bytes];

@@ -152,6 +152,9 @@ namespace Samples.Computer01
             };
         }
 
+        // Implemented only in the linked test assembly; the sample has no observer.
+        partial void ObserveWorker(object target);
+
         private void ClearStatics()
         {
             if (_param is 27 or 28)
@@ -189,6 +192,7 @@ namespace Samples.Computer01
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void ParkWorker(object target)
         {
+            ObserveWorker(target);
             _ready.Signal();
             _release.Wait();
             GC.KeepAlive(target);

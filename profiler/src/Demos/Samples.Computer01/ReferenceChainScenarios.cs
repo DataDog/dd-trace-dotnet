@@ -453,7 +453,8 @@ namespace Samples.Computer01
                         WaitFor(delay);
                         return IsEventSet();
                     },
-                    Console.WriteLine);
+                    Console.WriteLine,
+                    IsEventSet);
                 return;
 #else
                 throw new PlatformNotSupportedException("Reference workloads 25–39 require .NET 6 or later.");

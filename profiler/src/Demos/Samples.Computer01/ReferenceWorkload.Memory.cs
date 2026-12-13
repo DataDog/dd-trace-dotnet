@@ -50,6 +50,11 @@ namespace Samples.Computer01
             int bufferBytes = 0;
             if (_param == 32)
             {
+                if (_scale < 4)
+                {
+                    throw new ArgumentException("A mixed cache needs an order, two documents and a buffer.");
+                }
+
                 bufferBytes = Suffix(shuffle ? "shuffled" : "ordered", 1, MiB);
             }
             else
@@ -71,12 +76,18 @@ namespace Samples.Computer01
 
             if (shuffle)
             {
-                // Shuffling must not advance the request stream.
+                // Move complete order/document/document/buffer groups together.
+                // Preserve slot types, links and any partial group at the end.
                 var order = new Random(_seed);
-                for (int i = cache.Length - 1; i > 0; i--)
+                for (int i = (cache.Length / 4) - 1; i > 0; i--)
                 {
                     int j = order.Next(i + 1);
-                    (cache[i], cache[j]) = (cache[j], cache[i]);
+                    for (int slot = 0; slot < 4; slot++)
+                    {
+                        int left = (4 * i) + slot;
+                        int right = (4 * j) + slot;
+                        (cache[left], cache[right]) = (cache[right], cache[left]);
+                    }
                 }
             }
 

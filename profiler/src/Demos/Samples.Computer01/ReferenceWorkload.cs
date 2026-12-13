@@ -83,7 +83,7 @@ namespace Samples.Computer01
                 Environment.GetEnvironmentVariable("REFERENCE_CHAIN_VARIANT"));
 
         // The service supplies its interruptible wait. Iteration mode stops after one batch.
-        internal void Run(Func<TimeSpan, bool> waitForStop, Action<string> write)
+        internal void Run(Func<TimeSpan, bool> waitForStop, Action<string> write, Func<bool> isStopping = null)
         {
             var clock = new Stopwatch();
             void Mark(string name, object details)
@@ -132,27 +132,30 @@ namespace Samples.Computer01
                     clock.Start();
                     RunEpisodes(waitForStop, Mark, clock);
                 }
+                else if (isStopping?.Invoke() == true)
+                {
+                    Mark("workInterrupted", new { phase = "setup" });
+                }
                 else
                 {
                     clock.Start();
                     RunBatch();
-                    if (_workUnits > 0)
-                    {
-                        Mark("workEnd", null);
-                    }
 
-                    if (_param == 37 && _variant == "grow")
+                    // Stop the batch clock before polling the service event or writing JSON.
+                    clock.Stop();
+                    if (isStopping?.Invoke() == true)
                     {
-                        if (!waitForStop(TimeSpan.FromSeconds(5)))
-                        {
-                            FillBuffers((byte[][])Root, 2 * MiB);
-                            Mark("growth", new { payloadBytes = (long)_scale * 2 * MiB });
-                            waitForStop(Timeout.InfiniteTimeSpan);
-                        }
+                        Mark("workInterrupted", new { phase = "batch" });
                     }
                     else
                     {
-                        waitForStop(Timeout.InfiniteTimeSpan);
+                        if (_workUnits > 0)
+                        {
+                            Mark("workEnd", null);
+                        }
+
+                        clock.Start();
+                        WaitForObservation(waitForStop, Mark);
                     }
                 }
 
@@ -243,6 +246,22 @@ namespace Samples.Computer01
         }
 
         private ArgumentException InvalidVariant() => new($"Invalid REFERENCE_CHAIN_VARIANT for parameter {_param}.");
+
+        private void WaitForObservation(Func<TimeSpan, bool> waitForStop, Action<string, object> mark)
+        {
+            if (_param == 37 && _variant == "grow")
+            {
+                if (waitForStop(TimeSpan.FromSeconds(5)))
+                {
+                    return;
+                }
+
+                FillBuffers((byte[][])Root, 2 * MiB);
+                mark("growth", new { payloadBytes = (long)_scale * 2 * MiB });
+            }
+
+            waitForStop(Timeout.InfiniteTimeSpan);
+        }
 
         private int Suffix(string prefix, int minimum, int maximum)
         {

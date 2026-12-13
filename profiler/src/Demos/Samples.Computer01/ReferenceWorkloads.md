@@ -32,6 +32,8 @@ duration cannot support throughput. W1–W7 and W13–W15 have no fixed batch:
 setup, growth and holding a graph are not throughput work. W9/W10 emit
 timed episode markers, never `workEnd`. Absence of fixed-work evidence in
 these cases is intentional; never substitute process lifetime.
+If the service has stopped before or immediately after a batch, `workInterrupted`
+(`phase`: `setup` or `batch`) replaces completion. Exclude the entire block.
 
 `stop` precedes cleanup, `released` confirms worker joins,
 handle release and root cleanup. Use a timeout that includes setup and the entire
@@ -50,15 +52,22 @@ that the profiler saw the intended roots.
   and sibling order in the dump. Increase handles only if needed (max 32000).
 - W5 (`29`) `owners`: scale = payloads (100000). Two same-name static caches,
   one indirect; same-type decoy, strong and weak handles, one worker.
-- W6 (`30`) `middle`, `early`, `late` place a rare dictionary child within the
-  specified third. `grouped-N` / `alternating-N` use 1, 4, 5 or 16 types.
+- W6 (`30`) `middle`, `early`, `late` require at least three entries. The
+  specified third is the zero-based discovery order (`rareOrdinal`), not the
+  dictionary key (`rareIndex`): sessions drain in reverse entry order.
+  `grouped-N` / `alternating-N` use 1, 4, 5 or 16 types.
   `string` / `object` optionally take `-null`, `-alias` or `-null-alias`.
   Scale counts list items (up to 10M); string, sparse, null and struct slots
   cap at 2M each, dictionary entries at 50K. Compare one axis at a time.
 - W7 (`31`) `single`, `double`, `cycle`, `rediscover`: scale counts links.
-  Include 127, 128, 129 and 100000. Rediscovery adds a shortcut to the tail.
+  Include 127, 128, 129 and 100000. `rediscover` requires at least 128 links.
+  The strong handle roots the array at depth 1. Its second slot drains first;
+  link 128 is marked at depth 129 but cannot expand. A wrapper in slot zero
+  then reaches the same link at depth 3.
 - W8 (`32`) `ordered-64`, `shuffled-64`: suffix = bytes per pooled buffer.
-  Scale counts cache targets (1M, 5M, 10M, 25M), excluding one index.
+  Scale counts cache targets (minimum 4; 1M, 5M, 10M, 25M), excluding one index.
+  Shuffle whole four-target groups, leaving a partial final group in place.
+  A single group checks construction only, not a change in locality.
   W12 (`36`) `cache`: 10K, 50K, 100K, 500K stable keyed targets. Both run
   1024 requests per batch. Report app survivors separately from runtime objects.
 - W9 (`33`) `low`, `high`; W10 (`34`) `leak`. Scale counts 4096-byte slots at
@@ -83,6 +92,44 @@ that the profiler saw the intended roots.
   one pinned handle per eight in every layout. The setup GC reports whole-heap
   fragmentation and pins only. Validate bitmap pages, address span, path parity
   and actual contrast separately; compaction may erase the intended difference.
+
+## Validate independent observations
+
+Use the offline [evidence fixture](../../../test/Datadog.Profiler.IntegrationTests/ReferenceChain/Test-ReferenceWorkloadEvidence.ps1)
+on one normalized record per observation or pair. From the repository root:
+
+```powershell
+$fixture = './profiler/test/Datadog.Profiler.IntegrationTests/ReferenceChain/Test-ReferenceWorkloadEvidence.ps1'
+$row = Get-Content -Raw -LiteralPath $observationPath | ConvertFrom-Json -AsHashtable
+& $fixture -Evidence $row | ConvertTo-Json -Depth 12
+```
+
+Keep the raw record even on failure. The fixture throws on mismatches and
+returns the input, including provenance, on success. The adjacent `.Tests.ps1`
+provides synthetic positive and deliberately broken inputs, not measurements.
+
+- Supply `kind` (`synthetic` or `acceptance`), `param`, `variant`, `scale`,
+  `complete` and `interrupted`. For acceptance, attach the verified gate
+  `reservationId`, `valid` and `validityReason`. This offline check cannot
+  establish permission, validate a lease or qualify an interrupted block.
+- Freeze `expected` before the run: `minLiveObjects`, `maxLiveObjects`,
+  `minLiveBytes`, `maxLiveBytes`, `edges` and ordered retainer `paths` with
+  multiplicities. Populate `observed` independently from identity-aware
+  snapshots: `liveObjects`, `liveBytes` including indexes, `edges`, `paths`,
+  then `remainingHandles` and `remainingWorkers` after teardown. Use the same
+  application scope on both sides. A marker, allocation count, type histogram
+  or sum of repeated object sizes is not a substitute.
+- W6 needs planned `entries` and `rareOrdinal`, observed `rareHits`,
+  `rareIndex` and `rareOrdinal`. W14 `match` needs a W13 `buffers-1024`
+  `comparison` with the same MiB target (5% tolerance). W15 `fragmented`
+  needs a `packed` comparison at matching scale. Record `pinnedObjects`,
+  `fragmentedBytes`, `occupiedBitmapPages` and `addressSpanBytes` in both.
+  The comparison is another graph observation inside the same paired block.
+- For W0 supply `mode: appOnly` and independently observed `userCpuMs`,
+  `kernelCpuMs`, `activeWallMs`, `peakPrivateBytes` for the active app
+  interval and separate `waitingMs`. Never use process lifetime or infer
+  work by subtracting a nominal sleep. Without active boundaries, mark
+  this cost unavailable. Record observer cost in its own control series.
 
 ## Evidence status
 

@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 
 namespace Samples.Computer01
 {
@@ -29,10 +30,19 @@ namespace Samples.Computer01
                 Require("early", "middle", "late", "string", "string-null", "string-alias", "string-null-alias", "object", "object-null", "object-alias", "object-null-alias");
             }
 
+            if (_scale < 3 && _variant is "early" or "middle" or "late")
+            {
+                throw new ArgumentException("Three placement bands require at least three entries.");
+            }
+
             CheckBudget((48L * _scale) + (80L * Math.Min(_scale, 2_000_000)));
             int entries = Math.Min(50_000, _scale);
             int third = _variant == "early" ? 0 : _variant == "late" ? 2 : 1;
-            int rare = _random.Next(third * entries / 3, (third + 1) * entries / 3);
+
+            // The native walker queues dictionary values in entry order, then pops
+            // those sessions LIFO before discovering their children.
+            int rareOrdinal = _random.Next(third * entries / 3, (third + 1) * entries / 3);
+            int rare = entries - 1 - rareOrdinal;
             var dictionary = new Dictionary<int, Session>(entries);
             for (int i = 0; i < entries; i++)
             {
@@ -83,18 +93,29 @@ namespace Samples.Computer01
                 Structs = structs,
                 Dictionary = dictionary
             };
-            return new { expectedRetainer = "Root.Dictionary -> Session.Target -> RarePayload", rareIndex = rare, entries, slots, typeCount };
+            return new { expectedRetainer = "Root.Dictionary -> Session.Target -> RarePayload", rareIndex = rare, rareOrdinal, entries, slots, typeCount };
         }
 
         private object BuildChain()
         {
             Require("single", "double", "cycle", "rediscover");
+            const int depthLimit = 128;
+            if (_variant == "rediscover" && _scale < depthLimit)
+            {
+                throw new ArgumentException("Depth-limited rediscovery requires at least 128 links.");
+            }
+
             var head = new Link();
             var tail = head;
+            Link boundary = null;
             for (int i = 1; i < _scale; i++)
             {
                 tail.Next = new Link { Previous = _variant == "double" ? tail : null };
                 tail = tail.Next;
+                if (i == depthLimit - 1)
+                {
+                    boundary = tail;
+                }
             }
 
             if (_variant == "cycle")
@@ -102,9 +123,17 @@ namespace Samples.Computer01
                 tail.Next = head;
             }
 
-            // A second shallow route to the *same* tail exposes depth-limited rediscovery.
-            Root = new[] { head, _variant == "rediscover" ? tail : null };
-            return new { expectedRetainer = "Root[0] -> Link", nodes = _scale, shallowTail = _variant == "rediscover" };
+            if (_variant == "rediscover")
+            {
+                // The handle fixes the array at depth 1. The second slot drains first:
+                // link 128 is marked at depth 129 but not expanded. Only then does
+                // the first slot's wrapper expose the same address at depth 3.
+                Hold(new object[] { new Session { Target = boundary }, head }, GCHandleType.Normal);
+                return new { expectedRetainer = "strong handle -> array", nodes = _scale, deepDepth = depthLimit + 1, shallowDepth = 3 };
+            }
+
+            Root = new Link[] { head, null };
+            return new { expectedRetainer = "Root[0] -> Link", nodes = _scale, shallowTail = false };
         }
 
         internal struct Entry

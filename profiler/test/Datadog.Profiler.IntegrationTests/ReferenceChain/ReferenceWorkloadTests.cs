@@ -18,9 +18,46 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
     public class ReferenceWorkloadTests
     {
         [Theory]
-        [InlineData(25, "same-2")]
-        [InlineData(26, "equal-2")]
-        [InlineData(26, "varied-2")]
+        [InlineData(25, "same-2", 2)]
+        [InlineData(26, "equal-2", 2)]
+        [InlineData(26, "varied-2", 2)]
+        [InlineData(25, "same-4", 4)]
+        [InlineData(26, "equal-4", 4)]
+        [InlineData(26, "varied-4", 4)]
+        public void WorkersShareOneHubAtTheRequestedDepth(int param, string variant, int count)
+        {
+            Inspect(param, variant, 8, w =>
+            {
+                w.WorkerCount.Should().Be(count);
+                var targets = w.WorkerArguments.Select(reference => reference.Target).ToArray();
+                targets.Should().HaveCount(count).And.NotContainNulls();
+                targets.Distinct().Should().HaveCount(param == 25 ? 1 : count);
+                var depths = new List<int>();
+                var hubs = new List<Payload[]>();
+                foreach (var target in targets)
+                {
+                    object current = target;
+                    int depth = 0;
+                    while (current is Session wrapper && depth < 5)
+                    {
+                        depth++;
+                        current = wrapper.Target;
+                    }
+
+                    depths.Add(depth);
+                    hubs.Add((Payload[])current);
+                }
+
+                hubs.Distinct().Should().ContainSingle();
+                hubs[0].Distinct().Should().HaveCount(8);
+                var expected = variant.StartsWith("varied-", StringComparison.Ordinal)
+                    ? Enumerable.Range(1, count)
+                    : Enumerable.Repeat(param == 25 ? 0 : 1, count);
+                depths.OrderBy(d => d).Should().Equal(expected);
+            });
+        }
+
+        [Theory]
         [InlineData(27, "closed-3-2")]
         [InlineData(28, "first-3-2")]
         [InlineData(28, "last-3-2")]
@@ -29,11 +66,6 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
             Inspect(param, variant, 8, w =>
             {
                 w.WorkerCount.Should().Be(2);
-                if (param < 27)
-                {
-                    return;
-                }
-
                 w.HandleCount.Should().Be(3);
                 Enumerable.Range(0, 32).Select(i => GetSlot(i).GetType()).Distinct().Should().HaveCount(32);
                 var handle = (Session)w.GetHandleTarget(0);
@@ -81,23 +113,29 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
         }
 
         [Theory]
-        [InlineData("early", 0)]
-        [InlineData("middle", 1)]
-        [InlineData("late", 2)]
-        public void RareChildHasOneSeededParent(string variant, int third)
+        [InlineData("early", 0, 90)]
+        [InlineData("middle", 1, 90)]
+        [InlineData("late", 2, 90)]
+        [InlineData("early", 0, 3)]
+        [InlineData("middle", 1, 3)]
+        [InlineData("late", 2, 3)]
+        public void RareChildHasOneSeededParent(string variant, int third, int count)
         {
             var positions = new List<int>();
             for (int i = 0; i < 2; i++)
             {
-                Inspect(30, variant, 90, w =>
+                var manifest = Inspect(30, variant, count, w =>
                 {
                     var wide = (Wide)w.Root;
                     wide.Matrix[1].Should().OnlyContain(item => item == null);
                     wide.Structs[0].Target.Should().BeSameAs(wide.Matrix[0][0]);
-                    int key = wide.Dictionary.Single(pair => pair.Value.Target is RarePayload).Key;
-                    (key / 30).Should().Be(third);
-                    positions.Add(key);
+                    var pending = new Stack<Session>(wide.Dictionary.Values);
+                    int ordinal = pending.Select((parent, index) => (parent, index)).Single(p => p.parent.Target is RarePayload).index;
+                    (ordinal / (count / 3)).Should().Be(third);
+                    positions.Add(ordinal);
                 });
+                manifest.GetProperty("rareOrdinal").GetInt32().Should().Be(positions[i]);
+                manifest.GetProperty("rareIndex").GetInt32().Should().Be(count - 1 - positions[i]);
             }
 
             positions[0].Should().Be(positions[1]);
@@ -141,8 +179,7 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
         [InlineData("single", 127)]
         [InlineData("double", 128)]
         [InlineData("cycle", 129)]
-        [InlineData("rediscover", 129)]
-        public void ChainHasExpectedDepthAndSecondPath(string variant, int count)
+        public void ChainHasExpectedDepthAndLinks(string variant, int count)
         {
             Inspect(31, variant, count, w =>
             {
@@ -155,20 +192,98 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
                 }
 
                 node.Next.Should().BeSameAs(variant == "cycle" ? roots[0] : null);
-                roots[1].Should().BeSameAs(variant == "rediscover" ? node : null);
+                roots[1].Should().BeNull();
             });
         }
 
-        [Fact]
-        public void MixedCacheChangesOnlyTargetOrder()
+        [Theory]
+        [InlineData(128)]
+        [InlineData(129)]
+        public void RediscoveryMarksTheBoundaryBeforeTheShortcut(int count)
+        {
+            Inspect(31, "rediscover", count, w =>
+            {
+                var root = (object[])w.GetHandleTarget(0);
+                var shared = (Link)((Session)root[0]).Target;
+                var head = (Link)root[1];
+                var chain = new List<Link>();
+                for (var node = head; node is not null && chain.Count <= count; node = node.Next)
+                {
+                    chain.Add(node);
+                }
+
+                chain.Should().HaveCount(count);
+                chain.Should().OnlyContain(link => link.Previous == null);
+                chain.Last().Next.Should().BeNull();
+                chain[127].Should().BeSameAs(shared);
+
+                // ReferenceChainTraverser marks during enumeration, pushes first
+                // visits, and discards frames deeper than 128 only when popped.
+                var pending = new Stack<(object Node, int Depth)>();
+                var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+                var discoveries = new List<int>();
+                pending.Push((root, 1));
+                while (pending.TryPop(out var frame))
+                {
+                    if (frame.Depth > 128)
+                    {
+                        continue;
+                    }
+
+                    object[] children = frame.Node switch
+                    {
+                        object[] array => array,
+                        Session session => [session.Target],
+                        Link link => [link.Next, link.Data],
+                        _ => []
+                    };
+                    foreach (var child in children)
+                    {
+                        if (ReferenceEquals(child, shared))
+                        {
+                            discoveries.Add(frame.Depth + 1);
+                        }
+
+                        if (child is not null && seen.Add(child))
+                        {
+                            pending.Push((child, frame.Depth + 1));
+                        }
+                    }
+                }
+
+                discoveries.Should().Equal(129, 3);
+                seen.Should().NotContain(shared.Data);
+            });
+        }
+
+        [Theory]
+        [InlineData(128)]
+        [InlineData(131)]
+        public void MixedCacheChangesOnlyTargetOrder(int size)
         {
             int[] Order(string variant)
             {
                 int[] keys = null;
-                Inspect(32, variant, 128, w =>
+                Inspect(32, variant, size, w =>
                 {
                     var cache = (object[])w.Root;
                     cache.OfType<byte[]>().Should().HaveCount(32).And.OnlyContain(b => b.Length == 16);
+                    for (int i = 0; i < cache.Length; i++)
+                    {
+                        if (i % 4 == 0)
+                        {
+                            cache[i].Should().BeOfType<CacheOrder>();
+                        }
+                        else if (i % 4 == 3)
+                        {
+                            cache[i].Should().BeOfType<byte[]>();
+                        }
+                        else
+                        {
+                            ((Document)cache[i]).Value.Should().BeSameAs(cache[i - 1]);
+                        }
+                    }
+
                     keys = cache.OfType<CacheOrder>().Select(x => x.Key).ToArray();
                 });
                 return keys;
@@ -178,6 +293,30 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
             var shuffled = Order("shuffled-16");
             shuffled.Should().BeEquivalentTo(ordered).And.NotEqual(ordered);
             shuffled.Should().Equal(Order("shuffled-16"));
+            if (size == 131)
+            {
+                shuffled.Last().Should().Be(128);
+            }
+        }
+
+        [Theory]
+        [InlineData(33, "low")]
+        [InlineData(34, "leak")]
+        public void EpisodeWaitHasNoDirectStackRootForPages(int param, string variant)
+        {
+            var w = new ReferenceWorkload(param, "20", "7", "S1_test", variant);
+            int waits = 0;
+            w.Run(
+                _ =>
+                {
+                    waits++;
+                    var detached = w.DetachPages();
+                    GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+                    detached.IsAlive.Should().BeFalse();
+                    return true;
+                },
+                _ => { });
+            waits.Should().Be(1);
         }
 
         [Theory]
@@ -227,6 +366,24 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
                 entries.Select(x => x.Key).Should().Equal(Enumerable.Range(0, 32));
                 entries.Sum(x => x.Requests).Should().Be(1024);
             });
+        }
+
+        [Theory]
+        [InlineData(1, "setup", 0)]
+        [InlineData(2, "batch", 1024)]
+        public void ServiceStopInvalidatesWorkBeforeOrAfterBatch(int stopCheck, string phase, int units)
+        {
+            var w = new ReferenceWorkload(36, "32", "7", "L1", "cache");
+            var rows = new List<JsonElement>();
+            int checks = 0;
+            w.Run(
+                _ => throw new InvalidOperationException("An interrupted batch cannot enter observation."),
+                line => rows.Add(ParseMarker(line)),
+                () => ++checks == stopCheck);
+            rows.Select(row => row.GetProperty("event").GetString()).Should().Equal("ready", "workInterrupted", "stop", "released");
+            rows[1].GetProperty("details").GetProperty("phase").GetString().Should().Be(phase);
+            rows[1].GetProperty("workUnits").GetInt32().Should().Be(units);
+            w.Root.Should().BeNull();
         }
 
         [Theory]
@@ -345,6 +502,24 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
         }
 
         [Theory]
+        [InlineData("ordered-16")]
+        [InlineData("shuffled-16")]
+        public void MinimumMixedCacheHasABuffer(string variant)
+        {
+            Inspect(32, variant, 4, w => ((object[])w.Root)[3].Should().BeOfType<byte[]>().Which.Should().HaveCount(16));
+        }
+
+        [Theory]
+        [InlineData(30, "1", null, null, "early")]
+        [InlineData(30, "2", null, null, "early")]
+        [InlineData(30, "1", null, null, "middle")]
+        [InlineData(30, "2", null, null, "middle")]
+        [InlineData(30, "1", null, null, "late")]
+        [InlineData(30, "2", null, null, "late")]
+        [InlineData(31, "127", null, null, "rediscover")]
+        [InlineData(32, "1", null, null, "ordered-16")]
+        [InlineData(32, "2", null, null, "ordered-16")]
+        [InlineData(32, "3", null, null, "shuffled-16")]
         [InlineData(36, "-1", null, null, null)]
         [InlineData(36, "0", null, null, null)]
         [InlineData(36, "1e3", null, null, null)]
@@ -360,10 +535,11 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
             run.Should().Throw<ArgumentException>();
         }
 
-        private static void Inspect(int param, string variant, int scale, Action<ReferenceWorkload> inspect)
+        private static JsonElement Inspect(int param, string variant, int scale, Action<ReferenceWorkload> inspect)
         {
             var w = new ReferenceWorkload(param, scale.ToString(CultureInfo.InvariantCulture), null, null, variant);
             var events = new List<string>();
+            JsonElement manifest = default;
             w.Run(
                 _ =>
                 {
@@ -373,6 +549,11 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
                 line =>
                 {
                     var row = ParseMarker(line);
+                    if (row.GetProperty("event").GetString() == "ready")
+                    {
+                        manifest = row.GetProperty("details");
+                    }
+
                     row.GetProperty("param").GetInt32().Should().Be(param);
                     row.GetProperty("scale").GetInt32().Should().Be(scale);
                     row.GetProperty("seed").GetInt32().Should().Be(37);
@@ -395,6 +576,7 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
             w.WorkerCount.Should().Be(0);
             w.HandleCount.Should().Be(0);
             w.Root.Should().BeNull();
+            return manifest;
         }
 
         private static JsonElement ParseMarker(string line)
