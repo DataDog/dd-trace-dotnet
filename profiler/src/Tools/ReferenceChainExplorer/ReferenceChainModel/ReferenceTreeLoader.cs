@@ -42,7 +42,7 @@ public static class ReferenceTreeLoader
         }
 
         // Accept the UTF-8 preamble without switching to a replacement decoder.
-        using var reader = new StreamReader(fs, new UTF8Encoding(true, true), detectEncodingFromByteOrderMarks: false);
+        using var reader = new StreamReader(fs, new UTF8Encoding(true, true), detectEncodingFromByteOrderMarks: false, leaveOpen: true);
         return Load(reader.ReadToEnd());
     }
 

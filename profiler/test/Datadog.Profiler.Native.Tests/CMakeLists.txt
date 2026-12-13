@@ -54,7 +54,7 @@ elseif (ISARM)
 endif()
 
 SET(TEST_EXECUTABLE_NAME "Datadog.Profiler.Native.Tests")
-SET(PROFILER_SHARED ${CMAKE_SOURCE_DIR}/src/ProfilerEngine/Datadog.Profiler.Native)
+SET(PROFILER_SHARED ${CMAKE_CURRENT_SOURCE_DIR}/../../src/ProfilerEngine/Datadog.Profiler.Native)
 
 SET(TEST_OUTPUT_DIR ${OUTPUT_BUILD_DIR}/bin/${TEST_EXECUTABLE_NAME})
 SET(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${TEST_OUTPUT_DIR})

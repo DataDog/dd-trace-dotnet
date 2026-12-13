@@ -41,7 +41,8 @@ public static class ReferenceTreeComparator
     /// </summary>
     public static Measurement MeasureFiles(string label, string expected, string actual, TimeProvider? clock = null)
     {
-        if (!label.StartsWith("rc-m4-", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(label[6..]))
+        const string prefix = "rc-m4-";
+        if (!label.StartsWith(prefix, StringComparison.Ordinal) || label.AsSpan(prefix.Length).IsWhiteSpace())
         {
             throw new ArgumentException("Expected rc-m4- followed by a variant label.", nameof(label));
         }
