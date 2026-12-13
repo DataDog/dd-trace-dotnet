@@ -34,6 +34,8 @@
 #include <Windows.h>
 #endif
 
+thread_local std::vector<ReferenceChainTraverser::TestEdge>* ReferenceChainTraverser::Test_DirectEdges = nullptr;
+
 namespace
 {
 class NullFrameStore : public IFrameStore
@@ -351,7 +353,32 @@ void ReadCounts(const TypeTreeNode& node, RootCategory category, Path path, cons
     node.ForEachChild([&](const TypeTreeNode& child) { ReadCounts(child, category, path, types, counts); });
 }
 
-void CheckProjection(const Graph& graph, const std::vector<std::pair<size_t, RootCategory>>& roots)
+// Every fixture type is scannable. Only the first visit to a non-root object
+// calls GetObjectSize2, even after class resolution switches to raw headers.
+class RecordingGraphProfiler : public GraphMockProfiler
+{
+public:
+    RecordingGraphProfiler()
+    {
+        ReferenceChainTraverser::Test_DirectEdges = &edges;
+    }
+
+    ~RecordingGraphProfiler() override
+    {
+        ReferenceChainTraverser::Test_DirectEdges = nullptr;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetObjectSize2(ObjectID objectId, SIZE_T* size) override
+    {
+        firstVisits.emplace_back(edges.size(), objectId);
+        return GraphMockProfiler::GetObjectSize2(objectId, size);
+    }
+
+    std::vector<ReferenceChainTraverser::TestEdge> edges;
+    std::vector<std::pair<size_t, ObjectID>> firstVisits;
+};
+
+void CheckProjection(const Graph& graph, const std::vector<std::pair<size_t, RootCategory>>& roots, ObjectPaths* lastObserved = nullptr)
 {
     // Materialize the same graph independently as fixed-width, null-padded objects.
     size_t slots = 1;
@@ -380,16 +407,18 @@ void CheckProjection(const Graph& graph, const std::vector<std::pair<size_t, Roo
 
     std::vector<uintptr_t> heap(graph.size() * stride);
     auto address = [&](size_t id) { return reinterpret_cast<uintptr_t>(&heap.at(id * stride)); };
-    testing::NiceMock<GraphMockProfiler> profiler;
+    testing::NiceMock<RecordingGraphProfiler> profiler;
+    std::map<uintptr_t, size_t> ids;
     for (size_t id = 0; id < graph.size(); ++id)
     {
         const auto& object = graph[id];
+        ids.emplace(address(id), id);
         heap[id * stride] = classes[object.type];
         std::transform(object.edges.begin(), object.edges.end(), heap.begin() + id * stride + 1, address);
         profiler.AddObject(address(id), classes[object.type], bytes);
     }
 
-    auto* info = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* info = &profiler;
     NullFrameStore frames;
     TypeReferenceTree tree;
     InlineVTCache cache(info, nullptr);
@@ -409,11 +438,41 @@ void CheckProjection(const Graph& graph, const std::vector<std::pair<size_t, Roo
             ++expected[{category, path}];
         }
 
+        profiler.edges.clear();
+        profiler.firstVisits.clear();
         traverser.TraverseFromSingleRoot({address(root), category, classes[graph[root].type], bytes});
         ASSERT_EQ(traverser.GetStopReason(), ReferenceChainTraverser::TraversalStopReason::None);
         ASSERT_EQ(traverser.GetFaultCount(), 0u);
         ASSERT_TRUE(traverser.IsGCDescTrusted());
         ASSERT_EQ(traverser.GetVisitedPeakEntryCount(), peak);
+
+        // Reconstruct paths from observed edges and the exact edge that claimed
+        // each target. No fixture adjacency or type names enter this projection.
+        ObjectPaths observed{{{root}}, {root}};
+        std::map<size_t, Path> owners{{root, {root}}};
+        auto visit = profiler.firstVisits.begin();
+        for (const auto& edge : profiler.edges)
+        {
+            Path path = owners.at(ids.at(edge.parent));
+            const auto target = ids.at(edge.target);
+            path.push_back(target);
+            if (visit != profiler.firstVisits.end() && visit->first == observed.occurrences.size())
+            {
+                ASSERT_EQ(visit->second, edge.target);
+                ASSERT_TRUE(observed.identities.insert(target).second);
+                owners.emplace(target, path);
+                ++visit;
+            }
+            observed.occurrences.push_back(std::move(path));
+        }
+        ASSERT_TRUE(visit == profiler.firstVisits.end());
+        ASSERT_EQ(observed.identities, paths.identities);
+        ASSERT_EQ(observed.occurrences, paths.occurrences);
+        if (lastObserved != nullptr)
+        {
+            *lastObserved = std::move(observed);
+        }
+
         TypeCounts actual;
         for (const auto& [key, entry] : tree._roots)
         {
@@ -449,7 +508,27 @@ TEST(ReferenceChainOracleTest, DistinguishesObjectPathsFromAggregatedTypePaths)
     auto wrongOwner = graph;
     std::swap(wrongOwner[1].edges, wrongOwner[2].edges);
     EXPECT_NE(result.occurrences, Walk(wrongOwner, 0).occurrences);
+    ObjectPaths observed;
+    ASSERT_NO_FATAL_FAILURE(CheckProjection(graph, {{0, RootCategory::Stack}}, &observed));
+    EXPECT_EQ(observed.identities, Walk(wrongOwner, 0).identities);
+    EXPECT_NE(observed.occurrences, Walk(wrongOwner, 0).occurrences);
     CheckGraph(graph, {{0, RootCategory::Stack}, {0, RootCategory::Stack}, {1, RootCategory::Handle}, {2, RootCategory::Handle}});
+}
+
+TEST(ReferenceChainOracleTest, SmallerSecondRootRediscoversSharedLeaf)
+{
+    Graph graph{{0, {1, 2, 3}}, {1, {}}, {1, {}}, {1, {}}, {0, {2}}};
+    ObjectPaths observed;
+    ASSERT_NO_FATAL_FAILURE(CheckProjection(graph, {{0, RootCategory::Stack}, {4, RootCategory::Stack}}, &observed));
+    EXPECT_EQ(observed.identities, (std::set<size_t>{4, 2}));
+    EXPECT_EQ(observed.occurrences, (std::vector<Path>{{4}, {4, 2}}));
+}
+
+TEST(ReferenceChainOracleTest, ImplementsProfilerInfo12)
+{
+    testing::NiceMock<GraphMockProfiler> profiler;
+    ICorProfilerInfo12* info = &profiler;
+    EXPECT_EQ(info->EventPipeStopSession(0), E_NOTIMPL);
 }
 
 TEST(ReferenceChainOracleTest, CountsAtDepthBoundaryAndDoesNotRediscoverFromShallowerBranch)
@@ -580,7 +659,7 @@ TEST(ReferenceChainTraverserFaultTest, ExceptionEscapingTheGuardAbortsTheDumpWit
     TwoObjectGraph graph;
     graph.Build(profiler);
 
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -626,7 +705,7 @@ TEST(ReferenceChainTraverserFaultTest, UnavailableFaultGuardStopsWithoutExecutin
     ScopedUnavailableFaultGuard unavailable;
 
     testing::NiceMock<TraversalFaultMockProfiler> profiler;
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -665,7 +744,7 @@ TEST(ReferenceChainTraverserFaultTest, CachedInlineValueTypeSizeAvoidsTraversalL
     testing::NiceMock<LayoutCountingGraphMockProfiler> profiler;
     profiler.AddObject(childAddress, childClass, sizeof(childObj));
 
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -715,7 +794,7 @@ TEST(ReferenceChainTraverserFaultTest, TrustedObjectHeaderAvoidsFurtherProfilerC
         profiler.AddObject(childAddress, childClass, sizeof(childObjects[i]));
     }
 
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -759,7 +838,7 @@ TEST(ReferenceChainTraverserFaultTest, InlineVTLookupCacheAvoidsPerObjectMapLook
         profiler.AddObject(childAddress, childClass, sizeof(childObjects[i]));
     }
 
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -803,7 +882,7 @@ TEST(ReferenceChainTraverserFaultTest, ObjectHeaderMismatchStopsTraversalWithout
     profiler.AddObject(queuedAddress, queuedClass, sizeof(queuedObj));
     profiler.AddObject(mismatchedAddress, expectedClass, sizeof(mismatchedObj));
 
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -841,7 +920,7 @@ TEST(ReferenceChainTraverserFaultTest, ExceptionUnderGuardPropagatesAndLeavesThe
     ASSERT_NE(badPage, nullptr);
 
     testing::NiceMock<TraversalFaultMockProfiler> profiler;
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -872,7 +951,7 @@ TEST(ReferenceChainTraverserFaultTest, TestFaultReadUnderGuardIncrementsFaultCou
     ASSERT_NE(badPage, nullptr);
 
     testing::NiceMock<TraversalFaultMockProfiler> profiler;
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -905,7 +984,7 @@ TEST(ReferenceChainTraverserFaultTest, TraverseFromSingleRootFaultKeepsGCDescTru
     ClassID fakeClass = BuildFakeMethodTableWithOneRefSeries(mtStorage, sizeof(mtStorage));
 
     testing::NiceMock<TraversalFaultMockProfiler> profiler;
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -971,7 +1050,7 @@ TEST(ReferenceChainTraverserFaultTest, TraversalResumesAfterFault)
     profiler.AddObject(badAddr, badClass, 64);
     profiler.AddObject(grandChildAddr, grandChildClass, 32);
 
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -1010,7 +1089,7 @@ TEST(ReferenceChainTraverserFaultTest, FaultBudgetStopsDumpWithoutDistrustingGCD
     ASSERT_NE(badPage, nullptr);
 
     testing::NiceMock<TraversalFaultMockProfiler> profiler;
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);
@@ -1047,7 +1126,7 @@ TEST(ReferenceChainTraverserFaultTest, SelfTestFailureStillDisablesPermanently)
     alignas(8) std::uint8_t rootObj[64]{};
 
     testing::NiceMock<SelfTestFailMockProfiler> profiler;
-    ICorProfilerInfo12* pInfo = reinterpret_cast<ICorProfilerInfo12*>(static_cast<ICorProfilerInfo4*>(&profiler));
+    ICorProfilerInfo12* pInfo = &profiler;
     NullFrameStore frameStore;
     TypeReferenceTree tree;
     InlineVTCache vtCache(pInfo, nullptr);

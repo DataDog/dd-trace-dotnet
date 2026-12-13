@@ -3,6 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
 // </copyright>
 
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace ReferenceChainModel;
@@ -34,6 +35,27 @@ public static class ReferenceTreeComparator
     public static Comparison Compare(ReferenceTree expected, ReferenceTree actual) =>
         new(Diff(Index(expected), Index(actual)), null);
 
+    /// <summary>
+    /// Opt-in validation cost only. No file or timing result establishes a valid
+    /// acceptance reservation. Persist the returned record with the trial inputs.
+    /// </summary>
+    public static Measurement MeasureFiles(string label, string expected, string actual, TimeProvider? clock = null)
+    {
+        if (!label.StartsWith("rc-m4-", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(label[6..]))
+        {
+            throw new ArgumentException("Expected rc-m4- followed by a variant label.", nameof(label));
+        }
+
+        clock ??= TimeProvider.System;
+        var start = clock.GetTimestamp();
+        var before = ReferenceTreeLoader.LoadFromFile(expected);
+        var after = ReferenceTreeLoader.LoadFromFile(actual);
+        var loaded = clock.GetTimestamp();
+        var result = Compare(before, after);
+        var compared = clock.GetTimestamp();
+        return new(label, clock.GetElapsedTime(start, loaded).TotalMilliseconds, clock.GetElapsedTime(loaded, compared).TotalMilliseconds, result);
+    }
+
     private static List<Difference> Diff(Node[] expected, Node[] actual)
     {
         List<Difference> differences = [];
@@ -45,6 +67,7 @@ public static class ReferenceTreeComparator
         // large equal trees may have long, heavily repeated prefixes.
         void CompareSiblings(Node[] left, Node[] right)
         {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
             var i = 0;
             var j = 0;
             string? previous = null;
@@ -90,6 +113,9 @@ public static class ReferenceTreeComparator
 
         Node[] Canonicalize(IReadOnlyList<ReferenceNode> siblings)
         {
+            // Binary input can be arbitrarily deep. Fail the comparison safely
+            // if the remaining stack cannot accommodate another recursive call.
+            RuntimeHelpers.EnsureSufficientExecutionStack();
             if (siblings.Count == 0)
             {
                 return [];
@@ -134,6 +160,13 @@ public static class ReferenceTreeComparator
 
     public readonly record struct Totals(long Instances, long Bytes);
 
+    public sealed record Measurement(string Label, double LoadMs, double CompareMs, Comparison Result)
+    {
+        public bool ValidForAcceptance => false;
+
+        public string ValidityReason => Result.TreeMatches ? "Validation only; reservation unverified." : "Counted trees differ.";
+    }
+
     public sealed record Difference(string Path, Totals? Expected, Totals? Actual);
 
     public sealed record Comparison(IReadOnlyList<Difference> TreeDifferences, IReadOnlyList<Difference>? HistogramDifferences)
@@ -171,7 +204,13 @@ public static class ReferenceTreeComparator
                 order = Value.Bytes.CompareTo(other.Value.Bytes);
             }
 
-            return order != 0 ? order : Children.AsSpan().SequenceCompareTo(other.Children);
+            if (order != 0)
+            {
+                return order;
+            }
+
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            return Children.AsSpan().SequenceCompareTo(other.Children);
         }
     }
 }

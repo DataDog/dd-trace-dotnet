@@ -30,11 +30,25 @@ be v1 JSON or DDRT. Histogram paths are optional and refer to each dump's
 a counted legacy example and a histogram with a planted size change.
 `ReferenceTreeComparatorTest` supplies a hand-encoded, reordered DDRT equivalent
 and individual corruptions. `ReferenceChainOracleTest.*` in the native tests
-walks fixture indices independently of GCDesc and the profiler. Each graph is
-also replayed with a distinct type per object to make wrong owners observable.
-It checks per-root discovery, not all possible paths. Use the reported
+walks fixture indices independently of GCDesc and the profiler. For each root
+it checks first visits and ordered paths against direct edges recorded only in
+the native test executable. It also replays the graph with a distinct type per
+object to check attribution in the emitted tree. This checks discovery paths,
+not all possible paths. Use the reported
 `std::mt19937` seed (0–999) and revision to reproduce a failure. Preserve test
 XML and any failing artifacts under the original label.
+
+## Opt-in validation cost
+
+Outside the profiler run, call `ReferenceTreeComparator.MeasureFiles(label,
+expected, actual)` once per labeled pair. For a synthetic self-check pass
+`rc-m4-legacy-fixture-1-test-0-1` and the path to `legacy.json` twice.
+Serialize the returned record to a new artifact under the label. `LoadMs`
+covers loading both trees; `CompareMs` covers only `Compare` on the preloaded
+trees, including canonicalization. Neither includes histogram checks or writing
+the record. Retain `Result.TreeDifferences` on mismatch. `ValidForAcceptance`
+is always false: `ValidityReason` distinguishes a mismatch from an unverified
+reservation. Unit tests use a synthetic clock, not performance evidence.
 
 ## Decision and remaining evidence
 

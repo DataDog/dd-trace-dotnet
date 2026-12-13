@@ -5,6 +5,7 @@
 
 using System;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -46,6 +47,73 @@ public class ReferenceTreeComparatorTest
         var comparison = ReferenceTreeComparator.Compare(ReferenceTreeLoader.LoadFromFile(Legacy), binary);
         comparison.TreeDifferences.Should().BeEmpty();
         comparison.HistogramMatches.Should().BeNull();
+    }
+
+    [Fact]
+    public void MeasuresOnlyPreloadedComparisonAndKeepsAcceptanceUnverified()
+    {
+        const string label = "rc-m4-legacy-fixture-1-test-0-1";
+        var row = ReferenceTreeComparator.MeasureFiles(label, Legacy, Legacy, new FixtureClock());
+        row.Label.Should().Be(label);
+        row.LoadMs.Should().Be(13);
+        row.CompareMs.Should().Be(2);
+        row.Result.TreeMatches.Should().BeTrue();
+        row.ValidForAcceptance.Should().BeFalse();
+        row.ValidityReason.Should().Contain("unverified");
+        Action badLabel = () => ReferenceTreeComparator.MeasureFiles("rc-m4-", Legacy, Legacy, new FixtureClock());
+        badLabel.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void RecordsMismatchAndRejectsInvalidNameBytesInFiles()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            var bytes = File.ReadAllBytes(Legacy);
+            var name = bytes.AsSpan().IndexOf("App.Cache"u8);
+            bytes[name] = (byte)'B';
+            File.WriteAllBytes(file, bytes);
+            var row = ReferenceTreeComparator.MeasureFiles("rc-m4-changed-fixture-1-test-0-1", Legacy, file, new FixtureClock());
+            row.Result.TreeMatches.Should().BeFalse();
+            row.ValidForAcceptance.Should().BeFalse();
+            row.ValidityReason.Should().Contain("differ");
+
+            bytes[name] = 0xff;
+            File.WriteAllBytes(file, bytes);
+            Action compare = () => ReferenceTreeComparator.CompareFiles(file, file);
+            compare.Should().Throw<DecoderFallbackException>();
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void ReadsDeepBinarySubtreeAndResumesItsSibling()
+    {
+        using var stream = new MemoryStream();
+        stream.Write([.. "DDRT"u8, 1, 1, 1, 1, (byte)'A', 0, 0, 1, 0, 0, 2]);
+        for (var i = 0; i < 300; i++)
+        {
+            stream.Write([0, 1, 0, 1]);
+        }
+
+        stream.Write([0, 2, 0, 0, 0, 3, 0, 0]);
+        stream.Position = 0;
+        var tree = ReferenceTreeBinaryLoader.Load(stream);
+        var siblings = tree.Roots[0].Children;
+        siblings[1].InstanceCount.Should().Be(3);
+        var node = siblings[0];
+        for (var i = 0; i < 300; i++)
+        {
+            node = node.Children[0];
+        }
+
+        node.InstanceCount.Should().Be(2);
+        node.Children.Should().BeEmpty();
+        ReferenceTreeComparator.Compare(tree, tree).TreeMatches.Should().BeTrue();
     }
 
     [Fact]
@@ -174,5 +242,15 @@ public class ReferenceTreeComparatorTest
         Action loadTrailing = () => ReferenceTreeBinaryLoader.Load(trailing);
         loadTruncated.Should().Throw<InvalidDataException>();
         loadTrailing.Should().Throw<InvalidDataException>();
+    }
+
+    private sealed class FixtureClock : TimeProvider
+    {
+        private readonly long[] _ticks = [100, 113, 115];
+        private int _index;
+
+        public override long TimestampFrequency => 1000;
+
+        public override long GetTimestamp() => _ticks[_index++];
     }
 }

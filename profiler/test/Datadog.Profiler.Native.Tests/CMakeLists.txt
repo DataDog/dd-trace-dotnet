@@ -65,8 +65,11 @@ FILE(GLOB PROFILER_NATIVE_TEST_SRC CONFIGURE_DEPENDS "*.cpp")
 
 add_executable(${TEST_EXECUTABLE_NAME}
     ${PROFILER_NATIVE_TEST_SRC}
+    ${PROFILER_SHARED}/ReferenceChainTraverser.cpp
     ../../src/ProfilerEngine/Datadog.Profiler.Native.Linux/OsSpecificApi.cpp
 )
+
+set_source_files_properties(${PROFILER_SHARED}/ReferenceChainTraverser.cpp PROPERTIES COMPILE_DEFINITIONS DD_TEST_REFERENCE_EDGES)
 
 target_compile_options(Datadog.Profiler.Native.Tests PRIVATE -Wc++20-extensions)
 

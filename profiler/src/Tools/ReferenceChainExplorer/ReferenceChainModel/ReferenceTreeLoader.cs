@@ -3,6 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
 // </copyright>
 
+using System.Text;
 using System.Text.Json;
 
 namespace ReferenceChainModel;
@@ -31,20 +32,18 @@ public static class ReferenceTreeLoader
     /// </summary>
     public static ReferenceTree LoadFromFile(string path)
     {
-        var header = new byte[4];
-        using (var fs = File.OpenRead(path))
+        using var fs = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[4];
+        var length = fs.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+        fs.Position = 0;
+        if (header[..length].SequenceEqual("DDRT"u8))
         {
-            if (fs.Read(header, 0, 4) == 4
-                && header[0] == 'D' && header[1] == 'D'
-                && header[2] == 'R' && header[3] == 'T')
-            {
-                fs.Position = 0;
-                return ReferenceTreeBinaryLoader.Load(fs);
-            }
+            return ReferenceTreeBinaryLoader.Load(fs);
         }
 
-        var jsonContent = File.ReadAllText(path);
-        return Load(jsonContent);
+        // Accept the UTF-8 preamble without switching to a replacement decoder.
+        using var reader = new StreamReader(fs, new UTF8Encoding(true, true), detectEncodingFromByteOrderMarks: false);
+        return Load(reader.ReadToEnd());
     }
 
     private static ReferenceTree ParseDocument(JsonDocument doc)

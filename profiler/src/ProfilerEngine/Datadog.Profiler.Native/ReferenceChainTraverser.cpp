@@ -582,6 +582,12 @@ void ReferenceChainTraverser::DrainTraversalStack()
                 {
                     if (IsValidObjectAddress(refAddr))
                     {
+#ifdef DD_TEST_REFERENCE_EDGES
+                        if (Test_DirectEdges != nullptr)
+                        {
+                            Test_DirectEdges->push_back({frame.objectAddress, refAddr});
+                        }
+#endif
                         ProcessDiscoveredRef(refAddr, frame.treeNode, frame.depth);
                     }
                 });
