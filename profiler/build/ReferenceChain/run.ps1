@@ -46,6 +46,8 @@ param(
 
     [switch] $OpenDashboard,
 
+    [switch] $Prepare,
+
     [switch] $RemoveLabel,
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -55,6 +57,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot/Workload.ps1"
+. "$PSScriptRoot/Producers.ps1"
 . "$PSScriptRoot/Pairing.ps1"
 
 foreach ($argument in @($RemainingArguments | Where-Object { $null -ne $_ }))
@@ -300,8 +303,19 @@ function Get-NativeDumpRecords
         if ($lines -match 'Reference chain benchmark ') { throw 'Malformed benchmark records.' }
         return
     }
-    if ($Mode -eq 'Histogram' -and !$traversal.Count -and $heap.Count)
+    if ($Mode -eq 'Histogram' -and $heap.Count)
     {
+        if ($traversal.Count -ne @($lines -match 'Reference chain benchmark traversal:').Count -or
+            $rootDecisions.Count -ne @($lines -match 'Reference chain benchmark root decisions:').Count -or
+            @($recordCounts | Where-Object { $_ -ne 0 -and $_ -ne $heap.Count }).Count -or
+            ($rootWork.Count -and $rootWork.Count -ne $heap.Count * $rootCategoryCount) -or
+            @($traversal | Where-Object { $_.Roots -or $_.Objects -or $_.Edges -or $_.Faults -or $_.StopReason -ne 'none' }).Count -or
+            @($rootDecisions | Where-Object TraversalCalls -ne 0).Count -or
+            @($rootWork | Where-Object { $_.Roots -or $_.Objects -or $_.Edges }).Count -or
+            @($roots | Where-Object { $_.PSObject.Properties.Value -gt 0 }).Count)
+        {
+            throw 'Incomplete or nonzero traversal in histogram-only control.'
+        }
         for ($index = 0; $index -lt $heap.Count; $index++)
         {
             [pscustomobject]@{
@@ -550,6 +564,7 @@ if ([string]::IsNullOrWhiteSpace($Label) -or
 }
 
 $labelDirectory = Join-Path $OutputRoot $Label
+if ($Prepare -and ($BlockId -or $RemoveLabel -or $Param -lt 25)) { throw 'Prepare new workloads separately, before reservation.' }
 if ($RemoveLabel)
 {
     if ($BlockId -or $Label -like 'rc-m1-*') { throw 'Cannot remove trial labels.' }
@@ -604,10 +619,15 @@ if ($BlockId)
             RuntimeConfigSha256 = (Get-FileHash -LiteralPath "$app.runtimeconfig.json").Hash
             ProfilerSha256 = (Get-FileHash -LiteralPath $ProfilerPath).Hash
         }
-        & $pinned -Label $Label -OutputRoot $OutputRoot
+        Assert-PinnedConfig "$app.runtimeconfig.json"
+        Invoke-PinnedRunner $pinned $Label $OutputRoot
+        $manifest.EffectiveSettings = @(Get-PinnedSettings $labelDirectory "$app.runtimeconfig.json")
+        $manifest.Validity = 'descriptive-only'
+        $manifest.Reason = 'Original sample cannot attest heap count or managed limit. Check complete gate trace separately.'
         $manifest | ConvertTo-Json | Out-File -LiteralPath "$labelDirectory/pinned.json" -NoClobber
         $record = Get-Content -LiteralPath "$labelDirectory/results.json" -Raw | ConvertFrom-Json
-        if ($record.SchemaVersion -ne 4 -or $record.Runs.Count -ne 5 -or
+        if ($record.SchemaVersion -ne 4 -or $record.Runs.Count -ne 5 -or $record.Commit -cne $revision -or
+            $record.ProfilerSha256 -cne $manifest.ProfilerSha256 -or $record.ApplicationSha256 -cne $manifest.ProcessSha256 -or
             @($record.Runs | Where-Object { $_.WallTimeMs -lt 50000 -or $_.Dumps.Count -lt 3 }).Count)
         {
             throw 'Incomplete W0 recording.'
@@ -690,7 +710,7 @@ $ProfilerPath = (Resolve-Path -LiteralPath $ProfilerPath).ProviderPath
 $ApplicationPath = (Resolve-Path -LiteralPath $ApplicationPath).ProviderPath
 $managedPath = [IO.Path]::ChangeExtension($ApplicationPath, '.dll')
 $runtimeConfig = [IO.Path]::ChangeExtension($ApplicationPath, '.runtimeconfig.json')
-New-Item -ItemType Directory -Path $labelDirectory | Out-Null
+if (!$Prepare) { New-Item -ItemType Directory -Path $labelDirectory | Out-Null }
 
 $environment = [ordered]@{
     "CORECLR_ENABLE_PROFILING" = "1"
@@ -718,7 +738,6 @@ $environment = [ordered]@{
     "DD_THREAD_LIFETIME_ENABLED" = "0"
     "DD_TRACE_ENABLED" = "0"
     "DD_TRACE_DEBUG" = "1"
-    "DD_INTERNAL_USE_DEVELOPMENT_CONFIGURATION" = "true"
     "DD_PROFILING_UPLOAD_PERIOD" = "5"
     "DD_SERVICE" = "dd-dotnet-reference-chain-benchmark"
 }
@@ -740,6 +759,9 @@ try
     $results.RuntimeConfigSha256 = (Get-FileHash -LiteralPath $runtimeConfig).Hash
     $results.DriverSha256 = (Get-FileHash -LiteralPath $PSCommandPath).Hash
     $results.WorkloadDriverSha256 = (Get-FileHash -LiteralPath "$PSScriptRoot/Workload.ps1").Hash
+    $results.ProducerCheckSha256 = (Get-FileHash -LiteralPath "$PSScriptRoot/Producers.ps1").Hash
+    $results.ProducerId = Assert-Producers $ApplicationPath $ProfilerPath $settings $results $OutputRoot -Prepare:$Prepare
+    if ($Prepare) { Write-Host "Producer preflight: $($results.ProducerId)"; return }
     for ($run = 1; $run -le $RunCount; $run++)
     {
         $runDirectory = Join-Path $labelDirectory ("run-{0:D2}" -f $run)
@@ -756,13 +778,14 @@ try
         $metrics = Get-ManagedMetrics (Join-Path $runDirectory "Managed_metrics.json")
         $row.PrivateBytes = $metrics['metric.runtime.process.private_bytes']
         $row.GcPauseTimeMs = $metrics['metric.runtime.dotnet.gc.pause_time']
-        $evidence = Get-WorkEvidence $runDirectory $settings
+        $evidence = Get-WorkEvidence $runDirectory $settings $row.ProcessElapsedMs
         foreach ($key in $evidence.Keys) { $row[$key] = $evidence[$key] }
         $row.CpuMsPerWorkUnit = if ($row.WallTimeMs -and $row.WorkUnits) { $row.CpuTimeMs / $row.WorkUnits }
         if ($row.WindowElapsedMs -gt $row.ProcessElapsedMs) { $row.Issues += 'impossible-stream-duration' }
         $row.Dumps = @(Get-NativeDumpRecords $logDirectory $Mode)
-        $row.CompletedDumps = $row.Dumps.Count
-        if ($Mode -eq 'Disabled' -and $row.CompletedDumps) { throw 'Unexpected disabled-mode dump.' }
+        if ($Mode -eq 'Disabled' -and $row.Dumps.Count) { throw 'Unexpected disabled-mode dump.' }
+        $row.CompletedDumps = if (Test-SnapshotWindow $row $settings) { $row.Dumps.Count }
+        if ($null -eq $row.CompletedDumps) { $row.Issues += 'snapshot-monitoring-unverified' }
         if ($Policy -eq 'Forced' -and $Mode -ne 'Disabled' -and $row.CompletedDumps -lt 3) { $row.Issues += 'forced-target-missed' }
         if ($Mode -eq 'Walk' -and @($row.Dumps | Where-Object { $_.Faults -or $_.StopReason -ne 'none' }).Count)
         {
@@ -782,7 +805,7 @@ catch
 }
 finally
 {
-    $results | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $resultsPath -Encoding UTF8
+    if (!$Prepare) { $results | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $resultsPath -Encoding UTF8 }
 }
 
 $flatRows = foreach ($run in $results.Runs)

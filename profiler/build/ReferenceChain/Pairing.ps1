@@ -19,6 +19,12 @@ function Read-Reservation($Id, [switch] $PhasesOnly)
     finally { $reader.Dispose() }
 }
 
+function Get-UtcInstant($Value)
+{
+    if ($Value -isnot [string] -or $Value -cnotmatch '(Z|\+00:00)$') { throw 'Missing UTC timestamp.' }
+    return [datetimeoffset]::ParseExact($Value, 'o', [Globalization.CultureInfo]::InvariantCulture)
+}
+
 function Assert-Reservation($Trace, $Id, $Label, $Seed, [switch] $Launching)
 {
     if (!$Trace.Count -or @($Trace | Where-Object { $_.block -cne $Id -or !$_.utc -or $_.event -eq 'invalid' }).Count)
@@ -79,15 +85,51 @@ function Assert-Reservation($Trace, $Id, $Label, $Seed, [switch] $Launching)
     {
         throw 'Incomplete release or monitoring.'
     }
-    foreach ($variant in $order)
+    if ($request.sampleSeconds -ne 1 -or $request.maxGapSeconds -ne 2) { throw 'Unexpected sampling contract.' }
+    $windows = @{}
+    $phase = $variant = $previous = $lastSample = $null
+    foreach ($sample in $Trace)
     {
-        if (!@($samples | Where-Object { $_.variant -ceq $variant -and $_.phase -ceq 'running' }).Count)
+        $now = Get-UtcInstant $sample.utc
+        if ($previous -and $now -lt $previous) { throw 'Reversed reservation timestamps.' }
+        $previous = $now
+        switch ($sample.event)
         {
-            throw 'Missing background telemetry.'
+            'cooling' {
+                $variant = $sample.label.Split('-')[2]
+                $phase = 'cooling'
+                $lastSample = $now
+                $cooling = $now
+            }
+            'launch-requested' {
+                if (($now - $cooling).TotalSeconds -lt 60 -or ($now - $lastSample).TotalSeconds -gt 2)
+                {
+                    throw 'Incomplete cooling coverage.'
+                }
+                $phase = $null
+            }
+            'launch' {
+                $phase = 'running'
+                $windows[$variant] = @{ Start = $now; Samples = 0 }
+            }
+            'finished' {
+                if (!$windows[$variant].Samples -or ($now - $lastSample).TotalSeconds -gt 2)
+                {
+                    throw 'Incomplete running coverage.'
+                }
+                $windows[$variant].End = $now
+                $windows[$variant].LastSample = $lastSample
+                $phase = $null
+            }
         }
-    }
-    foreach ($sample in $samples)
-    {
+        if ($sample.event -ne 'sample') { continue }
+        if (!$phase -or $sample.phase -cne $phase -or $sample.variant -cne $variant -or
+            $now -le $lastSample -or ($now - $lastSample).TotalSeconds -gt 2)
+        {
+            throw 'Misplaced sample or monitoring gap.'
+        }
+        $lastSample = $now
+        if ($phase -eq 'running') { $windows[$variant].Samples++ }
         if ($sample.ac -isnot [bool] -or !$sample.ac -or $sample.activity -isnot [bool] -or $sample.activity -or
             $sample.variant -cnotin $order -or $sample.phase -cnotin 'running', 'cooling' -or
             $null -eq $sample.externalPercent -or $null -eq $sample.pagesPerSecond -or
@@ -98,6 +140,22 @@ function Assert-Reservation($Trace, $Id, $Label, $Seed, [switch] $Launching)
         {
             throw 'Contaminated block or missing sensors.'
         }
+    }
+    return $windows
+}
+
+function Assert-ChildInterval($Run, $Window)
+{
+    $start = Get-UtcInstant $Run.StartedUtc
+    $end = Get-UtcInstant $Run.FinishedUtc
+    $elapsed = $Run.ProcessElapsedMs
+    # Child stopwatch includes CreateProcess and waiting for exit. Permit the
+    # gate's UTC clock-step and 100 ppm drift allowance, never another variant.
+    if ($start -lt $Window.Start -or $end -le $start -or $end -gt $Window.LastSample -or
+        $elapsed -gt ($Window.End - $Window.Start).TotalMilliseconds -or
+        [math]::Abs(($end - $start).TotalMilliseconds - $elapsed) -gt (500 + $elapsed * 0.0001))
+    {
+        throw 'Process lifetime outside monitored driver interval.'
     }
 }
 
@@ -121,13 +179,14 @@ function Get-PairEvidence($Baseline, $Candidate, $Root)
         $trace = @(Read-Reservation $id)
         $evidence.Phases = @($trace | Where-Object event -ne sample)
         $evidence.Background = @($trace | Where-Object event -eq sample)
-        Assert-Reservation $trace $id $Baseline.GateLabel $Baseline.Configuration.Seed
+        $windows = Assert-Reservation $trace $id $Baseline.GateLabel $Baseline.Configuration.Seed
         $evidence.ObserverWallMs = $trace[-1].observerWallMs
         $evidence.WrapperCpuMs = $trace[-1].wrapperCpuMs
 
         # A failed third process invalidates even a two-label comparison.
         $labels = @($trace | Where-Object event -eq finished | ForEach-Object { $_.label -creplace '^rc-m0-', 'rc-m1-' })
         if ($Baseline.Label -cnotin $labels -or $Candidate.Label -cnotin $labels) { throw 'Unmatched labels.' }
+        $enabledDumps = $effectiveHeaps = $null
         foreach ($label in $labels)
         {
             if ($label -cnotmatch '^rc-m1-(B0m?|C|P)-[A-Za-z0-9_-]+$') { throw 'Invalid driver label.' }
@@ -140,7 +199,7 @@ function Get-PairEvidence($Baseline, $Candidate, $Root)
             {
                 throw 'Incomplete or unverified process.'
             }
-            foreach ($key in 'ProcessSha256', 'ApplicationSha256', 'RuntimeConfigSha256', 'ProfilerSha256', 'DriverSha256', 'WorkloadDriverSha256')
+            foreach ($key in 'ProcessSha256', 'ApplicationSha256', 'RuntimeConfigSha256', 'ProfilerSha256', 'DriverSha256', 'WorkloadDriverSha256', 'ProducerCheckSha256')
             {
                 if ($row.$key -notmatch '^[a-f0-9]{64}$') { throw "Missing $key." }
                 if (($key -ne 'ProfilerSha256' -or $row.Configuration.Controls) -and $row.$key -cne $Baseline.$key)
@@ -164,6 +223,19 @@ function Get-PairEvidence($Baseline, $Candidate, $Root)
                 if ($row.Runs[0].$key -cne $Baseline.Runs[0].$key) { throw "Mismatched $key." }
             }
             $run = $row.Runs[0]
+            Assert-ChildInterval $run $windows[$variant]
+            if (!(Test-SnapshotWindow $run $row.Configuration)) { throw 'Unverified snapshot monitoring.' }
+            if ($row.Configuration.Profile -eq 'G1')
+            {
+                $heaps = Get-EffectiveHeapCount $run.HeapObservations $row.Configuration
+                $history = @($run.Diagnostics | Where-Object event -CEQ heapHistory)
+                if (!$heaps -or $heaps -ne $run.EffectiveHeapCount -or $history.Count -ne $run.HeapObservations.Count -or
+                    $heaps -ne (Get-EffectiveHeapCount $history $row.Configuration) -or ($effectiveHeaps -and $heaps -ne $effectiveHeaps))
+                {
+                    throw 'Missing or mismatched effective heap counts.'
+                }
+                $effectiveHeaps = $heaps
+            }
             if (!$run.Affinity -or $run.Gc -ne $row.Configuration.Gc -or $run.Background -ne $row.Configuration.Background -or
                 $run.WorkUnits -isnot [long] -or $run.WorkUnits -le 0 -or
                 $run.ProcessElapsedMs -lt 1000 * ($row.Configuration.WarmupSeconds + $row.Configuration.DurationSeconds) -or
@@ -194,17 +266,20 @@ function Get-PairEvidence($Baseline, $Candidate, $Root)
             }
             else
             {
-                $batch = Get-FixedBatch $run.Markers $row.Configuration
+                $batch = Get-FixedBatch $run.Markers $row.Configuration $run.ProcessElapsedMs
                 if (!$batch -or $run.WorkUnits -ne $Baseline.Runs[0].WorkUnits -or $run.WallTimeMs -le 0 -or
                     $batch.workUnits -ne $run.WorkUnits -or $batch.elapsedMs -ne $run.WallTimeMs)
                 {
                     throw 'Mismatched or missing fixed work.'
                 }
             }
-            if ($row.Configuration.Policy -eq 'Forced' -and $row.Configuration.Mode -ne 'Disabled' -and
-                ($run.CompletedDumps -lt 3 -or (!$row.Configuration.Controls -and $run.CompletedDumps -ne $Baseline.Runs[0].CompletedDumps)))
+            if ($row.Configuration.Policy -eq 'Forced' -and $row.Configuration.Mode -ne 'Disabled')
             {
-                throw 'Different forced output counts.'
+                if ($run.CompletedDumps -lt 3 -or ($enabledDumps -and $run.CompletedDumps -ne $enabledDumps))
+                {
+                    throw 'Different or insufficient forced output counts.'
+                }
+                $enabledDumps = $run.CompletedDumps
             }
         }
         $evidence.Valid = $true

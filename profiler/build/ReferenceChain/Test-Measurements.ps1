@@ -5,6 +5,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Workload.ps1"
 . "$PSScriptRoot/Pairing.ps1"
+. "$PSScriptRoot/Producers.ps1"
+. "$PSScriptRoot/MeasurementFixtures.ps1"
 
 function Assert($Condition, $Reason)
 {
@@ -26,7 +28,7 @@ $root = (New-Item -ItemType Directory -Path (Join-Path $Scratch ([guid]::NewGuid
 Write-Host "Synthetic fixtures: $root"
 $runner = Join-Path $PSScriptRoot run.ps1
 $compare = Join-Path $PSScriptRoot compare.ps1
-foreach ($script in 'run', 'compare', 'Workload', 'Pairing', 'Test-Measurements')
+foreach ($script in 'run', 'compare', 'Workload', 'Pairing', 'Producers', 'MeasurementFixtures', 'Test-Measurements', 'Test-Producer')
 {
     $errors = $null
     $null = [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot/$script.ps1", [ref]$null, [ref]$errors)
@@ -42,6 +44,8 @@ foreach ($path in $app, $binary, "$root/Samples.Computer01.dll", "$root/Samples.
     [IO.File]::WriteAllText($path, [IO.Path]::GetFileName($path))
 }
 $options = @{ ApplicationPath = $app; ProfilerPath = $binary; OutputRoot = $root; RunCount = 1 }
+Assert-Throws { & $runner @options -Label unsupported -Profile S1 -DurationSeconds 900 -Param 33 } 'Missing producer preflight'
+Assert-Throws { & $runner @options -Label incompatible -Param 36 -Prepare } 'Missing native diagnostic capability'
 $preflight = & "$PSHOME/pwsh.exe" -NoProfile -NonInteractive -File $runner -Label missing -ProfilerPath "$root/missing.dll" -OutputRoot $root 2>&1
 Assert ($LASTEXITCODE -ne 0 -and "$preflight" -match 'Profiler not found') 'CLI must reject unavailable binaries'
 $settings = @{
@@ -75,7 +79,8 @@ foreach ($gc in 'Server', 'Workstation')
 }
 
 & {
-    $names = 'COMPlus_GCHeapHardLimit', 'DOTNET_GCHeapHardLimitPercent', 'DD_INTERNAL_PROFILING_TEST_HEAPSNAPSHOT_INTERVAL',
+    $names = 'COMPlus_GCHeapHardLimit', 'DOTNET_GCHeapHardLimitPercent', 'DOTNET_GCHeapCount', 'DD_INTERNAL_PROFILING_TEST_HEAPSNAPSHOT_INTERVAL',
+        'DD_INTERNAL_PROFILING_HEAPSNAPSHOT_INTERVAL',
         'DD_INTERNAL_PROFILING_HEAPSNAPSHOT_MEMORY_PRESSURE_THRESHOLD', 'REFERENCE_CHAIN_SCALE'
     $saved = @{}
     try
@@ -96,6 +101,22 @@ foreach ($gc in 'Server', 'Workstation')
             Assert ([Environment]::GetEnvironmentVariable($name) -eq '123') "Parent changed $name"
         }
         Assert ($launch.Environment['DD_PROFILING_HEAPSNAPSHOT_ENABLED'] -eq '0') 'Disabled control'
+        $control.Mode = 'Walk'
+        $live = New-WorkloadStartInfo $app $control @{ DD_INTERNAL_USE_DEVELOPMENT_CONFIGURATION = 'true' } $root
+        Assert ($live.Environment['DD_INTERNAL_USE_DEVELOPMENT_CONFIGURATION'] -eq 'false' -and
+            !$live.Environment.ContainsKey('DD_INTERNAL_PROFILING_TEST_HEAPSNAPSHOT_INTERVAL') -and
+            !$live.Environment.ContainsKey('DD_INTERNAL_PROFILING_HEAPSNAPSHOT_INTERVAL')) 'Production five-minute default'
+        $pinned = New-CleanStartInfo "$PSHOME/pwsh.exe"
+        foreach ($name in $names) { Assert (!$pinned.Environment.ContainsKey($name)) "Pinned environment inherited $name" }
+        $scriptPath = Join-Path $root 'check-pinned.ps1'
+        @'
+param($Label, $OutputRoot)
+if ($env:DOTNET_GCHeapCount -or $env:COMPlus_GCHeapHardLimit -or $env:DOTNET_GCHeapHardLimitPercent -or
+    $env:DD_INTERNAL_PROFILING_TEST_HEAPSNAPSHOT_INTERVAL -or $env:REFERENCE_CHAIN_SCALE) { exit 1 }
+[IO.File]::WriteAllText((Join-Path $OutputRoot $Label), [string]$PID)
+'@ | Set-Content $scriptPath
+        Invoke-PinnedRunner $scriptPath 'pinned-process' $root
+        Assert ((Get-Content "$root/pinned-process") -ne $PID -and $env:DOTNET_GCHeapCount -eq '123') 'Separate pinned child'
     }
     finally { foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) } }
 }
@@ -161,6 +182,7 @@ function Invoke-Synthetic($StartInfo, $Settings, $Directory)
         {
             $units = if ($Settings.Param -eq 35) { 8 } else { 1024 }
             $batch = $identity + @{ event = 'workEnd'; workUnits = $units; elapsedMs = 125.125; details = $null }
+            if ($Settings.Controls) { $batch.elapsedMs = @{ Disabled = 100; Histogram = 115; Walk = 110 }[$Settings.Mode] }
             $lines += 'RC_WORKLOAD ' + ($batch | ConvertTo-Json -Compress)
         }
         $stop = $identity + @{ event = 'stop'; workUnits = $units; elapsedMs = 50000; details = $null }
@@ -171,15 +193,22 @@ function Invoke-Synthetic($StartInfo, $Settings, $Directory)
     }
     $lines | Set-Content -LiteralPath "$Directory/stdout.log"
     $log = "$Directory/logs/DD-DotNet-Profiler-Native-Samples.Computer01-fixture.log"
-    'debug RC_DIAGNOSTIC {"event":"settings","heapCount":2,"gcNumber":1}' |
-        Set-Content -LiteralPath $log
-    if ($Settings.Mode -eq 'Histogram')
+    $vars = @{ DD_INTERNAL_PROFILING_HEAPSNAPSHOT_SKIP_TRAVERSAL = $StartInfo.Environment['DD_INTERNAL_PROFILING_HEAPSNAPSHOT_SKIP_TRAVERSAL'] }
+    if ($Settings.Policy -eq 'Forced' -and $Settings.Mode -ne 'Disabled')
     {
-        Assert ($StartInfo.Environment['DD_INTERNAL_PROFILING_HEAPSNAPSHOT_SKIP_TRAVERSAL'] -eq '1') 'Histogram'
-        'Reference chain benchmark heap: duration_ms=14, objects=100, bytes=1234' | Add-Content -LiteralPath $log
+        $vars.DD_INTERNAL_PROFILING_HEAPSNAPSHOT_MEMORY_PRESSURE_THRESHOLD = '0'
     }
+    @{ systemInfo = @{
+        'Environment Variables' = $vars
+        'Environment Overrides' = @{ DD_PROFILING_HEAPSNAPSHOT_ENABLED = $StartInfo.Environment['DD_PROFILING_HEAPSNAPSHOT_ENABLED'] }
+    } } | ConvertTo-Json -Depth 5 | Set-Content "$Directory/pprof/metadata-test.json"
+    if ($Settings.Mode -eq 'Histogram') { Assert ($vars.DD_INTERNAL_PROFILING_HEAPSNAPSHOT_SKIP_TRAVERSAL -eq '1') 'Histogram' }
+    $count = if ($Settings.Mode -eq 'Disabled') { 0 } elseif ($Settings.Policy -eq 'Forced') { 3 }
+        elseif ($Settings.Mode -eq 'Histogram') { 1 } else { 0 }
+    New-DiagnosticLines $Settings.Mode $count | Set-Content -LiteralPath $log
     return [ordered]@{
-        ProcessElapsedMs = 900000; CpuTimeMs = 45; AverageCpuPercent = 0.005
+        ProcessElapsedMs = 1000 * ($Settings.DurationSeconds + $Settings.WarmupSeconds + 1)
+        StartedUtc = $null; FinishedUtc = $null; CpuTimeMs = 45; AverageCpuPercent = 0.005
         ExitCode = 0; Affinity = 15; Checkpoints = @()
     }
 }
@@ -188,7 +217,10 @@ function Read-Result($Label)
     Get-Content -LiteralPath "$root/$Label/results.json" -Raw | ConvertFrom-Json -DateKind String
 }
 
+# The offline runner case uses inert files, not the external smoke fixture.
+function Get-FixtureProducer { 'synthetic' }
 & {
+    Set-Alias Assert-Producers Get-FixtureProducer
     Set-Alias Invoke-Workload Invoke-Synthetic
     & $runner @options -Label w0
     $w0 = Read-Result w0
@@ -198,11 +230,15 @@ function Read-Result($Label)
     Assert-Throws { & $runner @options -Label invalid -Profile G1 -HeapCount 4 -Gc Workstation } 'Unsupported'
     Assert-Throws { & $runner @options -Label invalid -Scale -1 } 'validate'
     Assert-Throws { & $runner @options -Label invalid -ManagedLimitMiB 513 } 'validate'
-    & $runner @options -Label g1 -Profile G1 -Param 36 -Scale 100000 -Seed 7 -HeapCount 2 -Policy Live
+    & $runner @options -Label g1 -Profile G1 -Param 36 -Scale 100000 -Seed 7 -Policy Live
     & $runner @options -Label l1 -Profile L1 -Param 36 -Scale 100000 -Seed 7 -ManagedLimitMiB 256 -Mode Histogram -Policy Live
     & $runner @options -Label s1 -Profile S1 -Param 33 -DurationSeconds 900 -Policy Live
     & $runner @options -Label w9 -Param 33 -Scale 128 -Shape high -DurationSeconds 10 -Policy Live -Seed 7
     & $runner @options -Label w10 -Param 34 -DurationSeconds 10 -Policy Live -Seed 7
+    foreach ($mode in 'Disabled', 'Histogram', 'Walk')
+    {
+        & $runner @options -Label "forced-$mode" -Param 36 -Scale 100000 -Seed 7 -Mode $mode
+    }
     function Invoke-Failed { return @{ ExitCode = 17 } }
     & {
         Set-Alias Invoke-Workload Invoke-Failed
@@ -214,14 +250,56 @@ function Read-Result($Label)
     Assert (!$g1.Runs[0].Issues.Count -and !$l1.Runs[0].Issues.Count) 'Effective settings'
     Assert ($g1.Runs[0].CompletedDumps -eq 0 -and $g1.Runs[0].Diagnostics[0].gcNumber -eq 1) 'Zero dump'
     Assert ($l1.Runs[0].Dumps[0].HeapBytes -eq 1234 -and $l1.Runs[0].WallTimeMs -eq 125.125) 'Histogram and fixed work'
+    Assert (!$l1.Runs[0].Dumps[0].PSObject.Properties['TraversalDurationMs']) 'Histogram has no traversal duration'
+    function Invoke-WrongHistogram($StartInfo, $Settings, $Directory)
+    {
+        $result = Invoke-Synthetic $StartInfo $Settings $Directory
+        New-DumpLines Walk 1 | Add-Content "$Directory/logs/DD-DotNet-Profiler-Native-Samples.Computer01-fixture.log"
+        return $result
+    }
+    & {
+        Set-Alias Invoke-Workload Invoke-WrongHistogram
+        Assert-Throws { & $runner @options -Label wrongHistogram -Param 36 -Mode Histogram } 'nonzero traversal'
+    }
+    function Invoke-Unverified($StartInfo, $Settings, $Directory)
+    {
+        $result = Invoke-Synthetic $StartInfo $Settings $Directory
+        $log = "$Directory/logs/DD-DotNet-Profiler-Native-Samples.Computer01-fixture.log"
+        switch ($problem)
+        {
+            'inactive' { 'Profiler loaded' | Set-Content $log }
+            'failed' { 'Failed to start event pipe session with hr=0x80004005 for heap snapshot.' | Add-Content $log }
+            'attempt' { 'RC_DIAGNOSTIC {"event":"sessionStart","dumpId":2}' | Add-Content $log }
+            'wrongMode' { 'RC_DIAGNOSTIC {"event":"decision","decision":"disabled","gcNumber":1}' | Add-Content $log }
+            'badTimer' { $result.ProcessElapsedMs = 100 }
+        }
+        return $result
+    }
+    & {
+        Set-Alias Invoke-Workload Invoke-Unverified
+        foreach ($problem in 'inactive', 'failed', 'attempt', 'wrongMode', 'badTimer')
+        {
+            & $runner @options -Label $problem -Param 36 -Policy Live
+            $run = (Read-Result $problem).Runs[0]
+            if ($problem -eq 'badTimer')
+            {
+                Assert ($null -eq $run.WallTimeMs -and $null -eq $run.ThroughputPerSecond) 'Impossible timer retained'
+            }
+            else
+            {
+                Assert ($null -eq $run.CompletedDumps -and $run.Issues -contains 'snapshot-monitoring-unverified') "False zero: $problem"
+            }
+        }
+    }
     $fixed = @(Read-Markers "$root/g1/run-01/stdout.log" 'RC_WORKLOAD ')
+    Assert (!(Get-FixedBatch $fixed $g1.Configuration 100)) 'Fixed batch longer than process'
     $fixed[1].elapsedMs = 0.0125
-    Assert ((Get-FixedBatch $fixed $g1.Configuration).elapsedMs -eq 0.0125) 'Sub-millisecond batch'
+    Assert ((Get-FixedBatch $fixed $g1.Configuration 51000).elapsedMs -eq 0.0125) 'Sub-millisecond batch'
     $fixed[1].variant = 'other'
-    Assert (!(Get-FixedBatch $fixed $g1.Configuration)) 'Mismatched fixed shape'
+    Assert (!(Get-FixedBatch $fixed $g1.Configuration 51000)) 'Mismatched fixed shape'
     $fixed[1].variant = 'cache'
     $fixed[1].event = 'stop'
-    Assert (!(Get-FixedBatch $fixed $g1.Configuration)) 'Stop cannot stand in for a batch'
+    Assert (!(Get-FixedBatch $fixed $g1.Configuration 51000)) 'Stop cannot stand in for a batch'
     Assert ((Import-Csv "$root/g1/results.csv").CompletedDumps -eq '0') 'Preserved zero-dump window'
     Assert ((Read-Result s1).Configuration.RunCount -eq 1) 'S1 process count'
     foreach ($name in 'w9', 'w10', 's1')
@@ -232,9 +310,9 @@ function Read-Result($Label)
             $null -eq $stream.ThroughputPerSecond -and $stream.WindowElapsedMs -gt 0) "$name is not a fixed batch"
     }
     $g1.Configuration.HeapCount = 4
-    Assert ((Get-WorkEvidence "$root/g1/run-01" $g1.Configuration).Issues -contains 'heap-count-unverified-or-collapsed') 'Collapsed GC'
+    Assert ((Get-WorkEvidence "$root/g1/run-01" $g1.Configuration 51000).Issues -contains 'heap-count-unverified-or-collapsed') 'Collapsed GC'
     $l1.Configuration.ManagedLimitBytes = 512MB
-    Assert ((Get-WorkEvidence "$root/l1/run-01" $l1.Configuration).Issues -contains 'managed-limit-unverified') 'Wrong limit'
+    Assert ((Get-WorkEvidence "$root/l1/run-01" $l1.Configuration 51000).Issues -contains 'managed-limit-unverified') 'Wrong limit'
 }
 
 & {
@@ -282,14 +360,27 @@ Assert-Throws { Write-Checkpoint $root 4 14400000 $sample } 'exists'
 Assert-Throws { Read-Markers "$root/malformed.log" 'RC_WORKLOAD ' } 'json'
 
 # Independent, offline traces. These are never written to the host gate.
-$id = 'a' * 32
-$suffix = "W12-100000-G1_Server_On_2_0_50_Live_Walk-7-$id"
-$trace = @()
-foreach ($event in 'requested', 'notice-delivered', 'notice-accepted', 'blocking', 'draining', 'exclusive')
+function Assert-InvalidPeer($Baseline, $Candidate, $Labels, $Modify, $Reason)
 {
-    $trace += @{ event = $event }
+    # Give each negative case its own copy. Never rewrite the valid inputs.
+    $copyRoot = (New-Item -ItemType Directory -Path (Join-Path $root ([guid]::NewGuid().ToString('N')))).FullName
+    foreach ($name in $Labels)
+    {
+        $folder = New-Item -ItemType Directory -Path "$copyRoot/$name"
+        $peer = Read-Result $name
+        if ($name -eq $Candidate) { & $Modify $peer }
+        $peer | ConvertTo-Json -Depth 16 | Out-File -LiteralPath "$folder/results.json" -NoClobber
+    }
+    $before = Get-Content "$copyRoot/$Baseline/results.json" -Raw | ConvertFrom-Json -DateKind String
+    $after = Get-Content "$copyRoot/$Candidate/results.json" -Raw | ConvertFrom-Json -DateKind String
+    $check = Get-PairEvidence $before $after $copyRoot
+    Assert (!$check.Valid -and $check.Reason -match $Reason) "Expected $Reason, got $($check.Reason)"
 }
-$trace[0] += @{ order = @('P', 'C', 'B0'); seed = 7; maxExternalPercent = 5; maxPagesPerSecond = 10 }
+
+$id = 'a' * 32
+$suffix = "W12-100000-G1_Server_On_0_0_50_Live_Walk-7-$id"
+$trace = @(New-TestTrace $id $suffix @('P', 'C', 'B0', 'B0m') 50)
+$launchEvents = @($trace | Where-Object event -ne sample)
 foreach ($variant in $trace[0].order)
 {
     $label = "rc-m1-$variant-$suffix"
@@ -299,40 +390,31 @@ foreach ($variant in $trace[0].order)
     $row.GateLabel = "rc-m0-$variant-$suffix"
     $row.ReservationId = $id
     $row.Validity = 'pending-release'
-    $row.Runs[0].WallTimeMs = @{ P = 110; C = 100; B0 = 125 }[$variant]
+    $row.Runs[0].WallTimeMs = @{ P = 110; C = 100; B0 = 125; B0m = 130 }[$variant]
     $row.Runs[0].Markers[1].elapsedMs = $row.Runs[0].WallTimeMs
+    Set-ChildTimes $row $trace
     $row | ConvertTo-Json -Depth 12 | Set-Content "$root/$label/results.json"
-    foreach ($event in 'cooling', 'launch-requested', 'launch') { $trace += @{ event = $event; label = $row.GateLabel } }
-    $trace += @{ event = 'sample'; phase = 'running'; variant = $variant; ac = $true; activity = $false
-        externalPercent = 2; frequencyPercent = 100; pagesPerSecond = 0; plan = 'balanced'; treeCpuMs = 1; freeMiB = 4096 }
-    $trace += @{ event = 'finished'; label = $row.GateLabel }
-}
-$trace += @{ event = 'released'; result = 'complete'; samples = 3; observerWallMs = 8; wrapperCpuMs = 9 }
-$utc = [datetimeoffset]::Parse('2025-01-01T00:00:00Z')
-foreach ($entry in $trace)
-{
-    $utc = $utc.AddSeconds($(if ($entry.event -in 'cooling', 'notice-delivered') { 600 } else { 1 }))
-    $entry.utc = $utc.ToString('o')
-    $entry.block = $id
 }
 $base = "rc-m1-B0-$suffix"
 $candidate = "rc-m1-C-$suffix"
 $previous = "rc-m1-P-$suffix"
 function Get-SyntheticTrace { $trace }
-Assert-Reservation $trace[0..7] $id "rc-m0-P-$suffix" 7 -Launching
+Assert-Reservation $launchEvents[0..7] $id "rc-m0-P-$suffix" 7 -Launching
 Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } 'permission'
 & {
     # Simulate only the M1 entry point with an offline trace, inert binaries
     # and a fake child. There is no host reservation or access to its files.
-    function Get-LaunchTrace { $trace[0..8] }
+    function Get-LaunchTrace { $launchEvents[0..8] }
+    Set-Alias Assert-Producers Get-FixtureProducer
     Set-Alias Read-Reservation Get-LaunchTrace
     Set-Alias Invoke-Workload Invoke-Synthetic
     $launchRoot = Join-Path $root 'driver'
     & $runner -OutputRoot $launchRoot -ApplicationPath $app -BinaryPath $binary -Variant P -Label "rc-m0-P-$suffix" `
-        -BlockId $id -Workload W12 -Scale 100000 -Profile G1_Server_On_2_0_50_Live_Walk -Seed 7 -DurationSeconds 50 -WarmupSeconds 1
+        -BlockId $id -Workload W12 -Scale 100000 -Profile G1_Server_On_0_0_50_Live_Walk -Seed 7 -DurationSeconds 50 -WarmupSeconds 1
     $launched = Get-Content "$launchRoot/$previous/results.json" -Raw | ConvertFrom-Json
     Assert ($launched.Validity -eq 'pending-release' -and $launched.Configuration.Param -eq 36 -and
-        $launched.Configuration.Policy -eq 'Live' -and $launched.Configuration.HeapCount -eq 2) 'Gate profile binding'
+        $launched.Configuration.Policy -eq 'Live' -and $launched.Configuration.HeapCount -eq 0 -and
+        $launched.Runs[0].EffectiveHeapCount -eq 2) 'Gate profile binding'
     foreach ($case in @(
         @{ Workload = 'W1'; Encoded = 'same_1'; Shape = 'same-1' },
         @{ Workload = 'W3'; Encoded = 'closed_32_2'; Shape = 'closed-32-2' },
@@ -344,7 +426,7 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
         function Get-LaunchTrace
         {
             $trace[0..5]
-            foreach ($event in 'cooling', 'launch-requested') { @{ event = $event; block = $id; utc = $utc; label = $shapeGateLabel } }
+            foreach ($event in 'cooling', 'launch-requested') { @{ event = $event; block = $id; utc = $trace[5].utc; label = $shapeGateLabel } }
         }
         $launch = {
             & $runner -OutputRoot $launchRoot -ApplicationPath $app -BinaryPath $binary -Variant P -Label $shapeGateLabel `
@@ -361,6 +443,28 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
     Set-Alias Read-Reservation Get-SyntheticTrace
     & $compare $base $candidate -OutputRoot $root
     & $compare $previous $candidate -OutputRoot $root
+    $matched = "rc-m1-B0m-$suffix"
+    & $compare $base $matched -OutputRoot $root
+    $overhead = Get-Content "$root/$matched/comparison-vs-$base.json" -Raw | ConvertFrom-Json
+    Assert ($overhead.Evidence.Valid -and ($overhead.Metrics | Where-Object Name -eq WallTime).Delta -eq 5) 'B0m overhead'
+    $all = @($base, $matched, $previous, $candidate)
+    Assert-InvalidPeer $base $candidate $all {
+        param($r)
+        $r.Runs[0].HeapObservations[0].heapCount = 4
+        $r.Runs[0].Diagnostics[0].heapCount = 4
+        $r.Runs[0].EffectiveHeapCount = 4
+    } 'effective heap counts'
+    Assert-InvalidPeer $base $candidate $all { param($r) $r.Runs[0].HeapObservations = @() } 'effective heap counts'
+    Assert-InvalidPeer $base $candidate $all {
+        param($r)
+        $r.Runs[0].HeapObservations += @{ event = 'heapHistory'; heapCount = 4 }
+    } 'effective heap counts'
+    Assert-InvalidPeer $base $candidate $all {
+        param($r)
+        $r.Runs[0].WallTimeMs = 500000
+        foreach ($marker in $r.Runs[0].Markers[1..3]) { $marker.elapsedMs = 500000 }
+    } 'fixed work'
+    Assert-InvalidPeer $base $candidate $all { param($r) $r.Runs[0].Diagnostics = @() } 'snapshot monitoring'
     $comparisonPath = "$root/$candidate/comparison-vs-$base.json"
     $comparison = Get-Content $comparisonPath -Raw | ConvertFrom-Json
     Assert $comparison.Evidence.Valid "Rejected valid fixture: $($comparison.Evidence.Reason)"
@@ -381,6 +485,27 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
     $trace[2].event = 'notice-missed'
     Assert (!(Get-PairEvidence $b $c $root).Valid) 'No permission'
     $trace[2].event = 'notice-accepted'
+    foreach ($change in @(
+        { $copy[4].utc = 'invalid' }, { $copy[5].utc = $copy[1].utc },
+        { $copy[-3].variant = 'P' }, { $copy[-3].phase = 'cooling' },
+        { $copy[-3].utc = $copy[-6].utc }, { $copy[0].maxGapSeconds = 10 }
+    ))
+    {
+        $copy = $trace | ConvertTo-Json -Depth 5 | ConvertFrom-Json -AsHashtable -DateKind String
+        & $change
+        Assert-Throws { Assert-Reservation $copy $id $b.GateLabel 7 } 'timestamp|monitoring|sample|sampling'
+    }
+    $sparse = @($trace | Where-Object { $_.event -ne 'sample' -or $_.phase -eq 'cooling' -or $_.variant -ne 'P' })
+    $sparse[0] = $trace[0].Clone()
+    $sparse[-1] = $trace[-1].Clone()
+    $sparse[-1].samples = @($sparse | Where-Object event -eq sample).Count
+    Assert-Throws { Assert-Reservation $sparse $id $b.GateLabel 7 } 'coverage'
+    $windows = Assert-Reservation $trace $id $b.GateLabel 7
+    $badTime = (Read-Result $base).Runs[0]
+    $badTime.ProcessElapsedMs = 900000
+    Assert-Throws { Assert-ChildInterval $badTime $windows.B0 } 'lifetime'
+    $badTime.ProcessElapsedMs = 51000
+    Assert-Throws { Assert-ChildInterval $badTime $windows.P } 'lifetime'
     $b.Configuration.Profile = 'L1'
     Assert (!(Get-PairEvidence $b $c $root).Valid) 'Mismatched profile'
     $b = Read-Result $base
@@ -393,8 +518,7 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
 & {
     $streamId = 'c' * 32
     $streamSuffix = "W9-128-Default_Server_On_0_0_10_Live_Walk_high-7-$streamId"
-    $streamTrace = ($trace | ConvertTo-Json -Depth 8).Replace($suffix, $streamSuffix).Replace($id, $streamId) |
-        ConvertFrom-Json -AsHashtable -DateKind String
+    $streamTrace = @(New-TestTrace $streamId $streamSuffix @('P', 'C', 'B0') 10)
     function Get-StreamTrace { $streamTrace }
     Set-Alias Read-Reservation Get-StreamTrace
     foreach ($variant in 'B0', 'P', 'C')
@@ -404,6 +528,7 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
         $row.Label = "rc-m1-$variant-$streamSuffix"
         $row.GateLabel = "rc-m0-$variant-$streamSuffix"
         $row.Validity = 'pending-release'
+        Set-ChildTimes $row $streamTrace
         if ($variant -ne 'C')
         {
             $run = $row.Runs[0]
@@ -428,12 +553,68 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
     $streamTrace[-3].activity = $true
     Assert (!(Get-PairEvidence (Read-Result $b) (Read-Result $c) $root).Valid) 'Contaminated stream'
 }
+& {
+    $controlId = 'd' * 32
+    $controlSuffix = "W12-100000-Default_Server_On_0_0_50_Forced_Controls-7-$controlId"
+    $controlTrace = @(New-TestTrace $controlId $controlSuffix @('C', 'B0', 'P') 50)
+    function Get-ControlTrace($Id, [switch] $PhasesOnly)
+    {
+        if (!$PhasesOnly) { return $controlTrace }
+        foreach ($entry in $controlTrace)
+        {
+            if ($entry.event -ne 'sample') { $entry }
+            if ($entry.event -eq 'launch' -and $entry.label -eq $currentLabel) { break }
+        }
+    }
+    function Invoke-ControlChild($StartInfo, $Settings, $Directory)
+    {
+        $child = Invoke-Synthetic $StartInfo $Settings $Directory
+        Set-ChildTimes @{ GateLabel = $currentLabel; Runs = @($child) } $controlTrace
+        return $child
+    }
+    Set-Alias Read-Reservation Get-ControlTrace
+    Set-Alias Assert-Producers Get-FixtureProducer
+    Set-Alias Invoke-Workload Invoke-ControlChild
+    $labels = @{}
+    foreach ($variant in $controlTrace[0].order)
+    {
+        $mode = @{ B0 = 'Disabled'; P = 'Histogram'; C = 'Walk' }[$variant]
+        $currentLabel = "rc-m0-$variant-$controlSuffix"
+        & $runner @options -Variant $variant -Label $currentLabel -BlockId $controlId -Workload W12 `
+            -Scale 100000 -Profile Default_Server_On_0_0_50_Forced_Controls -Seed 7 -DurationSeconds 50 -WarmupSeconds 1
+        $labels[$variant] = "rc-m1-$variant-$controlSuffix"
+        Assert ((Read-Result $labels[$variant]).Configuration.Mode -ceq $mode) "Cost control $variant"
+    }
+    foreach ($pair in @(@($labels.B0, $labels.P, 15), @($labels.P, $labels.C, -5)))
+    {
+        $from, $to, $expected = $pair
+        & $compare $from $to -OutputRoot $root
+        $result = Get-Content "$root/$to/comparison-vs-$from.json" -Raw | ConvertFrom-Json
+        Assert ($result.Evidence.Valid -and ($result.Metrics | Where-Object Name -eq WallTime).Delta -eq $expected) "Control cost: $($result.Evidence.Reason)"
+    }
+    Assert-InvalidPeer $labels.P $labels.C $labels.Values { param($r) $r.Configuration.Mode = 'Disabled' } 'cost controls'
+    Assert-InvalidPeer $labels.P $labels.C $labels.Values { param($r) $r.ProfilerSha256 = '0' * 64 } 'ProfilerSha256'
+    Assert-InvalidPeer $labels.P $labels.C $labels.Values {
+        param($r)
+        $r.Runs[0].Dumps += $r.Runs[0].Dumps[2]
+        $r.Runs[0].CompletedDumps = 4
+        $r.Runs[0].Diagnostics = @(New-DiagnosticLines Walk 4 | Where-Object { $_.StartsWith('debug RC_DIAGNOSTIC ') } |
+            ForEach-Object { $_.Substring(20) | ConvertFrom-Json })
+    } 'forced output counts'
+    Assert-InvalidPeer $labels.P $labels.C $labels.Values {
+        param($r)
+        ($r.Runs[0].Diagnostics | Where-Object event -eq sessionReturn)[0].hresult = -1
+    } 'snapshot monitoring'
+}
 foreach ($label in 'oldA', 'oldB')
 {
     $null = New-Item -ItemType Directory -Path "$root/$label"
-    @{ Label = $label; SchemaVersion = 4; Runs = @(@{ WallTimeMs = 50000; Dumps = @() }) } |
-        ConvertTo-Json -Depth 5 | Set-Content "$root/$label/results.json"
+    New-LegacyFixture "$root/$label" $label
 }
+'{"runtimeOptions":{"configProperties":{}}}' | Set-Content "$root/control.json"
+Assert (@(Get-PinnedSettings "$root/oldA" "$root/control.json").Count -eq 5) 'Pinned GC settings'
+'{"runtimeOptions":{"configProperties":{"System.GC.HeapHardLimitPercent":20}}}' | Set-Content "$root/constrained.json"
+Assert-Throws { Get-PinnedSettings "$root/oldA" "$root/constrained.json" } 'overrides heap defaults'
 & "$PSHOME/pwsh.exe" -NoProfile -NonInteractive -File $compare oldA oldB -OutputRoot $root
 Assert ($LASTEXITCODE -eq 0) 'CLI schema 4 comparison'
 & $compare g1 l1 -OutputRoot $root

@@ -26,10 +26,15 @@ not a control. Do not use a direct launch, CI job or shared run as evidence.
    Both use `Workload=W0`, `Scale=1`, `DurationSeconds=250`,
    `WarmupSeconds=1` (wrapper budget only), B0/P/C all pointing to the same
    frozen native DLL. Budget overhead for five startups and teardowns per
-   variant. Each driver invokes the **original** runner with its defaults
+   variant. Each driver invokes the **original** runner in a separate pwsh
+   with inherited GC, profiling and workload overrides removed. It rejects
+   runtime configuration heap overrides, keeps the original defaults
    (five independent 50-second processes), adds `pinned.json` beside the
-   schema 4 output, and checks completion. Preserve both complete gate
-   traces, raw logs and input hashes. Check the two A/A series for output,
+   schema 4 output, and checks completion and Server/Interactive GC in every
+   stdout log. Effective heap count and managed limit are unavailable in
+   this legacy sample. Never infer those observations from unset inputs.
+   Preserve complete gate traces, raw logs and input hashes.
+   Check the two A/A series for output,
    noise and host drift before using any later data. Count actual heap
    objects per dump. No fixed-work time is inferred for W0. Legacy rows
    remain descriptive, including after recording.
@@ -37,6 +42,31 @@ not a control. Do not use a direct launch, CI job or shared run as evidence.
    same runtime patch, affinity, power and GC settings. Rerun controls when
    any of these change. Keep B0, matched legacy B0m, prior P and one candidate
    C in the same randomized reservation. Use one seed per block.
+
+## Producer check (before requesting a reservation)
+
+The original Computer01 silently runs a different graph for unknown params.
+For each new workload, shape, profile and profiler binary, run the following
+under **shared** access using the same output root as the driver:
+
+```powershell
+.\run.ps1 -Prepare -Label preflight -Param 36 -Scale 100000 -Profile G1 -ProfilerPath <native-dll>
+```
+
+`-Prepare` checks the native diagnostic signatures and launches only an
+**unprofiled** one-second, 128-item sample probe (seed 37). For S1 use
+`-DurationSeconds 900` for profile validation; the probe still uses one
+second. This checks marker support, not capacity or performance. The
+driver requires the matching `producer-<digest>.json` receipt, bound to
+the apphost, assembly, runtime config, profiler, validation scripts, param,
+shape and profile. Do not reserve unsupported cells. In particular, the
+original B0 has no M3 diagnostics: retain its pinned W0 results separately;
+never relabel B0m as B0 or fabricate a comparable diagnostic row.
+
+`Test-Producer.ps1 -ApplicationPath <Computer01.exe>` exercises the managed
+contracts for params 32–36 without a profiler. Run it under shared access.
+The synthetic schema 4 fixtures model two five-process series, each with
+three dumps per process. They are explicitly synthetic, never W0 evidence.
 
 ## Schema 5
 
@@ -56,11 +86,15 @@ and `S`/`W` mean `Server`/`Workstation` in their respective fields. Thus
 to the sample. Use ordinary hyphens in exploratory `-Shape` arguments.
 
 - `Forced` sets threshold zero and the test interval (default 10 s).
-  `Live` clears both overrides and keeps production admission and cadence.
+  `Live` clears both overrides and disables development configuration
+  (production interval: five minutes).
   `Disabled`, `Histogram` and `Walk` select snapshot cost controls. In a
   dedicated `Controls` block point B0, P and C at **one identical binary**;
   these map to disabled, histogram and walk respectively. Compare P−B0 and
-  C−P as signed cost estimates, not exclusive timers. Use separate B0m−B0
+  C−P as signed cost estimates, not exclusive timers. Forced P and C must
+  have the same count of at least three dumps. Histogram-only traversal
+  counters remain unavailable even when the native log emits zeros.
+  Use separate B0m−B0
   comparisons for instrumentation overhead.
 - `Default` uses concurrent Server GC. For `G1` use W12 at 100000 or W8
   at 1000000. Use `Server` or `Workstation`, `On` or `Off`, zero for
@@ -110,9 +144,16 @@ launch. The process horizon and gate times are never fixed-work wall time.
 
 Record the sample's runtime and GC mode (`Interactive`/`Batch` startup
 latency is a background GC proxy, not evidence of concurrent induced GCs).
-Require observed `heapCount` for G1, `managedLimitBytes` for L1 (0 for
+Require one consistent `heapHistory.heapCount` across all G1 observations
+and peers (including default heap counts), `managedLimitBytes` for L1 (0 for
 explicitly verified unset). Missing or conflicting evidence is unverified.
 Verify these producer contracts on integration before any measurements.
+
+Native metadata must confirm the child snapshot options. A verified Live
+zero requires an enabled component and pressure decisions for observed GCs
+without session attempts. Disabled controls require `disabled` decisions.
+Missing diagnostics, session failures, incomplete attempts or conflicting
+metadata make the count unavailable. Preserve all raw evidence.
 
 ## Reading comparisons
 
@@ -122,6 +163,9 @@ the results. The comparison reads the original host trace and checks every
 peer; it cannot promote exploratory data. Preserve unsuccessful attempts
 under their original labels. Requeue a complete new block with fresh
 permission if a peer is interrupted or contaminated.
+The child must fit within its own launch/finish interval. Require ordered
+UTC phases and variant-specific cooling and running samples, nominally one
+per second with no gap over two seconds.
 
 The JSON separates validity, phase timestamps, background telemetry,
 observer wall time, wrapper CPU, validation overhead (currently unavailable)

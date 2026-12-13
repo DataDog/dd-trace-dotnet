@@ -1,8 +1,21 @@
-function New-WorkloadStartInfo($Application, $Settings, $Environment, $Directory)
+function New-CleanStartInfo($Application)
 {
     $start = [Diagnostics.ProcessStartInfo]::new($Application)
     $start.WorkingDirectory = Split-Path -Parent $Application
     $start.UseShellExecute = $false
+    foreach ($key in @($start.Environment.Keys))
+    {
+        if ($key -match '^(DOTNET_|COMPlus_)(GC|Processor_Count|EnableDiagnostics|HeapVerify|STARTUP_HOOKS|.*PROFIL)|^(COR|CORECLR)_.*PROFIL|^REFERENCE_CHAIN_|^DD_((INTERNAL_)?PROFILING_|INTERNAL_USE_DEVELOPMENT_CONFIGURATION)')
+        {
+            $null = $start.Environment.Remove($key)
+        }
+    }
+    return $start
+}
+
+function New-WorkloadStartInfo($Application, $Settings, $Environment, $Directory)
+{
+    $start = New-CleanStartInfo $Application
     $start.RedirectStandardOutput = $start.RedirectStandardError = $true
     $timeout = $Settings.DurationSeconds + $Settings.WarmupSeconds
     # Computer01 starts its timeout before the stream signals readiness. Budget
@@ -13,17 +26,11 @@ function New-WorkloadStartInfo($Application, $Settings, $Environment, $Directory
         $start.ArgumentList.Add([string]$arg)
     }
 
-    # Only modify the child's copy, including for the unset controls. Both runtime
-    # prefixes and per-heap/percentage limits can override a requested GC profile.
     $envCopy = $start.Environment
-    foreach ($key in @($envCopy.Keys))
-    {
-        if ($key -match '^(DOTNET_|COMPlus_)(GC|Processor_Count|EnableDiagnostics|HeapVerify)|^REFERENCE_CHAIN_|^DD_(INTERNAL_)?PROFILING_')
-        {
-            $null = $envCopy.Remove($key)
-        }
-    }
     foreach ($key in $Environment.Keys) { $envCopy[$key] = $Environment[$key] }
+    # Configuration::GetDefaultHeapSnapshotInterval selects 1 minute in
+    # development and 5 minutes in production. Do not override the Live default.
+    $envCopy['DD_INTERNAL_USE_DEVELOPMENT_CONFIGURATION'] = if ($Settings.Policy -eq 'Live') { 'false' } else { 'true' }
     $envCopy['DD_TRACE_LOG_DIRECTORY'] = Join-Path $Directory logs
     $envCopy['DD_INTERNAL_PROFILING_OUTPUT_DIR'] = Join-Path $Directory pprof
     $envCopy['DD_PROFILING_METRICS_FILEPATH'] = Join-Path $Directory metrics.json
@@ -170,9 +177,10 @@ function Test-WorkSequence($Markers, $Settings)
         $release.details['handles'] -is [long] -and $release.details.handles -eq 0
 }
 
-function Get-FixedBatch($Markers, $Settings)
+function Get-FixedBatch($Markers, $Settings, $ProcessElapsedMs)
 {
     if ($Settings.Param -notin 32, 35, 36 -or $Markers.Count -ne 4 -or !(Test-WorkSequence $Markers $Settings)) { return }
+    if ($ProcessElapsedMs -le 0 -or $Markers[-1].elapsedMs -gt $ProcessElapsedMs) { return }
     $expected = if ($Settings.Param -eq 35) { 8 } else { 1024 }
     $batch = $Markers[1]
     if ($batch.event -ceq 'workEnd' -and $batch.workUnits -eq $expected -and $batch.elapsedMs -gt 0) { return $batch }
@@ -239,10 +247,97 @@ function Get-StreamWindow($Markers, $Settings)
     }
 }
 
-function Get-WorkEvidence($Directory, $Settings)
+function Get-EffectiveHeapCount($Observations, $Settings)
+{
+    $count = $null
+    foreach ($entry in $Observations)
+    {
+        if ($entry.event -cne 'heapHistory' -or $entry['heapCount'] -isnot [long] -or $entry.heapCount -lt 1 -or
+            ($Settings.HeapCount -and $entry.heapCount -ne $Settings.HeapCount) -or
+            ($Settings.Gc -eq 'Workstation' -and $entry.heapCount -ne 1) -or
+            ($count -and $count -ne $entry.heapCount)) { return }
+        $count = $entry.heapCount
+    }
+    return $count
+}
+
+function Get-SnapshotState($Directory, $Logs)
+{
+    $failure = 'Failed to start event pipe session|Exception in HeapSnapshotManager|Runtime error in HeapSnapshotManager|traversal is skipped for this heap snapshot'
+    if ($Logs.Count -and (Select-String -LiteralPath $Logs -Pattern $failure -Quiet)) { return 'failed' }
+    $state = $null
+    $output = Join-Path $Directory pprof
+    if (!(Test-Path -LiteralPath $output)) { return }
+    foreach ($file in Get-ChildItem -LiteralPath $output -File -Filter '*metadata*.json')
+    {
+        # FileSaver writes ProfileExporter::GetMetadataJson. Read only the
+        # snapshot keys observed by the native component, not the launch request.
+        $info = (Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json -AsHashtable).systemInfo
+        $vars = $info['Environment Variables']
+        $enabled = $info['Environment Overrides']['DD_PROFILING_HEAPSNAPSHOT_ENABLED']
+        $skip = $vars['DD_INTERNAL_PROFILING_HEAPSNAPSHOT_SKIP_TRAVERSAL']
+        if ($enabled -notin '0', '1' -or $skip -notin '0', '1' -or
+            $vars.Contains('DD_INTERNAL_PROFILING_HEAPSNAPSHOT_INTERVAL')) { return 'unknown' }
+        $mode = if ($enabled -eq '0') { 'Disabled' } elseif ($skip -eq '1') { 'Histogram' } else { 'Walk' }
+        $pressure = $vars['DD_INTERNAL_PROFILING_HEAPSNAPSHOT_MEMORY_PRESSURE_THRESHOLD']
+        $policy = if ($null -eq $pressure) { 'Live' } elseif ($pressure -eq '0') { 'Forced' } else { return 'unknown' }
+        $current = if ($mode -eq 'Disabled') { $mode } else { "$policy/$mode" }
+        if ($state -and $state -ne $current) { return 'conflict' }
+        $state = $current
+    }
+    return $state
+}
+
+function Test-SnapshotWindow($Run, $Settings)
+{
+    $disabled = $Settings.Mode -eq 'Disabled'
+    $expected = if ($disabled) { 'Disabled' } else { "$($Settings.Policy)/$($Settings.Mode)" }
+    if ($Run.SnapshotState -cne $expected) { return $false }
+    $attempts = @{}
+    $requests = $decisions = 0
+    $collections = @{}
+    foreach ($entry in $Run.Diagnostics)
+    {
+        if ($entry.event -ceq 'gcEnd') { $collections[$entry.gcNumber] = $true }
+        if ($entry.event -ceq 'decision')
+        {
+            if ($entry.gcNumber -isnot [long] -or !$collections.ContainsKey($entry.gcNumber)) { return $false }
+            $decisions++
+            if ($disabled -ne ($entry.decision -ceq 'disabled')) { return $false }
+            if ($entry.decision -ceq 'requested') { $requests++ }
+            elseif ($entry.decision -ceq 'pressure' -and $Settings.Policy -ne 'Live') { return $false }
+            elseif ($entry.decision -ceq 'delayFirst' -and $Settings.Policy -ne 'Forced') { return $false }
+            elseif ($entry.decision -cnotin 'disabled', 'pressure', 'delayFirst', 'interval', 'cooldown', 'busy') { return $false }
+            if (!$Run.Dumps.Count -and $entry.decision -cnotin 'disabled', 'pressure') { return $false }
+        }
+        if ($entry.event -in 'sessionBusy', 'exportInvalid') { return $false }
+        if ($entry.event -notin 'sessionStart', 'sessionReturn', 'sessionStop', 'dumpStart', 'dumpEnd') { continue }
+        if ($disabled -or $entry.dumpId -isnot [long] -or $entry.dumpId -le 0) { return $false }
+        $id = $entry.dumpId
+        if ($entry.event -eq 'sessionStart')
+        {
+            if ($attempts.ContainsKey($id)) { return $false }
+            $attempts[$id] = @{}
+        }
+        $events = $attempts[$id]
+        if ($null -eq $events -or $events.ContainsKey($entry.event)) { return $false }
+        if ($entry.event -in 'sessionReturn', 'sessionStop' -and
+            ($entry.hresult -isnot [long] -or $entry.hresult -lt 0)) { return $false }
+        if ($entry.event -eq 'dumpEnd' -and ($entry.mode -ne $Settings.Mode -or
+            !$events.ContainsKey('dumpStart') -or $entry.gcNumber -ne $events.dumpStart.gcNumber)) { return $false }
+        $events[$entry.event] = $entry
+    }
+    # An empty log is never a zero. Every requested session must have both
+    # successful HRESULTs and its paired dump callbacks, even on Live runs.
+    if (!$decisions -or $requests -ne $Run.Dumps.Count -or $attempts.Count -ne $requests) { return $false }
+    foreach ($events in $attempts.Values) { if ($events.Count -ne 5) { return $false } }
+    return $true
+}
+
+function Get-WorkEvidence($Directory, $Settings, $ProcessElapsedMs)
 {
     $stdout = Join-Path $Directory stdout.log
-    $logs = @(Get-ChildItem -LiteralPath (Join-Path $Directory logs) -Filter '*.log' -File | ForEach-Object FullName)
+    $logs = @(Get-ChildItem -LiteralPath (Join-Path $Directory logs) -Filter '*.log' -File | Sort-Object LastWriteTimeUtc | ForEach-Object FullName)
     $markers = @(Read-Markers $stdout 'RC_WORKLOAD ')
     $diagnostics = @(Read-Markers $logs 'RC_DIAGNOSTIC ')
     $runtime = $gc = $background = $null
@@ -258,11 +353,12 @@ function Get-WorkEvidence($Directory, $Settings)
 
     $issues = @()
     if (!$runtime -or $Settings.Gc -ne $gc -or $Settings.Background -ne $background) { $issues += 'runtime-or-gc-unverified' }
-    $observations = @($markers + $diagnostics | Where-Object { $_.Contains('heapCount') })
+    $observations = @($diagnostics | Where-Object event -CEQ heapHistory)
+    $heapCount = Get-EffectiveHeapCount $observations $Settings
     $limits = @($markers + $diagnostics | Where-Object { $_.Contains('managedLimitBytes') })
-    if (($Settings.Profile -eq 'G1' -and !$observations.Count) -or
-        @($observations | Where-Object { $_.heapCount -isnot [long] -or $_.heapCount -lt 1 -or
-            ($Settings.HeapCount -and $_.heapCount -ne $Settings.HeapCount) -or ($gc -eq 'Workstation' -and $_.heapCount -ne 1) }).Count)
+    if (($Settings.Profile -eq 'G1' -and !$heapCount) -or
+        @($observations | Where-Object { $_.Contains('heapCount') -and ($_.heapCount -isnot [long] -or
+            $_.heapCount -lt 1 -or ($gc -eq 'Workstation' -and $_.heapCount -ne 1)) }).Count)
     {
         $issues += 'heap-count-unverified-or-collapsed'
     }
@@ -288,7 +384,7 @@ function Get-WorkEvidence($Directory, $Settings)
     }
     else
     {
-        $batch = Get-FixedBatch $markers $Settings
+        $batch = Get-FixedBatch $markers $Settings $ProcessElapsedMs
         if ($batch)
         {
             $wall = $batch.elapsedMs
@@ -299,9 +395,10 @@ function Get-WorkEvidence($Directory, $Settings)
     }
     return @{
         Runtime = $runtime; Gc = $gc; Background = $background
-        HeapObservations = $observations; LimitObservations = $limits
+        HeapObservations = $observations; EffectiveHeapCount = $heapCount; LimitObservations = $limits
         WallTimeMs = $wall; WorkUnits = $units; ThroughputPerSecond = $throughput
         WindowElapsedMs = $windowMs; CompletedEpisodes = $complete; InterruptedEpisodes = $interrupted
         Markers = $markers; Diagnostics = $diagnostics; Issues = $issues
+        SnapshotState = Get-SnapshotState $Directory $logs
     }
 }
