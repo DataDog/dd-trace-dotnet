@@ -35,6 +35,10 @@
             "attributes": {
               "type": "object",
               "properties": {
+                "createdAt": {
+                  "type": "string",
+                  "description": "Time the server created the response. The browser SDK rejects a response without a valid createdAt. Mobile SDKs may ignore it. Fixtures should set it."
+                },
                 "flags": {
                   "type": "object",
                   "additionalProperties": {
@@ -300,6 +304,10 @@
         },
         "expectedResult": {
           "$ref": "#/$defs/ExpectedResult"
+        },
+        "restoredReason": {
+          "type": "string",
+          "description": "Reason expected when a successful evaluation runs against a snapshot restored from persistent storage. A runner with a restore pass compares it in place of expectedResult.reason; when absent, the restored reason is CACHED. Web keeps the stored reason and ignores it. Not allowed on an error result. A runner without a restore pass ignores it."
         },
         "_skip": {
           "$ref": "#/$defs/PlatformFilter"

@@ -1,0 +1,50 @@
+{
+  "name": "plaintext-key-unicode-both-spellings",
+  "description": "Plaintext flag keys are exact code-point sequences. The response serves the composed key (U+00E9) and the decomposed key (U+0065 U+0301) with different values. A runtime that normalizes keys, or stores them in a map that treats canonically equivalent strings as equal, returns one value for both.",
+  "context": {
+    "targetingKey": "unicode-user",
+    "attributes": {}
+  },
+  "response": {
+    "data": {
+      "attributes": {
+        "createdAt": "2026-01-01T00:00:00Z",
+        "flags": {
+          "caf\u00e9": {"allocationKey": "a-composed", "variationKey": "composed", "variationType": "string", "variationValue": "composed-value", "reason": "TARGETING_MATCH", "doLog": false},
+          "cafe\u0301": {"allocationKey": "a-decomposed", "variationKey": "decomposed", "variationType": "string", "variationValue": "decomposed-value", "reason": "TARGETING_MATCH", "doLog": false}
+        }
+      }
+    }
+  },
+  "evaluations": [
+    {
+      "flag": "caf\u00e9",
+      "variationType": "string",
+      "defaultValue": "fallback",
+      "expectedResult": {
+        "value": "composed-value",
+        "reason": "TARGETING_MATCH",
+        "errorCode": null,
+        "variantKey": "composed"
+      }
+    },
+    {
+      "flag": "cafe\u0301",
+      "variationType": "string",
+      "defaultValue": "fallback",
+      "expectedResult": {
+        "value": "decomposed-value",
+        "reason": "TARGETING_MATCH",
+        "errorCode": null,
+        "variantKey": "decomposed"
+      }
+    }
+  ],
+  "expectations": {
+    "noUnmatchedEvents": true,
+    "evaluationEvents": [
+      {"_count": 1, "flag": {"key": "caf\u00e9"}, "evaluation_count": 1},
+      {"_count": 1, "flag": {"key": "cafe\u0301"}, "evaluation_count": 1}
+    ]
+  }
+}
