@@ -19,6 +19,8 @@ namespace Datadog.Trace
 
         private static readonly Assembly RootAssembly = typeof(object).Assembly;
 
+        private string? _runtimeFileVersion;
+
         private FrameworkDescription(
             string name,
             string productVersion,
@@ -35,7 +37,6 @@ namespace Datadog.Trace
             OSDescription = osDescription;
             ProcessArchitecture = processArchitecture;
             RuntimeVersion = runtimeVersion;
-            RuntimeFileVersion = GetRuntimeFileVersion(RootAssembly, runtimeVersion, productVersion);
         }
 
         public string Name { get; }
@@ -47,7 +48,7 @@ namespace Datadog.Trace
         /// e.g. 4.8.9366.0 or 8.0.1124.51707. Falls back to <see cref="ProductVersion"/> when it
         /// can't be read, doesn't match the runtime major version, or the runtime is .NET Core 2.x/3.x.
         /// </summary>
-        public string RuntimeFileVersion { get; }
+        public string RuntimeFileVersion => _runtimeFileVersion ??= GetRuntimeFileVersion(RootAssembly, RuntimeVersion, ProductVersion);
 
         public string OSPlatform { get; }
 
