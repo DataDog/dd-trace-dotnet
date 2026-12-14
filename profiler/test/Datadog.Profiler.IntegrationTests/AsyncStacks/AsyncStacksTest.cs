@@ -194,7 +194,11 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             void Require(string caseName, string marker, ExpectedFrame[] callers, ExpectedFrame[] absent = null)
             {
                 Assert.True(managedStacks.TryGetValue((caseName, marker), out var captured), $"No live StackTrace for {caseName}/{marker}.");
-                var comparable = captured.Where(frame => IsComparisonFrame(frame, marker, runtimeAsync)).ToArray();
+                // A previous case can resume the harness inline. Its completing frames below
+                // RunAsync are not callers of this case and can differ between passes.
+                var comparable = captured.TakeWhile(frame => !IsHarness(frame))
+                                         .Where(frame => IsComparisonFrame(frame, marker, runtimeAsync))
+                                         .ToArray();
                 Assert.True(comparable.Length > 1 && comparable[0].Function == marker,
                             $"Expected the live StackTrace for {caseName}/{marker} to contain the marker and a caller. Raw frames:{Environment.NewLine}{string.Join(Environment.NewLine, captured)}");
                 // x86 uses DoStackSnapshot. Either sampler can miss a short marker entirely.
@@ -217,6 +221,16 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         }
 
         private static ExpectedFrame AppFrame(string name) => new(name, frame => frame.Module == AppModule && frame.Function == name);
+
+        private static bool IsHarness(ManagedFrame frame) =>
+            frame.Module == AppModule &&
+            ((frame.Type == ScenarioType && frame.Function == "RunAsync") ||
+             (frame.Type.StartsWith(ScenarioType + "+<RunAsync>d__", StringComparison.Ordinal) && frame.Function == "MoveNext"));
+
+        private static bool IsHarness(StackFrame frame) =>
+            frame.Module == AppModule &&
+            (frame.Function == "RunAsync" ||
+             (frame.Function == "MoveNext" && frame.Type.Contains("<RunAsync>d__", StringComparison.Ordinal)));
 
         private static ExpectedFrame AsyncBody(string name, bool runtimeAsync) =>
             runtimeAsync
@@ -287,7 +301,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
 
             bool Matches(StackTrace stack)
             {
-                if (absent is not null && absent.Any(frame => stack.Any(frame.Matches)))
+                if (absent is not null && absent.Any(frame => stack.TakeWhile(item => !IsHarness(item)).Any(frame.Matches)))
                 {
                     return false;
                 }
@@ -296,6 +310,11 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 bool sawMarker = false;
                 foreach (var frame in stack)
                 {
+                    if (IsHarness(frame))
+                    {
+                        break;
+                    }
+
                     if (!sawMarker)
                     {
                         sawMarker = markerFrame.Matches(frame);
@@ -314,6 +333,11 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 int next = 0;
                 foreach (var frame in stack)
                 {
+                    if (IsHarness(frame))
+                    {
+                        break;
+                    }
+
                     if (managedFrames[next].Matches(frame) && ++next == managedFrames.Length)
                     {
                         return true;
