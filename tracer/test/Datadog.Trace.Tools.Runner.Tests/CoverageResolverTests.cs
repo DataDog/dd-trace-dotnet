@@ -572,20 +572,25 @@ public class CoverageResolverTests
     }
 
     /// <summary>
-    /// Verifies that resolver dependency reads wait behind an active rewrite for the same assembly path.
+    /// Verifies that resolver dependency reads wait behind an active rewrite for the same assembly path, and that the
+    /// resolver doesn't log the timeout as an error, because CoverageFolderProcessor retries the target and reports the
+    /// final failure.
     /// </summary>
     [Fact]
     public void ResolverCannotReadDependencyWhileTargetWriteLockIsHeld()
     {
         using var directory = TemporaryDirectory.Create();
         var dependencyPath = CopyCoverageFixture(directory.Path);
-        using var resolver = CreateResolver(directory.Path);
+        var logger = new RecordingCollectorLogger();
+        using var resolver = CreateResolver(directory.Path, logger);
         var assemblyName = AssemblyNameReference.Parse(AssemblyName.GetAssemblyName(dependencyPath).FullName);
         using var writeLock = CoverageAssemblyPathLock.EnterWrite(dependencyPath, LockAcquisitionTimeout);
 
         var exception = CaptureExceptionFromThread(() => resolver.Resolve(assemblyName));
 
         exception.Should().BeOfType<IOException>();
+        logger.Errors.Should().BeEmpty();
+        logger.DebugMessages.Should().Contain(message => message.Contains(assemblyName.FullName));
     }
 
     [Fact]
@@ -858,10 +863,10 @@ public class CoverageResolverTests
         exception.Should().BeOfType<IOException>();
     }
 
-    private static CoverageAssemblyResolver CreateResolver(string directory)
+    private static CoverageAssemblyResolver CreateResolver(string directory, ICollectorLogger logger = null)
     {
         var targetPath = Path.Combine(directory, "Target.dll");
-        var resolver = new CoverageAssemblyResolver(new ConsoleCollectorLogger(), targetPath);
+        var resolver = new CoverageAssemblyResolver(logger ?? new ConsoleCollectorLogger(), targetPath);
         resolver.AddSearchDirectory(directory);
         return resolver;
     }
@@ -1022,6 +1027,33 @@ public class CoverageResolverTests
 
         public void Dispose()
         {
+        }
+    }
+
+    private sealed class RecordingCollectorLogger : ICollectorLogger
+    {
+        public List<string> Errors { get; } = [];
+
+        public List<string> DebugMessages { get; } = [];
+
+        public void Error(string text) => Add(Errors, text);
+
+        public void Error(Exception exception) => Add(Errors, exception.ToString());
+
+        public void Error(Exception exception, string text) => Add(Errors, text);
+
+        public void Warning(string text)
+        {
+        }
+
+        public void Debug(string text) => Add(DebugMessages, text);
+
+        private static void Add(List<string> messages, string text)
+        {
+            lock (messages)
+            {
+                messages.Add(text);
+            }
         }
     }
 

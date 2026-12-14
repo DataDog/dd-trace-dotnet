@@ -76,11 +76,15 @@ public class CoverageFolderProcessorTests
         logger.Errors.Should().ContainSingle()
               .Which.Should().BeOfType<AggregateException>()
               .Which.InnerExceptions.Should().HaveCount(attempts).And.AllBeOfType<IOException>();
+        logger.ErrorTexts.Should().ContainSingle()
+              .Which.Should().Contain(Path.Combine(folder.Path, "Locked.dll")).And.Contain("6 attempts");
     }
 
     private sealed class RecordingLogger : ICollectorLogger
     {
         public List<Exception> Errors { get; } = [];
+
+        public List<string> ErrorTexts { get; } = [];
 
         public void Error(string text)
         {
@@ -94,7 +98,14 @@ public class CoverageFolderProcessorTests
             }
         }
 
-        public void Error(Exception exception, string text) => Error(exception);
+        public void Error(Exception exception, string text)
+        {
+            lock (Errors)
+            {
+                Errors.Add(exception);
+                ErrorTexts.Add(text);
+            }
+        }
 
         public void Warning(string text)
         {

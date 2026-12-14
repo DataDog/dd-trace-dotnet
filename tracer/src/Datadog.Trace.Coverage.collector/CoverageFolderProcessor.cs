@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -94,11 +95,11 @@ internal static class CoverageFolderProcessor
             var ioExceptions = entry.Value;
             if (TryRewrite(entry.Key, SequentialRetryDelays, ref ioExceptions))
             {
-                logger?.Debug($"Rewrote {entry.Key} after the other assemblies of the folder.");
+                logger?.Debug($"Retried {entry.Key} after the other assemblies of the folder.");
             }
             else
             {
-                logger?.Error(new AggregateException(ioExceptions!));
+                logger?.Error(new AggregateException(ioExceptions!), $"Couldn't rewrite {entry.Key} for code coverage after {ioExceptions!.Count.ToString(CultureInfo.InvariantCulture)} attempts.");
             }
         }
 
