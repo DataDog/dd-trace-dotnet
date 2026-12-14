@@ -47,6 +47,7 @@ internal static partial class ConfigurationKeys
         /// <summary>
         /// Configuration key for the maximum number of logs to send at one time
         /// Default value is <c>1,000</c>, the maximum accepted by the Datadog log API
+        /// Takes precedence over <see cref="ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize"/> when OTLP logs are enabled.
         /// </summary>
         public const string BatchSizeLimit = "DD_LOGS_DIRECT_SUBMISSION_MAX_BATCH_SIZE";
 
