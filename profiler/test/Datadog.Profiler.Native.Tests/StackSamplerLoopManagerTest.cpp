@@ -1,13 +1,19 @@
 // Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
 
+#include <atomic>
+#include <future>
+
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
+#include "CallstackProvider.h"
 #include "ManagedThreadList.h"
+#include "MemoryResourceManager.h"
 #include "MetricsRegistry.h"
 #include "MockProfilerInfo.h"
 #include "ProfilerMockedInterface.h"
+#include "StackFramesCollectorBase.h"
 #include "StackSamplerLoop.h"
 #include "StackSamplerLoopManager.h"
 #include "ThreadsCpuManager.h"
@@ -49,6 +55,38 @@ namespace
         // the Start() and Stop() calls each test issues.
         ON_CALL(config, CpuWallTimeSamplingRate()).WillByDefault(Return(std::chrono::milliseconds(50)));
     }
+
+    class FirstSampleSignalingCollector : public StackFramesCollectorBase
+    {
+    public:
+        FirstSampleSignalingCollector(
+            IConfiguration const* configuration,
+            CallstackProvider* callstackProvider,
+            std::promise<void>& firstSamplePromise) :
+            StackFramesCollectorBase(configuration, callstackProvider),
+            _firstSamplePromise{firstSamplePromise}
+        {
+        }
+
+    protected:
+        StackSnapshotResultBuffer* CollectStackSampleImplementation(
+            ManagedThreadInfo* pThreadInfo,
+            uint32_t* pHR,
+            bool selfCollect) override
+        {
+            if (!_signaled.exchange(true))
+            {
+                _firstSamplePromise.set_value();
+            }
+
+            *pHR = S_OK;
+            return GetStackSnapshotResult();
+        }
+
+    private:
+        std::promise<void>& _firstSamplePromise;
+        std::atomic<bool> _signaled{false};
+    };
 }
 
 TEST(StackSamplerLoopManagerTest, StartFailsCleanlyWhenStackSamplerLoopWasNeverWiredIn)
@@ -184,4 +222,52 @@ TEST(StackSamplerLoopManagerTest, FullLifecycleMatchesStartServicesAndStopServic
 
     ASSERT_TRUE(manager.Stop());
     ASSERT_FALSE(manager.IsStarted());
+}
+
+TEST(StackSamplerLoopManagerTest, FirstSampleRunsAfterLoopThreadIsPublished)
+{
+    testing::NiceMock<MockProfilerInfo> profilerInfo;
+    testing::NiceMock<MockConfiguration> config;
+    StubOutSamplingConfig(config);
+    ON_CALL(config, IsWallTimeProfilingEnabled()).WillByDefault(Return(true));
+    ON_CALL(config, WalltimeThreadsThreshold()).WillByDefault(Return(1));
+    ON_CALL(config, CpuWallTimeSamplingRate()).WillByDefault(Return(0ns));
+
+    ThreadsCpuManager threadsCpuManager;
+    ManagedThreadList managedThreadList(nullptr);
+    ManagedThreadList codeHotspotThreadList(nullptr);
+    MetricsRegistry metricsRegistry;
+
+    auto targetThread = std::make_shared<ManagedThreadInfo>(1, &profilerInfo);
+#ifdef _WINDOWS
+    HANDLE osThreadHandle = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    ASSERT_NE(osThreadHandle, nullptr);
+#else
+    HANDLE osThreadHandle = reinterpret_cast<HANDLE>(1);
+#endif
+    targetThread->SetOsInfo(1, osThreadHandle);
+    ASSERT_TRUE(managedThreadList.RegisterThread(targetThread));
+    managedThreadList.GetOrCreate(2); // LoopNext needs a second entry to return the first.
+
+    std::promise<void> firstSamplePromise;
+    std::future<void> firstSampleFuture = firstSamplePromise.get_future();
+    CallstackProvider callstackProvider(MemoryResourceManager::GetDefault());
+    FirstSampleSignalingCollector collector(&config, &callstackProvider, firstSamplePromise);
+
+    StackSamplerLoopManager manager(
+        &profilerInfo, nullptr, nullptr, &threadsCpuManager, &collector, metricsRegistry, &config);
+
+    StackSamplerLoop stackSamplerLoop(
+        &profilerInfo, &config, &collector, &manager, &threadsCpuManager,
+        &managedThreadList, &codeHotspotThreadList, nullptr, nullptr, metricsRegistry);
+
+    manager.SetStackSamplerLoop(&stackSamplerLoop);
+
+    ASSERT_TRUE(manager.Start());
+    ASSERT_TRUE(stackSamplerLoop.Start());
+
+    EXPECT_EQ(firstSampleFuture.wait_for(10s), std::future_status::ready);
+
+    ASSERT_TRUE(stackSamplerLoop.Stop());
+    ASSERT_TRUE(manager.Stop());
 }
