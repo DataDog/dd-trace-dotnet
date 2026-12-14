@@ -151,7 +151,7 @@ public class JsonDocumentTests : InstrumentationTestsBase
     public void GivenAJsonElementArrayItem_WhenGetString_Vulnerable()
     {
         var root = JsonDocument.Parse(_taintedJsonArray).RootElement;
-        var elements = new[] { root[0], root[1] };
+        JsonElement[] elements = [root[0], root[1]];
         var str = elements[1].GetString();
         var raw = elements[0].GetRawText();
 
@@ -164,7 +164,7 @@ public class JsonDocumentTests : InstrumentationTestsBase
     [Fact]
     public void GivenAJsonElementRefLocal_WhenGetRawText_Vulnerable()
     {
-        var elements = new[] { JsonDocument.Parse(_taintedJson).RootElement.GetProperty("key") };
+        JsonElement[] elements = [JsonDocument.Parse(_taintedJson).RootElement.GetProperty("key")];
         ref var element = ref elements[0];
         var raw = element.GetRawText();
 
