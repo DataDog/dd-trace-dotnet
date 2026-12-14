@@ -103,6 +103,26 @@ public class UninstrumentedAssemblyMonitorTests : IDisposable
     }
 
     /// <summary>
+    /// Verifies that the monitor checks the assemblies the process loads after it started.
+    /// </summary>
+    [Fact]
+    public void AssemblyLoadedAfterTheMonitorStartsIsDetected()
+    {
+        // The process monitor may be running; caching that this folder has no marker keeps it from detecting the assembly
+        // this test loads and affecting other tests.
+        UninstrumentedAssemblyMonitor.Instance.CheckAssemblyPath(Path.Combine(_directory, "Any.dll")).Should().BeFalse();
+        var assemblyPath = CompileAssembly(_directory);
+        CoverageRewriteMarker.WriteCompleted(_directory, [Path.GetFileName(assemblyPath)]);
+        var monitor = new UninstrumentedAssemblyMonitor();
+        monitor.EnsureStarted();
+        monitor.HasLoadedUninstrumentedAssembly.Should().BeFalse();
+
+        Assembly.LoadFrom(assemblyPath);
+
+        monitor.HasLoadedUninstrumentedAssembly.Should().BeTrue();
+    }
+
+    /// <summary>
     /// Verifies that code base paths keep characters that a URI would read as a fragment or an escape, because .NET Framework
     /// doesn't escape <see cref="Assembly.CodeBase"/>.
     /// </summary>

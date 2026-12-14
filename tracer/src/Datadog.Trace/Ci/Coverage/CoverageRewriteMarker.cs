@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Datadog.Trace.Logging;
 using Datadog.Trace.Util;
 using Datadog.Trace.Util.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -20,6 +21,9 @@ namespace Datadog.Trace.Ci.Coverage;
 /// A file the coverage collector leaves in a folder whose assemblies it rewrites, naming the assemblies that stayed without
 /// coverage probes. Their code runs without recording coverage, so the test process uses the marker to avoid reporting
 /// per-test coverage that misses it. A folder without the marker had every assembly rewritten.
+/// The marker is a single file per folder, and nothing coordinates it across processes: when two test runs rewrite the same
+/// folder at the same time, the last one to finish decides its content, and a test process that reads the marker while the
+/// other run is still rewriting treats every assembly of the folder as uninstrumented.
 /// </summary>
 internal sealed class CoverageRewriteMarker
 {
@@ -27,6 +31,8 @@ internal sealed class CoverageRewriteMarker
 
     private const string CompleteProperty = "complete";
     private const string UninstrumentedProperty = "uninstrumented";
+
+    private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(CoverageRewriteMarker));
 
     private readonly HashSet<string> _uninstrumentedFiles;
 
@@ -86,9 +92,10 @@ internal sealed class CoverageRewriteMarker
                                           : [];
             return new CoverageRewriteMarker(json.Value<bool?>(CompleteProperty) == true, uninstrumentedFiles);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             // A marker that can't be read can't say which assemblies have probes.
+            Log.Warning(ex, "Couldn't read the coverage rewrite marker {Path}. Every assembly in its folder counts as having no coverage probes.", path);
             return new CoverageRewriteMarker(isComplete: false, []);
         }
     }

@@ -98,7 +98,8 @@ internal sealed class UninstrumentedAssemblyMonitor
     internal bool CheckAssemblyPath(string assemblyPath)
     {
         if (Path.GetDirectoryName(assemblyPath) is not { Length: > 0 } directory ||
-            GetMarker(directory)?.IsUninstrumented(Path.GetFileName(assemblyPath)) != true)
+            GetMarker(directory) is not { } marker ||
+            !marker.IsUninstrumented(Path.GetFileName(assemblyPath)))
         {
             return false;
         }
@@ -107,9 +108,19 @@ internal sealed class UninstrumentedAssemblyMonitor
         {
             AppDomain.CurrentDomain.AssemblyLoad -= OnAssemblyLoad;
             TelemetryFactory.Metrics.RecordCountCIVisibilityCodeCoverageErrors();
-            Log.Warning(
-                "The coverage collector couldn't add coverage probes to {AssemblyPath}, which is now loaded. Tests that end from now on report no per-test coverage, so test impact analysis doesn't rely on coverage that may miss files they executed.",
-                assemblyPath);
+            if (marker.IsComplete)
+            {
+                Log.Warning(
+                    "The coverage collector couldn't add coverage probes to {AssemblyPath}, which is now loaded. Tests that end from now on report no per-test coverage, so test impact analysis doesn't rely on coverage that may miss files they executed.",
+                    assemblyPath);
+            }
+            else
+            {
+                Log.Warning(
+                    "The coverage collector didn't finish rewriting the assemblies in {Directory}, because it stopped midway or another test run is still rewriting them, or its marker couldn't be read. {AssemblyPath}, which is now loaded, may have no coverage probes. Tests that end from now on report no per-test coverage, so test impact analysis doesn't rely on coverage that may miss files they executed.",
+                    directory,
+                    assemblyPath);
+            }
         }
 
         return true;
