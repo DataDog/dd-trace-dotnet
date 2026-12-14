@@ -20,10 +20,14 @@ namespace Datadog.Trace.Ci.Coverage;
 /// <summary>
 /// A file the coverage collector leaves in a folder whose assemblies it rewrites, naming the assemblies that stayed without
 /// coverage probes. Their code runs without recording coverage, so the test process uses the marker to avoid reporting
-/// per-test coverage that misses it. A folder without the marker had every assembly rewritten.
+/// per-test coverage that misses it. A folder without the marker had every assembly rewritten, unless the collector couldn't
+/// write the marker, for example in a read-only folder.
 /// The marker is a single file per folder, and nothing coordinates it across processes: when two test runs rewrite the same
-/// folder at the same time, the last one to finish decides its content, and a test process that reads the marker while the
-/// other run is still rewriting treats every assembly of the folder as uninstrumented.
+/// folder at the same time, the last one to finish decides its content. A test process that reads the marker while the
+/// other run is still rewriting treats every assembly of the folder as uninstrumented. On systems that let a loaded
+/// assembly be replaced, a test process can also load an assembly its run couldn't rewrite and then find no entry for it,
+/// because the other run rewrote it in the meantime. In that case, and when the marker couldn't be written, the coverage of
+/// the test process misses the assembly, as it did before the marker existed.
 /// </summary>
 internal sealed class CoverageRewriteMarker
 {

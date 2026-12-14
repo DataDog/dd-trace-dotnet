@@ -22,6 +22,8 @@ namespace Datadog.Trace.Ci.Coverage;
 /// <see cref="CoverageRewriteMarker"/> of their folder. Their code runs without coverage probes, and it can only run
 /// once they are loaded, so a test that ends before the first of them loads reports complete coverage, while the
 /// coverage of any later test may miss files it executed.
+/// Assemblies are matched to a marker through their folder, so an assembly without a location, such as one loaded from a
+/// byte array, isn't checked.
 /// </summary>
 internal sealed class UninstrumentedAssemblyMonitor
 {
