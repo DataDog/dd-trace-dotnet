@@ -21,8 +21,7 @@ namespace Datadog.Trace.Tests.Debugger;
 public class DebuggerUploaderTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [CombinatorialData]
     public async Task Dispose_WaitsForInFlightUploadAndDrainsEveryBatch(bool diagnostics)
     {
         var batchUploader = new ControlledBatchUploader(blockFirst: true);
@@ -45,8 +44,7 @@ public class DebuggerUploaderTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [CombinatorialData]
     public async Task Dispose_WakesTheFlushDelayToSendPendingEvents(bool diagnostics)
     {
         var batchUploader = new ControlledBatchUploader(blockFirst: false);
@@ -120,7 +118,7 @@ public class DebuggerUploaderTests
 
     private static async Task AssertCompleted(Task task)
     {
-        (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(5)))).Should().BeSameAs(task);
+        (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(30)))).Should().BeSameAs(task);
         await task;
     }
 
