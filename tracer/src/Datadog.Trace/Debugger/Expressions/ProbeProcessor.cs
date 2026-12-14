@@ -144,27 +144,37 @@ namespace Datadog.Trace.Debugger.Expressions
         public bool TryBeginProcess(in ProbeData probeData, [NotNullWhen(true)] out IDebuggerSnapshotCreator? snapshotCreator)
         {
             var state = _state;
-            SpanContext? activeSpanContext = null;
-            var activeSpanContextResolved = false;
-            if (!state.HasCondition && state.ShouldCoordinateSampling)
-            {
-                activeSpanContext = GetActiveScope()?.Span.Context;
-                activeSpanContextResolved = true;
-            }
-
-            if (!state.HasCondition && !SamplePayload(state, probeData.Sampler, activeSpanContext?.TraceContext))
+            SpanContext? activeSpanContext = state.ShouldCoordinateSampling ? GetActiveScope()?.Span.Context : null;
+            if (state.HasCondition
+                    ? SkipIfDroppedBeforeCondition(state, activeSpanContext?.TraceContext)
+                    : !SamplePayload(state, probeData.Sampler, activeSpanContext?.TraceContext))
             {
                 snapshotCreator = null;
                 return false;
             }
 
-            if (!activeSpanContextResolved &&
+            if (!state.ShouldCoordinateSampling &&
                 state.ProbeInfo.ProbeType is ProbeType.Log or ProbeType.Snapshot)
             {
                 activeSpanContext = GetActiveScope()?.Span.Context;
             }
 
             snapshotCreator = new DebuggerSnapshotCreator(state, activeSpanContext);
+            return true;
+        }
+
+        // No condition can undo a dropped trace or this probe's capture in a kept one, so when either is already known, skip
+        // before collecting values. Such a hit sends no condition-error snapshot either.
+        private static bool SkipIfDroppedBeforeCondition(ProbeProcessorState state, TraceContext? traceContext)
+        {
+            if (!state.ShouldCoordinateSampling
+             || traceContext?.DebuggerSamplingCoordinator is not { } coordinator
+             || !coordinator.IsDropKnown(state.ProbeInfo.ProbeId))
+            {
+                return false;
+            }
+
+            ApplySamplingDecision(state.ProbeInfo.ProbeType, DebuggerSamplingDecision.DropProbe);
             return true;
         }
 
@@ -175,8 +185,9 @@ namespace Datadog.Trace.Debugger.Expressions
                 return SamplePayloadIndependently(state, sampler);
             }
 
-            // The first capturing probe is intentionally a trace-admission decision. Once the trace is kept,
-            // other capturing probes bypass their global and per-probe samplers and are capped once per probe.
+            // The first capturing probe is intentionally a trace-admission decision. Once the trace is kept, other
+            // capturing probes skip the global and per-probe checks and are capped once per probe, but still count
+            // toward the global limit.
             var samplingDecisionProvider = new SamplingDecisionProvider(this, state, sampler);
             var samplingDecision = traceContext.GetOrCreateDebuggerSamplingCoordinator().TrySample(state.ProbeInfo.ProbeId, samplingDecisionProvider);
             return ApplySamplingDecision(state.ProbeInfo.ProbeType, samplingDecision);
@@ -189,15 +200,17 @@ namespace Datadog.Trace.Debugger.Expressions
 
         private DebuggerSamplingDecision GetSamplingDecision(ProbeProcessorState state, IAdaptiveSampler sampler)
         {
-            // Global-first matches Java; it can affect per-probe fairness and may be improved later.
-            if (state.ShouldCoordinateSampling && !_globalRateLimiter.ShouldSampleSnapshot(state.ProbeInfo.ProbeId))
-            {
-                return DebuggerSamplingDecision.DropGlobal;
-            }
-
+            // The probe's own rate first, so hits it refuses don't take global tokens from other probes. A global refusal
+            // still counts as the probe's sample: the adaptive sampler makes up missed samples, so not charging it would
+            // let refused probes burst once the global limit recovers. A probe below 1/s loses its whole interval to it.
             if (!sampler.Sample())
             {
                 return DebuggerSamplingDecision.DropProbe;
+            }
+
+            if (state.ShouldCoordinateSampling && !_globalRateLimiter.ShouldSampleSnapshot(state.ProbeInfo.ProbeId))
+            {
+                return DebuggerSamplingDecision.DropGlobal;
             }
 
             return DebuggerSamplingDecision.Keep;
@@ -283,9 +296,7 @@ namespace Datadog.Trace.Debugger.Expressions
                                 snapshotCreator.AddScopeMember(info.Name, info.Type, info.Value, info.MemberKind);
                                 break;
                             default:
-                                throw new ArgumentOutOfRangeException(
-                                    nameof(captureBehaviour),
-                                    $"{captureBehaviour} is not valid value here");
+                                throw new InvalidOperationException($"{captureBehaviour} is not valid value here");
                         }
 
                         break;
@@ -326,9 +337,7 @@ namespace Datadog.Trace.Debugger.Expressions
                                     }
 
                                 default:
-                                    throw new ArgumentOutOfRangeException(
-                                        nameof(captureBehaviour),
-                                        $"{captureBehaviour} is not valid value here");
+                                    throw new InvalidOperationException($"{captureBehaviour} is not valid value here");
                             }
 
                             break;
@@ -350,9 +359,7 @@ namespace Datadog.Trace.Debugger.Expressions
 
                         break;
                     default:
-                        throw new ArgumentOutOfRangeException(
-                            $"{nameof(info.MethodState)}",
-                            $"{info.MethodState} is not valid value here");
+                        throw new InvalidOperationException($"{info.MethodState} is not valid value here");
                 }
 
                 return ProcessCapture(state, probeInfo, ref info, snapshotCreator, ref evaluationResult);
@@ -490,7 +497,7 @@ namespace Datadog.Trace.Debugger.Expressions
             if (evaluationResult.HasError)
             {
                 // Condition evaluation errors bypass the per-probe sampler and global limiter.
-                // A hard one-per-5-min cap guarantees at least one diagnostic snapshot per window without flooding.
+                // A hard one-per-5-min cap allows one diagnostic snapshot per window without flooding.
                 if (probeInfo.HasCondition && !state.ShouldSampleEvaluationErrorSnapshot())
                 {
                     shouldStopCapture = true;
@@ -574,7 +581,7 @@ namespace Datadog.Trace.Debugger.Expressions
                 targetSpan.SetTag(probeIdTag, probeInfo.ProbeId);
                 if (decoration.Errors?.Length > 0)
                 {
-                    targetSpan.SetTag(evaluationErrorTag, string.Join(";", decoration.Errors));
+                    targetSpan.SetTag(evaluationErrorTag, string.Join(';', decoration.Errors));
                 }
                 else if (targetSpan.GetTag(evaluationErrorTag) != null)
                 {
@@ -699,7 +706,7 @@ namespace Datadog.Trace.Debugger.Expressions
                     ProcessLine(state, in probeInfo, ref info, ref snapshotCreator, ref evaluationResult);
                     break;
                 default:
-                    throw new ArgumentOutOfRangeException($"{nameof(ProbeInfo.ProbeLocation)}", $"{info.MethodState} is not valid value here");
+                    throw new InvalidOperationException($"{probeInfo.ProbeLocation} is not valid value here");
             }
 
             return true;
@@ -797,7 +804,7 @@ namespace Datadog.Trace.Debugger.Expressions
                     snapshotCreator.CaptureLocal(info.Value, info.Name, info.Type);
                     break;
                 default:
-                    throw new ArgumentOutOfRangeException(nameof(info.MethodState));
+                    throw new InvalidOperationException($"Unexpected method state: {info.MethodState}");
             }
         }
 
@@ -841,7 +848,7 @@ namespace Datadog.Trace.Debugger.Expressions
                     snapshotCreator.CaptureLocal(info.Value, info.Name, info.Type);
                     break;
                 default:
-                    throw new ArgumentOutOfRangeException(nameof(info.MethodState));
+                    throw new InvalidOperationException($"Unexpected method state: {info.MethodState}");
             }
         }
 
@@ -859,6 +866,8 @@ namespace Datadog.Trace.Debugger.Expressions
             }
 
             public DebuggerSamplingDecision Sample() => _processor.GetSamplingDecision(_state, _sampler);
+
+            public void CountLaterSnapshot() => _processor._globalRateLimiter.CountSnapshot();
         }
 
         internal sealed class ProbeProcessorState
@@ -938,7 +947,7 @@ namespace Datadog.Trace.Debugger.Expressions
                 {
                     ProbeLocation.Method => probe.EvaluateAt,
                     ProbeLocation.Line => EvaluateAt.Entry,
-                    _ => throw new ArgumentOutOfRangeException(nameof(location), location, "Unsupported probe location")
+                    _ => throw new InvalidOperationException($"Unsupported probe location: {location}")
                 };
 
                 var templates = default(DebuggerExpression?[]?);
@@ -1050,7 +1059,7 @@ namespace Datadog.Trace.Debugger.Expressions
                         string? membersAsString = null;
                         if (members?.Count > 0)
                         {
-                            membersAsString = string.Join(";", members);
+                            membersAsString = string.Join(';', members);
                         }
 
                         Log.Error("Evaluation state error: Target Method: Type = {Type}, Name = {Name}. Method Members: {Members}", instance.Type?.FullName ?? instance.Type?.Name, instance.Name, membersAsString);

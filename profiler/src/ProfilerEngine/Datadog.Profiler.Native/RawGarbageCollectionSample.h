@@ -57,11 +57,11 @@ public:
     }
 
 public:
-    GCReason Reason;
-    GCType Type;
-    bool IsCompacting;
-    std::chrono::nanoseconds PauseDuration; // not used today
-    std::chrono::nanoseconds TotalDuration;
+    GCReason Reason{};
+    GCType Type{};
+    bool IsCompacting = false;
+    std::chrono::nanoseconds PauseDuration{0}; // not used today
+    std::chrono::nanoseconds TotalDuration{0};
 
 private:
     inline std::string GetReasonText() const

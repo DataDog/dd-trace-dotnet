@@ -181,4 +181,19 @@ public class IastSettingsTests : SettingsTestsBase
 
         settings.DataBaseRowsToTaint.Should().Be(expected);
     }
+
+    [Theory]
+    [InlineData("0", 0)]
+    [InlineData("150", 150)]
+    [InlineData("-1", 200)]
+    [InlineData("invalid", 200)]
+    [InlineData(null, 200)]
+    [InlineData("", 200)]
+    public void RegexTimeout(string value, double expected)
+    {
+        var source = CreateConfigurationSource((ConfigurationKeys.Iast.RegexTimeout, value));
+        var settings = new IastSettings(source, new NullConfigurationTelemetry());
+
+        settings.RegexTimeout.Should().Be(expected);
+    }
 }

@@ -44,6 +44,12 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
             return StringUtil.IsNullOrEmpty(arnStreamName) ? request.StreamName : arnStreamName;
         }
 
+        public static void TagStream(AwsKinesisTags tags, string? streamName, string? streamArn)
+        {
+            tags.StreamName = streamName;
+            tags.StreamArn = StringUtil.IsNullOrEmpty(streamArn) ? null : streamArn;
+        }
+
         public static Scope? CreateScope(Tracer tracer, string operation, string spanKind, ISpanContext? parentContext, out AwsKinesisTags? tags)
         {
             tags = null;
@@ -61,7 +67,9 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
             {
                 tags = perTraceSettings.Schema.Messaging.CreateAwsKinesisTags(spanKind);
                 var (serviceName, serviceNameSource) = perTraceSettings.GetServiceNameMetadata(DatadogAwsKinesisServiceName);
-                string operationName = perTraceSettings.Schema.Messaging.GetOutboundOperationName(MessagingSchema.OperationType.AwsKinesis);
+                string operationName = spanKind == SpanKinds.Consumer
+                    ? perTraceSettings.Schema.Messaging.GetInboundOperationName(MessagingSchema.OperationType.AwsKinesis)
+                    : perTraceSettings.Schema.Messaging.GetOutboundOperationName(MessagingSchema.OperationType.AwsKinesis);
                 scope = tracer.StartActiveInternal(operationName, parent: parentContext, tags: tags, serviceName: serviceName, serviceNameSource: serviceNameSource);
                 var span = scope.Span;
 

@@ -101,4 +101,28 @@ INSTANTIATE_TEST_SUITE_P(
         dlsym(RTLD_DEFAULT, "__openat_2"),
         dlsym(RTLD_DEFAULT, "__openat64_2")));
 
+// glibc-built libraries call the *64 symbols, also on musl, where recent
+// versions do not export them: the wrapper must still reach the real function.
+TEST(WrappedFunctionsTest, CallLargeFileFunctions)
+{
+    using open64_t = int (*)(const char*, int, ...);
+    auto open64Fn = (open64_t)dlsym(RTLD_DEFAULT, "open64");
+    ASSERT_NE(nullptr, open64Fn);
+    int fd = open64Fn("/proc/self/exe", O_RDONLY);
+    ASSERT_GE(fd, 0);
+    close(fd);
+
+    using xstat64_t = int (*)(int, const char*, struct stat*);
+    auto xstat64Fn = (xstat64_t)dlsym(RTLD_DEFAULT, "__xstat64");
+    ASSERT_NE(nullptr, xstat64Fn);
+#if defined(__x86_64__)
+    int statVersion = 1; // glibc _STAT_VER_LINUX on x86_64 (musl ignores it)
+#else
+    int statVersion = 0;
+#endif
+    struct stat buf = {};
+    ASSERT_EQ(0, xstat64Fn(statVersion, "/proc/self/exe", &buf));
+    ASSERT_TRUE(S_ISREG(buf.st_mode));
+}
+
 } // namespace WrappedFunctionsTest

@@ -29,6 +29,9 @@ namespace Datadog.Trace.Tagging
         // MessagingOperationBytes = MessagePack.Serialize("messaging.operation");
         private static ReadOnlySpan<byte> MessagingOperationBytes => [179, 109, 101, 115, 115, 97, 103, 105, 110, 103, 46, 111, 112, 101, 114, 97, 116, 105, 111, 110];
 
+        // SamplingPrioritySourceBytes = MessagePack.Serialize("_dd.sampling_priority_source");
+        private static ReadOnlySpan<byte> SamplingPrioritySourceBytes => [188, 95, 100, 100, 46, 115, 97, 109, 112, 108, 105, 110, 103, 95, 112, 114, 105, 111, 114, 105, 116, 121, 95, 115, 111, 117, 114, 99, 101];
+
         // MessagingSourceNameBytes = MessagePack.Serialize("messaging.source.name");
         private static ReadOnlySpan<byte> MessagingSourceNameBytes => [181, 109, 101, 115, 115, 97, 103, 105, 110, 103, 46, 115, 111, 117, 114, 99, 101, 46, 110, 97, 109, 101];
 
@@ -54,6 +57,7 @@ namespace Datadog.Trace.Tagging
                 "component" => InstrumentationName,
                 "messaging.system" => MessagingSystem,
                 "messaging.operation" => MessagingOperation,
+                "_dd.sampling_priority_source" => SamplingPrioritySource,
                 "messaging.source.name" => MessagingSourceName,
                 "messaging.destination.name" => MessagingDestinationName,
                 "message_bus.destination" => LegacyMessageBusDestination,
@@ -73,6 +77,9 @@ namespace Datadog.Trace.Tagging
                     break;
                 case "messaging.operation": 
                     MessagingOperation = value;
+                    break;
+                case "_dd.sampling_priority_source": 
+                    SamplingPrioritySource = value;
                     break;
                 case "messaging.source.name": 
                     MessagingSourceName = value;
@@ -116,6 +123,11 @@ namespace Datadog.Trace.Tagging
             if (MessagingOperation is not null)
             {
                 processor.Process(new TagItem<string>("messaging.operation", MessagingOperation, MessagingOperationBytes));
+            }
+
+            if (SamplingPrioritySource is not null)
+            {
+                processor.Process(new TagItem<string>("_dd.sampling_priority_source", SamplingPrioritySource, SamplingPrioritySourceBytes));
             }
 
             if (MessagingSourceName is not null)
@@ -171,6 +183,13 @@ namespace Datadog.Trace.Tagging
             {
                 sb.Append("messaging.operation (tag):")
                   .Append(MessagingOperation)
+                  .Append(',');
+            }
+
+            if (SamplingPrioritySource is not null)
+            {
+                sb.Append("_dd.sampling_priority_source (tag):")
+                  .Append(SamplingPrioritySource)
                   .Append(',');
             }
 

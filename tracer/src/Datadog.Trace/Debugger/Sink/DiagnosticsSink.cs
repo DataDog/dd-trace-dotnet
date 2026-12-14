@@ -250,6 +250,7 @@ namespace Datadog.Trace.Debugger.Sink
 
         public List<ProbeStatus> GetDiagnostics()
         {
+            var serviceName = _serviceNameProvider();
             lock (_locker)
             {
                 var now = Clock.UtcNow;
@@ -286,8 +287,7 @@ namespace Datadog.Trace.Debugger.Sink
                 while (_queue.Count > 0 && counter < _batchSize)
                 {
                     var timedMessage = _queue.Dequeue();
-                    var probe = timedMessage.Message;
-                    var diagnostics = probe.DebuggerDiagnostics.Diagnostics;
+                    var diagnostics = timedMessage.Message.DebuggerDiagnostics.Diagnostics;
                     var hasCurrent = _diagnostics.TryGetValue(diagnostics.ProbeId, out var current);
                     var hasGeneration = _generations.TryGetValue(diagnostics.ProbeId, out var generation);
                     if (hasCurrent &&
@@ -302,7 +302,7 @@ namespace Datadog.Trace.Debugger.Sink
                             current.HasBeenReturned = true;
                         }
 
-                        probeStatusList.Add(probe);
+                        probeStatusList.Add(RefreshServiceName(timedMessage, serviceName));
                         if (current.RemoveAfterEmit && isCurrentMessage)
                         {
                             _diagnostics.Remove(diagnostics.ProbeId);
@@ -320,6 +320,19 @@ namespace Datadog.Trace.Debugger.Sink
                     return now - lastEmit >= _interval;
                 }
             }
+        }
+
+        private static ProbeStatus RefreshServiceName(TimedMessage timedMessage, string serviceName)
+        {
+            // The service name can change at runtime; copy instead of mutating so returned statuses stay unchanged.
+            var probe = timedMessage.Message;
+            if (!string.Equals(probe.Service, serviceName, StringComparison.Ordinal))
+            {
+                probe = probe with { Service = serviceName };
+                timedMessage.Message = probe;
+            }
+
+            return probe;
         }
 
         [TestingOnly]
@@ -354,7 +367,7 @@ namespace Datadog.Trace.Debugger.Sink
 
             public DateTime LastEmit { get; set; }
 
-            public ProbeStatus Message { get; }
+            public ProbeStatus Message { get; set; }
 
             public long Generation { get; set; }
 
