@@ -38,7 +38,6 @@ namespace debugger
         bool TryGetMetadata(const shared::WSTRING& probeId, std::shared_ptr<ProbeMetadata>& probeMetadata);
         std::set<WSTRING> GetProbeIds(ModuleID moduleId, mdMethodDef methodId);
         void CreateNewProbeIfNotExists(const shared::WSTRING& probeId);
-        bool ProbeExists(const shared::WSTRING& probeId);
         void AddMethodToProbe(const shared::WSTRING& probeId, ModuleID moduleId, mdMethodDef methodId);
         bool TryGetNextInstrumentedProbeIndex(const shared::WSTRING& probeId, const ModuleID moduleId,
                                               const mdMethodDef methodId, int& probeIndex);
@@ -46,7 +45,7 @@ namespace debugger
         bool SetErrorProbeStatus(const shared::WSTRING& probeId, const shared::WSTRING& errorMessage);
         // Lifts ERROR, otherwise final, back to INSTALLED if its message is `errorMessage`.
         bool ClearErrorProbeStatus(const shared::WSTRING& probeId, const shared::WSTRING& errorMessage);
-        // Copies the status, and the message when it is ERROR, under the lock: other threads change and free both.
+        // Copies the status, and the message when ERROR, under the lock: other threads rewrite and free the message.
         bool TryGetProbeStatus(const shared::WSTRING& probeId, ProbeStatus& status, shared::WSTRING& errorMessage);
         int RemoveProbes(const std::vector<shared::WSTRING>& probes);
         int GetInstrumentedMethodIndex(const ModuleID moduleId, const mdMethodDef methodId);

@@ -53,11 +53,6 @@
      }
  }
 
-bool debugger::ProbesMetadataTracker::ProbeExists(const shared::WSTRING& probeId)
-{
-     return _probeMetadataMap.find(probeId) != _probeMetadataMap.end();
-}
-
 void debugger::ProbesMetadataTracker::AddMethodToProbe(const shared::WSTRING& probeId, const ModuleID moduleId, const mdMethodDef methodId)
 {
      std::lock_guard lock(_probeMetadataMapMutex);

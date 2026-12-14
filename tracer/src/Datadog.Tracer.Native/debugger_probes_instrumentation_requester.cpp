@@ -896,7 +896,6 @@ int DebuggerProbesInstrumentationRequester::GetProbesStatuses(WCHAR** probeIds, 
             continue;
         }
 
-        // Managed reads these after this returns, when the tracker may have freed or changed its own strings.
         const auto probeIdCopy = CopyForManagedCaller(probeId);
         if (probeIdCopy == nullptr)
         {
