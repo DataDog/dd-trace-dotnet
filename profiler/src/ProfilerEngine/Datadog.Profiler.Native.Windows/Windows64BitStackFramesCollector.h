@@ -19,7 +19,7 @@ class IManagedThreadList;
 
 class Windows64BitStackFramesCollector : public StackFramesCollectorBase
 {
-#ifdef _WIN64
+#ifdef BIT64
 
     // ----------- 64 bit specific implementation: -----------
 
@@ -45,7 +45,7 @@ private:
     static bool TryGetThreadStackBoundaries(HANDLE threadHandle, DWORD64* pLowStackLimit, DWORD64* pHighStackLimit);
 
     static NtQueryInformationThreadDelegate_t s_ntQueryInformationThreadDelegate;
-#else // #ifdef _WIN64
+#else // #ifdef BIT64
 
     // ----------- 32 bit no-op stub implementation: -----------
     // (This collector is not meant for 32 bit builds. Use the 32 bit collector instead.)
@@ -62,7 +62,7 @@ public:
     {
     }
 
-#endif // #ifdef _WIN64
+#endif // #ifdef BIT64
 
 private:
     // ----------- Methods shared between the 64 implementation and the no-op stub used for 32 bit builds: -----------

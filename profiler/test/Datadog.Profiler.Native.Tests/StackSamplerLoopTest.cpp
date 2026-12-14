@@ -1,7 +1,7 @@
 // Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
 // This product includes software developed at Datadog, Inc. Copyright 2026 Datadog, Inc.
 
-#if defined(_WINDOWS) && defined(_WIN64)
+#if defined(_WINDOWS) && defined(BIT64)
 
 #include <atomic>
 #include <functional>

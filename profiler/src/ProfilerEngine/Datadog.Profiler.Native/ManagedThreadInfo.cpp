@@ -6,7 +6,7 @@
 
 #include <chrono>
 
-#if defined(_WINDOWS) && defined(_WIN64)
+#if defined(_WINDOWS) && defined(BIT64)
 #include "Log.h"
 #endif
 
@@ -28,7 +28,7 @@ std::uint32_t ManagedThreadInfo::GenerateProfilerThreadInfoId()
     return newId;
 }
 
-#if defined(_WINDOWS) && defined(_WIN64)
+#if defined(_WINDOWS) && defined(BIT64)
 const ManagedThreadInfo::ThreadAPI& ManagedThreadInfo::GetDefaultThreadAPI()
 {
     class Win32ThreadAPI final : public ThreadAPI
@@ -62,7 +62,7 @@ ManagedThreadInfo::ManagedThreadInfo(ThreadID clrThreadId, ICorProfilerInfo4* pC
     _deadlockTotalCount{0},
     _deadlockInPeriodCount{0},
     _deadlockDetectionPeriod{0},
-#if defined(_WINDOWS) && defined(_WIN64)
+#if defined(_WINDOWS) && defined(BIT64)
     _threadAPI{threadAPI},
 #endif
     _isThreadDestroyed{false},
@@ -79,7 +79,7 @@ ManagedThreadInfo::ManagedThreadInfo(ThreadID clrThreadId, ICorProfilerInfo4* pC
 {
 }
 
-#if defined(_WINDOWS) && defined(_WIN64)
+#if defined(_WINDOWS) && defined(BIT64)
 bool ManagedThreadInfo::Suspend()
 {
     auto handle = GetOsThreadHandle();

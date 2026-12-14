@@ -13,7 +13,7 @@
 #include "RuntimeInfoHelper.h"
 #include "shared/src/native-src/string.h"
 
-#if defined(_WINDOWS) && defined(_WIN64)
+#if defined(_WINDOWS) && defined(BIT64)
 #include "MockWindowsThread.h"
 #endif
 
@@ -174,7 +174,7 @@ TEST(ManagedThreadInfoTest, TimerCreateCpuProfilerSkipsSignalDisabledThread)
 #endif
 
 
-#if defined(_WINDOWS) && defined(_WIN64)
+#if defined(_WINDOWS) && defined(BIT64)
 class WindowsManagedThreadInfoTest : public testing::Test
 {
 protected:

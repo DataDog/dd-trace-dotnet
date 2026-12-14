@@ -48,7 +48,7 @@ enum class ContentionType {
 struct ManagedThreadInfo : public IThreadInfo
 {
 private:
-#if defined(_WINDOWS) && defined(_WIN64)
+#if defined(_WINDOWS) && defined(BIT64)
     class ThreadAPI
     {
     public:
@@ -97,7 +97,7 @@ public:
                                   std::uint64_t* deadlockDetectionsInAggregationPeriodCount,
                                   std::uint64_t* usedDeadlockDetectionsAggregationPeriodIndex) const;
 
-#if defined(_WINDOWS) && defined(_WIN64)
+#if defined(_WINDOWS) && defined(BIT64)
     bool Suspend();
     HRESULT Resume();
 #endif
@@ -176,7 +176,7 @@ private:
     std::uint64_t _deadlockInPeriodCount;
     std::uint64_t _deadlockDetectionPeriod;
 
-#if defined(_WINDOWS) && defined(_WIN64)
+#if defined(_WINDOWS) && defined(BIT64)
     const ThreadAPI& _threadAPI;
     // The handle used for the suspend increment we still need to release.
     HANDLE _suspendedThreadHandle{nullptr};

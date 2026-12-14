@@ -3,7 +3,7 @@
 
 #include "Windows64BitStackFramesCollector.h"
 
-#ifdef _WIN64
+#ifdef BIT64
 
 #include <cinttypes>
 #include <winnt.h>
@@ -13,7 +13,7 @@
 #include "StackSamplerLoopManager.h"
 #include "StackSnapshotResultBuffer.h"
 
-#endif // matches the '#ifdef _WIN64' above
+#endif // matches the '#ifdef BIT64' above
 
 // ----------- Methods shared between the 64 implementation and the no-op stub used for 32 bit builds: -----------
 void Windows64BitStackFramesCollector::SetOutputHrToLastError(uint32_t* pOutputHrCode)
@@ -40,7 +40,7 @@ void Windows64BitStackFramesCollector::SetOutputHr(HRESULT value, uint32_t* pOut
 }
 
 // ----------- 64 bit specific implementation: -----------
-#ifdef _WIN64
+#ifdef BIT64
 
 constexpr THREADINFOCLASS ThreadInfoClass_ThreadBasicInformation = static_cast<THREADINFOCLASS>(0x0);
 
@@ -341,4 +341,4 @@ void Windows64BitStackFramesCollector::ResumeTargetThreadIfRequiredImplementatio
     SetOutputHr(isTargetThreadSuspended ? pThreadInfo->Resume() : S_OK, pErrorCodeHR);
 }
 
-#endif // '#ifdef _WIN64'
+#endif // '#ifdef BIT64'
