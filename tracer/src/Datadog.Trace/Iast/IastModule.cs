@@ -709,11 +709,7 @@ internal static partial class IastModule
             return IastModuleResponse.Empty;
         }
 
-        // Resolving source info (PDB file/line) is most of the cost of a stack walk, and the dedup hash doesn't
-        // need it (Location hashes only include class and method). When deduplication is enabled, a hot sink keeps
-        // producing duplicates that are dropped, so capture the stack without source info and resolve it only once
-        // the vulnerability is kept. Without deduplication every detection is reported, and an external stack is
-        // already captured, so in those cases a single capture resolves it up front.
+        // Defer PDB lookup until deduplication accepts the vulnerability.
         var deferSourceInfo = IastSettings.DeduplicationEnabled && externalStack is null;
 
         var location = addLocation ? GetLocation(externalStack, currentSpan, needSourceInfo: !deferSourceInfo) : null;
@@ -723,15 +719,16 @@ internal static partial class IastModule
         }
 
         var evidence = new Evidence(evidenceValue, ranges);
-        var vulnerability = CreateVulnerability(vulnerabilityType, hash, in location, in evidence, integrationId);
+        var vulnerability = hash is null ?
+                                new Vulnerability(vulnerabilityType, location, evidence, integrationId) :
+                                new Vulnerability(vulnerabilityType, hash.Value, location, evidence, integrationId);
 
         if (!IastSettings.DeduplicationEnabled || HashBasedDeduplication.Instance.Add(vulnerability))
         {
             if (deferSourceInfo && location is not null)
             {
-                // keeps the identity and StackId of the location, so the hash can't change
                 location = ResolveSourceInfo(location.Value);
-                vulnerability = CreateVulnerability(vulnerabilityType, hash, in location, in evidence, integrationId);
+                vulnerability = new Vulnerability(vulnerabilityType, vulnerability.Hash, location, evidence, integrationId);
             }
 
             if (isRequest)
@@ -752,12 +749,6 @@ internal static partial class IastModule
 
         return IastModuleResponse.Empty;
     }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vulnerability CreateVulnerability(string vulnerabilityType, int? hash, in Location? location, in Evidence evidence, IntegrationId integrationId)
-        => hash is null ?
-               new Vulnerability(vulnerabilityType, location, evidence, integrationId) :
-               new Vulnerability(vulnerabilityType, hash.Value, location, evidence, integrationId);
 
     // Not inlined: StackWalker's skip count includes this method
     [MethodImpl(MethodImplOptions.NoInlining)]

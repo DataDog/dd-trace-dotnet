@@ -50,17 +50,23 @@ internal readonly struct Location
     }
 
     public Location(StackFrame? stackFrame, StackTrace? stack, string? stackId, ulong? spanId, StackFrame? identityFrame = null)
+        : this(stackFrame, stack, stackId, spanId, GetIdentityMethod(stackFrame, identityFrame))
     {
-        var method = stackFrame?.GetMethod();
-        var sourceMethod = GetSourceMethod(method);
+    }
+
+    private Location(StackFrame? stackFrame, StackTrace? stack, string? stackId, ulong? spanId, MethodBase? identityMethod)
+        : this(stackFrame, stack, stackId, spanId, identityMethod?.DeclaringType?.FullName, identityMethod?.Name)
+    {
+    }
+
+    private Location(StackFrame? stackFrame, StackTrace? stack, string? stackId, ulong? spanId, string? identityClass, string? identityMethod)
+    {
+        var sourceMethod = GetSourceMethod(stackFrame?.GetMethod());
         Class = sourceMethod?.DeclaringType?.FullName;
         Method = sourceMethod?.Name;
 
-        // the identity keeps the frame's own method, state machine included, because it is what the
-        // vulnerability hash, and so the backend, identifies the vulnerability by
-        var identityMethod = identityFrame is null || identityFrame == stackFrame ? method : identityFrame.GetMethod();
-        _identityClass = identityMethod?.DeclaringType?.FullName;
-        _identityMethod = identityMethod?.Name;
+        _identityClass = identityClass;
+        _identityMethod = identityMethod;
 
         var line = stackFrame?.GetFileLineNumber();
         Line = line > 0 ? line : null;
@@ -70,13 +76,6 @@ internal readonly struct Location
 
         _stack = stack;
         StackId = stackId;
-    }
-
-    private Location(StackFrame? stackFrame, StackTrace stack, string? stackId, ulong? spanId, string? identityClass, string? identityMethod)
-        : this(stackFrame, stack, stackId, spanId)
-    {
-        _identityClass = identityClass;
-        _identityMethod = identityMethod;
     }
 
     internal Location(string? typeName, string? methodName, int? line, ulong? spanId) // For testing purposes only
@@ -126,6 +125,9 @@ internal readonly struct Location
 
         return new Location(stackFrame, resolvedStack, StackId, SpanId, _identityClass, _identityMethod);
     }
+
+    private static MethodBase? GetIdentityMethod(StackFrame? stackFrame, StackFrame? identityFrame)
+        => identityFrame is null || identityFrame == stackFrame ? stackFrame?.GetMethod() : identityFrame.GetMethod();
 
     // The MoveNext of an async method or an iterator is reported as the method it was generated from
     private static MethodBase? GetSourceMethod(MethodBase? method)
