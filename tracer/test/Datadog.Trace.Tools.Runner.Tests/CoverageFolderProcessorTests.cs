@@ -15,11 +15,11 @@ namespace Datadog.Trace.Tools.Runner.Tests;
 public class CoverageFolderProcessorTests
 {
     /// <summary>
-    /// Verifies that an assembly that runs out of attempts while the folder is rewritten in parallel is rewritten again
+    /// Verifies that an assembly that fails with an IOException while the folder is rewritten in parallel is rewritten again
     /// once every other assembly of the folder is done.
     /// </summary>
     [Fact]
-    public void AssemblyThatRunsOutOfParallelAttemptsIsRewrittenAfterTheOthers()
+    public void AssemblyThatFailsWithAnIOExceptionIsRewrittenAfterTheOthers()
     {
         using var folder = AssemblyFolder.Create("First", "Locked", "Second");
         var lockedAssembly = folder.GetAssemblyPath("Locked");
@@ -53,7 +53,7 @@ public class CoverageFolderProcessorTests
 
     /// <summary>
     /// Verifies that an assembly whose attempts keep failing is reported once, with the failure of every attempt, and that
-    /// the final pass waits longer between its attempts.
+    /// the final pass waits longer before each round.
     /// </summary>
     [Fact]
     public void AssemblyThatKeepsFailingIsReportedOnceWithEveryAttempt()
@@ -71,13 +71,47 @@ public class CoverageFolderProcessorTests
             waits.Add);
 
         processed.Should().Be(0);
-        attempts.Should().Be(6);
-        waits.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
+        attempts.Should().Be(4);
+        waits.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
         logger.Errors.Should().ContainSingle()
               .Which.Should().BeOfType<AggregateException>()
               .Which.InnerExceptions.Should().HaveCount(attempts).And.AllBeOfType<IOException>();
         logger.ErrorTexts.Should().ContainSingle()
-              .Which.Should().Contain(Path.Combine(folder.Path, "Locked.dll")).And.Contain("6 attempts");
+              .Which.Should().Contain(Path.Combine(folder.Path, "Locked.dll")).And.Contain("4 attempts");
+    }
+
+    /// <summary>
+    /// Verifies that the retry waits apply once per round of the final pass, so they don't add up with the number of
+    /// assemblies that keep failing, and that the parallel pass doesn't wait.
+    /// </summary>
+    [Fact]
+    public void RetryWaitsDoNotGrowWithTheNumberOfFailingAssemblies()
+    {
+        using var folder = AssemblyFolder.Create("First", "Second", "Third");
+        var waits = new List<TimeSpan>();
+        var attempts = new Dictionary<string, int>();
+        var logger = new RecordingLogger();
+
+        var processed = CoverageFolderProcessor.ProcessFolder(
+            folder.Path,
+            SearchOption.TopDirectoryOnly,
+            logger,
+            file =>
+            {
+                lock (attempts)
+                {
+                    var name = Path.GetFileNameWithoutExtension(file);
+                    attempts[name] = attempts.TryGetValue(name, out var count) ? count + 1 : 1;
+                }
+
+                throw new IOException($"Can't access {file}");
+            },
+            waits.Add);
+
+        processed.Should().Be(0);
+        waits.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
+        attempts.Should().HaveCount(3).And.OnlyContain(entry => entry.Value == 4);
+        logger.Errors.Should().HaveCount(3);
     }
 
     private sealed class RecordingLogger : ICollectorLogger

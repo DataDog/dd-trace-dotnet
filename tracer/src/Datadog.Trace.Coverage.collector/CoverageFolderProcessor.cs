@@ -26,14 +26,10 @@ namespace Datadog.Trace.Coverage.Collector;
 internal static class CoverageFolderProcessor
 {
     /// <summary>
-    /// Waits between the attempts of an assembly that fails with an <see cref="IOException"/> while the folder is rewritten in parallel.
+    /// Waits before the second and later rounds of the final pass, which retries the assemblies that failed with an
+    /// <see cref="IOException"/>. Each wait applies once per round, whatever the number of assemblies left.
     /// </summary>
-    private static readonly TimeSpan[] ParallelRetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)];
-
-    /// <summary>
-    /// Waits between the attempts of the final pass, which rewrites the assemblies that ran out of parallel attempts one at a time.
-    /// </summary>
-    private static readonly TimeSpan[] SequentialRetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)];
+    private static readonly TimeSpan[] RetryRoundDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)];
 
     /// <summary>
     /// Rewrites every assembly with symbols in the folder, copies <c>Datadog.Trace.dll</c> next to them and adds it to the <c>deps.json</c> files.
@@ -56,7 +52,7 @@ internal static class CoverageFolderProcessor
     {
         var processedDirectories = new HashSet<string>();
         var numAssemblies = 0;
-        var outOfAttempts = new ConcurrentDictionary<string, List<Exception>>(StringComparer.Ordinal);
+        var toRetry = new ConcurrentDictionary<string, List<Exception>>(StringComparer.Ordinal);
         var tracerAssemblyName = typeof(Tracer).Assembly.GetName().Name;
 
         // Bounding the parallelism keeps the thread pool from adding workers while the current ones wait on a locked
@@ -78,29 +74,48 @@ internal static class CoverageFolderProcessor
                 {
                     if (File.Exists(Path.Combine(path, fileWithoutExtension + ".pdb")) || File.Exists(Path.Combine(path, fileWithoutExtension + ".PDB")))
                     {
-                        List<Exception>? ioExceptions = null;
-                        if (!TryRewrite(file, ParallelRetryDelays, ref ioExceptions))
+                        if (TryRewrite(file) is { } ioException)
                         {
                             logger?.Debug($"Rewriting {file} again after the other assemblies of the folder.");
-                            outOfAttempts[file] = ioExceptions!;
+                            toRetry[file] = [ioException];
                         }
                     }
                 }
             });
 
-        // No other rewrite runs in this process during this pass, so the path locks can't make an assembly wait. What
-        // remains are IOExceptions from outside the collector, such as another process using the file.
-        foreach (var entry in outOfAttempts.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        // No other rewrite runs in this process from here on, so the path locks can't make an assembly wait. What remains
+        // are IOExceptions from outside the collector, such as another process using the file. Each round retries every
+        // assembly left once, and the waits go between rounds, so they don't add up with the number of failing assemblies.
+        var pending = toRetry.OrderBy(entry => entry.Key, StringComparer.Ordinal).ToList();
+        for (var round = 0; pending.Count > 0; round++)
         {
-            var ioExceptions = entry.Value;
-            if (TryRewrite(entry.Key, SequentialRetryDelays, ref ioExceptions))
+            if (round > 0)
             {
-                logger?.Debug($"Retried {entry.Key} after the other assemblies of the folder.");
+                wait(RetryRoundDelays[round - 1]);
             }
-            else
+
+            var stillFailing = new List<KeyValuePair<string, List<Exception>>>();
+            foreach (var entry in pending)
             {
-                logger?.Error(new AggregateException(ioExceptions!), $"Couldn't rewrite {entry.Key} for code coverage after {ioExceptions!.Count.ToString(CultureInfo.InvariantCulture)} attempts.");
+                if (TryRewrite(entry.Key) is not { } ioException)
+                {
+                    logger?.Debug($"Retried {entry.Key} after the other assemblies of the folder.");
+                    continue;
+                }
+
+                var ioExceptions = entry.Value;
+                ioExceptions.Add(ioException);
+                if (round < RetryRoundDelays.Length)
+                {
+                    stillFailing.Add(entry);
+                }
+                else
+                {
+                    logger?.Error(new AggregateException(ioExceptions), $"Couldn't rewrite {entry.Key} for code coverage after {ioExceptions.Count.ToString(CultureInfo.InvariantCulture)} attempts.");
+                }
             }
+
+            pending = stillFailing;
         }
 
         // Add Datadog.Trace dependency to the deps.json
@@ -175,55 +190,46 @@ internal static class CoverageFolderProcessor
 
         return numAssemblies;
 
-        // Returns false when the last attempt failed with an IOException; the assembly is done otherwise, either rewritten,
-        // skipped, or failed with an error that another attempt wouldn't fix, which is logged.
-        bool TryRewrite(string file, TimeSpan[] retryDelays, ref List<Exception>? ioExceptions)
+        // Rewrites the assembly once. Returns the IOException of a failed attempt, which another attempt may fix; the assembly
+        // is done otherwise, either rewritten, skipped, or failed with an error that another attempt wouldn't fix, which is logged.
+        IOException? TryRewrite(string file)
         {
-            for (var attempt = 0; ; attempt++)
+            try
             {
-                try
+                if (rewriteAssembly(file))
                 {
-                    if (rewriteAssembly(file))
+                    lock (processedDirectories)
                     {
-                        lock (processedDirectories)
-                        {
-                            processedDirectories.Add(Path.GetDirectoryName(file) ?? string.Empty);
-                        }
+                        processedDirectories.Add(Path.GetDirectoryName(file) ?? string.Empty);
                     }
+                }
 
-                    Interlocked.Increment(ref numAssemblies);
-                    return true;
-                }
-                catch (PdbNotFoundException)
-                {
-                    // If the PDB file was not found, we skip the assembly without throwing error.
-                    logger?.Debug($"{nameof(PdbNotFoundException)} processing file: {file}");
-                    return true;
-                }
-                catch (BadImageFormatException)
-                {
-                    // If the Assembly has not the correct format (eg. native dll / exe)
-                    // We skip processing the assembly.
-                    logger?.Debug($"{nameof(BadImageFormatException)} processing file: {file}");
-                    return true;
-                }
-                catch (IOException ioException)
-                {
-                    // We do retries if we have an IOException, for cases like a path lock that timed out or
-                    // `The process cannot access the file 'file path' because it is being used by another process`.
-                    (ioExceptions ??= []).Add(ioException);
-                    if (attempt >= retryDelays.Length)
-                    {
-                        return false;
-                    }
-
-                    wait(retryDelays[attempt]);
-                }
-                catch (Exception ex)
-                {
-                    logger?.Error(ex);
-                    return true;
-                }
+                Interlocked.Increment(ref numAssemblies);
+                return null;
+            }
+            catch (PdbNotFoundException)
+            {
+                // If the PDB file was not found, we skip the assembly without throwing error.
+                logger?.Debug($"{nameof(PdbNotFoundException)} processing file: {file}");
+                return null;
+            }
+            catch (BadImageFormatException)
+            {
+                // If the Assembly has not the correct format (eg. native dll / exe)
+                // We skip processing the assembly.
+                logger?.Debug($"{nameof(BadImageFormatException)} processing file: {file}");
+                return null;
+            }
+            catch (IOException ioException)
+            {
+                // Retried for cases like a path lock that timed out or
+                // `The process cannot access the file 'file path' because it is being used by another process`.
+                return ioException;
+            }
+            catch (Exception ex)
+            {
+                logger?.Error(ex);
+                return null;
             }
         }
     }
