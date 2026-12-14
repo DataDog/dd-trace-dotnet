@@ -53,11 +53,12 @@ internal class CreatedumpCommand : Command
         this.SetHandler(Execute);
     }
 
-    internal static bool ParseArguments(string[] arguments, out int pid, out int? signal, out int? signalCode, out int? crashThread, out uint? nativeExceptionCode)
+    internal static bool ParseArguments(string[] arguments, out int pid, out int? signal, out int? signalCode, out ulong? signalAddress, out int? crashThread, out uint? nativeExceptionCode)
     {
         pid = default;
         signal = default;
         signalCode = default;
+        signalAddress = default;
         crashThread = default;
         nativeExceptionCode = default;
 
@@ -177,6 +178,12 @@ internal class CreatedumpCommand : Command
         if (parsedArguments.TryGetValue("--code", out var rawCode) && int.TryParseInvariant(rawCode, out var signalCodeValue))
         {
             signalCode = signalCodeValue;
+        }
+
+        // The CLR passes si_addr as a signed 64-bit integer, since .NET 6.0.16, 7.0.5 and 8.0
+        if (parsedArguments.TryGetValue("--address", out var rawAddress) && long.TryParseInvariant(rawAddress, out var signalAddressValue))
+        {
+            signalAddress = unchecked((ulong)signalAddressValue);
         }
 
         if (parsedArguments.TryGetValue("--crashthread", out var rawCrashthread) && int.TryParseInvariant(rawCrashthread, out var crashThreadValue))
@@ -659,9 +666,9 @@ internal class CreatedumpCommand : Command
 
         try
         {
-            if (ParseArguments(allArguments, out var pid, out var signal, out var signalCode, out var crashThread, out var nativeExceptionCode))
+            if (ParseArguments(allArguments, out var pid, out var signal, out var signalCode, out var signalAddress, out var crashThread, out var nativeExceptionCode))
             {
-                GenerateCrashReport(pid, signal, signalCode, crashThread, nativeExceptionCode);
+                GenerateCrashReport(pid, signal, signalCode, signalAddress, crashThread, nativeExceptionCode);
             }
             else
             {
@@ -711,9 +718,9 @@ internal class CreatedumpCommand : Command
         DebugPrint("dd-dotnet exited normally");
     }
 
-    private unsafe void GenerateCrashReport(int pid, int? signal, int? signalCode, int? crashThread, uint? nativeExceptionCode)
+    private unsafe void GenerateCrashReport(int pid, int? signal, int? signalCode, ulong? signalAddress, int? crashThread, uint? nativeExceptionCode)
     {
-        DebugPrint(StringUtil.Invariant($"Generating crash report for pid {pid} (signal: {signal}, signal code: {signalCode}, crashing thread id: {crashThread}, native exception code: {(nativeExceptionCode.HasValue ? $"0x{nativeExceptionCode.Value:X}" : "null")})"));
+        DebugPrint(StringUtil.Invariant($"Generating crash report for pid {pid} (signal: {signal}, signal code: {signalCode}, signal address: {(signalAddress.HasValue ? $"0x{signalAddress.Value:X}" : "null")}, crashing thread id: {crashThread}, native exception code: {(nativeExceptionCode.HasValue ? $"0x{nativeExceptionCode.Value:X}" : "null")})"));
 
         var extension = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "dll" : "so";
         var profilerLibrary = $"Datadog.Profiler.Native.{extension}";
@@ -915,7 +922,7 @@ internal class CreatedumpCommand : Command
         if (signal.HasValue)
         {
             DebugPrint("Adding signal information to the crash report");
-            _ = SetSignal(crashReport, signal.Value, signalCode);
+            _ = SetSignal(crashReport, signal.Value, signalCode, signalAddress);
         }
 
         DebugPrint("Setting crash report metadata");
@@ -1000,12 +1007,13 @@ internal class CreatedumpCommand : Command
         return StringUtil.Invariant($"unspecified error: {exception.NativeErrorCode}");
     }
 
-    private bool SetSignal(ICrashReport crashReport, int signal, int? signalCode)
+    private unsafe bool SetSignal(ICrashReport crashReport, int signal, int? signalCode, ulong? signalAddress)
     {
         try
         {
             int code = signalCode ?? InvalidSignalCode;
-            crashReport.SetSignalInfo(signal, code);
+            var address = signalAddress.GetValueOrDefault();
+            crashReport.SetSignalInfo(signal, code, signalAddress.HasValue ? &address : null);
         }
         catch (Win32Exception ex)
         {
