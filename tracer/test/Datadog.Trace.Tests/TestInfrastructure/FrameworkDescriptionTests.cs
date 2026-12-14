@@ -5,6 +5,8 @@
 
 using System;
 using System.IO;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 using Datadog.Trace.TestHelpers;
 using FluentAssertions;
@@ -15,6 +17,48 @@ namespace Datadog.Trace.Tests;
 
 public class FrameworkDescriptionTests
 {
+#if NETFRAMEWORK || NET5_0_OR_GREATER
+    [Fact]
+    public void RuntimeFileVersion_IsCoreLibraryFileVersion()
+    {
+        var fileVersion = typeof(object).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
+
+        FrameworkDescription.Create().RuntimeFileVersion.Should().NotBeNullOrEmpty().And.Be(fileVersion);
+    }
+#else
+    [Fact]
+    public void RuntimeFileVersion_FallsBackToProductVersion_OnNetCore2And3()
+    {
+        var description = FrameworkDescription.Create();
+
+        description.RuntimeFileVersion.Should().Be(description.ProductVersion);
+    }
+#endif
+
+    [Theory]
+#if NETFRAMEWORK
+    [InlineData("4.8.9366.0", 4, "4.8.9366.0")]
+    [InlineData("4.8.9366.0", 99, "fallback")]
+#else
+    [InlineData("8.0.1124.51707", 8, "8.0.1124.51707")]
+    [InlineData("8.0.1124.51707", 99, "fallback")]
+    [InlineData("4.700.20.56602", 3, "fallback")]
+    [InlineData("4.6.27817.01", 4, "fallback")]
+#endif
+    [InlineData(null, 4, "fallback")]
+    [InlineData(null, 8, "fallback")]
+    public void GetRuntimeFileVersion_ReturnsFileVersionOnlyWhenItIdentifiesTheRuntime(string fileVersion, int runtimeMajor, string expected)
+    {
+        var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("CoreLibStub"), AssemblyBuilderAccess.Run);
+        if (fileVersion is not null)
+        {
+            var ctor = typeof(AssemblyFileVersionAttribute).GetConstructor([typeof(string)]);
+            assembly.SetCustomAttribute(new CustomAttributeBuilder(ctor, [fileVersion]));
+        }
+
+        FrameworkDescription.GetRuntimeFileVersion(assembly, new Version(runtimeMajor, 0), "fallback").Should().Be(expected);
+    }
+
 #if NETFRAMEWORK
     [SkippableFact]
     public void Windows_GivesExpectedValues()

@@ -4,17 +4,23 @@
 #pragma once
 
 #include "gmock/gmock.h"
+#include "gtest/gtest.h"
 
 #include "cor.h"
 #include "corprof.h"
 
 #include <atomic>
 
-// Mock ICorProfilerInfo9 with the methods that ManagedCodeCache actually uses
+// Mock ICorProfilerInfo9 with the methods that ManagedCodeCache actually uses.
+// Lifetime is owned by the test (stack or std::unique_ptr), never by COM Release():
+// _refCount starts at 1 for the test's own root reference, and any consumer AddRef()
+// must be balanced by a matching Release() before destruction.
 class MockProfilerInfo : public ICorProfilerInfo9 {
 public:
     MockProfilerInfo() = default;
-    virtual ~MockProfilerInfo() = default;
+    virtual ~MockProfilerInfo() {
+        EXPECT_EQ(_refCount.load(), 1u) << "MockProfilerInfo destroyed with unbalanced COM AddRef/Release";
+    }
 
     // IUnknown
     STDMETHOD(QueryInterface)(REFIID riid, void** ppvObject) override {
@@ -29,7 +35,7 @@ public:
     STDMETHOD_(ULONG, AddRef)() override { return ++_refCount; }
     STDMETHOD_(ULONG, Release)() override {
         ULONG count = --_refCount;
-        if (count == 0) delete this;
+        EXPECT_GE(count, 1u) << "MockProfilerInfo over-released";
         return count;
     }
 

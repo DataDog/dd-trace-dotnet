@@ -68,6 +68,8 @@ add_executable(${TEST_EXECUTABLE_NAME}
     ../../src/ProfilerEngine/Datadog.Profiler.Native.Linux/OsSpecificApi.cpp
 )
 
+target_compile_options(Datadog.Profiler.Native.Tests PRIVATE -Wc++20-extensions)
+
 # Define directories includes
 target_include_directories(${TEST_EXECUTABLE_NAME}
     PUBLIC ../../src/ProfilerEngine/Datadog.Profiler.Native
@@ -95,7 +97,6 @@ target_link_libraries(${TEST_EXECUTABLE_NAME}
   -static-libgcc
   -static-libstdc++
   ${DD_CXX_FILESYSTEM_LIBRARIES}
-  -Wc++20-extensions
 )
 
 gtest_discover_tests(${TEST_EXECUTABLE_NAME})

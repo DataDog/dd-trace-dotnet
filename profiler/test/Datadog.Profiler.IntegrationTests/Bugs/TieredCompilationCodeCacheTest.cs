@@ -64,6 +64,13 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
             var runner = app.CreateRunner(_output, commandLine: ScenarioTieredCompilation, enableTracer: true);
             ConfigureTieredCpuCodeCacheRun(runner);
 
+            // EnvironmentHelper enables DD_TRACE_DEBUG=1 by default. Because all three tiered methods are
+            // [Trace]-annotated and called repeatedly during WarmUpToTier1, synchronous debug logging on every
+            // span pushes hundreds of Serilog/formatting/IO methods past TC_CallCountThreshold=30 into CoreCLR's
+            // single FIFO background Tiered JIT queue, starving Tier-1 promotion of the target call chain on
+            // slower runners (e.g. Windows x86). CallTarget ReJIT and span emission remain verified via MockDatadogAgent.
+            runner.Environment.SetVariable("DD_TRACE_DEBUG", "0");
+
             using var agent = MockDatadogAgent.CreateHttpAgent(runner.XUnitLogger);
             var spanResources = new ConcurrentBag<string>();
             agent.TracerRequestReceived += (_, ctx) =>
@@ -99,6 +106,12 @@ namespace Datadog.Profiler.IntegrationTests.Bugs
             runner.Environment.SetVariable("DOTNET_TC_CallCountThreshold", "30");
             runner.Environment.SetVariable("COMPlus_TC_QuickJitForLoops", "1");
             runner.Environment.SetVariable("DOTNET_TC_QuickJitForLoops", "1");
+
+            // By default, call counting starts only after 100ms without new tier-0 JIT activity.
+            // Background code (for example the tracer) can keep resetting this delay, so the methods
+            // never reach Tier 1 during the warmup. Disable the delay so the promotion does not depend on that activity.
+            runner.Environment.SetVariable("COMPlus_TC_CallCountingDelayMs", "0");
+            runner.Environment.SetVariable("DOTNET_TC_CallCountingDelayMs", "0");
         }
 
         private static void AssertTier1StackResolved(ProfilerTestRun run)

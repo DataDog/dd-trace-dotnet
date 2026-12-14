@@ -6,7 +6,6 @@
 #nullable enable
 using System;
 using System.Net;
-using System.Text.RegularExpressions;
 using System.Threading;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
@@ -219,21 +218,34 @@ internal sealed class TestOptimizationTracerManagement : ITestOptimizationTracer
             return string.Empty;
         }
 
-        if (repository.EndsWith('/') || repository.EndsWith('\\'))
+        var name = repository.AsSpan().TrimEnd();
+        if (name.Length > 0 && name[name.Length - 1] is '/' or '\\')
         {
-            repository = repository.Substring(0, repository.Length - 1);
+            name = name.Slice(0, name.Length - 1);
         }
+
+        // The repository name is the trailing run of [a-zA-Z0-9-_.] characters
+        var nameStart = name.Length;
+        while (nameStart > 0)
+        {
+            var c = name[nameStart - 1];
+            if (!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.'))
+            {
+                break;
+            }
+
+            nameStart--;
+        }
+
+        name = name.Slice(nameStart);
 
         const string gitSuffix = ".git";
-        var regex = new Regex(@"[/\\]?([a-zA-Z0-9\-_.]*)$");
-        var match = regex.Match(repository);
-        if (match is { Success: true, Groups.Count: > 1 })
+        if (name.EndsWith(gitSuffix.AsSpan(), StringComparison.Ordinal))
         {
-            var repoName = match.Groups[1].Value;
-            return repoName.EndsWithOrdinal(gitSuffix) ? repoName.Substring(0, repoName.Length - gitSuffix.Length) : repoName;
+            name = name.Slice(0, name.Length - gitSuffix.Length);
         }
 
-        return string.Empty;
+        return name.ToString();
     }
 
     private sealed class DiscoveryAgentConfigurationCallback

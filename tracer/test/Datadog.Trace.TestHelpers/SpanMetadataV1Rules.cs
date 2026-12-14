@@ -228,6 +228,7 @@ namespace Datadog.Trace.TestHelpers
                 .Matches("component", "AzureServiceBus")
                 .IfPresentMatches("kind", "consumer")
                 .IsOptional("_dd.base_service")
+                .IfPresentMatches("_dd.sampling_priority_source", "span_link")
                 .IsOptional("_dd.tags.process")
                 .IsOptional("_dd.svc_src")
                 .Matches("span.kind", "consumer"));
@@ -402,6 +403,7 @@ namespace Datadog.Trace.TestHelpers
                 .Matches("component", "AzureEventHubs")
                 .IfPresentMatches("kind", "consumer")
                 .IsOptional("_dd.base_service")
+                .IfPresentMatches("_dd.sampling_priority_source", "span_link")
                 .IsOptional("_dd.tags.process")
                 .IsOptional("_dd.svc_src")
                 .Matches("span.kind", "consumer"));
@@ -439,6 +441,7 @@ namespace Datadog.Trace.TestHelpers
                 .IsOptional("messaging.message_id")
                 .Matches("component", "AzureEventGrid")
                 .IsOptional("_dd.base_service")
+                .IfPresentMatches("_dd.sampling_priority_source", "span_link")
                 .IsOptional("_dd.tags.process")
                 .IsOptional("_dd.svc_src")
                 .Matches("span.kind", "consumer"));

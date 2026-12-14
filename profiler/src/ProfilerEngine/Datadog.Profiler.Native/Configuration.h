@@ -160,7 +160,6 @@ private:
     static std::chrono::milliseconds const DefaultLibrariesInfoCacheStartTimeout;
     static std::chrono::milliseconds const DefaultWatcherStartTimeout;
 
-    bool _isProfilingEnabled;
     bool _isCpuProfilingEnabled;
     bool _isWallTimeProfilingEnabled;
     bool _isExceptionProfilingEnabled;

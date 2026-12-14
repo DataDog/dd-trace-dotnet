@@ -52,13 +52,30 @@
  *     so they are ABI-identical to off64_t / struct stat64; we only forward the
  *     argument through, never dereference it. This avoids depending on
  *     struct stat64 / off64_t, which recent musl no longer provides.
- *   - dlsym(RTLD_NEXT, "open64") resolves the real *64 symbol on glibc. On a
- *     musl host these wrappers are simply never called (musl callers reference
- *     the base symbol), so the unused dlsym result is harmless.
+ *   - dlsym(RTLD_NEXT, "open64") resolves the real *64 symbol on glibc. musl
+ *     callers reference the base symbol, but glibc-built libraries loaded on
+ *     musl call these wrappers: see __dd_dlsym_next below.
  *
  * The same reasoning applies to the fortified (_FORTIFY_SOURCE) entry points
  * (__read_chk, __open_2, ...) defined at the bottom of this file.
  */
+
+/*
+ * musl after 1.2.4 (Alpine >= 3.19) no longer exports the *64 symbols, so
+ * dlsym(RTLD_NEXT, "open64") returns NULL there. A glibc-built library loaded
+ * on musl (e.g. the System.Data.SQLite native library) still references them
+ * and binds to our wrappers: fall back to the base symbol (already 64-bit on
+ * our targets) instead of calling NULL.
+ */
+static void* __dd_dlsym_next(const char* name, const char* fallback)
+{
+    void* symbol = __dd_dlsym(RTLD_NEXT, name);
+    if (symbol == NULL && fallback != NULL)
+    {
+        symbol = __dd_dlsym(RTLD_NEXT, fallback);
+    }
+    return symbol;
+}
 
 #define WRAPPED_FUNCTION(return_type, name, parameters)                           \
     static return_type (*__dd_real_##name)(END(PARAMS_LOOP_0 parameters)) = NULL; \
@@ -90,33 +107,34 @@
  * Same as WRAPPED_FUNCTION but the exported symbol name (asmname, a string
  * literal) is decoupled from the C identifier (cname). Used for the *64 LFS
  * aliases so the exported name bypasses musl header macros -- see the file
- * header comment.
+ * header comment. fallback is the symbol to use when asmname is missing (the
+ * base symbol on musl), or NULL.
  */
-#define WRAPPED_FUNCTION_RENAMED(return_type, asmname, cname, parameters)           \
+#define WRAPPED_FUNCTION_RENAMED(return_type, asmname, fallback, cname, parameters) \
     static return_type (*__dd_real_##cname)(END(PARAMS_LOOP_0 parameters)) = NULL;  \
-                                                                                   \
-    return_type cname(END(PARAMS_LOOP_0 parameters)) __asm__(asmname);             \
-    return_type cname(END(PARAMS_LOOP_0 parameters))                               \
-    {                                                                              \
-        if (__dd_real_##cname == NULL)                                             \
-        {                                                                          \
-            __dd_real_##cname = __dd_dlsym(RTLD_NEXT, asmname);                     \
-        }                                                                          \
-        volatile int interrupted_by_profiler = 0;                                  \
-        __dd_set_shared_memory(&interrupted_by_profiler);                          \
-        return_type rc;                                                            \
-        do                                                                         \
-        {                                                                          \
-            interrupted_by_profiler = 0;                                           \
-            rc = __dd_real_##cname(END(VAR_LOOP_0 parameters));                    \
-        } while (is_interrupted_by_profiler(rc, errno, interrupted_by_profiler));  \
-        __dd_set_shared_memory(NULL);                                              \
-        return rc;                                                                 \
-    }                                                                              \
-    static void load_symbols_##cname() __attribute__((constructor));               \
-    void load_symbols_##cname()                                                    \
-    {                                                                              \
-        __dd_real_##cname = __dd_dlsym(RTLD_NEXT, asmname);                         \
+                                                                                    \
+    return_type cname(END(PARAMS_LOOP_0 parameters)) __asm__(asmname);              \
+    return_type cname(END(PARAMS_LOOP_0 parameters))                                \
+    {                                                                               \
+        if (__dd_real_##cname == NULL)                                              \
+        {                                                                           \
+            __dd_real_##cname = __dd_dlsym_next(asmname, fallback);                 \
+        }                                                                           \
+        volatile int interrupted_by_profiler = 0;                                   \
+        __dd_set_shared_memory(&interrupted_by_profiler);                           \
+        return_type rc;                                                             \
+        do                                                                          \
+        {                                                                           \
+            interrupted_by_profiler = 0;                                            \
+            rc = __dd_real_##cname(END(VAR_LOOP_0 parameters));                     \
+        } while (is_interrupted_by_profiler(rc, errno, interrupted_by_profiler));   \
+        __dd_set_shared_memory(NULL);                                               \
+        return rc;                                                                  \
+    }                                                                               \
+    static void load_symbols_##cname() __attribute__((constructor));                \
+    void load_symbols_##cname()                                                     \
+    {                                                                               \
+        __dd_real_##cname = __dd_dlsym_next(asmname, fallback);                     \
     }
 
 /* Non-variadic wrappers */
@@ -142,7 +160,8 @@ WRAPPED_FUNCTION(int, fstat, (int, fd)(struct stat*, buf))
  * in the header that call __xstat/__lxstat/__fxstat/__fxstatat with a version
  * argument. Applications compiled against older glibc will call __xstat, not stat.
  * We wrap both unconditionally since this is a universal binary used on both
- * glibc and musl. On musl, these symbols are never called (apps use stat directly).
+ * glibc and musl. On musl, musl-built apps use stat directly, but the *64
+ * wrappers below fall back to the real ones (see __dd_dlsym_next).
  */
 WRAPPED_FUNCTION(int, __xstat, (int, ver)(const char*, pathname)(struct stat*, buf))
 WRAPPED_FUNCTION(int, __lxstat, (int, ver)(const char*, pathname)(struct stat*, buf))
@@ -157,13 +176,13 @@ WRAPPED_FUNCTION(int, __fxstatat, (int, ver)(int, dirfd)(const char*, pathname)(
  * targets) and force the exported name via __asm__ so the universal binary works
  * on both glibc and musl.
  */
-WRAPPED_FUNCTION_RENAMED(ssize_t, "pread64", __dd_pread64, (int, fd)(void*, buf)(size_t, count)(off_t, offset))
-WRAPPED_FUNCTION_RENAMED(ssize_t, "pwrite64", __dd_pwrite64, (int, fd)(const void*, buf)(size_t, count)(off_t, offset))
+WRAPPED_FUNCTION_RENAMED(ssize_t, "pread64", "pread", __dd_pread64, (int, fd)(void*, buf)(size_t, count)(off_t, offset))
+WRAPPED_FUNCTION_RENAMED(ssize_t, "pwrite64", "pwrite", __dd_pwrite64, (int, fd)(const void*, buf)(size_t, count)(off_t, offset))
 
-WRAPPED_FUNCTION_RENAMED(int, "__xstat64", __dd_xstat64, (int, ver)(const char*, pathname)(struct stat*, buf))
-WRAPPED_FUNCTION_RENAMED(int, "__lxstat64", __dd_lxstat64, (int, ver)(const char*, pathname)(struct stat*, buf))
-WRAPPED_FUNCTION_RENAMED(int, "__fxstat64", __dd_fxstat64, (int, ver)(int, fd)(struct stat*, buf))
-WRAPPED_FUNCTION_RENAMED(int, "__fxstatat64", __dd_fxstatat64, (int, ver)(int, dirfd)(const char*, pathname)(struct stat*, buf)(int, flags))
+WRAPPED_FUNCTION_RENAMED(int, "__xstat64", "__xstat", __dd_xstat64, (int, ver)(const char*, pathname)(struct stat*, buf))
+WRAPPED_FUNCTION_RENAMED(int, "__lxstat64", "__lxstat", __dd_lxstat64, (int, ver)(const char*, pathname)(struct stat*, buf))
+WRAPPED_FUNCTION_RENAMED(int, "__fxstat64", "__fxstat", __dd_fxstat64, (int, ver)(int, fd)(struct stat*, buf))
+WRAPPED_FUNCTION_RENAMED(int, "__fxstatat64", "__fxstatat", __dd_fxstatat64, (int, ver)(int, dirfd)(const char*, pathname)(struct stat*, buf)(int, flags))
 
 /*
  * open/openat are variadic (optional mode_t argument when O_CREAT or O_TMPFILE
@@ -281,7 +300,7 @@ static int (*__dd_real_open64)(const char*, int, mode_t) = NULL;
 static void load_symbols_open64() __attribute__((constructor));
 void load_symbols_open64()
 {
-    __dd_real_open64 = __dd_dlsym(RTLD_NEXT, "open64");
+    __dd_real_open64 = __dd_dlsym_next("open64", "open");
 }
 
 int __dd_open64(const char* pathname, int flags, ...) __asm__("open64");
@@ -289,7 +308,7 @@ int __dd_open64(const char* pathname, int flags, ...)
 {
     if (__dd_real_open64 == NULL)
     {
-        __dd_real_open64 = __dd_dlsym(RTLD_NEXT, "open64");
+        __dd_real_open64 = __dd_dlsym_next("open64", "open");
     }
 
     mode_t mode = 0;
@@ -318,7 +337,7 @@ static int (*__dd_real_openat64)(int, const char*, int, mode_t) = NULL;
 static void load_symbols_openat64() __attribute__((constructor));
 void load_symbols_openat64()
 {
-    __dd_real_openat64 = __dd_dlsym(RTLD_NEXT, "openat64");
+    __dd_real_openat64 = __dd_dlsym_next("openat64", "openat");
 }
 
 int __dd_openat64(int dirfd, const char* pathname, int flags, ...) __asm__("openat64");
@@ -326,7 +345,7 @@ int __dd_openat64(int dirfd, const char* pathname, int flags, ...)
 {
     if (__dd_real_openat64 == NULL)
     {
-        __dd_real_openat64 = __dd_dlsym(RTLD_NEXT, "openat64");
+        __dd_real_openat64 = __dd_dlsym_next("openat64", "openat");
     }
 
     mode_t mode = 0;
@@ -368,16 +387,17 @@ int __dd_openat64(int dirfd, const char* pathname, int flags, ...)
  *   - __open_2 / __openat_2 are the non-variadic fortified forms used when no
  *     mode argument is passed; glibc itself aborts if a mode would be required,
  *     so we simply forward (no va_arg handling needed).
- *   - These symbols only exist on glibc; on musl they are never referenced, but
- *     we export them unconditionally (the universal binary is built on musl) via
- *     the __asm__ rename so glibc consumers are covered. pread64 uses off_t,
- *     which is ABI-identical to off64_t on our 64-bit targets.
+ *   - These symbols only exist on glibc. On musl there is no fallback, so a
+ *     glibc-built caller would still call NULL there. We export them
+ *     unconditionally (the universal binary is built on musl) via the __asm__
+ *     rename so glibc consumers are covered. pread64 uses off_t, which is
+ *     ABI-identical to off64_t on our 64-bit targets.
  */
-WRAPPED_FUNCTION_RENAMED(ssize_t, "__read_chk", __dd_read_chk, (int, fd)(void*, buf)(size_t, nbytes)(size_t, buflen))
-WRAPPED_FUNCTION_RENAMED(ssize_t, "__pread_chk", __dd_pread_chk, (int, fd)(void*, buf)(size_t, nbytes)(off_t, offset)(size_t, buflen))
-WRAPPED_FUNCTION_RENAMED(ssize_t, "__pread64_chk", __dd_pread64_chk, (int, fd)(void*, buf)(size_t, nbytes)(off_t, offset)(size_t, buflen))
+WRAPPED_FUNCTION_RENAMED(ssize_t, "__read_chk", NULL, __dd_read_chk, (int, fd)(void*, buf)(size_t, nbytes)(size_t, buflen))
+WRAPPED_FUNCTION_RENAMED(ssize_t, "__pread_chk", NULL, __dd_pread_chk, (int, fd)(void*, buf)(size_t, nbytes)(off_t, offset)(size_t, buflen))
+WRAPPED_FUNCTION_RENAMED(ssize_t, "__pread64_chk", NULL, __dd_pread64_chk, (int, fd)(void*, buf)(size_t, nbytes)(off_t, offset)(size_t, buflen))
 
-WRAPPED_FUNCTION_RENAMED(int, "__open_2", __dd_open_2, (const char*, pathname)(int, flags))
-WRAPPED_FUNCTION_RENAMED(int, "__open64_2", __dd_open64_2, (const char*, pathname)(int, flags))
-WRAPPED_FUNCTION_RENAMED(int, "__openat_2", __dd_openat_2, (int, dirfd)(const char*, pathname)(int, flags))
-WRAPPED_FUNCTION_RENAMED(int, "__openat64_2", __dd_openat64_2, (int, dirfd)(const char*, pathname)(int, flags))
+WRAPPED_FUNCTION_RENAMED(int, "__open_2", NULL, __dd_open_2, (const char*, pathname)(int, flags))
+WRAPPED_FUNCTION_RENAMED(int, "__open64_2", NULL, __dd_open64_2, (const char*, pathname)(int, flags))
+WRAPPED_FUNCTION_RENAMED(int, "__openat_2", NULL, __dd_openat_2, (int, dirfd)(const char*, pathname)(int, flags))
+WRAPPED_FUNCTION_RENAMED(int, "__openat64_2", NULL, __dd_openat64_2, (int, dirfd)(const char*, pathname)(int, flags))

@@ -400,6 +400,7 @@ namespace Datadog.Trace.Tests.Propagators
         [InlineData("00-1234567890abcdef1122334455667788-00000000075bcd15-01", 0x1234567890abcdef, 0x1122334455667788, 123456789, true, "1234567890abcdef1122334455667788", "00000000075bcd15")] // 128-bit trace id
         [InlineData("01-0000000000000000000000003ade68b1-00000000075bcd15-01", 0, 987654321, 123456789, true, "0000000000000000000000003ade68b1", "00000000075bcd15")]                           // allow other versions, version=01
         [InlineData("02-000000000000000000000000075bcd15-000000003ade68b1-00-1234", 0, 123456789, 987654321, false, "000000000000000000000000075bcd15", "000000003ade68b1")]                     // allow more data after trace-flags if the version is not 00
+        [InlineData("0a-000000000000000000000000075bcd15-000000003ade68b1-00-field", 0, 123456789, 987654321, false, "000000000000000000000000075bcd15", "000000003ade68b1")]                    // allow future lower-case hex versions with extra fields
         [InlineData("00-0000000000000000000000003ade68b1-00000000075bcd15-02", 0, 987654321, 123456789, false, "0000000000000000000000003ade68b1", "00000000075bcd15")]                          // allow unknown flags, trace-flags=02, sampled=false
         [InlineData("00-0000000000000000000000003ade68b1-00000000075bcd15-03", 0, 987654321, 123456789, true, "0000000000000000000000003ade68b1", "00000000075bcd15")]                           // allow unknown flags, trace-flags=03, sampled=true
         public void TryParseTraceParent(
@@ -434,6 +435,15 @@ namespace Datadog.Trace.Tests.Propagators
         [InlineData("00-000000000000000000000000075bcd15-000000003ade68b-100")]      // wrong hyphen location (52 => 51)
         [InlineData("ff-000000000000000000000000075bcd1z-000000003ade68b1-00")]      // bad version value (ff)
         [InlineData("xz-000000000000000000000000075bcd1z-000000003ade68b1-00")]      // bad version value (xz)
+        [InlineData("0:-000000000000000000000000075bcd15-000000003ade68b1-00")]      // bad version value (0:)
+        [InlineData("0@-000000000000000000000000075bcd15-000000003ade68b1-00")]      // bad version value (0@)
+        [InlineData("0_-000000000000000000000000075bcd15-000000003ade68b1-00")]      // bad version value (0_)
+        [InlineData("0`-000000000000000000000000075bcd15-000000003ade68b1-00")]      // bad version value (0`)
+        [InlineData("A0-000000000000000000000000075bcd15-000000003ade68b1-00")]      // bad version value (A0)
+        [InlineData("0G-000000000000000000000000075bcd15-000000003ade68b1-00")]      // bad version value (0G)
+        [InlineData("FF-000000000000000000000000075bcd15-000000003ade68b1-00")]      // bad version value (FF)
+        [InlineData("Ff-000000000000000000000000075bcd15-000000003ade68b1-00")]      // bad version value (Ff)
+        [InlineData("ff-000000000000000000000000075bcd15-000000003ade68b1-00")]      // forbidden version value (ff) with valid ids
         [InlineData("00-000000000000000000000000075bcd1z-000000003ade68b1-00")]      // bad trace id value ("z" in hex)
         [InlineData("00-000000000000000000000000075bcd15-000000003ade68bx-00")]      // bad parent id value ("x" in hex)
         [InlineData("00-12345678901234567890123456789012-1234567890123456-.0")]      // bad value in the first trace flags character

@@ -63,7 +63,7 @@ private:
 
 TEST(InlineVTCacheTest, TypeRefTokenIsNeverGivenToTheRuntime)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     profilerInfo.ClassIdToReturn = 0x1234;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -74,7 +74,7 @@ TEST(InlineVTCacheTest, TypeRefTokenIsNeverGivenToTheRuntime)
 
 TEST(InlineVTCacheTest, TypeSpecTokenIsNeverGivenToTheRuntime)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     profilerInfo.ClassIdToReturn = 0x1234;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -85,7 +85,7 @@ TEST(InlineVTCacheTest, TypeSpecTokenIsNeverGivenToTheRuntime)
 
 TEST(InlineVTCacheTest, TypeDefTokenIsResolved)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     profilerInfo.ClassIdToReturn = 0x1234;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -97,7 +97,7 @@ TEST(InlineVTCacheTest, TypeDefTokenIsResolved)
 
 TEST(InlineVTCacheTest, FailedTypeDefResolutionReturnsNoClass)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     profilerInfo.ClassIdToReturn = 0x1234;
     profilerInfo.ClassFromTokenResult = E_FAIL;
 
@@ -160,7 +160,7 @@ TEST(InlineVTCacheTest, BoundedSignatureHelpersRejectTruncatedValues)
 
 TEST(InlineVTCacheTest, PrimitiveTypeIsResolvedInTheCoreLibraryModule)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     profilerInfo.AddModule(CoreLibModuleId, WStr("System.Private.CoreLib"));
 
     CoreLibModuleProvider provider(&profilerInfo);
@@ -178,7 +178,7 @@ TEST(InlineVTCacheTest, PrimitiveTypeIsResolvedInTheCoreLibraryModule)
 
 TEST(InlineVTCacheTest, PrimitiveTypeResolutionIsSkippedWithoutCoreLibraryProvider)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
 
     auto cache = CreateCache(profilerInfo, nullptr);
 
@@ -188,7 +188,7 @@ TEST(InlineVTCacheTest, PrimitiveTypeResolutionIsSkippedWithoutCoreLibraryProvid
 
 TEST(InlineVTCacheTest, UnknownTypeIsNotInspectedDuringTraversal)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     FakeMethodTable methodTable;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -203,7 +203,7 @@ TEST(InlineVTCacheTest, UnknownTypeIsNotInspectedDuringTraversal)
 
 TEST(InlineVTCacheTest, TypeMetSeveralTimesDuringTraversalIsQueuedOnce)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     FakeMethodTable methodTable;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -221,7 +221,7 @@ TEST(InlineVTCacheTest, TypeMetSeveralTimesDuringTraversalIsQueuedOnce)
 // while the runtime is suspended.
 TEST(InlineVTCacheTest, QueuedTypeIsAlsoCachedSoLaterObjectsOnlyCostALookup)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     FakeMethodTable methodTable;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -241,7 +241,7 @@ TEST(InlineVTCacheTest, QueuedTypeIsAlsoCachedSoLaterObjectsOnlyCostALookup)
 
 TEST(InlineVTCacheTest, QueuedTypeIsInspectedAfterTheDump)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     FakeMethodTable methodTable;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -255,7 +255,7 @@ TEST(InlineVTCacheTest, QueuedTypeIsInspectedAfterTheDump)
 
 TEST(InlineVTCacheTest, InspectedTypeIsNotQueuedAgain)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     FakeMethodTable methodTable;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -277,7 +277,7 @@ TEST(InlineVTCacheTest, InspectedTypeIsNotQueuedAgain)
 // the CLR knows nothing about, so the runtime is asked to vouch for the ClassID first.
 TEST(InlineVTCacheTest, DeferredTypeIsValidatedByTheRuntimeBeforeItsMethodTableIsRead)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     FakeMethodTable methodTable;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -293,7 +293,7 @@ TEST(InlineVTCacheTest, DeferredTypeIsValidatedByTheRuntimeBeforeItsMethodTableI
 
 TEST(InlineVTCacheTest, ModuleUnloadDropsEverythingBeforeTheNextResolution)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     FakeMethodTable methodTable;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -312,7 +312,7 @@ TEST(InlineVTCacheTest, ModuleUnloadDropsEverythingBeforeTheNextResolution)
 
 TEST(InlineVTCacheTest, TheUnloadNotificationIsConsumedOnceAndOnlyWhenRaised)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     FakeMethodTable methodTable;
 
     auto cache = CreateCache(profilerInfo, nullptr);
@@ -330,7 +330,7 @@ TEST(InlineVTCacheTest, TheUnloadNotificationIsConsumedOnceAndOnlyWhenRaised)
 
 TEST(InlineVTCacheTest, NothingIsInspectedWithoutTraversal)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
 
     auto cache = CreateCache(profilerInfo, nullptr);
 
@@ -340,7 +340,7 @@ TEST(InlineVTCacheTest, NothingIsInspectedWithoutTraversal)
 
 TEST(InlineVTCacheTest, ClearDropsTheQueuedTypes)
 {
-    CoreLibMockProfilerInfo profilerInfo;
+    testing::NiceMock<CoreLibMockProfilerInfo> profilerInfo;
     FakeMethodTable methodTable;
 
     auto cache = CreateCache(profilerInfo, nullptr);

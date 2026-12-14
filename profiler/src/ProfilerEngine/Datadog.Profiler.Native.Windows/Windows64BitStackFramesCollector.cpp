@@ -12,7 +12,6 @@
 #include "ManagedThreadInfo.h"
 #include "StackSamplerLoopManager.h"
 #include "StackSnapshotResultBuffer.h"
-#include "OsSpecificApi.h"
 
 #endif // matches the '#ifdef BIT64' above
 
@@ -328,78 +327,18 @@ StackSnapshotResultBuffer* Windows64BitStackFramesCollector::CollectStackSampleI
     return this->GetStackSnapshotResult();
 }
 
-BOOL Windows64BitStackFramesCollector::EnsureThreadIsSuspended(HANDLE hThread)
-{
-    CONTEXT ctx;
-    ctx.ContextFlags = CONTEXT_INTEGER;
-
-    return ::GetThreadContext(hThread, &ctx);
-}
-
 bool Windows64BitStackFramesCollector::SuspendTargetThreadImplementation(ManagedThreadInfo* pThreadInfo,
                                                                          bool* pIsTargetThreadSuspended)
 {
-    // ! REMEMBER: Do NOT log once a thread is suspended. Logging may allocate; allocating may deadlock !
-
-    HANDLE osThreadHandle = pThreadInfo->GetOsThreadHandle();
-    DWORD suspendCount = ::SuspendThread(osThreadHandle);
-    if (suspendCount == static_cast<DWORD>(-1))
-    {
-        // We wanted to suspend, but it resulted in error.
-        // This can happen when the thread died after we called managedThreads->LoopNext().
-        // Give up.
-        auto [errorCode, message] = OsSpecificApi::GetLastErrorMessage();
-        Log::Info("Windows64BitStackFramesCollector::SuspendTargetThreadImplementation() SuspendThread() returned -1.",
-                  " CLR tid=0x", std::hex, pThreadInfo->GetClrThreadId(), "; OS tid=", std::dec, pThreadInfo->GetOsThreadId(), " ", message);
-
-        *pIsTargetThreadSuspended = false;
-        return false;
-    }
-
-    // if suspendCount > 0, it means that we are not the only one who suspended the thread.
-    // Might be a debugger or a different profiler. Assuming that we do correct suspension management
-    // (and we have biger problems if we do not), this should be benign.
-
-    // SuspendThread is asynchronous and requires GetThreadContext to be called.
-    // https://devblogs.microsoft.com/oldnewthing/20150205-00/?p=44743
-    if (EnsureThreadIsSuspended(pThreadInfo->GetOsThreadHandle()))
-    {
-        // We suspended the target thread successfully.
-        *pIsTargetThreadSuspended = true;
-
-        return true;
-    }
-
-    // The thread might have exited or being terminated
-    // Same as in the CLR: https://sourcegraph.com/github.com/dotnet/runtime/-/blob/src/coreclr/vm/threadsuspend.cpp?L272
-    ::ResumeThread(pThreadInfo->GetOsThreadHandle());
-
-    *pIsTargetThreadSuspended = false;
-    return false;
+    *pIsTargetThreadSuspended = pThreadInfo->Suspend();
+    return *pIsTargetThreadSuspended;
 }
 
 void Windows64BitStackFramesCollector::ResumeTargetThreadIfRequiredImplementation(ManagedThreadInfo* pThreadInfo,
                                                                                   bool isTargetThreadSuspended,
                                                                                   uint32_t* pErrorCodeHR)
 {
-    if (!isTargetThreadSuspended)
-    {
-        SetOutputHr(S_OK, pErrorCodeHR);
-        return;
-    }
-
-    HANDLE osThreadHandle = pThreadInfo->GetOsThreadHandle();
-    DWORD suspendCountResm = ::ResumeThread(osThreadHandle);
-
-    if (suspendCountResm == static_cast<DWORD>(-1))
-    {
-
-        SetOutputHrToLastError(pErrorCodeHR);
-    }
-    else
-    {
-        SetOutputHr(S_OK, pErrorCodeHR);
-    }
+    SetOutputHr(isTargetThreadSuspended ? pThreadInfo->Resume() : S_OK, pErrorCodeHR);
 }
 
 #endif // '#ifdef BIT64'

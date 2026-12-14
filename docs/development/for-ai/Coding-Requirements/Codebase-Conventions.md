@@ -31,6 +31,12 @@ Repo-specific idioms: configuration, logging, shared helpers, test patterns, and
 ### CONV-1.5: Add new experimental feature keys to `DefaultExperimentalFeatures`
 - Flag: a new `DD_TRACE_EXPERIMENTAL_*`/experimental feature key that isn't added to `DefaultExperimentalFeatures` in `TracerSettings`, so `DD_TRACE_EXPERIMENTAL_FEATURES_ENABLED=all` doesn't enable it.
 
+### CONV-1.6: Record `ConfigurationOrigins.Calculated` when a setting's value comes from another key
+- Flag: a setting assigned a value taken, converted or derived from another key (for example, a new key that overrides it), with no `ConfigurationOrigins.Calculated` record of the setting's own key beside the assignment.
+- Not when: on that branch, the assigned value is the setting's own `WithKeys(...)` result (including an alias fallback or a default computed from other settings), or an `OTEL_*` value applied by `OverrideWith(...)`; both record the key that supplied the value.
+- ❌ `IntervalMs = seconds is { } s ? ToMs(s) : config.WithKeys(ConfigurationKeys.Debugger.UploadFlushInterval).AsInt32(Default);`
+- ✅ `if (seconds is { } s) { IntervalMs = ToMs(s); telemetry.Record(ConfigurationKeys.Debugger.UploadFlushInterval, IntervalMs, ConfigurationOrigins.Calculated); } else { IntervalMs = config.WithKeys(ConfigurationKeys.Debugger.UploadFlushInterval).AsInt32(Default); }`
+
 ## 2. Logging and errors
 
 ### CONV-2.1: Log unexpected exceptions with `Log.Error`; expected environmental failures with `Log.Warning`/`ErrorSkipTelemetry`
