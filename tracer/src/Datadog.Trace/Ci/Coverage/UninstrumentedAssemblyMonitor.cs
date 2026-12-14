@@ -11,6 +11,7 @@ using System.IO;
 using System.Reflection;
 using System.Threading;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Util;
 
@@ -27,8 +28,21 @@ internal sealed class UninstrumentedAssemblyMonitor
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(UninstrumentedAssemblyMonitor));
 
     private readonly Dictionary<string, CoverageRewriteMarker?> _markersByDirectory = new(FilePathComparison.Comparer);
-    private int _started;
+    private readonly object _startLock = new();
+    private readonly Func<Assembly[]> _getLoadedAssemblies;
+    private bool _started;
     private int _detected;
+
+    public UninstrumentedAssemblyMonitor()
+        : this(static () => AppDomain.CurrentDomain.GetAssemblies())
+    {
+    }
+
+    [TestingAndPrivateOnly]
+    internal UninstrumentedAssemblyMonitor(Func<Assembly[]> getLoadedAssemblies)
+    {
+        _getLoadedAssemblies = getLoadedAssemblies;
+    }
 
     /// <summary>
     /// Gets the monitor of the current process.
@@ -42,26 +56,40 @@ internal sealed class UninstrumentedAssemblyMonitor
 
     /// <summary>
     /// Starts watching assembly loads, and checks the assemblies the process already loaded. Calls after the first do nothing.
+    /// Calls made while the first one checks the loaded assemblies wait for it, so no caller can use a coverage handler before
+    /// an uninstrumented assembly that was already loaded is detected.
     /// </summary>
     public void EnsureStarted()
     {
-        if (Volatile.Read(ref _started) != 0 || Interlocked.Exchange(ref _started, 1) != 0)
+        if (Volatile.Read(ref _started))
         {
             return;
         }
 
-        try
+        lock (_startLock)
         {
-            // Subscribe before listing the loaded assemblies, so an assembly loaded in between isn't missed.
-            AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            if (_started)
             {
-                CheckAssembly(assembly);
+                return;
             }
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "Error watching for assemblies without coverage probes.");
+
+            try
+            {
+                // Subscribe before listing the loaded assemblies, so an assembly loaded in between isn't missed.
+                AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
+                foreach (var assembly in _getLoadedAssemblies())
+                {
+                    CheckAssembly(assembly);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Error watching for assemblies without coverage probes.");
+            }
+            finally
+            {
+                Volatile.Write(ref _started, true);
+            }
         }
     }
 

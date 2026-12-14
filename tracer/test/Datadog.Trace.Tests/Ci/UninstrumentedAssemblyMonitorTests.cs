@@ -7,6 +7,8 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using Datadog.Trace.Ci.Coverage;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
@@ -120,6 +122,43 @@ public class UninstrumentedAssemblyMonitorTests : IDisposable
         Assembly.LoadFrom(assemblyPath);
 
         monitor.HasLoadedUninstrumentedAssembly.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Verifies that a caller that starts the monitor while another one is still checking the loaded assemblies waits for that
+    /// check, so it can't use a coverage handler before an uninstrumented assembly that was already loaded is detected.
+    /// </summary>
+    [Fact]
+    public async Task ConcurrentStartWaitsForTheCheckOfTheLoadedAssemblies()
+    {
+        // The process monitor may be running; caching that this folder has no marker keeps it from detecting the assembly
+        // this test loads and affecting other tests.
+        UninstrumentedAssemblyMonitor.Instance.CheckAssemblyPath(Path.Combine(_directory, "Any.dll")).Should().BeFalse();
+        var assembly = Assembly.LoadFrom(CompileAssembly(_directory));
+        CoverageRewriteMarker.WriteCompleted(_directory, [Path.GetFileName(assembly.Location)]);
+        using var checkStarted = new ManualResetEventSlim();
+        using var releaseCheck = new ManualResetEventSlim();
+        var monitor = new UninstrumentedAssemblyMonitor(() =>
+        {
+            checkStarted.Set();
+            releaseCheck.Wait();
+            return new[] { assembly };
+        });
+
+        var first = Task.Run(monitor.EnsureStarted);
+        checkStarted.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        var second = Task.Run(() =>
+        {
+            monitor.EnsureStarted();
+            return monitor.HasLoadedUninstrumentedAssembly;
+        });
+
+        // Give the second caller time to start while the first one is still checking.
+        await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(500)));
+        releaseCheck.Set();
+        await first;
+
+        (await second).Should().BeTrue();
     }
 
     /// <summary>
