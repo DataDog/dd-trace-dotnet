@@ -91,6 +91,26 @@ protected:
         };
     }
 
+    void RunUntilDone(ManagedThreadList& threads, TestStackCollector& collector,
+                      ICollector<RawWallTimeSample>& wallTimeSamples, IConfiguration& config,
+                      std::future<void>& walkDone)
+    {
+        ManagedThreadList hotspots{nullptr};
+        ThreadsCpuManager cpuManager;
+        MetricsRegistry metrics;
+        StackSamplerLoopManager manager{&ProfilerInfo, nullptr, nullptr, &cpuManager, &collector, metrics, &config};
+        StackSamplerLoop sampler{&ProfilerInfo, &config, &collector, &manager, &cpuManager,
+                                 &threads, &hotspots, &wallTimeSamples, nullptr, metrics};
+        manager.SetStackSamplerLoop(&sampler);
+        ASSERT_TRUE(manager.Start());
+        ASSERT_TRUE(sampler.Start());
+        EXPECT_EQ(walkDone.wait_for(15s), std::future_status::ready);
+        EXPECT_TRUE(sampler.Stop());
+        EXPECT_TRUE(manager.Stop());
+        ASSERT_TRUE(Target.Thread->TryAcquireLock());
+        Target.Thread->ReleaseLock();
+    }
+
     void RunOneWalk(HRESULT walkResult, int expectedCollectorResumes, std::optional<std::uintptr_t> frame = std::nullopt,
                     bool blocked = false, int expectedFailedCollectorResumes = 0)
     {
@@ -102,7 +122,6 @@ protected:
         ManagedThreadList threads{nullptr};
         ASSERT_TRUE(threads.RegisterThread(Target.Thread));
         threads.GetOrCreate(2); // LoopNext needs a second entry to return the first.
-        ManagedThreadList hotspots{nullptr};
 
         auto watchdogResume = _watchdogResumeAttempted.get_future();
         std::promise<void> walkFinished;
@@ -144,21 +163,9 @@ protected:
             EXPECT_CALL(wallTimeSamples, Add(testing::_)).Times(0);
         }
 
-        ThreadsCpuManager cpuManager;
-        MetricsRegistry metrics;
-        StackSamplerLoopManager manager{&ProfilerInfo, nullptr, nullptr, &cpuManager, &collector, metrics, &config};
-        StackSamplerLoop sampler{&ProfilerInfo, &config, &collector, &manager, &cpuManager,
-                                 &threads, &hotspots, &wallTimeSamples, nullptr, metrics};
-        manager.SetStackSamplerLoop(&sampler);
-        ASSERT_TRUE(manager.Start());
-        ASSERT_TRUE(sampler.Start());
-        EXPECT_EQ(walkDone.wait_for(15s), std::future_status::ready);
-        EXPECT_TRUE(sampler.Stop());
-        EXPECT_TRUE(manager.Stop());
+        RunUntilDone(threads, collector, wallTimeSamples, config, walkDone);
         EXPECT_EQ(collector.CollectorResumeCalls.load(), expectedCollectorResumes);
         EXPECT_EQ(collector.FailedCollectorResumeCalls.load(), expectedFailedCollectorResumes);
-        ASSERT_TRUE(Target.Thread->TryAcquireLock());
-        Target.Thread->ReleaseLock();
     }
 
 private:
@@ -208,6 +215,85 @@ TEST_F(StackSamplerLoopTest, SamplerResumesAfterWatchdogResumeFails)
         .WillOnce(testing::Return(1u));
 
     RunOneWalk(E_FAIL, /*expectedCollectorResumes=*/2, std::nullopt, /*blocked=*/true, /*expectedFailedCollectorResumes=*/1);
+}
+
+TEST_F(StackSamplerLoopTest, SamplerRecoversLeftoverSuspendBeforeResampling)
+{
+    {
+        testing::InSequence apiOrder;
+        // Pass 1: suspend succeeds, walk runs, cleanup resume fails.
+        ExpectOneWin32Suspend(/*previousCount=*/1u);
+        EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce([](HANDLE)
+        {
+            ::SetLastError(ERROR_GEN_FAILURE);
+            return Win32ResumeFailed;
+        });
+
+        // Pass 2: Suspend() releases the leftover suspension instead of calling SuspendThread again.
+        EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(2u));
+
+        // Pass 3: once balanced, normal sampling resumes.
+        ExpectOneWin32Suspend(/*previousCount=*/1u);
+        EXPECT_CALL(Target.Api, Resume(Target.Handle)).Times(1).WillOnce(testing::Return(2u));
+    }
+
+    testing::NiceMock<MockConfiguration> config;
+    ON_CALL(config, IsWallTimeProfilingEnabled()).WillByDefault(testing::Return(true));
+    ON_CALL(config, WalltimeThreadsThreshold()).WillByDefault(testing::Return(1));
+    ON_CALL(config, CpuWallTimeSamplingRate()).WillByDefault(testing::Return(10ms));
+
+    ManagedThreadList threads{nullptr};
+    ASSERT_TRUE(threads.RegisterThread(Target.Thread));
+    auto skipped = threads.GetOrCreate(2);
+    HANDLE skippedHandle = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    ASSERT_NE(skippedHandle, nullptr);
+    skipped->SetOsInfo(2, skippedHandle);
+    *skipped->GetTraceContextPointer() = {0, 1, 1};
+
+    std::promise<void> walkFinished;
+    auto walkDone = walkFinished.get_future();
+    int walks = 0;
+    CallstackProvider callstacks{MemoryResourceManager::GetDefault()};
+    TestStackCollector collector{&ProfilerInfo, &config, &callstacks};
+    collector.Walk = [&](StackSnapshotResultBuffer& snapshot)
+    {
+        ++walks;
+        if (walks == 1)
+        {
+            EXPECT_TRUE(snapshot.AddFrame(0x1111));
+            return S_OK;
+        }
+
+        EXPECT_TRUE(snapshot.AddFrame(0x2222));
+        std::shared_ptr<ManagedThreadInfo> removed;
+        EXPECT_TRUE(threads.UnregisterThread(Target.Thread->GetClrThreadId(), removed));
+        walkFinished.set_value();
+        return S_OK;
+    };
+
+    testing::StrictMock<MockWallTimeCollector> wallTimeSamples;
+    {
+        testing::InSequence sampleOrder;
+        EXPECT_CALL(wallTimeSamples, Add(testing::_))
+            .Times(1)
+            .WillOnce([](RawWallTimeSample&& sample)
+            {
+                ASSERT_EQ(sample.Stack.Size(), 1u);
+                EXPECT_EQ(sample.Stack.AsSpan()[0], 0x1111u);
+            });
+        EXPECT_CALL(wallTimeSamples, Add(testing::_))
+            .Times(1)
+            .WillOnce([](RawWallTimeSample&& sample)
+            {
+                ASSERT_EQ(sample.Stack.Size(), 1u);
+                EXPECT_EQ(sample.Stack.AsSpan()[0], 0x2222u);
+            });
+    }
+
+    RunUntilDone(threads, collector, wallTimeSamples, config, walkDone);
+    EXPECT_EQ(walks, 2);
+    EXPECT_EQ(collector.CollectorResumeCalls.load(), 2);
+    EXPECT_EQ(collector.FailedCollectorResumeCalls.load(), 1);
 }
 
 #endif
