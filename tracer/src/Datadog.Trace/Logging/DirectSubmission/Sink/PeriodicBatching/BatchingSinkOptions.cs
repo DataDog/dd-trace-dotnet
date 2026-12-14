@@ -25,6 +25,8 @@ namespace Datadog.Trace.Logging.DirectSubmission.Sink.PeriodicBatching
 {
     internal sealed class BatchingSinkOptions
     {
+        private static readonly TimeSpan MinCircuitBreakPeriod = TimeSpan.FromSeconds(1);
+
         public BatchingSinkOptions(
             int batchSizeLimit,
             int queueLimit,
@@ -33,7 +35,7 @@ namespace Datadog.Trace.Logging.DirectSubmission.Sink.PeriodicBatching
              batchSizeLimit,
              queueLimit,
              period,
-             circuitBreakPeriod: TimeSpan.FromTicks(period.Ticks),
+             circuitBreakPeriod: TimeSpan.FromTicks(Math.Max(period.Ticks, MinCircuitBreakPeriod.Ticks)),
              failuresBeforeCircuitBreak: 10)
         {
         }
@@ -63,7 +65,8 @@ namespace Datadog.Trace.Logging.DirectSubmission.Sink.PeriodicBatching
         public TimeSpan Period { get; }
 
         /// <summary>
-        /// Gets the time to ignore logs when repeated failures to emit a batch cause the circuit to break.
+        /// Gets the time to ignore logs when repeated failures to emit a batch cause the circuit to break,
+        /// and the minimum time to wait before retrying after a failure to emit a batch.
         /// </summary>
         public TimeSpan CircuitBreakPeriod { get; }
 
