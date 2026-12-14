@@ -102,6 +102,23 @@ public class UninstrumentedAssemblyMonitorTests : IDisposable
         monitor.HasLoadedUninstrumentedAssembly.Should().BeTrue();
     }
 
+    /// <summary>
+    /// Verifies that code base paths keep characters that a URI would read as a fragment or an escape, because .NET Framework
+    /// doesn't escape <see cref="Assembly.CodeBase"/>.
+    /// </summary>
+    [Theory]
+    [InlineData("file:///C:/src/My.C#.Tests/bin/Debug/Tests.dll", "C:/src/My.C#.Tests/bin/Debug/Tests.dll")]
+    [InlineData("file:///C:/src/100%25/Tests.dll", "C:/src/100%25/Tests.dll")]
+    [InlineData("FILE:///C:/src/Tests.dll", "C:/src/Tests.dll")]
+    [InlineData("file://server/share/Tests.dll", "//server/share/Tests.dll")]
+    [InlineData("file:///home/user/Tests.dll", "/home/user/Tests.dll")]
+    [InlineData("https://example.com/Tests.dll", null)]
+    [InlineData(null, null)]
+    public void CodeBaseIsReadAsAFilePath(string codeBase, string expectedPath)
+    {
+        UninstrumentedAssemblyMonitor.GetPathFromCodeBase(codeBase).Should().Be(expectedPath);
+    }
+
     private static string CompileAssembly(string directory)
     {
         var assemblyName = $"Uninstrumented_{Guid.NewGuid():N}";

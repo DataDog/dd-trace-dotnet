@@ -76,11 +76,10 @@ public static class CoverageReporter
             ThrowHelper.ThrowArgumentNullException(nameof(settings));
         }
 
-        CoverageEventHandler handler = settings.TestsSkippingEnabled == true && StringUtil.IsNullOrWhiteSpace(settings.CodeCoveragePath)
-                                           ? new DefaultCoverageEventHandler()
-                                           : new DefaultWithGlobalCoverageEventHandler(configuredOutputDirectory: settings.CodeCoveragePath);
-        UninstrumentedAssemblyMonitor.Instance.EnsureStarted();
-        handler.UninstrumentedAssemblies = UninstrumentedAssemblyMonitor.Instance;
-        return handler;
+        var monitor = UninstrumentedAssemblyMonitor.Instance;
+        monitor.EnsureStarted();
+        return settings.TestsSkippingEnabled == true && StringUtil.IsNullOrWhiteSpace(settings.CodeCoveragePath)
+                   ? new DefaultCoverageEventHandler { UninstrumentedAssemblies = monitor }
+                   : new DefaultWithGlobalCoverageEventHandler(configuredOutputDirectory: settings.CodeCoveragePath) { UninstrumentedAssemblies = monitor };
     }
 }

@@ -11,6 +11,7 @@ using System.IO;
 using System.Reflection;
 using System.Threading;
 using Datadog.Trace.Logging;
+using Datadog.Trace.Telemetry;
 using Datadog.Trace.Util;
 
 namespace Datadog.Trace.Ci.Coverage;
@@ -65,6 +66,31 @@ internal sealed class UninstrumentedAssemblyMonitor
     }
 
     /// <summary>
+    /// Gets the file path of a <c>file://</c> code base. .NET Framework doesn't escape <see cref="Assembly.CodeBase"/>, so
+    /// parsing it as a <see cref="Uri"/> would read a <c>#</c> in the path as a fragment and a <c>%</c> as an escape.
+    /// </summary>
+    /// <param name="codeBase">The code base of an assembly.</param>
+    /// <returns>The file path, or null if the code base isn't a file.</returns>
+    internal static string? GetPathFromCodeBase(string? codeBase)
+    {
+        const string fileScheme = "file://";
+        if (codeBase is null || !codeBase.StartsWith(fileScheme, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var path = codeBase.Substring(fileScheme.Length);
+        if (path.Length == 0 || path[0] != '/')
+        {
+            // file://server/share/a.dll is a UNC path.
+            return "//" + path;
+        }
+
+        // file:///C:/dir/a.dll is a local path with a drive letter.
+        return path.Length > 2 && path[2] == ':' ? path.Substring(1) : path;
+    }
+
+    /// <summary>
     /// Records an assembly load, and reports whether the assembly is one the coverage collector couldn't rewrite.
     /// </summary>
     /// <param name="assemblyPath">The path of the assembly file.</param>
@@ -80,6 +106,7 @@ internal sealed class UninstrumentedAssemblyMonitor
         if (Interlocked.Exchange(ref _detected, 1) == 0)
         {
             AppDomain.CurrentDomain.AssemblyLoad -= OnAssemblyLoad;
+            TelemetryFactory.Metrics.RecordCountCIVisibilityCodeCoverageErrors();
             Log.Warning(
                 "The coverage collector couldn't add coverage probes to {AssemblyPath}, which is now loaded. Tests that end from now on report no per-test coverage, so test impact analysis doesn't rely on coverage that may miss files they executed.",
                 assemblyPath);
@@ -88,39 +115,30 @@ internal sealed class UninstrumentedAssemblyMonitor
         return true;
     }
 
-    private static string? GetAssemblyPath(Assembly assembly)
-    {
-        if (assembly.IsDynamic)
-        {
-            return null;
-        }
-
-#if NETFRAMEWORK
-        // With shadow copying, Location is the copy in the shadow cache; CodeBase keeps the original path, next to the marker.
-        if (Uri.TryCreate(assembly.CodeBase, UriKind.Absolute, out var codeBase) && codeBase.IsFile)
-        {
-            return codeBase.LocalPath;
-        }
-#endif
-
-        return StringUtil.IsNullOrEmpty(assembly.Location) ? null : assembly.Location;
-    }
-
     private void OnAssemblyLoad(object? sender, AssemblyLoadEventArgs args) => CheckAssembly(args.LoadedAssembly);
 
     private void CheckAssembly(Assembly assembly)
     {
-        if (HasLoadedUninstrumentedAssembly)
+        if (HasLoadedUninstrumentedAssembly || assembly.IsDynamic)
         {
             return;
         }
 
         try
         {
-            if (GetAssemblyPath(assembly) is { } assemblyPath)
+            if (!StringUtil.IsNullOrEmpty(assembly.Location) && CheckAssemblyPath(assembly.Location))
             {
-                CheckAssemblyPath(assemblyPath);
+                return;
             }
+
+#if NETFRAMEWORK
+            // With shadow copying, Location is the copy in the shadow cache, and only CodeBase keeps the original folder,
+            // which has the marker.
+            if (AppDomain.CurrentDomain.ShadowCopyFiles && GetPathFromCodeBase(assembly.CodeBase) is { } originalPath)
+            {
+                CheckAssemblyPath(Path.GetFullPath(originalPath));
+            }
+#endif
         }
         catch (Exception ex)
         {

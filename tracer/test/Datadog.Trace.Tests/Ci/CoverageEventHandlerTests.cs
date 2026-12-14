@@ -289,6 +289,45 @@ public class CoverageEventHandlerTests
         }
     }
 
+    /// <summary>
+    /// Verifies that the global coverage still merges the lines of the sessions that report no per-test coverage because an
+    /// assembly the collector couldn't rewrite was loaded, and stays complete.
+    /// </summary>
+    [Fact]
+    public unsafe void GlobalCoverageKeepsSessionsThatEndAfterAnUninstrumentedAssemblyLoads()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        Directory.CreateDirectory(directory);
+        CoverageRewriteMarker.WriteCompleted(directory, ["Uninstrumented.dll"]);
+        var previousHandler = CoverageReporter.Handler;
+        var monitor = new UninstrumentedAssemblyMonitor();
+        var handler = new DefaultWithGlobalCoverageEventHandler { UninstrumentedAssemblies = monitor };
+        CoverageReporter.Handler = handler;
+        try
+        {
+            var completeHandle = handler.StartSession("xunit");
+            var pointer = (byte*)CoverageReporter<UninstrumentedAssemblyMetadata>.GetFileCounter(0);
+            pointer[0] = 1;
+            handler.EndSession(completeHandle).Should().BeOfType<TestCoverage>();
+
+            var runningHandle = handler.StartSession("xunit");
+            pointer = (byte*)CoverageReporter<UninstrumentedAssemblyMetadata>.GetFileCounter(0);
+            pointer[0] = 1;
+            monitor.CheckAssemblyPath(Path.Combine(directory, "Uninstrumented.dll")).Should().BeTrue();
+            handler.EndSession(runningHandle).Should().BeNull();
+
+            var result = handler.AcquireGlobalCoverageSnapshot();
+            result.Status.Should().Be(GlobalCoverageSnapshotStatus.Success);
+            using var snapshot = result.Snapshot!;
+            snapshot.MergedContextCount.Should().Be(2);
+        }
+        finally
+        {
+            CoverageReporter.Handler = previousHandler;
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public void DefaultHandlerWatchesForUninstrumentedAssemblies()
     {
