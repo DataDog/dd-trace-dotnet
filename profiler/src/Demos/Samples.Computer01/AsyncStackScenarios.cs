@@ -123,6 +123,7 @@ namespace Samples.Computer01
                 stopInput = Task.Factory.StartNew(Console.ReadLine, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             }
 
+            var timed = iterations == 0 && stopInput is null && duration != Timeout.InfiniteTimeSpan;
             var capturedCases = dumpAsyncStacks ? new List<CaseStackSnapshots>() : null;
             try
             {
@@ -140,6 +141,11 @@ namespace Samples.Computer01
 
                         if (all || name.Equals(caseName, StringComparison.OrdinalIgnoreCase))
                         {
+                            if (timed && elapsed.Elapsed >= duration)
+                            {
+                                return;
+                            }
+
                             _activeCase = caseName;
                             if (capturedCases is not null)
                             {
@@ -167,7 +173,7 @@ namespace Samples.Computer01
                         Console.WriteLine($"Async progress: {runs} runs completed.");
                     }
                 }
-                while (iterations > 0 ? runs < iterations : stopInput != null || duration == Timeout.InfiniteTimeSpan || elapsed.Elapsed < duration);
+                while (iterations == 0 || runs < iterations);
             }
             finally
             {
