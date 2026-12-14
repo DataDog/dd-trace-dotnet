@@ -27,47 +27,47 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 new object[] { string.Empty },
 #else
 #if NET48
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #if NETCOREAPP2_1
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #if NETCOREAPP3_0
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #if NETCOREAPP3_1
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #if NET5_0
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #if NET6_0
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #if NET7_0
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #if NET8_0
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #if NET9_0
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #if NET10_0
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #if NET11_0
-                new object[] { "1.7.39" },
+                new object[] { "1.7.40" },
                 new object[] { "1.8.25" },
 #endif
 #endif
@@ -265,16 +265,16 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
 #endif
 #if NET8_0
                 new object[] { "1.14.3" },
-                new object[] { "2.3.1" },
+                new object[] { "2.3.2" },
 #endif
 #if NET9_0
-                new object[] { "2.3.1" },
+                new object[] { "2.3.2" },
 #endif
 #if NET10_0
-                new object[] { "2.3.1" },
+                new object[] { "2.3.2" },
 #endif
 #if NET11_0
-                new object[] { "2.3.1" },
+                new object[] { "2.3.2" },
 #endif
 #endif
             };
@@ -498,67 +498,67 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #if NETCOREAPP2_1
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #if NETCOREAPP3_0
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #if NETCOREAPP3_1
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #if NET5_0
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #if NET6_0
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #if NET7_0
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #if NET8_0
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #if NET9_0
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #if NET10_0
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #if NET11_0
                 new object[] { "3.3.113.2" },
                 new object[] { "3.5.10.2" },
                 new object[] { "3.7.511.8" },
-                new object[] { "4.1.3.1" },
+                new object[] { "4.1.4" },
 #endif
 #endif
             };
@@ -1984,22 +1984,22 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
 #if NET8_0
                 new object[] { "2.0.3" },
                 new object[] { "3.2.2" },
-                new object[] { "4.0.3" },
+                new object[] { "4.0.4" },
 #endif
 #if NET9_0
                 new object[] { "2.0.3" },
                 new object[] { "3.2.2" },
-                new object[] { "4.0.3" },
+                new object[] { "4.0.4" },
 #endif
 #if NET10_0
                 new object[] { "2.0.3" },
                 new object[] { "3.2.2" },
-                new object[] { "4.0.3" },
+                new object[] { "4.0.4" },
 #endif
 #if NET11_0
                 new object[] { "2.0.3" },
                 new object[] { "3.2.2" },
-                new object[] { "4.0.3" },
+                new object[] { "4.0.4" },
 #endif
 #endif
             };
@@ -2014,22 +2014,22 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
 #if NET8_0
                 new object[] { "2.0.3" },
                 new object[] { "3.2.2" },
-                new object[] { "4.0.3" },
+                new object[] { "4.0.4" },
 #endif
 #if NET9_0
                 new object[] { "2.0.3" },
                 new object[] { "3.2.2" },
-                new object[] { "4.0.3" },
+                new object[] { "4.0.4" },
 #endif
 #if NET10_0
                 new object[] { "2.0.3" },
                 new object[] { "3.2.2" },
-                new object[] { "4.0.3" },
+                new object[] { "4.0.4" },
 #endif
 #if NET11_0
                 new object[] { "2.0.3" },
                 new object[] { "3.2.2" },
-                new object[] { "4.0.3" },
+                new object[] { "4.0.4" },
 #endif
 #endif
             };
@@ -2663,7 +2663,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 new object[] { "1.4.214" },
                 new object[] { "2.12.0" },
                 new object[] { "3.1.1" },
-                new object[] { "4.4.1" },
+                new object[] { "4.4.2" },
 #endif
 #if NETCOREAPP2_1
                 new object[] { "2.12.0" },
@@ -2676,42 +2676,42 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
 #if NETCOREAPP3_1
                 new object[] { "2.12.0" },
                 new object[] { "3.1.1" },
-                new object[] { "4.4.1" },
+                new object[] { "4.4.2" },
 #endif
 #if NET5_0
                 new object[] { "2.12.0" },
                 new object[] { "3.1.1" },
-                new object[] { "4.4.1" },
+                new object[] { "4.4.2" },
 #endif
 #if NET6_0
                 new object[] { "2.12.0" },
                 new object[] { "3.1.1" },
-                new object[] { "4.4.1" },
+                new object[] { "4.4.2" },
 #endif
 #if NET7_0
                 new object[] { "2.12.0" },
                 new object[] { "3.1.1" },
-                new object[] { "4.4.1" },
+                new object[] { "4.4.2" },
 #endif
 #if NET8_0
                 new object[] { "2.12.0" },
                 new object[] { "3.1.1" },
-                new object[] { "4.4.1" },
+                new object[] { "4.4.2" },
 #endif
 #if NET9_0
                 new object[] { "2.12.0" },
                 new object[] { "3.1.1" },
-                new object[] { "4.4.1" },
+                new object[] { "4.4.2" },
 #endif
 #if NET10_0
                 new object[] { "2.12.0" },
                 new object[] { "3.1.1" },
-                new object[] { "4.4.1" },
+                new object[] { "4.4.2" },
 #endif
 #if NET11_0
                 new object[] { "2.12.0" },
                 new object[] { "3.1.1" },
-                new object[] { "4.4.1" },
+                new object[] { "4.4.2" },
 #endif
 #endif
             };
