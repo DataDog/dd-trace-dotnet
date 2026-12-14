@@ -421,7 +421,7 @@ internal static partial class IastModule
         var vulnerability = new Vulnerability(
             VulnerabilityTypeUtils.DirectoryListingLeak,
             VulnerabilityTypeUtils.DirectoryListingLeak.GetStaticHashCode(),
-            GetLocation(),
+            GetLocation(needSourceInfo: true),
             new Evidence($"Directory listing is configured with: {methodName}"),
             IntegrationId.DirectoryListingLeak);
 
@@ -438,7 +438,7 @@ internal static partial class IastModule
         var vulnerability = new Vulnerability(
             VulnerabilityTypeUtils.SessionTimeout,
             (VulnerabilityTypeUtils.SessionTimeout + ':' + methodName + ':' + value.TotalMinutes.ToStringInvariant()).GetStaticHashCode(),
-            GetLocation(),
+            GetLocation(needSourceInfo: true),
             new Evidence(StringUtil.Invariant($"Session idle timeout is configured with: {methodName}, with a value of {value.TotalMinutes} minutes")),
             IntegrationId.SessionTimeout);
 
@@ -712,7 +712,7 @@ internal static partial class IastModule
         // Defer PDB lookup until deduplication accepts the vulnerability.
         var deferSourceInfo = IastSettings.DeduplicationEnabled && externalStack is null;
 
-        var location = addLocation ? GetLocation(externalStack, currentSpan, needSourceInfo: !deferSourceInfo) : null;
+        var location = addLocation ? GetLocation(needSourceInfo: !deferSourceInfo, externalStack, currentSpan) : null;
         if (addLocation && location is null)
         {
             return IastModuleResponse.Empty;
@@ -754,7 +754,7 @@ internal static partial class IastModule
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static Location ResolveSourceInfo(Location location) => location.WithSourceInfo(StackWalker.GetStackTrace(true));
 
-    private static Location? GetLocation(StackTrace? stack = null, Span? currentSpan = null, bool needSourceInfo = true)
+    private static Location? GetLocation(bool needSourceInfo, StackTrace? stack = null, Span? currentSpan = null)
     {
         stack ??= StackWalker.GetStackTrace(needSourceInfo);
         if (stack is null)
