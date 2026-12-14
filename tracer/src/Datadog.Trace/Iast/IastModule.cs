@@ -759,9 +759,7 @@ internal static partial class IastModule
                new Vulnerability(vulnerabilityType, location, evidence, integrationId) :
                new Vulnerability(vulnerabilityType, hash.Value, location, evidence, integrationId);
 
-    // Called from GetScope, as GetLocation is, so both captures start at the same depth. Not inlined because
-    // StackWalker's skip count includes this method; an extra skipped frame would only be GetScope, which is
-    // filtered out anyway, but this keeps both captures aligned without relying on that.
+    // Not inlined: StackWalker's skip count includes this method
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static Location ResolveSourceInfo(Location location) => location.WithSourceInfo(StackWalker.GetStackTrace(true));
 
