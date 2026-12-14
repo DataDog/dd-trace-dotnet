@@ -20,6 +20,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         private const string CoreLib = "System.Private.CoreLib";
         private const string ScenarioType = AppModule + ".AsyncStackScenarios";
         private const string CopyBodyPrefix = "<CopyToAsync>g__Core|";
+        private const string NestedCopyReadMarker = "BeforeNestedCopyReadMarker";
 
         [TestAppFact(TestApplication.Computer01, TestFramework.Net10)]
         public void CapturesPhysicalAsyncStacksWithCompilerAsync(TestAppContext app) =>
@@ -137,7 +138,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
 
             // Both occurrences of the same BCL body must be present in one stack, on opposite
             // sides of the bridge; separate samples or the two native variants don't count.
-            Require("nested-copy", "BeforeNestedCopyReadMarker", [copyBody, bridge, copyBody, nestedEntry]);
+            Require("nested-copy", NestedCopyReadMarker, [copyBody, bridge, copyBody, nestedEntry]);
             Require("nested-copy", "InnerWriteMarker", [copyBody, copyDispatch], [bridge, nestedEntry]);
             Require("nested-copy", "BridgeReturnedMarker", [bridge]);
             Require("nested-copy", "OuterWriteMarker", [copyBody, copyDispatch], [nestedEntry]);
@@ -224,7 +225,9 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 // Windows CPU sampling only visits running threads with a positive CPU-time delta.
                 // A short marker can expire while descheduled. On x86 the CLR-assisted wall walk
                 // can also miss a marker, so require at least one sampler there.
-                var covered = !Environment.Is64BitProcess ? cpu || wall : wall && (cpu || OperatingSystem.IsWindows());
+                // No other marker can prove the CPU walker captured both CopyToAsync activations.
+                var requireCpu = !OperatingSystem.IsWindows() || marker == NestedCopyReadMarker;
+                var covered = Environment.Is64BitProcess ? wall && (cpu || !requireCpu) : cpu || wall;
                 Assert.True(covered,
                             $"Missing samples for {caseName}/{marker}: CPU={cpu}, wall time={wall}.");
             }

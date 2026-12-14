@@ -830,8 +830,11 @@ namespace Samples.Computer01
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void BeforeCopyReadMarker() => _workSink = BurnCpu();
 
+        // Only this marker has both copies on the stack. Give the Windows CPU sampler
+        // a longer window here, without slowing down the other stages.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void BeforeNestedCopyReadMarker() => _workSink = BurnCpu();
+        private static void BeforeNestedCopyReadMarker() =>
+            _workSink = BurnCpu(milliseconds: OperatingSystem.IsWindows() && Environment.Is64BitProcess ? 500 : 0);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void SingleWriteMarker() => _workSink = BurnCpu();
