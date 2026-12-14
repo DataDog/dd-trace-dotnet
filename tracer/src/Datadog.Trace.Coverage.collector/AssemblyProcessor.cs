@@ -175,6 +175,16 @@ namespace Datadog.Trace.Coverage.Collector
                     }
                 }
 
+                // The settings filter applies before anything that can fail, such as reading the .snk file or the tracer
+                // assembly, so an excluded assembly is never recorded as one that couldn't be rewritten.
+                var module = assemblyDefinition.MainModule;
+                _logger.Debug($"Processing module: {module.Name}");
+                if (FiltersHelper.FilteredByAssemblyAndType(module.FileName, null, _settings.ExcludeFilters))
+                {
+                    _logger.Debug($"Module: {module.FileName}, ignored by settings filter");
+                    return;
+                }
+
                 // Gets the Datadog.Trace target framework
                 var tracerTarget = GetTracerTarget(assemblyDefinition);
 
@@ -214,6 +224,14 @@ namespace Datadog.Trace.Coverage.Collector
                     }
                 }
 
+                if (symbolsMismatch is not null)
+                {
+                    // Unlike missing symbols, which mean the assembly isn't meant to be rewritten, symbols that don't match,
+                    // such as a PDB left over from an older build, leave an assembly that should have probes without them.
+                    // Failing here records it as uninstrumented instead of skipping it.
+                    throw new InvalidOperationException($"The symbols of {_assemblyFilePath} don't match the assembly, so it can't be rewritten for code coverage.", symbolsMismatch);
+                }
+
                 // We open the exact datadog assembly to be copied to the target, this is because the AssemblyReference lists
                 // differs depends on the target runtime. (netstandard, .NET 5.0 or .NET 4.6.2)
                 using var datadogTracerAssembly = AssemblyDefinition.ReadAssembly(GetDatadogTracer(tracerTarget), new ReaderParameters
@@ -223,23 +241,6 @@ namespace Datadog.Trace.Coverage.Collector
 
                 var isDirty = false;
                 var fileMetadataIndex = 0;
-
-                // Process all modules in the assembly
-                var module = assemblyDefinition.MainModule;
-                _logger.Debug($"Processing module: {module.Name}");
-                if (FiltersHelper.FilteredByAssemblyAndType(module.FileName, null, _settings.ExcludeFilters))
-                {
-                    _logger.Debug($"Module: {module.FileName}, ignored by settings filter");
-                    return;
-                }
-
-                if (symbolsMismatch is not null)
-                {
-                    // Unlike missing symbols, which mean the assembly isn't meant to be rewritten, symbols that don't match,
-                    // such as a PDB left over from an older build, leave an assembly that should have probes without them.
-                    // Failing here records it as uninstrumented instead of skipping it.
-                    throw new InvalidOperationException($"The symbols of {_assemblyFilePath} don't match the assembly, so it can't be rewritten for code coverage.", symbolsMismatch);
-                }
 
                 // Process all types defined in the module
                 var moduleTypes = module.GetTypes().ToList();

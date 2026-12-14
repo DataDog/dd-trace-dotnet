@@ -191,12 +191,14 @@ public class CoverageFolderProcessorTests
 
     /// <summary>
     /// Verifies that an assembly whose symbols don't match it, such as a PDB left over from an older build, is recorded as
-    /// uninstrumented instead of being skipped like an assembly without symbols, unless the settings exclude it from coverage.
+    /// uninstrumented instead of being skipped like an assembly without symbols, unless the settings exclude it from coverage,
+    /// even when a later step, such as reading the tracer assembly, would fail.
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AssemblyWithSymbolsThatDoNotMatchIsRecordedAsUninstrumentedUnlessExcluded(bool excluded)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void AssemblyWithSymbolsThatDoNotMatchIsRecordedAsUninstrumentedUnlessExcluded(bool excluded, bool tracerIsMissing)
     {
         using var folder = AssemblyFolder.Create();
         var assemblyPath = folder.GetAssemblyPath("CoverageRewriterAssembly");
@@ -204,9 +206,23 @@ public class CoverageFolderProcessorTests
         File.Copy(typeof(CoverageFolderProcessorTests).Assembly.GetName().Name + ".pdb", Path.ChangeExtension(assemblyPath, ".pdb"));
         var configuration = new XmlDocument();
         configuration.LoadXml(excluded ? "<Configuration><Exclude>[CoverageRewriterAssembly]*</Exclude></Configuration>" : "<Configuration />");
+
+        // A tracer home without Datadog.Trace.dll makes reading the tracer assembly fail.
+        var settings = new CoverageSettings(configuration.DocumentElement, tracerIsMissing ? Path.Combine(folder.Path, "missing-tracer-home") : string.Empty);
         var logger = new RecordingLogger();
 
-        var processed = CoverageFolderProcessor.ProcessFolder(folder.Path, SearchOption.TopDirectoryOnly, new CoverageSettings(configuration.DocumentElement, string.Empty), logger, out var uninstrumented);
+        var processed = CoverageFolderProcessor.ProcessFolder(
+            folder.Path,
+            SearchOption.TopDirectoryOnly,
+            logger,
+            file =>
+            {
+                var processor = new AssemblyProcessor(file, settings, logger);
+                processor.Process();
+                return processor.HasTracerAssemblyCopied;
+            },
+            new RecordingTimer(),
+            out var uninstrumented);
 
         if (excluded)
         {
