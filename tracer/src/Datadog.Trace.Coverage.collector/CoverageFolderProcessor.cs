@@ -11,10 +11,12 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Datadog.Trace.Ci.Coverage;
 using Datadog.Trace.Ci.Coverage.Exceptions;
 using Datadog.Trace.Ci.Coverage.Util;
 using Datadog.Trace.ClrProfiler;
 using Datadog.Trace.SourceGenerators;
+using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using Formatting = Datadog.Trace.Vendors.Newtonsoft.Json.Formatting;
@@ -40,47 +42,44 @@ internal static class CoverageFolderProcessor
     /// <param name="searchOption">Whether subfolders are processed too.</param>
     /// <param name="settings">Coverage settings.</param>
     /// <param name="logger">Logger, or null.</param>
+    /// <param name="uninstrumentedAssemblies">The number of assemblies that couldn't be rewritten because of an error.</param>
     /// <returns>The number of assemblies processed.</returns>
-    public static int ProcessFolder(string folder, SearchOption searchOption, CoverageSettings settings, ICollectorLogger? logger)
-        => ProcessFolder(folder, searchOption, logger, file => RewriteAssembly(file, settings, logger), new CoverageTimer());
+    public static int ProcessFolder(string folder, SearchOption searchOption, CoverageSettings settings, ICollectorLogger? logger, out int uninstrumentedAssemblies)
+        => ProcessFolder(folder, searchOption, logger, file => RewriteAssembly(file, settings, logger), new CoverageTimer(), out uninstrumentedAssemblies);
 
     /// <summary>
     /// Rewrites the assemblies of the folder with <paramref name="rewriteAssembly"/>, which returns whether it copied
     /// <c>Datadog.Trace.dll</c> next to the assembly, and waits between retry rounds with <paramref name="timer"/>.
     /// </summary>
     [TestingAndPrivateOnly]
-    internal static int ProcessFolder(string folder, SearchOption searchOption, ICollectorLogger? logger, Func<string, bool> rewriteAssembly, ICoverageTimer timer)
+    internal static int ProcessFolder(string folder, SearchOption searchOption, ICollectorLogger? logger, Func<string, bool> rewriteAssembly, ICoverageTimer timer, out int uninstrumentedAssemblies)
     {
         var processedDirectories = new HashSet<string>();
         var numAssemblies = 0;
         var toRetry = new ConcurrentDictionary<string, List<Exception>>(StringComparer.Ordinal);
+        var uninstrumented = new ConcurrentBag<string>();
         var tracerAssemblyName = typeof(Tracer).Assembly.GetName().Name;
+        var assemblies = Directory.EnumerateFiles(folder, "*.*", searchOption).Where(file => IsAssemblyWithSymbols(file, tracerAssemblyName)).ToList();
+
+        // The test process reads this marker to know which assemblies of each folder have no coverage probes. Writing it
+        // before the rewrite means that if the collector stops midway, the marker still says the folder can't be trusted.
+        var assemblyDirectories = assemblies.Select(file => Path.GetDirectoryName(file)!).Distinct(FilePathComparison.Comparer).ToList();
+        foreach (var directory in assemblyDirectories)
+        {
+            TryWriteMarker(directory, logger, () => CoverageRewriteMarker.WriteStarted(directory));
+        }
 
         // Bounding the parallelism keeps the thread pool from adding workers while the current ones wait on a locked
         // file, which would only add contention.
         Parallel.ForEach(
-            Directory.EnumerateFiles(folder, "*.*", searchOption),
+            assemblies,
             new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
             file =>
             {
-                var path = Path.GetDirectoryName(file)!;
-                var fileWithoutExtension = Path.GetFileNameWithoutExtension(file);
-                // Skip the Datadog.Trace assembly
-                if (tracerAssemblyName == fileWithoutExtension)
+                if (TryRewrite(file) is { } ioException)
                 {
-                    return;
-                }
-
-                if (HasAssemblyExtension(file))
-                {
-                    if (File.Exists(Path.Combine(path, fileWithoutExtension + ".pdb")) || File.Exists(Path.Combine(path, fileWithoutExtension + ".PDB")))
-                    {
-                        if (TryRewrite(file) is { } ioException)
-                        {
-                            logger?.Debug($"Rewriting {file} again after the other assemblies of the folder.");
-                            toRetry[file] = [ioException];
-                        }
-                    }
+                    logger?.Debug($"Rewriting {file} again after the other assemblies of the folder.");
+                    toRetry[file] = [ioException];
                 }
             });
 
@@ -113,10 +112,24 @@ internal static class CoverageFolderProcessor
                 else
                 {
                     logger?.Error(new AggregateException(ioExceptions), $"Couldn't rewrite {entry.Key} for code coverage after {ioExceptions.Count.ToString(CultureInfo.InvariantCulture)} attempts.");
+                    uninstrumented.Add(entry.Key);
                 }
             }
 
             pending = stillFailing;
+        }
+
+        var uninstrumentedByDirectory = uninstrumented.ToLookup(file => Path.GetDirectoryName(file)!, FilePathComparison.Comparer);
+        foreach (var directory in assemblyDirectories)
+        {
+            var uninstrumentedFiles = uninstrumentedByDirectory[directory].Select(Path.GetFileName).ToList();
+            TryWriteMarker(directory, logger, () => CoverageRewriteMarker.WriteCompleted(directory, uninstrumentedFiles));
+        }
+
+        uninstrumentedAssemblies = uninstrumented.Count;
+        if (uninstrumentedAssemblies > 0)
+        {
+            logger?.Warning($"{uninstrumentedAssemblies.ToString(CultureInfo.InvariantCulture)} assemblies in folder {folder} couldn't be rewritten for code coverage. Tests that load them report no per-test coverage, so test impact analysis doesn't rely on coverage that may miss files they executed.");
         }
 
         // Add Datadog.Trace dependency to the deps.json
@@ -192,7 +205,8 @@ internal static class CoverageFolderProcessor
         return numAssemblies;
 
         // Rewrites the assembly once. Returns the IOException of a failed attempt, which another attempt may fix; the assembly
-        // is done otherwise, either rewritten, skipped, or failed with an error that another attempt wouldn't fix, which is logged.
+        // is done otherwise, either rewritten, skipped, or failed with an error that another attempt wouldn't fix, which is
+        // logged and recorded as uninstrumented.
         IOException? TryRewrite(string file)
         {
             try
@@ -230,9 +244,23 @@ internal static class CoverageFolderProcessor
             catch (Exception ex)
             {
                 logger?.Error(ex);
+                uninstrumented.Add(file);
                 return null;
             }
         }
+    }
+
+    private static bool IsAssemblyWithSymbols(string file, string? tracerAssemblyName)
+    {
+        var fileWithoutExtension = Path.GetFileNameWithoutExtension(file);
+        // Skip the Datadog.Trace assembly
+        if (tracerAssemblyName == fileWithoutExtension || !HasAssemblyExtension(file))
+        {
+            return false;
+        }
+
+        var path = Path.GetDirectoryName(file)!;
+        return File.Exists(Path.Combine(path, fileWithoutExtension + ".pdb")) || File.Exists(Path.Combine(path, fileWithoutExtension + ".PDB"));
     }
 
     private static bool RewriteAssembly(string file, CoverageSettings settings, ICollectorLogger? logger)
@@ -240,6 +268,19 @@ internal static class CoverageFolderProcessor
         var asmProcessor = new AssemblyProcessor(file, settings, logger);
         asmProcessor.Process();
         return asmProcessor.HasTracerAssemblyCopied;
+    }
+
+    private static void TryWriteMarker(string directory, ICollectorLogger? logger, Action writeMarker)
+    {
+        try
+        {
+            writeMarker();
+        }
+        catch (Exception ex)
+        {
+            // Without an up-to-date marker, the test process can't tell which assemblies of the folder have no probes.
+            logger?.Error(ex, $"Error writing the coverage rewrite marker in folder: {directory}");
+        }
     }
 
     [TestingAndPrivateOnly]

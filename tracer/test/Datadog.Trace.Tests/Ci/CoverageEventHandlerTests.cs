@@ -5,12 +5,16 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Datadog.Trace.Ci.Configuration;
 using Datadog.Trace.Ci.Coverage;
 using Datadog.Trace.Ci.Coverage.Metadata;
 using Datadog.Trace.Ci.Coverage.Models.Tests;
+using Datadog.Trace.Configuration;
+using Datadog.Trace.Configuration.Telemetry;
 using FluentAssertions;
 using Xunit;
 
@@ -244,6 +248,53 @@ public class CoverageEventHandlerTests
         {
             CoverageReporter.Handler = previousHandler;
         }
+    }
+
+    /// <summary>
+    /// Verifies that a session that ends before an assembly the collector couldn't rewrite loads reports its coverage, and
+    /// that sessions that end afterwards, including the one running when it loaded, report none.
+    /// </summary>
+    [Fact]
+    public unsafe void SessionsThatEndAfterAnUninstrumentedAssemblyLoadsReportNoCoverage()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        Directory.CreateDirectory(directory);
+        CoverageRewriteMarker.WriteCompleted(directory, ["Uninstrumented.dll"]);
+        var previousHandler = CoverageReporter.Handler;
+        var monitor = new UninstrumentedAssemblyMonitor();
+        var handler = new DefaultCoverageEventHandler { UninstrumentedAssemblies = monitor };
+        CoverageReporter.Handler = handler;
+        try
+        {
+            var completeHandle = handler.StartSession("xunit");
+            var pointer = (byte*)CoverageReporter<UninstrumentedAssemblyMetadata>.GetFileCounter(0);
+            pointer[0] = 1;
+            handler.EndSession(completeHandle).Should().BeOfType<TestCoverage>().Which.Files.Should().ContainSingle();
+
+            var runningHandle = handler.StartSession("xunit");
+            pointer = (byte*)CoverageReporter<UninstrumentedAssemblyMetadata>.GetFileCounter(0);
+            pointer[0] = 1;
+            monitor.CheckAssemblyPath(Path.Combine(directory, "Uninstrumented.dll")).Should().BeTrue();
+            handler.EndSession(runningHandle).Should().BeNull();
+
+            var laterHandle = handler.StartSession("xunit");
+            pointer = (byte*)CoverageReporter<UninstrumentedAssemblyMetadata>.GetFileCounter(0);
+            pointer[0] = 1;
+            handler.EndSession(laterHandle).Should().BeNull();
+        }
+        finally
+        {
+            CoverageReporter.Handler = previousHandler;
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DefaultHandlerWatchesForUninstrumentedAssemblies()
+    {
+        var settings = new TestOptimizationSettings(NullConfigurationSource.Instance, NullConfigurationTelemetry.Instance);
+
+        CoverageReporter.CreateDefaultHandler(settings).UninstrumentedAssemblies.Should().BeSameAs(UninstrumentedAssemblyMonitor.Instance);
     }
 
     [Fact]
@@ -512,6 +563,14 @@ public class CoverageEventHandlerTests
     {
         public IncompleteSessionMetadata()
             : base(1, 0, [new FileCoverageMetadata("/src/incomplete.cs", 0, 1, [0x80])])
+        {
+        }
+    }
+
+    private sealed class UninstrumentedAssemblyMetadata : TestModuleCoverageMetadata
+    {
+        public UninstrumentedAssemblyMetadata()
+            : base(1, 0, [new FileCoverageMetadata("/src/uninstrumented.cs", 0, 1, [0x80])])
         {
         }
     }

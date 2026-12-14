@@ -1,0 +1,149 @@
+// <copyright file="UninstrumentedAssemblyMonitor.cs" company="Datadog">
+// Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
+// </copyright>
+
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using Datadog.Trace.Logging;
+using Datadog.Trace.Util;
+
+namespace Datadog.Trace.Ci.Coverage;
+
+/// <summary>
+/// Watches the test process for assemblies that the coverage collector couldn't rewrite, as recorded by the
+/// <see cref="CoverageRewriteMarker"/> of their folder. Their code runs without coverage probes, and it can only run
+/// once they are loaded, so a test that ends before the first of them loads reports complete coverage, while the
+/// coverage of any later test may miss files it executed.
+/// </summary>
+internal sealed class UninstrumentedAssemblyMonitor
+{
+    private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(UninstrumentedAssemblyMonitor));
+
+    private readonly Dictionary<string, CoverageRewriteMarker?> _markersByDirectory = new(FilePathComparison.Comparer);
+    private int _started;
+    private int _detected;
+
+    /// <summary>
+    /// Gets the monitor of the current process.
+    /// </summary>
+    public static UninstrumentedAssemblyMonitor Instance { get; } = new();
+
+    /// <summary>
+    /// Gets a value indicating whether the process loaded an assembly that the coverage collector couldn't rewrite.
+    /// </summary>
+    public bool HasLoadedUninstrumentedAssembly => Volatile.Read(ref _detected) != 0;
+
+    /// <summary>
+    /// Starts watching assembly loads, and checks the assemblies the process already loaded. Calls after the first do nothing.
+    /// </summary>
+    public void EnsureStarted()
+    {
+        if (Volatile.Read(ref _started) != 0 || Interlocked.Exchange(ref _started, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            // Subscribe before listing the loaded assemblies, so an assembly loaded in between isn't missed.
+            AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                CheckAssembly(assembly);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Error watching for assemblies without coverage probes.");
+        }
+    }
+
+    /// <summary>
+    /// Records an assembly load, and reports whether the assembly is one the coverage collector couldn't rewrite.
+    /// </summary>
+    /// <param name="assemblyPath">The path of the assembly file.</param>
+    /// <returns>True if the collector didn't rewrite the assembly.</returns>
+    internal bool CheckAssemblyPath(string assemblyPath)
+    {
+        if (Path.GetDirectoryName(assemblyPath) is not { Length: > 0 } directory ||
+            GetMarker(directory)?.IsUninstrumented(Path.GetFileName(assemblyPath)) != true)
+        {
+            return false;
+        }
+
+        if (Interlocked.Exchange(ref _detected, 1) == 0)
+        {
+            AppDomain.CurrentDomain.AssemblyLoad -= OnAssemblyLoad;
+            Log.Warning(
+                "The coverage collector couldn't add coverage probes to {AssemblyPath}, which is now loaded. Tests that end from now on report no per-test coverage, so test impact analysis doesn't rely on coverage that may miss files they executed.",
+                assemblyPath);
+        }
+
+        return true;
+    }
+
+    private static string? GetAssemblyPath(Assembly assembly)
+    {
+        if (assembly.IsDynamic)
+        {
+            return null;
+        }
+
+#if NETFRAMEWORK
+        // With shadow copying, Location is the copy in the shadow cache; CodeBase keeps the original path, next to the marker.
+        if (Uri.TryCreate(assembly.CodeBase, UriKind.Absolute, out var codeBase) && codeBase.IsFile)
+        {
+            return codeBase.LocalPath;
+        }
+#endif
+
+        return StringUtil.IsNullOrEmpty(assembly.Location) ? null : assembly.Location;
+    }
+
+    private void OnAssemblyLoad(object? sender, AssemblyLoadEventArgs args) => CheckAssembly(args.LoadedAssembly);
+
+    private void CheckAssembly(Assembly assembly)
+    {
+        if (HasLoadedUninstrumentedAssembly)
+        {
+            return;
+        }
+
+        try
+        {
+            if (GetAssemblyPath(assembly) is { } assemblyPath)
+            {
+                CheckAssemblyPath(assemblyPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Error checking whether an assembly has coverage probes.");
+        }
+    }
+
+    private CoverageRewriteMarker? GetMarker(string directory)
+    {
+        lock (_markersByDirectory)
+        {
+            if (_markersByDirectory.TryGetValue(directory, out var cachedMarker))
+            {
+                return cachedMarker;
+            }
+        }
+
+        var marker = CoverageRewriteMarker.Read(directory);
+        lock (_markersByDirectory)
+        {
+            _markersByDirectory[directory] = marker;
+        }
+
+        return marker;
+    }
+}

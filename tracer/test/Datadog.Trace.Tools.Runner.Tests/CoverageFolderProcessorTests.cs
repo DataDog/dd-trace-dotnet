@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Datadog.Trace.Ci.Coverage;
 using Datadog.Trace.Ci.Coverage.Util;
 using Datadog.Trace.Coverage.Collector;
 using FluentAssertions;
@@ -45,9 +46,11 @@ public class CoverageFolderProcessorTests
                     return false;
                 }
             },
-            new RecordingTimer());
+            new RecordingTimer(),
+            out var uninstrumented);
 
         processed.Should().Be(3);
+        uninstrumented.Should().Be(0);
         rewritten.Should().HaveCount(3).And.EndWith("Locked");
         logger.Errors.Should().BeEmpty();
     }
@@ -69,9 +72,11 @@ public class CoverageFolderProcessorTests
             SearchOption.TopDirectoryOnly,
             logger,
             file => throw new IOException($"Attempt {++attempts} can't access {file}"),
-            timer);
+            timer,
+            out var uninstrumented);
 
         processed.Should().Be(0);
+        uninstrumented.Should().Be(1);
         attempts.Should().Be(4);
         timer.Sleeps.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
         logger.Errors.Should().ContainSingle()
@@ -107,12 +112,79 @@ public class CoverageFolderProcessorTests
 
                 throw new IOException($"Can't access {file}");
             },
-            timer);
+            timer,
+            out var uninstrumented);
 
         processed.Should().Be(0);
+        uninstrumented.Should().Be(3);
         timer.Sleeps.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
         attempts.Should().HaveCount(3).And.OnlyContain(entry => entry.Value == 4);
         logger.Errors.Should().HaveCount(3);
+    }
+
+    /// <summary>
+    /// Verifies that the folder marker names the assemblies that couldn't be rewritten, whether they ran out of attempts or
+    /// failed with an error that isn't retried, so the test process can tell their code has no coverage probes.
+    /// </summary>
+    [Fact]
+    public void MarkerNamesTheAssembliesThatCouldNotBeRewritten()
+    {
+        using var folder = AssemblyFolder.Create("Rewritten", "Locked", "Broken");
+
+        var processed = CoverageFolderProcessor.ProcessFolder(
+            folder.Path,
+            SearchOption.TopDirectoryOnly,
+            new RecordingLogger(),
+            file => Path.GetFileNameWithoutExtension(file) switch
+            {
+                "Locked" => throw new IOException($"Timed out waiting for read access to assembly: {file}"),
+                "Broken" => throw new InvalidOperationException($"Cannot rewrite {file}"),
+                _ => false,
+            },
+            new RecordingTimer(),
+            out var uninstrumented);
+
+        processed.Should().Be(1);
+        uninstrumented.Should().Be(2);
+        var marker = CoverageRewriteMarker.Read(folder.Path);
+        marker.Should().NotBeNull();
+        marker!.IsComplete.Should().BeTrue();
+        marker.IsUninstrumented("Locked.dll").Should().BeTrue();
+        marker.IsUninstrumented("Broken.dll").Should().BeTrue();
+        marker.IsUninstrumented("Rewritten.dll").Should().BeFalse();
+    }
+
+    /// <summary>
+    /// Verifies that the marker says the folder is being rewritten until the rewrite ends, and that a folder whose
+    /// assemblies were all rewritten ends without a marker, even if an earlier run left one.
+    /// </summary>
+    [Fact]
+    public void MarkerIsIncompleteDuringTheRewriteAndRemovedWhenEveryAssemblyIsRewritten()
+    {
+        using var folder = AssemblyFolder.Create("First", "Second");
+        CoverageRewriteMarker.WriteCompleted(folder.Path, ["First.dll"]);
+        var markersDuringRewrite = new List<CoverageRewriteMarker>();
+
+        CoverageFolderProcessor.ProcessFolder(
+            folder.Path,
+            SearchOption.TopDirectoryOnly,
+            new RecordingLogger(),
+            _ =>
+            {
+                lock (markersDuringRewrite)
+                {
+                    markersDuringRewrite.Add(CoverageRewriteMarker.Read(folder.Path));
+                }
+
+                return false;
+            },
+            new RecordingTimer(),
+            out var uninstrumented);
+
+        uninstrumented.Should().Be(0);
+        markersDuringRewrite.Should().HaveCount(2).And.OnlyContain(marker => marker != null && !marker.IsComplete);
+        File.Exists(Path.Combine(folder.Path, CoverageRewriteMarker.FileName)).Should().BeFalse();
+        CoverageRewriteMarker.Read(folder.Path).Should().BeNull();
     }
 
     /// <summary>
