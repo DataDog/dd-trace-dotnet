@@ -369,10 +369,12 @@ HRESULT STDMETHODCALLTYPE CorProfiler::AssemblyLoadFinished(AssemblyID assembly_
             const auto manifestModuleId = assembly_info.manifest_module_id;
             if (!GetProfilerAssemblyLoadInfo(manifestModuleId).has_value())
             {
+                // The module may not report its parent assembly yet; assembly_info already identifies it.
                 const auto& module_info = GetModuleInfo(this->info_, manifestModuleId);
-                if (module_info.IsValid() && module_info.assembly.name == managed_profiler_name)
+                if (module_info.IsValid())
                 {
-                    managed_profiler_load_infos.Get()->emplace(manifestModuleId, module_info);
+                    managed_profiler_load_infos.Get()->try_emplace(manifestModuleId, manifestModuleId,
+                                                                   module_info.path, assembly_info, module_info.flags);
                 }
             }
 
