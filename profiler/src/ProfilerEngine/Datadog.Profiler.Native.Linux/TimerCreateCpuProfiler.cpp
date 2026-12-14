@@ -322,6 +322,11 @@ bool TimerCreateCpuProfiler::Collect(void* ctx)
 
 void TimerCreateCpuProfiler::RegisterThreadImpl(ManagedThreadInfo* threadInfo)
 {
+    if (threadInfo->IsSignalProfilingDisabled())
+    {
+        return;
+    }
+
     auto timerId = threadInfo->GetTimerId();
     auto tid = threadInfo->GetOsThreadId();
 

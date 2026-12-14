@@ -26,6 +26,7 @@ public:
         SampleValueTypeProvider& valueTypeProvider,
         RawSampleTransformer* rawSampleTransformer,
         MetricsRegistry& metricsRegistry,
+        bool shouldQueueSamples,
         shared::pmr::memory_resource* memoryResource);
 
     // Inherited via IGarbageCollectionsListener
@@ -67,4 +68,5 @@ private:
     uint64_t _lohSize;
     uint64_t _pohSize;
 
+    bool const _shouldQueueSamples;
 };

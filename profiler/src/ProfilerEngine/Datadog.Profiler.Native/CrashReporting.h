@@ -71,12 +71,12 @@ private:
 
 struct StackFrame 
 {
-    uint64_t ip;    
-    uint64_t sp;
+    uint64_t ip = 0;
+    uint64_t sp = 0;
     std::string method;
-    uint64_t symbolAddress;
-    uint64_t moduleAddress;
-    bool isSuspicious;
+    uint64_t symbolAddress = 0;
+    uint64_t moduleAddress = 0;
+    bool isSuspicious = false;
     std::string_view buildId;
     std::string_view modulePath;
 };

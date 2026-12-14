@@ -41,9 +41,9 @@ using CodeCacheMutex = ReaderWriterSpinningMutex;
 
 // Represents a single contiguous code range
 struct CodeRange {
-    UINT_PTR startAddress;
-    UINT_PTR endAddress;  // Inclusive
-    FunctionID functionId;
+    UINT_PTR startAddress = 0;
+    UINT_PTR endAddress = 0;  // Inclusive
+    FunctionID functionId = 0;
     // true when the range was registered from DynamicMethodJITCompilationFinished
     // (IL stubs, DynamicMethod/LCG)
     bool isDynamic = false;
@@ -63,8 +63,8 @@ struct CodeRange {
 
 
 struct ModuleCodeRange {
-    UINT_PTR startAddress;
-    UINT_PTR endAddress; // Inclusive
+    UINT_PTR startAddress = 0;
+    UINT_PTR endAddress = 0; // Inclusive
     bool isRemoved = false;
     // For binary search
     bool operator<(const ModuleCodeRange& other) const {

@@ -2030,7 +2030,7 @@ stages:
   jobs:
   - template: steps/update-github-status-jobs.yml
     parameters:
-      jobs: [linux, macos]
+      jobs: [linux]
 
   - job: linux
     timeoutInMinutes: 60 #default value
@@ -2050,25 +2050,6 @@ stages:
         baseImage: $(baseImage)
         command: "CppCheckNativeSrc CppCheckNativeLoader"
         retryCountForRunCommand: 1
-
-  - job: macos
-    timeoutInMinutes: 60 #default value
-    dependsOn: [ ]
-    pool:
-      vmImage: macos-15
-    steps:
-    - template: steps/clone-repo.yml
-      parameters:
-        targetShaId: $(targetShaId)
-        targetBranch: $(targetBranch)
-    - template: steps/install-latest-dotnet-sdk.yml
-
-    - script: brew install cppcheck
-      displayName: Installing CppCheck
-
-    - script: ./tracer/build.sh CppCheckNativeSrc CppCheckNativeLoader
-      displayName: Run cpp check
-      retryCountOnTaskFailure: 1
 
 - stage: static_analysis_tests_profiler
   condition: >
@@ -5015,6 +4996,18 @@ stages:
     timeoutInMinutes: 30 #default value
 
     steps:
+    # A timed-out run can leave the sample running on this dedicated agent. It keeps the profiler DLLs locked, so the clean step of every next job fails.
+    - powershell: |
+        Get-Process -Name 'Samples.*' -ErrorAction SilentlyContinue | ForEach-Object {
+          Write-Host "Stopping leftover $($_.ProcessName) (PID $($_.Id), started $($_.StartTime))"
+          # The process may already be gone; wait for it to exit, so its DLLs are unlocked before the clean step
+          $_ | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $_.WaitForExit(30000)) {
+            Write-Warning "$($_.ProcessName) (PID $($_.Id)) is still running after 30 s"
+          }
+        }
+      displayName: Stop leftover sample processes
+      continueOnError: true
     - template: steps/clone-repo.yml
       parameters:
         targetShaId: $(targetShaId)
