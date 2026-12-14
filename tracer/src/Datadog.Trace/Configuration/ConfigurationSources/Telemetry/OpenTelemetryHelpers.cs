@@ -62,6 +62,11 @@ namespace Datadog.Trace.Configuration.ConfigurationSources.Telemetry
                 openTelemetryConfig = MetricTags.OpenTelemetryConfiguration.SdkDisabled;
                 datadogConfig = MetricTags.DatadogConfiguration.OpenTelemetryEnabled;
             }
+            else if (string.Equals(openTelemetryKey, "OTEL_BLRP_SCHEDULE_DELAY", StringComparison.OrdinalIgnoreCase))
+            {
+                openTelemetryConfig = MetricTags.OpenTelemetryConfiguration.BlrpScheduleDelay;
+                datadogConfig = MetricTags.DatadogConfiguration.LogsDirectSubmissionBatchPeriodSeconds;
+            }
             else
             {
                 openTelemetryConfig = MetricTags.OpenTelemetryConfiguration.Unknown;
