@@ -269,6 +269,8 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             var markerFrame = AppFrame(marker);
             var caseMarker = caseName switch
             {
+                // These markers identify the success case even when sampled outside BurnWhenAll.
+                "when-all" when marker is "WhenAllTimerMarker" or "WhenAllJoinedMarker" => null,
                 "when-all" => "BurnWhenAll",
                 "when-all-fault" => "BurnWhenAllFault",
                 "when-all-overlap-fault" => "BurnWhenAllOverlapFault",
