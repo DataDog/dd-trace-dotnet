@@ -17,7 +17,6 @@
 #include "IMetadataProvider.h"
 #include "IMetricsSender.h"
 #include "IRuntimeIdStore.h"
-#include "ISamplesCollector.h"
 #include "ISamplesProvider.h"
 #include "CpuProfilerType.h"
 #include "ISsiLifetime.h"
@@ -26,87 +25,86 @@
 #include "SamplesEnumerator.h"
 #include "TagsHelper.h"
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 
 class MockConfiguration : public IConfiguration
 {
 public:
     ~MockConfiguration() override = default;
-    MOCK_METHOD(bool, IsDebugLogEnabled, (), (const override));
-    MOCK_METHOD(fs::path const&, GetLogDirectory, (), (const override));
-    MOCK_METHOD(fs::path const&, GetProfilesOutputDirectory, (), (const override));
-    MOCK_METHOD(bool, IsNativeFramesEnabled, (), (const override));
-    MOCK_METHOD(bool, IsOperationalMetricsEnabled, (), (const override));
-    MOCK_METHOD(std::chrono::seconds, GetUploadInterval, (), (const override));
-    MOCK_METHOD(tags const&, GetUserTags, (), (const override));
-    MOCK_METHOD(std::string const&, GetVersion, (), (const override));     // return DD_VERSION, Unspecified-Version if not specified
-    MOCK_METHOD(std::string const&, GetEnvironment, (), (const override)); // return DD_ENV, Unspecified-Env if not specified
-    MOCK_METHOD(std::string const&, GetHostname, (), (const override));    // return the machine hostname
-    MOCK_METHOD(std::string const&, GetAgentUrl, (), (const override));
-    MOCK_METHOD(std::string const&, GetAgentHost, (), (const override));
-    MOCK_METHOD(int, GetAgentPort, (), (const override));
-    MOCK_METHOD(std::string const&, GetSite, (), (const override));
-    MOCK_METHOD(std::string const&, GetApiKey, (), (const override));
-    MOCK_METHOD(std::string const&, GetServiceName, (), (const override));
-    MOCK_METHOD(bool, IsFFLibddprofEnabled, (), (const override));
-    MOCK_METHOD(bool, IsAgentless, (), (const override));
-    MOCK_METHOD(bool, IsWallTimeProfilingEnabled, (), (const override));
-    MOCK_METHOD(bool, IsCpuProfilingEnabled, (), (const override));
-    MOCK_METHOD(bool, IsExceptionProfilingEnabled, (), (const override));
-    MOCK_METHOD(int, ExceptionSampleLimit, (), (const override));
-    MOCK_METHOD(bool, IsAllocationProfilingEnabled, (), (const override));
-    MOCK_METHOD(bool, IsContentionProfilingEnabled, (), (const override));
-    MOCK_METHOD(double, MinimumCores, (), (const override));
-    MOCK_METHOD(int32_t, AllocationSampleLimit, (), (const override));
-    MOCK_METHOD(int32_t, ContentionSampleLimit, (), (const override));
-    MOCK_METHOD(int32_t, ContentionDurationThreshold, (), (const override));
-    MOCK_METHOD(std::chrono::nanoseconds, CpuWallTimeSamplingRate, (), (const override));
-    MOCK_METHOD(std::string const&, GetNamedPipeName, (), (const override));
-    MOCK_METHOD(bool, IsTimestampsAsLabelEnabled, (), (const override));
-    MOCK_METHOD(int32_t, WalltimeThreadsThreshold, (), (const override));
-    MOCK_METHOD(int32_t, CpuThreadsThreshold, (), (const override));
-    MOCK_METHOD(int32_t, CodeHotspotsThreadsThreshold, (), (const override));
-    MOCK_METHOD(bool, IsGarbageCollectionProfilingEnabled, (), (const override));
+    MOCK_METHOD(bool, IsDebugLogEnabled, (), (const, override));
+    MOCK_METHOD(fs::path const&, GetLogDirectory, (), (const, override));
+    MOCK_METHOD(fs::path const&, GetProfilesOutputDirectory, (), (const, override));
+    MOCK_METHOD(bool, IsNativeFramesEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsOperationalMetricsEnabled, (), (const, override));
+    MOCK_METHOD(std::chrono::seconds, GetUploadInterval, (), (const, override));
+    MOCK_METHOD(tags const&, GetUserTags, (), (const, override));
+    MOCK_METHOD(std::string const&, GetVersion, (), (const, override));     // return DD_VERSION, Unspecified-Version if not specified
+    MOCK_METHOD(std::string const&, GetEnvironment, (), (const, override)); // return DD_ENV, Unspecified-Env if not specified
+    MOCK_METHOD(std::string const&, GetHostname, (), (const, override));    // return the machine hostname
+    MOCK_METHOD(std::string const&, GetAgentUrl, (), (const, override));
+    MOCK_METHOD(std::string const&, GetAgentHost, (), (const, override));
+    MOCK_METHOD(int32_t, GetAgentPort, (), (const, override));
+    MOCK_METHOD(std::string const&, GetSite, (), (const, override));
+    MOCK_METHOD(std::string const&, GetApiKey, (), (const, override));
+    MOCK_METHOD(std::string const&, GetServiceName, (), (const, override));
+    MOCK_METHOD(bool, IsAgentless, (), (const, override));
+    MOCK_METHOD(bool, IsWallTimeProfilingEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsCpuProfilingEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsExceptionProfilingEnabled, (), (const, override));
+    MOCK_METHOD(int32_t, ExceptionSampleLimit, (), (const, override));
+    MOCK_METHOD(bool, IsAllocationProfilingEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsContentionProfilingEnabled, (), (const, override));
+    MOCK_METHOD(double, MinimumCores, (), (const, override));
+    MOCK_METHOD(int32_t, AllocationSampleLimit, (), (const, override));
+    MOCK_METHOD(int32_t, ContentionSampleLimit, (), (const, override));
+    MOCK_METHOD(int32_t, ContentionDurationThreshold, (), (const, override));
+    MOCK_METHOD(std::chrono::nanoseconds, CpuWallTimeSamplingRate, (), (const, override));
+    MOCK_METHOD(std::string const&, GetNamedPipeName, (), (const, override));
+    MOCK_METHOD(bool, IsTimestampsAsLabelEnabled, (), (const, override));
+    MOCK_METHOD(int32_t, WalltimeThreadsThreshold, (), (const, override));
+    MOCK_METHOD(int32_t, CpuThreadsThreshold, (), (const, override));
+    MOCK_METHOD(int32_t, CodeHotspotsThreadsThreshold, (), (const, override));
+    MOCK_METHOD(bool, IsGarbageCollectionProfilingEnabled, (), (const, override));
     bool IsGcLifecycleEventsProcessingSkipped() const override
     {
         return GcLifecycleEventsProcessingSkipped;
     }
 
     bool GcLifecycleEventsProcessingSkipped = false;
-    MOCK_METHOD(bool, IsHeapProfilingEnabled, (), (const override));
-    MOCK_METHOD(bool, IsAllocationRecorderEnabled, (), (const override));
-    MOCK_METHOD(bool, IsDebugInfoEnabled, (), (const override));
-    MOCK_METHOD(bool, IsGcThreadsCpuTimeEnabled, (), (const override));
-    MOCK_METHOD(bool, IsThreadLifetimeEnabled, (), (const override));
-    MOCK_METHOD(std::string const&, GetGitRepositoryUrl, (), (const override));
-    MOCK_METHOD(std::string const&, GetGitCommitSha, (), (const override));
-    MOCK_METHOD(bool, IsInternalMetricsEnabled, (), (const override));
-    MOCK_METHOD(bool, IsSystemCallsShieldEnabled, (), (const override));
-    MOCK_METHOD(bool, IsCIVisibilityEnabled, (), (const override));
-    MOCK_METHOD(std::uint64_t, GetCIVisibilitySpanId, (), (const override));
-    MOCK_METHOD(bool, IsEtwEnabled, (), (const override));
-    MOCK_METHOD(EnablementStatus, GetEnablementStatus, (), (const override));
-    MOCK_METHOD(DeploymentMode, GetDeploymentMode, (), (const override));
-    MOCK_METHOD(bool, IsEtwLoggingEnabled, (), (const override));
-    MOCK_METHOD(std::string const&, GetEtwReplayEndpoint, (), (const override));
-    MOCK_METHOD(CpuProfilerType, GetCpuProfilerType, (), (const override));
-    MOCK_METHOD(std::chrono::milliseconds, GetCpuProfilingInterval, (), (const override));
-    MOCK_METHOD(std::chrono::milliseconds, GetSsiLongLivedThreshold, (), (const override));
-    MOCK_METHOD(bool, IsTelemetryToDiskEnabled, (), (const override));
-    MOCK_METHOD(bool, IsSsiTelemetryEnabled, (), (const override));
-    MOCK_METHOD(bool, IsHttpProfilingEnabled, (), (const override));
-    MOCK_METHOD(std::chrono::milliseconds, GetHttpRequestDurationThreshold, (), (const override));
-    MOCK_METHOD(bool, ForceHttpSampling, (), (const override));
-    MOCK_METHOD(bool, IsWaitHandleProfilingEnabled, (), (const override));
-    MOCK_METHOD(bool, IsManagedActivationEnabled, (), (const override));
+    MOCK_METHOD(bool, IsHeapProfilingEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsAllocationRecorderEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsDebugInfoEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsGcThreadsCpuTimeEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsThreadLifetimeEnabled, (), (const, override));
+    MOCK_METHOD(std::string const&, GetGitRepositoryUrl, (), (const, override));
+    MOCK_METHOD(std::string const&, GetGitCommitSha, (), (const, override));
+    MOCK_METHOD(bool, IsInternalMetricsEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsSystemCallsShieldEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsCIVisibilityEnabled, (), (const, override));
+    MOCK_METHOD(std::uint64_t, GetCIVisibilitySpanId, (), (const, override));
+    MOCK_METHOD(bool, IsEtwEnabled, (), (const, override));
+    MOCK_METHOD(EnablementStatus, GetEnablementStatus, (), (const, override));
+    MOCK_METHOD(DeploymentMode, GetDeploymentMode, (), (const, override));
+    MOCK_METHOD(bool, IsEtwLoggingEnabled, (), (const, override));
+    MOCK_METHOD(std::string const&, GetEtwReplayEndpoint, (), (const, override));
+    MOCK_METHOD(CpuProfilerType, GetCpuProfilerType, (), (const, override));
+    MOCK_METHOD(std::chrono::milliseconds, GetCpuProfilingInterval, (), (const, override));
+    MOCK_METHOD(std::chrono::milliseconds, GetSsiLongLivedThreshold, (), (const, override));
+    MOCK_METHOD(bool, IsHttpProfilingEnabled, (), (const, override));
+    MOCK_METHOD(std::chrono::milliseconds, GetHttpRequestDurationThreshold, (), (const, override));
+    MOCK_METHOD(bool, ForceHttpSampling, (), (const, override));
+    MOCK_METHOD(bool, IsWaitHandleProfilingEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsManagedActivationEnabled, (), (const, override));
     MOCK_METHOD(void, SetEnablementStatus, (EnablementStatus status), (override));
-    MOCK_METHOD(bool, IsHeapSnapshotEnabled, (), (const override));
-    MOCK_METHOD(bool, IsHeapSnapshotSkipTraversal, (), (const override));
-    MOCK_METHOD(std::chrono::minutes, GetHeapSnapshotInterval, (), (const override));
-    MOCK_METHOD(std::chrono::milliseconds, GetHeapSnapshotCheckInterval, (), (const override));
-    MOCK_METHOD(uint32_t, GetHeapSnapshotMemoryPressureThreshold, (), (const override));
-    MOCK_METHOD(std::chrono::seconds, GetTestHeapSnapshotInterval, (), (const override));
+    MOCK_METHOD(bool, IsHeapSnapshotEnabled, (), (const, override));
+    MOCK_METHOD(bool, IsHeapSnapshotSkipTraversal, (), (const, override));
+    MOCK_METHOD(std::chrono::minutes, GetHeapSnapshotInterval, (), (const, override));
+    MOCK_METHOD(std::chrono::milliseconds, GetHeapSnapshotCheckInterval, (), (const, override));
+    MOCK_METHOD(uint32_t, GetHeapSnapshotMemoryPressureThreshold, (), (const, override));
+    MOCK_METHOD(std::chrono::seconds, GetTestHeapSnapshotInterval, (), (const, override));
     // Deliberately not mocked: the gmock default of zero would make the services that wait
     // on it fail to start, and stubbing it with ON_CALL would register every instance with
     // the leak detector, which breaks the fixtures that exit() out of a death test.
@@ -124,10 +122,10 @@ public:
         return WatcherStartTimeout;
     }
 
-    MOCK_METHOD(uint32_t, GetHeapHandleLimit, (), (const override));
-    MOCK_METHOD(bool, UseManagedCodeCache, (), (const override));
-    MOCK_METHOD(bool, IsMemoryFootprintEnabled, (), (const override));
-    MOCK_METHOD(uint32_t, GetReferenceTreeFormat, (), (const override));
+    MOCK_METHOD(uint32_t, GetHeapHandleLimit, (), (const, override));
+    MOCK_METHOD(bool, UseManagedCodeCache, (), (const, override));
+    MOCK_METHOD(bool, IsMemoryFootprintEnabled, (), (const, override));
+    MOCK_METHOD(uint32_t, GetReferenceTreeFormat, (), (const, override));
 };
 
 class MockExporter : public IExporter
@@ -143,14 +141,6 @@ public:
     MOCK_METHOD(void, RegisterGcSettingsProvider, (IGcSettingsProvider * provider), (override));
 };
 
-class MockSamplesCollector : public ISamplesCollector
-{
-public:
-    MOCK_METHOD(void, Register, (ISamplesProvider* sampleProvider), (override));
-    MOCK_METHOD(void, RegisterBatchedProvider, (IBatchedSamplesProvider* sampleProvider), (override));
-    MOCK_METHOD(void, DrainSamples, (), (override));
-};
-
 class MockSampleProvider : public ISamplesProvider
 {
 public:
@@ -164,16 +154,16 @@ public:
     // Inherited via ISsiManager
     MOCK_METHOD(void, OnStableConfiguration, (), (override));
     MOCK_METHOD(void, OnSpanCreated, (), (override));
-    MOCK_METHOD(bool, IsSpanCreated, (),  (const override));
-    MOCK_METHOD(bool, IsLongLived, (), (const override));
+    MOCK_METHOD(bool, IsSpanCreated, (), (const, override));
+    MOCK_METHOD(bool, IsLongLived, (), (const, override));
     MOCK_METHOD(bool, IsProfilerEnabled, (), (override));
     MOCK_METHOD(bool, IsProfilerStarted, (), (override));
     MOCK_METHOD(void, OnDelayedStartFailed, (), (override));
-    MOCK_METHOD(bool, IsProfilingPermanentlyDisabled, (), (const override));
+    MOCK_METHOD(bool, IsProfilingPermanentlyDisabled, (), (const, override));
     MOCK_METHOD(void, ProcessStart, (), (override));
     MOCK_METHOD(void, ProcessEnd, (), (override));
-    MOCK_METHOD(SkipProfileHeuristicType, GetSkipProfileHeuristic, (), (const override));
-    MOCK_METHOD(DeploymentMode, GetDeploymentMode, (), (const override));
+    MOCK_METHOD(SkipProfileHeuristicType, GetSkipProfileHeuristic, (), (const, override));
+    MOCK_METHOD(DeploymentMode, GetDeploymentMode, (), (const, override));
 };
 
 class MockMetadataProvider : public IMetadataProvider
@@ -211,14 +201,24 @@ public:
         return _nbCallsToCounter > 0;
     }
 
-    bool WasGaugerCalled() const
+    bool WasGaugeCalled() const
     {
         return _nbCallsToGauge > 0;
     }
 
+    std::uint32_t GetCounterCallCount() const
+    {
+        return _nbCallsToCounter.load();
+    }
+
+    std::uint32_t GetGaugeCallCount() const
+    {
+        return _nbCallsToGauge.load();
+    }
+
 private:
-    std::uint32_t _nbCallsToCounter;
-    std::uint32_t _nbCallsToGauge;
+    std::atomic<std::uint32_t> _nbCallsToCounter{0};
+    std::atomic<std::uint32_t> _nbCallsToGauge{0};
 };
 
 class MockApplicationStore : public IApplicationStore
@@ -229,8 +229,8 @@ public:
     MOCK_METHOD(void, SetGitMetadata, (std::string, std::string, std::string), (override));
 
     // IMemoryFootprintProvider
-    MOCK_METHOD(size_t, GetMemorySize, (), (const override));
-    MOCK_METHOD(void, LogMemoryBreakdown, (), (const override));
+    MOCK_METHOD(size_t, GetMemorySize, (), (const, override));
+    MOCK_METHOD(void, LogMemoryBreakdown, (), (const, override));
 };
 
 class MockRuntimeIdStore : public IRuntimeIdStore
@@ -239,15 +239,8 @@ public:
     MOCK_METHOD(const char*, GetId, (AppDomainID appDomainId), (override));
 
     // IMemoryFootprintProvider
-    MOCK_METHOD(size_t, GetMemorySize, (), (const override));
-    MOCK_METHOD(void, LogMemoryBreakdown, (), (const override));
-};
-
-class MockProcessSamplesProvider : public ISamplesProvider
-{
-public:
-    MOCK_METHOD(std::unique_ptr<SamplesEnumerator>, GetSamples, (), (override));
-    MOCK_METHOD(const char*, GetName, (), (override));
+    MOCK_METHOD(size_t, GetMemorySize, (), (const, override));
+    MOCK_METHOD(void, LogMemoryBreakdown, (), (const, override));
 };
 
 class SsiLifetimeForTest : public ISsiLifetime
@@ -305,23 +298,6 @@ public:
                               uint64_t objectSize,
                               uint64_t allocationByteOffset), (override));
 };
-
-template <typename T, typename U, typename... Args>
-std::pair<std::unique_ptr<T>, U&> CreateMockForUniquePtr(Args... args)
-{
-    std::unique_ptr<T> interf = std::make_unique<U>(args...);
-    auto mock = static_cast<U*>(interf.get());
-    return {std::move(interf), *mock};
-}
-
-std::tuple<std::unique_ptr<IConfiguration>, MockConfiguration&> CreateConfiguration();
-
-std::tuple<std::shared_ptr<ISamplesProvider>, MockSampleProvider&> CreateSamplesProvider();
-
-std::tuple<std::unique_ptr<IExporter>, MockExporter&> CreateExporter();
-std::tuple<std::unique_ptr<ISamplesCollector>, MockSamplesCollector&> CreateSamplesCollector();
-std::tuple<std::unique_ptr<ISsiManager>, MockSsiManager&> CreateSsiManager();
-std::tuple<std::unique_ptr<IMetadataProvider>, MockMetadataProvider&> CreateMetadataProvider();
 
 std::shared_ptr<Sample> CreateSample(std::string_view runtimeId, const std::vector<std::pair<std::string, std::string>>& callstack, const std::vector<std::pair<std::string, std::string>>& labels, std::int64_t value);
 

@@ -30,8 +30,6 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
 
         public static IEnumerable<object[]> Quartz => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.Quartz : PackageVersionsLatestSpecific.Quartz;
 
-        public static IEnumerable<object[]> AwsSdk => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.AwsSdk : PackageVersionsLatestSpecific.AwsSdk;
-
         public static IEnumerable<object[]> AwsDynamoDb => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.AwsDynamoDb : PackageVersionsLatestSpecific.AwsDynamoDb;
 
         public static IEnumerable<object[]> AwsKinesis => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.AwsKinesis : PackageVersionsLatestSpecific.AwsKinesis;
@@ -83,6 +81,8 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         public static IEnumerable<object[]> MySqlConnector => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.MySqlConnector : PackageVersionsLatestSpecific.MySqlConnector;
 
         public static IEnumerable<object[]> MicrosoftDataSqlite => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.MicrosoftDataSqlite : PackageVersionsLatestSpecific.MicrosoftDataSqlite;
+
+        public static IEnumerable<object[]> SystemDataSqlite => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.SystemDataSqlite : PackageVersionsLatestSpecific.SystemDataSqlite;
 
         public static IEnumerable<object[]> XUnit => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.XUnit : PackageVersionsLatestSpecific.XUnit;
 

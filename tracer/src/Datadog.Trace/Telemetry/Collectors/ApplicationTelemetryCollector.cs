@@ -79,7 +79,7 @@ internal sealed class ApplicationTelemetryCollector
             languageName: TracerConstants.Language,
             languageVersion: frameworkDescription.ProductVersion,
             runtimeName: frameworkDescription.Name,
-            runtimeVersion: frameworkDescription.ProductVersion,
+            runtimeVersion: frameworkDescription.RuntimeFileVersion,
             commitSha: gitMetadata?.CommitSha,
             repositoryUrl: gitMetadata?.RepositoryUrl,
             processTags: processTags);

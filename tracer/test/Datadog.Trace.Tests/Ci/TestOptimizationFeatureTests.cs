@@ -127,6 +127,43 @@ public class TestOptimizationFeatureTests : SettingsTestsBase
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnscopedSkippableRequestWaitsForATestFramework(bool startedAtModuleStart)
+    {
+        // `dotnet test` also creates the feature but never runs tests. Requesting there would send the SDK runtime
+        // instead of the testhost one.
+        Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.TestSessionCommand, "dotnet test");
+        var settings = CreateSettings();
+        var candidate = new SkippableTest("SimplePassTest", "Samples.XUnitTests.TestSuite", parameters: null, configurations: null);
+        var client = new TestOptimizationClientStub(skippableTestsResponse: new TestOptimizationClient.SkippableTestsResponse("correlation-id", [candidate]));
+        var testOptimization = CreateTestOptimization(settings, Directory.GetCurrentDirectory());
+
+        var skippableFeature = TestOptimizationSkippableFeature.Create(settings, CreateRemoteSettingsResponse(testsSkippingEnabled: true), client, testOptimization.Object);
+
+        skippableFeature.Enabled.Should().BeTrue();
+        skippableFeature.IsCoverageBackfillRequired().Should().BeFalse();
+        skippableFeature.HasSkippableTests().Should().BeFalse();
+        skippableFeature.GetCorrelationId().Should().BeNull();
+        skippableFeature.IsCoverageBackfillSafe().Should().BeFalse();
+        client.SkippableRequestScopes.Should().BeEmpty();
+
+        // Test framework integrations wait when a module starts; a skip check without that wait also starts the request.
+        if (startedAtModuleStart)
+        {
+            skippableFeature.WaitForSkippableTaskToFinish();
+        }
+        else
+        {
+            skippableFeature.GetSkippableTestsFromSuiteAndName("Samples.XUnitTests.TestSuite", "SimplePassTest", "Samples.XUnitTests").Should().ContainSingle();
+        }
+
+        client.SkippableRequestScopes.Should().Equal(default(SkippableTestsRequestScope));
+        skippableFeature.HasSkippableTests().Should().BeTrue();
+        skippableFeature.GetCorrelationId().Should().Be("correlation-id");
+    }
+
+    [Theory]
     [InlineData("queue")]
     [InlineData(TestTags.Bundle)]
     [InlineData(TestTags.Module)]

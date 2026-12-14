@@ -153,6 +153,9 @@ namespace Datadog.Trace
         /// <summary> Gets the feature-flag span-enrichment state for this trace, or null if no flag has been evaluated. </summary>
         internal SpanEnrichmentState? FeatureFlagEnrichment => Volatile.Read(ref _featureFlagEnrichment);
 
+        /// <summary> Gets the Live Debugger sampling coordinator for this trace, or null before its first use. </summary>
+        internal DebuggerSamplingCoordinator? DebuggerSamplingCoordinator => Volatile.Read(ref _debuggerSamplingCoordinator);
+
         internal static TraceContext? GetTraceContext(in SpanCollection spans)
             => spans.FirstSpan?.Context.TraceContext;
 
@@ -248,6 +251,10 @@ namespace Datadog.Trace
                     }
 
                     Volatile.Read(ref _appSecRequestContext)?.CloseWebSpan(span);
+                }
+                else
+                {
+                    Volatile.Read(ref _appSecRequestContext)?.CloseNonWebRootSpan(span);
                 }
             }
 

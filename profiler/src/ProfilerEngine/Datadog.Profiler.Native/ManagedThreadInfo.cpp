@@ -46,6 +46,7 @@ ManagedThreadInfo::ManagedThreadInfo(ThreadID clrThreadId, ICorProfilerInfo4* pC
 #ifdef LINUX
     _sharedMemoryArea{nullptr},
     _timerId{-1},
+    _isSignalProfilingDisabled{false},
 #endif
     _info{pCorProfilerInfo},
     _blockingThreadId{0},

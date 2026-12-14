@@ -23,8 +23,8 @@ public class ActivityListenerHandlerTests
         var first = CreateSource(name, hasVersion);
         var second = CreateSource(name, hasVersion);
 
-        ActivityListenerHandler.OnShouldListenTo(first).Should().BeTrue();
-        ActivityListenerHandler.OnShouldListenTo(second).Should().BeTrue();
+        ShouldListenTo(first).Should().BeTrue();
+        ShouldListenTo(second).Should().BeTrue();
     }
 
     [Theory]
@@ -39,10 +39,15 @@ public class ActivityListenerHandlerTests
             sources[i] = CreateSource(name, hasVersion);
         }
 
-        Parallel.For(0, sources.Length, i => results[i] = ActivityListenerHandler.OnShouldListenTo(sources[i]));
+        Parallel.For(0, sources.Length, i => results[i] = ShouldListenTo(sources[i]));
 
         results.Should().OnlyContain(listens => listens);
     }
+
+    private static bool ShouldListenTo(ISource source) =>
+        source is IActivitySource activitySource
+            ? ActivityListenerHandler.OnActivitySourceShouldListenTo(activitySource)
+            : ActivityListenerHandler.OnSourceShouldListenTo(source);
 
     private static ISource CreateSource(string name, bool hasVersion)
     {

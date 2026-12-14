@@ -63,6 +63,10 @@ namespace Datadog.Trace.DuckTyping.Tests.Properties.ValueType.ProxiesDefinitions
         [Duck(FallbackToBaseTypes = true)]
         int PrivateGetSetValueType { get; set; }
 
+        int PublicGetPrivateSetValueType { get; set; }
+
+        int PrivateGetPublicSetValueType { get; set; }
+
         // *
 
         [Duck(FallbackToBaseTypes = true)]

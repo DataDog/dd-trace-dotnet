@@ -20,6 +20,7 @@ using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.Ci;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
+using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using FluentAssertions;
 using VerifyXunit;
 using Xunit;
@@ -504,7 +505,6 @@ public abstract class TestingFrameworkEvpTest : TestHelper
             agent.Configuration.Endpoints = agent.Configuration.Endpoints.Where(e => !e.Contains(evpVersionToRemove)).ToArray();
 
             const string correlationId = "2e8a36bda770b683345957cc6c15baf9";
-            var knownTestsPageIndex = 0;
             agent.EventPlatformProxyPayloadReceived += (sender, e) =>
             {
                 if (e.Value.PathAndQuery.EndsWith("api/v2/libraries/tests/services/setting"))
@@ -517,8 +517,9 @@ public abstract class TestingFrameworkEvpTest : TestHelper
                 {
                     if (testScenario.MockData.KnownTestsJsonPages is { Length: > 0 } pages)
                     {
-                        // Serve paginated responses sequentially
-                        var idx = knownTestsPageIndex++;
+                        // Serve the page selected by the request cursor, like the backend. Each process that runs on
+                        // a different runtime fetches the known tests again, so a shared page counter would be wrong.
+                        var idx = GetRequestedKnownTestsPageIndex(pages, e.Value.BodyInJson);
                         if (idx < pages.Length)
                         {
                             e.Value.Response = new MockTracerResponse(pages[idx], 200);
@@ -645,6 +646,44 @@ public abstract class TestingFrameworkEvpTest : TestHelper
     private static TValue? GetValueOrDefault<TKey, TValue>(IDictionary<TKey, TValue> dictionary, TKey key)
         where TKey : notnull => dictionary.TryGetValue(key, out var value) ? value : default;
 
+    /// <summary>
+    /// Gets the index of the known-tests page requested by the `page_info.page_state` cursor of a request.
+    /// </summary>
+    /// <param name="pages">Mocked known-tests pages, in order.</param>
+    /// <param name="requestJson">Known-tests request body.</param>
+    /// <returns>The requested page index, or the number of pages when the cursor doesn't match any page.</returns>
+    private static int GetRequestedKnownTestsPageIndex(string[] pages, string requestJson)
+    {
+        var pageState = JObject.Parse(requestJson).SelectToken("data.attributes.page_info.page_state")?.Value<string>();
+        if (StringUtil.IsNullOrEmpty(pageState))
+        {
+            return 0;
+        }
+
+        for (var i = 0; i < pages.Length; i++)
+        {
+            if (string.Equals(GetNextPageCursor(pages[i]), pageState, StringComparison.Ordinal))
+            {
+                return i + 1;
+            }
+        }
+
+        return pages.Length;
+
+        static string? GetNextPageCursor(string page)
+        {
+            try
+            {
+                return JObject.Parse(page).SelectToken("data.attributes.page_info.cursor")?.Value<string>();
+            }
+            catch (JsonException)
+            {
+                // Negative-path pages can be malformed on purpose.
+                return null;
+            }
+        }
+    }
+
     public readonly struct MockData
     {
         public readonly string SettingsJson;
@@ -653,8 +692,8 @@ public abstract class TestingFrameworkEvpTest : TestHelper
         public readonly string SkippableTestsJson;
 
         /// <summary>
-        /// Optional paginated known tests responses. When non-null, the handler returns these
-        /// raw page bodies sequentially instead of <see cref="TestsJson"/>. Negative-path tests
+        /// Optional paginated known tests responses. When non-null, the handler returns the page
+        /// selected by the request cursor instead of <see cref="TestsJson"/>. Negative-path tests
         /// may intentionally omit fields such as attributes or page_info.
         /// </summary>
         public readonly string[]? KnownTestsJsonPages;
