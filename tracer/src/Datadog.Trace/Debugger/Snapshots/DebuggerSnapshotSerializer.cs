@@ -63,11 +63,11 @@ namespace Datadog.Trace.Debugger.Snapshots
             SerializeInternal(source, type, jsonWriter, cts, currentDepth: 0, name, fieldsOnly: false, isCollectionElement: false, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
         }
 
-        public static void SerializeStaticFields(Type declaringType, JsonTextWriter jsonWriter, CaptureLimitInfo limitInfo, ref uint incompleteReasons)
+        public static void SerializeStaticFields(Type declaringType, Type initializedType, JsonTextWriter jsonWriter, CaptureLimitInfo limitInfo, ref uint incompleteReasons)
         {
             using var cts = CreateCancellationTimeout();
             var collectionsBeingSerialized = new HashSet<object>(ObjectReferenceEqualityComparer.Instance);
-            WriteFields(null, declaringType, jsonWriter, cts, currentDepth: 0, writeStaticFields: true, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+            WriteFields(null, declaringType, initializedType, jsonWriter, cts, currentDepth: 0, writeStaticFields: true, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
         }
 
         private static bool SerializeInternal(
@@ -280,7 +280,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                 return;
             }
 
-            WriteFields(source, type, jsonWriter, cts, currentDepth, writeStaticFields: false, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+            WriteFields(source, type, initializedType: null, jsonWriter, cts, currentDepth, writeStaticFields: false, limitInfo, collectionsBeingSerialized, ref incompleteReasons);
         }
 
         // Walking the runtime type must not reach members that the declared type kept out of the snapshot.
@@ -326,18 +326,18 @@ namespace Datadog.Trace.Debugger.Snapshots
         // with '<' in C# and contain '$' in VB.
         private static bool IsCompilerGeneratedName(string typeName) => typeName[0] == '<' || typeName.IndexOf('$') >= 0;
 
-        private static void WriteFields(object source, Type type, JsonWriter jsonWriter, CancellationTokenSource cts, int currentDepth, bool writeStaticFields, CaptureLimitInfo limitInfo, HashSet<object> collectionsBeingSerialized, ref uint incompleteReasons)
+        private static void WriteFields(object source, Type type, Type initializedType, JsonWriter jsonWriter, CancellationTokenSource cts, int currentDepth, bool writeStaticFields, CaptureLimitInfo limitInfo, HashSet<object> collectionsBeingSerialized, ref uint incompleteReasons)
         {
             var selector = SnapshotSerializerFieldsAndPropsSelector.CreateDeepClonerFieldsAndPropsSelector(type);
             var fields = selector.GetFieldsAndProps(type, source, cts);
-            WriteFieldsInternal(source, jsonWriter, cts, currentDepth, fields.Where(f => IsStatic(f) == writeStaticFields), writeStaticFields ? "staticFields" : "fields", limitInfo, collectionsBeingSerialized, ref incompleteReasons);
+            WriteFieldsInternal(source, initializedType, jsonWriter, cts, currentDepth, fields.Where(f => IsStatic(f) == writeStaticFields), writeStaticFields ? "staticFields" : "fields", limitInfo, collectionsBeingSerialized, ref incompleteReasons);
         }
 
         private static bool IsStatic(MemberInfo arg) =>
             (arg is FieldInfo fieldInfo && fieldInfo.IsStatic) ||
             (arg is PropertyInfo propertyInfo && propertyInfo.GetMethod.IsStatic);
 
-        private static void WriteFieldsInternal(object source, JsonWriter jsonWriter, CancellationTokenSource cts, int currentDepth, IEnumerable<MemberInfo> fields, string fieldsObjectName, CaptureLimitInfo limitInfo, HashSet<object> collectionsBeingSerialized, ref uint incompleteReasons)
+        private static void WriteFieldsInternal(object source, Type initializedType, JsonWriter jsonWriter, CancellationTokenSource cts, int currentDepth, IEnumerable<MemberInfo> fields, string fieldsObjectName, CaptureLimitInfo limitInfo, HashSet<object> collectionsBeingSerialized, ref uint incompleteReasons)
         {
             int index = 0;
             var isFieldCountReached = false;
@@ -351,7 +351,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                     break;
                 }
 
-                if (!TryGetValue(field, source, out var value, out var type, out var notCapturedReason, out var runtimeError))
+                if (!TryGetValue(field, source, initializedType, out var value, out var type, out var notCapturedReason, out var runtimeError))
                 {
                     if (runtimeError)
                     {
@@ -697,15 +697,15 @@ namespace Datadog.Trace.Debugger.Snapshots
                 case NotCapturedReason.collectionSize:
                     DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.CollectionSize);
                     break;
-                case NotCapturedReason.typeInitializer:
                 case NotCapturedReason.customerCode:
-                    // Skipped to avoid running customer code, such as a type initializer or an override, so the capture really is incomplete.
+                    // Skipped to avoid running customer code, so the capture really is incomplete.
                     DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Other);
                     break;
 
-                // Redaction is intended behaviour, not an incomplete capture.
+                // Redaction and static members skipped to avoid running a type initializer are intended behaviour, not an incomplete capture.
                 case NotCapturedReason.redactedIdent:
                 case NotCapturedReason.redactedType:
+                case NotCapturedReason.typeInitializer:
                     break;
                 default:
                     DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Other);
@@ -731,10 +731,10 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal static bool TryGetValue(MemberInfo fieldOrProp, object source, out object value, [NotNullWhen(true)] out Type type)
         {
-            return TryGetValue(fieldOrProp, source, out value, out type, out _, out _);
+            return TryGetValue(fieldOrProp, source, initializedType: null, out value, out type, out _, out _);
         }
 
-        private static bool TryGetValue(MemberInfo fieldOrProp, object source, out object value, [NotNullWhen(true)] out Type type, out NotCapturedReason? notCapturedReason, out bool runtimeError)
+        private static bool TryGetValue(MemberInfo fieldOrProp, object source, Type initializedType, out object value, [NotNullWhen(true)] out Type type, out NotCapturedReason? notCapturedReason, out bool runtimeError)
         {
             value = null;
             type = null;
@@ -770,7 +770,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                                     return true;
                                 }
 
-                                if (StaticMemberSafety.CanReadStaticMember(field))
+                                if (StaticMemberSafety.CanReadStaticMember(field, initializedType))
                                 {
                                     value = field.GetValue(null);
                                     return true;
