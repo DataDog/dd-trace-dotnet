@@ -10,6 +10,7 @@ using Datadog.Trace.Ci.Coverage;
 using Datadog.Trace.Ci.Coverage.Util;
 using Datadog.Trace.Coverage.Collector;
 using FluentAssertions;
+using Mono.Cecil.Cil;
 using Xunit;
 
 namespace Datadog.Trace.Tools.Runner.Tests;
@@ -185,6 +186,29 @@ public class CoverageFolderProcessorTests
         markersDuringRewrite.Should().HaveCount(2).And.OnlyContain(marker => marker != null && !marker.IsComplete);
         File.Exists(Path.Combine(folder.Path, CoverageRewriteMarker.FileName)).Should().BeFalse();
         CoverageRewriteMarker.Read(folder.Path).Should().BeNull();
+    }
+
+    /// <summary>
+    /// Verifies that an assembly whose symbols don't match it, such as a PDB left over from an older build, is recorded as
+    /// uninstrumented instead of being skipped like an assembly without symbols.
+    /// </summary>
+    [Fact]
+    public void AssemblyWithSymbolsThatDoNotMatchIsRecordedAsUninstrumented()
+    {
+        using var folder = AssemblyFolder.Create();
+        var assemblyPath = folder.GetAssemblyPath("CoverageRewriterAssembly");
+        File.Copy("CoverageRewriterAssembly.dll", assemblyPath);
+        File.Copy(typeof(CoverageFolderProcessorTests).Assembly.GetName().Name + ".pdb", Path.ChangeExtension(assemblyPath, ".pdb"));
+        var logger = new RecordingLogger();
+
+        var processed = CoverageFolderProcessor.ProcessFolder(folder.Path, SearchOption.TopDirectoryOnly, new CoverageSettings(null, string.Empty), logger, out var uninstrumented);
+
+        processed.Should().Be(0);
+        uninstrumented.Should().Be(1);
+        logger.Errors.Should().ContainSingle().Which.InnerException.Should().BeOfType<SymbolsNotMatchingException>();
+        var marker = CoverageRewriteMarker.Read(folder.Path);
+        marker.Should().NotBeNull();
+        marker!.IsUninstrumented("CoverageRewriterAssembly.dll").Should().BeTrue();
     }
 
     /// <summary>

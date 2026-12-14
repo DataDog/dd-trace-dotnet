@@ -817,9 +817,12 @@ namespace Datadog.Trace.Coverage.Collector
             {
                 Ci.Coverage.Exceptions.PdbNotFoundException.Throw();
             }
-            catch (SymbolsNotMatchingException)
+            catch (SymbolsNotMatchingException ex)
             {
-                Ci.Coverage.Exceptions.PdbNotFoundException.Throw();
+                // Unlike missing symbols, which mean the assembly isn't meant to be rewritten, symbols that don't match,
+                // such as a PDB left over from an older build, leave an assembly that should have probes without them.
+                // Failing here records it as uninstrumented instead of skipping it.
+                throw new InvalidOperationException($"The symbols of {_assemblyFilePath} don't match the assembly, so it can't be rewritten for code coverage.", ex);
             }
         }
 
