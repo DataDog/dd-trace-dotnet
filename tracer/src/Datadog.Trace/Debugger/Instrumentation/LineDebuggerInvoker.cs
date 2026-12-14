@@ -59,7 +59,11 @@ namespace Datadog.Trace.Debugger.Instrumentation
                     return;
                 }
 
-                var paramName = state.MethodMetadataInfo.ParameterNames[index];
+                if (!MethodDebuggerInvoker.TryGetArgumentName(index, state.MethodMetadataInfo.ParameterNames, out var paramName))
+                {
+                    return;
+                }
+
                 var captureInfo = new CaptureInfo<TArg>(state.MethodMetadataIndex, value: arg, methodState: MethodState.LogArg, name: paramName, memberKind: ScopeMemberKind.Argument);
                 var probeData = state.ProbeData;
 

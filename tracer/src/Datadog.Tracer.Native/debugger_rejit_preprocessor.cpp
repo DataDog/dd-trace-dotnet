@@ -6,6 +6,8 @@
 #include "logger.h"
 #include "debugger_probes_tracker.h"
 
+#include <algorithm>
+
 namespace debugger
 {
 
@@ -356,8 +358,11 @@ void DebuggerRejitPreprocessor::ProcessLocalFunctionsOfType(const std::shared_pt
             continue;
         }
 
+        // ProcessTypeDefForRejit enumerates every method with that name, so overloads must not add it twice
         shared::WSTRING metadataName(methodName);
-        if (IsLocalFunctionNamed(metadataName, localFunctionName))
+        if (IsLocalFunctionNamed(metadataName, localFunctionName) &&
+            std::find(localFunctionMethodNames.begin(), localFunctionMethodNames.end(), metadataName) ==
+                localFunctionMethodNames.end())
         {
             localFunctionMethodNames.push_back(std::move(metadataName));
         }
@@ -408,8 +413,11 @@ bool DebuggerRejitPreprocessor::IsLocalFunctionNamed(const shared::WSTRING& meth
 
 shared::WSTRING DebuggerRejitPreprocessor::GetSymbolDatabaseTypeName(const TypeInfo& type)
 {
+    // Bounded, as malformed metadata can nest types in a cycle
     auto name = type.name;
-    for (auto enclosingType = type.parent_type; enclosingType != nullptr; enclosingType = enclosingType->parent_type)
+    auto depth = 0;
+    for (const auto* enclosingType = type.parent_type.get(); enclosingType != nullptr && depth < kMaxEnclosingTypes;
+         enclosingType = enclosingType->parent_type.get(), depth++)
     {
         name = enclosingType->name + WStr("+") + name;
     }

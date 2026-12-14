@@ -35,8 +35,10 @@ public:
     // declared in source as `localFunctionName`, i.e. "<{containing member}>g__{localFunctionName}|{id}".
     static bool IsLocalFunctionNamed(const shared::WSTRING& methodName, const shared::WSTRING& localFunctionName);
 
-    // Returns the name Symbol Database gives a type (TypeProvider.ParseTypeDefinition), e.g. "Samples.Handlers+Nested"
+    // Returns the name Symbol Database gives a type (TypeProvider.ParseTypeDefinition), e.g. "Samples.Handlers+Nested",
+    // with at most kMaxEnclosingTypes enclosing types
     static shared::WSTRING GetSymbolDatabaseTypeName(const TypeInfo& type);
+    static constexpr int kMaxEnclosingTypes = 64;
 
     // Returns true when the parameter types of a local function match the signature Symbol Database shows for it:
     // without the closure parameters the compiler adds, and for an instance method with its declaring type,

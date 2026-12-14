@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 namespace Samples.Probes.TestRuns.SmokeTests
 {
     // Method probes target local functions by their source name, as Symbol Database shows them
+    [LogLineProbeTestData(lineNumber: 62)]
     public class LocalFunctionMethodProbeTest : IRun
     {
         private readonly string _prefix = "Item";
