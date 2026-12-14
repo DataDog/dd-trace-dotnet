@@ -98,8 +98,28 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
             return capturedAsync;
         }
 
+        ASYNC_ITERATOR
+
         EXTRA_TYPE
         """;
+
+#if NETCOREAPP3_0_OR_GREATER
+    private const string AsyncIteratorLocalFunction = """
+        _ = NumbersAsync(2);
+
+        static async IAsyncEnumerable<int> NumbersAsync(int limit)
+        {
+            for (var i = 0; i < limit; i++)
+            {
+                await Task.Yield();
+                yield return i * 3; // body:NumbersAsync
+            }
+        }
+        """;
+#else
+    // IAsyncEnumerable<T> is not available
+    private const string AsyncIteratorLocalFunction = "";
+#endif
 
     private const string ExplicitProgramType = """
         partial class Program
@@ -134,6 +154,8 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
                     };
 
                     Func<Task<int>> asyncLambda = async () => { await Task.Yield(); return count; };
+
+                    ASYNC_ITERATOR
 
                     return GetProduct(uid) + Captured("!") + Scaled(2) + GetProductAsync(uid).Result + string.Join(",", Numbers(2)) + UsesThis() + lambda() + asyncLambda().Result + CapturedAsync().Result;
 
@@ -300,26 +322,28 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
         var compiled = Compile(sample, OptimizationLevel.Debug, emitPdb: true);
         var classScope = ExtractClasses(compiled.Assembly).Single();
 
-        var expectedLocals = new Dictionary<string, string>
+        // a local function declared on a closure class also exposes the variables captured in that closure
+        var expectedLocals = new Dictionary<string, string[]>
         {
-            ["GetProduct"] = "product",
-            ["Captured"] = "captured",
-            ["Scaled"] = "scaled",
-            ["GetProductAsync"] = "product",
-            ["Numbers"] = "i",
-            ["CapturedAsync"] = "capturedAsync",
+            ["GetProduct"] = ["product"],
+            ["Captured"] = ["captured"],
+            ["Scaled"] = ["scaled", "factor"],
+            ["GetProductAsync"] = ["product"],
+            ["Numbers"] = ["i"],
+            ["CapturedAsync"] = ["capturedAsync", sample == Sample.OrdinaryClass ? "count" : "multiplier"],
         };
 
         if (sample == Sample.OrdinaryClass)
         {
-            expectedLocals["InNestedScope"] = "nested";
+            expectedLocals["InNestedScope"] = ["nested", "inner"];
         }
 
         foreach (var expected in expectedLocals)
         {
             var method = classScope.Scopes.Single(s => s.ScopeType == ScopeType.Method && s.Name == expected.Key);
-            var locals = method.Scopes?.Where(s => s.ScopeType == ScopeType.Local).SelectMany(s => s.Symbols ?? []).Select(s => s.Name) ?? [];
-            locals.Should().Contain(expected.Value, because: $"{expected.Key} declares it");
+            var locals = method.Scopes?.Where(s => s.ScopeType == ScopeType.Local).SelectMany(s => s.Symbols ?? []).Select(s => s.Name).ToArray() ?? [];
+            locals.Should().Contain(expected.Value, because: $"{expected.Key} declares them or reads them from its closure");
+            locals.Should().NotContain(name => name.Contains("<>"), because: "closure fields named by the compiler are not variables of the user");
         }
     }
 
@@ -342,8 +366,8 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
                 case "Ordinary":
                     resolved.Name.Should().Be("Ordinary");
                     break;
-                case "GetProductAsync" or "Numbers" or "CapturedAsync":
-                    // async and iterator local functions run in the MoveNext method of their state machine
+                case "GetProductAsync" or "Numbers" or "CapturedAsync" or "NumbersAsync":
+                    // async, iterator and async iterator local functions run in the MoveNext method of their state machine
                     resolved.Name.Should().Be("MoveNext");
                     SymbolExtractor.TryGetLocalFunctionName(resolved.DeclaringType!.Name.Substring(1, resolved.DeclaringType.Name.LastIndexOf('>') - 1), out var stateMachineOwner).Should().BeTrue();
                     stateMachineOwner.Should().Be(method.Name);
@@ -430,6 +454,9 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
                 ["CapturedAsync"] = ["this:Samples.Handlers"],
                 ["Nested"] = ["this:Samples.Handlers", "a:System.Int32"],
                 ["InNestedScope"] = ["this:Samples.Handlers"],
+#if NETCOREAPP3_0_OR_GREATER
+                ["NumbersAsync"] = ["limit:System.Int32"],
+#endif
             };
         }
 
@@ -441,6 +468,9 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
             ["GetProductAsync"] = ["uid:System.String"],
             ["Numbers"] = ["count:System.Int32"],
             ["CapturedAsync"] = [],
+#if NETCOREAPP3_0_OR_GREATER
+            ["NumbersAsync"] = ["limit:System.Int32"],
+#endif
         };
 
         if (sample == Sample.ExplicitPartialProgram)
@@ -531,6 +561,7 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
             Sample.ExplicitPartialProgram => TopLevelStatementsSource.Replace("ENTRY_POINT_KIND", "// sync entry point").Replace("EXTRA_CALL", "Console.WriteLine(Program.Ordinary(\"d\"));").Replace("EXTRA_TYPE", ExplicitProgramType),
             _ => OrdinaryClassSource,
         };
+        source = source.Replace("ASYNC_ITERATOR", AsyncIteratorLocalFunction);
 
         // a unique name per compilation, LoadFrom returns an already loaded assembly with the same name
         var name = $"LocalFunctionSamples_{sample}_{optimization}_{(emitPdb ? "Pdb" : "NoPdb")}_{Path.GetFileNameWithoutExtension(Path.GetRandomFileName())}";
