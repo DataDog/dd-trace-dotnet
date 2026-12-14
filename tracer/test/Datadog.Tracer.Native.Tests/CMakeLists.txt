@@ -48,6 +48,7 @@ add_executable(${TEST_EXECUTABLE_NAME}
     hardcoded_secrets_method_analyzer_test.cpp
     il_rewriter_eh_sort_test.cpp
     dataflow_test.cpp
+    debugger_probe_status_test.cpp
     string_test.cpp
 	util_test.cpp
     signature_builder_test.cpp

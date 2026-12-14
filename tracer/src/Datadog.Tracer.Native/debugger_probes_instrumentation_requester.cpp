@@ -15,6 +15,8 @@
 #include "logger.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <future>
 #include <map>
@@ -843,6 +845,22 @@ void DebuggerProbesInstrumentationRequester::InstrumentProbes(
     }
 }
 
+// Allocates as Marshal.AllocHGlobal does, so the managed caller frees the copy with Marshal.FreeHGlobal.
+static WCHAR* CopyForManagedCaller(const shared::WSTRING& value)
+{
+    const auto size = (value.size() + 1) * sizeof(WCHAR);
+#ifdef _WIN32
+    auto* copy = static_cast<WCHAR*>(LocalAlloc(LMEM_FIXED, size));
+#else
+    auto* copy = static_cast<WCHAR*>(malloc(size));
+#endif
+    if (copy != nullptr)
+    {
+        memcpy(copy, value.c_str(), size);
+    }
+    return copy;
+}
+
 int DebuggerProbesInstrumentationRequester::GetProbesStatuses(WCHAR** probeIds, int probeIdsLength,
                                                               debugger::DebuggerProbeStatus* probeStatuses)
 {
@@ -869,15 +887,25 @@ int DebuggerProbesInstrumentationRequester::GetProbesStatuses(WCHAR** probeIds, 
         }
 
         const auto& probeId = shared::WSTRING(probeIds[probeIndex]);
-        if (ProbesMetadataTracker::Instance()->TryGetProbeStatus(probeId, probeStatuses[probeStatusesCount]))
-        {
-            probeStatusesCount++;
-        }
-        else
+        ProbeStatus status;
+        shared::WSTRING errorMessage;
+        if (!ProbesMetadataTracker::Instance()->TryGetProbeStatus(probeId, status, errorMessage))
         {
             Logger::Warn("Failed to get probe metadata for probeId = ", probeId,
                          " while trying to obtain its probe status.");
+            continue;
         }
+
+        // Managed reads these after this returns, when the tracker may have freed or changed its own strings.
+        const auto probeIdCopy = CopyForManagedCaller(probeId);
+        if (probeIdCopy == nullptr)
+        {
+            Logger::Warn("Failed to allocate the status of probeId = ", probeId);
+            continue;
+        }
+
+        const auto errorMessageCopy = status == ProbeStatus::_ERROR ? CopyForManagedCaller(errorMessage) : nullptr;
+        probeStatuses[probeStatusesCount++] = {probeIdCopy, errorMessageCopy, status};
     }
 
     return probeStatusesCount;
