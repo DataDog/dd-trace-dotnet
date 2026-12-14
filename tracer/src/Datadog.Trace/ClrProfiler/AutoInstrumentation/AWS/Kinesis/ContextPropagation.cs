@@ -26,7 +26,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
         private const string KinesisKey = "_datadog";
         private const int MaxKinesisDataSize = 1024 * 1024; // 1MB
         private const int MaxDsmHeaderSize = 34;
-        private const int MaxPutRecordsRequestSize = 5 * 1024 * 1024;
+        private const int MaxPutRecordsRequestSize = 10 * 1024 * 1024;
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ContextPropagation));
 
         internal enum DataShape
@@ -44,59 +44,76 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                 return;
             }
 
-            long requestSize = 0;
-            foreach (var entry in records)
+            try
             {
-                requestSize += GetRecordSize(entry);
-            }
-
-            var carriers = new CarrierCache();
-            foreach (var entry in records)
-            {
-                if (entry?.DuckCast<IContainsData>() is not { } record)
+                var partitionKeySizes = new int[records.Count];
+                long requestSize = 0;
+                for (var i = 0; i < records.Count; i++)
                 {
-                    continue;
+                    if (records[i] is { } entry)
+                    {
+                        partitionKeySizes[i] = GetPartitionKeySize(entry);
+                        requestSize += (entry.DuckCast<IContainsData>().Data?.Length ?? 0) + partitionKeySizes[i];
+                    }
                 }
 
-                var originalData = record.Data;
-                var originalPosition = originalData?.Position ?? 0;
-                var originalLength = originalData?.Length ?? 0;
-
-                InjectTraceIntoData(tracer, record, scope, streamName, carriers);
-
-                var growth = (record.Data?.Length ?? 0) - originalLength;
-                if (requestSize + growth > MaxPutRecordsRequestSize)
+                var carriers = new CarrierCache();
+                for (var i = 0; i < records.Count; i++)
                 {
-                    record.Data = originalData;
-                    if (originalData is not null)
+                    if (records[i]?.DuckCast<IContainsData>() is not { } record)
                     {
-                        originalData.Position = originalPosition;
+                        continue;
                     }
 
-                    continue;
-                }
+                    var originalData = record.Data;
+                    var originalPosition = originalData?.Position ?? 0;
+                    var originalLength = originalData?.Length ?? 0;
 
-                requestSize += growth;
+                    InjectTraceIntoData(tracer, record, scope, streamName, carriers, partitionKeySizes[i]);
+
+                    var growth = (record.Data?.Length ?? 0) - originalLength;
+                    if (requestSize + growth > MaxPutRecordsRequestSize)
+                    {
+                        record.Data = originalData;
+                        if (originalData is not null)
+                        {
+                            originalData.Position = originalPosition;
+                        }
+
+                        continue;
+                    }
+
+                    requestSize += growth;
+                }
+            }
+            catch (Exception)
+            {
+                Log.Debug("Unable to inject trace context into Kinesis records.");
             }
         }
 
-        private static long GetRecordSize(object? entry)
+        private static int GetPartitionKeySize(object record)
         {
-            if (entry is null)
-            {
-                return 0;
-            }
-
-            var dataLength = entry.DuckCast<IContainsData>().Data?.Length ?? 0;
-            var partitionKey = entry.TryDuckCast<IContainsPartitionKey>(out var keyed) ? keyed.PartitionKey : null;
-            return dataLength + (partitionKey is null ? 0 : Encoding.UTF8.GetByteCount(partitionKey));
+            var instance = record is IDuckType { Instance: { } duckInstance } ? duckInstance : record;
+            return instance.TryDuckCast<IContainsPartitionKey>(out var keyed) && keyed.PartitionKey is { } partitionKey
+                       ? Encoding.UTF8.GetByteCount(partitionKey)
+                       : 0;
         }
 
         public static void InjectTraceIntoData<TRecordRequest>(Tracer tracer, TRecordRequest record, Scope? scope, string? streamName)
             where TRecordRequest : IContainsData
-            => InjectTraceIntoData(tracer, record, scope, streamName, new CarrierCache());
+        {
+            try
+            {
+                InjectTraceIntoData(tracer, record, scope, streamName, new CarrierCache(), GetPartitionKeySize(record));
+            }
+            catch (Exception)
+            {
+                Log.Debug("Unable to inject trace context into Kinesis record.");
+            }
+        }
 
-        private static void InjectTraceIntoData<TRecordRequest>(Tracer tracer, TRecordRequest record, Scope? scope, string? streamName, CarrierCache carriers)
+        private static void InjectTraceIntoData<TRecordRequest>(Tracer tracer, TRecordRequest record, Scope? scope, string? streamName, CarrierCache carriers, int partitionKeySize)
             where TRecordRequest : IContainsData
         {
             if (scope is null)
@@ -105,7 +122,9 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
             }
 
             var shape = InspectData(record.Data, out var content, out var insertAt);
-            var jsonData = shape == DataShape.NeedsFullParse ? ParseDataObject(record.Data!) : null;
+            var jsonData = shape == DataShape.NeedsFullParse
+                               ? ParseDataObject(new MemoryStream(content.Array!, content.Offset, content.Count, writable: false))
+                               : null;
             var isNonEmptyObject = shape == DataShape.Spliceable || jsonData?.Count > 0;
 
             var includePathway = false;
@@ -150,7 +169,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
                         memoryStreamData = DictionaryToMemoryStream(jsonData);
                     }
 
-                    if (memoryStreamData.Length > MaxKinesisDataSize)
+                    if (memoryStreamData.Length + partitionKeySize > MaxKinesisDataSize)
                     {
                         return;
                     }
@@ -197,6 +216,11 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
             while (first < count && bytes[offset + first] is 0x20 or 0x09 or 0x0D or 0x0A)
             {
                 first++;
+            }
+
+            if (first + 1 < count && bytes[offset + first] == (byte)'/' && bytes[offset + first + 1] is (byte)'/' or (byte)'*')
+            {
+                return DataShape.NeedsFullParse;
             }
 
             if (first >= count || bytes[offset + first] != (byte)'{')
@@ -288,7 +312,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
             // Default values for StreamReader, but with leaveOpen:true
             using var streamReader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true,  bufferSize: 1024, leaveOpen: true);
             using var reader = new JsonTextReader(streamReader) { ArrayPool = JsonArrayPool.Shared, DateParseHandling = DateParseHandling.None };
-            var serializer = new JsonSerializer();
+            var serializer = new JsonSerializer { CheckAdditionalContent = true, MetadataPropertyHandling = MetadataPropertyHandling.Ignore };
 
             // Deserialize the JSON string into a Dictionary<string, object>
             // JSON size doesn't matter because only a small piece is read
