@@ -34,8 +34,8 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             var runner = new TestApplicationRunner(app, output, "--scenario 34 --dump-async-stacks")
             {
                 UseTestRuntime = true,
-                // On x86 the CLR-assisted walk samples fewer threads per second.
-                TestDurationInSeconds = Environment.Is64BitProcess ? 20 : 40,
+                // Always finish the first pass for the live stacks. Give the x86 CLR walker more passes.
+                Iterations = Environment.Is64BitProcess ? 4 : 7,
                 MaxTestRunDuration = TimeSpan.FromMinutes(2),
             };
             EnvironmentHelper.DisableDefaultProfilers(runner);

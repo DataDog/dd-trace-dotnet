@@ -81,6 +81,8 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
         public int TestDurationInSeconds { get; set; } = 10;
 
+        public int? Iterations { get; init; }
+
         public double TotalTestDurationInMilliseconds { get; set; } = 0;
 
         public int ProfilingExportsIntervalInSeconds { get; } = 3;
@@ -214,7 +216,8 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
                 throw new Exception($"Unable to find executing assembly at {applicationPath}");
             }
 
-            var arguments = $"--timeout {TestDurationInSeconds} --urls http://127.0.0.1:0";
+            var limit = Iterations is int count ? $"--iterations {count}" : $"--timeout {TestDurationInSeconds}";
+            var arguments = $"{limit} --urls http://127.0.0.1:0";
             if (!string.IsNullOrEmpty(_commandLine))
             {
                 arguments += $" {_commandLine}";
