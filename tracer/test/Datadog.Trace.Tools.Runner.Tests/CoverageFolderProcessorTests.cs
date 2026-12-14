@@ -1,0 +1,143 @@
+// <copyright file="CoverageFolderProcessorTests.cs" company="Datadog">
+// Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
+// </copyright>
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Datadog.Trace.Coverage.Collector;
+using FluentAssertions;
+using Xunit;
+
+namespace Datadog.Trace.Tools.Runner.Tests;
+
+public class CoverageFolderProcessorTests
+{
+    /// <summary>
+    /// Verifies that an assembly that runs out of attempts while the folder is rewritten in parallel is rewritten again
+    /// once every other assembly of the folder is done.
+    /// </summary>
+    [Fact]
+    public void AssemblyThatRunsOutOfParallelAttemptsIsRewrittenAfterTheOthers()
+    {
+        using var folder = AssemblyFolder.Create("First", "Locked", "Second");
+        var lockedAssembly = folder.GetAssemblyPath("Locked");
+        var rewritten = new List<string>();
+        var lockedAttempts = 0;
+        var logger = new RecordingLogger();
+
+        var processed = CoverageFolderProcessor.ProcessFolder(
+            folder.Path,
+            SearchOption.TopDirectoryOnly,
+            logger,
+            file =>
+            {
+                lock (rewritten)
+                {
+                    if (file == lockedAssembly && ++lockedAttempts <= 3)
+                    {
+                        throw new IOException($"Timed out waiting for read access to assembly: {file}");
+                    }
+
+                    rewritten.Add(Path.GetFileNameWithoutExtension(file));
+                    return false;
+                }
+            },
+            _ => { });
+
+        processed.Should().Be(3);
+        rewritten.Should().HaveCount(3).And.EndWith("Locked");
+        logger.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// Verifies that an assembly whose attempts keep failing is reported once, with the failure of every attempt, and that
+    /// the final pass waits longer between its attempts.
+    /// </summary>
+    [Fact]
+    public void AssemblyThatKeepsFailingIsReportedOnceWithEveryAttempt()
+    {
+        using var folder = AssemblyFolder.Create("Locked");
+        var waits = new List<TimeSpan>();
+        var attempts = 0;
+        var logger = new RecordingLogger();
+
+        var processed = CoverageFolderProcessor.ProcessFolder(
+            folder.Path,
+            SearchOption.TopDirectoryOnly,
+            logger,
+            file => throw new IOException($"Attempt {++attempts} can't access {file}"),
+            waits.Add);
+
+        processed.Should().Be(0);
+        attempts.Should().Be(6);
+        waits.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
+        logger.Errors.Should().ContainSingle()
+              .Which.Should().BeOfType<AggregateException>()
+              .Which.InnerExceptions.Should().HaveCount(attempts).And.AllBeOfType<IOException>();
+    }
+
+    private sealed class RecordingLogger : ICollectorLogger
+    {
+        public List<Exception> Errors { get; } = [];
+
+        public void Error(string text)
+        {
+        }
+
+        public void Error(Exception exception)
+        {
+            lock (Errors)
+            {
+                Errors.Add(exception);
+            }
+        }
+
+        public void Error(Exception exception, string text) => Error(exception);
+
+        public void Warning(string text)
+        {
+        }
+
+        public void Debug(string text)
+        {
+        }
+    }
+
+    private sealed class AssemblyFolder : IDisposable
+    {
+        private AssemblyFolder(string path)
+        {
+            Path = path;
+        }
+
+        public string Path { get; }
+
+        /// <summary>
+        /// Creates a folder with an assembly and its symbols for each name. The files are empty because the tests replace the rewrite.
+        /// </summary>
+        public static AssemblyFolder Create(params string[] assemblyNames)
+        {
+            var folder = new AssemblyFolder(System.IO.Path.Combine(System.IO.Path.GetTempPath(), System.IO.Path.GetRandomFileName()));
+            Directory.CreateDirectory(folder.Path);
+            foreach (var assemblyName in assemblyNames)
+            {
+                File.WriteAllBytes(folder.GetAssemblyPath(assemblyName), []);
+                File.WriteAllBytes(System.IO.Path.Combine(folder.Path, assemblyName + ".pdb"), []);
+            }
+
+            return folder;
+        }
+
+        public string GetAssemblyPath(string assemblyName) => System.IO.Path.Combine(Path, assemblyName + ".dll");
+
+        public void Dispose()
+        {
+            if (Directory.Exists(Path))
+            {
+                Directory.Delete(Path, recursive: true);
+            }
+        }
+    }
+}
