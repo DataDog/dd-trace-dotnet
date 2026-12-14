@@ -63,6 +63,18 @@ internal struct NormalizedRouteBuilder
     /// <param name="pathBase">The mount prefix of the route, for example the ASP.NET Core PathBase</param>
     /// <param name="requestPath">The request path, relative to <paramref name="pathBase"/>, or null when unknown</param>
     public static NormalizedRouteBuilder Create(string? pathBase, string? requestPath)
+        => Create(pathBase, requestPath, requestPathStart: 0, requestPathSuffix: null);
+
+    /// <summary>
+    /// Creates a builder. Complete it with <see cref="Complete"/>, which releases its buffer.
+    /// The request path is <paramref name="requestPath"/> from <paramref name="requestPathStart"/>, followed by
+    /// <paramref name="requestPathSuffix"/>, so that callers don't allocate it.
+    /// </summary>
+    /// <param name="pathBase">The mount prefix of the route</param>
+    /// <param name="requestPath">The string that contains the request path, or null when unknown</param>
+    /// <param name="requestPathStart">The index where the request path, relative to <paramref name="pathBase"/>, starts</param>
+    /// <param name="requestPathSuffix">The rest of the request path, for example the ASP.NET PathInfo</param>
+    public static NormalizedRouteBuilder Create(string? pathBase, string? requestPath, int requestPathStart, string? requestPathSuffix)
     {
         var sb = StringBuilderCache.Acquire();
 
@@ -91,7 +103,7 @@ internal struct NormalizedRouteBuilder
         var requestEndsWithSlash = false;
         if (requestPath is not null)
         {
-            CountSegments(requestPath, out requestSegmentCount, out requestEndsWithSlash);
+            CountSegments(requestPath, requestPathStart, requestPathSuffix ?? string.Empty, out requestSegmentCount, out requestEndsWithSlash);
         }
 
         return new NormalizedRouteBuilder(sb, requestSegmentCount, requestEndsWithSlash);
@@ -99,23 +111,29 @@ internal struct NormalizedRouteBuilder
 
     // The frameworks match a request with or without its trailing slash, and fill the missing trailing segments with
     // the parameter defaults, so a route segment is in the request when its index is below the segment count.
-    private static void CountSegments(string path, out int segmentCount, out bool endsWithSlash)
+    // The path is path[start..] followed by suffix.
+    private static void CountSegments(string path, int start, string suffix, out int segmentCount, out bool endsWithSlash)
     {
-        var end = path.Length;
-        while (end > 0 && path[end - 1] == '/')
+        var pathLength = Math.Max(path.Length - start, 0);
+        var length = pathLength + suffix.Length;
+        var end = length;
+        while (end > 0 && CharAt(path, start, pathLength, suffix, end - 1) == '/')
         {
             end--;
         }
 
-        endsWithSlash = end < path.Length;
-        segmentCount = end > 0 && path[0] != '/' ? 1 : 0;
+        endsWithSlash = end < length;
+        segmentCount = end > 0 && CharAt(path, start, pathLength, suffix, 0) != '/' ? 1 : 0;
         for (var i = 0; i < end; i++)
         {
-            if (path[i] == '/')
+            if (CharAt(path, start, pathLength, suffix, i) == '/')
             {
                 segmentCount++;
             }
         }
+
+        static char CharAt(string path, int start, int pathLength, string suffix, int index)
+            => index < pathLength ? path[start + index] : suffix[index - pathLength];
     }
 
     public void StartSegment()
