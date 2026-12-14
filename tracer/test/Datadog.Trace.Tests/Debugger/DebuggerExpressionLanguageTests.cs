@@ -3080,6 +3080,16 @@ namespace Datadog.Trace.Tests.Debugger
             result.Errors.Should().ContainSingle().Which.Message.Should().Be(EvaluationTimeBudgetExceededException.ErrorMessage);
         }
 
+#if NET6_0_OR_GREATER
+        [Theory]
+        [InlineData(50, 49, 49)]
+        [InlineData(50, 10, 6)]
+        public void EvaluationBudget_RegexMatchTimeout_HalvesUntilItFitsInTheTimeLeft(int budgetMilliseconds, int remainingMilliseconds, int expectedMilliseconds)
+        {
+            EvaluationBudget.GetRegexMatchTimeoutMilliseconds(budgetMilliseconds, remainingMilliseconds).Should().Be(expectedMilliseconds);
+        }
+#endif
+
         [Fact]
         public void ProbeExpressionParser_ExpiredBudgetAtRoot_ThrowsBeforeEvaluatingTrivialExpression()
         {
