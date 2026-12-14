@@ -57,8 +57,11 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             }
 
             var managedStacks = ReadManagedStacks(run.ProcessOutput);
-            CheckStacks(run.Profiles.WithNonZeroValue(ProfileValue.CpuTime).CallStacks, managedStacks, runtimeAsync, "CPU");
-            CheckStacks(run.Profiles.WithNonZeroValue(ProfileValue.WallTime).CallStacks, managedStacks, runtimeAsync, "wall time");
+            CheckStacks(
+                run.Profiles.WithNonZeroValue(ProfileValue.CpuTime).CallStacks,
+                run.Profiles.WithNonZeroValue(ProfileValue.WallTime).CallStacks,
+                managedStacks,
+                runtimeAsync);
         }
 
         private static Dictionary<(string Case, string Marker), List<ManagedFrame>> ReadManagedStacks(string stdout)
@@ -96,11 +99,13 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         }
 
         private static void CheckStacks(
-            IReadOnlyList<StackTrace> stacks,
+            IReadOnlyList<StackTrace> cpuStacks,
+            IReadOnlyList<StackTrace> wallStacks,
             IReadOnlyDictionary<(string Case, string Marker), List<ManagedFrame>> managedStacks,
-            bool runtimeAsync,
-            string sampleType)
+            bool runtimeAsync)
         {
+            var cpuCases = new HashSet<string>();
+            var wallCases = new HashSet<string>();
             var dispatch = new ExpectedFrame("thread pool dispatch", frame => frame.Module == CoreLib && frame.Type == "ThreadPoolWorkQueue" && frame.Function == "Dispatch");
             // On Linux the sampled stack may go straight from the copy body to the thread pool.
             // Require a frame below the resumed body so a truncated stack cannot prove caller absence.
@@ -179,13 +184,35 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             Require("when-all-parallel-fault", "WhenAllReceiveMarker", [AsyncBody("WhenAllReceiveAsync", runtimeAsync)], [whenAllObserver, whenAllTimer]);
             Require("when-all-parallel-fault", "WhenAllCatchMarker", [whenAllObserver]);
 
+            // Even on x86, require both samplers to cover each multi-stage workload.
+            foreach (var group in managedStacks.Keys.GroupBy(key => key.Case).Where(group => group.Count() > 1))
+            {
+                Assert.Contains(group.Key, cpuCases);
+                Assert.Contains(group.Key, wallCases);
+            }
+
             void Require(string caseName, string marker, ExpectedFrame[] callers, ExpectedFrame[] absent = null)
             {
                 Assert.True(managedStacks.TryGetValue((caseName, marker), out var captured), $"No live StackTrace for {caseName}/{marker}.");
                 var comparable = captured.Where(frame => IsComparisonFrame(frame, marker, runtimeAsync)).ToArray();
                 Assert.True(comparable.Length > 1 && comparable[0].Function == marker,
                             $"Expected the live StackTrace for {caseName}/{marker} to contain the marker and a caller. Raw frames:{Environment.NewLine}{string.Join(Environment.NewLine, captured)}");
-                RequireStack(stacks, sampleType, caseName, marker, callers, absent, comparable);
+                // x86 uses DoStackSnapshot. Either sampler can miss a short marker entirely.
+                // Validate every sampler that saw it; a malformed stack is never a sampling miss.
+                var cpu = CheckSampledStack(cpuStacks, "CPU", caseName, marker, callers, absent, comparable);
+                var wall = CheckSampledStack(wallStacks, "wall time", caseName, marker, callers, absent, comparable);
+                if (cpu)
+                {
+                    cpuCases.Add(caseName);
+                }
+
+                if (wall)
+                {
+                    wallCases.Add(caseName);
+                }
+
+                Assert.True(Environment.Is64BitProcess ? cpu && wall : cpu || wall,
+                            $"Missing samples for {caseName}/{marker}: CPU={cpu}, wall time={wall}.");
             }
         }
 
@@ -216,7 +243,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                    });
         }
 
-        private static void RequireStack(
+        private static bool CheckSampledStack(
             IReadOnlyList<StackTrace> stacks,
             string sampleType,
             string caseName,
@@ -238,16 +265,22 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             {
                 if (IsCandidate(stack) && Matches(stack) && MatchesManagedFrames(stack))
                 {
-                    return;
+                    return true;
                 }
             }
 
             var candidates = stacks.Where(IsCandidate).ToArray();
+            if (candidates.Length == 0)
+            {
+                return false;
+            }
+
             var observed = string.Join($"{Environment.NewLine}{Environment.NewLine}", candidates.Select(stack => stack.ToString()).Distinct().Take(5));
             var missingCallers = absent is null ? string.Empty : $" without [{string.Join(", ", absent.Select(frame => frame.Name))}]";
             Assert.Fail($"No {sampleType} stack for {caseName}/{marker} contained [{string.Join(", ", callers.Select(frame => frame.Name))}]{missingCallers} "
                       + $"and matched the selected live StackTrace frames in order:{Environment.NewLine}{string.Join(Environment.NewLine, managedFrames)}"
                       + $"{Environment.NewLine}Matched {candidates.Length} of {stacks.Count} samples by marker. Observed stacks:{Environment.NewLine}{observed}");
+            return false;
 
             bool IsCandidate(StackTrace stack) =>
                 stack.Any(markerFrame.Matches) && (caseMarker is null || stack.Any(AppFrame(caseMarker).Matches));
