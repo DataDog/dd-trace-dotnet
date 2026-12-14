@@ -355,8 +355,8 @@ namespace Datadog.Trace.Debugger.Snapshots
         }
 
         /// <summary>
-        /// Whether <paramref name="value"/> is an instance of a redacted type other than <paramref name="declaredType"/>.
-        /// Callers check the declared type themselves, so a value of exactly that type needs no second lookup.
+        /// Whether the runtime type of <paramref name="value"/> differs from <paramref name="declaredType"/> and is, or
+        /// inherits, a redacted type. A value of exactly the declared type is left to the caller's check of that type.
         /// </summary>
         internal static bool IsRedactedRuntimeValue(object? value, Type declaredType)
         {
@@ -366,7 +366,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             }
 
             var runtimeType = value.GetType();
-            return runtimeType != declaredType && Instance.IsRedactedType(runtimeType);
+            return runtimeType != declaredType && Instance.IsRedactedTypeOrInherited(runtimeType);
         }
 
         internal static bool IsSupportedDictionary(object? o)
@@ -743,7 +743,19 @@ namespace Datadog.Trace.Debugger.Snapshots
         // Data keys come from customer data, so only an identifier is checked by the source name it may wrap.
         private bool CheckName(string name, bool isIdentifier)
         {
-            return CheckForRedactedKeyword(isIdentifier ? GetSourceName(name) : name);
+            // The full name first, so that a configured generated name such as <password>P still matches.
+            if (CheckForRedactedKeyword(name))
+            {
+                return true;
+            }
+
+            if (!isIdentifier)
+            {
+                return false;
+            }
+
+            var sourceName = GetSourceName(name);
+            return sourceName != name && CheckForRedactedKeyword(sourceName);
         }
 
         internal void SetConfig(HashSet<string> redactedIdentifiers, HashSet<string> redactedExcludedIdentifiers, HashSet<string> redactedTypes)

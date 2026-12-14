@@ -94,6 +94,9 @@ namespace Datadog.Trace.Tests.Debugger
         {
             yield return [new ObjectFieldHolder(new Uri("https://example.com/secret")), "_value={redacted}"];
             yield return [new ObjectFieldHolder(new RedactedSecret()), "_value={redacted}"];
+            // A subclass of a redacted type, and a string, which implements the redacted IComparable.
+            yield return [new ObjectFieldHolder(new RedactedUri()), "_value={redacted}"];
+            yield return [new ObjectFieldHolder("secret"), "_value={redacted}"];
             yield return [new List<object> { new Uri("https://example.com/secret") }, "[{redacted}]"];
         }
 
@@ -510,7 +513,7 @@ namespace Datadog.Trace.Tests.Debugger
         [MemberData(nameof(ObjectTypedValuesHoldingRedactedTypes))]
         public void Dump_ObjectTypedValueHoldingRedactedType_IsRedacted(object holder, string expectedTemplate)
         {
-            Redaction.Instance.SetConfig([], [], [typeof(Uri).FullName, typeof(RedactedSecret).FullName]);
+            Redaction.Instance.SetConfig([], [], [typeof(Uri).FullName, typeof(RedactedSecret).FullName, typeof(IComparable).FullName]);
 
             DumpTemplate(holder).Should().Be(expectedTemplate);
         }
@@ -526,6 +529,15 @@ namespace Datadog.Trace.Tests.Debugger
         public void IsRedactedKeyword_CompilerGeneratedFieldName_ChecksTheSourceName(string fieldName, bool expected)
         {
             new Redaction().IsRedactedKeyword(fieldName).Should().Be(expected);
+        }
+
+        [Fact]
+        public void IsRedactedKeyword_ConfiguredCompilerGeneratedName_MatchesTheFullName()
+        {
+            var redaction = new Redaction();
+            redaction.SetConfig(["<credential>P"], [], []);
+
+            redaction.IsRedactedKeyword("<credential>P").Should().BeTrue();
         }
 
         [Fact]
