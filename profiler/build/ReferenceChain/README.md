@@ -91,10 +91,16 @@ plan. The gate never changes settings or stops unrelated work.
 all participating worktrees must have access. A global mutex serializes queue
 changes. Live file handles retain queue positions; never clear them by age.
 Windows assigns processes atomically to a kill-on-close job. The next entrant
-checks for surviving children and moves a stale lease to `<block-id>.abandoned`
+checks the named job and moves an abandoned lease to `<block-id>.abandoned`
 before appending a diagnostic. That marker invalidates the block even if the
 trace cannot be written. Only the wrapper that closed admission sends a release
 notification. Its delivery status is separate from the block result.
+
+**Crash recovery limitation:** Windows can remove the [job name](https://learn.microsoft.com/windows-hardware/drivers/kernel/life-cycle-of-an-object#temporary-and-permanent-objects)
+before [termination](https://learn.microsoft.com/windows/win32/api/jobapi2/nf-jobapi2-terminatejobobject)
+finishes. The current gate can therefore reopen before the last descendant
+exits after a wrapper crash. Do not rely on automatic recovery as proof of
+exclusion or accept a subsequent block without independently verifying drain.
 
 Each lease leaves the queue by a non-overwriting move to a unique
 `<block-id>-<retirement-id>.released` file. A surviving child or failed move
@@ -108,6 +114,10 @@ timestamp and correlation ID. The trace separates queue, notice, lead, drain,
 cooling and driver intervals. Roughly once per second it reports job CPU,
 external CPU (host busy minus the job), memory, paging, frequency relative to
 nominal, performance limit if available, and an activity flag, never input.
+`cpuGapUpperBoundMs` spans the start of the previous CPU read through the end
+of the current one. Both that bound and the interval between completed samples
+must stay within two seconds. Cooling requires a clean CPU read starting at
+least 60 monotonic seconds after quiet began; writing the trace cannot finish it.
 English Windows performance counters and at most 64 logical processors are
 required. Missing required sensors, gaps over two seconds, activity, competing
 load, power changes, sleep, cancellation and errors invalidate the **whole**

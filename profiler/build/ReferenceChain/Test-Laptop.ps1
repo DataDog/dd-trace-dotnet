@@ -204,6 +204,13 @@ function Write-Trace($Event, $Data = @{}, $Id = $Run.Id)
 {
     & $trace $Event $Data $Id
     if ($Event -eq 'requested') { $sim.Id = $Id }
+    if ($Event -eq 'cooling') { $sim.CoolingStart = $sim.Now }
+    if ($Event -eq 'sample' -and $sim.Case -eq 'slow-trace' -and $sim.Now -ge $sim.CoolingStart + 59 -and !$sim.Delayed)
+    {
+        # Trace I/O crosses the 60 s boundary without another CPU reading.
+        $sim.Now += 1
+        $sim.Delayed = $true
+    }
     if ($Event -eq 'schedule-delivered') { $sim.BookingId = @(Get-Queue | Where-Object State -eq waiting)[0].Id }
     if ($Event -eq 'notice-accepted' -and $sim.Case -eq 'double-approve') { Set-Decision $sim.Action }
     if ($Event -eq 'draining' -and $sim.Case -like 'drain-*')
@@ -225,7 +232,10 @@ function Write-Trace($Event, $Data = @{}, $Id = $Run.Id)
 }
 function Wait-Tick
 {
-    $sim.Now++
+    if ($sim.Delayed -and $sim.Case -eq 'cpu-gap') { $sim.Now += 0.6 }
+    elseif ($sim.Delayed) { $sim.Now += 0.2 }
+    elseif ($sim.Case -eq 'slow-trace' -and $sim.Observed -and $sim.Now -eq $sim.CoolingStart + 58) { $sim.Now += 1.2 }
+    else { $sim.Now++ }
     if ($sim.Now -eq $sim.ReleaseAt)
     {
         if ($sim.Case -eq 'drain-late') { $sim.Now += 0.25 }
@@ -286,11 +296,14 @@ function Stop-Observer { $sim.Stopped++ }
 function Read-Sensors
 {
     $running = $Run.Phase -eq 'running'
+    $cpuTick = Get-AwakeTicks
     $sample = @{
+        CpuStartTick = $cpuTick; CpuEndTick = $cpuTick
         Total = $sim.Now * 10000000L; Busy = $sim.Tree
         AC = $true; Plan = 'fixed'; FreeMiB = 5000; Pages = 0; Frequency = 100; Limit = $null
         Activity = $false; Cpu = $sim.Tree; Active = 0
     }
+    if ($sim.Case -eq 'slow-trace' -and $sim.Delayed) { $sample.Activity = $true }
     if ($sim.Case -eq 'cool' -and $sim.Now -le 70) { $sample.Frequency = 50 }
     if ($sim.Case -eq 'hot') { $sample.Frequency = 40 }
     if ($sim.Case -eq 'between' -and !$running -and $sim.Starts) { $sample.Busy += 1000000 }
@@ -305,6 +318,19 @@ function Read-Sensors
             switch ($sim.Case)
             {
                 'cpu' { $sample.Busy += 1000000 }
+                'cpu-gap' {
+                    if (!$sim.Delayed)
+                    {
+                        # The other sensors consume 900 ms after the CPU read.
+                        $sim.Now += 0.9
+                        $sim.Delayed = $true
+                    }
+                    else
+                    {
+                        $sim.CpuGap = [long]($cpuTick - $Run.Previous.CpuStartTick)
+                        $sim.CompletionGap = [long]($cpuTick - $Run.Previous.CompletedTick)
+                    }
+                }
                 'user' { $sample.Activity = $true }
                 'power' { $sample.AC = $false }
                 'plan' { $sample.Plan = 'changed' }
@@ -368,7 +394,7 @@ function Get-VariantLifetime { [timespan]::FromSeconds($sim.RootSeconds) }
     function Get-Observation
     {
         $active = $Run.Phase -eq 'running' -and $clock.Tick -lt $clock.Created + $rootTicks + 2 * [timespan]::TicksPerSecond
-        $Run.Previous = @{ Time = Get-Now; Active = $active }
+        $Run.Previous = @{ Time = Get-Now; Active = $active; CpuStartTick = Get-AwakeTicks }
     }
     function Get-VariantExitCode { 0 }
     function Get-VariantLifetime { [timespan]::FromTicks([long]($rootTicks * $rate)) }
@@ -411,6 +437,7 @@ function Test-Case($Case, $Expected, $Starts = 0)
         Case = $Case; Now = 0; Starts = 0; Tree = 0L; Stopped = 0; Released = 0
         Prompts = 0; Labels = @(); Observed = 0; Output = @{}; SessionChanged = $false
         Local = $null; ReleaseAt = $null
+        CoolingStart = 0; Delayed = $false
     }
     $plan = New-Plan | ConvertTo-Json | ConvertFrom-Json -AsHashtable -DateKind String
     if ($Case -in 'window', 'missed-reminder', 'reminder-boundary', 'slot')
@@ -460,6 +487,14 @@ function Test-Case($Case, $Expected, $Starts = 0)
     }
     Assert ($rows[-1].verdict -eq 'inconclusive') 'reservation is not a performance verdict'
     Assert ($sim.Starts -eq $Starts) "$Case launched $($sim.Starts): $failure"
+    if ($Case -eq 'cpu-gap')
+    {
+        Assert ($sim.CpuGap -eq 21000000L -and $sim.CompletionGap -eq 12000000L) '2.1 s CPU gap hidden by 1.2 s completion gap'
+    }
+    if ($Case -eq 'slow-trace')
+    {
+        Assert ($sim.Delayed -and 'launch-requested' -notin $events) 'require a clean sample after 59.2 s plus a 1 s write'
+    }
     Assert (@(Get-Queue).Count -eq 0) "$Case leaked lease"
     Assert (!($raw -match 'Private host details')) 'no exception text in trace'
     if ($Expected -eq 'complete')
@@ -539,6 +574,8 @@ Test-Case write-expired deadline
 Test-Case write-short insufficient-window
 Test-Case exit driver-failed 1
 Test-Case cpu competing-load 2
+Test-Case cpu-gap sleep-or-monitor-gap 2
+Test-Case slow-trace activity
 Test-Case between competing-load 1
 Test-Case invalid-sensor sensor-lost 2
 Test-Case user activity 2

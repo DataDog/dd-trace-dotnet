@@ -4,6 +4,7 @@ $ReminderSeconds = $LeadSeconds + 2 * $PromptSeconds
 $SampleSeconds = 1
 $QuietSeconds = 60
 $MaxGapSeconds = 2
+$MaxGapTicks = $MaxGapSeconds * [timespan]::TicksPerSecond
 $ClockStepTolerance = [timespan]::FromMilliseconds(500).Ticks
 $ClockDriftPpm = 100
 $S1Duration = [timespan]::FromHours(4)
@@ -90,7 +91,7 @@ function Assert-Clock
     # UTC can slew relative to the hardware clock over a long S1 run. Allow
     # gradual drift, but never increase the tolerance for a single sleep/step.
     $drift = [math]::Abs(($now - $Run.ClockStart).Ticks - $elapsed)
-    if ($step -lt 0 -or $wallStep -lt 0 -or $step -gt $MaxGapSeconds * [timespan]::TicksPerSecond -or
+    if ($step -lt 0 -or $wallStep -lt 0 -or $step -gt $MaxGapTicks -or
         [math]::Abs($wallStep - $step) -gt $ClockStepTolerance -or
         $drift -gt $ClockStepTolerance + $elapsed * $ClockDriftPpm / 1e6)
     {
@@ -200,14 +201,20 @@ function Get-Observation
 {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $current = Read-Sensors
+    $current.CompletedTick = Get-AwakeTicks
     $current.Time = Get-Now
     $previous = $Run.Previous
     $Run.Previous = $current
     if (!$current.AC) { throw 'power' }
     if (!$previous) { return }
     $elapsed = ($current.Time - $previous.Time).TotalSeconds
+    # Bound the gap even if either CPU call was interrupted, or the other
+    # sensors finished late and masked the interval between CPU readings.
+    $cpuGap = $current.CpuEndTick - $previous.CpuStartTick
+    $completionGap = $current.CompletedTick - $previous.CompletedTick
     $total = $current.Total - $previous.Total
-    if ($elapsed -le 0 -or $elapsed -gt $MaxGapSeconds -or $total -le 0)
+    if ($elapsed -le 0 -or $elapsed -gt $MaxGapSeconds -or $total -le 0 -or
+        $cpuGap -le 0 -or $cpuGap -gt $MaxGapTicks -or $completionGap -le 0 -or $completionGap -gt $MaxGapTicks)
     {
         throw 'sleep-or-monitor-gap'
     }
@@ -215,6 +222,7 @@ function Get-Observation
     $external = [math]::Max(0.0, 100.0 * ($current.Busy - $previous.Busy - $jobCpu) / $total)
     $row = @{
         variant = $Run.Variant; phase = $Run.Phase; externalPercent = $external
+        cpuGapUpperBoundMs = $cpuGap / [timespan]::TicksPerMillisecond
         treeCpuMs = $jobCpu / 1e4; pagesPerSecond = $current.Pages; freeMiB = $current.FreeMiB
         frequencyPercent = $current.Frequency; performanceLimitPercent = $current.Limit
         activity = $current.Activity; ac = $current.AC; plan = $current.Plan
@@ -260,18 +268,18 @@ function Invoke-Variant($Variant)
     $label = "rc-m0-$Variant-$($Plan.Workload)-$($Plan.Scale)-$($Plan.Profile)-$($Plan.Seed)-$($Run.Id)"
     Write-Trace cooling @{ label = $label }
     Set-Notice "Cooling before $Variant"
-    $quiet = Get-Now
-    $deadline = $quiet.AddSeconds($Plan.CoolingSeconds)
+    $quietStart = Get-AwakeTicks
+    $deadline = (Get-Now).AddSeconds($Plan.CoolingSeconds)
     do
     {
         $reason = Wait-Sample
         if ($reason)
         {
             if ($Run.Started -and $reason -ne 'cooling') { throw $reason }
-            $quiet = Get-Now
+            $quietStart = Get-AwakeTicks
         }
         if ((Get-Now) -gt $deadline) { throw 'cooling-timeout' }
-    } while (((Get-Now) - $quiet).TotalSeconds -lt $QuietSeconds)
+    } while ($Run.Previous.CpuStartTick - $quietStart -lt $QuietSeconds * [timespan]::TicksPerSecond)
 
     $Run.Phase = 'running'
     Set-Notice "Running $Variant"

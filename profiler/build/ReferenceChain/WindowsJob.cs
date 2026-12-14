@@ -284,7 +284,10 @@ public sealed class WindowsHostObserver
     /// <summary>Samples host counters, power state and memory during cooling and execution.</summary>
     public static Sensors Sample()
     {
+        // Bracket the CPU read itself, before slower power and memory queries.
+        var cpuStart = AwakeTicks();
         Check(GetSystemTimes(out var idle, out var kernel, out var user));
+        var cpuEnd = AwakeTicks();
         Check(GetSystemPowerStatus(out var power));
         var status = PowerGetActiveScheme(IntPtr.Zero, out var scheme);
         if (status != 0)
@@ -295,7 +298,7 @@ public sealed class WindowsHostObserver
         {
             var memory = new Memory { Size = Marshal.SizeOf<Memory>() };
             Check(GlobalMemoryStatusEx(ref memory));
-            return new Sensors(kernel + user, kernel + user - idle, power.Line == 1,
+            return new Sensors(cpuStart, cpuEnd, kernel + user, kernel + user - idle, power.Line == 1,
                                Marshal.PtrToStructure<Guid>(scheme), memory.Available >> 20);
         }
         finally
@@ -311,7 +314,7 @@ public sealed class WindowsHostObserver
         return awake;
     }
 
-    public record Sensors(long Total, long Busy, bool AC, Guid Plan, long FreeMiB);
+    public record Sensors(long CpuStartTick, long CpuEndTick, long Total, long Busy, bool AC, Guid Plan, long FreeMiB);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Activity

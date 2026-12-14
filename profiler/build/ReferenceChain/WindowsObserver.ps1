@@ -119,6 +119,7 @@ function Read-Sensors
     $sensor = [ReferenceChain.WindowsHostObserver]::Sample()
     $job = $Run.Job.Read()
     @{
+        CpuStartTick = $sensor.CpuStartTick; CpuEndTick = $sensor.CpuEndTick
         Total = $sensor.Total; Busy = $sensor.Busy
         AC = $sensor.AC; Plan = $sensor.Plan; FreeMiB = $sensor.FreeMiB
         Activity = $Run.Observer.ActivityChanged(); Pages = $Run.Pages.NextValue()

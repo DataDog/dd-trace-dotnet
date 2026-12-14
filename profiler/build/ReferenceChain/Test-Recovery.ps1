@@ -80,7 +80,7 @@ if ($Role -eq 'owner')
         $Run.Decision
     }
     function New-Observer { $Run.Job = [ReferenceChain.WindowsJob]::new($Run.Id) }
-    function Get-Observation { $Run.Previous = @{ Time = Get-Now } }
+    function Get-Observation { $Run.Previous = @{ Time = Get-Now; CpuStartTick = Get-AwakeTicks } }
     function Start-Variant { $Run.Job.Start($pwsh, (Get-WorkerArguments child), $Scratch) }
 
     try
