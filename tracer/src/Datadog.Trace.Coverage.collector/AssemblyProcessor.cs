@@ -122,7 +122,9 @@ namespace Datadog.Trace.Coverage.Collector
 
                 using var assemblyResolver = new CoverageAssemblyResolver(_logger, _assemblyFilePath);
                 assemblyResolver.AddSearchDirectory(Path.GetDirectoryName(_assemblyFilePath));
-                using var assemblyDefinition = ReadTargetAssembly(_assemblyFilePath, assemblyResolver);
+                // An assembly whose symbols don't match it is read without them, so the checks below still skip it when it
+                // isn't meant to be rewritten, and it fails only where it would be rewritten.
+                using var assemblyDefinition = ReadTargetAssembly(_assemblyFilePath, assemblyResolver, out var symbolsMismatch);
 
                 var hasInternalsVisibleAttribute = false;
                 foreach (var cAttr in assemblyDefinition.CustomAttributes)
@@ -229,6 +231,14 @@ namespace Datadog.Trace.Coverage.Collector
                 {
                     _logger.Debug($"Module: {module.FileName}, ignored by settings filter");
                     return;
+                }
+
+                if (symbolsMismatch is not null)
+                {
+                    // Unlike missing symbols, which mean the assembly isn't meant to be rewritten, symbols that don't match,
+                    // such as a PDB left over from an older build, leave an assembly that should have probes without them.
+                    // Failing here records it as uninstrumented instead of skipping it.
+                    throw new InvalidOperationException($"The symbols of {_assemblyFilePath} don't match the assembly, so it can't be rewritten for code coverage.", symbolsMismatch);
                 }
 
                 // Process all types defined in the module
@@ -819,10 +829,9 @@ namespace Datadog.Trace.Coverage.Collector
             }
             catch (SymbolsNotMatchingException ex)
             {
-                // Unlike missing symbols, which mean the assembly isn't meant to be rewritten, symbols that don't match,
-                // such as a PDB left over from an older build, leave an assembly that should have probes without them.
-                // Failing here records it as uninstrumented instead of skipping it.
-                throw new InvalidOperationException($"The symbols of {_assemblyFilePath} don't match the assembly, so it can't be rewritten for code coverage.", ex);
+                // The symbols of the target are checked when it's read, so these come from the rewritten files, and the
+                // assembly keeps its original code without probes.
+                throw new InvalidOperationException($"Couldn't rewrite {_assemblyFilePath} for code coverage because symbols don't match their assembly.", ex);
             }
         }
 
@@ -833,11 +842,35 @@ namespace Datadog.Trace.Coverage.Collector
         /// <param name="assemblyResolver">The resolver used for Cecil metadata resolution.</param>
         /// <returns>The in-memory assembly definition to rewrite.</returns>
         internal static AssemblyDefinition ReadTargetAssembly(string assemblyFilePath, IAssemblyResolver assemblyResolver)
+            => ReadTargetAssembly(assemblyFilePath, assemblyResolver, readSymbols: true);
+
+        /// <summary>
+        /// Reads the target assembly with its symbols, or without them when they don't match it.
+        /// </summary>
+        /// <param name="assemblyFilePath">The assembly path to read.</param>
+        /// <param name="assemblyResolver">The resolver used for Cecil metadata resolution.</param>
+        /// <param name="symbolsMismatch">The error raised by symbols that don't match the assembly, or null if they match.</param>
+        /// <returns>The in-memory assembly definition to rewrite.</returns>
+        private static AssemblyDefinition ReadTargetAssembly(string assemblyFilePath, IAssemblyResolver assemblyResolver, out SymbolsNotMatchingException? symbolsMismatch)
+        {
+            try
+            {
+                symbolsMismatch = null;
+                return ReadTargetAssembly(assemblyFilePath, assemblyResolver, readSymbols: true);
+            }
+            catch (SymbolsNotMatchingException ex)
+            {
+                symbolsMismatch = ex;
+                return ReadTargetAssembly(assemblyFilePath, assemblyResolver, readSymbols: false);
+            }
+        }
+
+        private static AssemblyDefinition ReadTargetAssembly(string assemblyFilePath, IAssemblyResolver assemblyResolver, bool readSymbols)
         {
             using var assemblyLock = CoverageAssemblyPathLock.EnterRead(assemblyFilePath);
             return AssemblyDefinition.ReadAssembly(assemblyFilePath, new ReaderParameters
             {
-                ReadSymbols = true,
+                ReadSymbols = readSymbols,
                 InMemory = true,
                 AssemblyResolver = assemblyResolver,
             });
