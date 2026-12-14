@@ -199,6 +199,13 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 var comparable = captured.TakeWhile(frame => !IsHarness(frame))
                                          .Where(frame => IsComparisonFrame(frame, marker, runtimeAsync))
                                          .ToArray();
+                // Either pending branch can complete WhenAll last and run the observer inline.
+                // Compare through the observer, not the winning branch from the first pass.
+                if (marker == "WhenAllJoinedMarker")
+                {
+                    comparable = comparable.Take(2).ToArray();
+                }
+
                 Assert.True(comparable.Length > 1 && comparable[0].Function == marker,
                             $"Expected the live StackTrace for {caseName}/{marker} to contain the marker and a caller. Raw frames:{Environment.NewLine}{string.Join(Environment.NewLine, captured)}");
                 // x86 uses DoStackSnapshot. Either sampler can miss a short marker entirely.
