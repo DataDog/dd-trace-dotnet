@@ -92,24 +92,31 @@ namespace Datadog.Trace.Logging.DirectSubmission
             GlobalTags = new ReadOnlyDictionary<string, string>(globalTags ?? []);
 
             var defaultBatchSize = otlpLogsEnabled ? OtlpBatchSizeLimit : DatadogDefaultBatchSizeLimit;
-            var defaultQueueSize = otlpLogsEnabled ? OtlpQueueSizeLimit : DatadogDefaultQueueSizeLimit;
 
             BatchSizeLimit = config
                                                .WithKeys(ConfigurationKeys.DirectLogSubmission.BatchSizeLimit)
                                                .AsInt32(defaultBatchSize, x => x > 0)
                                                .Value;
 
-            QueueSizeLimit = config
-                                               .WithKeys(ConfigurationKeys.DirectLogSubmission.QueueSizeLimit)
-                                               .AsInt32(defaultQueueSize, x => x > 0)
-                                               .Value;
-
             if (otlpLogsExportEnabled)
             {
+                var otelQueueSize = config
+                                   .WithKeys(ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize)
+                                   .AsInt32Result(x => x > 0, converter: null);
+                QueueSizeLimit = config
+                                .WithKeys(ConfigurationKeys.DirectLogSubmission.QueueSizeLimit)
+                                .AsInt32Result(x => x > 0, converter: null)
+                                .OverrideWith(in otelQueueSize, errorLog, OtlpQueueSizeLimit);
+
                 BatchPeriod = GetOtlpBatchPeriod(config, telemetry, errorLog);
             }
             else
             {
+                QueueSizeLimit = config
+                                                   .WithKeys(ConfigurationKeys.DirectLogSubmission.QueueSizeLimit)
+                                                   .AsInt32(DatadogDefaultQueueSizeLimit, x => x > 0)
+                                                   .Value;
+
                 var seconds = config
                          .WithKeys(ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds)
                          .AsInt32(DatadogDefaultBatchPeriodSeconds, x => x > 0)
