@@ -184,7 +184,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             Require("when-all-parallel-fault", "WhenAllReceiveMarker", [AsyncBody("WhenAllReceiveAsync", runtimeAsync)], [whenAllObserver, whenAllTimer]);
             Require("when-all-parallel-fault", "WhenAllCatchMarker", [whenAllObserver]);
 
-            // Even on x86, require both samplers to cover each multi-stage workload.
+            // Require both samplers to cover each multi-stage workload, even if they hit different markers.
             foreach (var group in managedStacks.Keys.GroupBy(key => key.Case).Where(group => group.Count() > 1))
             {
                 Assert.Contains(group.Key, cpuCases);
@@ -208,8 +208,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
 
                 Assert.True(comparable.Length > 1 && comparable[0].Function == marker,
                             $"Expected the live StackTrace for {caseName}/{marker} to contain the marker and a caller. Raw frames:{Environment.NewLine}{string.Join(Environment.NewLine, captured)}");
-                // x86 uses DoStackSnapshot. Either sampler can miss a short marker entirely.
-                // Validate every sampler that saw it; a malformed stack is never a sampling miss.
+                // Validate every sampler that saw the marker; a malformed stack is never a sampling miss.
                 var cpu = CheckSampledStack(cpuStacks, "CPU", caseName, marker, callers, absent, comparable);
                 var wall = CheckSampledStack(wallStacks, "wall time", caseName, marker, callers, absent, comparable);
                 if (cpu)
@@ -222,7 +221,11 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                     wallCases.Add(caseName);
                 }
 
-                Assert.True(Environment.Is64BitProcess ? cpu && wall : cpu || wall,
+                // Windows CPU sampling only visits running threads with a positive CPU-time delta.
+                // A short marker can expire while descheduled. On x86 the CLR-assisted wall walk
+                // can also miss a marker, so require at least one sampler there.
+                var covered = !Environment.Is64BitProcess ? cpu || wall : wall && (cpu || OperatingSystem.IsWindows());
+                Assert.True(covered,
                             $"Missing samples for {caseName}/{marker}: CPU={cpu}, wall time={wall}.");
             }
         }
