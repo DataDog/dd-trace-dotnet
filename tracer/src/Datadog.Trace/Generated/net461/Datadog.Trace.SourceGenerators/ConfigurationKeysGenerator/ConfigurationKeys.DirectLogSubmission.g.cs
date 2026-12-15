@@ -53,6 +53,7 @@ internal static partial class ConfigurationKeys
         /// <summary>
         /// Configuration key for the maximum number of logs to hold in internal queue at any one time
         /// Default value is <c>100,000</c>.
+        /// Takes precedence over <see cref="ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize"/> when OTLP logs are enabled.
         /// </summary>
         public const string QueueSizeLimit = "DD_LOGS_DIRECT_SUBMISSION_MAX_QUEUE_SIZE";
 
