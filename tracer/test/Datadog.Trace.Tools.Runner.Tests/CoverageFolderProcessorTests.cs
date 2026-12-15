@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Datadog.Trace.Ci.Coverage.Util;
 using Datadog.Trace.Coverage.Collector;
 using FluentAssertions;
 using Xunit;
@@ -44,7 +45,7 @@ public class CoverageFolderProcessorTests
                     return false;
                 }
             },
-            _ => { });
+            new RecordingTimer());
 
         processed.Should().Be(3);
         rewritten.Should().HaveCount(3).And.EndWith("Locked");
@@ -59,7 +60,7 @@ public class CoverageFolderProcessorTests
     public void AssemblyThatKeepsFailingIsReportedOnceWithEveryAttempt()
     {
         using var folder = AssemblyFolder.Create("Locked");
-        var waits = new List<TimeSpan>();
+        var timer = new RecordingTimer();
         var attempts = 0;
         var logger = new RecordingLogger();
 
@@ -68,11 +69,11 @@ public class CoverageFolderProcessorTests
             SearchOption.TopDirectoryOnly,
             logger,
             file => throw new IOException($"Attempt {++attempts} can't access {file}"),
-            waits.Add);
+            timer);
 
         processed.Should().Be(0);
         attempts.Should().Be(4);
-        waits.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
+        timer.Sleeps.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
         logger.Errors.Should().ContainSingle()
               .Which.Should().BeOfType<AggregateException>()
               .Which.InnerExceptions.Should().HaveCount(attempts).And.AllBeOfType<IOException>();
@@ -88,7 +89,7 @@ public class CoverageFolderProcessorTests
     public void RetryWaitsDoNotGrowWithTheNumberOfFailingAssemblies()
     {
         using var folder = AssemblyFolder.Create("First", "Second", "Third");
-        var waits = new List<TimeSpan>();
+        var timer = new RecordingTimer();
         var attempts = new Dictionary<string, int>();
         var logger = new RecordingLogger();
 
@@ -106,12 +107,28 @@ public class CoverageFolderProcessorTests
 
                 throw new IOException($"Can't access {file}");
             },
-            waits.Add);
+            timer);
 
         processed.Should().Be(0);
-        waits.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
+        timer.Sleeps.Should().Equal(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2));
         attempts.Should().HaveCount(3).And.OnlyContain(entry => entry.Value == 4);
         logger.Errors.Should().HaveCount(3);
+    }
+
+    /// <summary>
+    /// Records the waits instead of blocking, and advances its elapsed time by them.
+    /// </summary>
+    private sealed class RecordingTimer : ICoverageTimer
+    {
+        public List<TimeSpan> Sleeps { get; } = [];
+
+        public TimeSpan Elapsed { get; private set; }
+
+        public void Sleep(TimeSpan delay)
+        {
+            Sleeps.Add(delay);
+            Elapsed += delay;
+        }
     }
 
     private sealed class RecordingLogger : ICollectorLogger

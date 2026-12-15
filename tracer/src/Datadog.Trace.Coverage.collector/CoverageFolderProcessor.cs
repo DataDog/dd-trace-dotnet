@@ -12,6 +12,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Ci.Coverage.Exceptions;
+using Datadog.Trace.Ci.Coverage.Util;
 using Datadog.Trace.ClrProfiler;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -41,14 +42,14 @@ internal static class CoverageFolderProcessor
     /// <param name="logger">Logger, or null.</param>
     /// <returns>The number of assemblies processed.</returns>
     public static int ProcessFolder(string folder, SearchOption searchOption, CoverageSettings settings, ICollectorLogger? logger)
-        => ProcessFolder(folder, searchOption, logger, file => RewriteAssembly(file, settings, logger), Thread.Sleep);
+        => ProcessFolder(folder, searchOption, logger, file => RewriteAssembly(file, settings, logger), new CoverageTimer());
 
     /// <summary>
     /// Rewrites the assemblies of the folder with <paramref name="rewriteAssembly"/>, which returns whether it copied
-    /// <c>Datadog.Trace.dll</c> next to the assembly.
+    /// <c>Datadog.Trace.dll</c> next to the assembly, and waits between retry rounds with <paramref name="timer"/>.
     /// </summary>
     [TestingAndPrivateOnly]
-    internal static int ProcessFolder(string folder, SearchOption searchOption, ICollectorLogger? logger, Func<string, bool> rewriteAssembly, Action<TimeSpan> wait)
+    internal static int ProcessFolder(string folder, SearchOption searchOption, ICollectorLogger? logger, Func<string, bool> rewriteAssembly, ICoverageTimer timer)
     {
         var processedDirectories = new HashSet<string>();
         var numAssemblies = 0;
@@ -91,7 +92,7 @@ internal static class CoverageFolderProcessor
         {
             if (round > 0)
             {
-                wait(RetryRoundDelays[round - 1]);
+                timer.Sleep(RetryRoundDelays[round - 1]);
             }
 
             var stillFailing = new List<KeyValuePair<string, List<Exception>>>();
