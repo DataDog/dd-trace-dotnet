@@ -539,9 +539,9 @@ chart('rootsChart',dumps.map(x=>x.label),[
 const columns=[
  ['Dump',x=>x.label],['Phase',x=>x.phase],['Heap ms',x=>integer.format(x.heapDumpDurationMs)],['Traversal ms',x=>integer.format(x.traversalDurationMs)],
  ['Survivors',x=>integer.format(x.heapObjects)],['Observed roots',x=>integer.format(x.observedRoots)],['Traversed roots',x=>integer.format(x.traversalRoots)],['Traversed',x=>integer.format(x.traversalObjects)],['Edges',x=>integer.format(x.traversalEdges)],
- ['Visited MiB',x=>fmt(x.visitedBytes/1048576,1)],['Size calls',x=>integer.format(x.totalSizeCalls)],['Class calls',x=>integer.format(x.getClassCalls)],['Faults',x=>integer.format(x.faults)],['Stop',x=>x.stopReason]
+ ['Visited MiB',x=>fmt(x.visitedBytes/1048576,1)],['Size calls',x=>integer.format(x.totalSizeCalls)],['Class calls',x=>integer.format(x.getClassCalls)],['Faults',x=>integer.format(x.faults)],['Stop',x=>x.stopReason??'']
 ];
-document.getElementById('details').innerHTML=`<thead><tr>${columns.map(c=>`<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${dumps.map(x=>`<tr>${columns.map((c,i)=>`<td class="${i>8&&(x.faults||x.stopReason!=='none')?'bad':''}">${c[1](x)}</td>`).join('')}</tr>`).join('')}</tbody>`;
+document.getElementById('details').innerHTML=`<thead><tr>${columns.map(c=>`<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${dumps.map(x=>`<tr>${columns.map((c,i)=>`<td class="${i>8&&(x.faults||(x.stopReason&&x.stopReason!=='none'))?'bad':''}">${c[1](x)}</td>`).join('')}</tr>`).join('')}</tbody>`;
 document.getElementById('footer').textContent=`Commit ${data.Commit} • Profiler ${data.ProfilerSha256.substring(0,12)} • Generated ${data.CreatedUtc}`;
 </script></body></html>
 '@
@@ -760,7 +760,7 @@ try
     $results.DriverSha256 = (Get-FileHash -LiteralPath $PSCommandPath).Hash
     $results.WorkloadDriverSha256 = (Get-FileHash -LiteralPath "$PSScriptRoot/Workload.ps1").Hash
     $results.ProducerCheckSha256 = (Get-FileHash -LiteralPath "$PSScriptRoot/Producers.ps1").Hash
-    $results.ProducerId = Assert-Producers $ApplicationPath $ProfilerPath $settings $results $OutputRoot -Prepare:$Prepare
+    $results.ProducerId = Assert-Producers $ApplicationPath $ProfilerPath $settings $results $OutputRoot -Prepare:$Prepare -Reserved:([bool]$BlockId)
     if ($Prepare) { Write-Host "Producer preflight: $($results.ProducerId)"; return }
     for ($run = 1; $run -le $RunCount; $run++)
     {

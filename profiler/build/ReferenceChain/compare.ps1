@@ -377,11 +377,11 @@ $comparison = [pscustomobject][ordered]@{
     Metrics = $metricRows
 }
 
-$comparisonJsonPath = [IO.Path]::ChangeExtension($OutputPath, ".json")
-if ($comparisonJsonPath -eq $OutputPath -or (Test-Path -LiteralPath $OutputPath))
+if ([IO.Path]::GetExtension($OutputPath) -ine '.html' -or (Test-Path -LiteralPath $OutputPath))
 {
     throw 'Provide a new HTML comparison path.'
 }
+$comparisonJsonPath = [IO.Path]::ChangeExtension($OutputPath, ".json")
 $comparison | ConvertTo-Json -Depth 10 | Out-File -LiteralPath $comparisonJsonPath -Encoding UTF8 -NoClobber
 Write-ComparisonDashboard -Comparison $comparison -Path $OutputPath
 

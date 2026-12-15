@@ -217,6 +217,21 @@ function Read-Result($Label)
     Get-Content -LiteralPath "$root/$Label/results.json" -Raw | ConvertFrom-Json -DateKind String
 }
 
+# Exercise real producer selection, replacing only the child.
+& {
+    Set-Alias Invoke-Workload Invoke-Synthetic
+    foreach ($paramNumber in 25, 31, 37, 39)
+    {
+        $label = "descriptive-$paramNumber"
+        & $runner @options -Label $label -Param $paramNumber
+        $row = Read-Result $label
+        Assert ($row.Validity -eq 'exploratory' -and $null -eq $row.ProducerId -and
+            $row.Runs[0].Issues -contains 'fixed-work-unverified' -and $null -eq $row.Runs[0].WallTimeMs) $label
+        Assert ($row.Runs[0].Markers[0].param -eq $paramNumber) 'Wrong exploratory workload'
+    }
+    Assert-Throws { & $runner @options -Label prepareGraph -Param 25 -Prepare } 'No fixed batch'
+}
+
 # The offline runner case uses inert files, not the external smoke fixture.
 function Get-FixtureProducer { 'synthetic' }
 & {
@@ -270,6 +285,7 @@ function Get-FixtureProducer { 'synthetic' }
             'inactive' { 'Profiler loaded' | Set-Content $log }
             'failed' { 'Failed to start event pipe session with hr=0x80004005 for heap snapshot.' | Add-Content $log }
             'attempt' { 'RC_DIAGNOSTIC {"event":"sessionStart","dumpId":2}' | Add-Content $log }
+            'dropped' { 'RC_DIAGNOSTIC {"event":"dropped","records":1}' | Add-Content $log }
             'wrongMode' { 'RC_DIAGNOSTIC {"event":"decision","decision":"disabled","gcNumber":1}' | Add-Content $log }
             'badTimer' { $result.ProcessElapsedMs = 100 }
         }
@@ -277,7 +293,7 @@ function Get-FixtureProducer { 'synthetic' }
     }
     & {
         Set-Alias Invoke-Workload Invoke-Unverified
-        foreach ($problem in 'inactive', 'failed', 'attempt', 'wrongMode', 'badTimer')
+        foreach ($problem in 'inactive', 'failed', 'attempt', 'dropped', 'wrongMode', 'badTimer')
         {
             & $runner @options -Label $problem -Param 36 -Policy Live
             $run = (Read-Result $problem).Runs[0]
@@ -356,6 +372,25 @@ $sample = [pscustomobject]@{ TotalProcessorTime = [timespan]::FromSeconds(1); Pr
 1..4 | ForEach-Object { $null = Write-Checkpoint $root $_ ($_ * 3600000) $sample }
 Assert ((Get-Content "$root/hour-4.json" -Raw | ConvertFrom-Json).CpuTimeMs -eq 1000) 'Hourly checkpoint'
 Assert-Throws { Write-Checkpoint $root 4 14400000 $sample } 'exists'
+& {
+    $directory = (New-Item -ItemType Directory -Path "$root/final-poll").FullName
+    $s1 = @{ Profile = 'S1'; WarmupSeconds = 1 }
+    $start = [datetime]::UtcNow
+    $child = [pscustomobject]@{
+        StartTime = $start; ExitTime = $start.AddMilliseconds(14400999)
+        TotalProcessorTime = [timespan]::FromSeconds(12)
+    }
+    Assert (!(Write-FinalCheckpoint $directory $s1 @(1,2,3) 14401200 $child)) 'Delayed poll after early exit'
+    $child.ExitTime = $start.AddMilliseconds(14401100)
+    Assert (!(Write-FinalCheckpoint $directory $s1 @(1,2) 14401200 $child)) 'Cannot backfill missing hours'
+    Assert (!(Write-FinalCheckpoint $directory $s1 @(1,2,3) 14400999 $child)) 'Warm-up excluded from work'
+    $final = Write-FinalCheckpoint $directory $s1 @(1,2,3) 14401200 $child
+    Assert ($final.Hour -eq 4 -and $final.ProcessElapsedMs -eq 14401100) 'Exit during the last poll'
+    $saved = Get-Content "$directory/hour-4.json" -Raw | ConvertFrom-Json
+    Assert ($saved.CpuTimeMs -eq 12000 -and $null -eq $saved.PrivateBytes -and
+        $null -eq $saved.WorkingSetBytes) 'No memory sample after exit'
+    Assert (!(Write-FinalCheckpoint $directory $s1 @(1,2,3,4) 14401200 $child)) 'No duplicate checkpoint'
+}
 'RC_WORKLOAD {bad-json}' | Set-Content -LiteralPath "$root/malformed.log"
 Assert-Throws { Read-Markers "$root/malformed.log" 'RC_WORKLOAD ' } 'json'
 
@@ -401,6 +436,20 @@ $previous = "rc-m1-P-$suffix"
 function Get-SyntheticTrace { $trace }
 Assert-Reservation $launchEvents[0..7] $id "rc-m0-P-$suffix" 7 -Launching
 Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } 'permission'
+& {
+    $reservation = "rc-m0-P-W1-128-D_S_On_0_0_50_Live_Walk-7-$id"
+    function Get-GraphTrace
+    {
+        $trace[0..5]
+        foreach ($event in 'cooling', 'launch-requested') { @{ event = $event; block = $id; utc = $trace[5].utc; label = $reservation } }
+    }
+    Set-Alias Read-Reservation Get-GraphTrace
+    Set-Alias Invoke-Workload Invoke-Synthetic
+    Assert-Throws {
+        & $runner @options -Variant P -Label $reservation -BlockId $id -Workload W1 -Scale 128 `
+            -Profile D_S_On_0_0_50_Live_Walk -Seed 7 -DurationSeconds 50 -WarmupSeconds 1
+    } 'No fixed batch'
+}
 & {
     # Simulate only the M1 entry point with an offline trace, inert binaries
     # and a fake child. There is no host reservation or access to its files.
@@ -474,6 +523,12 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
     Assert ($null -eq ($comparison.Metrics | Where-Object Name -eq PrivateMemory).Baseline) 'Null is not zero'
     Assert ($null -eq ($comparison.Metrics | Where-Object Name -eq CompletedDumps).PercentChange) 'Zero denominator'
     Assert-Throws { & $compare $base $candidate -OutputRoot $root } 'new HTML'
+    foreach ($path in 'report', 'report.txt', 'report.json')
+    {
+        Assert-Throws { & $compare $base $candidate -OutputRoot $root -OutputPath "$root/$path" } 'new HTML'
+    }
+    & $compare $base $candidate -OutputRoot $root -OutputPath "$root/report.HTML"
+    Assert ((Test-Path "$root/report.HTML") -and (Test-Path "$root/report.json")) 'Case-insensitive HTML extension'
     $b = Read-Result $base
     $c = Read-Result $candidate
     $trace[-1].result = 'invalid'
@@ -605,6 +660,15 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
         param($r)
         ($r.Runs[0].Diagnostics | Where-Object event -eq sessionReturn)[0].hresult = -1
     } 'snapshot monitoring'
+    foreach ($failure in @(
+        { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq dumpEnd)[0].exportInvalid = $true },
+        { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq histogramExport)[0].exportStatus = 'invalid' },
+        { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq treeExport)[0].exportStatus = 'invalid' },
+        { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq cleanup)[0].complete = $false }
+    ))
+    {
+        Assert-InvalidPeer $labels.P $labels.C $labels.Values $failure 'snapshot monitoring'
+    }
 }
 foreach ($label in 'oldA', 'oldB')
 {

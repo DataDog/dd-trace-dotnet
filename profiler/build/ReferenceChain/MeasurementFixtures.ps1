@@ -38,9 +38,15 @@ function New-DiagnosticLines($Mode, $Count)
             @{ event = 'decision'; gcNumber = $gc; decision = 'requested' }
             @{ event = 'sessionStart'; dumpId = $number }
             @{ event = 'dumpStart'; dumpId = $number; gcNumber = $gc + 1 }
-            @{ event = 'dumpEnd'; dumpId = $number; gcNumber = $gc + 1; mode = $Mode.ToLowerInvariant() }
+            @{ event = 'dumpEnd'; dumpId = $number; gcNumber = $gc + 1; mode = $Mode.ToLowerInvariant(); exportInvalid = $false }
             @{ event = 'sessionReturn'; dumpId = $number; hresult = 0 }
             @{ event = 'sessionStop'; dumpId = $number; hresult = 0 }
+            @{ event = 'cleanup'; dumpId = $number; complete = $true }
+            @{ event = 'histogramExport'; dumpId = $number; exportSequence = 1; exportStatus = if ($Mode -eq 'Walk') { 'pending' } else { 'histogramOnly' } }
+            if ($Mode -eq 'Walk')
+            {
+                @{ event = 'treeExport'; dumpId = $number; histogramDumpId = $number; exportSequence = 1; exportStatus = 'paired' }
+            }
         )
         foreach ($entry in $events) { 'debug RC_DIAGNOSTIC ' + ($entry | ConvertTo-Json -Compress) }
         New-DumpLines $Mode $number

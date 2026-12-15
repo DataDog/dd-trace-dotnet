@@ -39,10 +39,15 @@ function Test-WorkloadProducer($Application, $Settings)
     }
 }
 
-function Assert-Producers($Application, $Profiler, $Settings, $Hashes, $Root, [switch] $Prepare)
+function Assert-Producers($Application, $Profiler, $Settings, $Hashes, $Root, [switch] $Prepare, [switch] $Reserved)
 {
     if ($Settings.Param -lt 25) { return }
-    if ($Settings.Param -notin 32, 33, 34, 35, 36) { throw 'No fixed batch or stream for this workload.' }
+    if ($Settings.Param -notin 32, 33, 34, 35, 36)
+    {
+        # These graphs support descriptive exploration, not a reservation receipt.
+        if ($Prepare -or $Reserved) { throw 'No fixed batch or stream for this workload.' }
+        return
+    }
     $key = @($Hashes.ProcessSha256, $Hashes.ApplicationSha256, $Hashes.RuntimeConfigSha256,
         $Hashes.ProfilerSha256, $Hashes.ProducerCheckSha256, $Hashes.WorkloadDriverSha256,
         $Settings.Param, $Settings.Profile, $Settings.Shape) -join ':'

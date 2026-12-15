@@ -46,7 +46,7 @@ not a control. Do not use a direct launch, CI job or shared run as evidence.
 ## Producer check (before requesting a reservation)
 
 The original Computer01 silently runs a different graph for unknown params.
-For each new workload, shape, profile and profiler binary, run the following
+For each W8–W12 workload, shape, profile and profiler binary, run the following
 under **shared** access using the same output root as the driver:
 
 ```powershell
@@ -71,7 +71,7 @@ three dumps per process. They are explicitly synthetic, never W0 evidence.
 ## Schema 5
 
 The gate supplies its standard named driver parameters. Use **decimal**
-`Scale`, `Workload=W1` through `W15` (param 25–39), and a profile ID
+`Scale`, `Workload=W8` through `W12` (param 32–36), and a profile ID
 `<profile>_<GC>_<background>_<heaps>_<MiB>_<seconds>_<policy>_<mode>`.
 For example `G1_Server_On_2_0_50_Forced_Walk`. Keep within the gate's
 48-character limit. `rc-m0-` is the gate correlation prefix; raw results
@@ -107,6 +107,8 @@ to the sample. Use ordinary hyphens in exploratory `-Shape` arguments.
   scheduled approval and reminder. The 900-second exploratory smoke is
   driver-only. Hourly checkpoints flush cumulative CPU, private and working
   set bytes from process start; they are not post-cleanup heap observations.
+  If the child exits during the last poll after reaching hour four, the
+  final checkpoint records exit CPU and leaves both memory samples null.
   Keep raw event streams for later correlation. Never combine fragments.
 
 Exploratory flags include `-Param`, `-Scale`, `-Seed`, `-Profile`, `-Shape`,
@@ -125,7 +127,9 @@ launch. The process horizon and gate times are never fixed-work wall time.
 - **Fixed batches** require `ready`, one `workEnd`, `stop` and a clean
   `released`. Pair equal work only: W8/W12 run 1024 requests and W11 loads
   8 modules. Use the positive, unrounded `workEnd.elapsedMs` for that batch.
-  W1–W7 and W13–W15 have no batch and cannot provide fixed-work comparisons.
+  W1–W7 and W13–W15 have no batch. Run them with `-Param` 25–31 or 37–39
+  for descriptive exploration only, without `-Prepare` or a reservation.
+  They have no producer receipt and report `fixed-work-unverified`.
   W0's pinned recordings remain descriptive.
 - **W9/W10** (33/34) run continuously. Reserve one extra second per variant
   in the overhead for setup; the child timeout includes this allowance,
@@ -152,8 +156,9 @@ Verify these producer contracts on integration before any measurements.
 Native metadata must confirm the child snapshot options. A verified Live
 zero requires an enabled component and pressure decisions for observed GCs
 without session attempts. Disabled controls require `disabled` decisions.
-Missing diagnostics, session failures, incomplete attempts or conflicting
-metadata make the count unavailable. Preserve all raw evidence.
+Missing or dropped diagnostics, session failures, incomplete attempts or
+cleanup, invalid exports and conflicting metadata make the count unavailable.
+Preserve all raw evidence.
 
 ## Reading comparisons
 

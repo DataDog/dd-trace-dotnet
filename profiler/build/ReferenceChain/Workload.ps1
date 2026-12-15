@@ -55,12 +55,13 @@ function New-WorkloadStartInfo($Application, $Settings, $Environment, $Directory
     return $start
 }
 
-function Write-Checkpoint($Directory, $Hour, $ElapsedMs, $Process)
+function Write-Checkpoint($Directory, $Hour, $ElapsedMs, $Process, [switch] $Exited)
 {
     $checkpoint = [ordered]@{
         Hour = $Hour; Utc = [datetime]::UtcNow.ToString('o'); ProcessElapsedMs = $ElapsedMs
         CpuTimeMs = $Process.TotalProcessorTime.TotalMilliseconds
-        PrivateBytes = $Process.PrivateMemorySize64; WorkingSetBytes = $Process.WorkingSet64
+        PrivateBytes = if (!$Exited) { $Process.PrivateMemorySize64 }
+        WorkingSetBytes = if (!$Exited) { $Process.WorkingSet64 }
     }
     $file = [IO.File]::Open((Join-Path $Directory "hour-$Hour.json"), 'CreateNew', 'Write')
     try
@@ -71,6 +72,19 @@ function Write-Checkpoint($Directory, $Hour, $ElapsedMs, $Process)
     }
     finally { $file.Dispose() }
     return $checkpoint
+}
+
+function Write-FinalCheckpoint($Directory, $Settings, $Hours, $ElapsedMs, $Process)
+{
+    if ($Settings.Profile -ne 'S1' -or $Hours.Count -ne 3) { return }
+    # Exit can end the last poll. Check the child's lifetime as well as the
+    # stopwatch: a delayed waiter cannot supply missing time or memory samples.
+    $dueMs = 1000 * ($Settings.WarmupSeconds + 14400)
+    $lifetime = $Process.ExitTime.ToUniversalTime() - $Process.StartTime.ToUniversalTime()
+    if ($ElapsedMs -ge $dueMs -and $lifetime.TotalMilliseconds -ge $dueMs)
+    {
+        Write-Checkpoint $Directory 4 $lifetime.TotalMilliseconds $Process -Exited
+    }
 }
 
 function Invoke-Workload($StartInfo, $Settings, $Directory)
@@ -106,6 +120,8 @@ function Invoke-Workload($StartInfo, $Settings, $Directory)
             }
         }
         $clock.Stop()
+        $final = Write-FinalCheckpoint $Directory $Settings $hours $clock.Elapsed.TotalMilliseconds $child
+        if ($final) { $hours += $final }
         $outTask.GetAwaiter().GetResult() | Out-Null
         $errTask.GetAwaiter().GetResult() | Out-Null
         $user = $child.UserProcessorTime.TotalMilliseconds
@@ -310,7 +326,10 @@ function Test-SnapshotWindow($Run, $Settings)
             elseif ($entry.decision -cnotin 'disabled', 'pressure', 'delayFirst', 'interval', 'cooldown', 'busy') { return $false }
             if (!$Run.Dumps.Count -and $entry.decision -cnotin 'disabled', 'pressure') { return $false }
         }
-        if ($entry.event -in 'sessionBusy', 'exportInvalid') { return $false }
+        if ($entry.event -in 'dropped', 'sessionBusy', 'exportInvalid' -or
+            ($entry.event -eq 'dumpEnd' -and $entry['exportInvalid']) -or
+            ($entry.event -in 'histogramExport', 'treeExport' -and $entry['exportStatus'] -ceq 'invalid') -or
+            ($entry.event -eq 'cleanup' -and !$entry['complete'])) { return $false }
         if ($entry.event -notin 'sessionStart', 'sessionReturn', 'sessionStop', 'dumpStart', 'dumpEnd') { continue }
         if ($disabled -or $entry.dumpId -isnot [long] -or $entry.dumpId -le 0) { return $false }
         $id = $entry.dumpId
