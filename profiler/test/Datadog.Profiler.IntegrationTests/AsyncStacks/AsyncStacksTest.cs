@@ -43,6 +43,8 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             runner.Environment.EnableOnly(ProfilerFeature.WallTime, ProfilerFeature.Cpu);
             // A marker lasts ~83 ms and may resume on any worker. Don't rotate only five threads per tick.
             runner.Environment.SetVariable(EnvironmentVariables.WallTimeThreadsThreshold, "64");
+            // Inline socket completions would resume receive continuations on the epoll thread instead of the thread pool.
+            runner.Environment.SetVariable("DOTNET_SYSTEM_NET_SOCKETS_INLINE_COMPLETIONS", "0");
 
             using var run = runner.Run();
             run.UploadCount.Should().BeGreaterThan(0);
@@ -106,14 +108,10 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         {
             var cpuCases = new HashSet<string>();
             var wallCases = new HashSet<string>();
-            // Every stage checking caller absence resumes from the thread pool. On Linux the sampled
-            // stack may skip DispatchContinuations and go straight to the thread pool. Require() appends
+            // Every stage checking caller absence resumes from the thread pool. Require() appends
             // this boundary to the callers whenever an absent list is given, so a truncated stack
             // cannot prove caller absence.
-            var resumeBoundary = new ExpectedFrame("runtime-async or thread pool dispatch", frame =>
-                frame.Module == CoreLib &&
-                ((frame.Type == "ThreadPoolWorkQueue" && frame.Function == "Dispatch") ||
-                 (frame.Type.Contains("RuntimeAsyncTask", StringComparison.Ordinal) && frame.Function == "DispatchContinuations")));
+            var resumeBoundary = new ExpectedFrame("runtime-async or thread pool dispatch", IsResumeBoundary);
             var copyBody = new ExpectedFrame("Stream.CopyToAsync body", frame => frame.Module == CoreLib && frame.Type == "Stream" && frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal));
             var gatedLeaf = AsyncBody("GatedLeafAsync", runtimeAsync);
             var gatedMiddle = AsyncBody("GatedMiddleAsync", runtimeAsync);
@@ -216,7 +214,8 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 var rawFrames = string.Join(Environment.NewLine, captured);
                 comparable.Should().HaveCountGreaterThan(1, "the live StackTrace for {0}/{1} should contain the marker and a caller. Raw frames:{2}{3}", caseName, marker, Environment.NewLine, rawFrames);
                 comparable[0].Function.Should().Be(marker, "the live StackTrace for {0}/{1} should start at the marker. Raw frames:{2}{3}", caseName, marker, Environment.NewLine, rawFrames);
-                // Validate every sampler that saw the marker; a malformed stack is never a sampling miss.
+                // Validate every sampler that saw the marker. A malformed complete stack is never a
+                // sampling miss; a walk that stops early is, so the coverage rule below decides.
                 var cpu = CheckSampledStack(cpuStacks, "CPU", caseName, marker, callers, absent, comparable);
                 var wall = CheckSampledStack(wallStacks, "wall time", caseName, marker, callers, absent, comparable);
                 if (cpu)
@@ -250,6 +249,19 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             frame.Module == AppModule &&
             (frame.Function == "RunAsync" ||
              (frame.Function == "MoveNext" && frame.Type.Contains("<RunAsync>d__", StringComparison.Ordinal)));
+
+        // On Linux the sampled stack may skip DispatchContinuations and go straight to the thread pool.
+        private static bool IsResumeBoundary(StackFrame frame) =>
+            frame.Module == CoreLib &&
+            ((frame.Type == "ThreadPoolWorkQueue" && frame.Function == "Dispatch") ||
+             (frame.Type.Contains("RuntimeAsyncTask", StringComparison.Ordinal) && frame.Function == "DispatchContinuations"));
+
+        // Every workload runs below the harness, resumes from a dispatch frame, or (when-all-parallel-fault
+        // under compiler async) resumes inline at the root of the LongRunning thread that completes WhenAll.
+        // A walk that reaches none of them stopped early and can't prove or disprove the callers.
+        private static bool IsCompleteWalk(StackTrace stack) =>
+            stack.Any(frame => IsHarness(frame) || IsResumeBoundary(frame) ||
+                               (frame.Module == CoreLib && frame.Type == "Thread" && frame.Function == "StartCallback"));
 
         private static ExpectedFrame AsyncBody(string name, bool runtimeAsync) =>
             runtimeAsync
@@ -305,16 +317,17 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             }
 
             var candidates = stacks.Where(IsCandidate).ToArray();
-            if (candidates.Length == 0)
+            var complete = candidates.Where(IsCompleteWalk).ToArray();
+            if (complete.Length == 0)
             {
                 return false;
             }
 
-            var observed = string.Join($"{Environment.NewLine}{Environment.NewLine}", candidates.Select(stack => stack.ToString()).Distinct().Take(5));
+            var observed = string.Join($"{Environment.NewLine}{Environment.NewLine}", complete.Select(stack => stack.ToString()).Distinct().Take(5));
             var missingCallers = absent is null ? string.Empty : $" without [{string.Join(", ", absent.Select(frame => frame.Name))}]";
             var failure = $"No {sampleType} stack for {caseName}/{marker} contained [{string.Join(", ", callers.Select(frame => frame.Name))}]{missingCallers} "
                         + $"and matched the selected live StackTrace frames in order:{Environment.NewLine}{string.Join(Environment.NewLine, managedFrames)}"
-                        + $"{Environment.NewLine}Matched {candidates.Length} of {stacks.Count} samples by marker. Observed stacks:{Environment.NewLine}{observed}";
+                        + $"{Environment.NewLine}Matched {candidates.Length} of {stacks.Count} samples by marker, {complete.Length} of them complete. Observed complete stacks:{Environment.NewLine}{observed}";
             Execute.Assertion.FailWith("{0}", failure);
             return false;
 
