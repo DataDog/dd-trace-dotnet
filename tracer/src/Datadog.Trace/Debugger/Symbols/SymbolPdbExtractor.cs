@@ -75,7 +75,7 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
         ReadOnlySpan<DatadogMetadataReader.DatadogSequencePoint> sequencePoints = memory.Memory.Span.Slice(0, count);
         SetSourceLocation(ref methodScope, sequencePoints);
         var localScopes = GetLocalSymbols(bodyHandle, MetadataReader.GetMethodDefinition(bodyHandle), sequencePoints, methodScope);
-        if (declaredOnClosureClass && !method.IsStaticMethod() && GetCapturedVariablesScope(ownerType, in methodScope) is { } capturedVariablesScope)
+        if (declaredOnClosureClass && !method.IsStaticMethod() && GetCapturedVariablesScope(ownerType, in methodScope, localScopes) is { } capturedVariablesScope)
         {
             localScopes = ConcatMethodScopes(localScopes, [capturedVariablesScope]);
         }
@@ -103,14 +103,39 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
         return scope;
     }
 
+    private static bool IsArgumentOrLocal(Symbol[]? args, Model.Scope[]? localScopes, string name)
+    {
+        foreach (var arg in args ?? [])
+        {
+            if (arg.Name == name)
+            {
+                return true;
+            }
+        }
+
+        foreach (var localScope in localScopes ?? [])
+        {
+            foreach (var local in localScope.Symbols ?? [])
+            {
+                if (local.Name == name)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// A local function declared on a closure class runs with the closure as 'this' (for an async one, the 'this' of its kickoff method).
     /// Its fields are the variables captured by the lambdas and local functions of that scope, and a probe reads them by their source name,
     /// since a name that is neither an argument nor a local resolves to a member of 'this'. In an iterator 'this' is the iterator, so like
     /// the iterator's hoisted locals they are listed but can't be read by name.
+    /// A field hidden by an argument or a local of the same name, whatever its type, can't be read by name either and is left out.
     /// Fields named by the compiler (the user's 'this', the closure of a parent scope, cached delegates) are not variables of the user.
     /// </summary>
-    private Model.Scope? GetCapturedVariablesScope(TypeDefinition closureType, in Model.Scope methodScope)
+    private Model.Scope? GetCapturedVariablesScope(TypeDefinition closureType, in Model.Scope methodScope, Model.Scope[]? localScopes)
     {
         List<Symbol>? capturedVariables = null;
         foreach (var fieldHandle in closureType.GetFields())
@@ -128,7 +153,7 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
             }
 
             var type = field.DecodeSignature(new TypeProvider(false), 0);
-            if (StringUtil.IsNullOrEmpty(type) || IsArgument(methodScope.Symbols, name, type))
+            if (StringUtil.IsNullOrEmpty(type) || IsArgumentOrLocal(methodScope.Symbols, localScopes, name))
             {
                 continue;
             }

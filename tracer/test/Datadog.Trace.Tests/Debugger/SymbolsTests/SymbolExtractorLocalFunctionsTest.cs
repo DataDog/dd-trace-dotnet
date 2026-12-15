@@ -157,7 +157,7 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
 
                     ASYNC_ITERATOR
 
-                    return GetProduct(uid) + Captured("!") + Scaled(2) + GetProductAsync(uid).Result + string.Join(",", Numbers(2)) + UsesThis() + lambda() + asyncLambda().Result + CapturedAsync().Result;
+                    return GetProduct(uid) + Captured("!") + Scaled(2) + GetProductAsync(uid).Result + string.Join(",", Numbers(2)) + UsesThis() + lambda() + asyncLambda().Result + CapturedAsync().Result + Shadowed("?");
 
                     static string GetProduct(string id)
                     {
@@ -203,6 +203,13 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
                         await Task.Yield();
                         var capturedAsync = _prefix + count; // body:CapturedAsync
                         return capturedAsync;
+                    }
+
+                    // its argument and its local hide the closure fields 'factor' and 'count'
+                    string Shadowed(string factor)
+                    {
+                        var count = factor.Length;
+                        return uid + factor + count;
                     }
                 }
 
@@ -340,10 +347,14 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
 
         foreach (var expected in expectedLocals)
         {
-            var method = classScope.Scopes.Single(s => s.ScopeType == ScopeType.Method && s.Name == expected.Key);
-            var locals = method.Scopes?.Where(s => s.ScopeType == ScopeType.Local).SelectMany(s => s.Symbols ?? []).Select(s => s.Name).ToArray() ?? [];
+            var locals = GetLocalNames(classScope, expected.Key);
             locals.Should().Contain(expected.Value, because: $"{expected.Key} declares them or reads them from its closure");
             locals.Should().NotContain(name => name.Contains("<>"), because: "closure fields named by the compiler are not variables of the user");
+        }
+
+        if (sample == Sample.OrdinaryClass)
+        {
+            GetLocalNames(classScope, "Shadowed").Should().BeEquivalentTo(["count", "uid"], because: "a probe reads the argument or the local, not the closure field it hides");
         }
     }
 
@@ -454,6 +465,7 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
                 ["CapturedAsync"] = ["this:Samples.Handlers"],
                 ["Nested"] = ["this:Samples.Handlers", "a:System.Int32"],
                 ["InNestedScope"] = ["this:Samples.Handlers"],
+                ["Shadowed"] = ["this:Samples.Handlers", "factor:System.String"],
 #if NETCOREAPP3_0_OR_GREATER
                 ["NumbersAsync"] = ["limit:System.Int32"],
 #endif
@@ -481,6 +493,12 @@ public class SymbolExtractorLocalFunctionsTest : IDisposable
         }
 
         return expected;
+    }
+
+    private static string[] GetLocalNames(Trace.Debugger.Symbols.Model.Scope classScope, string methodName)
+    {
+        var method = classScope.Scopes.Single(s => s.ScopeType == ScopeType.Method && s.Name == methodName);
+        return method.Scopes?.Where(s => s.ScopeType == ScopeType.Local).SelectMany(s => s.Symbols ?? []).Select(s => s.Name).ToArray() ?? [];
     }
 
     private static void AssertNoCompilerGeneratedNames(IEnumerable<Trace.Debugger.Symbols.Model.Scope> scopes)
