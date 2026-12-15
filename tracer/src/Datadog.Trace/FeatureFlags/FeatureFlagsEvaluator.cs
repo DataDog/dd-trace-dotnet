@@ -627,12 +627,12 @@ namespace Datadog.Trace.FeatureFlags
         {
             try
             {
-                if (!config.EvaluatorParamsField.IsPresent)
+                if (!config.TryGetEvaluatorParams(out var evaluatorParamsToken))
                 {
                     return DefaultMaxDependencyDepth;
                 }
 
-                if (config.EvaluatorParams is not JObject evaluatorParams)
+                if (evaluatorParamsToken is not JObject evaluatorParams)
                 {
                     throw new FormatException("evaluatorParams must be an object");
                 }
