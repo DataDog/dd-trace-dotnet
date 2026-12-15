@@ -5000,8 +5000,9 @@ namespace Datadog.Trace.Tests.Debugger
                 AssertCaptureFilterPredicateIsConstant(compiled.ParsedExpression);
             }
 
-            // Only a check of a predicate's block marks the skip that the evaluator logs. A redaction in the root block is
-            // reported instead, and a value redacted at compile time runs no check. BaseListLocal's first item is redacted.
+            // Only a redaction found by a check of a predicate's block marks the skip that the evaluator logs. A redaction in
+            // the root block is reported instead, and a value redacted at compile time runs no check. BaseListLocal's first
+            // item is redacted.
             [Theory]
             [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}", false, true)]
             [InlineData(@"{""all"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}", false, true)]
@@ -5074,20 +5075,20 @@ namespace Datadog.Trace.Tests.Debugger
                 VerifySkippedItemLog(log, Times.Once());
             }
 
-            [Fact]
-            public void ProbeExpressionEvaluator_ExpressionThrowsAfterASkippedItem_IsLogged()
+            // In each row, an or reads a redacted item and then an operand whose index throws. The first row's all finishes
+            // for that item before the throw; the second row's predicate throws for that item, so it never skipped it.
+            [Theory]
+            [InlineData(@"{""or"":[{""all"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]},{""eq"":[{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""PublicNamesAsList""]},5]},""x""]}]}", true)]
+            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""or"":[{""eq"":[{""getmember"":[""@it"",""TestValue""]},""x""]},{""eq"":[{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""PublicNamesAsList""]},5]},""x""]}]}]}", false)]
+            public void ProbeExpressionEvaluator_ExpressionThrowsAfterReadingARedactedItem_IsLoggedOnlyIfItsPredicateFinished(string condition, bool isLogged)
             {
-                // all is false for the redacted item, so the or reads the next operand, whose index throws.
                 var log = CreateEnabledLog();
-                var evaluator = _tests.CreateTemplateEvaluator(
-                    template: null,
-                    condition: @"{""or"":[{""all"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]},{""eq"":[{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""PublicNamesAsList""]},5]},""x""]}]}",
-                    log.Object);
+                var evaluator = _tests.CreateTemplateEvaluator(template: null, condition, log.Object);
 
                 var result = EvaluateWithRedactedTypes(evaluator);
 
                 result.HasConditionError.Should().BeTrue();
-                VerifySkippedItemLog(log, Times.Once());
+                VerifySkippedItemLog(log, isLogged ? Times.Once() : Times.Never());
             }
 
             [Fact]
