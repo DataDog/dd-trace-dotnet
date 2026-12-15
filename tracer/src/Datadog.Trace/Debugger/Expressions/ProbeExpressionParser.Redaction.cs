@@ -127,7 +127,7 @@ internal partial class ProbeExpressionParser<T>
         {
             currentName = key.ToString();
         }
-        catch (ArgumentOutOfRangeException)
+        catch (ArgumentOutOfRangeException) when (key is DateTime or DateTimeOffset)
         {
             // The current culture's calendar can't print this date, such as UmAlQura before 1900, so no keyword is
             // written that way.
