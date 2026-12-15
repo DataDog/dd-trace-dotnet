@@ -472,6 +472,20 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
             (expected - estimate).Should().BeInRange(0, 39);
         }
 
+        [Fact]
+        public void MatchedNodesRequire64BitPointers()
+        {
+            if (IntPtr.Size == 8)
+            {
+                Inspect(38, "match", 1, w => ((CompactNode[])w.Root).Should().HaveCount(MatchedNodeCount(1)));
+            }
+            else
+            {
+                Action run = () => new ReferenceWorkload(38, "1", null, null, "match").Run(_ => true, _ => { });
+                run.Should().Throw<ArgumentException>();
+            }
+        }
+
         [Theory]
         [InlineData("dense", 14)]
         [InlineData("sparse", 7)]
@@ -510,6 +524,8 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
         }
 
         [Theory]
+        [InlineData(24, "1", null, null, null)]
+        [InlineData(40, "1", null, null, null)]
         [InlineData(30, "1", null, null, "early")]
         [InlineData(30, "2", null, null, "early")]
         [InlineData(30, "1", null, null, "middle")]
@@ -528,6 +544,7 @@ namespace Datadog.Profiler.IntegrationTests.ReferenceChain
         [InlineData(36, "1", null, "S1\n", null)]
         [InlineData(25, "1", null, null, "same-65")]
         [InlineData(30, "8", null, null, "grouped-3")]
+        [InlineData(38, "257", null, null, "match")]
         [InlineData(39, "4", null, null, "unknown")]
         public void RejectsInvalidInputs(int param, string scale, string seed, string profile, string variant)
         {

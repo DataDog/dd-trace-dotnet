@@ -1,4 +1,4 @@
-#requires -Version 7.5
+#requires -Version 7.4
 # Synthetic contract checks only. Never use these rows as measurement data.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -28,6 +28,15 @@ function Assert-Rejected($Row, $Message)
         return
     }
     throw "Expected rejection: $Message"
+}
+
+function Assert-MissingKey($Row, $Key, $Message, $Table = $Row)
+{
+    if (!$Table.ContainsKey($Key)) { throw "Fixture lacks $Key" }
+    $value = $Table[$Key]
+    $Table.Remove($Key)
+    try { Assert-Rejected $Row $Message }
+    finally { $Table[$Key] = $value }
 }
 
 $rare = New-Row 30 'early'
@@ -64,11 +73,41 @@ $nodes = New-Row 38 'match'
 $nodes.comparison = New-Row 37 'buffers-1024'
 $nodes.observed.liveBytes = 1050
 $null = & $validator -Evidence $nodes
+Assert-MissingKey $nodes kind 'Unknown evidence kind'
+Assert-MissingKey $nodes variant 'Unknown fixture'
+Assert-MissingKey $nodes comparison 'Not a matched buffer control'
+Assert-MissingKey $nodes variant 'Not a matched buffer control' $nodes.comparison
+Assert-MissingKey $nodes kind 'Unmatched observation provenance' $nodes.comparison
+foreach ($key in 'complete', 'interrupted')
+{
+    Assert-MissingKey $nodes $key 'Incomplete or interrupted block'
+    Assert-MissingKey $nodes $key 'Incomplete or interrupted observation' $nodes.comparison
+}
+foreach ($key in 'expected', 'observed')
+{
+    Assert-MissingKey $nodes $key 'Missing or invalid expected or observed data'
+    Assert-MissingKey $nodes paths 'Retainer paths differ' $nodes[$key]
+}
 $nodes.observed.liveBytes = 1051
 Assert-Rejected $nodes 'more than 5%'
 $nodes.observed.liveBytes = 1000
 $nodes.comparison.interrupted = $true
 Assert-Rejected $nodes 'interrupted observation'
+$nodes.comparison.interrupted = $false
+
+foreach ($row in $nodes, $nodes.comparison)
+{
+    $row.kind = 'acceptance'
+    $row.valid = $true
+    $row.reservationId = 'synthetic-test'
+    $row.validityReason = 'simulated'
+}
+$null = & $validator -Evidence $nodes
+foreach ($key in 'valid', 'reservationId', 'validityReason')
+{
+    Assert-MissingKey $nodes $key 'Unverified reservation'
+    Assert-MissingKey $nodes $key 'Unmatched observation provenance' $nodes.comparison
+}
 
 $layout = New-Row 39 'fragmented'
 $layout.comparison = New-Row 39 'packed'
@@ -80,6 +119,8 @@ foreach ($key in $keys)
     $layout.observed[$key] = 20
 }
 $null = & $validator -Evidence $layout
+Assert-MissingKey $layout comparison 'Not a packed control'
+Assert-MissingKey $layout variant 'Not a packed control' $layout.comparison
 foreach ($key in $keys)
 {
     $layout.observed[$key] = 10
@@ -96,6 +137,8 @@ $app.mode = 'appOnly'
 $app.observed = @{ activeWallMs = 2.5; waitingMs = 5; userCpuMs = 1; kernelCpuMs = 0; peakPrivateBytes = 1024 }
 $record = & $validator -Evidence $app
 if ($record.observed.activeWallMs -ne 2.5 -or $record.observed.waitingMs -ne 5) { throw 'Waiting counted as work' }
+Assert-MissingKey $app mode 'Not the unchanged app-only control'
+Assert-MissingKey $app observed 'Missing or invalid control observations'
 $app.interrupted = $true
 Assert-Rejected $app 'interrupted'
 $app.interrupted = $false

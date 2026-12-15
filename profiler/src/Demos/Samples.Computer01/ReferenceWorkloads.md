@@ -105,8 +105,9 @@ $row = Get-Content -Raw -LiteralPath $observationPath | ConvertFrom-Json -AsHash
 ```
 
 Keep the raw record even on failure. The fixture throws on mismatches and
-returns the input, including provenance, on success. The adjacent `.Tests.ps1`
-provides synthetic positive and deliberately broken inputs, not measurements.
+returns the input, including provenance, on success. Run the adjacent
+`Test-ReferenceWorkloadEvidence.Tests.ps1` manually with PowerShell 7.4 or later.
+These synthetic checks are not part of the xUnit or CI suites and produce no measurements.
 
 - Supply `kind` (`synthetic` or `acceptance`), `param`, `variant`, `scale`,
   `complete` and `interrupted`. For acceptance, attach the verified gate
