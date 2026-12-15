@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Security;
 using System.Text;
@@ -124,6 +125,10 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         // For each of ExceptionGetters, whether an exception type's override of that getter is declared outside CoreLib.
         private static readonly RedactionCache<Type>[] ExceptionGetterOverrideCaches = Array.ConvertAll(ExceptionGetters, _ => new RedactionCache<Type>(MaxCachedExceptionTypes));
+
+        // For each of ExceptionGetters, built on first use: binds that getter to an exception with ldvirtftn, as C# binds a
+        // method group. Delegate.CreateDelegate isn't used because on .NET 11 its delegate's Method is the getter passed in.
+        private static readonly Func<Exception, Func<string>>?[] ExceptionGetterBinders = new Func<Exception, Func<string>>?[ExceptionGetters.Length];
 
         private static Redaction _instance = new();
 
@@ -335,10 +340,23 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             // A delegate binds to the method that a virtual call reaches, without running it. That finds an override even
             // when it has another name in IL.
-            var target = Delegate.CreateDelegate(typeof(Func<string>), exception, ExceptionGetters[getterIndex]).Method;
+            var binder = ExceptionGetterBinders[getterIndex] ??= CreateExceptionGetterBinder(ExceptionGetters[getterIndex]);
+            var target = binder(exception).Method;
             overridden = !ReferenceEquals(target.DeclaringType?.Assembly, CoreLibAssembly);
             AddUnlessCollectible(cache, ref cacheField, type, overridden);
             return overridden;
+        }
+
+        private static Func<Exception, Func<string>> CreateExceptionGetterBinder(MethodInfo getter)
+        {
+            var method = new DynamicMethod("BindExceptionGetter", typeof(Func<string>), [typeof(Exception)], typeof(Redaction).Module);
+            var il = method.GetILGenerator();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Ldvirtftn, getter);
+            il.Emit(OpCodes.Newobj, typeof(Func<string>).GetConstructor([typeof(object), typeof(IntPtr)])!);
+            il.Emit(OpCodes.Ret);
+            return (Func<Exception, Func<string>>)method.CreateDelegate(typeof(Func<Exception, Func<string>>));
         }
 
         private static void AddUnlessCollectible(RedactionCache<Type> cache, ref RedactionCache<Type> cacheField, Type type, bool value)
