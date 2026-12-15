@@ -34,7 +34,7 @@ namespace Samples.AspNetMvc5.Controllers
 
         private static async Task<string> AsyncOuter(string mode)
         {
-            // Resume on a thread pool thread, away from the thread that began the request.
+            // Resume outside the request's synchronization context.
             await Task.Delay(10).ConfigureAwait(false);
             return await AsyncInner(mode + "-outer").ConfigureAwait(false);
         }

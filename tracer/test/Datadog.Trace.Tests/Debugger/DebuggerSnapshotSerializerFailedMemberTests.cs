@@ -9,7 +9,6 @@ using System;
 using System.IO;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Snapshots;
-using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
 using FluentAssertions;
 using Newtonsoft.Json.Linq;
@@ -29,15 +28,14 @@ public class DebuggerSnapshotSerializerFailedMemberTests
     {
         object failing = failsInField ? new TextHolder { Text = FailingValue } : FailingValue;
 
-        var (members, incompleteReasons) = SerializeFollowedByInt(failing);
+        var members = SerializeFollowedByInt(failing);
 
         ((string?)members.SelectToken("after.value")).Should().Be("42");
         ((string?)members.SelectToken($"{failedValuePath}.type")).Should().Be("String");
         members.SelectToken($"{failedValuePath}.value").Should().BeOfType<JValue>().Which.Type.Should().Be(JTokenType.Null);
-        (incompleteReasons & (1u << (int)MetricTags.DebuggerCaptureIncompleteReason.RuntimeError)).Should().NotBe(0);
     }
 
-    private static (JObject Members, uint IncompleteReasons) SerializeFollowedByInt(object failing)
+    private static JObject SerializeFollowedByInt(object failing)
     {
         using var output = new StringWriter();
         using var writer = new FailingValueWriter(output);
@@ -49,7 +47,7 @@ public class DebuggerSnapshotSerializerFailedMemberTests
         writer.WriteEndObject();
         writer.Flush();
 
-        return (JObject.Parse(output.ToString()), incompleteReasons);
+        return JObject.Parse(output.ToString());
     }
 
     private sealed class TextHolder

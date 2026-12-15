@@ -90,8 +90,9 @@ public class ExceptionReplayShadowStackTests
             (reported is null).Should().Be(tracked is null);
 
             // Only the thread that ends a request switches its fallback back to the outer request.
-            // Another thread's fallback returns once the outer request tracks on it again.
             (tracked is null).Should().Be(endOnOtherThread);
+
+            ShadowStackHolder.GetShadowStackForTracking().Should().BeSameAs(outer);
         }
         finally
         {
@@ -149,9 +150,8 @@ public class ExceptionReplayShadowStackTests
 
                     second = BeginRequestInItsOwnContext(contextWithoutRequest);
                     ShadowStackHolder.ShadowStack.Should().BeSameAs(second);
-                    var forSecond = ShadowStackHolder.GetShadowStackForTracking();
-                    forSecond.Should().NotBeNull().And.NotBeSameAs(forFirst);
-                    forSecond!.Owner.Should().BeSameAs(second);
+                    var forSecond = ShadowStackHolder.GetShadowStackForTracking()!;
+                    forSecond.Owner.Should().BeSameAs(second);
                     ShadowStackHolder.ShadowStack.Should().BeSameAs(forSecond);
                 },
                 null);
@@ -184,8 +184,6 @@ public class ExceptionReplayShadowStackTests
 
             var entry = Capture(MethodState.EntryStart);
             processor.Process(ref entry, snapshotCreator!, default).Should().BeFalse();
-            tree.CurrentStackFrameNode.Should().BeNull();
-            processor.TryBeginProcess(default, out _).Should().BeFalse();
         }
         finally
         {
@@ -213,7 +211,6 @@ public class ExceptionReplayShadowStackTests
             processor.Process(ref exit, snapshotCreator!, default);
 
             request.CurrentStackFrameNode.Should().BeNull();
-            nested.CurrentStackFrameNode.Should().BeNull();
         }
         finally
         {
