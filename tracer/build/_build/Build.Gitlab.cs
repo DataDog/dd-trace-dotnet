@@ -7,8 +7,6 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
-using Amazon.SimpleSystemsManagement;
-using Amazon.SimpleSystemsManagement.Model;
 using Nuke.Common;
 using Nuke.Common.IO;
 using Nuke.Common.Tooling;

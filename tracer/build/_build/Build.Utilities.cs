@@ -11,7 +11,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using Amazon.SimpleSystemsManagement.Model;
 using DiffMatchPatch;
 using GenerateSpanDocumentation;
 using GeneratePackageVersions;
@@ -814,7 +813,7 @@ partial class Build
       {
             if (!int.TryParse(BuildId, out var buildNumber))
             {
-              throw new InvalidParametersException(("BuildId should be an int"));
+              throw new ArgumentException("BuildId should be an int");
             }
 
             // Connect to Azure DevOps Services
@@ -971,7 +970,7 @@ partial class Build
         {
             if (!int.TryParse(BuildId, out var buildNumber))
             {
-                throw new InvalidParametersException("BuildId should be an int");
+                throw new ArgumentException("BuildId should be an int");
             }
 
             const string artifactName = "bundle-nuget-package";
