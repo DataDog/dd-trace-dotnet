@@ -258,6 +258,17 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
+        public void IsRedactedType_WithOverlappingWildcardPrefixes_Test()
+        {
+            var redaction = new Redaction();
+            var prefix = typeof(RedactionTests).FullName + "+Redacted";
+            // The shorter prefix is inserted first, so inserting the longer one must not drop it.
+            redaction.SetConfig([], [], [prefix + "*", prefix + "Uri*"]);
+
+            redaction.IsRedactedType(typeof(RedactedSecret)).Should().BeTrue();
+        }
+
+        [Fact]
         public void SetConfig_EmptyConfigurations_Test()
         {
             // Arrange

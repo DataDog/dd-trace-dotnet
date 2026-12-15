@@ -25,14 +25,6 @@ namespace Datadog.Trace.Debugger.Configurations
             _root = new TrieNode((char)0);
         }
 
-        public Trie(List<string> collection)
-        {
-            foreach (var str in collection)
-            {
-                Insert(str);
-            }
-        }
-
         public void Insert(string str)
         {
             var children = _root.Children;
@@ -51,9 +43,9 @@ namespace Datadog.Trace.Debugger.Configurations
                 }
 
                 children = node.Children;
-                node.IsLeaf = i == str.Length - 1;
-                if (node.IsLeaf)
+                if (i == str.Length - 1)
                 {
+                    node.IsLeaf = true;
                     node.Str = str;
                 }
             }
