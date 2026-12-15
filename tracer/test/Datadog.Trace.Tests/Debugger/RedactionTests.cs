@@ -424,6 +424,15 @@ namespace Datadog.Trace.Tests.Debugger
 #endif
 
         [Fact]
+        public void TryGetCompilerGeneratedSourceName_StopsOnceLongerThanEveryKeyword()
+        {
+            var redaction = new Redaction();
+            var name = "<" + new string('x', Redaction.MaxCachedNameLength) + ">P";
+
+            redaction.TryGetCompilerGeneratedSourceName(name, out _, out _).Should().BeFalse();
+        }
+
+        [Fact]
         public void SetConfig_IdentifierLongerThanMaxCachedNameLength_IsRedacted()
         {
             var identifier = new string('x', Redaction.MaxCachedNameLength) + "-api-key";
