@@ -14,6 +14,7 @@ using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Threading;
 using System.Threading.Tasks;
+using Datadog.Trace.SourceGenerators;
 using GeneratePackageVersions;
 using Honeypot;
 using NuGet.Common;
@@ -46,6 +47,25 @@ internal static class NuGetPackageInspector
             throw new InvalidOperationException($"No published releases found for {packageName}.");
         }
 
+        // Separate attribute ranges often inspect the same release. Cache the resolved
+        // assemblies, including absent ones, so that wrapper dependency graphs are
+        // inspected only once per release.
+        return await GetSupportRange(
+            packageName,
+            definition,
+            versions,
+            version => AssemblyVersionCache.GetOrAdd(
+                $"{packageName}/{version.ToNormalizedString()}/{definition.AssemblyName}",
+                _ => GetAssemblyVersions(packageName, version, definition.AssemblyName, new HashSet<string>(StringComparer.OrdinalIgnoreCase))));
+    }
+
+    [TestingAndPrivateOnly]
+    internal static async Task<string?> GetSupportRange(
+        string packageName,
+        InstrumentationSupport.AssemblyRange definition,
+        NuGetVersion[] versions,
+        Func<NuGetVersion, Task<Version[]>> getAssemblyVersions)
+    {
         // Package versions that match the assembly bounds are a search hint only. The
         // assemblies in each release establish the boundaries, expanding while adjacent
         // releases are also compatible.
@@ -117,15 +137,7 @@ internal static class NuGetPackageInspector
         async Task<bool> IsSupported(NuGetVersion version) => (await GetSupportedAssemblyVersions(version)).Any();
 
         async Task<IEnumerable<Version>> GetSupportedAssemblyVersions(NuGetVersion version)
-        {
-            // Separate attribute ranges often inspect the same release. Cache the resolved
-            // assemblies, including absent ones, so that wrapper dependency graphs are
-            // inspected only once per release.
-            var assemblyVersions = await AssemblyVersionCache.GetOrAdd(
-                $"{packageName}/{version.ToNormalizedString()}/{definition.AssemblyName}",
-                _ => GetAssemblyVersions(packageName, version, definition.AssemblyName, new HashSet<string>(StringComparer.OrdinalIgnoreCase)));
-            return assemblyVersions.Where(v => v >= definition.Minimum && v <= definition.Maximum);
-        }
+            => (await getAssemblyVersions(version)).Where(v => v >= definition.Minimum && v <= definition.Maximum);
     }
 
     private static async Task<Version[]> GetAssemblyVersions(string packageName, NuGetVersion version, string assemblyName, HashSet<string> visited)

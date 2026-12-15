@@ -5,6 +5,9 @@ from the repository root to generate the ignored root `supported_versions.json`.
 one-pipeline runs `.gitlab/generate-supported-versions.sh` on every pipeline, validates the
 file, and publishes it nightly from master and for each release tag.
 
+Run `dotnet test tracer/build/SupportedVersions.Tests/SupportedVersions.Tests.csproj` to check the
+generator against local fixtures. The CI generation job runs these tests before creating the inventory.
+
 ## Supported ranges
 
 Support ranges come from the CallTarget inventory (`supported_calltargets.g.json`), mapped to

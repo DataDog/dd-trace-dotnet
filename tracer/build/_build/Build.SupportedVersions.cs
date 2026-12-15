@@ -25,11 +25,11 @@ partial class Build
                // The Serverless job runs the default filter from docker-compose.yml, on the
                // frameworks in its ultimate-pipeline.yml matrix.
                new("integration_tests_serverless", "(Category=Lambda)&(SkipInCI!=True)",
-                   new[] { TargetFramework.NET6_0, TargetFramework.NET7_0, TargetFramework.NET8_0, TargetFramework.NET9_0, TargetFramework.NET10_0 },
+                   [TargetFramework.NET6_0, TargetFramework.NET7_0, TargetFramework.NET8_0, TargetFramework.NET9_0, TargetFramework.NET10_0],
                    IsWindows: false, AllPackageVersions: false),
                new("integration_tests_windows", WindowsIntegrationTestsFilter, GetTestingFrameworks(PlatformFamily.Windows), IsWindows: true, AllPackageVersions: false),
-               new("integration_tests_windows_iis", WindowsIisIntegrationTestsFilter, new[] { TargetFramework.NET48 }, IsWindows: true, AllPackageVersions: false),
-               new("msi_integration_tests_windows", WindowsMsiIntegrationTestsFilter, new[] { TargetFramework.NET48 }, IsWindows: true, AllPackageVersions: false),
+               new("integration_tests_windows_iis", WindowsIisIntegrationTestsFilter, [TargetFramework.NET48], IsWindows: true, AllPackageVersions: false),
+               new("msi_integration_tests_windows", WindowsMsiIntegrationTestsFilter, [TargetFramework.NET48], IsWindows: true, AllPackageVersions: false),
                new("integration_tests_azure_functions", WindowsAzureFunctionsTestsFilter, AzureFunctionsTestingFrameworks, IsWindows: true, AllPackageVersions: false),
            };
 

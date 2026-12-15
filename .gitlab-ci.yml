@@ -585,3 +585,4 @@ generate-supported-versions:
     - curl -sSfL --retry 5 https://github.com/dotnet/install-scripts/raw/2bdc7f2c6e00d60be57f552b8a8aab71512dbcb2/src/dotnet-install.sh -o /tmp/dotnet-install.sh
     - bash /tmp/dotnet-install.sh --jsonfile global.json --install-dir /tmp/dotnet
     - export DOTNET_ROOT=/tmp/dotnet PATH="/tmp/dotnet:$PATH"
+    - dotnet test tracer/build/SupportedVersions.Tests/SupportedVersions.Tests.csproj

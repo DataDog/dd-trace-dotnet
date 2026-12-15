@@ -22,6 +22,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="SupportedVersions.Tests" />
+    <Compile Include="../../src/Datadog.Trace/Util/TestingAndPrivateOnlyAttribute.cs" Link="TestingAndPrivateOnlyAttribute.cs" />
+    <Compile Include="../../src/Datadog.Trace/Util/TestingOnlyAttribute.cs" Link="TestingOnlyAttribute.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="AWSSDK.SimpleSystemsManagement" Version="3.7.3.11" />
     <PackageReference Include="DiffMatchPatch" Version="1.0.3" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.13.0"/>

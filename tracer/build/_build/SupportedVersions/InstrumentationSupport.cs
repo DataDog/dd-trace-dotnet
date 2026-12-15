@@ -98,25 +98,25 @@ internal static class InstrumentationSupport
     /// </summary>
     public static string[] GetTestClasses(string integration) => integration switch
     {
-        "AdoNet" => new[] { "FakeCommandTests" },
-        "AspNet" => new[] { "AspNetMvc4Tests", "AspNetMvc5Tests", "AspNetWebApi2Tests", "AspNetWebFormsTests", "OwinIisWebApi2Tests" },
-        "AspNetCore" => new[]
-        {
+        "AdoNet" => ["FakeCommandTests"],
+        "AspNet" => ["AspNetMvc4Tests", "AspNetMvc5Tests", "AspNetWebApi2Tests", "AspNetWebFormsTests", "OwinIisWebApi2Tests"],
+        "AspNetCore" =>
+        [
             "AspNetCoreMvc21Tests", "AspNetCoreMvc30Tests", "AspNetCoreMvc31Tests", "AspNetCoreMinimalApisTests",
             "AspNetCoreIisMvc21Tests", "AspNetCoreIisMvc30Tests", "AspNetCoreIisMvc31Tests", "AspNetCoreIisMinimalApisTests",
-        },
-        "AspNetMvc" => new[] { "AspNetMvc4Tests", "AspNetMvc5Tests" },
-        "AspNetWebApi2" => new[] { "AspNetWebApi2Tests", "OwinIisWebApi2Tests", "OwinWebApi2Tests" },
+        ],
+        "AspNetMvc" => ["AspNetMvc4Tests", "AspNetMvc5Tests"],
+        "AspNetWebApi2" => ["AspNetWebApi2Tests", "OwinIisWebApi2Tests", "OwinWebApi2Tests"],
         // Hangfire's tests don't consume its matrix, so they run the sample's default version.
-        "Hangfire" => new[] { "HangfireTests" },
-        "HttpMessageHandler" => new[] { "HttpMessageHandlerTests" },
-        "ILogger" => new[] { "ILoggerTests" },
-        "Msmq" => new[] { "MsmqTests" },
-        "Oracle" => new[] { "OracleTests" },
-        "Process" => new[] { "ProcessStartTests", "ProcessStartCommandsCollectionTests" },
-        "Remoting" => new[] { "RemotingTests" },
-        "Wcf" => new[] { "WcfTests" },
-        "WebRequest" => new[] { "WebRequestTests", "WebRequest20Tests" },
+        "Hangfire" => ["HangfireTests"],
+        "HttpMessageHandler" => ["HttpMessageHandlerTests"],
+        "ILogger" => ["ILoggerTests"],
+        "Msmq" => ["MsmqTests"],
+        "Oracle" => ["OracleTests"],
+        "Process" => ["ProcessStartTests", "ProcessStartCommandsCollectionTests"],
+        "Remoting" => ["RemotingTests"],
+        "Wcf" => ["WcfTests"],
+        "WebRequest" => ["WebRequestTests", "WebRequest20Tests"],
         _ => Array.Empty<string>(),
     };
 
@@ -136,7 +136,7 @@ internal static class InstrumentationSupport
         return assembly switch
         {
             "Datadog.FeatureFlags.OpenFeature" => Array.Empty<string>(),
-            "System.Web.Http" => new[] { "Microsoft.AspNet.WebApi.Core" },
+            "System.Web.Http" => ["Microsoft.AspNet.WebApi.Core"],
             "Oracle.ManagedDataAccess" => packages.Append("Oracle.ManagedDataAccess.Core").Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             "Microsoft.VisualStudio.TestPlatform.TestFramework" => packages.Append("MSTest.TestFramework").Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             _ => packages,
