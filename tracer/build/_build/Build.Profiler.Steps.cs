@@ -641,6 +641,9 @@ partial class Build
                     throw new Exception($"Unexpected clang-tidy selection: {string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}"))}; outside our code: {string.Join(", ", others.Take(5))}");
                 }
             }
+
+            // last: the static analysis report counts the file as a complete run only with this line
+            await file.WriteLineAsync(StaticAnalysisReport.ClangTidyCompleted);
         });
 
     Target RunCppCheckProfilerLinux => _ => _

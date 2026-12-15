@@ -91,6 +91,9 @@ internal static class StaticAnalysisReport
     static readonly Regex NarrowingTypes = new(@"from '(?<from>[^']+)'(?: \(aka '(?<fromAka>[^']+)'\))? to (?:signed type )?'(?<to>[^']+)'(?: \(aka '(?<toAka>[^']+)'\))?", RegexOptions.Compiled);
     static readonly Regex Numbers = new(@"(?<![A-Za-z_0-9])\d+", RegexOptions.Compiled); // not the digits of an identifier (field1, v12)
     const string MsBuildSucceeded = "Build succeeded.";
+
+    // Last line of the Linux clang-tidy result file, written by RunClangTidyProfilerLinux once all the output is written.
+    public const string ClangTidyCompleted = "# profiler clang-tidy run completed";
     static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled);
     static readonly Regex Aka = new(@" \(aka '[^']*'\)", RegexOptions.Compiled);
     static readonly Regex TemplateArguments = new(@"<[^<>']*>", RegexOptions.Compiled);
@@ -179,10 +182,10 @@ internal static class StaticAnalysisReport
             return line >= 1 && line <= lines.Length ? lines[line - 1] : null;
         }
 
-        void Add(string tool, string check, string severity, string file, int line, int column, string message, string platform)
+        // occurrence: number of the finding among the identical ones of its line in its result file (see Read)
+        void Add(string tool, string check, string severity, string file, int line, int column, string message, string platform, int occurrence)
         {
-            file = NormalizePath(file, roots);
-            var key = DeduplicationKey(tool, check, file, line, message);
+            var key = $"{DeduplicationKey(tool, check, file, line, message)}|{occurrence}";
             if (!findings.TryGetValue(key, out var finding))
             {
                 finding = new Finding { Tool = tool, Check = check, Severity = severity, File = file, Line = line, Column = column, Message = message };
@@ -207,7 +210,7 @@ internal static class StaticAnalysisReport
         }
 
         // A file that cannot be read adds no finding and does not count as analyzed.
-        // A file read without error but from an unfinished analysis (incomplete is set) adds its findings
+        // A file read without error but without the sign that the analysis finished (incomplete is set) adds its findings
         // but does not count as analyzed either: the findings it lacks must not look gone.
         void Read(AbsolutePath file, string tool, Func<List<RawFinding>, List<string>> readFile, Func<bool> incomplete = null)
         {
@@ -217,11 +220,25 @@ internal static class StaticAnalysisReport
             try
             {
                 var counts = readFile(raw);
-                raw.ForEach(r => Add(r.Tool, r.Check, r.Severity, r.File, r.Line, r.Column, r.Message, platform));
+
+                // A result file can print the same diagnostic more than once (a header for each file that includes it,
+                // the MSBuild summary): same line and column, one finding. Identical findings at different columns of
+                // a line are numbered by column, so that they stay apart, and match one to one those of the other files
+                // (x64 and x86, two projects).
+                foreach (var sameLine in raw.Select(r => r with { File = NormalizePath(r.File, roots) })
+                                            .GroupBy(r => DeduplicationKey(r.Tool, r.Check, r.File, r.Line, r.Message)))
+                {
+                    var occurrence = 0;
+                    foreach (var r in sameLine.GroupBy(r => r.Column).OrderBy(g => g.Key).Select(g => g.First()))
+                    {
+                        Add(r.Tool, r.Check, r.Severity, r.File, r.Line, r.Column, r.Message, platform, occurrence++);
+                    }
+                }
+
                 inputs.Add($"{Path.GetFileName(file)} ({platform}): {string.Join(", ", counts)}");
                 if (incomplete?.Invoke() == true)
                 {
-                    failedInputs.Add($"{Path.GetFileName(file)} ({platform}): incomplete, the analysis did not finish (no \"{MsBuildSucceeded}\" line)");
+                    failedInputs.Add($"{Path.GetFileName(file)} ({platform}): incomplete, no sign that the analysis finished");
                     Logger.Warning("Static analysis result file {File} is incomplete: its findings are reported, but it does not count as analyzed", file);
                     return;
                 }
@@ -243,7 +260,15 @@ internal static class StaticAnalysisReport
         {
             Read(file, CppCheck, raw =>
             {
-                var errors = XDocument.Load(file).Descendants("error").ToList();
+                // a cppcheck XML report: <results><cppcheck version=".."/><errors>...</errors></results>
+                var root = XDocument.Load(file).Root;
+                var errorList = root?.Name == "results" && root.Element("cppcheck") is not null ? root.Element("errors") : null;
+                if (errorList is null)
+                {
+                    throw new InvalidDataException("not a cppcheck XML report (no results/cppcheck and results/errors elements)");
+                }
+
+                var errors = errorList.Elements("error").ToList();
                 foreach (var error in errors)
                 {
                     var location = error.Element("location");
@@ -264,12 +289,14 @@ internal static class StaticAnalysisReport
         foreach (var file in clangTidyFiles.OrderBy(f => f.ToString(), StringComparer.Ordinal))
         {
             // The Windows file is the MSBuild log, written while the build runs: it is complete only if the build succeeded.
-            // The Linux file is written after run-clang-tidy returns.
-            var succeeded = false;
+            // The Linux file is complete only if it ends with the line its producer writes last (an empty run has it too).
+            var completed = false;
             Read(file, ClangTidy, raw =>
             {
                 var lines = File.ReadAllLines(file);
-                succeeded = lines.Any(l => l.Trim() == MsBuildSucceeded);
+                completed = PlatformOf(file).StartsWith("windows-", StringComparison.Ordinal)
+                                ? lines.Any(l => l.Trim() == MsBuildSucceeded)
+                                : lines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim() == ClangTidyCompleted;
                 var clangTidyCount = 0;
                 var msvcCount = 0;
                 foreach (var line in lines)
@@ -295,7 +322,7 @@ internal static class StaticAnalysisReport
                 }
 
                 return new List<string> { $"{clangTidyCount} clang-tidy lines", $"{msvcCount} MSVC code analysis lines" };
-            }, () => PlatformOf(file).StartsWith("windows-", StringComparison.Ordinal) && !succeeded);
+            }, () => !completed);
         }
 
         // A tool/platform is analyzed when its files were read and none of its expected project files is missing.
@@ -313,8 +340,9 @@ internal static class StaticAnalysisReport
         all.ForEach(f => f.Platforms.Sort(StringComparer.Ordinal));
 
         // Findings of our code and baseline entries with the same fingerprint are paired, each entry at most once:
-        // first the entries with the same site (source line text), then the others, the nearest line first.
-        // An entry must share a platform with the finding.
+        // first the entries with the same site (source line text) and line, then the same site at the nearest line,
+        // then the others at the nearest line. Each pass covers the whole group, so that an unchanged finding keeps
+        // its entry when an identical one is added before it. An entry must share a platform with the finding.
         // The findings left are new; the entries left are not found.
         var pools = (baseline?.Entries ?? new List<BaselineEntry>())
                    .Where(e => !string.IsNullOrEmpty(e.Fingerprint) && IsOurCode(e.File))
@@ -329,11 +357,17 @@ internal static class StaticAnalysisReport
             }
 
             var ordered = group.OrderBy(f => f.Line).ToList();
-            foreach (var sameSite in new[] { true, false })
+            var passes = new Func<Finding, BaselineEntry, bool>[]
+            {
+                (f, e) => e.Site == f.Site && e.Line == f.Line,
+                (f, e) => e.Site == f.Site,
+                (f, e) => true,
+            };
+            foreach (var pass in passes)
             {
                 foreach (var finding in ordered.Where(f => !matched.ContainsKey(f)))
                 {
-                    var entry = pool.Where(e => (!sameSite || e.Site == finding.Site) && (e.Platforms is not { Count: > 0 } || e.Platforms.Intersect(finding.Platforms).Any()))
+                    var entry = pool.Where(e => pass(finding, e) && (e.Platforms is not { Count: > 0 } || e.Platforms.Intersect(finding.Platforms).Any()))
                                     .OrderBy(e => Math.Abs(e.Line - finding.Line))
                                     .FirstOrDefault();
                     if (entry is not null)
@@ -426,6 +460,7 @@ internal static class StaticAnalysisReport
 
     // No column, and the message without what depends on the platform: x64 and x86 report the same finding once.
     // Other findings of the same check on the same line (one per uninitialized member, for example) stay apart.
+    // Identical findings at different columns of a line are told apart by their occurrence number (see Read).
     static string DeduplicationKey(string tool, string check, string file, int line, string message) => $"{tool}|{check}|{file}|{line}|{CanonicalMessage(message)}";
 
     // Without numbers, template arguments and "(aka '...')": they change with the platform (size_t, __int64...).
