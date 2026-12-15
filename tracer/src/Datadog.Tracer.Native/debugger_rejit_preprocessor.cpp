@@ -54,7 +54,6 @@ shared::WSTRING GetTypeFullName(const ComPtr<IMetaDataImport2>& metadataImport, 
         current = enclosing;
     }
 
-    // A TypeSpec, or metadata we could not walk: name it as GetTypeTokName does.
     return GetTypeInfo(metadataImport, token).name;
 }
 

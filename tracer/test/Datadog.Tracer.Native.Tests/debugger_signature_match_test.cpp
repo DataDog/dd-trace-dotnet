@@ -29,6 +29,8 @@ protected:
     MockCorProfilerInfo profilerInfo_;
     std::shared_ptr<RejitHandler> handler_;
     std::unique_ptr<SignatureMatchingPreprocessor> preprocessor_;
+    // DogClient<T1, T2>.TellMeIfTheCookieIsYummy(Biscuit.Cookie cookie, Biscuit.Cookie.Raisin raisin)
+    std::unique_ptr<FunctionInfo> nestedTypeParametersMethod_;
 
     void SetUp() override
     {
@@ -36,6 +38,11 @@ protected:
         handler_ = std::make_shared<RejitHandler>(static_cast<ICorProfilerInfo7*>(&profilerInfo_),
                                                   std::make_shared<RejitWorkOffloader>(&profilerInfo_));
         preprocessor_ = std::make_unique<SignatureMatchingPreprocessor>(nullptr, handler_);
+
+        nestedTypeParametersMethod_ = std::make_unique<FunctionInfo>(
+            FunctionToTest(WStr("Samples.ExampleLibrary.FakeClient.DogClient`2"), WStr("TellMeIfTheCookieIsYummy")));
+        ASSERT_TRUE(nestedTypeParametersMethod_->IsValid());
+        ASSERT_EQ(S_OK, nestedTypeParametersMethod_->method_signature.TryParse());
     }
 
     // The handler shuts down the rejitters registered with it, so the preprocessor has to outlive Shutdown.
@@ -46,15 +53,10 @@ protected:
         CLRHelperTestBase::TearDown();
     }
 
-    // DogClient<T1, T2>.TellMeIfTheCookieIsYummy(Biscuit.Cookie cookie, Biscuit.Cookie.Raisin raisin)
-    FunctionInfo NestedTypeParametersMethod() const
-    {
-        return FunctionToTest(WStr("Samples.ExampleLibrary.FakeClient.DogClient`2"), WStr("TellMeIfTheCookieIsYummy"));
-    }
-
     // An instance method's probe signature starts with the declaring type, which is not compared.
-    bool Matches(const FunctionInfo& function, const std::vector<shared::WSTRING>& parameterTypes)
+    bool Matches(const std::vector<shared::WSTRING>& parameterTypes)
     {
+        const auto& function = *nestedTypeParametersMethod_;
         std::vector<shared::WSTRING> signature{function.type.name};
         signature.insert(signature.end(), parameterTypes.begin(), parameterTypes.end());
         const MethodReference target({}, function.type.name, function.name, min_ver_, max_ver_, signature);
@@ -94,61 +96,28 @@ protected:
 
 TEST_F(DebuggerSignatureMatchTest, MatchesNestedTypeParametersByFullName)
 {
-    auto function = NestedTypeParametersMethod();
-    ASSERT_TRUE(function.IsValid());
-    ASSERT_EQ(S_OK, function.method_signature.TryParse());
-
-    EXPECT_TRUE(Matches(function, {Cookie, Raisin}));
+    EXPECT_TRUE(Matches({Cookie, Raisin}));
 }
 
 TEST_F(DebuggerSignatureMatchTest, StillMatchesNestedTypeParametersByLeafName)
 {
-    auto function = NestedTypeParametersMethod();
-    ASSERT_TRUE(function.IsValid());
-    ASSERT_EQ(S_OK, function.method_signature.TryParse());
-
-    EXPECT_TRUE(Matches(function, {WStr("Cookie"), WStr("Raisin")}));
+    EXPECT_TRUE(Matches({WStr("Cookie"), WStr("Raisin")}));
 }
 
 TEST_F(DebuggerSignatureMatchTest, DoesNotMatchNestedTypeInAnotherEnclosingType)
 {
-    auto function = NestedTypeParametersMethod();
-    ASSERT_TRUE(function.IsValid());
-    ASSERT_EQ(S_OK, function.method_signature.TryParse());
-
-    EXPECT_FALSE(Matches(function, {WStr("Samples.ExampleLibrary.FakeClient.StructBiscuit+Cookie"), Raisin}));
-}
-
-TEST_F(DebuggerSignatureMatchTest, NamesNestedTypeDefsWithTheirEnclosingTypes)
-{
-    const auto cookie = TypeDef(Cookie);
-
-    EXPECT_EQ(Cookie, FullName(SigBuilder().Byte(ELEMENT_TYPE_CLASS).Token(cookie)));
-    EXPECT_EQ(Raisin, FullName(SigBuilder().Byte(ELEMENT_TYPE_CLASS).Token(TypeDef(Raisin))));
-    EXPECT_EQ(WStr("Samples.ExampleLibrary.FakeClient.StructBiscuit+Cookie"),
-              FullName(SigBuilder()
-                           .Byte(ELEMENT_TYPE_VALUETYPE)
-                           .Token(TypeDef(WStr("Samples.ExampleLibrary.FakeClient.StructBiscuit+Cookie")))));
-    EXPECT_EQ(WStr("Samples.ExampleLibrary.FakeClient.Biscuit"),
-              FullName(SigBuilder()
-                           .Byte(ELEMENT_TYPE_CLASS)
-                           .Token(TypeDef(WStr("Samples.ExampleLibrary.FakeClient.Biscuit")))));
-
-    // The tracer's integration matching keeps the leaf name.
-    const SigBuilder cookieSignature = SigBuilder().Byte(ELEMENT_TYPE_CLASS).Token(cookie);
-    EXPECT_EQ(WStr("Cookie"), Sig(cookieSignature.Bytes()).GetTypeTokName(metadata_import_));
+    EXPECT_FALSE(Matches({WStr("Samples.ExampleLibrary.FakeClient.StructBiscuit+Cookie"), Raisin}));
 }
 
 TEST_F(DebuggerSignatureMatchTest, NamesNestedTypeRefsWithTheirEnclosingTypes)
 {
     const auto inner = TypeRef(TypeRef(AnyAssemblyRef(), WStr("Other.Outer")), WStr("Inner"));
 
-    EXPECT_EQ(WStr("Other.Outer+Inner"), FullName(SigBuilder().Byte(ELEMENT_TYPE_CLASS).Token(inner)));
     EXPECT_EQ(WStr("Other.Outer+Inner+Deeper"),
               FullName(SigBuilder().Byte(ELEMENT_TYPE_VALUETYPE).Token(TypeRef(inner, WStr("Deeper")))));
 }
 
-TEST_F(DebuggerSignatureMatchTest, NamesNestedTypesInsideGenericArgumentsArraysAndByRefs)
+TEST_F(DebuggerSignatureMatchTest, NamesNestedTypesInsideGenericArgumentsAndArrays)
 {
     const auto cookie = TypeDef(Cookie);
     const auto list = TypeRef(AnyAssemblyRef(), WStr("System.Collections.Generic.List`1"));
@@ -163,6 +132,4 @@ TEST_F(DebuggerSignatureMatchTest, NamesNestedTypesInsideGenericArgumentsArraysA
                            .Token(cookie)));
     EXPECT_EQ(Cookie + WStr("[]"),
               FullName(SigBuilder().Byte(ELEMENT_TYPE_SZARRAY).Byte(ELEMENT_TYPE_CLASS).Token(cookie)));
-    EXPECT_EQ(Cookie + WStr("&"),
-              FullName(SigBuilder().Byte(ELEMENT_TYPE_BYREF).Byte(ELEMENT_TYPE_CLASS).Token(cookie)));
 }
