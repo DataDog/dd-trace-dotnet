@@ -9,6 +9,7 @@
 class HResultConverter
 {
 public:
+    static const char* hrCodeNameStr_CORPROF_E_FUNCTION_NOT_COMPILED;
     static const char* hrCodeNameStr_CORPROF_E_STACKSNAPSHOT_ABORTED;
     static const char* hrCodeNameStr_CORPROF_E_STACKSNAPSHOT_INVALID_TGT_THREAD;
     static const char* hrCodeNameStr_CORPROF_E_STACKSNAPSHOT_UNMANAGED_CTX;

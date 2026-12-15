@@ -35,7 +35,7 @@ if (RUN_TSAN)
 endif()
 
 if(ISLINUX)
-    add_compile_options(-stdlib=libstdc++ -DLINUX -Wno-pragmas)
+    add_compile_options(${DD_CXX_STDLIB_COMPILE_OPTIONS} -DLINUX -Wno-pragmas)
 endif()
 
 if (BIT64)
@@ -68,6 +68,8 @@ add_executable(${TEST_EXECUTABLE_NAME}
     ../../src/ProfilerEngine/Datadog.Profiler.Native.Linux/OsSpecificApi.cpp
 )
 
+target_compile_options(Datadog.Profiler.Native.Tests PRIVATE -Wc++20-extensions)
+
 # Define directories includes
 target_include_directories(${TEST_EXECUTABLE_NAME}
     PUBLIC ../../src/ProfilerEngine/Datadog.Profiler.Native
@@ -94,8 +96,7 @@ target_link_libraries(${TEST_EXECUTABLE_NAME}
   gmock_main
   -static-libgcc
   -static-libstdc++
-  -lstdc++fs
-  -Wc++20-extensions
+  ${DD_CXX_FILESYSTEM_LIBRARIES}
 )
 
 gtest_discover_tests(${TEST_EXECUTABLE_NAME})

@@ -20,6 +20,10 @@ public static partial class SmokeTestRunner
         const string LinuxTestAgentImage = "ghcr.io/datadog/dd-apm-test-agent/ddapm-test-agent:latest@sha256:8165e1f1f7c891261ea5af9d7bf24413f75351a6fffbdf5e9277c9ac7c9029be";
         const string WindowsTestAgentImage = "dd-trace-dotnet/ddapm-test-agent-windows";
         const string WindowsTestAgentDockerfile = "build/_build/docker/test-agent.windows.dockerfile";
+
+        // Match the ltsc2025 Windows smoke test images, so we don't pull a second Server Core base image.
+        // Python 3.14 is the oldest version that still gets Windows images published on Docker Hub.
+        const string WindowsTestAgentBaseImage = "python:3.14.11-windowsservercore-ltsc2025";
         readonly SmokeTestImageDigests ImageDigests;
 
         public Builder(SmokeTestImageDigests imageDigests)
@@ -29,7 +33,7 @@ public static partial class SmokeTestRunner
 
         /// <summary>
         /// Builds all Docker images for the given scenario. Returns the list of image tags to test.
-        /// Most categories produce a single image; chiseled categories produce two (one per entrypoint style).
+        /// Returns the base image, plus a "-dd-dotnet" variant (launched via dd-dotnet) for categories that support it.
         /// Windows categories also build the test agent
         /// </summary>
         public async Task<string[]> BuildImageAsync(
@@ -73,7 +77,12 @@ public static partial class SmokeTestRunner
 
                 await DockerService.BuildImageFromDockerfileAsync(tracerDir, dockerfilePath, scenario.DockerTag, buildArgs, artifactsDir);
 
-                return new[] {scenario.DockerTag};
+                // Build the dd-dotnet variant (launches the app via dd-dotnet.sh)
+                const string ddDotnetDockerfilePath = "build/_build/docker/smoke.dd-dotnet.dockerfile";
+                var ddDotnetTag = scenario.DockerTag + "-dd-dotnet";
+                await DockerService.BuildImageFromDockerfileAsync(tracerDir, ddDotnetDockerfilePath, ddDotnetTag, buildArgs, artifactsDir);
+
+                return new[] {scenario.DockerTag, ddDotnetTag};
             }
 
             async Task<string[]> BuildChiseledImageAsync(ChiseledScenario scenario, AbsolutePath tracerDir, AbsolutePath artifactsDir, string dotnetSdkVersion)
@@ -117,7 +126,26 @@ public static partial class SmokeTestRunner
                 };
 
                 await DockerService.BuildImageFromDockerfileAsync(tracerDir, dockerfilePath, scenario.DockerTag, buildArgs, artifactsDir);
-                return new[] {scenario.DockerTag};
+
+                if (!scenario.IncludeDdDotnetScenario)
+                {
+                    return new[] {scenario.DockerTag};
+                }
+
+                // Build the dd-dotnet NuGet variant
+                const string ddDotnetDockerfilePath = "build/_build/docker/smoke.nuget.dd-dotnet.dockerfile";
+                var ddDotnetTag = scenario.DockerTag + "-dd-dotnet";
+                var ddDotnetBuildArgs = new Dictionary<string, string>
+                {
+                    ["DOTNETSDK_VERSION"] = dotnetSdkVersion,
+                    ["RUNTIME_IMAGE"] = ImageDigests.GetImageWithDigest(scenario.RuntimeImage),
+                    ["PUBLISH_FRAMEWORK"] = scenario.PublishFramework,
+                    ["TOOL_VERSION"] = toolVersion,
+                };
+
+                await DockerService.BuildImageFromDockerfileAsync(tracerDir, ddDotnetDockerfilePath, ddDotnetTag, ddDotnetBuildArgs, artifactsDir);
+
+                return new[] {scenario.DockerTag, ddDotnetTag};
             }
 
             async Task<string[]> BuildDotnetToolImageAsync(DotnetToolScenario scenario, AbsolutePath tracerDir, AbsolutePath artifactsDir, string dotnetSdkVersion)
@@ -376,7 +404,10 @@ public static partial class SmokeTestRunner
             }
             static async Task BuildWindowsTestAgentImageAsync(AbsolutePath tracerDir)
             {
-                var buildArgs = new Dictionary<string, string>();
+                var buildArgs = new Dictionary<string, string>
+                {
+                    ["BASE_IMAGE"] = WindowsTestAgentBaseImage,
+                };
                 await DockerService.BuildImageFromDockerfileAsync(tracerDir, WindowsTestAgentDockerfile, WindowsTestAgentImage, buildArgs, null);
             }
         }

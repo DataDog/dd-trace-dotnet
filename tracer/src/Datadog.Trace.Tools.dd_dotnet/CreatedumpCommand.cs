@@ -53,11 +53,12 @@ internal class CreatedumpCommand : Command
         this.SetHandler(Execute);
     }
 
-    internal static bool ParseArguments(string[] arguments, out int pid, out int? signal, out int? signalCode, out int? crashThread, out uint? nativeExceptionCode)
+    internal static bool ParseArguments(string[] arguments, out int pid, out int? signal, out int? signalCode, out ulong? signalAddress, out int? crashThread, out uint? nativeExceptionCode)
     {
         pid = default;
         signal = default;
         signalCode = default;
+        signalAddress = default;
         crashThread = default;
         nativeExceptionCode = default;
 
@@ -169,17 +170,23 @@ internal class CreatedumpCommand : Command
             }
         }
 
-        if (parsedArguments.TryGetValue("--signal", out var rawSignal) && int.TryParse(rawSignal, out var signalValue))
+        if (parsedArguments.TryGetValue("--signal", out var rawSignal) && int.TryParseInvariant(rawSignal, out var signalValue))
         {
             signal = signalValue;
         }
 
-        if (parsedArguments.TryGetValue("--code", out var rawCode) && int.TryParse(rawCode, out var signalCodeValue))
+        if (parsedArguments.TryGetValue("--code", out var rawCode) && int.TryParseInvariant(rawCode, out var signalCodeValue))
         {
             signalCode = signalCodeValue;
         }
 
-        if (parsedArguments.TryGetValue("--crashthread", out var rawCrashthread) && int.TryParse(rawCrashthread, out var crashThreadValue))
+        // The CLR passes si_addr as a signed 64-bit integer, since .NET 6.0.16, 7.0.5 and 8.0
+        if (parsedArguments.TryGetValue("--address", out var rawAddress) && long.TryParseInvariant(rawAddress, out var signalAddressValue))
+        {
+            signalAddress = unchecked((ulong)signalAddressValue);
+        }
+
+        if (parsedArguments.TryGetValue("--crashthread", out var rawCrashthread) && int.TryParseInvariant(rawCrashthread, out var crashThreadValue))
         {
             crashThread = crashThreadValue;
         }
@@ -193,13 +200,13 @@ internal class CreatedumpCommand : Command
         if (pidCandidates.Count == 1)
         {
             // Best case scenario
-            return int.TryParse(pidCandidates[0], out pid);
+            return int.TryParseInvariant(pidCandidates[0], out pid);
         }
 
         // Check all the values to check if one is really a pid
         foreach (var candidate in pidCandidates)
         {
-            if (int.TryParse(candidate, out pid))
+            if (int.TryParseInvariant(candidate, out pid))
             {
                 try
                 {
@@ -250,7 +257,7 @@ internal class CreatedumpCommand : Command
     {
         try
         {
-            DebugPrint($"Resolving managed callstack for thread {threadId}");
+            DebugPrint(StringUtil.Invariant($"Resolving managed callstack for thread {threadId}"));
 
             *numberOfFrames = 0;
 
@@ -643,7 +650,7 @@ internal class CreatedumpCommand : Command
             return true;
         }
 
-        if (method.Type.Module.IsDynamic && assemblyName.StartsWith("DuckType"))
+        if (method.Type.Module.IsDynamic && assemblyName.StartsWithOrdinal("DuckType"))
         {
             return true;
         }
@@ -659,13 +666,13 @@ internal class CreatedumpCommand : Command
 
         try
         {
-            if (ParseArguments(allArguments, out var pid, out var signal, out var signalCode, out var crashThread, out var nativeExceptionCode))
+            if (ParseArguments(allArguments, out var pid, out var signal, out var signalCode, out var signalAddress, out var crashThread, out var nativeExceptionCode))
             {
-                GenerateCrashReport(pid, signal, signalCode, crashThread, nativeExceptionCode);
+                GenerateCrashReport(pid, signal, signalCode, signalAddress, crashThread, nativeExceptionCode);
             }
             else
             {
-                AddError($"Unable to parse the command-line arguments: {string.Join(" ", allArguments)}");
+                AddError($"Unable to parse the command-line arguments: {string.Join(' ', allArguments)}");
             }
         }
         catch (Exception ex)
@@ -685,7 +692,7 @@ internal class CreatedumpCommand : Command
 
                 if (Errors.Count > 3)
                 {
-                    AnsiConsole.WriteLine($"... and {Errors.Count - 3} more");
+                    AnsiConsole.WriteLine(StringUtil.Invariant($"... and {Errors.Count - 3} more"));
                 }
             }
 
@@ -711,9 +718,9 @@ internal class CreatedumpCommand : Command
         DebugPrint("dd-dotnet exited normally");
     }
 
-    private unsafe void GenerateCrashReport(int pid, int? signal, int? signalCode, int? crashThread, uint? nativeExceptionCode)
+    private unsafe void GenerateCrashReport(int pid, int? signal, int? signalCode, ulong? signalAddress, int? crashThread, uint? nativeExceptionCode)
     {
-        DebugPrint($"Generating crash report for pid {pid} (signal: {signal}, signal code: {signalCode}, crashing thread id: {crashThread}, native exception code: {(nativeExceptionCode.HasValue ? $"0x{nativeExceptionCode.Value:X}" : "null")})");
+        DebugPrint(StringUtil.Invariant($"Generating crash report for pid {pid} (signal: {signal}, signal code: {signalCode}, signal address: {(signalAddress.HasValue ? $"0x{signalAddress.Value:X}" : "null")}, crashing thread id: {crashThread}, native exception code: {(nativeExceptionCode.HasValue ? $"0x{nativeExceptionCode.Value:X}" : "null")})"));
 
         var extension = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "dll" : "so";
         var profilerLibrary = $"Datadog.Profiler.Native.{extension}";
@@ -748,7 +755,7 @@ internal class CreatedumpCommand : Command
             _oldUnhandledExceptionFilter = SetUnhandledExceptionFilter((IntPtr)unhandledExceptionFilter);
         }
 
-        DebugPrint($"Attaching to process {pid}");
+        DebugPrint(StringUtil.Invariant($"Attaching to process {pid}"));
 
         using var target = DataTarget.AttachToProcess(pid, suspend: true);
         _dataTarget = target;
@@ -766,11 +773,11 @@ internal class CreatedumpCommand : Command
 
         using var iunknown = NativeObjects.IUnknown.Wrap(ptr);
 
-        int result = iunknown.QueryInterface(ICrashReport.Guid, out var crashReportPtr);
+        int result = iunknown.QueryInterface(in ICrashReport.Guid, out var crashReportPtr);
 
         if (result != 0)
         {
-            AddError($"Failed to query interface: {result}");
+            AddError(StringUtil.Invariant($"Failed to query interface: {result}"));
             return;
         }
 
@@ -811,7 +818,7 @@ internal class CreatedumpCommand : Command
             if (firstThreadWithException != null)
             {
                 crashThread = (int)firstThreadWithException.OSThreadId;
-                DebugPrint($"Crashing thread is not set, using the first thread with an exception: {crashThread}");
+                DebugPrint(StringUtil.Invariant($"Crashing thread is not set, using the first thread with an exception: {crashThread}"));
             }
         }
 
@@ -915,7 +922,7 @@ internal class CreatedumpCommand : Command
         if (signal.HasValue)
         {
             DebugPrint("Adding signal information to the crash report");
-            _ = SetSignal(crashReport, signal.Value, signalCode);
+            _ = SetSignal(crashReport, signal.Value, signalCode, signalAddress);
         }
 
         DebugPrint("Setting crash report metadata");
@@ -972,8 +979,8 @@ internal class CreatedumpCommand : Command
             }
             else
             {
-                DebugPrint($"Calling createdump with arguments: {string.Join(" ", commandLineArgs[2..])}");
-                System.Diagnostics.Process.Start(commandLineArgs[2], commandLineArgs[3..]).WaitForExit();
+                DebugPrint($"Calling createdump with arguments: {string.Join(' ', commandLineArgs[2..])}");
+                Process.Start(new ProcessStartInfo(commandLineArgs[2], commandLineArgs[3..]) { UseShellExecute = false })!.WaitForExit();
             }
         }
         else
@@ -997,15 +1004,16 @@ internal class CreatedumpCommand : Command
             return Marshal.PtrToStringAnsi(message, length);
         }
 
-        return $"unspecified error: {exception.NativeErrorCode}";
+        return StringUtil.Invariant($"unspecified error: {exception.NativeErrorCode}");
     }
 
-    private bool SetSignal(ICrashReport crashReport, int signal, int? signalCode)
+    private unsafe bool SetSignal(ICrashReport crashReport, int signal, int? signalCode, ulong? signalAddress)
     {
         try
         {
             int code = signalCode ?? InvalidSignalCode;
-            crashReport.SetSignalInfo(signal, code);
+            var address = signalAddress.GetValueOrDefault();
+            crashReport.SetSignalInfo(signal, code, signalAddress.HasValue ? &address : null);
         }
         catch (Win32Exception ex)
         {

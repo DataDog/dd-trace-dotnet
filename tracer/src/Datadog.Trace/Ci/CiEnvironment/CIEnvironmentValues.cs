@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -25,7 +26,6 @@ internal abstract class CIEnvironmentValues
     internal const string RepositoryUrlPattern = @"((http|git|ssh|http(s)|file|\/?)|(git@[\w\.\-]+))(:(\/\/)?)([\w\.@\:/\-~]+)(\.git)?(\/)?";
     protected static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(CIEnvironmentValues));
     private static readonly Lazy<CIEnvironmentValues> LazyInstance = new(Create);
-    private static readonly Regex BranchOrTagsRegex = new(@"^refs\/heads\/tags\/(.*)|refs\/heads\/(.*)|refs\/tags\/(.*)|refs\/(.*)|origin\/tags\/(.*)|origin\/(.*)$", RegexOptions.Compiled);
     private CodeOwnersResolver? _codeOwnersResolver;
     private string? _gitSearchFolder;
 
@@ -150,7 +150,7 @@ internal abstract class CIEnvironmentValues
             {
                 var value = uri.GetComponents(UriComponents.Fragment | UriComponents.Query | UriComponents.Path | UriComponents.Port | UriComponents.Host | UriComponents.Scheme, UriFormat.SafeUnescaped);
                 // In some cases `GetComponents` introduces a slash at the end of the url
-                if (!url!.EndsWith("/") && value.EndsWith("/"))
+                if (!url!.EndsWith('/') && value.EndsWith('/'))
                 {
                     value = value.Substring(0, value.Length - 1);
                 }
@@ -195,59 +195,57 @@ internal abstract class CIEnvironmentValues
 
     internal static string? CleanTagValue(string? tag)
     {
-        try
-        {
-            // Clean tag name
-            if (!string.IsNullOrEmpty(tag))
-            {
-                var match = BranchOrTagsRegex.Match(tag);
-                if (match is { Success: true, Groups.Count: 7 })
-                {
-                    tag =
-                        !string.IsNullOrWhiteSpace(match.Groups[1].Value) ? match.Groups[1].Value :
-                        !string.IsNullOrWhiteSpace(match.Groups[3].Value) ? match.Groups[3].Value :
-                        !string.IsNullOrWhiteSpace(match.Groups[5].Value) ? match.Groups[5].Value :
-                        !string.IsNullOrWhiteSpace(match.Groups[2].Value) ? match.Groups[2].Value :
-                                                                            match.Groups[4].Value;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "Error fixing tag name: {TagName}", tag);
-        }
-
-        return tag;
+        return tag is not null && TryRemoveRefPrefix(tag, out var name, out _) ? name : tag;
     }
 
     internal static Tuple<string?, string?> CleanBranchValue(string? branch)
     {
-        string? tag = null;
-        try
+        if (branch is null || !TryRemoveRefPrefix(branch, out var name, out var isTag))
         {
-            // Clean branch name
-            if (!string.IsNullOrEmpty(branch))
-            {
-                var match = BranchOrTagsRegex.Match(branch);
-                if (match is { Success: true, Groups.Count: 7 })
-                {
-                    branch =
-                        !string.IsNullOrWhiteSpace(match.Groups[2].Value) ? match.Groups[2].Value :
-                        !string.IsNullOrWhiteSpace(match.Groups[4].Value) ? match.Groups[4].Value :
-                                                                            match.Groups[6].Value;
-                    tag =
-                        !string.IsNullOrWhiteSpace(match.Groups[1].Value) ? match.Groups[1].Value :
-                        !string.IsNullOrWhiteSpace(match.Groups[3].Value) ? match.Groups[3].Value :
-                                                                            match.Groups[5].Value;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "Error fixing branch name: {BranchName}", branch);
+            return Tuple.Create(branch, (string?)null);
         }
 
-        return Tuple.Create(branch, tag);
+        // Exactly one of the branch and the tag is set, and the other is empty
+        return isTag ? Tuple.Create<string?, string?>(string.Empty, name) : Tuple.Create<string?, string?>(name, string.Empty);
+    }
+
+    /// <summary>
+    /// Removes a known ref prefix (e.g. "refs/heads/", "origin/tags/") from the start of the value,
+    /// returning the remaining branch or tag name, and whether the prefix is a tag prefix.
+    /// </summary>
+    private static bool TryRemoveRefPrefix(string value, [NotNullWhen(true)] out string? name, out bool isTag)
+    {
+        // Each tag prefix is checked before the branch prefix it starts with (e.g. "refs/tags/" before "refs/")
+        isTag = true;
+        if (TryRemovePrefix(value, "refs/heads/tags/", out name)
+         || TryRemovePrefix(value, "refs/tags/", out name)
+         || TryRemovePrefix(value, "origin/tags/", out name))
+        {
+            return true;
+        }
+
+        isTag = false;
+        return TryRemovePrefix(value, "refs/heads/", out name)
+            || TryRemovePrefix(value, "refs/", out name)
+            || TryRemovePrefix(value, "origin/", out name);
+
+        static bool TryRemovePrefix(string value, string prefix, [NotNullWhen(true)] out string? name)
+        {
+            if (!value.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                name = null;
+                return false;
+            }
+
+            // A whitespace-only name is treated as empty
+            name = value.Substring(prefix.Length);
+            if (StringUtil.IsNullOrWhiteSpace(name))
+            {
+                name = string.Empty;
+            }
+
+            return true;
+        }
     }
 
     public void DecorateSpan(Span span)

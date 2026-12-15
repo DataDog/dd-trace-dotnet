@@ -323,6 +323,52 @@ namespace Datadog.Trace.DuckTyping.Tests.Properties.ValueType
             Assert.Equal(60, duckVirtual.PrivateGetSetValueType);
 
             duckInterface.PrivateGetSetValueType = 43;
+
+            // *
+
+            Assert.Equal(44, duckInterface.PublicGetPrivateSetValueType);
+            Assert.Equal(44, duckAbstract.PublicGetPrivateSetValueType);
+            Assert.Equal(44, duckVirtual.PublicGetPrivateSetValueType);
+
+            duckInterface.PublicGetPrivateSetValueType = 42;
+            Assert.Equal(42, duckInterface.PublicGetPrivateSetValueType);
+            Assert.Equal(42, duckAbstract.PublicGetPrivateSetValueType);
+            Assert.Equal(42, duckVirtual.PublicGetPrivateSetValueType);
+
+            duckAbstract.PublicGetPrivateSetValueType = 50;
+            Assert.Equal(50, duckInterface.PublicGetPrivateSetValueType);
+            Assert.Equal(50, duckAbstract.PublicGetPrivateSetValueType);
+            Assert.Equal(50, duckVirtual.PublicGetPrivateSetValueType);
+
+            duckVirtual.PublicGetPrivateSetValueType = 60;
+            Assert.Equal(60, duckInterface.PublicGetPrivateSetValueType);
+            Assert.Equal(60, duckAbstract.PublicGetPrivateSetValueType);
+            Assert.Equal(60, duckVirtual.PublicGetPrivateSetValueType);
+
+            duckInterface.PublicGetPrivateSetValueType = 44;
+
+            // *
+
+            Assert.Equal(45, duckInterface.PrivateGetPublicSetValueType);
+            Assert.Equal(45, duckAbstract.PrivateGetPublicSetValueType);
+            Assert.Equal(45, duckVirtual.PrivateGetPublicSetValueType);
+
+            duckInterface.PrivateGetPublicSetValueType = 42;
+            Assert.Equal(42, duckInterface.PrivateGetPublicSetValueType);
+            Assert.Equal(42, duckAbstract.PrivateGetPublicSetValueType);
+            Assert.Equal(42, duckVirtual.PrivateGetPublicSetValueType);
+
+            duckAbstract.PrivateGetPublicSetValueType = 50;
+            Assert.Equal(50, duckInterface.PrivateGetPublicSetValueType);
+            Assert.Equal(50, duckAbstract.PrivateGetPublicSetValueType);
+            Assert.Equal(50, duckVirtual.PrivateGetPublicSetValueType);
+
+            duckVirtual.PrivateGetPublicSetValueType = 60;
+            Assert.Equal(60, duckInterface.PrivateGetPublicSetValueType);
+            Assert.Equal(60, duckAbstract.PrivateGetPublicSetValueType);
+            Assert.Equal(60, duckVirtual.PrivateGetPublicSetValueType);
+
+            duckInterface.PrivateGetPublicSetValueType = 45;
         }
 
         [Theory]
@@ -511,6 +557,7 @@ namespace Datadog.Trace.DuckTyping.Tests.Properties.ValueType
             Assert.Equal(41, duckStructCopy.InternalGetSetValueType);
             Assert.Equal(42, duckStructCopy.ProtectedGetSetValueType);
             Assert.Equal(43, duckStructCopy.PrivateGetSetValueType);
+            Assert.Equal(45, duckStructCopy.PrivateGetPublicSetValueType);
 
             Assert.Equal(40, duckStructCopy.PublicGetSetValueTypeWithType.Value);
             Assert.Equal(typeof(int), duckStructCopy.PublicGetSetValueTypeWithType.Type);

@@ -191,16 +191,16 @@ void SendPipeMessage(const void* message, DWORD messageSize, TestEtwEventsReceiv
 
 TEST(EtwEventsManagerTest, ContentionEventWithoutCallstack)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsEtwLoggingEnabled()).WillRepeatedly(Return(false));
     std::string replayEndpoint = "not empty to simulate replay";
     EXPECT_CALL(mockConfiguration, GetEtwReplayEndpoint()).WillRepeatedly(ReturnRef(replayEndpoint));
 
-    auto [contentionListener, mockContentionListener] = CreateMockForUniquePtr<IContentionListener, MockContentionListener>();
+    testing::NiceMock<MockContentionListener> mockContentionListener;
     //                                                 epoch timestamp    , tid, duration, stack
     EXPECT_CALL(mockContentionListener, OnContention(1601910785587000000ns, 2  , 14300ns , IsEmpty()));
-    auto manager = EtwEventsManager(nullptr, contentionListener.get(), nullptr, configuration.get());
+    auto manager = EtwEventsManager(nullptr, &mockContentionListener, nullptr, &mockConfiguration);
 
     manager.OnEvent(etw_timestamp(132463843855875757), 2, 1, KEYWORD_CONTENTION, 1, EVENT_CONTENTION_START, 0, nullptr);
     manager.OnEvent(etw_timestamp(132463843855875900), 2, 1, KEYWORD_CONTENTION, 1, EVENT_CONTENTION_STOP, 0, nullptr);
@@ -208,17 +208,17 @@ TEST(EtwEventsManagerTest, ContentionEventWithoutCallstack)
 
 TEST(EtwEventsManagerTest, ContentionEventWithCallstack)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsEtwLoggingEnabled()).WillRepeatedly(Return(false));
     std::string replayEndpoint = "not empty to simulate replay";
     EXPECT_CALL(mockConfiguration, GetEtwReplayEndpoint()).WillRepeatedly(ReturnRef(replayEndpoint));
 
-    auto [contentionListener, mockContentionListener] = CreateMockForUniquePtr<IContentionListener, MockContentionListener>();
+    testing::NiceMock<MockContentionListener> mockContentionListener;
 
     //                                               epoch timestamp      , tid, duration, stack
     EXPECT_CALL(mockContentionListener, OnContention(1601910785587000000ns, 2  , 14300ns , ElementsAre(FrameStore::FakeLockContentionIP)));
-    auto manager = EtwEventsManager(nullptr, contentionListener.get(), nullptr, configuration.get());
+    auto manager = EtwEventsManager(nullptr, &mockContentionListener, nullptr, &mockConfiguration);
 
     manager.OnEvent(etw_timestamp(132463843855875757), 2, 1, KEYWORD_CONTENTION, 1, EVENT_CONTENTION_START, 0, nullptr);
     manager.OnEvent(etw_timestamp(132463843855875800), 2, 1, KEYWORD_STACKWALK, 1, -1, 0, nullptr);
@@ -227,15 +227,15 @@ TEST(EtwEventsManagerTest, ContentionEventWithCallstack)
 
 TEST(EtwEventsManagerTest, AllocationTickEventWithCallstack)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsEtwLoggingEnabled()).WillRepeatedly(Return(false));
     std::string replayEndpoint = "not empty to simulate replay";
     EXPECT_CALL(mockConfiguration, GetEtwReplayEndpoint()).WillRepeatedly(ReturnRef(replayEndpoint));
 
-    auto [allocationListener, mockAllocationListener] = CreateMockForUniquePtr<IAllocationsListener, MockAllocationListener>();
+    testing::NiceMock<MockAllocationListener> mockAllocationListener;
 
-    auto manager = EtwEventsManager(allocationListener.get(), nullptr, nullptr, configuration.get());
+    auto manager = EtwEventsManager(&mockAllocationListener, nullptr, nullptr, &mockConfiguration);
 
     auto buffer = CreateAllocationTickPayload(WStr("MyType"), true);
     auto* payload = reinterpret_cast<AllocationTickV3Payload*>(buffer.data());
@@ -256,15 +256,15 @@ TEST(EtwEventsManagerTest, AllocationTickEventWithCallstack)
 
 TEST(EtwEventsManagerTest, AllocationTickEventWithoutCallstack)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsEtwLoggingEnabled()).WillRepeatedly(Return(false));
     std::string replayEndpoint = "not empty to simulate replay";
     EXPECT_CALL(mockConfiguration, GetEtwReplayEndpoint()).WillRepeatedly(ReturnRef(replayEndpoint));
 
-    auto [allocationListener, mockAllocationListener] = CreateMockForUniquePtr<IAllocationsListener, MockAllocationListener>();
+    testing::NiceMock<MockAllocationListener> mockAllocationListener;
 
-    auto manager = EtwEventsManager(allocationListener.get(), nullptr, nullptr, configuration.get());
+    auto manager = EtwEventsManager(&mockAllocationListener, nullptr, nullptr, &mockConfiguration);
 
     auto buffer = CreateAllocationTickPayload(WStr("MyType"), true);
     auto* payload = reinterpret_cast<AllocationTickV3Payload*>(buffer.data());
@@ -285,14 +285,14 @@ TEST(EtwEventsManagerTest, AllocationTickEventWithoutCallstack)
 
 TEST(EtwEventsManagerTest, AllocationTickEventWithUnterminatedTypeNameIsIgnored)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsEtwLoggingEnabled()).WillRepeatedly(Return(false));
     std::string replayEndpoint = "not empty to simulate replay";
     EXPECT_CALL(mockConfiguration, GetEtwReplayEndpoint()).WillRepeatedly(ReturnRef(replayEndpoint));
 
-    auto [allocationListener, mockAllocationListener] = CreateMockForUniquePtr<IAllocationsListener, MockAllocationListener>();
-    auto manager = EtwEventsManager(allocationListener.get(), nullptr, nullptr, configuration.get());
+    testing::NiceMock<MockAllocationListener> mockAllocationListener;
+    auto manager = EtwEventsManager(&mockAllocationListener, nullptr, nullptr, &mockConfiguration);
 
     auto buffer = CreateAllocationTickPayload(WStr("MyType"), false);
 
@@ -304,14 +304,14 @@ TEST(EtwEventsManagerTest, AllocationTickEventWithUnterminatedTypeNameIsIgnored)
 
 TEST(EtwEventsManagerTest, AllocationTickEventWithTruncatedFixedFieldsIsIgnored)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsEtwLoggingEnabled()).WillRepeatedly(Return(false));
     std::string replayEndpoint = "not empty to simulate replay";
     EXPECT_CALL(mockConfiguration, GetEtwReplayEndpoint()).WillRepeatedly(ReturnRef(replayEndpoint));
 
-    auto [allocationListener, mockAllocationListener] = CreateMockForUniquePtr<IAllocationsListener, MockAllocationListener>();
-    auto manager = EtwEventsManager(allocationListener.get(), nullptr, nullptr, configuration.get());
+    testing::NiceMock<MockAllocationListener> mockAllocationListener;
+    auto manager = EtwEventsManager(&mockAllocationListener, nullptr, nullptr, &mockConfiguration);
 
     std::vector<uint8_t> buffer(AllocationTickTypeNameOffset - 1);
 
@@ -323,14 +323,14 @@ TEST(EtwEventsManagerTest, AllocationTickEventWithTruncatedFixedFieldsIsIgnored)
 
 TEST(EtwEventsManagerTest, StackWalkWithOversizedFrameCountIsIgnored)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsEtwLoggingEnabled()).WillRepeatedly(Return(false));
     std::string replayEndpoint;
     EXPECT_CALL(mockConfiguration, GetEtwReplayEndpoint()).WillRepeatedly(ReturnRef(replayEndpoint));
 
-    auto [allocationListener, mockAllocationListener] = CreateMockForUniquePtr<IAllocationsListener, MockAllocationListener>();
-    auto manager = EtwEventsManager(allocationListener.get(), nullptr, nullptr, configuration.get());
+    testing::NiceMock<MockAllocationListener> mockAllocationListener;
+    auto manager = EtwEventsManager(&mockAllocationListener, nullptr, nullptr, &mockConfiguration);
 
     auto allocationPayload = CreateAllocationTickPayload(WStr("MyType"), true);
     auto stackWalkPayload = CreateStackWalkPayload(UINT32_MAX, {0x1234});
@@ -351,15 +351,15 @@ TEST(EtwEventsManagerTest, StackWalkWithOversizedFrameCountIsIgnored)
 
 TEST(EtwEventsManagerTest, StackWalkWithFrameCountAtLimitIsAttached)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsEtwLoggingEnabled()).WillRepeatedly(Return(false));
     // empty replay endpoint so the real frames are parsed by AttachCallstack (the bounds check under test)
     std::string replayEndpoint;
     EXPECT_CALL(mockConfiguration, GetEtwReplayEndpoint()).WillRepeatedly(ReturnRef(replayEndpoint));
 
-    auto [allocationListener, mockAllocationListener] = CreateMockForUniquePtr<IAllocationsListener, MockAllocationListener>();
-    auto manager = EtwEventsManager(allocationListener.get(), nullptr, nullptr, configuration.get());
+    testing::NiceMock<MockAllocationListener> mockAllocationListener;
+    auto manager = EtwEventsManager(&mockAllocationListener, nullptr, nullptr, &mockConfiguration);
 
     auto allocationPayload = CreateAllocationTickPayload(WStr("MyType"), true);
     // the buffer holds exactly 3 frames, so maxFrames == 3: FrameCount == maxFrames must be accepted
@@ -384,14 +384,14 @@ TEST(EtwEventsManagerTest, StackWalkWithFrameCountAtLimitIsAttached)
 
 TEST(EtwEventsManagerTest, StackWalkWithFrameCountAboveLimitIsIgnored)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
 
     EXPECT_CALL(mockConfiguration, IsEtwLoggingEnabled()).WillRepeatedly(Return(false));
     std::string replayEndpoint;
     EXPECT_CALL(mockConfiguration, GetEtwReplayEndpoint()).WillRepeatedly(ReturnRef(replayEndpoint));
 
-    auto [allocationListener, mockAllocationListener] = CreateMockForUniquePtr<IAllocationsListener, MockAllocationListener>();
-    auto manager = EtwEventsManager(allocationListener.get(), nullptr, nullptr, configuration.get());
+    testing::NiceMock<MockAllocationListener> mockAllocationListener;
+    auto manager = EtwEventsManager(&mockAllocationListener, nullptr, nullptr, &mockConfiguration);
 
     auto allocationPayload = CreateAllocationTickPayload(WStr("MyType"), true);
     // the buffer holds 3 frames (maxFrames == 3) but declares 4: one past the limit must be rejected

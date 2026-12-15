@@ -24,6 +24,8 @@ public class AspNetCore5IastAsm : RcmBase
         : base(fixture, outputHelper, enableSecurity: true, testName: nameof(AspNetCore5IastAsm))
     {
         EnableRasp(false);
+        // The IAST endpoints use System.Data.SQLite, which needs e_sqlite3 (as in AspNetCore5IastTests)
+        UseNativeLibraryAlpineWorkaround();
     }
 
     [SkippableFact]

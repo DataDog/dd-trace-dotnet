@@ -61,10 +61,41 @@ int32_t CrashReportingLinux::Initialize()
             return 999;
         }
 
-        _modules = GetModules();
+        auto mappings = GetMappings();
+        _modules = GetModules(mappings);
+
+        // Attach all the mappings, to find which one contains the fault address. Same file name and content as in
+        // the libdatadog crashtracker reports: the backend crash diagnosis reads this file (libdatadog RFC 0014).
+        // Best effort: the report is still sent without the mappings (for example if a path is not valid UTF-8).
+        std::vector<ddog_CharSlice> lines;
+        lines.reserve(mappings.size());
+        for (auto const& mapping : mappings)
+        {
+            lines.push_back(libdatadog::to_char_slice(mapping));
+        }
+
+        // "/proc/self/maps" is only the name in the report: the lines come from /proc/<pid>/maps (GetMappings).
+        auto attachResult = ddog_crasht_CrashInfoBuilder_with_file_and_contents(
+            &_builder, libdatadog::to_char_slice("/proc/self/maps"), {lines.data(), lines.size()});
+
+        if (attachResult.tag != DDOG_VOID_RESULT_OK)
+        {
+            ddog_Error_drop(&attachResult.err);
+        }
     }
 
     return result;
+}
+
+int32_t CrashReportingLinux::CrashProcess()
+{
+    // A fault at a known unmapped address above 4 GiB: the NativeCrash artifact test checks sig_info.si_addr.
+    // The address is canonical on x64: else the fault is a general protection fault, reported without address.
+    // The fault happens on the calling thread, which must be a thread that the CLR knows: NativeCrash calls this from
+    // managed code. On a thread that it does not know, .NET 6 and 7 crash again before they start createdump, because
+    // EESocketCleanupHelper uses GetThread(), null there.
+    *reinterpret_cast<volatile char*>(0x0000123456789000) = 0;
+    return 0; // If we get there, we failed to crash
 }
 
 const ModuleInfo* CrashReportingLinux::FindModule(uintptr_t ip)
@@ -80,14 +111,27 @@ const ModuleInfo* CrashReportingLinux::FindModule(uintptr_t ip)
     return nullptr;
 }
 
-std::vector<ModuleInfo> CrashReportingLinux::GetModules()
+// The lines of /proc/<pid>/maps
+std::vector<std::string> CrashReportingLinux::GetMappings()
 {
-    std::vector<ModuleInfo> modules;
-    std::map<std::string, uintptr_t> moduleBaseAddresses;
+    std::vector<std::string> mappings;
     std::ifstream mapsFile("/proc/" + std::to_string(_pid) + "/maps", std::ifstream::in);
     std::string line;
 
     while (std::getline(mapsFile, line))
+    {
+        mappings.push_back(std::move(line));
+    }
+
+    return mappings;
+}
+
+std::vector<ModuleInfo> CrashReportingLinux::GetModules(std::vector<std::string> const& mappings)
+{
+    std::vector<ModuleInfo> modules;
+    std::map<std::string, uintptr_t> moduleBaseAddresses;
+
+    for (auto const& line : mappings)
     {
         std::istringstream iss(line);
         std::string addressRange, permissions, offset, dev, inode;

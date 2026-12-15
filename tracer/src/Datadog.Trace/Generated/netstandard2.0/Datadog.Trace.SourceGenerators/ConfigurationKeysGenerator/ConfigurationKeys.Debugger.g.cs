@@ -93,8 +93,16 @@ internal static partial class ConfigurationKeys
         /// <summary>
         /// Configuration key for the interval (in milliseconds) between flushing statuses.
         /// Default value is 0 (dynamic).
+        /// Ignored when <see cref="ConfigurationKeys.Debugger.UploadIntervalSeconds"/> is set to a valid value.
         /// </summary>
         public const string UploadFlushInterval = "DD_DYNAMIC_INSTRUMENTATION_UPLOAD_FLUSH_INTERVAL";
+
+        /// <summary>
+        /// Configuration key for the interval (in seconds) between flushing snapshots and statuses.
+        /// Accepts fractions of a second, for example 0.1. 0 means dynamic. Other values are clamped to 0.1-2 seconds.
+        /// Takes precedence over <see cref="ConfigurationKeys.Debugger.UploadFlushInterval"/>, which is used when this key is not set or invalid.
+        /// </summary>
+        public const string UploadIntervalSeconds = "DD_DYNAMIC_INSTRUMENTATION_UPLOAD_INTERVAL_SECONDS";
 
         /// <summary>
         /// Configuration key for enabling or disabling agentless Exception Replay uploads.
