@@ -101,7 +101,7 @@ internal partial class ProbeExpressionParser<T>
         var type = key.GetType();
         return !IsUncheckedKeyType(type) &&
                Redaction.IsSafeToCallToString(type) &&
-               Redaction.Instance.IsRedactedDataKey(KeyName(key));
+               IsRedactedKeyName(key, type);
     }
 
     // The key of an iterated entry whose declared type doesn't decide its check and can hold a redacted runtime type.
@@ -118,22 +118,36 @@ internal partial class ProbeExpressionParser<T>
     private static bool ShouldRedactDictionaryKey(object? key)
     {
         var type = key?.GetType() ?? typeof(object);
-        var name = key switch
-        {
-            string stringKey => stringKey,
-            null => null,
-            _ when Redaction.IsSafeToCallToString(type) => KeyName(key),
-            _ => null
-        };
-
-        return Redaction.Instance.ShouldRedactDataKey(name, type);
+        return (key is not null && Redaction.IsSafeToCallToString(type) && IsRedactedKeyName(key, type)) || Redaction.Instance.IsRedactedType(type);
     }
 
-    // A key safe to ToString, named by the invariant culture: a configured keyword matches the same name in every
-    // culture, and every date prints, which the current culture's calendar can fail to do (UmAlQura before 1900).
-    private static string KeyName(object key)
+    // Whether a key safe to ToString is named like a keyword: by the name the current culture prints or, for a date
+    // or a number, by the one the invariant culture prints, whose calendar prints every date.
+    private static bool IsRedactedKeyName(object key, Type type)
     {
-        return key is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : key.ToString();
+        string currentName = null;
+        try
+        {
+            currentName = key.ToString();
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            // The current culture's calendar can't print this date, such as UmAlQura before 1900, so no keyword is
+            // written that way.
+        }
+
+        if (Redaction.Instance.IsRedactedDataKey(currentName))
+        {
+            return true;
+        }
+
+        if (key is not IFormattable formattable || (key is not (DateTime or DateTimeOffset or decimal) && !type.IsPrimitive))
+        {
+            return false;
+        }
+
+        var invariantName = formattable.ToString(null, CultureInfo.InvariantCulture);
+        return invariantName != currentName && Redaction.Instance.IsRedactedDataKey(invariantName);
     }
 
     // With only the default keywords, keys of these types are not checked: no default keyword is a number, a bool, a
