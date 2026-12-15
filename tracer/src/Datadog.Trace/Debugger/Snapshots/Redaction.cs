@@ -667,6 +667,49 @@ namespace Datadog.Trace.Debugger.Snapshots
                    (TryGetCompilerGeneratedSourceName(name, out var start, out var length) && NormalizesToRedactedKeyword(name, start, length));
         }
 
+        // A compiler-generated field keeps the source name in angle brackets: <Name>k__BackingField (auto-property),
+        // <name>P (primary constructor parameter), <Name>i__Field (anonymous type) and <name>5__2 (hoisted local). The
+        // copy of an iterator parameter, <>3__name, has it after the prefix instead. The search for the closing bracket
+        // stops once the source name is longer than every keyword, because a name longer than MaxCachedNameLength is
+        // checked on every lookup.
+        [TestingAndPrivateOnly]
+        internal bool TryGetCompilerGeneratedSourceName(string name, out int start, out int length)
+        {
+            const string IteratorParameterCopyPrefix = "<>3__";
+            if (name.StartsWithOrdinal(IteratorParameterCopyPrefix))
+            {
+                start = IteratorParameterCopyPrefix.Length;
+                length = name.Length - start;
+                return length > 0;
+            }
+
+            start = 1;
+            length = 0;
+            if (name.Length < 3 || name[0] != '<')
+            {
+                return false;
+            }
+
+            var maxLength = _maxKeywordLength;
+            var normalizedLength = 0;
+            for (var i = start; i < name.Length; i++)
+            {
+                var c = name[i];
+                if (c == '>')
+                {
+                    length = i - start;
+                    return length > 0;
+                }
+
+                if (!IsRemovableChar(c) && ++normalizedLength > maxLength)
+                {
+                    return false;
+                }
+            }
+
+            return false;
+        }
+
         internal bool ShouldRedact(string name, Type type, out RedactionReason redactionReason)
         {
             if (IsRedactedKeyword(name))
@@ -683,25 +726,6 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             redactionReason = RedactionReason.None;
             return false;
-        }
-
-        // C# compiler-generated fields wrap the source name: <password>k__BackingField (auto-property), <password>5__2
-        // (async local), <>3__password (iterator argument), <password>P (primary constructor parameter) and
-        // <password>i__Field (anonymous type property).
-        private static bool TryGetCompilerGeneratedSourceName(string name, out int start, out int length)
-        {
-            const string IteratorParameterCopyPrefix = "<>3__";
-            if (name.StartsWithOrdinal(IteratorParameterCopyPrefix))
-            {
-                start = IteratorParameterCopyPrefix.Length;
-                length = name.Length - start;
-                return length > 0;
-            }
-
-            start = 1;
-            var end = name.Length > 2 && name[0] == '<' ? name.IndexOf('>', 1) : -1;
-            length = end - start;
-            return end > start;
         }
 
         private static string Normalize(string identifier)
