@@ -89,7 +89,8 @@ internal static class StaticAnalysisReport
     // Continuation lines of a multi-line message ("warning C4244:         with") are skipped.
     static readonly Regex MsvcLine = new(@"^\s*(?:\d+>)?(?<file>[^""<>|?*]+?)\((?<line>\d+)(?:,(?<col>\d+))?\)\s*:\s*(?<sev>warning|error) (?<check>C\d+): (?<msg>\S.*?)(?: \[[^\]]+\])?\s*$", RegexOptions.Compiled);
     static readonly Regex NarrowingTypes = new(@"from '(?<from>[^']+)'(?: \(aka '(?<fromAka>[^']+)'\))? to (?:signed type )?'(?<to>[^']+)'(?: \(aka '(?<toAka>[^']+)'\))?", RegexOptions.Compiled);
-    static readonly Regex Numbers = new(@"\d+", RegexOptions.Compiled);
+    static readonly Regex Numbers = new(@"(?<![A-Za-z_0-9])\d+", RegexOptions.Compiled); // not the digits of an identifier (field1, v12)
+    const string MsBuildSucceeded = "Build succeeded.";
     static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled);
     static readonly Regex Aka = new(@" \(aka '[^']*'\)", RegexOptions.Compiled);
     static readonly Regex TemplateArguments = new(@"<[^<>']*>", RegexOptions.Compiled);
@@ -206,7 +207,9 @@ internal static class StaticAnalysisReport
         }
 
         // A file that cannot be read adds no finding and does not count as analyzed.
-        void Read(AbsolutePath file, string tool, Func<List<RawFinding>, List<string>> readFile)
+        // A file read without error but from an unfinished analysis (incomplete is set) adds its findings
+        // but does not count as analyzed either: the findings it lacks must not look gone.
+        void Read(AbsolutePath file, string tool, Func<List<RawFinding>, List<string>> readFile, Func<bool> incomplete = null)
         {
             var platform = PlatformOf(file);
             var project = ProjectOf(file, tool);
@@ -216,6 +219,13 @@ internal static class StaticAnalysisReport
                 var counts = readFile(raw);
                 raw.ForEach(r => Add(r.Tool, r.Check, r.Severity, r.File, r.Line, r.Column, r.Message, platform));
                 inputs.Add($"{Path.GetFileName(file)} ({platform}): {string.Join(", ", counts)}");
+                if (incomplete?.Invoke() == true)
+                {
+                    failedInputs.Add($"{Path.GetFileName(file)} ({platform}): incomplete, the analysis did not finish (no \"{MsBuildSucceeded}\" line)");
+                    Logger.Warning("Static analysis result file {File} is incomplete: its findings are reported, but it does not count as analyzed", file);
+                    return;
+                }
+
                 read.Add($"{tool}/{platform}/{project}");
                 if (tool == ClangTidy && platform.StartsWith("windows-", StringComparison.Ordinal))
                 {
@@ -253,9 +263,13 @@ internal static class StaticAnalysisReport
 
         foreach (var file in clangTidyFiles.OrderBy(f => f.ToString(), StringComparer.Ordinal))
         {
+            // The Windows file is the MSBuild log, written while the build runs: it is complete only if the build succeeded.
+            // The Linux file is written after run-clang-tidy returns.
+            var succeeded = false;
             Read(file, ClangTidy, raw =>
             {
                 var lines = File.ReadAllLines(file);
+                succeeded = lines.Any(l => l.Trim() == MsBuildSucceeded);
                 var clangTidyCount = 0;
                 var msvcCount = 0;
                 foreach (var line in lines)
@@ -281,7 +295,7 @@ internal static class StaticAnalysisReport
                 }
 
                 return new List<string> { $"{clangTidyCount} clang-tidy lines", $"{msvcCount} MSVC code analysis lines" };
-            });
+            }, () => PlatformOf(file).StartsWith("windows-", StringComparison.Ordinal) && !succeeded);
         }
 
         // A tool/platform is analyzed when its files were read and none of its expected project files is missing.
@@ -384,7 +398,11 @@ internal static class StaticAnalysisReport
         // Updating from a partial set of result files would remove the entries of the missing analyzers and platforms.
         if (updateBaseline && missingInputs.Count > 0)
         {
-            Logger.Error("Baseline not updated: no readable result files for {Inputs}", string.Join(", ", missingInputs));
+            Logger.Error("Baseline not updated: no readable and complete result files for {Inputs}", string.Join(", ", missingInputs));
+        }
+        else if (updateBaseline && failedInputs.Count > 0)
+        {
+            Logger.Error("Baseline not updated: unreadable or incomplete result files: {Inputs}", string.Join("; ", failedInputs));
         }
         else if (updateBaseline)
         {
@@ -411,6 +429,7 @@ internal static class StaticAnalysisReport
     static string DeduplicationKey(string tool, string check, string file, int line, string message) => $"{tool}|{check}|{file}|{line}|{CanonicalMessage(message)}";
 
     // Without numbers, template arguments and "(aka '...')": they change with the platform (size_t, __int64...).
+    // The digits of an identifier stay: S::field1 and S::field2 are two findings.
     static string CanonicalMessage(string message)
     {
         message = Aka.Replace(message, string.Empty);
