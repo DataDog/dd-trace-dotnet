@@ -117,8 +117,8 @@ experiments:
             thresholds:
               # n=601, mean=4.72 ms, CI=[4.40, 5.04]
               - agg_http_req_duration_p50 < 5.93 ms
-              # n=601, mean=30.02 ms, CI=[23.48, 36.55]
-              - agg_http_req_duration_p95 < 43.00 ms
+              # n=601, mean=25679533.17, CI=[24977355.44, 26381710.90]
+              - agg_http_req_duration_p95 < 29.31 ms
               # n=601, mean=11054.32, CI=[10890.77, 11217.87]
               - throughput > 9900.70 op/s
 
@@ -207,7 +207,7 @@ experiments:
             thresholds:
               # n=601, mean=6.24 ms, CI=[5.87, 6.61]
               - agg_http_req_duration_p50 < 7.78 ms
-              # n=601, mean=41.42 ms, CI=[33.06, 49.78]
-              - agg_http_req_duration_p95 < 58.57 ms
+              # n=601, mean=37.882ms, CI=[36.980ms; 38.784ms]
+              - agg_http_req_duration_p95 < 43.09 ms
               # n=601, mean=10609.29, CI=[10439.04, 10779.54]
               - throughput > 9490.03 op/s
