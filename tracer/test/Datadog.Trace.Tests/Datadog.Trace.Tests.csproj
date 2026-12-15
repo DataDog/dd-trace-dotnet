@@ -82,6 +82,7 @@
 
   <ItemGroup>
     <Compile Include="..\Datadog.Trace.TestHelpers.SharedSource\VerifyHelper.cs" Link="Helpers\VerifyHelper.cs" />
+    <Compile Include="..\..\build\_build\NativeValidation\NativeModuleFilterRules.cs" Link="CallTarget\NativeModuleFilterRules.cs" />
     <PackageReference Include="Verify.Xunit" Version="14.13.1" />
     <PackageReference Include="DiffPlex" Version="1.7.2" />
   </ItemGroup>
