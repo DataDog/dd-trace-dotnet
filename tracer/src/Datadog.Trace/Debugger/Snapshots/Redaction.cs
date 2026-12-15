@@ -113,6 +113,9 @@ namespace Datadog.Trace.Debugger.Snapshots
         // Upper bound on the length of any keyword, so longer normalized names are rejected without allocating.
         private volatile int _maxKeywordLength;
 
+        // Whether SetConfig added any identifier to the default keywords.
+        private volatile bool _hasConfiguredKeywords;
+
         // Replaced, not cleared, by SetConfig so a lookup racing with it cannot store a stale result in the new cache.
         private RedactionCache<Type> _typeCache = new(MaxCachedTypes);
 
@@ -228,6 +231,8 @@ namespace Datadog.Trace.Debugger.Snapshots
         [TestingOnly]
         internal int CachedDataKeysCount => Volatile.Read(ref _dataKeyCache).Count;
 #pragma warning restore DD0002
+
+        internal bool HasConfiguredKeywords => _hasConfiguredKeywords;
 
         private bool HasConfiguredRedactedTypes => _redactedTypes.Count > 0 || !_typeTrie.IsEmpty();
 
@@ -660,6 +665,11 @@ namespace Datadog.Trace.Debugger.Snapshots
             foreach (var identifier in redactedIdentifiers)
             {
                 _redactKeywords.Add(Normalize(identifier));
+            }
+
+            if (redactedIdentifiers.Count > 0)
+            {
+                _hasConfiguredKeywords = true;
             }
 
             foreach (var excluded in redactedExcludedIdentifiers)
