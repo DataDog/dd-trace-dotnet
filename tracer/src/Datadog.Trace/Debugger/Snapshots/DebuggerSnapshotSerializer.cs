@@ -286,6 +286,12 @@ namespace Datadog.Trace.Debugger.Snapshots
         // Walking the runtime type must not reach members that the declared type kept out of the snapshot.
         private static bool CanWalkRuntimeType(object source, Type runtimeType)
         {
+            // Exception Replay passes `this` inside a ScopeMember, so keep the declared type until DEBUG-6753 passes the instance.
+            if (source is ScopeMember)
+            {
+                return false;
+            }
+
             // An async method's task can be a box that holds its state machine, which the Task selector doesn't apply to.
             if (source is Task || IsCompilerGeneratedName(runtimeType.Name))
             {

@@ -549,6 +549,17 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
+        public void Policy_ThisInsideScopeMember_KeepsDeclaredType()
+        {
+            // Exception Replay passes `this` this way.
+            var wrapped = new ScopeMember("this", typeof(ObjectHolder), new ObjectHolder("value"), ScopeMemberKind.This);
+
+            var json = SerializeWithDepth(wrapped, DebuggerSettings.DefaultMaxDepthToSerialize, out _, declaredType: typeof(ObjectHolder));
+
+            AssertCapturedAsTypeOnly(json, nameof(ObjectHolder));
+        }
+
+        [Fact]
         public void Policy_UnsupportedCollectionCapture_DoesNotReadCountOrEnumerate()
         {
             var collection = new SideEffectCollection([1, 2]);
@@ -1244,7 +1255,7 @@ namespace Datadog.Trace.Tests.Debugger
             }
         }
 
-        private static JObject SerializeWithDepth(object value, int maxReferenceDepth, out uint incompleteReasons)
+        private static JObject SerializeWithDepth(object value, int maxReferenceDepth, out uint incompleteReasons, Type declaredType = null)
         {
             var limitInfo = CreateCaptureLimitInfo(maxReferenceDepth);
 
@@ -1252,7 +1263,7 @@ namespace Datadog.Trace.Tests.Debugger
             using var jsonWriter = new JsonTextWriter(stringWriter);
             jsonWriter.WriteStartObject();
             incompleteReasons = 0;
-            DebuggerSnapshotSerializer.Serialize(value, value.GetType(), "value", jsonWriter, limitInfo, ref incompleteReasons);
+            DebuggerSnapshotSerializer.Serialize(value, declaredType ?? value.GetType(), "value", jsonWriter, limitInfo, ref incompleteReasons);
             jsonWriter.WriteEndObject();
 
             return (JObject)JObject.Parse(stringWriter.ToString())["value"];
