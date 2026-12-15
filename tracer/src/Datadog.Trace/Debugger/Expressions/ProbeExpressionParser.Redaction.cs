@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using Datadog.Trace.Debugger.Helpers;
@@ -97,7 +98,7 @@ internal partial class ProbeExpressionParser<T>
         var type = key.GetType();
         return !IsUncheckedKeyType(type) &&
                Redaction.IsSafeToCallToString(type) &&
-               Redaction.Instance.IsRedactedDataKey(key.ToString());
+               Redaction.Instance.IsRedactedDataKey(KeyName(key));
     }
 
     // The key of an iterated entry whose declared type doesn't decide its check and can hold a redacted runtime type.
@@ -118,11 +119,18 @@ internal partial class ProbeExpressionParser<T>
         {
             string stringKey => stringKey,
             null => null,
-            _ when Redaction.IsSafeToCallToString(type) => key.ToString(),
+            _ when Redaction.IsSafeToCallToString(type) => KeyName(key),
             _ => null
         };
 
         return Redaction.Instance.ShouldRedactDataKey(name, type);
+    }
+
+    // A key safe to ToString, named by the invariant culture: a configured keyword matches the same name in every
+    // culture, and every date prints, which the current culture's calendar can fail to do (UmAlQura before 1900).
+    private static string KeyName(object key)
+    {
+        return key is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : key.ToString();
     }
 
     // With only the default keywords, keys of these types are not checked: no default keyword is a number, a bool, a

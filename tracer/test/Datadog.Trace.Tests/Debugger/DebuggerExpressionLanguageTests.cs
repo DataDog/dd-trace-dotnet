@@ -6363,6 +6363,12 @@ namespace Datadog.Trace.Tests.Debugger
                 yield return Keyed<IComparable<int>>(42);
             }
 
+            public static IEnumerable<object[]> DateKeys()
+            {
+                yield return [.. Keyed(new DateTime(1800, 1, 1)), "01/01/1800 00:00:00"];
+                yield return [.. Keyed(new DateTimeOffset(1800, 1, 1, 0, 0, 0, TimeSpan.Zero)), "01/01/1800 00:00:00 +00:00"];
+            }
+
             public static IEnumerable<object[]> IteratedDictionaries()
             {
                 yield return [new Dictionary<string, string> { { "password", Secret } }, true, IsRedactedStringKey];
@@ -6614,6 +6620,38 @@ namespace Datadog.Trace.Tests.Debugger
 
                 result.Template.Should().Be("value=" + Redacted);
                 entries.Reads.Should().Be(1);
+            }
+
+            [Theory]
+            [MemberData(nameof(DateKeys))]
+            public void ProbeExpressionEvaluator_DateKeyTheCurrentCalendarCantPrint_IsMatchedByItsInvariantName(object dictionary, object keyHolder, string keyword)
+            {
+                Redaction.Instance.SetConfig([keyword], [], []);
+                var scopeMembers = CreateScopeMembers();
+                AddLocal(scopeMembers, "KeyedDictionaryLocal", dictionary);
+                AddLocal(scopeMembers, "KeyHolderLocal", keyHolder);
+                var evaluator = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""KeyedDictionaryLocal""},{""getmember"":[{""ref"":""KeyHolderLocal""},""Key""]}]}", condition: null);
+
+                var result = EvaluateInCulture(new DateFormatFailingCulture(), evaluator, scopeMembers);
+
+                result.Template.Should().Be("value=" + Redacted);
+            }
+
+            // Keywords are configured as the invariant culture prints a key, so a lookup and a dump match that name.
+            [Fact]
+            public void ProbeExpressionEvaluator_KeyNamedByTheInvariantCulture_IsRedactedInLookupsAndDumps()
+            {
+                Redaction.Instance.SetConfig(["1.5"], [], []);
+                var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+                culture.NumberFormat.NumberDecimalSeparator = ",";
+                var scopeMembers = CreateScopeMembers();
+                AddLocal(scopeMembers, "DecimalKeyDictionaryLocal", new Dictionary<decimal, string> { { 1.5m, Secret } });
+                AddLocal(scopeMembers, "KeyHolderLocal", new KeyHolder<decimal> { Key = 1.5m });
+                var indexed = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""DecimalKeyDictionaryLocal""},{""getmember"":[{""ref"":""KeyHolderLocal""},""Key""]}]}", condition: null);
+                var dumped = _tests.CreateTemplateEvaluator(@"{""ref"":""DecimalKeyDictionaryLocal""}", condition: null);
+
+                EvaluateInCulture(culture, indexed, scopeMembers).Template.Should().Be("value=" + Redacted);
+                EvaluateInCulture(culture, dumped, scopeMembers).Template.Should().Be("value={[1,5, " + Redacted + "]}");
             }
 
             // The key check doesn't change the lookup: a null key still fails it, and a missing key still reads nothing.
@@ -6884,6 +6922,20 @@ namespace Datadog.Trace.Tests.Debugger
                 scopeMembers.AddMember(new ScopeMember(name, type ?? value.GetType(), value, ScopeMemberKind.Local));
             }
 
+            private static ExpressionEvaluationResult EvaluateInCulture(CultureInfo culture, ProbeExpressionEvaluator evaluator, MethodScopeMembers scopeMembers)
+            {
+                var original = CultureInfo.CurrentCulture;
+                CultureInfo.CurrentCulture = culture;
+                try
+                {
+                    return evaluator.Evaluate(scopeMembers);
+                }
+                finally
+                {
+                    CultureInfo.CurrentCulture = original;
+                }
+            }
+
             // Constant keys, list indexes and, with only the default keywords, keys that can't be a keyword add no
             // runtime key check.
             private static void AssertNoKeyCheck(Expression expression)
@@ -6956,6 +7008,21 @@ namespace Datadog.Trace.Tests.Debugger
             private class KeyHolder<TKey>
             {
                 public TKey Key { get; set; }
+            }
+
+            // A culture whose calendar can't print a date, as UmAlQura can't print one before 1900. Built rather than
+            // taken from ar-SA, which prints like the invariant culture in globalization-invariant mode.
+            private sealed class DateFormatFailingCulture : CultureInfo
+            {
+                public DateFormatFailingCulture()
+                    : base(string.Empty)
+                {
+                }
+
+                public override object GetFormat(Type formatType)
+                {
+                    return formatType == typeof(DateTimeFormatInfo) ? throw new ArgumentOutOfRangeException(nameof(formatType)) : base.GetFormat(formatType);
+                }
             }
 
             private class CustomKey
