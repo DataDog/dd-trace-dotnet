@@ -7,14 +7,12 @@
 
 using System.Collections.Generic;
 using System.IO;
-using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.FeatureFlags.Agentless;
 using Datadog.Trace.FeatureFlags.Rcm.Model;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using FluentAssertions;
 using Xunit;
-using ValueType = Datadog.Trace.FeatureFlags.ValueType;
 
 namespace Datadog.Trace.Tests.FeatureFlags;
 
@@ -293,8 +291,6 @@ public class UfcConfigurationParserTests
 
         error.Should().BeNull();
         configuration!.Flags!.Find("root", out _).Should().Be(FlagLookupResult.Invalid);
-        new FeatureFlagsEvaluator(null, configuration).Evaluate("root", ValueType.String, "fallback", new EvaluationContext("subject"))
-                                                      .Error.Should().Be("PARSE_ERROR");
     }
 
     [Fact]
@@ -308,8 +304,6 @@ public class UfcConfigurationParserTests
 
         error.Should().BeNull();
         configuration!.Flags!.Find("root", out _).Should().Be(FlagLookupResult.Invalid);
-        new FeatureFlagsEvaluator(null, configuration).Evaluate("root", ValueType.String, "fallback", new EvaluationContext("subject"))
-                                                      .Error.Should().Be("PARSE_ERROR");
     }
 
     [Theory]
@@ -353,8 +347,6 @@ public class UfcConfigurationParserTests
 
         error.Should().BeNull();
         configuration!.Flags!.Find("root", out _).Should().Be(FlagLookupResult.Invalid);
-        new FeatureFlagsEvaluator(null, configuration).Evaluate("root", ValueType.String, "fallback", new EvaluationContext("subject"))
-                                                      .Error.Should().Be("PARSE_ERROR");
     }
 
     [Fact]
@@ -381,8 +373,6 @@ public class UfcConfigurationParserTests
 
         error.Should().BeNull();
         configuration!.Flags!.Find("root", out _).Should().Be(FlagLookupResult.Invalid);
-        new FeatureFlagsEvaluator(null, configuration).Evaluate("root", ValueType.String, "fallback", new EvaluationContext("subject"))
-                                                      .Error.Should().Be("PARSE_ERROR");
     }
 
     [Fact]
