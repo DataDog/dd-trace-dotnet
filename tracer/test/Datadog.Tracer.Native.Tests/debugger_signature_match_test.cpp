@@ -38,6 +38,10 @@ protected:
         handler_ = std::make_shared<RejitHandler>(static_cast<ICorProfilerInfo7*>(&profilerInfo_),
                                                   std::make_shared<RejitWorkOffloader>(&profilerInfo_));
         preprocessor_ = std::make_unique<SignatureMatchingPreprocessor>(nullptr, handler_);
+        if (HasFatalFailure())
+        {
+            return;
+        }
 
         nestedTypeParametersMethod_ = std::make_unique<FunctionInfo>(
             FunctionToTest(WStr("Samples.ExampleLibrary.FakeClient.DogClient`2"), WStr("TellMeIfTheCookieIsYummy")));
