@@ -228,9 +228,14 @@ public class FeatureFlagsDependentFlagTests
         var trace = Evaluator(config).EvaluateWithTrace("root", ValueType.String, "fallback", new EvaluationContext("subject"));
 
         trace.Details.Error.Should().Be("GENERAL");
+        trace.Details.FlagMetadata!["message"].Should().Be("prerequisite flag \"missing\" failed: prerequisite flag is missing");
         trace.DependencyEvaluations.Select(item => item.Evaluation.FlagKey).Should().BeEquivalentTo("middle", "missing");
-        trace.DependencyEvaluations.Single(item => item.Evaluation.FlagKey == "middle").Evaluation.FlagMetadata!["errorCode"].Should().Be("GENERAL");
-        trace.DependencyEvaluations.Single(item => item.Evaluation.FlagKey == "missing").Evaluation.FlagMetadata!["errorCode"].Should().Be("FLAG_NOT_FOUND");
+        var middle = trace.DependencyEvaluations.Single(item => item.Evaluation.FlagKey == "middle").Evaluation;
+        middle.FlagMetadata!["errorCode"].Should().Be("GENERAL");
+        middle.FlagMetadata["message"].Should().Be("prerequisite flag \"missing\" failed: prerequisite flag is missing");
+        var missing = trace.DependencyEvaluations.Single(item => item.Evaluation.FlagKey == "missing").Evaluation;
+        missing.FlagMetadata!["errorCode"].Should().Be("FLAG_NOT_FOUND");
+        missing.FlagMetadata["message"].Should().Be("prerequisite flag is missing");
         trace.DependencyExposures.Should().BeEmpty();
     }
 
@@ -308,6 +313,63 @@ public class FeatureFlagsDependentFlagTests
     }
 
     [Fact]
+    public void ReturnedBatchDetachesJsonEvaluationValue()
+    {
+        var prerequisite = new Flag
+        {
+            Key = "prerequisite",
+            Enabled = true,
+            VariationType = ValueType.Json,
+            Variations = new Dictionary<string, Variant>
+            {
+                ["object"] = new("object", null) { Value = JObject.Parse("{ \"plan\": \"paid\" }") },
+            },
+            Allocations = [Allocation("prerequisite", null, "object")],
+        };
+        var config = Configuration(
+            prerequisite,
+            DependentFlag("root", Allocation("root", [Dependency("prerequisite", "object")], "on")));
+
+        var trace = Evaluator(config).EvaluateWithTrace("root", ValueType.String, "fallback", new EvaluationContext("subject"));
+        var detached = trace.DependencyEvaluations[0].Evaluation.Value.Should().BeOfType<Dictionary<string, object?>>().Subject;
+        detached["plan"] = "free";
+
+        ((JObject)prerequisite.Variations["object"].Value!)["plan"]!.Value<string>().Should().Be("paid");
+    }
+
+    [Fact]
+    public void ReturnedBatchOmitsJsonEvaluationValueInsteadOfTruncatingIt()
+    {
+        var oversized = new JObject();
+        for (var i = 0; i < 129; i++)
+        {
+            oversized["field-" + i] = i;
+        }
+
+        var prerequisite = new Flag
+        {
+            Key = "prerequisite",
+            Enabled = true,
+            VariationType = ValueType.Json,
+            Variations = new Dictionary<string, Variant>
+            {
+                ["object"] = new("object", null) { Value = oversized },
+            },
+            Allocations = [Allocation("prerequisite", null, "object")],
+        };
+        var config = Configuration(
+            prerequisite,
+            DependentFlag("root", Allocation("root", [Dependency("prerequisite", "object")], "on")));
+
+        var trace = Evaluator(config).EvaluateWithTrace("root", ValueType.String, "fallback", new EvaluationContext("subject"));
+        var dependency = trace.DependencyEvaluations.Should().ContainSingle().Subject.Evaluation;
+
+        dependency.Value.Should().BeNull();
+        dependency.Reason.Should().NotBe(EvaluationReason.Error);
+        oversized.Should().HaveCount(129);
+    }
+
+    [Fact]
     public void ConditionSerializationPreservesTheSelectedSourcePresence()
     {
         var attribute = new ConditionConfiguration { Attribute = "plan", Operator = ConditionOperator.ONE_OF, Value = new[] { "paid" } };
@@ -374,6 +436,7 @@ public class FeatureFlagsDependentFlagTests
 
         cycleResult.Reason.Should().Be(EvaluationReason.Error);
         cycleResult.Error.Should().Be("GENERAL");
+        cycleResult.FlagMetadata!["message"].Should().Be("prerequisite flag \"a\" failed: flag dependency cycle detected");
         cycleTrace.DependencyEvaluations.Should().ContainSingle().Which.Evaluation.FlagKey.Should().Be("b");
         cycleTrace.DependencyExposures.Should().BeEmpty();
 

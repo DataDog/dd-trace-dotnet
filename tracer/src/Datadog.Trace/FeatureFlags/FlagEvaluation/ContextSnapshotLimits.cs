@@ -11,7 +11,4 @@ internal static class ContextSnapshotLimits
 {
     public const int Fields = 256;
     public const int TextLength = 256;
-    public const int ContainerItems = 256;
-    public const int Depth = 4;
-    public const int Visits = 1_280;
 }

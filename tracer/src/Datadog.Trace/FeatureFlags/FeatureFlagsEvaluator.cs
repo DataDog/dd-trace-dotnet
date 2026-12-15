@@ -40,6 +40,7 @@ namespace Datadog.Trace.FeatureFlags
         // A newer configuration can name destinations this SDK does not know; warn once per name,
         // not per evaluation, and stop after this many distinct names.
         private const int MaxWarnedDestinations = 64;
+        [TestingAndPrivateOnly]
         internal const int DefaultMaxDependencyDepth = 10;
 
         private static readonly ConcurrentDictionary<string, byte> WarnedDestinations = new(StringComparer.Ordinal);
@@ -315,7 +316,7 @@ namespace Datadog.Trace.FeatureFlags
             catch (DependencyGraphException ex)
             {
                 var errorCode = ex.OriginFlagKey is not null && ex.OriginFlagKey != flagKey ? "GENERAL" : ex.ErrorCode;
-                return CompleteError(Error(flagKey, defaultValue, errorCode, ex.Message, consent));
+                return CompleteError(Error(flagKey, defaultValue, errorCode, ex.RootMessage, consent));
             }
             catch (FormatException ex)
             {
@@ -1381,7 +1382,7 @@ namespace Datadog.Trace.FeatureFlags
                 catch (DependencyGraphException ex)
                 {
                     var errorCode = ex.OriginFlagKey is not null && ex.OriginFlagKey != flagKey ? "GENERAL" : ex.ErrorCode;
-                    var failed = Error(flagKey, defaultValue, errorCode, ex.Message, _consent);
+                    var failed = Error(flagKey, defaultValue, errorCode, ex.MessageFor(flagKey), _consent);
                     EmitEvaluation(failed);
                     throw;
                 }
@@ -1595,6 +1596,16 @@ namespace Datadog.Trace.FeatureFlags
             public string ErrorCode { get; } = errorCode;
 
             public string? OriginFlagKey { get; } = originFlagKey;
+
+            public string RootMessage
+                => OriginFlagKey is not null
+                       ? $"prerequisite flag \"{OriginFlagKey}\" failed: {Message}"
+                       : Message;
+
+            public string MessageFor(string flagKey)
+                => OriginFlagKey is not null && OriginFlagKey != flagKey
+                       ? $"prerequisite flag \"{OriginFlagKey}\" failed: {Message}"
+                       : Message;
         }
     }
 }

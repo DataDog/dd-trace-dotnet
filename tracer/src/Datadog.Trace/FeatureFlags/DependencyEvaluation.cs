@@ -69,12 +69,14 @@ internal sealed class DependencyEvaluation(Evaluation evaluation)
     {
         if (remainingNodes-- <= 0 || depth >= 16)
         {
-            return null;
+            throw new InvalidOperationException("The dependency evaluation value exceeds the detachment limits.");
         }
 
         return value switch
         {
             null or string or bool or byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal => value,
+            Dictionary<string, object?> dictionary => DetachDictionary(dictionary, depth, ref remainingNodes),
+            object?[] array => DetachArray(array, depth, ref remainingNodes),
             JValue token => DetachValue(token.Value, depth + 1, ref remainingNodes),
             JObject token => DetachObject(token, depth, ref remainingNodes),
             JArray token => DetachArray(token, depth, ref remainingNodes),
@@ -84,12 +86,17 @@ internal sealed class DependencyEvaluation(Evaluation evaluation)
 
     private static Dictionary<string, object?> DetachObject(JObject value, int depth, ref int remainingNodes)
     {
+        if (value.Count > 128)
+        {
+            throw new InvalidOperationException("The dependency evaluation value exceeds the detachment limits.");
+        }
+
         var detached = new Dictionary<string, object?>();
         foreach (var property in value.Properties())
         {
-            if (detached.Count >= 128 || remainingNodes <= 0 || property.Name.Length > 2_048)
+            if (property.Name.Length > 2_048)
             {
-                break;
+                throw new InvalidOperationException("The dependency evaluation value exceeds the detachment limits.");
             }
 
             detached[property.Name] = DetachValue(property.Value, depth + 1, ref remainingNodes);
@@ -98,11 +105,52 @@ internal sealed class DependencyEvaluation(Evaluation evaluation)
         return detached;
     }
 
+    private static Dictionary<string, object?> DetachDictionary(Dictionary<string, object?> value, int depth, ref int remainingNodes)
+    {
+        if (value.Count > 128)
+        {
+            throw new InvalidOperationException("The dependency evaluation value exceeds the detachment limits.");
+        }
+
+        var detached = new Dictionary<string, object?>();
+        foreach (var property in value)
+        {
+            if (property.Key.Length > 2_048)
+            {
+                throw new InvalidOperationException("The dependency evaluation value exceeds the detachment limits.");
+            }
+
+            detached[property.Key] = DetachValue(property.Value, depth + 1, ref remainingNodes);
+        }
+
+        return detached;
+    }
+
     private static object?[] DetachArray(JArray value, int depth, ref int remainingNodes)
     {
-        var count = Math.Min(value.Count, 128);
-        var detached = new object?[count];
-        for (var i = 0; i < count && remainingNodes > 0; i++)
+        if (value.Count > 128)
+        {
+            throw new InvalidOperationException("The dependency evaluation value exceeds the detachment limits.");
+        }
+
+        var detached = new object?[value.Count];
+        for (var i = 0; i < value.Count; i++)
+        {
+            detached[i] = DetachValue(value[i], depth + 1, ref remainingNodes);
+        }
+
+        return detached;
+    }
+
+    private static object?[] DetachArray(object?[] value, int depth, ref int remainingNodes)
+    {
+        if (value.Length > 128)
+        {
+            throw new InvalidOperationException("The dependency evaluation value exceeds the detachment limits.");
+        }
+
+        var detached = new object?[value.Length];
+        for (var i = 0; i < value.Length; i++)
         {
             detached[i] = DetachValue(value[i], depth + 1, ref remainingNodes);
         }
