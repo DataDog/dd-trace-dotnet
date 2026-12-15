@@ -6363,6 +6363,20 @@ namespace Datadog.Trace.Tests.Debugger
                 yield return Keyed<IComparable<int>>(42);
             }
 
+            // Keys named like the keyword by the invariant culture or by the current one. The last value is the key as
+            // the dump prints it, in the current culture.
+            public static IEnumerable<object[]> KeysNamedLikeAKeyword()
+            {
+                var commaDecimal = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+                commaDecimal.NumberFormat.NumberDecimalSeparator = ",";
+                var dayFirst = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+                dayFirst.DateTimeFormat.ShortDatePattern = "dd/MM/yyyy";
+
+                yield return [commaDecimal, "1.5", .. Keyed(1.5m), "1,5"];
+                yield return [commaDecimal, "1.5", .. Keyed(1.5d), "1,5"];
+                yield return [dayFirst, "31/12/2020 00:00:00", .. Keyed(new DateTime(2020, 12, 31)), "31/12/2020 00:00:00"];
+            }
+
             public static IEnumerable<object[]> DateKeys()
             {
                 yield return [.. Keyed(new DateTime(1800, 1, 1)), "01/01/1800 00:00:00"];
@@ -6637,21 +6651,19 @@ namespace Datadog.Trace.Tests.Debugger
                 result.Template.Should().Be("value=" + Redacted);
             }
 
-            // Keywords are configured as the invariant culture prints a key, so a lookup and a dump match that name.
-            [Fact]
-            public void ProbeExpressionEvaluator_KeyNamedByTheInvariantCulture_IsRedactedInLookupsAndDumps()
+            [Theory]
+            [MemberData(nameof(KeysNamedLikeAKeyword))]
+            public void ProbeExpressionEvaluator_KeyNamedLikeAKeywordInEitherCulture_IsRedactedInLookupsAndDumps(CultureInfo culture, string keyword, object dictionary, object keyHolder, string printedKey)
             {
-                Redaction.Instance.SetConfig(["1.5"], [], []);
-                var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
-                culture.NumberFormat.NumberDecimalSeparator = ",";
+                Redaction.Instance.SetConfig([keyword], [], []);
                 var scopeMembers = CreateScopeMembers();
-                AddLocal(scopeMembers, "DecimalKeyDictionaryLocal", new Dictionary<decimal, string> { { 1.5m, Secret } });
-                AddLocal(scopeMembers, "KeyHolderLocal", new KeyHolder<decimal> { Key = 1.5m });
-                var indexed = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""DecimalKeyDictionaryLocal""},{""getmember"":[{""ref"":""KeyHolderLocal""},""Key""]}]}", condition: null);
-                var dumped = _tests.CreateTemplateEvaluator(@"{""ref"":""DecimalKeyDictionaryLocal""}", condition: null);
+                AddLocal(scopeMembers, "KeyedDictionaryLocal", dictionary);
+                AddLocal(scopeMembers, "KeyHolderLocal", keyHolder);
+                var indexed = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""KeyedDictionaryLocal""},{""getmember"":[{""ref"":""KeyHolderLocal""},""Key""]}]}", condition: null);
+                var dumped = _tests.CreateTemplateEvaluator(@"{""ref"":""KeyedDictionaryLocal""}", condition: null);
 
                 EvaluateInCulture(culture, indexed, scopeMembers).Template.Should().Be("value=" + Redacted);
-                EvaluateInCulture(culture, dumped, scopeMembers).Template.Should().Be("value={[1,5, " + Redacted + "]}");
+                EvaluateInCulture(culture, dumped, scopeMembers).Template.Should().Be("value={[" + printedKey + ", " + Redacted + "]}");
             }
 
             // The key check doesn't change the lookup: a null key still fails it, and a missing key still reads nothing.
