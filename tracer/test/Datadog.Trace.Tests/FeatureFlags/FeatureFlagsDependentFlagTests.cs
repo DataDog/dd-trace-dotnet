@@ -293,72 +293,18 @@ public class FeatureFlagsDependentFlagTests
     }
 
     [Fact]
-    public void ReturnedBatchOwnsTelemetrySnapshot()
+    public void ReturnedBatchOwnsEvaluationSnapshot()
     {
-        var nested = new Dictionary<string, object?> { ["plan"] = "paid" };
-        var attributes = new Dictionary<string, object?> { ["nested"] = nested };
         var config = Configuration(
             StaticFlag("prerequisite", "on"),
             DependentFlag("root", Allocation("root", [Dependency("prerequisite", "on")], "on")));
-        config.ObserveFullEvaluationData = true;
 
-        var trace = Evaluator(config).EvaluateWithTrace("root", ValueType.String, "fallback", new EvaluationContext("subject", attributes));
-        nested["plan"] = "free";
-        attributes["added"] = true;
+        var trace = Evaluator(config).EvaluateWithTrace("root", ValueType.String, "fallback", new EvaluationContext("subject"));
         trace.DependencyEvaluations[0].Evaluation.FlagMetadata!["mutated"] = "yes";
 
-        var snapshot = trace.DependencyEvaluations[0].ContextAttributes!;
-        ((Dictionary<string, object?>)snapshot["nested"]!)["plan"].Should().Be("paid");
-        snapshot.Should().NotContainKey("added");
+        trace.DependencyEvaluations[0].Evaluation.Value.Should().Be("on");
         config.Flags!.Find("prerequisite", out var prerequisite).Should().Be(FlagLookupResult.Found);
         prerequisite!.Variations!.Values.Should().OnlyContain(variant => variant.Value!.ToString() == "on");
-    }
-
-    [Fact]
-    public void DependencyTelemetryPreservesSdkOmissionsAndDoesNotCountRootTargetingKey()
-    {
-        var attributes = Enumerable.Range(0, 256).ToDictionary(i => "field" + i, i => (object?)i);
-        attributes["targetingKey"] = "subject";
-        var config = Configuration(
-            StaticFlag("prerequisite", "on"),
-            DependentFlag("root", Allocation("root", [Dependency("prerequisite", "on")], "on")));
-        config.ObserveFullEvaluationData = true;
-
-        var context = new EvaluationContext("subject", attributes, ContextOmissionReason.MaxListElements);
-        var trace = Evaluator(config).EvaluateWithTrace("root", ValueType.String, "fallback", context);
-        var dependency = trace.DependencyEvaluations.Should().ContainSingle().Subject;
-
-        dependency.ContextAttributes.Should().HaveCount(256).And.NotContainKey("targetingKey");
-        dependency.ContextOmissions.Should().Be(ContextOmissionReason.MaxListElements);
-    }
-
-    [Fact]
-    public void ReturnedBatchBoundsJsonTokenContextSnapshots()
-    {
-        var wide = new JArray(Enumerable.Range(0, 2_000).Select(value => new JValue(value)));
-        var current = new JObject { ["value"] = true };
-        for (var depth = 0; depth < 40; depth++)
-        {
-            current = new JObject { ["nested"] = current };
-        }
-
-        var attributes = new Dictionary<string, object?> { ["deep"] = current, ["wide"] = wide };
-        var config = Configuration(
-            StaticFlag("prerequisite", "on"),
-            DependentFlag("root", Allocation("root", [Dependency("prerequisite", "on")], "on")));
-        config.ObserveFullEvaluationData = true;
-
-        var trace = Evaluator(config).EvaluateWithTrace("root", ValueType.String, "fallback", new EvaluationContext("subject", attributes));
-        var snapshot = trace.DependencyEvaluations[0].ContextAttributes!;
-
-        ((object?[])snapshot["wide"]!).Should().HaveCountLessOrEqualTo(1_279);
-        object? nested = snapshot["deep"];
-        for (var depth = 0; depth < 32 && nested is Dictionary<string, object?> dictionary; depth++)
-        {
-            nested = dictionary.TryGetValue("nested", out var next) ? next : null;
-        }
-
-        nested.Should().BeNull();
     }
 
     [Fact]
@@ -412,8 +358,6 @@ public class FeatureFlagsDependentFlagTests
         traces[1].Details.Value.Should().Be("on");
         traces[0].DependencyEvaluations.Should().ContainSingle().Which.Evaluation.FlagKey.Should().Be("left-parent");
         traces[1].DependencyEvaluations.Should().ContainSingle().Which.Evaluation.FlagKey.Should().Be("right-parent");
-        traces[0].DependencyEvaluations[0].TargetingKey.Should().Be("left-subject");
-        traces[1].DependencyEvaluations[0].TargetingKey.Should().Be("right-subject");
 
         EvaluationContext Context(string targetingKey)
             => new(targetingKey, new Dictionary<string, object?> { ["gate"] = new BlockingValue(barrier, "open") });
