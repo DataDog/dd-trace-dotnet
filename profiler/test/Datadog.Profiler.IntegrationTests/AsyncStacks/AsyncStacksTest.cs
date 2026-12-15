@@ -107,12 +107,14 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         {
             var cpuCases = new HashSet<string>();
             var wallCases = new HashSet<string>();
-            var dispatch = new ExpectedFrame("thread pool dispatch", frame => frame.Module == CoreLib && frame.Type == "ThreadPoolWorkQueue" && frame.Function == "Dispatch");
-            // On Linux the sampled stack may go straight from the copy body to the thread pool.
-            // Require a frame below the resumed body so a truncated stack cannot prove caller absence.
-            var copyDispatch = new ExpectedFrame("runtime-async or thread pool dispatch", frame =>
-                dispatch.Matches(frame) ||
-                (frame.Module == CoreLib && frame.Type.Contains("RuntimeAsyncTask", StringComparison.Ordinal) && frame.Function == "DispatchContinuations"));
+            // Every stage checking caller absence resumes from the thread pool. On Linux the sampled
+            // stack may skip DispatchContinuations and go straight to the thread pool. Require() appends
+            // this boundary to the callers whenever an absent list is given, so a truncated stack
+            // cannot prove caller absence.
+            var resumeBoundary = new ExpectedFrame("runtime-async or thread pool dispatch", frame =>
+                frame.Module == CoreLib &&
+                ((frame.Type == "ThreadPoolWorkQueue" && frame.Function == "Dispatch") ||
+                 (frame.Type.Contains("RuntimeAsyncTask", StringComparison.Ordinal) && frame.Function == "DispatchContinuations")));
             var copyBody = new ExpectedFrame("Stream.CopyToAsync body", frame => frame.Module == CoreLib && frame.Type == "Stream" && frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal));
             var gatedLeaf = AsyncBody("GatedLeafAsync", runtimeAsync);
             var gatedMiddle = AsyncBody("GatedMiddleAsync", runtimeAsync);
@@ -124,8 +126,8 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             Require("sync", "SynchronousMarker", [AppFrame("SynchronousLeaf"), AppFrame("SynchronousCaller")]);
             Require("completed", "CompletedMarker", [AsyncBody("CompletedLeafAsync", runtimeAsync), AsyncBody("CompletedMiddleAsync", runtimeAsync), AsyncBody("CompletedOuterAsync", runtimeAsync)]);
             Require("gated", "BeforeGateMarker", [gatedLeaf, gatedMiddle, gatedOuter]);
-            Require("gated", "AfterFirstGateMarker", [gatedLeaf, dispatch], [gatedMiddle, gatedOuter]);
-            Require("gated", "AfterSecondGateMarker", [gatedLeaf, dispatch], [gatedMiddle, gatedOuter]);
+            Require("gated", "AfterFirstGateMarker", [gatedLeaf], [gatedMiddle, gatedOuter]);
+            Require("gated", "AfterSecondGateMarker", [gatedLeaf], [gatedMiddle, gatedOuter]);
             Require("gated", "GatedMiddleMarker", [gatedMiddle]);
             Require("gated", "GatedOuterMarker", [gatedOuter]);
             Require("timer", "TimerMarker", [AsyncBody("TimerAsync", runtimeAsync)]);
@@ -133,20 +135,20 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             Require("task", "TaskAdapterMarker", [AsyncBody("TaskAdapterAsync", runtimeAsync)]);
 
             Require("copy", "BeforeCopyReadMarker", [copyBody, copyEntry]);
-            Require("copy", "SingleWriteMarker", [copyBody, copyDispatch], [copyEntry]);
+            Require("copy", "SingleWriteMarker", [copyBody], [copyEntry]);
             Require("copy", "SingleCopyReturnedMarker", [copyEntry]);
 
             // Both occurrences of the same BCL body must be present in one stack, on opposite
             // sides of the bridge; separate samples or the two native variants don't count.
             Require("nested-copy", NestedCopyReadMarker, [copyBody, bridge, copyBody, nestedEntry]);
-            Require("nested-copy", "InnerWriteMarker", [copyBody, copyDispatch], [bridge, nestedEntry]);
+            Require("nested-copy", "InnerWriteMarker", [copyBody], [bridge, nestedEntry]);
             Require("nested-copy", "BridgeReturnedMarker", [bridge]);
-            Require("nested-copy", "OuterWriteMarker", [copyBody, copyDispatch], [nestedEntry]);
+            Require("nested-copy", "OuterWriteMarker", [copyBody], [nestedEntry]);
             Require("nested-copy", "NestedCopyReturnedMarker", [nestedEntry]);
 
             var completionDriver = AppFrame("CompleteAndWait");
             Require("completion", "InlineCompletionMarker", [AsyncBody("ObserveCompletionAsync", runtimeAsync), completionDriver]);
-            Require("completion", "QueuedCompletionMarker", [AsyncBody("ObserveCompletionAsync", runtimeAsync), dispatch], [completionDriver]);
+            Require("completion", "QueuedCompletionMarker", [AsyncBody("ObserveCompletionAsync", runtimeAsync)], [completionDriver]);
             Require("outcome", "FaultMarker", [AsyncBody("ObserveOutcomeAsync", runtimeAsync)]);
             Require("outcome", "CancellationMarker", [AsyncBody("ObserveOutcomeAsync", runtimeAsync)]);
 
@@ -195,6 +197,11 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             void Require(string caseName, string marker, ExpectedFrame[] callers, ExpectedFrame[] absent = null)
             {
                 Assert.True(managedStacks.TryGetValue((caseName, marker), out var captured), $"No live StackTrace for {caseName}/{marker}.");
+                if (absent is not null)
+                {
+                    callers = [.. callers, resumeBoundary];
+                }
+
                 // A previous case can resume the harness inline. Its completing frames below
                 // RunAsync are not callers of this case and can differ between passes.
                 var comparable = captured.TakeWhile(frame => !IsHarness(frame))
