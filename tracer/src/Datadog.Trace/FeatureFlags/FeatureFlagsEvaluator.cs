@@ -644,7 +644,7 @@ namespace Datadog.Trace.FeatureFlags
 
                 var configured = (configuredToken as JValue)?.Value;
 
-                if (configured is null or bool or string || configured is not IConvertible)
+                if (configured is null or bool or string or not IConvertible)
                 {
                     throw new FormatException("maxDependencyDepth must be an integer from 0 through 255");
                 }
