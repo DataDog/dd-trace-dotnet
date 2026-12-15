@@ -712,13 +712,14 @@ internal partial class ProbeExpressionParser<T>
     private RedactionGuardScope EnterPredicateRedactionGuardScope(ParameterExpression item)
     {
         var outerScope = _predicateRedactionGuardScope;
-        _predicateRedactionGuardScope = new RedactionGuardScope(CurrentRedactionGuardScope, item, _evaluationBudgetParameterExpression);
+        _predicateRedactionGuardScope = new RedactionGuardScope(CurrentRedactionGuardScope, item, evaluationBudget: null);
         return outerScope;
     }
 
     // Declares the predicate's guard variables in a block that resets their checks on every item: a block that a loop
     // re-enters keeps its variables' values. An item for which a check of this block found a redacted value doesn't
-    // match, even when an operator such as not inverted the redacted default.
+    // match, even when an operator such as not inverted the redacted default. The block marks the evaluation budget for
+    // that item after the predicate returns, so a predicate that throws marks nothing.
     private Expression ScopePredicateRedactionGuards(Expression predicate)
     {
         var scope = _predicateRedactionGuardScope;
@@ -729,8 +730,20 @@ internal partial class ProbeExpressionParser<T>
 
         List<Expression> expressions = [];
         scope.AddResets(expressions);
-        expressions.Add(predicate.Type == typeof(bool) ? Expression.AndAlso(predicate, Expression.Not(scope.AnyCheckRedacted())) : predicate);
-        return Expression.Block(scope.Variables, expressions);
+        if (predicate.Type != typeof(bool))
+        {
+            expressions.Add(predicate);
+            return Expression.Block(scope.Variables, expressions);
+        }
+
+        var matches = Expression.Variable(typeof(bool), "$dd_el_matches");
+        expressions.Add(Expression.Assign(matches, predicate));
+        expressions.Add(
+            Expression.Condition(
+                scope.AnyCheckRedacted(),
+                Expression.Block(Expression.Call(MarkSkippedItemMethod, _evaluationBudgetParameterExpression), Expression.Constant(false)),
+                matches));
+        return Expression.Block([.. scope.Variables, matches], expressions);
     }
 
     private void ExitPredicateRedactionGuardScope(RedactionGuardScope outerScope)
@@ -799,15 +812,17 @@ internal partial class ProbeExpressionParser<T>
         }
 
         // Wraps a check so it runs once per entry of the block: consumers are nested, and and/or short-circuits, so which
-        // guard runs first isn't known at compile time. A redaction marks the evaluation budget: the evaluator reports one
-        // in the root block as an error, and logs one in a predicate's block.
+        // guard runs first isn't known at compile time. Only a redaction in the root block is reported, through the
+        // evaluation budget.
         internal BinaryExpression MemoizeCheck(Expression check)
         {
             var state = DeclareVariable(typeof(int), ProbeExpressionParserHelper.RedactionCheckStateVariableName);
             _checkStates.Add(state);
-            var redacted = Expression.Block(
-                Expression.Call(Parent is null ? MarkRuntimeRedactionMethod : MarkSkippedItemMethod, _evaluationBudget),
-                Expression.Constant(CheckedRedacted));
+            Expression redacted = Expression.Constant(CheckedRedacted);
+            if (_evaluationBudget is not null)
+            {
+                redacted = Expression.Block(Expression.Call(MarkRuntimeRedactionMethod, _evaluationBudget), redacted);
+            }
 
             return Expression.Equal(
                 Expression.Condition(

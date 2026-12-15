@@ -29,7 +29,8 @@ internal struct EvaluationBudget
     // expression already receives the budget by reference.
     private bool _hasRuntimeRedaction;
 
-    // Set only when a guard in a predicate's block redacts a value, so a probe that redacts nothing pays no store.
+    // Set only when a predicate rejects an item because a check of its block redacted a value, so a probe that redacts
+    // nothing pays no store.
     private bool _hasSkippedItem;
 
     private EvaluationBudget(long deadlineTimestamp, int budgetMilliseconds)
