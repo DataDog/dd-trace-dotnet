@@ -120,6 +120,15 @@ namespace Datadog.Trace.Coverage.Collector
                     return;
                 }
 
+                // The settings filter only needs the file name, so it applies before anything that can fail, such as reading
+                // the assembly, its symbols, the .snk file or the tracer assembly, and an excluded assembly is never recorded
+                // as one that couldn't be rewritten.
+                if (FiltersHelper.FilteredByAssemblyAndType(_assemblyFilePath, null, _settings.ExcludeFilters))
+                {
+                    _logger.Debug($"Assembly: {FilePath}, ignored by settings filter.");
+                    return;
+                }
+
                 using var assemblyResolver = new CoverageAssemblyResolver(_logger, _assemblyFilePath);
                 assemblyResolver.AddSearchDirectory(Path.GetDirectoryName(_assemblyFilePath));
                 // An assembly whose symbols don't match it is read without them, so the checks below still skip it when it
@@ -175,15 +184,8 @@ namespace Datadog.Trace.Coverage.Collector
                     }
                 }
 
-                // The settings filter applies before anything that can fail, such as reading the .snk file or the tracer
-                // assembly, so an excluded assembly is never recorded as one that couldn't be rewritten.
                 var module = assemblyDefinition.MainModule;
                 _logger.Debug($"Processing module: {module.Name}");
-                if (FiltersHelper.FilteredByAssemblyAndType(module.FileName, null, _settings.ExcludeFilters))
-                {
-                    _logger.Debug($"Module: {module.FileName}, ignored by settings filter");
-                    return;
-                }
 
                 // Gets the Datadog.Trace target framework
                 var tracerTarget = GetTracerTarget(assemblyDefinition);

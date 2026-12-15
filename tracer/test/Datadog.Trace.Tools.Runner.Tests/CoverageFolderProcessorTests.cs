@@ -211,18 +211,7 @@ public class CoverageFolderProcessorTests
         var settings = new CoverageSettings(configuration.DocumentElement, tracerIsMissing ? Path.Combine(folder.Path, "missing-tracer-home") : string.Empty);
         var logger = new RecordingLogger();
 
-        var processed = CoverageFolderProcessor.ProcessFolder(
-            folder.Path,
-            SearchOption.TopDirectoryOnly,
-            logger,
-            file =>
-            {
-                var processor = new AssemblyProcessor(file, settings, logger);
-                processor.Process();
-                return processor.HasTracerAssemblyCopied;
-            },
-            new RecordingTimer(),
-            out var uninstrumented);
+        var processed = ProcessFolderWithAssemblyProcessor(folder.Path, settings, logger, out var uninstrumented);
 
         if (excluded)
         {
@@ -241,6 +230,66 @@ public class CoverageFolderProcessorTests
             marker!.IsUninstrumented("CoverageRewriterAssembly.dll").Should().BeTrue();
         }
     }
+
+    /// <summary>
+    /// Verifies that an assembly whose symbols stay locked through every attempt is recorded as uninstrumented, unless the
+    /// settings exclude it by name, in which case it's skipped before any file is read.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AssemblyWithLockedSymbolsIsRecordedAsUninstrumentedUnlessExcluded(bool excluded)
+    {
+        using var folder = AssemblyFolder.Create();
+        var assemblyPath = folder.GetAssemblyPath("CoverageRewriterAssembly");
+        File.Copy("CoverageRewriterAssembly.dll", assemblyPath);
+        File.Copy("CoverageRewriterAssembly.pdb", Path.ChangeExtension(assemblyPath, ".pdb"));
+        var configuration = new XmlDocument();
+        configuration.LoadXml(excluded ? "<Configuration><Exclude>[CoverageRewriterAssembly]*</Exclude></Configuration>" : "<Configuration />");
+        var settings = new CoverageSettings(configuration.DocumentElement, string.Empty);
+        var logger = new RecordingLogger();
+
+        int processed;
+        int uninstrumented;
+        using (new FileStream(Path.ChangeExtension(assemblyPath, ".pdb"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            processed = ProcessFolderWithAssemblyProcessor(folder.Path, settings, logger, out uninstrumented);
+        }
+
+        if (excluded)
+        {
+            processed.Should().Be(1);
+            uninstrumented.Should().Be(0);
+            logger.Errors.Should().BeEmpty();
+            CoverageRewriteMarker.Read(folder.Path).Should().BeNull();
+        }
+        else
+        {
+            // Also proves that the lock blocks reads on this platform, so the excluded case can't pass by accident.
+            processed.Should().Be(0);
+            uninstrumented.Should().Be(1);
+            logger.Errors.Should().ContainSingle()
+                  .Which.Should().BeOfType<AggregateException>()
+                  .Which.InnerExceptions.Should().HaveCount(4).And.AllBeAssignableTo<IOException>();
+            var marker = CoverageRewriteMarker.Read(folder.Path);
+            marker.Should().NotBeNull();
+            marker!.IsUninstrumented("CoverageRewriterAssembly.dll").Should().BeTrue();
+        }
+    }
+
+    private static int ProcessFolderWithAssemblyProcessor(string folder, CoverageSettings settings, RecordingLogger logger, out int uninstrumented)
+        => CoverageFolderProcessor.ProcessFolder(
+            folder,
+            SearchOption.TopDirectoryOnly,
+            logger,
+            file =>
+            {
+                var processor = new AssemblyProcessor(file, settings, logger);
+                processor.Process();
+                return processor.HasTracerAssemblyCopied;
+            },
+            new RecordingTimer(),
+            out uninstrumented);
 
     /// <summary>
     /// Records the waits instead of blocking, and advances its elapsed time by them.
