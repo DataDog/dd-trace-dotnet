@@ -26,6 +26,7 @@ internal static partial class ConfigurationKeys
         /// <summary>
         /// Configuration key for the time to wait between checking for batches
         /// Default value is <c>2</c>s.
+        /// Takes precedence over <see cref="ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs"/> when OTLP logs are enabled.
         /// </summary>
         public const string BatchPeriodSeconds = "DD_LOGS_DIRECT_SUBMISSION_BATCH_PERIOD_SECONDS";
 

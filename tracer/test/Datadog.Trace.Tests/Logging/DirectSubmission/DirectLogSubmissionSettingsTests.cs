@@ -8,10 +8,13 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Linq;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Logging.DirectSubmission;
 using Datadog.Trace.PlatformHelpers;
+using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.TestHelpers;
+using Datadog.Trace.Tests.Configuration;
 using FluentAssertions;
 using FluentAssertions.Execution;
 using Xunit;
@@ -114,7 +117,7 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
             }
 
             var source = CreateConfigurationSource((ConfigurationKeys.DirectLogSubmission.Host, value));
-            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance);
+            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance, otlpLogsEnabled: false, otlpLogsExportEnabled: false, new OverrideErrorLog());
 
             settings.Host.Should().Be(expected);
         }
@@ -124,7 +127,7 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
         public void DirectLogSubmissionSource(string value, string expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.DirectLogSubmission.Source, value));
-            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance);
+            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance, otlpLogsEnabled: false, otlpLogsExportEnabled: false, new OverrideErrorLog());
 
             settings.Source.Should().Be(expected);
         }
@@ -136,7 +139,7 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
         public void DirectLogSubmissionMinimumLevel(string value, object expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.DirectLogSubmission.MinimumLevel, value));
-            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance);
+            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance, otlpLogsEnabled: false, otlpLogsExportEnabled: false, new OverrideErrorLog());
 
             settings.MinimumLevel.Should().Be((DirectSubmissionLogLevel)expected);
         }
@@ -149,7 +152,7 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
         public void DirectLogSubmissionEnabledIntegrations(string value, string[] expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.DirectLogSubmission.EnabledIntegrations, value));
-            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance);
+            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance, otlpLogsEnabled: false, otlpLogsExportEnabled: false, new OverrideErrorLog());
 
             settings.EnabledIntegrationNames.Should().BeEquivalentTo(expected);
         }
@@ -164,7 +167,7 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
         public void DirectLogSubmissionBatchSizeLimit(string value, int expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.DirectLogSubmission.BatchSizeLimit, value));
-            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance);
+            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance, otlpLogsEnabled: false, otlpLogsExportEnabled: false, new OverrideErrorLog());
 
             settings.BatchSizeLimit.Should().Be(expected);
         }
@@ -179,7 +182,7 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
         public void DirectLogSubmissionQueueSizeLimit(string value, int expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.DirectLogSubmission.QueueSizeLimit, value));
-            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance);
+            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance, otlpLogsEnabled: false, otlpLogsExportEnabled: false, new OverrideErrorLog());
 
             settings.QueueSizeLimit.Should().Be(expected);
         }
@@ -194,7 +197,7 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
         public void DirectLogSubmissionBatchPeriod(string value, int expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds, value));
-            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance);
+            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance, otlpLogsEnabled: false, otlpLogsExportEnabled: false, new OverrideErrorLog());
 
             settings.BatchPeriod.Should().Be(TimeSpan.FromSeconds(expected));
         }
@@ -204,7 +207,7 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
         public void ApiKey(string value, string expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.ApiKey, value));
-            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance);
+            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance, otlpLogsEnabled: false, otlpLogsExportEnabled: false, new OverrideErrorLog());
 
             settings.ApiKey.Should().Be(expected);
         }
@@ -378,5 +381,123 @@ namespace Datadog.Trace.Tests.Logging.DirectSubmission
             tracerSettings.LogSubmissionSettings.IsEnabled.Should().Be(directLogSubmissionEnabled);
             tracerSettings.Manager.InitialMutableSettings.LogsInjectionEnabled.Should().Be(logsInjectionEnabled);
         }
+
+        [Theory]
+        [InlineData("17", null, 17)]
+        [InlineData(null, null, DirectLogSubmissionSettings.OtlpBatchPeriodMs)]
+        [InlineData("", null, DirectLogSubmissionSettings.OtlpBatchPeriodMs)]
+        [InlineData("0", null, DirectLogSubmissionSettings.OtlpBatchPeriodMs)]
+        [InlineData("-1", null, DirectLogSubmissionSettings.OtlpBatchPeriodMs)]
+        [InlineData("abc", null, DirectLogSubmissionSettings.OtlpBatchPeriodMs)]
+        [InlineData("500", "2", 2000)]
+        [InlineData("500", "0", DirectLogSubmissionSettings.OtlpBatchPeriodMs)]
+        public void OtlpScheduleDelay(string otel, string dd, int expectedMs)
+        {
+            var settings = OtlpEnabled(
+                (ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs, otel),
+                (ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds, dd));
+
+            settings.BatchPeriod.Should().Be(TimeSpan.FromMilliseconds(expectedMs));
+        }
+
+        [Fact]
+        public void OtlpScheduleDelayZero_LogsInvalidConfiguration()
+        {
+            var errorLog = new OverrideErrorLog();
+            OtlpEnabled(errorLog, (ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs, "0"));
+
+            errorLog.ShouldHaveExpectedOtelMetric(
+                Count.OpenTelemetryConfigInvalid,
+                ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs.ToLowerInvariant(),
+                ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds.ToLowerInvariant());
+        }
+
+        [Theory]
+        [InlineData(ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs, ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds)]
+        public void OtlpDuplicateKeysLogHiddenMetric(string otelKey, string datadogKey)
+        {
+            var errorLog = new OverrideErrorLog();
+            OtlpEnabled(errorLog, (otelKey, "64"), (datadogKey, "8"));
+
+            errorLog.ShouldHaveExpectedOtelMetric(
+                Count.OpenTelemetryConfigHiddenByDatadogConfig,
+                otelKey.ToLowerInvariant(),
+                datadogKey.ToLowerInvariant());
+        }
+
+        [Fact]
+        public void OtlpScheduleDelayInvalidDatadogAndValidOtel_LogsHiddenMetric()
+        {
+            var errorLog = new OverrideErrorLog();
+            OtlpEnabled(
+                errorLog,
+                (ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs, "500"),
+                (ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds, "0"));
+
+            errorLog.ShouldHaveExpectedOtelMetric(
+                Count.OpenTelemetryConfigHiddenByDatadogConfig,
+                ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs.ToLowerInvariant(),
+                ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds.ToLowerInvariant());
+        }
+
+        [Fact]
+        public void OtlpScheduleDelayDefault_IsRecordedUnderDatadogKey()
+        {
+            var telemetry = new ConfigurationTelemetry();
+
+            _ = new DirectLogSubmissionSettings(CreateConfigurationSource(), telemetry, otlpLogsEnabled: true, otlpLogsExportEnabled: true, new OverrideErrorLog());
+
+            telemetry.GetQueueForTesting()
+                     .Where(x => x.Key is ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds or ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs)
+                     .Select(x => (x.Key, x.IntValue, x.Origin))
+                     .Should()
+                     .Equal((ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds, (int?)1, ConfigurationOrigins.Default));
+        }
+
+        [Fact]
+        public void OtelKeysIgnoredWhenOtlpDisabled()
+        {
+            var source = CreateConfigurationSource(
+                (ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs, "17"));
+            var telemetry = new ConfigurationTelemetry();
+
+            var settings = new DirectLogSubmissionSettings(source, telemetry, otlpLogsEnabled: false, otlpLogsExportEnabled: false, new OverrideErrorLog());
+
+            using var scope = new AssertionScope();
+            settings.BatchPeriod.Should().Be(TimeSpan.FromSeconds(DirectLogSubmissionSettings.DatadogDefaultBatchPeriodSeconds));
+            telemetry.GetQueueForTesting().Select(x => x.Key).Should().NotContain(
+                [
+                    ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs,
+                ]);
+        }
+
+        [Fact]
+        public void OtelKeysIgnoredWhenOtlpExportUnavailable()
+        {
+            var source = CreateConfigurationSource(
+                (ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs, "17"));
+
+            var settings = new DirectLogSubmissionSettings(source, NullConfigurationTelemetry.Instance, otlpLogsEnabled: true, otlpLogsExportEnabled: false, new OverrideErrorLog());
+
+            using var scope = new AssertionScope();
+            settings.BatchPeriod.Should().Be(TimeSpan.FromSeconds(DirectLogSubmissionSettings.DatadogDefaultBatchPeriodSeconds));
+        }
+
+        [Theory]
+        [InlineData(ConfigurationKeys.OpenTelemetry.BlrpScheduleDelayMs, "17", 17, 1000)]
+        [InlineData(ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds, "5", 5000, 5000)]
+        public void CreateBatchingSinkOptions_CircuitBreakPeriod(string key, string value, int expectedPeriodMs, int expectedCircuitBreakPeriodMs)
+        {
+            var options = OtlpEnabled((key, value)).CreateBatchingSinkOptions();
+
+            options.Period.Should().Be(TimeSpan.FromMilliseconds(expectedPeriodMs));
+            options.CircuitBreakPeriod.Should().Be(TimeSpan.FromMilliseconds(expectedCircuitBreakPeriodMs));
+        }
+
+        private static DirectLogSubmissionSettings OtlpEnabled(params (string Key, string Value)[] values)
+            => OtlpEnabled(new OverrideErrorLog(), values);
+
+        private static DirectLogSubmissionSettings OtlpEnabled(OverrideErrorLog errorLog, params (string Key, string Value)[] values)
+            => new(CreateConfigurationSource(values), NullConfigurationTelemetry.Instance, otlpLogsEnabled: true, otlpLogsExportEnabled: true, errorLog);
     }
 }
