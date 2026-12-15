@@ -5394,12 +5394,23 @@ namespace Datadog.Trace.Tests.Debugger
                 yield return [CredentialKind.Password, Redacted];
                 yield return [new StringBuilder("password"), Redacted];
 
-                // A number is never matched as a keyword, and a key unsafe to ToString is redacted only by its type.
+                // With only the default keywords, a number is never matched by name. A key unsafe to ToString is
+                // redacted only by its type.
                 yield return [42, "found"];
                 yield return [new ThrowsOnToStringKey(), "found"];
 
                 // A key of a redacted runtime type isn't matched by the key check: the key's own guard redacts the lookup.
                 yield return [new SecureString(), Redacted];
+            }
+
+            // Keys that the added keyword "42" matches by name, including an unnamed enum value.
+            public static IEnumerable<object[]> KeysPrintingAnAddedKeyword()
+            {
+                yield return Keyed(42);
+                yield return Keyed<object>(42);
+                yield return Keyed((CredentialKind)42);
+                yield return Keyed((PlainKind)42);
+                yield return Keyed<IComparable<int>>(42);
             }
 
             public static IEnumerable<object[]> IteratedDictionaries()
@@ -5535,6 +5546,8 @@ namespace Datadog.Trace.Tests.Debugger
             [MemberData(nameof(KeysWithoutRuntimeCheck))]
             public void ProbeExpressionParser_KeyTypeThatCannotBeAKeyword_AddsNoKeyCheck(object dictionary, object keyHolder)
             {
+                // As in production, SetConfig runs, here with no identifiers, so only the default keywords apply.
+                Redaction.Instance.SetConfig([], [], []);
                 var scopeMembers = CreateScopeMembers();
                 AddLocal(scopeMembers, "KeyedDictionaryLocal", dictionary);
                 AddLocal(scopeMembers, "KeyHolderLocal", keyHolder);
@@ -5582,7 +5595,8 @@ namespace Datadog.Trace.Tests.Debugger
                 result.Errors.Should().ContainSingle().Which.Expression.Should().Be(redactedExpression);
             }
 
-            // Decided at compile time: the key is compared with the members named like a keyword, without a runtime call.
+            // Decided at compile time, with only the default keywords: the key is compared with the members named
+            // like a keyword, without a runtime call.
             [Theory]
             [MemberData(nameof(EnumKeys))]
             public void ProbeExpressionEvaluator_EnumKey_IsComparedWithSensitiveMembersWithoutRuntimeCall(object dictionary, object keyHolder, string expected)
@@ -5617,6 +5631,39 @@ namespace Datadog.Trace.Tests.Debugger
                 var counter = KeyCheckCounter.Count(evaluator.CompiledTemplates[1].ParsedExpression);
                 counter.CallsTo(IsRedactedObjectKey).Should().Be(1);
                 counter.CallsTo(IsRedactedStringKey).Should().Be(0);
+            }
+
+            [Theory]
+            [MemberData(nameof(KeysPrintingAnAddedKeyword))]
+            public void ProbeExpressionEvaluator_KeyPrintingAnAddedKeyword_RedactsIteratedAndIndexedValues(object dictionary, object keyHolder)
+            {
+                Redaction.Instance.SetConfig(["42"], [], []);
+                var scopeMembers = CreateScopeMembers();
+                AddLocal(scopeMembers, "KeyedDictionaryLocal", dictionary);
+                AddLocal(scopeMembers, "KeyHolderLocal", keyHolder);
+
+                var iterated = _tests.CreateTemplateEvaluator(@"{""any"":[{""ref"":""KeyedDictionaryLocal""},{""eq"":[""@value"",""found""]}]}", condition: null).Evaluate(scopeMembers);
+                var indexed = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""KeyedDictionaryLocal""},{""getmember"":[{""ref"":""KeyHolderLocal""},""Key""]}]}", condition: null).Evaluate(scopeMembers);
+
+                iterated.Template.Should().Be("value=False");
+                indexed.Template.Should().Be("value=" + Redacted);
+                AssertRedactionError(indexed, isReported: true);
+            }
+
+            // A configured keyword adds a name check to an enum key's member compare, which still redacts an alias
+            // named like a keyword (Token), and the key of an entry read from a list is still read once.
+            [Fact]
+            public void ProbeExpressionEvaluator_EnumKeyWithAConfiguredKeyword_KeepsTheMemberCompareAndReadsTheKeyOnce()
+            {
+                Redaction.Instance.SetConfig(["42"], [], []);
+                CountingList<KeyValuePair<CredentialKind, string>> entries = [new(CredentialKind.Login, Secret)];
+                var scopeMembers = CreateScopeMembers();
+                AddLocal(scopeMembers, "CountedEntriesLocal", new Collection<KeyValuePair<CredentialKind, string>>(entries));
+
+                var result = _tests.CreateTemplateEvaluator(@"{""getmember"":[{""index"":[{""ref"":""CountedEntriesLocal""},0]},""Value""]}", condition: null).Evaluate(scopeMembers);
+
+                result.Template.Should().Be("value=" + Redacted);
+                entries.Reads.Should().Be(1);
             }
 
             // The key check doesn't change the lookup: a null key still fails it, and a missing key still reads nothing.
@@ -5887,7 +5934,8 @@ namespace Datadog.Trace.Tests.Debugger
                 scopeMembers.AddMember(new ScopeMember(name, type ?? value.GetType(), value, ScopeMemberKind.Local));
             }
 
-            // Constant keys, list indexes and keys that can't be a keyword add no runtime key check.
+            // Constant keys, list indexes and, with only the default keywords, keys that can't be a keyword add no
+            // runtime key check.
             private static void AssertNoKeyCheck(Expression expression)
             {
                 var counter = KeyCheckCounter.Count(expression);

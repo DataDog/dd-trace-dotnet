@@ -63,6 +63,10 @@ internal partial class ProbeExpressionParser<T>
         // An enum compared with its members whose names are redacted keywords.
         EnumValue,
 
+        // An enum compared like EnumValue and also matched by the name it prints, which a configured keyword can be,
+        // such as the number of an unnamed value.
+        EnumValueOrName,
+
         // A type that can hold a string, an enum or another type safe to ToString, matched by its runtime value's name.
         ObjectKey
     }
@@ -124,17 +128,19 @@ internal partial class ProbeExpressionParser<T>
         return Redaction.Instance.ShouldRedactDataKey(name, type);
     }
 
-    // Keys of these types are not checked: no default keyword is a number, a bool, a single character, a Guid, a date, a
-    // time span or a version. A configured keyword of that shape is not matched by runtime index keys or iteration keys.
+    // With only the default keywords, keys of these types are not checked: no default keyword is a number, a bool, a
+    // single character, a Guid, a date, a time span or a version. A configured keyword can be, so they are then matched
+    // by name, as dumped keys are.
     private static bool IsUncheckedKeyType(Type type)
     {
-        return type.IsPrimitive ||
-               type == typeof(decimal) ||
-               type == typeof(Guid) ||
-               type == typeof(DateTime) ||
-               type == typeof(DateTimeOffset) ||
-               type == typeof(TimeSpan) ||
-               type == typeof(Version);
+        return !Redaction.Instance.HasConfiguredKeywords &&
+               (type.IsPrimitive ||
+                type == typeof(decimal) ||
+                type == typeof(Guid) ||
+                type == typeof(DateTime) ||
+                type == typeof(DateTimeOffset) ||
+                type == typeof(TimeSpan) ||
+                type == typeof(Version));
     }
 
     // Whether a value of the declared type can be a key that IsRedactedObjectKey matches by name: a string, an enum, or
@@ -142,6 +148,18 @@ internal partial class ProbeExpressionParser<T>
     private static bool CanBeNamedKey(Type declaredType)
     {
         if (declaredType.IsAssignableFrom(typeof(string)) || declaredType.IsAssignableFrom(typeof(Enum)))
+        {
+            return true;
+        }
+
+        // A primitive, a decimal or an allowed type itself.
+        if (Redaction.IsSafeToCallToString(declaredType))
+        {
+            return !IsUncheckedKeyType(declaredType);
+        }
+
+        // An interface can hold a primitive, which a configured keyword can match.
+        if (declaredType.IsInterface && Redaction.Instance.HasConfiguredKeywords)
         {
             return true;
         }
@@ -171,7 +189,8 @@ internal partial class ProbeExpressionParser<T>
         if (type.IsEnum)
         {
             // ToString yields a single name only for a value equal to a member: a [Flags] combination ("A, B") or a
-            // number never matches a keyword. A value with several names is redacted when any of them is a keyword.
+            // number never matches a default keyword. A value with several names is redacted when any of them is a
+            // keyword.
             var names = Enum.GetNames(type);
             var values = Enum.GetValues(type);
             for (var i = 0; i < names.Length; i++)
@@ -186,6 +205,11 @@ internal partial class ProbeExpressionParser<T>
                 {
                     (redactedEnumValues ??= []).Add(value);
                 }
+            }
+
+            if (Redaction.Instance.HasConfiguredKeywords)
+            {
+                return redactedEnumValues is null ? IndexKeyCheck.ObjectKey : IndexKeyCheck.EnumValueOrName;
             }
 
             return redactedEnumValues is null ? IndexKeyCheck.None : IndexKeyCheck.EnumValue;
@@ -213,6 +237,7 @@ internal partial class ProbeExpressionParser<T>
         {
             IndexKeyCheck.StringKey => Expression.Call(IsRedactedStringKeyMethod, key),
             IndexKeyCheck.EnumValue => RedactedEnumValueCheck(key, redactedEnumValues),
+            IndexKeyCheck.EnumValueOrName => Expression.OrElse(RedactedEnumValueCheck(key, redactedEnumValues), CheckKey(key, IndexKeyCheck.ObjectKey, null)),
             IndexKeyCheck.ObjectKey => Expression.Call(IsRedactedObjectKeyMethod, AsObject(key)),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "A key with no check has nothing to check")
         };
@@ -496,8 +521,9 @@ internal partial class ProbeExpressionParser<T>
             {
                 IndexKeyCheck.ObjectKey when Redaction.Instance.CanHaveRedactedRuntimeType(key.Type) => Expression.Call(IsRedactedEntryKeyMethod, AsObject(key)),
 
-                // An enum key compared with several members is read once.
+                // An enum key checked more than once is read once.
                 IndexKeyCheck.EnumValue when redactedEnumValues.Count > 1 => CheckKeyVariable(scope, key, keyKind, redactedEnumValues, out _),
+                IndexKeyCheck.EnumValueOrName => CheckKeyVariable(scope, key, keyKind, redactedEnumValues, out _),
                 _ => CheckKey(key, keyKind, redactedEnumValues)
             };
         }
