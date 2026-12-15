@@ -76,7 +76,7 @@ internal static class FeatureFlagsHelpers
             new ConditionConfiguration { Operator = ConditionOperator.MATCHES, Attribute = "email", Value = "@company\\.com$" },
         };
 
-        var premiumRules = new List<Rule> { new Rule(premiumConditions) };
+        var premiumRules = new List<Rule?> { new Rule(premiumConditions) };
         var premiumSplits = new List<Split> { new Split { Shards = new List<Shard>(), VariationKey = "premium" } };
         var premiumAlloc = new Allocation { Key = "premium-alloc", Rules = premiumRules, Splits = premiumSplits, DoLog = false };
 
@@ -99,7 +99,7 @@ internal static class FeatureFlagsHelpers
             new ConditionConfiguration { Operator = ConditionOperator.GTE, Attribute = "score", Value = 800 },
         };
 
-        var vipRules = new List<Rule> { new Rule(vipConditions) };
+        var vipRules = new List<Rule?> { new Rule(vipConditions) };
         var vipSplits = new List<Split> { new Split { Shards = new List<Shard>(), VariationKey = "vip" } };
         var vipAlloc = new Allocation { Key = "vip-alloc", Rules = vipRules, Splits = vipSplits, DoLog = false };
 
@@ -168,7 +168,7 @@ internal static class FeatureFlagsHelpers
             new ConditionConfiguration { Operator = ConditionOperator.MATCHES, Attribute = "email", Value = "[invalid" },
         };
 
-        var rules = new List<Rule> { new Rule(invalidRegexConditions) };
+        var rules = new List<Rule?> { new Rule(invalidRegexConditions) };
         var splits = new List<Split> { new Split { Shards = new List<Shard>(), VariationKey = "matched" } };
         var alloc = new Allocation { Key = "invalid-regex-alloc", Rules = rules, Splits = splits, DoLog = false };
 

@@ -14,7 +14,7 @@ internal sealed class Allocation
 {
     public string? Key { get; set; }
 
-    public List<Rule>? Rules { get; set; }
+    public List<Rule?>? Rules { get; set; }
 
     public string? StartAt { get; set; }
 
