@@ -11,6 +11,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Reflection.PortableExecutable;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -36,15 +37,15 @@ public sealed class NativeModuleFilterValidator
     private const int MaxSearchResultsWithHeadroom = MaxSearchResults - SearchPageSize;
 
     // nuget.org reserves the System and Microsoft prefixes for these owners, and search matches whole words of package IDs.
-    private static readonly string[] Owners = { "aspnet", "dotnetframework", "Microsoft" };
+    private static readonly string[] Owners = ["aspnet", "dotnetframework", "Microsoft"];
 
     // Applications load assemblies from Dependency packages and, when self-contained, from DotnetPlatform runtime packs.
     // Searching each type separately keeps every query under MaxSearchResults.
-    private static readonly string[] PackageTypes = { "Dependency", "DotnetPlatform" };
+    private static readonly string[] PackageTypes = ["Dependency", "DotnetPlatform"];
 
     // The owner search must find these: no skipped name prefixes Microsoft.AspNet.WebApi.Client, which ships
     // System.Net.Http.Formatting, and only the DotnetPlatform searches return the runtime pack.
-    private static readonly string[] DiscoveryControls = { "Microsoft.AspNet.WebApi.Client", "Microsoft.AspNetCore.App.Runtime.win-x64" };
+    private static readonly string[] DiscoveryControls = ["Microsoft.AspNet.WebApi.Client", "Microsoft.AspNetCore.App.Runtime.win-x64"];
 
     /// <summary>
     /// Scans the latest listed stable version of each major version of the packages that can contain skipped assemblies.
@@ -139,7 +140,7 @@ public sealed class NativeModuleFilterValidator
             throw new Exception($"Native module filter validation failed after scanning {scanned} skipped assemblies. See the errors above.");
         }
 
-        Console.Out.WriteLine($"Native module filter validation passed: none of the {scanned} skipped assemblies in {packageIds.Count} packages derive from or implement a derived or interface integration target");
+        Console.Out.WriteLine($"Native module filter validation passed: none of the {scanned} skipped assemblies in {packageIds.Count} packages defines a type that derives from or implements a derived or interface integration target");
 
         bool IsSkippedAssembly(string path) => IsApplicationAssembly(path) && rules.IsSkipped(Path.GetFileNameWithoutExtension(path));
     }
@@ -228,7 +229,7 @@ public sealed class NativeModuleFilterValidator
                              .Select(major => major.LastOrDefault(leaf => (bool?)leaf["catalogEntry"]["listed"] ?? true) ?? major.Last());
 
         var scanned = 0;
-        var matches = new List<string>();
+        List<string> matches = [];
         foreach (var package in packages)
         {
             var catalogEntry = package["catalogEntry"];
@@ -249,6 +250,12 @@ public sealed class NativeModuleFilterValidator
                 }
 
                 image.Position = 0;
+                if (!IsManagedImage(image))
+                {
+                    continue;
+                }
+
+                image.Position = 0;
                 scanned++;
                 matches.AddRange(GetTypesMatchingTargets(image, targetTypes, targetAssemblies).Select(match => $"{name} {entry.FullName}: {match}"));
             }
@@ -257,26 +264,23 @@ public sealed class NativeModuleFilterValidator
         return (scanned, matches);
     }
 
+    // Native binaries ship next to the managed assemblies. They have no CLI header.
+    private static bool IsManagedImage(Stream image)
+    {
+        using var reader = new PEReader(image, PEStreamOptions.LeaveOpen);
+        return reader.HasMetadata;
+    }
+
+    // A managed image Cecil can't read throws, so its package fails instead of being skipped.
     private static List<string> GetTypesMatchingTargets(Stream image, HashSet<string> targetTypes, HashSet<string> targetAssemblies)
     {
-        ModuleDefinition module;
-        try
-        {
-            module = ModuleDefinition.ReadModule(image);
-        }
-        catch (BadImageFormatException)
-        {
-            // Native binaries ship next to the managed assemblies.
-            return new List<string>();
-        }
-
-        using (module)
+        using (var module = ModuleDefinition.ReadModule(image))
         {
             // The ReJIT preprocessor only matches base types and interfaces in the target assembly itself or in modules that reference it.
             var moduleName = module.Assembly?.Name.Name;
             if (moduleName is null || (!targetAssemblies.Contains(moduleName) && !module.AssemblyReferences.Any(reference => targetAssemblies.Contains(reference.Name))))
             {
-                return new List<string>();
+                return [];
             }
 
             return module.GetTypes()

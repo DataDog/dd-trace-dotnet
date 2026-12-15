@@ -30,9 +30,14 @@ internal sealed class NativeModuleFilterRules
         SkipAssemblyPrefixes = GetStringArray(constants, "skip_assembly_prefixes");
         _includeAssemblies = GetStringArray(constants, "include_assemblies");
 
-        var definitions = CallTargetDefinition.Matches(File.ReadAllText(Path.Combine(nativeSourceDirectory, "Generated", "generated_calltargets.g.cpp")))
-                                              .Cast<Match>()
-                                              .ToList();
+        var callTargets = File.ReadAllText(Path.Combine(nativeSourceDirectory, "Generated", "generated_calltargets.g.cpp"));
+        var definitions = CallTargetDefinition.Matches(callTargets).Cast<Match>().ToList();
+        var rows = Regex.Matches(callTargets, "CallTargetKind::").Count;
+        if (definitions.Count != rows)
+        {
+            throw new InvalidOperationException($"Only {definitions.Count} of the {rows} rows in generated_calltargets.g.cpp parse, so the others' targets would be ignored. Update {nameof(CallTargetDefinition)} for the new row format.");
+        }
+
         var derivedOrInterface = definitions.Where(m => m.Groups["kind"].Value != "Default").ToList();
         TargetAssemblies = new HashSet<string>(definitions.Select(m => m.Groups["assembly"].Value));
         DerivedOrInterfaceTargetTypes = new HashSet<string>(derivedOrInterface.Select(m => $"{m.Groups["assembly"].Value}|{m.Groups["type"].Value}"));
