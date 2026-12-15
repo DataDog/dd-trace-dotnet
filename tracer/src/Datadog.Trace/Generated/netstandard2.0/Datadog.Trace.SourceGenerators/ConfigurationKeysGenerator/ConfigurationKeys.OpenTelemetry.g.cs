@@ -39,6 +39,14 @@ internal static partial class ConfigurationKeys
         public const string OtelSemanticsEnabled = "DD_TRACE_OTEL_SEMANTICS_ENABLED";
 
         /// <summary>
+        /// Configuration key for the maximum number of OTLP logs to export at one time.
+        /// Must be positive and not greater than <see cref="BlrpMaxQueueSize"/>.
+        /// Default value is <c>512</c>.
+        /// Ignored when <see cref="ConfigurationKeys.DirectLogSubmission.BatchSizeLimit"/> is set.
+        /// </summary>
+        public const string BlrpMaxExportBatchSize = "OTEL_BLRP_MAX_EXPORT_BATCH_SIZE";
+
+        /// <summary>
         /// Configuration key for the maximum number of OTLP logs to hold in the internal queue.
         /// Must be positive. Default value is <c>2048</c>.
         /// Ignored when <see cref="ConfigurationKeys.DirectLogSubmission.QueueSizeLimit"/> is set.

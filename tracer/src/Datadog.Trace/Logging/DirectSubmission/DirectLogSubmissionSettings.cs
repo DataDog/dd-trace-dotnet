@@ -91,13 +91,6 @@ namespace Datadog.Trace.Logging.DirectSubmission
 
             GlobalTags = new ReadOnlyDictionary<string, string>(globalTags ?? []);
 
-            var defaultBatchSize = otlpLogsEnabled ? OtlpBatchSizeLimit : DatadogDefaultBatchSizeLimit;
-
-            BatchSizeLimit = config
-                                               .WithKeys(ConfigurationKeys.DirectLogSubmission.BatchSizeLimit)
-                                               .AsInt32(defaultBatchSize, x => x > 0)
-                                               .Value;
-
             if (otlpLogsExportEnabled)
             {
                 var otelQueueSize = config
@@ -108,10 +101,35 @@ namespace Datadog.Trace.Logging.DirectSubmission
                                 .AsInt32Result(x => x > 0, converter: null)
                                 .OverrideWith(in otelQueueSize, errorLog, OtlpQueueSizeLimit);
 
+                var otelBatchSize = config
+                                   .WithKeys(ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize)
+                                   .AsInt32Result(x => x > 0, converter: null);
+                BatchSizeLimit = config
+                                .WithKeys(ConfigurationKeys.DirectLogSubmission.BatchSizeLimit)
+                                .AsInt32Result(x => x > 0, converter: null)
+                                .OverrideWith(in otelBatchSize, errorLog, OtlpBatchSizeLimit);
+
+                if (BatchSizeLimit > QueueSizeLimit)
+                {
+                    var fallbackBatchSize = Math.Min(OtlpBatchSizeLimit, QueueSizeLimit);
+                    Log.Warning<int, int, int>(
+                        $"OTLP logs batch size {{BatchSize}} ({ConfigurationKeys.DirectLogSubmission.BatchSizeLimit} or {ConfigurationKeys.OpenTelemetry.BlrpMaxExportBatchSize}) is greater than the queue size {{QueueSize}} ({ConfigurationKeys.DirectLogSubmission.QueueSizeLimit} or {ConfigurationKeys.OpenTelemetry.BlrpMaxQueueSize}). Using {{FallbackBatchSize}} instead.",
+                        BatchSizeLimit,
+                        QueueSizeLimit,
+                        fallbackBatchSize);
+                    telemetry.Record(ConfigurationKeys.DirectLogSubmission.BatchSizeLimit, fallbackBatchSize, ConfigurationOrigins.Calculated);
+                    BatchSizeLimit = fallbackBatchSize;
+                }
+
                 BatchPeriod = GetOtlpBatchPeriod(config, telemetry, errorLog);
             }
             else
             {
+                BatchSizeLimit = config
+                                                   .WithKeys(ConfigurationKeys.DirectLogSubmission.BatchSizeLimit)
+                                                   .AsInt32(DatadogDefaultBatchSizeLimit, x => x > 0)
+                                                   .Value;
+
                 QueueSizeLimit = config
                                                    .WithKeys(ConfigurationKeys.DirectLogSubmission.QueueSizeLimit)
                                                    .AsInt32(DatadogDefaultQueueSizeLimit, x => x > 0)
