@@ -9,7 +9,8 @@ using System.IO;
 using System.Linq;
 using Datadog.Profiler.IntegrationTests.Helpers;
 using Datadog.Profiler.IntegrationTests.Helpers.Profiles;
-using Xunit;
+using FluentAssertions;
+using FluentAssertions.Execution;
 using Xunit.Abstractions;
 
 namespace Datadog.Profiler.IntegrationTests.AsyncStacks
@@ -39,22 +40,20 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 Iterations = Environment.Is64BitProcess ? 4 : 7,
                 MaxTestRunDuration = TimeSpan.FromMinutes(2),
             };
-            EnvironmentHelper.DisableDefaultProfilers(runner);
-            runner.Environment.SetVariable(EnvironmentVariables.CpuProfilerEnabled, "1");
-            runner.Environment.SetVariable(EnvironmentVariables.WallTimeProfilerEnabled, "1");
+            runner.Environment.EnableOnly(ProfilerFeature.WallTime, ProfilerFeature.Cpu);
             // A marker lasts ~83 ms and may resume on any worker. Don't rotate only five threads per tick.
             runner.Environment.SetVariable(EnvironmentVariables.WallTimeThreadsThreshold, "64");
 
             using var run = runner.Run();
-            Assert.True(run.UploadCount > 0, "The profiler did not upload any profiles.");
-            Assert.Contains("Running Scenario AsyncStacks", run.ProcessOutput);
-            Assert.Contains($"Async workload: .NETCoreApp,Version=v{(runtimeAsync ? "11.0" : "10.0")}, CoreCLR 11.", run.ProcessOutput);
-            Assert.Contains($"Computer01 runtime-async: {runtimeAsync}", run.ProcessOutput);
-            Assert.Contains("Stream.CopyToAsync runtime-async: True", run.ProcessOutput);
+            run.UploadCount.Should().BeGreaterThan(0);
+            run.ProcessOutput.Should().Contain("Running Scenario AsyncStacks")
+                         .And.Contain($"Async workload: .NETCoreApp,Version=v{(runtimeAsync ? "11.0" : "10.0")}, CoreCLR 11.")
+                         .And.Contain($"Computer01 runtime-async: {runtimeAsync}")
+                         .And.Contain("Stream.CopyToAsync runtime-async: True");
             foreach (var name in new[] { "sync", "completed", "gated", "timer", "socket", "task", "copy", "nested-copy", "completion", "outcome", "timer-chain", "timer-chain-fault", "when-all", "when-all-fault", "when-all-overlap-fault", "when-all-parallel-fault" })
             {
-                Assert.Contains($"Async case completed: {name}{Environment.NewLine}", run.ProcessOutput);
-                Assert.Contains($"Async case: {name}{Environment.NewLine}Async stack: ", run.ProcessOutput);
+                run.ProcessOutput.Should().Contain($"Async case completed: {name}{Environment.NewLine}")
+                             .And.Contain($"Async case: {name}{Environment.NewLine}Async stack: ");
             }
 
             var managedStacks = ReadManagedStacks(run.ProcessOutput);
@@ -83,15 +82,15 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 }
                 else if (line.StartsWith(stackHeader, StringComparison.Ordinal))
                 {
-                    Assert.NotNull(caseName);
+                    caseName.Should().NotBeNull("a stack is always dumped after its case header");
                     frames = [];
                     stacks.Add((caseName, line[stackHeader.Length..]), frames);
                 }
                 else if (line.StartsWith(framePrefix, StringComparison.Ordinal))
                 {
                     var fields = line[framePrefix.Length..].Split('\t');
-                    Assert.Equal(3, fields.Length);
-                    Assert.NotNull(frames);
+                    fields.Should().HaveCount(3, "a raw frame is dumped as module, type and method: {0}", line);
+                    frames.Should().NotBeNull("a raw frame is always dumped after its stack header");
                     frames.Add(new ManagedFrame(fields[0], fields[1], fields[2]));
                 }
             }
@@ -190,13 +189,13 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             // Require both samplers to cover each multi-stage workload, even if they hit different markers.
             foreach (var group in managedStacks.Keys.GroupBy(key => key.Case).Where(group => group.Count() > 1))
             {
-                Assert.Contains(group.Key, cpuCases);
-                Assert.Contains(group.Key, wallCases);
+                cpuCases.Should().Contain(group.Key);
+                wallCases.Should().Contain(group.Key);
             }
 
             void Require(string caseName, string marker, ExpectedFrame[] callers, ExpectedFrame[] absent = null)
             {
-                Assert.True(managedStacks.TryGetValue((caseName, marker), out var captured), $"No live StackTrace for {caseName}/{marker}.");
+                var captured = managedStacks.Should().ContainKey((caseName, marker)).WhoseValue;
                 if (absent is not null)
                 {
                     callers = [.. callers, resumeBoundary];
@@ -214,8 +213,9 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                     comparable = comparable.Take(2).ToArray();
                 }
 
-                Assert.True(comparable.Length > 1 && comparable[0].Function == marker,
-                            $"Expected the live StackTrace for {caseName}/{marker} to contain the marker and a caller. Raw frames:{Environment.NewLine}{string.Join(Environment.NewLine, captured)}");
+                var rawFrames = string.Join(Environment.NewLine, captured);
+                comparable.Should().HaveCountGreaterThan(1, "the live StackTrace for {0}/{1} should contain the marker and a caller. Raw frames:{2}{3}", caseName, marker, Environment.NewLine, rawFrames);
+                comparable[0].Function.Should().Be(marker, "the live StackTrace for {0}/{1} should start at the marker. Raw frames:{2}{3}", caseName, marker, Environment.NewLine, rawFrames);
                 // Validate every sampler that saw the marker; a malformed stack is never a sampling miss.
                 var cpu = CheckSampledStack(cpuStacks, "CPU", caseName, marker, callers, absent, comparable);
                 var wall = CheckSampledStack(wallStacks, "wall time", caseName, marker, callers, absent, comparable);
@@ -235,8 +235,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 // No other marker can prove the CPU walker captured both CopyToAsync activations.
                 var requireCpu = !OperatingSystem.IsWindows() || marker == NestedCopyReadMarker;
                 var covered = Environment.Is64BitProcess ? wall && (cpu || !requireCpu) : cpu || wall;
-                Assert.True(covered,
-                            $"Missing samples for {caseName}/{marker}: CPU={cpu}, wall time={wall}.");
+                covered.Should().BeTrue("the required samplers should cover {0}/{1} (CPU={2}, wall time={3})", caseName, marker, cpu, wall);
             }
         }
 
@@ -313,9 +312,10 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
 
             var observed = string.Join($"{Environment.NewLine}{Environment.NewLine}", candidates.Select(stack => stack.ToString()).Distinct().Take(5));
             var missingCallers = absent is null ? string.Empty : $" without [{string.Join(", ", absent.Select(frame => frame.Name))}]";
-            Assert.Fail($"No {sampleType} stack for {caseName}/{marker} contained [{string.Join(", ", callers.Select(frame => frame.Name))}]{missingCallers} "
-                      + $"and matched the selected live StackTrace frames in order:{Environment.NewLine}{string.Join(Environment.NewLine, managedFrames)}"
-                      + $"{Environment.NewLine}Matched {candidates.Length} of {stacks.Count} samples by marker. Observed stacks:{Environment.NewLine}{observed}");
+            var failure = $"No {sampleType} stack for {caseName}/{marker} contained [{string.Join(", ", callers.Select(frame => frame.Name))}]{missingCallers} "
+                        + $"and matched the selected live StackTrace frames in order:{Environment.NewLine}{string.Join(Environment.NewLine, managedFrames)}"
+                        + $"{Environment.NewLine}Matched {candidates.Length} of {stacks.Count} samples by marker. Observed stacks:{Environment.NewLine}{observed}";
+            Execute.Assertion.FailWith("{0}", failure);
             return false;
 
             bool IsCandidate(StackTrace stack) =>
