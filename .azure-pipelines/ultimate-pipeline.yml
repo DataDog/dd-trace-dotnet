@@ -220,7 +220,7 @@ stages:
         make_tree() {
           d="$root/$1"
           mkdir -p "$d/packages/foo/1.0.0/lib/net8.0" "$d/artifacts/bin" "$d/other"
-          for f in foo.1.0.0.nupkg foo.1.0.0.nupkg.sha512 .nupkg.metadata .signature.p7s foo.nuspec LICENSE lib/net8.0/Foo.dll lib/net8.0/Foo.xml; do
+          for f in foo.1.0.0.nupkg foo.1.0.0.nupkg.sha512 .nupkg.metadata .signature.p7s foo.nuspec LICENSE icon.png logo.svg g kg lib/net8.0/Foo.dll lib/net8.0/Foo.xml lib/net8.0/Foo.pkg; do
             echo "$f" > "$d/packages/foo/1.0.0/$f"
           done
           echo x > "$d/artifacts/bin/x.dll"
@@ -228,27 +228,34 @@ stages:
           printf '%s\n' "${@:2}" > "$d/.artifactignore"
           echo "== $1"; cat "$d/.artifactignore"
         }
-        # v1: current master rules
-        make_tree v1 '**' '!artifacts/bin/**' '!packages/**' 'packages/**/*.nupkg'
-        # v2: same, exclusion written as **/*.nupkg
-        make_tree v2 '**' '!artifacts/bin/**' '!packages/**' '**/*.nupkg'
-        # v3: does a later exclusion win over an earlier negation at all?
-        make_tree v3 '**' '!artifacts/bin/**' '!packages/**' 'packages/foo/**'
-        # v4: candidate fix with an extglob negation
-        make_tree v4 '**' '!artifacts/bin/**' '!packages/**/!(*.nupkg)'
-        # v5: candidate fix, extglob negation plus explicit dotfiles
-        make_tree v5 '**' '!artifacts/bin/**' '!packages/**/!(*.nupkg)' '!packages/**/.*'
+        # Round 1 (build 217593): a later exclusion never beats an earlier negation (v3), and
+        # extglob is rejected ("( is not a supported character"). Round 2: character classes.
+        # v1: are [!x] classes supported at all?
+        make_tree v1 '**' '!artifacts/bin/**' '!packages/**/*[!g]'
+        # v2: candidate fix, "every name that doesn't end in .nupkg" spelled with classes
+        make_tree v2 '**' '!artifacts/bin/**' '!packages/**/*[!g]' '!packages/**/*[!k]g' '!packages/**/*[!p]kg' '!packages/**/*[!u]pkg' '!packages/**/*[!n]upkg' '!packages/**/*[!.]nupkg'
+        # v3: candidate fix written with the same classes for the short names too
+        make_tree v3 '**' '!artifacts/bin/**' '!packages/**/*[!g]' '!packages/**/*[!k]g' '!packages/**/*[!p]kg' '!packages/**/*[!u]pkg' '!packages/**/*[!n]upkg' '!packages/**/*[!.]nupkg' '!packages/**/g' '!packages/**/kg' '!packages/**/pkg' '!packages/**/upkg' '!packages/**/nupkg'
+        # v4: same as v2 with ** spelled as **/* (directory depth check)
+        make_tree v4 '**' '!artifacts/bin/**' '!packages/**/**/*[!g]' '!packages/**/**/*[!k]g' '!packages/**/**/*[!p]kg' '!packages/**/**/*[!u]pkg' '!packages/**/**/*[!n]upkg' '!packages/**/**/*[!.]nupkg'
+        # v5: control, current master rules
+        make_tree v5 '**' '!artifacts/bin/**' '!packages/**' 'packages/**/*.nupkg'
       displayName: Create probe trees
     - publish: $(Build.ArtifactStagingDirectory)/probe/v1
       artifact: artifactignore-probe-v1
+      continueOnError: true
     - publish: $(Build.ArtifactStagingDirectory)/probe/v2
       artifact: artifactignore-probe-v2
+      continueOnError: true
     - publish: $(Build.ArtifactStagingDirectory)/probe/v3
       artifact: artifactignore-probe-v3
+      continueOnError: true
     - publish: $(Build.ArtifactStagingDirectory)/probe/v4
       artifact: artifactignore-probe-v4
+      continueOnError: true
     - publish: $(Build.ArtifactStagingDirectory)/probe/v5
       artifact: artifactignore-probe-v5
+      continueOnError: true
 
 - stage: merge_commit_id
   dependsOn: []
