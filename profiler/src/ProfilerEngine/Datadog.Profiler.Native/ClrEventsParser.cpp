@@ -725,7 +725,12 @@ void ClrEventsParser::OnGCStart(std::chrono::nanoseconds timestamp, GCStartPaylo
 {
     if (_diagnostics)
     {
-        _diagnosticSuspension.Start(payload.Count);
+        if (auto begin = _diagnosticSuspension.Start(payload.Count, _currentBGC.Number))
+        {
+            _diagnostics->Emit("suspendBegin", payload.Count, 0, [&](auto& out) {
+                out << ",\"beginMs\":" << rc::Ms(*begin) << ",\"reason\":" << static_cast<uint32_t>(COR_PRF_SUSPEND_FOR_GC);
+            }, *begin);
+        }
         _diagnostics->Emit("gcStart", payload.Count, 0, [&](auto& out) {
             out << ",\"generation\":" << payload.Depth << ",\"reason\":" << payload.Reason
                 << ",\"type\":" << payload.Type;
@@ -782,13 +787,16 @@ void ClrEventsParser::OnGCSuspendEEBegin(std::chrono::nanoseconds timestamp, DWO
         GCSuspendEEBeginV1Payload payload{};
         ULONG offset = 0;
         bool decoded = version == 1 && data && EventsParserHelper::Read(payload, data, size, offset);
-        std::optional<uint32_t> count;
-        if (decoded && (payload.Reason == COR_PRF_SUSPEND_FOR_GC || payload.Reason == COR_PRF_SUSPEND_FOR_GC_PREP))
+        if (decoded && payload.Reason == COR_PRF_SUSPEND_FOR_GC)
         {
-            count = payload.Count;
+            // Defer the row until GCStart supplies the actual collection number.
+            _diagnosticSuspension.Begin(begin, static_cast<uint32_t>(payload.Count));
+            return;
         }
-        _diagnosticSuspension.Begin(begin, count);
-        _diagnostics->Emit("suspendBegin", count ? static_cast<int32_t>(*count) : -1, 0, [&](auto& out) {
+        const bool preparation = decoded && payload.Reason == COR_PRF_SUSPEND_FOR_GC_PREP &&
+                                 _currentBGC.Number >= 0 && payload.Count == static_cast<uint32_t>(_currentBGC.Number);
+        _diagnosticSuspension.Begin(begin, preparation ? std::optional<uint32_t>(_currentBGC.Number) : std::nullopt, preparation);
+        _diagnostics->Emit("suspendBegin", preparation ? _currentBGC.Number : -1, 0, [&](auto& out) {
             out << ",\"beginMs\":" << rc::Ms(begin);
             if (decoded)
             {

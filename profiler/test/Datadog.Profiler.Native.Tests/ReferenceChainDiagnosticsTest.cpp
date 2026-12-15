@@ -66,7 +66,7 @@ TEST(ReferenceChainDiagnosticsTest, RetainedStorageRemainsDistinctAcrossSyntheti
 TEST(ReferenceChainDiagnosticsTest, PairsExactlyOnceAndKeepsZeroDistinctFromMissing)
 {
     rc::Suspension suspension;
-    suspension.Begin(0ns, 17);
+    suspension.Begin(0ns, 16);
     suspension.Start(17);
     auto pause = suspension.Restart(17, 0ns, false);
     ASSERT_TRUE(pause);
@@ -79,22 +79,22 @@ TEST(ReferenceChainDiagnosticsTest, PairsExactlyOnceAndKeepsZeroDistinctFromMiss
 TEST(ReferenceChainDiagnosticsTest, RejectsLostReorderedOrAmbiguousBoundaries)
 {
     rc::Suspension suspension;
-    suspension.Begin(1ms, 20);
+    suspension.Begin(1ms, 19);
     suspension.Start(20);
-    suspension.Begin(2ms, 21); // no restart for GC 20
+    suspension.Begin(2ms, 20); // no restart for GC 20
     suspension.Start(21);
     EXPECT_FALSE(suspension.Restart(21, 3ms, false));
-    suspension.Begin(5ms, 22);
+    suspension.Begin(5ms, 21);
     suspension.Start(22);
     EXPECT_FALSE(suspension.Restart(23, 6ms, false));
-    suspension.Begin(7ms, 24);
+    suspension.Begin(7ms, 23);
     suspension.Start(24);
     EXPECT_FALSE(suspension.Restart(24, 6ms, false));
-    suspension.Begin(8ms, 25);
+    suspension.Begin(8ms, 24);
     suspension.Start(25);
     suspension.Start(26);
     EXPECT_FALSE(suspension.Restart(26, 9ms, false));
-    suspension.Begin(10ms, 27);
+    suspension.Begin(10ms, 26);
     suspension.Start(27);
     EXPECT_TRUE(suspension.Restart(27, 11ms, false));
 }
@@ -102,17 +102,25 @@ TEST(ReferenceChainDiagnosticsTest, RejectsLostReorderedOrAmbiguousBoundaries)
 TEST(ReferenceChainDiagnosticsTest, AdditionalPauseRequiresAnActiveBackgroundCollection)
 {
     rc::Suspension suspension;
-    suspension.Begin(1ms, 7);
+    suspension.Begin(1ms, 6);
     suspension.Start(7);
     ASSERT_TRUE(suspension.Restart(7, 2ms, true));
-    suspension.Begin(3ms, 7);
+    suspension.Begin(3ms, 7, true);
     ASSERT_TRUE(suspension.Restart(7, 4ms, true));
-    suspension.Begin(5ms, 8);
+    suspension.Begin(5ms, 8, true);
     EXPECT_FALSE(suspension.Restart(8, 6ms, false));
-    suspension.Begin(7ms, 8);
+    suspension.Begin(7ms, 8, true);
     EXPECT_FALSE(suspension.Restart(7, 8ms, true));
     suspension.Begin(9ms, std::nullopt);
     EXPECT_FALSE(suspension.Restart(7, 10ms, true));
+    suspension.Begin(11ms, 7);
+    EXPECT_FALSE(suspension.Restart(7, 12ms, true)); // missing GCStart, not preparation
+    suspension.Begin(13ms, 7, true);
+    EXPECT_FALSE(suspension.Start(8, 7));
+    EXPECT_FALSE(suspension.Restart(8, 14ms, false));
+    suspension.Begin(15ms, 6);
+    EXPECT_FALSE(suspension.Start(9, 7)); // neither the previous nor the active background GC
+    EXPECT_FALSE(suspension.Restart(9, 16ms, false));
 }
 
 TEST(ReferenceChainDiagnosticsTest, ReconcilesDisjointIntervalsWithoutAddingNestedWalkTwice)

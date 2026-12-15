@@ -12,8 +12,9 @@ Read one JSON object after `RC_DIAGNOSTIC ` in each native log line. Partition
 by process before joining. Absent fields/events mean **unavailable**, not zero.
 `timestampMs` and interval endpoints are process-local steady-clock observations
 at callback delivery, not UTC or runtime emission times. The diagnostic writer
-has 256 bounded slots. Producers capture numeric values and literal tokens
-without waiting. A native thread formats and logs them. A `dropped` record
+has 256 bounded slots. Concurrent producers reserve separate slots and publish
+numeric values and literal tokens without waiting for other callbacks to finish.
+A native thread formats and logs them in reservation order. A `dropped` record
 invalidates the whole process, including the GC-only control; do not interpolate
 missing rows. Legacy benchmark logging is still part of the observer cost.
 
@@ -23,9 +24,11 @@ missing rows. Legacy benchmark logging is still part of the observer cost.
   `dumpStart` links the selected induced GC to a `dumpId`; other induced events
   are not evidence of a snapshot.
 - `suspendBegin`/`restartEnd`: join on `beginMs` returned with the paired end.
-  Only v1 suspend payloads for GC (1) or GC preparation (7) with matching
-  collection counts qualify. An extra pause without another GC start must
-  match the active background GC. Keep all pairs per GC. An orphan,
+  For a v1 GC suspension (1), `Count` is the previous index, possibly the
+  restored background index between foreground collections. Emit `suspendBegin`
+  at the matching `gcStart` with its GC number and the original begin timestamp.
+  Only GC preparation (7) matching the active background GC can supply an
+  extra pause without another GC start. Keep all pairs per GC. An orphan,
   duplicate, reversed or mismatched pair invalidates the affected measurement.
   No `restartEnd` means no completed pause, even if `gcEnd` arrived.
 - `heapStats`: sizes of gen2, LOH and (v2) POH, pinned objects and handles.

@@ -1,3 +1,5 @@
+#requires -Version 7.0
+
 # Pure checks on normalized inputs. No workload launch, reservation or acceptance decision.
 function Test-M3Duration($Value)
 {

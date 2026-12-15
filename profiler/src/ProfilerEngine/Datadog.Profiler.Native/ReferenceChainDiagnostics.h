@@ -51,6 +51,12 @@ public:
 
     bool Overflowed() const { return _overflow; }
 
+    void Reset()
+    {
+        _count = 0;
+        _overflow = false;
+    }
+
 private:
     std::array<std::variant<int64_t, uint64_t, double, const char*>, 112> _values;
     size_t _count = 0;
@@ -100,18 +106,25 @@ struct Pause
 class Suspension
 {
 public:
-    void Begin(Time now, std::optional<uint32_t> count)
+    void Begin(Time now, std::optional<uint32_t> count, bool preparation = false)
     {
-        _ambiguous = _begin.has_value() || !count;
+        _ambiguous = _begin.has_value() || _gc.has_value() || !count;
         _begin = now;
         _count = count;
+        _preparation = preparation;
         _gc.reset();
     }
 
-    void Start(int32_t number)
+    std::optional<Time> Start(int32_t number, int32_t backgroundNumber = -1)
     {
-        _ambiguous |= _gc.has_value();
+        // SuspendEE reads the old gc_index. CoreCLR advances it in garbage_collect
+        // and restores the background index after each intervening foreground GC.
+        const bool previous = number > 0 && _count == static_cast<uint32_t>(number - 1);
+        const bool restored = backgroundNumber >= 0 && number > backgroundNumber &&
+                              _count == static_cast<uint32_t>(backgroundNumber);
+        _ambiguous |= _gc.has_value() || _preparation || (!previous && !restored);
         _gc = number;
+        return _ambiguous ? std::nullopt : _begin;
     }
 
     std::optional<Pause> Restart(int32_t number, Time now, bool background)
@@ -119,8 +132,8 @@ public:
         std::optional<Pause> result;
         // Only an already active background GC may take additional pauses
         // without another GCStart between the suspension and restart.
-        if (!_ambiguous && number >= 0 && _count == static_cast<uint32_t>(number) && _begin && now >= *_begin &&
-            (_gc == number || (!_gc && background)))
+        if (!_ambiguous && number >= 0 && _begin && now >= *_begin &&
+            (_gc == number || (_preparation && background && _count == static_cast<uint32_t>(number))))
         {
             result = Pause{*_begin, now};
         }
@@ -132,6 +145,7 @@ private:
     std::optional<Time> _begin;
     std::optional<uint32_t> _count;
     std::optional<int32_t> _gc;
+    bool _preparation = false;
     bool _ambiguous = false;
 };
 

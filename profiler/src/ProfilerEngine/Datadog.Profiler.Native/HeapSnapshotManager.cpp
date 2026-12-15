@@ -16,6 +16,10 @@
 
 #include "Log.h"
 
+#ifndef _WIN32
+#include <time.h>
+#endif
+
 namespace rc = ReferenceChainDiagnostics;
 
 constexpr const WCHAR* ThreadName = WStr("DD_HeapSnapMgr");
@@ -489,17 +493,19 @@ void HeapSnapshotManager::OnBulkNodes(
         auto size = pNodes[i].Size;
         _totalSize += size;
 
-        auto entry = _classHistogram.find(pNodes[i].TypeID);
+        // The packed EventPipe field cannot bind to a naturally aligned map key reference.
+        const auto typeId = static_cast<ClassID>(pNodes[i].TypeID);
+        auto entry = _classHistogram.find(typeId);
         if (entry == _classHistogram.end())
         {
             std::string className;
-            if (_pFrameStore->GetTypeName(static_cast<ClassID>(pNodes[i].TypeID), className))
+            if (_pFrameStore->GetTypeName(typeId, className))
             {
                 ClassHistogramEntry histogramEntry(std::move(className));
                 histogramEntry.InstanceCount = 1;
                 histogramEntry.TotalSize = size;
                 auto buckets = _classHistogram.bucket_count();
-                auto inserted = _classHistogram.emplace(pNodes[i].TypeID, histogramEntry);
+                auto inserted = _classHistogram.emplace(typeId, histogramEntry);
                 if (stats && inserted.second)
                 {
                     stats->storage.Insert(stats->storage.current.histogram, _classHistogram, buckets,

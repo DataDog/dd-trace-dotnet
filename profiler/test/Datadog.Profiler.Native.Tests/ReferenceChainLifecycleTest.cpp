@@ -151,7 +151,7 @@ protected:
 
     void Begin(uint32_t number, uint32_t reason = GCReason::Induced)
     {
-        Send(9, GCSuspendEEBeginV1Payload{COR_PRF_SUSPEND_FOR_GC, number, 1});
+        Send(9, GCSuspendEEBeginV1Payload{COR_PRF_SUSPEND_FOR_GC, number - 1, 1});
         Send(1, GCStartPayload{number, 2, reason, GCType::NonConcurrentGC}, 2);
     }
 
@@ -226,7 +226,7 @@ protected:
 TEST_F(ReferenceChainLifecycleTest, RejectsUnrelatedMismatchedAndMalformedSuspensionsDuringBackgroundGc)
 {
     Init(false, false);
-    Send(9, GCSuspendEEBeginV1Payload{COR_PRF_SUSPEND_FOR_GC, 8, 1});
+    Send(9, GCSuspendEEBeginV1Payload{COR_PRF_SUSPEND_FOR_GC, 7, 1});
     Send(1, GCStartPayload{8, 2, GCReason::AllocSmall, GCType::BackgroundGC}, 2);
     Send(3, uint16_t{1});
     Send(9, GCSuspendEEBeginV1Payload{COR_PRF_SUSPEND_FOR_INPROC_DEBUGGER, 8, 1});
@@ -245,6 +245,53 @@ TEST_F(ReferenceChainLifecycleTest, RejectsUnrelatedMismatchedAndMalformedSuspen
         EXPECT_THAT(Row("restartEnd", i), Not(HasSubstr("gcNumber")));
     }
     EXPECT_THAT(Row("restartEnd", 4), HasSubstr("\"suspensionMs\":"));
+}
+
+TEST_F(ReferenceChainLifecycleTest, UsesGcStartForForegroundPausesAndRestoredBackgroundIndexForPreparation)
+{
+    Init(false, false);
+    Send(9, GCSuspendEEBeginV1Payload{COR_PRF_SUSPEND_FOR_GC, 7, 1});
+    Send(1, GCStartPayload{8, 2, GCReason::AllocSmall, GCType::BackgroundGC}, 2);
+    Send(3, uint16_t{1});
+    for (uint32_t number : {9u, 10u})
+    {
+        Send(9, GCSuspendEEBeginV1Payload{COR_PRF_SUSPEND_FOR_GC, 8, 1});
+        Send(1, GCStartPayload{number, 0, GCReason::AllocSmall, GCType::ForegroundGC}, 2);
+        Send(2, GCEndPayload{number, 0});
+        Send(3, uint16_t{1});
+    }
+    Send(9, GCSuspendEEBeginV1Payload{COR_PRF_SUSPEND_FOR_GC_PREP, 8, 1});
+    Send(3, uint16_t{1});
+    Finish();
+    size_t index = 0;
+    for (int number : {8, 9, 10, 8})
+    {
+        auto id = "\"gcNumber\":" + std::to_string(number) + ",";
+        EXPECT_THAT(Row("suspendBegin", index), HasSubstr(id));
+        EXPECT_THAT(Row("restartEnd", index), HasSubstr(id));
+        EXPECT_THAT(Row("restartEnd", index), HasSubstr("\"suspensionMs\":"));
+        ++index;
+    }
+}
+
+TEST_F(ReferenceChainLifecycleTest, AggregatesPackedNodeKeysAcrossInsertionAndLookup)
+{
+    Init(true, true);
+    Request(1);
+    Begin(2);
+    struct alignas(ClassID) Batch
+    {
+        GCBulkNodePayload header;
+        GCBulkNodeValue values[2];
+    } batch{{0, 2, 1}, {{1, 24, nodes[0].type, 0}, {2, 32, nodes[0].type, 0}}};
+    static_assert((offsetof(Batch, values) + offsetof(GCBulkNodeValue, TypeID)) % alignof(ClassID) != 0);
+    Send(EVENT_GC_BULK_NODE, batch);
+    End(2);
+    Tick();
+    EXPECT_THAT(manager->GetAndClearHeapSnapshotText(), HasSubstr("[\"Node\",2,56]"));
+    Finish();
+    EXPECT_THAT(Row("suspendBegin", 1), HasSubstr("\"gcNumber\":2,"));
+    EXPECT_THAT(Row("dumpEnd"), HasSubstr("\"residualMs\":"));
 }
 
 TEST_F(ReferenceChainLifecycleTest, DisabledControlSeparatesInducedAndPressureDecisions)
@@ -428,6 +475,76 @@ TEST_F(ReferenceChainLifecycleTest, ConsecutiveFaultStopsAreNotReportedAsLayoutF
     }
     Finish();
     EXPECT_THAT(Row("dumpEnd", 3), HasSubstr("\"skipReason\":\"repeatedFaults\""));
+}
+
+TEST(ReferenceChainRecorderTest, OverlappingProducersPublishEveryReservationBelowCapacity)
+{
+    constexpr size_t ProducerCount = 3;
+    constexpr size_t RecordsPerProducer = 64;
+    constexpr size_t Total = ProducerCount * RecordsPerProducer;
+    static_assert(Total + 1 < rc::Recorder::Capacity);
+    std::vector<std::string> rows;
+    {
+        auto recorder = std::make_unique<rc::Recorder>([&](const std::string& row) { rows.push_back(row); });
+        std::promise<void> entered;
+        std::promise<void> release;
+        auto wait = release.get_future();
+        std::thread first([&] {
+            recorder->Emit("first", 0, 0, [&](auto&) {
+                entered.set_value();
+                wait.wait_for(60s);
+            });
+        });
+        auto ready = entered.get_future().wait_for(30s);
+        std::array<std::future<void>, ProducerCount> producers;
+        for (size_t i = 0; i < producers.size(); ++i)
+        {
+            producers[i] = std::async(std::launch::async, [&, i] {
+                for (size_t j = 0; j < RecordsPerProducer; ++j)
+                {
+                    recorder->Emit("queued", 0, 0, [&](auto& out) { out << ",\"index\":" << (i * RecordsPerProducer + j); });
+                }
+            });
+        }
+        const auto deadline = std::chrono::steady_clock::now() + 30s;
+        for (auto& producer : producers)
+        {
+            EXPECT_EQ(std::future_status::ready, producer.wait_until(deadline));
+        }
+        release.set_value();
+        first.join();
+        EXPECT_EQ(std::future_status::ready, ready);
+        for (auto& producer : producers)
+        {
+            producer.get();
+        }
+    }
+    ASSERT_EQ(Total + 1, rows.size());
+    EXPECT_THAT(rows.front(), HasSubstr("\"event\":\"first\""));
+    for (size_t i = 0; i < Total; ++i)
+    {
+        EXPECT_THAT(rows, testing::Contains(HasSubstr("\"index\":" + std::to_string(i) + "}")));
+    }
+}
+
+TEST(ReferenceChainRecorderTest, FailedReservationsDoNotBlockLaterRecords)
+{
+    std::vector<std::string> rows;
+    {
+        auto recorder = std::make_unique<rc::Recorder>([&](const std::string& row) { rows.push_back(row); });
+        recorder->Emit("overflow", 1, 0, [](auto& out) {
+            for (int i = 0; i < 113; ++i)
+            {
+                out << i;
+            }
+        });
+        recorder->Emit("failure", 1, 0, [](auto&) { throw 1; });
+        recorder->Emit("after", 1, 0, [](auto&) {});
+    }
+    EXPECT_THAT(rows, testing::Contains(HasSubstr("\"event\":\"after\"")));
+    EXPECT_THAT(rows, testing::Contains(HasSubstr("\"event\":\"dropped\"")));
+    EXPECT_THAT(rows, Not(testing::Contains(HasSubstr("\"event\":\"overflow\""))));
+    EXPECT_THAT(rows, Not(testing::Contains(HasSubstr("\"event\":\"failure\""))));
 }
 
 TEST(ReferenceChainRecorderTest, BlockedWriterDoesNotHoldProducersAndOverflowIsReported)

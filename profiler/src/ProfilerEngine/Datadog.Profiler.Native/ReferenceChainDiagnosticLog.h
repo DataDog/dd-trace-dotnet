@@ -13,7 +13,8 @@
 #include <thread>
 
 namespace ReferenceChainDiagnostics {
-// Producers never wait for each other or the writer. Only the native worker
+// Producers reserve independent slots without waiting for a writer or another
+// producer to finish filling its slot. Only the native worker
 // formats JSON or calls the logger. Losing even one record invalidates the run.
 class Recorder
 {
@@ -37,43 +38,46 @@ public:
     }
 
     template <typename T>
-    void Emit(const char* event, int32_t gc, uint64_t dump, T fields) noexcept
+    void Emit(const char* event, int32_t gc, uint64_t dump, T fields, Time timestamp = Now()) noexcept
     {
-        auto now = Now();
-        if (_producing.test_and_set(std::memory_order_acquire))
+        // Bound callback work even under sustained contention. Each failed
+        // strong CAS means another producer successfully reserved a slot.
+        for (size_t attempt = 0; attempt < Capacity; ++attempt)
         {
-            ++_dropped;
-            return;
-        }
-        auto head = _head.load(std::memory_order_relaxed);
-        if (head - _tail.load(std::memory_order_acquire) == Capacity)
-        {
-            ++_dropped;
-        }
-        else
-        {
+            auto tail = _tail.load(std::memory_order_acquire);
+            auto head = _head.load(std::memory_order_relaxed);
+            if (head - tail >= Capacity)
+            {
+                break;
+            }
+            if (!_head.compare_exchange_strong(head, head + 1, std::memory_order_relaxed))
+            {
+                continue;
+            }
             auto& slot = _queue[head % Capacity];
-            slot = {now, event, gc, dump, {}};
+            slot.timestamp = timestamp;
+            slot.event = event;
+            slot.gc = gc;
+            slot.dump = dump;
+            slot.fields.Reset();
             try
             {
                 fields(slot.fields);
             }
             catch (...)
             {
-                ++_dropped;
-                _producing.clear(std::memory_order_release);
-                return;
+                slot.event = nullptr;
             }
-            if (slot.fields.Overflowed())
+            if (!slot.event || slot.fields.Overflowed())
             {
+                // Publish a skip marker so the writer can advance past this reservation.
+                slot.event = nullptr;
                 ++_dropped;
             }
-            else
-            {
-                _head.store(head + 1, std::memory_order_release);
-            }
+            slot.ready.store(true, std::memory_order_release);
+            return;
         }
-        _producing.clear(std::memory_order_release);
+        ++_dropped;
     }
 
 private:
@@ -84,6 +88,7 @@ private:
         int32_t gc;
         uint64_t dump;
         Fields fields;
+        std::atomic<bool> ready{false};
     };
 
     void Run()
@@ -94,11 +99,19 @@ private:
             bool stop = _wake.wait_for(lock, std::chrono::milliseconds(20), [this] { return _stop; });
             lock.unlock();
             auto tail = _tail.load(std::memory_order_relaxed);
-            auto head = _head.load(std::memory_order_acquire);
+            auto head = _head.load(std::memory_order_relaxed);
             while (tail != head)
             {
                 auto& slot = _queue[tail % Capacity];
-                Write(slot.timestamp, slot.event, slot.gc, slot.dump, slot.fields);
+                if (!slot.ready.load(std::memory_order_acquire))
+                {
+                    break;
+                }
+                if (slot.event)
+                {
+                    Write(slot.timestamp, slot.event, slot.gc, slot.dump, slot.fields);
+                }
+                slot.ready.store(false, std::memory_order_relaxed);
                 _tail.store(++tail, std::memory_order_release);
             }
             auto lost = _dropped.exchange(0);
@@ -141,7 +154,6 @@ private:
 
     Sink _sink;
     std::array<Record, Capacity> _queue;
-    std::atomic_flag _producing = ATOMIC_FLAG_INIT;
     std::atomic<size_t> _head{0};
     std::atomic<size_t> _tail{0};
     std::atomic<uint32_t> _dropped{0};
