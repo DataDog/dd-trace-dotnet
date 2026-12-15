@@ -5696,9 +5696,24 @@ namespace Datadog.Trace.Tests.Debugger
                 AddLocal(scopeMembers, "KeyHolderLocal", keyHolder);
                 var evaluator = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""KeyedDictionaryLocal""},{""getmember"":[{""ref"":""KeyHolderLocal""},""Key""]}]}", condition: null);
 
-                var result = EvaluateInCulture(new DateFormatFailingCulture(), evaluator, scopeMembers);
+                var result = EvaluateInCulture(new FormatFailingCulture(typeof(DateTimeFormatInfo)), evaluator, scopeMembers);
 
                 result.Template.Should().Be("value=" + Redacted);
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_NumberKeyTheCurrentCultureCantFormat_ReadsNoValue()
+            {
+                Redaction.Instance.SetConfig(["unrelated"], [], []);
+                var scopeMembers = CreateScopeMembers();
+                var keyed = Keyed(1.5d);
+                AddLocal(scopeMembers, "KeyedDictionaryLocal", keyed[0]);
+                AddLocal(scopeMembers, "KeyHolderLocal", keyed[1]);
+                var evaluator = _tests.CreateTemplateEvaluator(@"{""index"":[{""ref"":""KeyedDictionaryLocal""},{""getmember"":[{""ref"":""KeyHolderLocal""},""Key""]}]}", condition: null);
+
+                var result = EvaluateInCulture(new FormatFailingCulture(typeof(NumberFormatInfo)), evaluator, scopeMembers);
+
+                result.Template.Should().NotContain("found");
             }
 
             [Theory]
@@ -6072,18 +6087,21 @@ namespace Datadog.Trace.Tests.Debugger
                 public TKey Key { get; set; }
             }
 
-            // A culture whose calendar can't print a date, as UmAlQura can't print one before 1900. Built rather than
-            // taken from ar-SA, which prints like the invariant culture in globalization-invariant mode.
-            private sealed class DateFormatFailingCulture : CultureInfo
+            // A culture that can't format one kind of value, as UmAlQura can't print a date before 1900. Built rather
+            // than taken from ar-SA, which prints like the invariant culture in globalization-invariant mode.
+            private sealed class FormatFailingCulture : CultureInfo
             {
-                public DateFormatFailingCulture()
+                private readonly Type _failingFormat;
+
+                public FormatFailingCulture(Type failingFormat)
                     : base(string.Empty)
                 {
+                    _failingFormat = failingFormat;
                 }
 
                 public override object GetFormat(Type formatType)
                 {
-                    return formatType == typeof(DateTimeFormatInfo) ? throw new ArgumentOutOfRangeException(nameof(formatType)) : base.GetFormat(formatType);
+                    return formatType == _failingFormat ? throw new ArgumentOutOfRangeException(nameof(formatType)) : base.GetFormat(formatType);
                 }
             }
 
