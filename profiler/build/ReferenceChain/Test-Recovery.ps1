@@ -33,6 +33,7 @@ if ($Role -eq 'descendant')
 }
 if ($Role -eq 'child')
 {
+    [IO.File]::WriteAllText((Join-Path $Scratch "$Token.root.pid"), "$PID")
     $descendant = Start-Worker descendant
     $null = $descendant.WaitForExit(90000)
     exit 1
@@ -124,12 +125,16 @@ foreach ($mode in 'cancel', 'crash')
     $Gate = New-TestGate
     $ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', "Local\$Token-ready")
     $cancel = [Threading.EventWaitHandle]::new($false, 'ManualReset', "Local\$Token-cancel")
-    $owner = $waiter = $descendant = $null
+    $owner = $waiter = $child = $descendant = $null
     try
     {
         $owner = Start-Worker owner
         if (!$ready.WaitOne(30000)) { throw "$mode descendant startup timeout" }
+        $child = [Diagnostics.Process]::GetProcessById([int][IO.File]::ReadAllText((Join-Path $Scratch "$Token.root.pid")))
         $descendant = [Diagnostics.Process]::GetProcessById([int][IO.File]::ReadAllText((Join-Path $Scratch "$Token.pid")))
+        # Retain both process handles before killing the wrapper.
+        $null = $child.Handle
+        $null = $descendant.Handle
         $waiter = Enter-Queue (New-QueueId) -Local
         $active = @(Get-Queue | Where-Object State -eq active)
         if ($active.Count -ne 1 -or !(Test-Survivor $active[0].Id) -or $descendant.HasExited -or (Update-Queue $waiter local))
@@ -137,7 +142,16 @@ foreach ($mode in 'cancel', 'crash')
             throw "$mode expected a live job and a blocked waiter"
         }
 
-        if ($mode -eq 'crash') { $owner.Kill() } else { $null = $cancel.Set() }
+        if ($mode -eq 'crash')
+        {
+            $owner.Kill()
+            if (!$owner.WaitForExit(30000) -or (Update-Queue $waiter local)) { throw 'Crash reopened admission' }
+            if (!$child.WaitForExit(30000) -or !$descendant.WaitForExit(30000)) { throw 'Tree exit unverified' }
+            if (Update-Queue $waiter local) { throw 'Tree exit alone reopened admission' }
+            $blocked = [IO.Path]::ChangeExtension([IO.Path]::GetFileName($active[0].Path), 'blocked')
+            Resolve-AbandonedLease $blocked -TreeExitVerified
+        }
+        else { $null = $cancel.Set() }
         if (![Threading.SpinWait]::SpinUntil([Func[bool]] { Update-Queue $waiter local }, 30000)) { throw "$mode waiter stuck" }
         if (!$descendant.HasExited) { throw "$mode waiter admitted before descendant exited" }
         $command = [ReferenceChain.WindowsJob]::new($waiter.Id)
@@ -149,7 +163,8 @@ foreach ($mode in 'cancel', 'crash')
         finally { $command.Dispose() }
         if (!$owner.WaitForExit(30000) -or ($mode -eq 'cancel' -and $owner.ExitCode)) { throw "$mode owner failed" }
         $events = (Get-Content (Join-Path $Gate.Root "$($active[0].Id).jsonl") | ConvertFrom-Json).event
-        $expected = if ($mode -eq 'crash') { 'orphan-invalid' } else { 'released' }
+        if ($mode -eq 'crash' -and ($events[-2] -ne 'orphan-invalid' -or 'released' -in $events)) { throw 'Missing crash invalidation' }
+        $expected = if ($mode -eq 'crash') { 'manual-release' } else { 'released' }
         if ($events[-1] -ne $expected) { throw "$mode missing $expected" }
         Write-Host "$mode : descendant exited before queued command resumed"
     }
@@ -160,6 +175,7 @@ foreach ($mode in 'cancel', 'crash')
             if (!$owner.HasExited) { $owner.Kill(); $null = $owner.WaitForExit(30000) }
             $owner.Dispose()
         }
+        if ($child) { $child.Dispose() }
         if ($descendant) { $descendant.Dispose() }
         $ready.Dispose()
         $cancel.Dispose()

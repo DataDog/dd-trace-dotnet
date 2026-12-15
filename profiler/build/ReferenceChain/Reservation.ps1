@@ -404,7 +404,13 @@ function Invoke-Reservation($Plan)
         try
         {
             try { Stop-Observer }
-            finally { if ($lease) { Exit-Queue $lease } }
+            catch
+            {
+                # A failed job drain cannot authorize release by name.
+                if ($lease) { $lease.Stream.Dispose() }
+                throw
+            }
+            if ($lease) { Exit-Queue $lease }
         }
         finally
         {

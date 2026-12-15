@@ -8,7 +8,13 @@ param(
     [string[]] $Arguments = @(),
 
     [Parameter(Mandatory, ParameterSetName = 'Acceptance')]
-    [string] $PlanPath
+    [string] $PlanPath,
+
+    [Parameter(Mandatory, ParameterSetName = 'Recovery')]
+    [string] $ReleaseAbandoned,
+
+    [Parameter(ParameterSetName = 'Recovery')]
+    [switch] $TreeExitVerified
 )
 
 Set-StrictMode -Version Latest
@@ -25,6 +31,12 @@ Add-Type -Path "$PSScriptRoot\WindowsJob.cs"
 $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Datadog.ReferenceChain'
 $Gate = @{ Root = $root; Queue = (Join-Path $root 'queue'); Mutex = 'Global\Datadog.ReferenceChain.Queue' }
 Initialize-LaptopGate
+if ($PSCmdlet.ParameterSetName -eq 'Recovery')
+{
+    Resolve-AbandonedLease $ReleaseAbandoned -TreeExitVerified:$TreeExitVerified
+    return
+}
+
 try
 {
     # Inherited by both shared commands and exclusive drivers.

@@ -52,7 +52,7 @@ public sealed class WindowsJob : IDisposable
 
     private static string Name(string id) => @"Global\Datadog.ReferenceChain." + id;
 
-    /// <summary>Checks for surviving job members before recovering an abandoned lease.</summary>
+    /// <summary>Vetoes release for a known survivor or inaccessible job. A missing name cannot prove exit.</summary>
     public static bool HasChildren(string id)
     {
         using var existing = OpenJobObject(4 /* JOB_OBJECT_QUERY */, false, Name(id));
@@ -61,7 +61,7 @@ public sealed class WindowsJob : IDisposable
             var error = Marshal.GetLastWin32Error();
             return error switch
             {
-                2 => false, // ERROR_FILE_NOT_FOUND
+                2 => false, // ERROR_FILE_NOT_FOUND: the name may disappear during termination.
                 5 => true, // ERROR_ACCESS_DENIED: cannot prove that the job is empty.
                 _ => throw new Win32Exception(error)
             };

@@ -90,23 +90,47 @@ plan. The gate never changes settings or stops unrelated work.
 `%ProgramData%\Datadog.ReferenceChain` is the single trusted host directory;
 all participating worktrees must have access. A global mutex serializes queue
 changes. Live file handles retain queue positions; never clear them by age.
-Windows assigns processes atomically to a kill-on-close job. The next entrant
-checks the named job and moves an abandoned lease to `<block-id>.abandoned`
-before appending a diagnostic. That marker invalidates the block even if the
-trace cannot be written. Only the wrapper that closed admission sends a release
-notification. Its delivery status is separate from the block result.
+Windows assigns processes atomically to a kill-on-close job. Only the wrapper
+that closed admission sends a release notification. Its delivery status is
+separate from the block result.
 
-**Crash recovery limitation:** Windows can remove the [job name](https://learn.microsoft.com/windows-hardware/drivers/kernel/life-cycle-of-an-object#temporary-and-permanent-objects)
-before [termination](https://learn.microsoft.com/windows/win32/api/jobapi2/nf-jobapi2-terminatejobobject)
-finishes. The current gate can therefore reopen before the last descendant
-exits after a wrapper crash. Do not rely on automatic recovery as proof of
-exclusion or accept a subsequent block without independently verifying drain.
-
-Each lease leaves the queue by a non-overwriting move to a unique
-`<block-id>-<retirement-id>.released` file. A surviving child or failed move
+On normal completion or cancellation each drained lease leaves the queue by a
+non-overwriting move to a unique `<block-id>-<retirement-id>.released` file.
+A surviving child or failed move
 prevents release. If a watcher blocks subsequent deletion, the wrapper warns
 and leaves that file outside the queue. It cannot block another retirement
 under the same S1 block ID or change the command status or block result.
+
+#### Manual recovery after a crash
+
+The next queue scan retires abandoned `.waiting` and `.queued` requests that
+never launched work. An unowned `.local` or `.active` lease becomes `.blocked`.
+This stops **both** shared and exclusive admission indefinitely, including a
+drain in progress. Windows can remove the [job name](https://learn.microsoft.com/windows-hardware/drivers/kernel/life-cycle-of-an-object#temporary-and-permanent-objects)
+before [termination](https://learn.microsoft.com/windows/win32/api/jobapi2/nf-jobapi2-terminatejobobject)
+finishes. A missing name, elapsed time or wrapper exit is not proof of tree exit.
+
+1. Agents must report the hold and wait. **Only a person may release it.**
+   In `%ProgramData%\Datadog.ReferenceChain\queue`, identify the exact
+   `<sequence>-<block-id>.blocked` filename from the warning or directory.
+2. Match the ID to the failed work. Verify the root and every descendant have
+   exited using independent process records and exit checks. If you cannot
+   account for the tree, leave the gate closed; a full Windows restart also
+   establishes exit for work known to predate it. Never delete or rename leases.
+3. From a fresh, non-elevated PowerShell session, replace the placeholder with
+   that single filename (no path) and explicitly attest to verification:
+
+   ```powershell
+   .\Invoke-Laptop.ps1 -ReleaseAbandoned '<sequence>-<block-id>.blocked' -TreeExitVerified
+   ```
+
+The command refuses a held file or a known surviving job. It moves only that
+hold to `<block-id>.abandoned`. Both markers invalidate the entire block even
+if the trace is locked. Keep the evidence. Verify each additional hold separately.
+Queued work resumes under the normal rules; recovery never grants permission,
+retries a block or extends a scheduled window.
+
+#### Evidence
 
 Keep `<block-id>.jsonl` with every driver artifact, including failures. The
 block ID is also the reservation ID. Notice events contain only the decision,
@@ -153,9 +177,9 @@ adding any optional reminder.
 
 Test with `.\Test-Laptop.ps1 -Scratch <private-test-directory>`. It uses an
 isolated synthetic queue, fake clock, decisions and sensors. `Test-Recovery.ps1`
-checks actual Windows job cleanup with test-owned processes and a queued waiter
-on cancellation and owner termination. Neither script opens the live gate or
-displays a dialog. **M0 decision: keep the gate for controlled validation** based
+checks automatic cancellation cleanup and verified manual crash recovery with
+test-owned Windows processes and a queued waiter. Neither script opens the live
+gate or displays a dialog. **M0 decision: keep the gate for controlled validation** based
 on synthetic consent, exclusion and recovery checks. Live delivery, host
 calibration and performance remain unverified.
 

@@ -58,6 +58,14 @@ function Get-Now { $script:epoch.AddSeconds($sim.Now) }
 $script:epoch = [datetimeoffset]'2030-01-01T00:00:00Z'
 $sim = @{ Now = 0 }
 
+function Assert-RecoveryRejected($Name, [switch] $TreeExitVerified)
+{
+    $failed = $false
+    try { Resolve-AbandonedLease $Name -TreeExitVerified:$TreeExitVerified }
+    catch { $failed = $true }
+    Assert $failed "unexpected manual release: $Name"
+}
+
 # Deterministically interleave independent lease owners as two worktrees race.
 $a = Enter-Queue (New-QueueId)
 $b = Enter-Queue (New-QueueId)
@@ -71,17 +79,59 @@ $test = Enter-Queue (New-QueueId) -Local
 Assert (!(Update-Queue $test local)) 'new test waits during drain'
 Exit-Queue $build
 Assert (Update-Queue $a drained) 'exclusive after drain'
+$blocked = [IO.Path]::ChangeExtension([IO.Path]::GetFileName($a.Path), 'blocked')
+Assert-RecoveryRejected ([IO.Path]::GetFileName($a.Path)) -TreeExitVerified
+Assert-RecoveryRejected $blocked -TreeExitVerified
+Assert ([IO.File]::Exists($a.Path)) 'live owner keeps its lease'
 $script:survivor = $a.Id
 $a.Stream.Dispose()
 Assert (!(Update-Queue $b head)) 'surviving child keeps gate closed'
 Assert (!(Update-Queue $test local)) 'no overlap after owner crash'
+Assert-RecoveryRejected $blocked -TreeExitVerified
 $script:survivor = ''
+Assert-RecoveryRejected $blocked
+foreach ($bad in '*', "..\$blocked", "$blocked`n", $blocked.ToUpperInvariant(), "0000000000000000001-$(New-QueueId).blocked")
+{
+    Assert-RecoveryRejected $bad -TreeExitVerified
+}
+Assert (!(Update-Queue $test local)) 'missing job name is not proof of exit'
+Assert (!(Update-Queue $b active)) 'manual verification required before activation'
+Resolve-AbandonedLease $blocked -TreeExitVerified
+Assert-RecoveryRejected $blocked -TreeExitVerified
 Assert (!(Update-Queue $b head)) 'queued local work goes first'
 Assert (Update-Queue $test local) 'queued test restored'
 Assert (Update-Queue $b head) 'next worktree may prompt'
-Assert ((Get-Content "$root\$($a.Id).jsonl" | ConvertFrom-Json).event -eq 'orphan-invalid') 'orphan trace'
+Assert (((Get-Content "$root\$($a.Id).jsonl" | ConvertFrom-Json).event -join ',') -eq 'orphan-invalid,manual-release') 'orphan stays invalid'
 Exit-Queue $test
 Exit-Queue $b
+
+# Two shared owners crash during an exclusive drain. Neither a missing job
+# nor verifying just one tree may unblock the exclusive or new shared work.
+$first = Enter-Queue (New-QueueId) -Local
+$second = Enter-Queue (New-QueueId) -Local
+Assert ((Update-Queue $first local) -and (Update-Queue $second local)) 'shared owners admitted'
+$drain = Enter-Queue (New-QueueId)
+Assert (Update-Queue $drain active) 'start synthetic drain'
+$first.Stream.Dispose()
+$second.Stream.Dispose()
+Assert (!(Update-Queue $drain drained)) 'abandoned shared leases prevent drain'
+Exit-Queue $drain
+$request = Enter-Queue (New-QueueId)
+Assert (!(Update-Queue $request head)) 'no prompt while shared exit is unverified'
+$shared = Enter-Queue (New-QueueId) -Local
+$blocked = @(Get-Queue | Where-Object State -eq blocked)
+Assert ($blocked.Count -eq 2) 'each abandoned tree has its own hold'
+$name = [IO.Path]::GetFileName($blocked[0].Path)
+$held = [IO.File]::Open($blocked[0].Path, 'Open', 'Write', 'Delete')
+try { Assert-RecoveryRejected $name -TreeExitVerified }
+finally { $held.Dispose() }
+Resolve-AbandonedLease $name -TreeExitVerified
+Assert ([IO.File]::Exists($blocked[1].Path) -and !(Update-Queue $shared local)) 'another hold still blocks shared work'
+Resolve-AbandonedLease ([IO.Path]::GetFileName($blocked[1].Path)) -TreeExitVerified
+Assert ((Update-Queue $shared local) -and (Update-Queue $request head)) 'normal scheduling restored'
+Assert ($request.Path.EndsWith('.waiting')) 'manual release does not grant permission'
+Exit-Queue $shared
+Exit-Queue $request
 
 $orphan = Enter-Queue (New-QueueId)
 Assert (Update-Queue $orphan active) 'simulate owner of locked trace'
@@ -90,6 +140,8 @@ try
 {
     $orphan.Stream.Dispose()
     $waiting = Enter-Queue (New-QueueId) -Local
+    Assert (!(Update-Queue $waiting local)) 'trace failure cannot bypass verification'
+    Resolve-AbandonedLease ([IO.Path]::ChangeExtension([IO.Path]::GetFileName($orphan.Path), 'blocked')) -TreeExitVerified
     Assert (Update-Queue $waiting local) 'orphan trace failure cannot wedge admission'
     Assert ([IO.File]::Exists("$root\$($orphan.Id).abandoned")) 'durable invalidation despite trace failure'
     Exit-Queue $waiting
@@ -292,7 +344,11 @@ function Send-Release($Message)
     return 'sent'
 }
 function New-Observer { $sim.Observed = $sim.Now }
-function Stop-Observer { $sim.Stopped++ }
+function Stop-Observer
+{
+    $sim.Stopped++
+    if ($sim.Case -eq 'failed-cleanup') { throw 'synthetic drain failure' }
+}
 function Read-Sensors
 {
     $running = $Run.Phase -eq 'running'
@@ -469,6 +525,17 @@ function Test-Case($Case, $Expected, $Starts = 0)
     $raw = Get-Content "$root\$($sim.Id).jsonl"
     $rows = @($raw | ConvertFrom-Json)
     $events = $rows.event
+    if ($Case -eq 'failed-cleanup')
+    {
+        Assert ($failure -eq $Expected -and $sim.Starts -eq $Starts) 'propagate failed job drain'
+        Assert (!$sim.Released -and 'released' -notin $events) 'no release on unverified exit'
+        $holds = @(Get-Queue | Where-Object State -eq blocked)
+        Assert ($holds.Count -eq 1 -and $holds[0].Id -eq $sim.Id) 'failed cleanup retains its hold'
+        Resolve-AbandonedLease ([IO.Path]::GetFileName($holds[0].Path)) -TreeExitVerified
+        Assert (@(Get-Queue).Count -eq 0) 'verified cleanup releases the hold'
+        Write-Host "$Case : $Expected"
+        return
+    }
     Assert ($sim.Stopped -eq 1 -and $events[-1] -eq 'released') "$Case release"
     Assert ($sim.Released -eq [int]('blocking' -in $events)) "$Case only the owner notifies release"
     if ($Case -like 'popup-*') { Assert ($rows[-1].notification -eq 'failed') 'popup failure recorded' }
@@ -543,6 +610,7 @@ function Test-Case($Case, $Expected, $Starts = 0)
 }
 
 Test-Case normal complete 4
+Test-Case failed-cleanup 'synthetic drain failure' 4
 Test-Case double-approve complete 4
 Test-Case reduced complete 4
 Test-Case popup-complete complete 4
