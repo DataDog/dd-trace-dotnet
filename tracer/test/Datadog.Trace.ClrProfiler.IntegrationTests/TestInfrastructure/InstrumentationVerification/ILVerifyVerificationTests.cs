@@ -8,11 +8,13 @@ using System.IO;
 using Datadog.InstrumentedAssemblyVerification;
 using dnlib.DotNet;
 using dnlib.DotNet.Emit;
+using dnlib.DotNet.Writer;
 using FluentAssertions;
 using Xunit;
 
 namespace Datadog.Trace.ClrProfiler.IntegrationTests.TestInfrastructure.InstrumentationVerification;
 
+[Trait("RunOnWindows", "True")]
 public class ILVerifyVerificationTests
 {
     [Fact]
@@ -74,8 +76,8 @@ public class ILVerifyVerificationTests
         AddStackUnderflow(outer, "Broken");
         AddStackUnderflow(inner, "Broken", module.Import(typeof(Tracer).GetProperty(nameof(Tracer.Instance)).GetMethod));
 
-        var options = new dnlib.DotNet.Writer.ModuleWriterOptions(module) { Logger = DummyLogger.NoThrowInstance };
-        options.MetadataOptions.Flags |= dnlib.DotNet.Writer.MetadataFlags.KeepOldMaxStack;
+        var options = new ModuleWriterOptions(module) { Logger = DummyLogger.NoThrowInstance };
+        options.MetadataOptions.Flags |= MetadataFlags.KeepOldMaxStack;
         module.Write(path, options);
 
         void AddStackUnderflow(TypeDef type, string name, IMethod call = null)

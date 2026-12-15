@@ -63,9 +63,7 @@ namespace Datadog.InstrumentedAssemblyVerification
                                                 new PrepareMethodVerification(_instrumentedModulePath, _methods, logger)));
                             break;
                         case Verification.PEVerify:
-                            // ILVerify verifies .NET Framework assemblies too, but PEVerify still adds what ILVerify doesn't:
-                            // it checks every method of the module, not only the instrumented ones,
-                            // and our ILVerify run excludes some errors (e.g. StackByRef) that PEVerify reports.
+                            // PEVerify checks every method of the module and reports errors our ILVerify run excludes (e.g. StackByRef)
                             if (AssemblyUtils.IsCoreClr())
                             {
                                 logger.Info(nameof(PeVerifyVerification) + ": verify .NET Framework assembly only");

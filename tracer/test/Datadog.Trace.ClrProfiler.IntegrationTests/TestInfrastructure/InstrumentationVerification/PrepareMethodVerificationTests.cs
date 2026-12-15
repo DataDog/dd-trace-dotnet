@@ -10,10 +10,11 @@ using Xunit;
 
 namespace Datadog.Trace.ClrProfiler.IntegrationTests.TestInfrastructure.InstrumentationVerification;
 
+[Trait("RunOnWindows", "True")]
 public class PrepareMethodVerificationTests
 {
     [Fact]
-    public void Verify_SetsIsNetCoreFromTheVerifiedAssembly()
+    public void Verify_SetsIsNetCoreForAnAssemblyOfTheRuntimeWeRunOn()
     {
         var logFolder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()));
         try

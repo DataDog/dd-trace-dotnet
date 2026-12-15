@@ -376,9 +376,9 @@ namespace Datadog.InstrumentedAssemblyGenerator
         }
 
         /// <summary>
-        /// Find a TypeDef by the name the instrumentation logs give it, which is its dnlib full name ("Namespace.Outer/Nested").
-        /// Logs written by a native loader that didn't add the enclosing types name a nested type by its own name only;
-        /// then the first type with that name is taken, which is wrong when two nested types share it.
+        /// Find a TypeDef by the name the instrumentation logs give it, its dnlib full name ("Namespace.Outer/Nested").
+        /// Older logs name a nested type by its own name only; then the first type with that name is taken.
+        /// Returns null when no type matches.
         /// </summary>
         internal static TypeDef FindTypeDef(ModuleDef module, string typeName)
         {

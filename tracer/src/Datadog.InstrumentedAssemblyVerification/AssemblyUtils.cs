@@ -10,6 +10,10 @@ namespace Datadog.InstrumentedAssemblyVerification
 {
     internal static class AssemblyUtils
     {
+        private const string NetCoreKind = "netcore";
+        private const string NetFrameworkKind = "netframework";
+        private const string NetStandardKind = "netstandard";
+
         internal static Assembly LoadAssemblyFromAndLogFailure(string assemblyPath, InstrumentationVerificationLogger logger)
         {
             try
@@ -174,6 +178,7 @@ namespace Datadog.InstrumentedAssemblyVerification
                             .Select(name => (name, framework: ParseTargetFramework(name)))
                             .Where(folder => folder.framework.HasValue)
                             .OrderByDescending(folder => folder.framework.Value.version)
+                            .ThenBy(folder => folder.name.Contains("-")) // net8.0 before net8.0-windows
                             .ToList();
 
             string preferredKind = isNetCore ? NetCoreKind : NetFrameworkKind;
@@ -185,16 +190,19 @@ namespace Datadog.InstrumentedAssemblyVerification
                                                        (netStandardCap == null || folder.framework.Value.version <= netStandardCap)).name;
         }
 
-        private const string NetCoreKind = "netcore";
-        private const string NetFrameworkKind = "netframework";
-        private const string NetStandardKind = "netstandard";
-
         private static (string kind, Version version)? ParseTargetFramework(string tfm)
         {
             tfm = tfm.ToLowerInvariant();
-            int platformIndex = tfm.IndexOf('-'); // e.g. net8.0-windows
+            int platformIndex = tfm.IndexOf('-');
             if (platformIndex >= 0)
             {
+                // net8.0-windows and the net40-client/net40-full profiles can load here, net8.0-android and other platforms can't
+                string platform = tfm.Substring(platformIndex + 1);
+                if (!platform.StartsWith("windows") && platform != "client" && platform != "full")
+                {
+                    return null;
+                }
+
                 tfm = tfm.Substring(0, platformIndex);
             }
 

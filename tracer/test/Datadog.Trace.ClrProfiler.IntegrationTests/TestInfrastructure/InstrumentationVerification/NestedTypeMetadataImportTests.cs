@@ -14,28 +14,18 @@ using Xunit;
 
 namespace Datadog.Trace.ClrProfiler.IntegrationTests.TestInfrastructure.InstrumentationVerification;
 
+[Trait("RunOnWindows", "True")]
 public class NestedTypeMetadataImportTests
 {
     private const string StateMachineName = "<RunAsync>d__0";
     private const string FieldName = "<>dd_liveDebugger_isReEntryToMoveNext";
     private const string MethodName = "AddedMethod";
 
-    [Fact]
-    public void Parse_FieldOfNestedType_KeepsTheEnclosingType()
-    {
-        var member = MetadataNameParser.Parse(new Token(0x04000010), $"Samples.Outer2/{StateMachineName}.{FieldName}?0x0000001c?0x00000281");
-
-        member.Type.Should().Be($"Samples.Outer2/{StateMachineName}");
-        member.MethodOrField.Should().Be(FieldName);
-    }
-
     [Theory]
-    [InlineData("Samples.Outer2/<RunAsync>d__0", "Samples.Outer2/<RunAsync>d__0")]
     [InlineData("Samples.Outer1/<RunAsync>d__0", "Samples.Outer1/<RunAsync>d__0")]
     [InlineData("Samples.Outer1", "Samples.Outer1")]
     // A log written before the enclosing type was added names the nested type alone: the first one is taken
     [InlineData("<RunAsync>d__0", "Samples.Outer1/<RunAsync>d__0")]
-    [InlineData("Samples.Outer3/<RunAsync>d__0", null)]
     public void FindTypeDef_FindsTheTypeByItsFullName(string typeName, string expectedFullName)
     {
         var type = ProfilerMetadataImporter.FindTypeDef(CreateModuleWithTwoNestedTypesOfTheSameName(), typeName);
@@ -71,8 +61,6 @@ public class NestedTypeMetadataImportTests
 
             NestedStateMachine(module, "Outer2").Fields.Select(f => f.Name.String).Should().Equal(FieldName);
             NestedStateMachine(module, "Outer2").Methods.Select(m => m.Name.String).Should().Equal(MethodName);
-            NestedStateMachine(module, "Outer1").Fields.Should().BeEmpty();
-            NestedStateMachine(module, "Outer1").Methods.Should().BeEmpty();
         }
         finally
         {

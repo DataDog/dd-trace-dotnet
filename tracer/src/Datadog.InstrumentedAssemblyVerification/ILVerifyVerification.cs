@@ -50,7 +50,8 @@ namespace Datadog.InstrumentedAssemblyVerification
         }
 
         /// <summary>
-        /// A module that references mscorlib, or a netstandard module while we run on .NET Framework, runs on .NET Framework
+        /// A module that references mscorlib runs on .NET Framework. While we run on .NET Framework, so does a module that
+        /// doesn't reference System.Private.CoreLib (netstandard, portable): the modules we verify ran in this kind of runtime.
         /// </summary>
         private static bool IsNetFrameworkModule(string assemblyLocation)
         {
@@ -356,9 +357,8 @@ namespace Datadog.InstrumentedAssemblyVerification
 
             public Resolver(string assemblyLocation, string originalAssemblyLocation, bool isNetFrameworkModule)
             {
-                _directories = new[] { assemblyLocation, originalAssemblyLocation }
-                              .Select(Path.GetDirectoryName)
-                              .Concat(new[] { GetFrameworkDirectory(isNetFrameworkModule) })
+                string[] directories = [Path.GetDirectoryName(assemblyLocation), Path.GetDirectoryName(originalAssemblyLocation), GetFrameworkDirectory(isNetFrameworkModule)];
+                _directories = directories
                               .Where(directory => !string.IsNullOrEmpty(directory))
                               .Distinct(StringComparer.OrdinalIgnoreCase)
                               .ToArray();

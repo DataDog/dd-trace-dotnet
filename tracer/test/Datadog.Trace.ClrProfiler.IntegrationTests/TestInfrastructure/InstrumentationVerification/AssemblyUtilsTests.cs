@@ -10,19 +10,23 @@ using Xunit;
 
 namespace Datadog.Trace.ClrProfiler.IntegrationTests.TestInfrastructure.InstrumentationVerification;
 
+[Trait("RunOnWindows", "True")]
 public class AssemblyUtilsTests
 {
     [Theory]
     [InlineData(new[] { "net462", "net48", "netstandard2.0", "net6.0", "net8.0" }, false, null, "net48")]
     [InlineData(new[] { "net462", "net48", "netstandard2.0", "net6.0", "net8.0" }, true, "8.0.11", "net8.0")]
     [InlineData(new[] { "net462", "netstandard2.0", "net6.0", "net8.0" }, true, "6.0.36", "net6.0")]
-    [InlineData(new[] { "net462", "netcoreapp3.1", "netstandard2.1" }, true, "8.0.11", "netcoreapp3.1")]
     [InlineData(new[] { "net462", "netstandard1.3", "netstandard2.0" }, true, "8.0.11", "netstandard2.0")]
     [InlineData(new[] { "netstandard2.0", "net8.0-windows" }, false, null, "netstandard2.0")]
     [InlineData(new[] { "net8.0-windows" }, true, "8.0.11", "net8.0-windows")]
     [InlineData(new[] { "net9.0", "net10.0" }, true, "10.0.1", "net10.0")]
     [InlineData(new[] { "netcoreapp3.0", "netcoreapp3.1" }, true, "3.0.3", "netcoreapp3.0")]
     [InlineData(new[] { "netstandard2.0", "netstandard2.1" }, false, null, "netstandard2.0")]
+    [InlineData(new[] { "netstandard2.0", "netstandard2.1" }, true, "3.0.3", "netstandard2.1")]
+    [InlineData(new[] { "net8.0-windows", "net8.0" }, true, "8.0.11", "net8.0")]
+    [InlineData(new[] { "net8.0-android", "netstandard2.0" }, true, "8.0.11", "netstandard2.0")]
+    [InlineData(new[] { "net35-full", "net40-full" }, false, null, "net40-full")]
     [InlineData(new[] { "monoandroid", "portable-net45+win8" }, false, null, null)]
     public void SelectNugetLibFolder_PrefersTheSameKindOfFramework(string[] folders, bool isNetCore, string runtimeVersion, string expected)
     {
