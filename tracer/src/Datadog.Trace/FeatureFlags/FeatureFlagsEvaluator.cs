@@ -261,7 +261,9 @@ namespace Datadog.Trace.FeatureFlags
 
                     foreach (var condition in conditions)
                     {
-                        if (condition?.FlagEvaluationField.IsPresent == true)
+                        if (condition is not null
+                         && condition.TryValidateSource(out var isDependency, out _)
+                         && isDependency)
                         {
                             return true;
                         }
