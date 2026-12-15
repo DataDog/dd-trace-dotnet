@@ -40,12 +40,11 @@ namespace Datadog.Trace.FeatureFlags
         // A newer configuration can name destinations this SDK does not know; warn once per name,
         // not per evaluation, and stop after this many distinct names.
         private const int MaxWarnedDestinations = 64;
+        internal const int DefaultMaxDependencyDepth = 10;
 
         private static readonly ConcurrentDictionary<string, byte> WarnedDestinations = new(StringComparer.Ordinal);
 
         internal static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(FeatureFlagsEvaluator));
-
-        private const int DefaultMaxDependencyDepth = 10;
 
         private static readonly string[] SupportedCapabilities = [FeatureFlagCapabilities.DependentFlagVariantKeyV1];
         private static int _warnedDestinationCount;
@@ -138,20 +137,7 @@ namespace Datadog.Trace.FeatureFlags
 
             foreach (var exposure in trace.DependencyExposures)
             {
-                try
-                {
-                    var result = _onExposureEvent?.Invoke(in exposure);
-                    if (result is not null and not Exposure.ExposureRecordResult.NotRecorded
-                     && exposure.Flag.Key == flagKey
-                     && trace.Details.FlagMetadata is { } metadata)
-                    {
-                        metadata[FeatureFlagMetadataKeys.ExposureCacheHit] = result == Exposure.ExposureRecordResult.Repeat ? "true" : "false";
-                    }
-                }
-                catch
-                {
-                    // Exposure delivery is best effort and must not affect flag evaluation.
-                }
+                PublishExposure(in exposure, flagKey, trace.Details);
             }
 
             return trace.Details;
@@ -205,10 +191,17 @@ namespace Datadog.Trace.FeatureFlags
             }
 
             evaluation.PendingExposure = null;
+            PublishExposure(in exposure, exposure.Flag.Key, evaluation);
+            return evaluation;
+        }
+
+        private void PublishExposure(in Exposure.Model.ExposureEvent exposure, string rootFlagKey, Evaluation evaluation)
+        {
             try
             {
                 var result = _onExposureEvent?.Invoke(in exposure);
                 if (result is not null and not Exposure.ExposureRecordResult.NotRecorded
+                 && exposure.Flag.Key == rootFlagKey
                  && evaluation.FlagMetadata is { } metadata)
                 {
                     metadata[FeatureFlagMetadataKeys.ExposureCacheHit] = result == Exposure.ExposureRecordResult.Repeat ? "true" : "false";
@@ -218,8 +211,6 @@ namespace Datadog.Trace.FeatureFlags
             {
                 // Exposure delivery is best effort and must not affect flag evaluation.
             }
-
-            return evaluation;
         }
 
         private bool HasDependencyCondition(string flagKey)
@@ -256,7 +247,7 @@ namespace Datadog.Trace.FeatureFlags
 
             foreach (var allocation in allocations)
             {
-                if (allocation.Rules is not { } rules)
+                if (allocation?.Rules is not { } rules)
                 {
                     continue;
                 }
@@ -270,7 +261,7 @@ namespace Datadog.Trace.FeatureFlags
 
                     foreach (var condition in conditions)
                     {
-                        if (condition.FlagEvaluationField.IsPresent)
+                        if (condition?.FlagEvaluationField.IsPresent == true)
                         {
                             return true;
                         }
@@ -389,6 +380,11 @@ namespace Datadog.Trace.FeatureFlags
 
             foreach (var allocation in flag.Allocations)
             {
+                if (allocation is null)
+                {
+                    throw new FormatException("Allocation must not be null");
+                }
+
                 if (!IsAllocationActive(allocation, now))
                 {
                     continue;
@@ -470,7 +466,7 @@ namespace Datadog.Trace.FeatureFlags
             return true;
         }
 
-        private static bool EvaluateRules(List<Rule> rules, EvaluationContext? context, DependencyEvaluationSession? session)
+        private static bool EvaluateRules(List<Rule?> rules, EvaluationContext? context, DependencyEvaluationSession? session)
         {
             foreach (var rule in rules)
             {
@@ -483,6 +479,11 @@ namespace Datadog.Trace.FeatureFlags
                 var allConditionsMatch = true;
                 foreach (var condition in rule.Conditions)
                 {
+                    if (condition is null)
+                    {
+                        throw new FormatException("Rule condition must not be null");
+                    }
+
                     if (!EvaluateCondition(condition, context, session))
                     {
                         allConditionsMatch = false;
@@ -661,7 +662,7 @@ namespace Datadog.Trace.FeatureFlags
             {
                 try
                 {
-                    log.Error(ex, "Feature Flags evaluator options are malformed; using the default maximum dependency depth of 10");
+                    log.Error<int>(ex, "Feature Flags evaluator options are malformed; using the default maximum dependency depth of {DefaultMaxDependencyDepth}", DefaultMaxDependencyDepth);
                 }
                 catch
                 {
@@ -1236,6 +1237,10 @@ namespace Datadog.Trace.FeatureFlags
 
         private sealed class DependencyEvaluationSession
         {
+            private const string MaximumDepthExceededMessage = "maximum flag dependency depth exceeded";
+            private const string MissingPrerequisiteMessage = "prerequisite flag is missing";
+            private const string InvalidPrerequisiteMessage = "prerequisite flag is invalid";
+
             private readonly FeatureFlagsEvaluator _owner;
             private readonly ServerConfiguration _config;
             private readonly EvaluationContext? _context;
@@ -1316,7 +1321,7 @@ namespace Datadog.Trace.FeatureFlags
                         EmitDepthError(flagKey);
                     }
 
-                    throw new DependencyGraphException("GENERAL", "maximum flag dependency depth exceeded", flagKey);
+                    throw new DependencyGraphException("GENERAL", MaximumDepthExceededMessage, flagKey);
                 }
 
                 if (active.Contains(flagKey))
@@ -1328,7 +1333,7 @@ namespace Datadog.Trace.FeatureFlags
                 {
                     if (depth + memoized.DescendantDepth > maxDependencyDepth)
                     {
-                        throw new DependencyGraphException("GENERAL", "maximum flag dependency depth exceeded", flagKey);
+                        throw new DependencyGraphException("GENERAL", MaximumDepthExceededMessage, flagKey);
                     }
 
                     RecordReachedDepth(depth + memoized.DescendantDepth);
@@ -1340,16 +1345,16 @@ namespace Datadog.Trace.FeatureFlags
                 var lookup = _owner._config?.Flags?.Find(flagKey, out flag) ?? FlagLookupResult.NotFound;
                 if (lookup == FlagLookupResult.NotFound)
                 {
-                    var missing = Error(flagKey, DefaultValue(ValueType.String), "FLAG_NOT_FOUND", "prerequisite flag is missing", _consent);
+                    var missing = Error(flagKey, DefaultValue(ValueType.String), "FLAG_NOT_FOUND", MissingPrerequisiteMessage, _consent);
                     EmitEvaluation(missing);
-                    throw new DependencyGraphException("FLAG_NOT_FOUND", "prerequisite flag is missing", flagKey);
+                    throw new DependencyGraphException("FLAG_NOT_FOUND", MissingPrerequisiteMessage, flagKey);
                 }
 
                 if (lookup == FlagLookupResult.Invalid || flag?.VariationType is null)
                 {
-                    var invalid = Error(flagKey, null, "PARSE_ERROR", "prerequisite flag is invalid", _consent);
+                    var invalid = Error(flagKey, null, "PARSE_ERROR", InvalidPrerequisiteMessage, _consent);
                     EmitEvaluation(invalid);
-                    throw new DependencyGraphException("PARSE_ERROR", "prerequisite flag is invalid", flagKey);
+                    throw new DependencyGraphException("PARSE_ERROR", InvalidPrerequisiteMessage, flagKey);
                 }
 
                 var type = flag.VariationType.Value;
@@ -1416,15 +1421,7 @@ namespace Datadog.Trace.FeatureFlags
 
             public void RecordExposure(string flagKey, Exposure.Model.ExposureEvent exposure)
             {
-                var candidate = new ExposureCandidate(flagKey, exposure);
-                _exposures ??= [];
-                _exposureKeys ??= [];
-                AppendUnique(_exposures, _exposureKeys, candidate);
-                if (_frames is { Count: > 0 })
-                {
-                    var frame = _frames[_frames.Count - 1];
-                    AppendUnique(frame.ExposureTrace, frame.ExposureKeys, candidate);
-                }
+                RecordExposureCandidate(new ExposureCandidate(flagKey, exposure));
             }
 
             public EvaluationTrace Complete(Evaluation details)
@@ -1474,14 +1471,19 @@ namespace Datadog.Trace.FeatureFlags
             {
                 foreach (var candidate in trace)
                 {
-                    _exposures ??= [];
-                    _exposureKeys ??= [];
-                    AppendUnique(_exposures, _exposureKeys, candidate);
-                    if (_frames is { Count: > 0 })
-                    {
-                        var frame = _frames[_frames.Count - 1];
-                        AppendUnique(frame.ExposureTrace, frame.ExposureKeys, candidate);
-                    }
+                    RecordExposureCandidate(candidate);
+                }
+            }
+
+            private void RecordExposureCandidate(ExposureCandidate candidate)
+            {
+                _exposures ??= [];
+                _exposureKeys ??= [];
+                AppendUnique(_exposures, _exposureKeys, candidate);
+                if (_frames is { Count: > 0 })
+                {
+                    var frame = _frames[_frames.Count - 1];
+                    AppendUnique(frame.ExposureTrace, frame.ExposureKeys, candidate);
                 }
             }
 
@@ -1558,7 +1560,7 @@ namespace Datadog.Trace.FeatureFlags
 
             private void EmitDepthError(string flagKey)
             {
-                EmitDependencyError(flagKey, "GENERAL", "maximum flag dependency depth exceeded");
+                EmitDependencyError(flagKey, "GENERAL", MaximumDepthExceededMessage);
             }
 
             private void EmitDependencyError(string flagKey, string code, string message)

@@ -155,7 +155,7 @@ public class UfcConfigurationParserTests
         error.Should().BeNull();
         configuration!.EvaluatorParams.Should().NotBeNull();
         ((JObject)configuration.EvaluatorParams!).Should().NotContainKey("maxDependencyDepth");
-        var condition = configuration.Flags!["root"].Allocations![0].Rules![0].Conditions![0];
+        var condition = configuration.Flags!["root"].Allocations![0].Rules![0]!.Conditions![0];
         condition.Attribute.Should().BeNull();
         condition.FlagEvaluation!.Key.Should().Be("prerequisite");
     }
@@ -392,7 +392,7 @@ public class UfcConfigurationParserTests
 
         error.Should().BeNull();
         configuration!.Flags.Should().ContainKey("root");
-        configuration.Flags!["root"].Allocations![0].Rules![0].Conditions![0].FlagEvaluation!.Key.Should().Be("dependency");
+        configuration.Flags!["root"].Allocations![0].Rules![0]!.Conditions![0].FlagEvaluation!.Key.Should().Be("dependency");
     }
 
     [Fact]

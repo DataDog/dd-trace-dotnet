@@ -420,5 +420,5 @@ public class MembershipIndexTests
                  .ThenBy(pair => int.Parse(pair.Key.Substring(pair.Key.LastIndexOf('-') + 1), CultureInfo.InvariantCulture))
                  .SelectMany(pair => pair.Value.Allocations!)
                  .SelectMany(allocation => allocation.Rules!)
-                 .SelectMany(rule => rule.Conditions!);
+                 .SelectMany(rule => rule!.Conditions!);
 }
