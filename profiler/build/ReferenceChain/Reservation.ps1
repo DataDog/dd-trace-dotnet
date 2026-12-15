@@ -206,6 +206,7 @@ function Get-Observation
     $previous = $Run.Previous
     $Run.Previous = $current
     if (!$current.AC) { throw 'power' }
+    if ($current.CpuBefore -lt 0 -or $current.CpuAfter -lt $current.CpuBefore) { throw 'sensor-lost' }
     if (!$previous) { return }
     $elapsed = ($current.Time - $previous.Time).TotalSeconds
     # Bound the gap even if either CPU call was interrupted, or the other
@@ -218,8 +219,12 @@ function Get-Observation
     {
         throw 'sleep-or-monitor-gap'
     }
-    $jobCpu = $current.Cpu - $previous.Cpu
-    $external = [math]::Max(0.0, 100.0 * ($current.Busy - $previous.Busy - $jobCpu) / $total)
+    # Only subtract CPU known to fall inside the two host snapshots. Keep the
+    # consecutive after-to-after delta for total tree cost, including the edges.
+    $inside = $current.CpuBefore - $previous.CpuAfter
+    if ($inside -lt 0) { throw 'sensor-lost' }
+    $jobCpu = $current.CpuAfter - $previous.CpuAfter
+    $external = [math]::Max(0.0, 100.0 * ($current.Busy - $previous.Busy - $inside) / $total)
     $row = @{
         variant = $Run.Variant; phase = $Run.Phase; externalPercent = $external
         cpuGapUpperBoundMs = $cpuGap / [timespan]::TicksPerMillisecond

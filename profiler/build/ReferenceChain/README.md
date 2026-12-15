@@ -96,12 +96,20 @@ separate from the block result.
 
 On normal completion or cancellation each drained lease leaves the queue by a
 non-overwriting move to a unique `<block-id>-<retirement-id>.released` file.
-A surviving child or failed move
-prevents release. If a watcher blocks subsequent deletion, the wrapper warns
+A surviving child or failed move prevents release. If a watcher blocks
+subsequent deletion, the wrapper warns
 and leaves that file outside the queue. It cannot block another retirement
 under the same S1 block ID or change the command status or block result.
 
-#### Manual recovery after a crash
+On cancellation or timeout with running processes, the wrapper takes a handle
+to every member of the current command tree before terminating the job. It
+checks job membership, waits up to ten seconds in total for those handles to
+signal and checks that no process joined during shutdown. Zero active processes
+alone cannot prove forced termination finished. An incomplete snapshot (even
+an earlier descendant that already disappeared), failed wait or changed count
+requires manual verification. Normal completion needs no manual step.
+
+#### Manual recovery after a crash or unverified stop
 
 The next queue scan retires abandoned `.waiting` and `.queued` requests that
 never launched work. An unowned `.local` or `.active` lease becomes `.blocked`.
@@ -136,14 +144,19 @@ Keep `<block-id>.jsonl` with every driver artifact, including failures. The
 block ID is also the reservation ID. Notice events contain only the decision,
 timestamp and correlation ID. The trace separates queue, notice, lead, drain,
 cooling and driver intervals. Roughly once per second it reports job CPU,
-external CPU (host busy minus the job), memory, paging, frequency relative to
+an upper bound on external CPU, memory, paging, frequency relative to
 nominal, performance limit if available, and an activity flag, never input.
+Each host CPU read sits between two job CPU reads. `externalPercent` subtracts
+only the job CPU from the previous **after** read to the current **before**
+read. Uncertain edge work can reject a clean block but cannot mask competition.
+`treeCpuMs` uses successive **after** reads to retain that work in the cost.
 `cpuGapUpperBoundMs` spans the start of the previous CPU read through the end
 of the current one. Both that bound and the interval between completed samples
 must stay within two seconds. Cooling requires a clean CPU read starting at
 least 60 monotonic seconds after quiet began; writing the trace cannot finish it.
-English Windows performance counters and at most 64 logical processors are
-required. Missing required sensors, gaps over two seconds, activity, competing
+English Windows performance counters and at most 64 active logical processors
+across all host groups are required, regardless of wrapper affinity or quotas.
+An unknown host count prevents launch. Missing sensors, gaps over two seconds, activity, competing
 load, power changes, sleep, cancellation and errors invalidate the **whole**
 block. Sampling cannot guarantee detection of sub-second interference.
 
@@ -177,7 +190,7 @@ adding any optional reminder.
 
 Test with `.\Test-Laptop.ps1 -Scratch <private-test-directory>`. It uses an
 isolated synthetic queue, fake clock, decisions and sensors. `Test-Recovery.ps1`
-checks automatic cancellation cleanup and verified manual crash recovery with
+checks verified cancellation, incomplete tree coverage and crash recovery with
 test-owned Windows processes and a queued waiter. Neither script opens the live
 gate or displays a dialog. **M0 decision: keep the gate for controlled validation** based
 on synthetic consent, exclusion and recovery checks. Live delivery, host

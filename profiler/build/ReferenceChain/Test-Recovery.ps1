@@ -2,7 +2,7 @@
 # Synthetic processes only. No production queue, Windows observer or dialog.
 param(
     [Parameter(Mandatory)][string] $Scratch,
-    [ValidateSet('parent', 'owner', 'child', 'descendant', 'shared')][string] $Role = 'parent',
+    [ValidateSet('parent', 'owner', 'child', 'descendant', 'shared', 'incomplete-owner', 'incomplete-child')][string] $Role = 'parent',
     [ValidatePattern('\A[0-9a-f]{32}\z')][string] $Token
 )
 
@@ -31,9 +31,15 @@ if ($Role -eq 'descendant')
     $null = [Threading.ManualResetEvent]::new($false).WaitOne(90000)
     exit 1
 }
-if ($Role -eq 'child')
+if ($Role -in 'child', 'incomplete-child')
 {
     [IO.File]::WriteAllText((Join-Path $Scratch "$Token.root.pid"), "$PID")
+    if ($Role -eq 'incomplete-child')
+    {
+        # The wrapper cannot acquire a handle for this earlier member at cancellation.
+        & $pwsh -NoProfile -NonInteractive -Command 'exit 0'
+        if ($LASTEXITCODE) { throw 'Synthetic short-lived member failed' }
+    }
     $descendant = Start-Worker descendant
     $null = $descendant.WaitForExit(90000)
     exit 1
@@ -58,7 +64,7 @@ if ($Role -eq 'shared')
     exit (Invoke-LocalWork $pwsh @('-NoProfile', '-NonInteractive', '-Command', 'exit -1073741819'))
 }
 
-if ($Role -eq 'owner')
+if ($Role -in 'owner', 'incomplete-owner')
 {
     $Gate = New-TestGate
     $cancel = [Threading.EventWaitHandle]::OpenExisting("Local\$Token-cancel")
@@ -82,7 +88,11 @@ if ($Role -eq 'owner')
     }
     function New-Observer { $Run.Job = [ReferenceChain.WindowsJob]::new($Run.Id) }
     function Get-Observation { $Run.Previous = @{ Time = Get-Now; CpuStartTick = Get-AwakeTicks } }
-    function Start-Variant { $Run.Job.Start($pwsh, (Get-WorkerArguments child), $Scratch) }
+    function Start-Variant
+    {
+        $kind = if ($Role -eq 'incomplete-owner') { 'incomplete-child' } else { 'child' }
+        $Run.Job.Start($pwsh, (Get-WorkerArguments $kind), $Scratch)
+    }
 
     try
     {
@@ -96,6 +106,7 @@ if ($Role -eq 'owner')
     }
     catch
     {
+        if ($Role -eq 'incomplete-owner' -and $_.Exception.GetBaseException().Message -like 'Incomplete process tree.*') { exit 0 }
         if ($_.Exception.Message -like 'Inconclusive: cancelled-or-session-changed *') { exit 0 }
         throw
     }
@@ -119,7 +130,7 @@ finally
     $shared.Dispose()
 }
 
-foreach ($mode in 'cancel', 'crash')
+foreach ($mode in 'cancel', 'crash', 'incomplete')
 {
     $Token = New-QueueId
     $Gate = New-TestGate
@@ -128,7 +139,7 @@ foreach ($mode in 'cancel', 'crash')
     $owner = $waiter = $child = $descendant = $null
     try
     {
-        $owner = Start-Worker owner
+        $owner = if ($mode -eq 'incomplete') { Start-Worker incomplete-owner } else { Start-Worker owner }
         if (!$ready.WaitOne(30000)) { throw "$mode descendant startup timeout" }
         $child = [Diagnostics.Process]::GetProcessById([int][IO.File]::ReadAllText((Join-Path $Scratch "$Token.root.pid")))
         $descendant = [Diagnostics.Process]::GetProcessById([int][IO.File]::ReadAllText((Join-Path $Scratch "$Token.pid")))
@@ -142,16 +153,15 @@ foreach ($mode in 'cancel', 'crash')
             throw "$mode expected a live job and a blocked waiter"
         }
 
-        if ($mode -eq 'crash')
+        if ($mode -eq 'crash') { $owner.Kill() } else { $null = $cancel.Set() }
+        if ($mode -ne 'cancel')
         {
-            $owner.Kill()
-            if (!$owner.WaitForExit(30000) -or (Update-Queue $waiter local)) { throw 'Crash reopened admission' }
+            if (!$owner.WaitForExit(30000) -or (Update-Queue $waiter local)) { throw "$mode reopened admission" }
             if (!$child.WaitForExit(30000) -or !$descendant.WaitForExit(30000)) { throw 'Tree exit unverified' }
             if (Update-Queue $waiter local) { throw 'Tree exit alone reopened admission' }
             $blocked = [IO.Path]::ChangeExtension([IO.Path]::GetFileName($active[0].Path), 'blocked')
             Resolve-AbandonedLease $blocked -TreeExitVerified
         }
-        else { $null = $cancel.Set() }
         if (![Threading.SpinWait]::SpinUntil([Func[bool]] { Update-Queue $waiter local }, 30000)) { throw "$mode waiter stuck" }
         if (!$descendant.HasExited) { throw "$mode waiter admitted before descendant exited" }
         $command = [ReferenceChain.WindowsJob]::new($waiter.Id)
@@ -161,10 +171,10 @@ foreach ($mode in 'cancel', 'crash')
             if (!$command.WaitForRoot(30000) -or $command.ExitCode()) { throw "$mode waiter failed" }
         }
         finally { $command.Dispose() }
-        if (!$owner.WaitForExit(30000) -or ($mode -eq 'cancel' -and $owner.ExitCode)) { throw "$mode owner failed" }
+        if (!$owner.WaitForExit(30000) -or ($mode -ne 'crash' -and $owner.ExitCode)) { throw "$mode owner failed" }
         $events = (Get-Content (Join-Path $Gate.Root "$($active[0].Id).jsonl") | ConvertFrom-Json).event
-        if ($mode -eq 'crash' -and ($events[-2] -ne 'orphan-invalid' -or 'released' -in $events)) { throw 'Missing crash invalidation' }
-        $expected = if ($mode -eq 'crash') { 'manual-release' } else { 'released' }
+        if ($mode -ne 'cancel' -and ($events[-2] -ne 'orphan-invalid' -or 'released' -in $events)) { throw "Missing $mode invalidation" }
+        $expected = if ($mode -eq 'cancel') { 'released' } else { 'manual-release' }
         if ($events[-1] -ne $expected) { throw "$mode missing $expected" }
         Write-Host "$mode : descendant exited before queued command resumed"
     }

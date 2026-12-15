@@ -19,14 +19,19 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (!$IsWindows -or ![Environment]::Is64BitProcess -or [Environment]::ProcessorCount -gt 64)
+if (!$IsWindows -or ![Environment]::Is64BitProcess)
 {
-    throw 'Requires 64-bit Windows PowerShell Core and at most 64 logical processors.'
+    throw 'Requires 64-bit Windows PowerShell Core.'
 }
 Add-Type -Path "$PSScriptRoot\WindowsJob.cs"
 . "$PSScriptRoot\Gate.ps1"
 . "$PSScriptRoot\WindowsObserver.ps1"
 . "$PSScriptRoot\Reservation.ps1"
+
+if ($PSCmdlet.ParameterSetName -ne 'Recovery')
+{
+    Assert-HostProcessorCount ([ReferenceChain.WindowsHostObserver]::HostProcessorCount())
+}
 
 $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Datadog.ReferenceChain'
 $Gate = @{ Root = $root; Queue = (Join-Path $root 'queue'); Mutex = 'Global\Datadog.ReferenceChain.Queue' }

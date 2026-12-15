@@ -1,5 +1,11 @@
 $NoticeTitle = 'Reference-chain benchmark'
 
+function Assert-HostProcessorCount([uint32] $Count)
+{
+    # GetSystemTimes covers only the caller's group above 64; zero is a failed query.
+    if ($Count -eq 0 -or $Count -gt 64) { throw 'Requires a host with 1 to 64 active logical processors.' }
+}
+
 function Test-Interactive
 {
     [ReferenceChain.WindowsHostObserver]::Interactive()
@@ -116,15 +122,14 @@ function New-Observer
 
 function Read-Sensors
 {
-    $sensor = [ReferenceChain.WindowsHostObserver]::Sample()
-    $job = $Run.Job.Read()
+    $sensor = [ReferenceChain.WindowsHostObserver]::Sample($Run.Job)
     @{
         CpuStartTick = $sensor.CpuStartTick; CpuEndTick = $sensor.CpuEndTick
         Total = $sensor.Total; Busy = $sensor.Busy
         AC = $sensor.AC; Plan = $sensor.Plan; FreeMiB = $sensor.FreeMiB
         Activity = $Run.Observer.ActivityChanged(); Pages = $Run.Pages.NextValue()
         Frequency = $Run.Frequency.NextValue(); Limit = Read-PerformanceLimit
-        Cpu = $job.Cpu; Active = $job.Active
+        CpuBefore = $sensor.CpuBefore; CpuAfter = $sensor.CpuAfter; Active = $sensor.Active
     }
 }
 

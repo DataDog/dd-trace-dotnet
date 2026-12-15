@@ -9,7 +9,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using Microsoft.Win32.SafeHandles;
 using static ReferenceChain.WindowsChecks;
 
@@ -31,6 +30,7 @@ public sealed class WindowsJob : IDisposable
 {
     private readonly SafeFileHandle job;
     private SafeFileHandle process;
+    private uint priorProcesses;
 
     /// <summary>Creates a kill-on-close job named for the lease before launching any command.</summary>
     public WindowsJob(string id)
@@ -70,7 +70,7 @@ public sealed class WindowsJob : IDisposable
         return Read(existing).Active != 0;
     }
 
-    /// <summary>Returns cumulative accounting. Active reaches zero only after the entire tree exits.</summary>
+    /// <summary>Returns cumulative accounting. Active is not an exit barrier after forced termination.</summary>
     public Accounting Read() => Read(job);
 
     private static Accounting Read(SafeFileHandle handle)
@@ -121,6 +121,8 @@ public sealed class WindowsJob : IDisposable
             Check(initialized);
             Marshal.WriteIntPtr(handle, job.DangerousGetHandle());
             Check(UpdateProcThreadAttribute(startup.Attributes, 0, 0x2000D /* JOB_LIST */, handle, IntPtr.Size, IntPtr.Zero, IntPtr.Zero));
+            // A paired block reuses its job across naturally completed variants.
+            priorProcesses = Read().Processes;
             Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, false, 0x80000 /* EXTENDED_STARTUPINFO_PRESENT */,
                                 IntPtr.Zero, directory, ref startup, out var child));
             process?.Dispose();
@@ -151,18 +153,76 @@ public sealed class WindowsJob : IDisposable
             m.Groups[1].Value + m.Groups[1].Value + (m.Groups[2].Length == 0 ? "" : "\\\"")) + "\"";
     }
 
-    /// <summary>Terminates and drains all surviving job members, including descendants, then closes the handles.</summary>
+    private void TerminateAndWait(Accounting before)
+    {
+        // Pin every identity before TerminateJobObject: the PID list and Active
+        // can both be empty while a terminated process is still cancelling I/O.
+        var members = new SafeFileHandle[before.Active];
+        try
+        {
+            // JobObjectBasicProcessIdList: two DWORD counts, then pointer-sized IDs.
+            var ids = new uint[checked(2 + members.Length * (IntPtr.Size / sizeof(uint)))];
+            Check(QueryInformationJobObject(job, 3, ids, checked(ids.Length * sizeof(uint)), IntPtr.Zero));
+            if (ids[0] != before.Active || ids[1] != before.Active || before.Processes - priorProcesses != before.Active)
+            {
+                throw new InvalidOperationException("Incomplete process tree. Manual verification required.");
+            }
+
+            for (var i = 0; i < members.Length; i++)
+            {
+                var pid = ids[2 + i * (IntPtr.Size / sizeof(uint))];
+                var member = OpenProcess(0x101000 /* SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+                members[i] = member;
+                Check(!member.IsInvalid);
+                Check(IsProcessInJob(member, job, out var belongs));
+                if (!belongs)
+                {
+                    throw new InvalidOperationException("Job membership changed. Manual verification required.");
+                }
+            }
+
+            Check(TerminateJobObject(job, 1));
+            var deadline = Environment.TickCount64 + 10000;
+            foreach (var member in members)
+            {
+                var remaining = (uint)Math.Max(0, deadline - Environment.TickCount64);
+                var result = WaitForSingleObject(member, remaining);
+                Check(result != uint.MaxValue);
+                if (result != 0)
+                {
+                    throw new TimeoutException("Process exit unconfirmed. Manual verification required.");
+                }
+            }
+
+            // TotalProcesses catches even a short-lived child created after the snapshot.
+            var after = Read();
+            if (after.Processes != before.Processes || after.Active != 0)
+            {
+                throw new InvalidOperationException("Job membership changed. Manual verification required.");
+            }
+        }
+        finally
+        {
+            foreach (var member in members)
+            {
+                member?.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Close the kill-on-close job even if verification fails. The caller retains the lease on failure.</summary>
     public void Dispose()
     {
         try
         {
-            if (Read().Active != 0)
+            var before = Read();
+            if (before.Active != 0)
             {
-                Check(TerminateJobObject(job, 1));
-                while (Read().Active != 0)
-                {
-                    Thread.Sleep(50);
-                }
+                TerminateAndWait(before);
+            }
+            if (process != null && !WaitForRoot(0))
+            {
+                throw new InvalidOperationException("Root exit unconfirmed. Manual verification required.");
             }
         }
         finally
@@ -209,6 +269,12 @@ public sealed class WindowsJob : IDisposable
     private static extern bool SetInformationJobObject(SafeFileHandle job, int kind, ref Limits limits, int size);
     [DllImport("kernel32", SetLastError = true)]
     private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, out Accounting info, int size, IntPtr returned);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, [Out] uint[] ids, int size, IntPtr returned);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern SafeFileHandle OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern bool IsProcessInJob(SafeFileHandle process, SafeFileHandle job, out bool belongs);
     [DllImport("kernel32", SetLastError = true)]
     private static extern bool TerminateJobObject(SafeFileHandle job, uint status);
     [DllImport("kernel32", SetLastError = true)]
@@ -281,13 +347,18 @@ public sealed class WindowsHostObserver
         return changed;
     }
 
+    /// <summary>Count the entire host, independent of process affinity and CPU quotas.</summary>
+    public static uint HostProcessorCount() => GetActiveProcessorCount(ushort.MaxValue /* ALL_PROCESSOR_GROUPS */);
+
     /// <summary>Samples host counters, power state and memory during cooling and execution.</summary>
-    public static Sensors Sample()
+    public static Sensors Sample(WindowsJob job)
     {
         // Bracket the CPU read itself, before slower power and memory queries.
+        var before = job.Read();
         var cpuStart = AwakeTicks();
         Check(GetSystemTimes(out var idle, out var kernel, out var user));
         var cpuEnd = AwakeTicks();
+        var after = job.Read();
         Check(GetSystemPowerStatus(out var power));
         var status = PowerGetActiveScheme(IntPtr.Zero, out var scheme);
         if (status != 0)
@@ -298,7 +369,7 @@ public sealed class WindowsHostObserver
         {
             var memory = new Memory { Size = Marshal.SizeOf<Memory>() };
             Check(GlobalMemoryStatusEx(ref memory));
-            return new Sensors(cpuStart, cpuEnd, kernel + user, kernel + user - idle, power.Line == 1,
+            return new Sensors(cpuStart, cpuEnd, kernel + user, kernel + user - idle, before.Cpu, after.Cpu, before.Active, power.Line == 1,
                                Marshal.PtrToStructure<Guid>(scheme), memory.Available >> 20);
         }
         finally
@@ -314,7 +385,8 @@ public sealed class WindowsHostObserver
         return awake;
     }
 
-    public record Sensors(long CpuStartTick, long CpuEndTick, long Total, long Busy, bool AC, Guid Plan, long FreeMiB);
+    public record Sensors(long CpuStartTick, long CpuEndTick, long Total, long Busy, long CpuBefore, long CpuAfter,
+                          uint Active, bool AC, Guid Plan, long FreeMiB);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Activity
@@ -345,6 +417,8 @@ public sealed class WindowsHostObserver
     private static extern bool CloseDesktop(IntPtr desktop);
     [DllImport("user32", SetLastError = true)]
     private static extern bool GetLastInputInfo(ref Activity activity);
+    [DllImport("kernel32", SetLastError = true)]
+    private static extern uint GetActiveProcessorCount(ushort groupNumber);
     [DllImport("kernel32", SetLastError = true)]
     private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
     [DllImport("kernel32")]

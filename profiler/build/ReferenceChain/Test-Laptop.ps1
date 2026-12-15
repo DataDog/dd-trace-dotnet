@@ -173,6 +173,12 @@ Assert ($exitCode -eq 23 -and @(Get-Queue).Count -eq 0) 'shared command exit sta
 # factory before exercising initialization; never start a live observer.
 & {
     . "$PSScriptRoot\WindowsObserver.ps1"
+    foreach ($count in 0, 1, 64, 65, 128)
+    {
+        $accepted = $true
+        try { Assert-HostProcessorCount $count } catch { $accepted = $false }
+        Assert ($accepted -eq ($count -in 1, 64)) "all-group host processor count: $count"
+    }
     function Test-Interactive { $interactive }
     $interactive = $true
     $form = @{ Visible = $true; ContainsFocus = $false }
@@ -287,6 +293,7 @@ function Wait-Tick
     if ($sim.Delayed -and $sim.Case -eq 'cpu-gap') { $sim.Now += 0.6 }
     elseif ($sim.Delayed) { $sim.Now += 0.2 }
     elseif ($sim.Case -eq 'slow-trace' -and $sim.Observed -and $sim.Now -eq $sim.CoolingStart + 58) { $sim.Now += 1.2 }
+    elseif ($sim.Case -eq 'cpu-edge' -and $sim.Starts -eq 4 -and $sim.Now -eq $sim.Launch + 2) { $sim.Now += 1.2 }
     else { $sim.Now++ }
     if ($sim.Now -eq $sim.ReleaseAt)
     {
@@ -357,8 +364,9 @@ function Read-Sensors
         CpuStartTick = $cpuTick; CpuEndTick = $cpuTick
         Total = $sim.Now * 10000000L; Busy = $sim.Tree
         AC = $true; Plan = 'fixed'; FreeMiB = 5000; Pages = 0; Frequency = 100; Limit = $null
-        Activity = $false; Cpu = $sim.Tree; Active = 0
+        Activity = $false; CpuBefore = $sim.Tree; CpuAfter = $sim.Tree; Active = 0
     }
+    if ($sim.Case -eq 'cpu-edge') { $sample.Total *= 8 }
     if ($sim.Case -eq 'slow-trace' -and $sim.Delayed) { $sample.Activity = $true }
     if ($sim.Case -eq 'cool' -and $sim.Now -le 70) { $sample.Frequency = 50 }
     if ($sim.Case -eq 'hot') { $sample.Frequency = 40 }
@@ -367,13 +375,27 @@ function Read-Sensors
     {
         # Less simulated output also consumes less CPU, even without an optimization.
         $sim.Tree += 3000000 * $sim.Output[$Run.Variant]
-        $sample.Cpu = $sample.Busy = $sim.Tree
+        $sample.CpuBefore = $sample.CpuAfter = $sample.Busy = $sim.Tree
         if ($sim.Now -lt $sim.Launch + 3) { $sample.Active = 1 }
+        if ($sim.Case -eq 'cpu-edge' -and $sim.Starts -eq 4)
+        {
+            # A wide previous bracket must not inflate the next subtraction either.
+            if ($sim.Now -eq $sim.Launch + 2) { $sample.CpuBefore -= 600000 }
+            if (!$sample.Active)
+            {
+                # 500 ms external over 8 x 1.2 s. Another 60 ms of job CPU
+                # after the host read would hide the interference on the final driver.
+                $sample.Busy += 5000000
+                $sample.CpuAfter += 600000
+            }
+        }
         if ($sim.Starts -eq 2)
         {
             switch ($sim.Case)
             {
                 'cpu' { $sample.Busy += 1000000 }
+                'cpu-reversed' { $sample.CpuAfter-- }
+                'cpu-regressed' { $sample.CpuBefore = $Run.Previous.CpuAfter - 1 }
                 'cpu-gap' {
                     if (!$sim.Delayed)
                     {
@@ -558,6 +580,11 @@ function Test-Case($Case, $Expected, $Starts = 0)
     {
         Assert ($sim.CpuGap -eq 21000000L -and $sim.CompletionGap -eq 12000000L) '2.1 s CPU gap hidden by 1.2 s completion gap'
     }
+    if ($Case -eq 'cpu-edge')
+    {
+        $last = @($rows | Where-Object event -eq sample)[-1]
+        Assert ([math]::Round($last.externalPercent, 2) -eq 5.21 -and $last.treeCpuMs -eq 960) 'bound external CPU without losing tree cost'
+    }
     if ($Case -eq 'slow-trace')
     {
         Assert ($sim.Delayed -and 'launch-requested' -notin $events) 'require a clean sample after 59.2 s plus a 1 s write'
@@ -642,6 +669,9 @@ Test-Case write-expired deadline
 Test-Case write-short insufficient-window
 Test-Case exit driver-failed 1
 Test-Case cpu competing-load 2
+Test-Case cpu-edge competing-load 4
+Test-Case cpu-reversed sensor-lost 2
+Test-Case cpu-regressed sensor-lost 2
 Test-Case cpu-gap sleep-or-monitor-gap 2
 Test-Case slow-trace activity
 Test-Case between competing-load 1
