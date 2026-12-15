@@ -204,6 +204,52 @@ stages:
 # where the first stages of the build execute against one merge commit, and later stages
 # run against another
 
+# TEMPORARY (investigation PR, do not merge): checks how .artifactignore handles a negated
+# pattern followed by an exclusion, see the PR description.
+- stage: artifactignore_probe
+  dependsOn: []
+  jobs:
+  - job: probe
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+    - checkout: none
+    - bash: |
+        set -euo pipefail
+        root="$(Build.ArtifactStagingDirectory)/probe"
+        make_tree() {
+          d="$root/$1"
+          mkdir -p "$d/packages/foo/1.0.0/lib/net8.0" "$d/artifacts/bin" "$d/other"
+          for f in foo.1.0.0.nupkg foo.1.0.0.nupkg.sha512 .nupkg.metadata .signature.p7s foo.nuspec LICENSE lib/net8.0/Foo.dll lib/net8.0/Foo.xml; do
+            echo "$f" > "$d/packages/foo/1.0.0/$f"
+          done
+          echo x > "$d/artifacts/bin/x.dll"
+          echo y > "$d/other/y.txt"
+          printf '%s\n' "${@:2}" > "$d/.artifactignore"
+          echo "== $1"; cat "$d/.artifactignore"
+        }
+        # v1: current master rules
+        make_tree v1 '**' '!artifacts/bin/**' '!packages/**' 'packages/**/*.nupkg'
+        # v2: same, exclusion written as **/*.nupkg
+        make_tree v2 '**' '!artifacts/bin/**' '!packages/**' '**/*.nupkg'
+        # v3: does a later exclusion win over an earlier negation at all?
+        make_tree v3 '**' '!artifacts/bin/**' '!packages/**' 'packages/foo/**'
+        # v4: candidate fix with an extglob negation
+        make_tree v4 '**' '!artifacts/bin/**' '!packages/**/!(*.nupkg)'
+        # v5: candidate fix, extglob negation plus explicit dotfiles
+        make_tree v5 '**' '!artifacts/bin/**' '!packages/**/!(*.nupkg)' '!packages/**/.*'
+      displayName: Create probe trees
+    - publish: $(Build.ArtifactStagingDirectory)/probe/v1
+      artifact: artifactignore-probe-v1
+    - publish: $(Build.ArtifactStagingDirectory)/probe/v2
+      artifact: artifactignore-probe-v2
+    - publish: $(Build.ArtifactStagingDirectory)/probe/v3
+      artifact: artifactignore-probe-v3
+    - publish: $(Build.ArtifactStagingDirectory)/probe/v4
+      artifact: artifactignore-probe-v4
+    - publish: $(Build.ArtifactStagingDirectory)/probe/v5
+      artifact: artifactignore-probe-v5
+
 - stage: merge_commit_id
   dependsOn: []
   jobs:
