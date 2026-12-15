@@ -126,8 +126,43 @@ public class ReferenceTreeComparatorTest
         change.Path.Should().Contain("Rare");
         change.Expected.Value.Bytes.Should().Be(32);
         change.Actual.Value.Bytes.Should().Be(40);
-        ReferenceTreeComparator.CompareFiles(Legacy, Legacy).HistogramMatches.Should().BeNull();
-        ReferenceTreeComparator.CompareFiles(Legacy, Legacy, Histogram).HistogramMatches.Should().BeNull();
+        var withoutHistograms = ReferenceTreeComparator.CompareFiles(Legacy, Legacy);
+        withoutHistograms.HistogramMatches.Should().BeNull();
+        withoutHistograms.HistogramDifferences.Should().BeNull();
+    }
+
+    [Fact]
+    public void RejectsUnpairedHistogramPaths()
+    {
+        Action expectedOnly = () => ReferenceTreeComparator.CompareFiles(Legacy, Legacy, expectedHistogram: Histogram);
+        Action actualOnly = () => ReferenceTreeComparator.CompareFiles(Legacy, Legacy, actualHistogram: Histogram);
+        expectedOnly.Should().ThrowExactly<ArgumentException>().WithParameterName("actualHistogram");
+        actualOnly.Should().ThrowExactly<ArgumentException>().WithParameterName("expectedHistogram");
+    }
+
+    [Theory]
+    [InlineData("""[["Hub",1]]""")]
+    [InlineData("""[["",1,32]]""")]
+    [InlineData("""[[null,1,32]]""")]
+    [InlineData("""[["Hub",-1,32]]""")]
+    [InlineData("""[["Hub",1,-1]]""")]
+    [InlineData("""[["Hub","1",32]]""")]
+    [InlineData("""[["Hub",1,0.5]]""")]
+    [InlineData("[{}]")]
+    [InlineData("{}")]
+    public void RejectsMalformedHistogram(string json)
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, json);
+            Action compare = () => ReferenceTreeComparator.CompareFiles(Legacy, Legacy, Histogram, file);
+            compare.Should().Throw<InvalidDataException>();
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Theory]

@@ -2,8 +2,9 @@
 
 Use `ReferenceTreeComparator.CompareFiles(expected, actual, expectedHistogram,
 actualHistogram)` from `ReferenceChainModel` (.NET 11). Each tree can independently
-be v1 JSON or DDRT. Histogram paths are optional and refer to each dump's
-`histogram.json` (`[type, instances, bytes]` rows). For already loaded trees use
+be v1 JSON or DDRT. Supply both dumps' `histogram.json` paths or neither.
+A single path throws `ArgumentException`. Each histogram must be an array of
+`[type, instances, bytes]` rows. For already loaded trees use
 `ReferenceTreeComparator.Compare(expected, actual)`.
 
 - `TreeDifferences` reports a path and expected/actual `Instances` and `Bytes`.
@@ -14,7 +15,7 @@ be v1 JSON or DDRT. Histogram paths are optional and refer to each dump's
   Table indices and serialization order have no meaning across dumps.
 - `TreeMatches` covers only the counted output. Tree bytes are reserved (usually
   zero); they are not retained bytes. `HistogramMatches` and
-  `HistogramDifferences` are null without both histograms. `ObjectPathsMatch`
+  `HistogramDifferences` are null when histograms are omitted. `ObjectPathsMatch`
   and `UniqueIdentitiesMatch` are always null for files: aggregation loses
   individual owners, aliases and addresses. Null means **unknown**, not success.
 - Treat parse or comparison exceptions as invalid input. Keep both inputs,

@@ -15,18 +15,20 @@ namespace ReferenceChainModel;
 public static class ReferenceTreeComparator
 {
     /// <summary>
-    /// Compare two JSON or DDRT files and, when both are supplied, their matching
-    /// histogram files. Malformed inputs throw rather than returning a match.
+    /// Compare two JSON or DDRT files. Supply both histogram paths or neither.
+    /// Malformed inputs throw rather than returning a match.
     /// </summary>
     public static Comparison CompareFiles(string expected, string actual, string? expectedHistogram = null, string? actualHistogram = null)
     {
-        var trees = Compare(ReferenceTreeLoader.LoadFromFile(expected), ReferenceTreeLoader.LoadFromFile(actual));
-        if (expectedHistogram is null || actualHistogram is null)
+        if ((expectedHistogram is null) != (actualHistogram is null))
         {
-            return trees;
+            throw new ArgumentException("Supply both histogram paths or neither.", expectedHistogram is null ? nameof(expectedHistogram) : nameof(actualHistogram));
         }
 
-        return trees with { HistogramDifferences = Diff(ReadHistogram(expectedHistogram), ReadHistogram(actualHistogram)) };
+        var trees = Compare(ReferenceTreeLoader.LoadFromFile(expected), ReferenceTreeLoader.LoadFromFile(actual));
+        return expectedHistogram is not null && actualHistogram is not null
+                   ? trees with { HistogramDifferences = Diff(ReadHistogram(expectedHistogram), ReadHistogram(actualHistogram)) }
+                   : trees;
     }
 
     /// <summary>
@@ -147,14 +149,22 @@ public static class ReferenceTreeComparator
     {
         using var stream = File.OpenRead(path);
         using var document = JsonDocument.Parse(stream);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("Expected an array of histogram rows.");
+        }
+
         var entries = document.RootElement.EnumerateArray().Select(row =>
         {
-            if (row.GetArrayLength() != 3 || row[0].GetString() is null or "" || row[1].GetInt64() < 0 || row[2].GetInt64() < 0)
+            if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() != 3 ||
+                row[0].ValueKind != JsonValueKind.String || row[0].GetString() is not { Length: > 0 } type ||
+                row[1].ValueKind != JsonValueKind.Number || !row[1].TryGetInt64(out var instances) || instances < 0 ||
+                row[2].ValueKind != JsonValueKind.Number || !row[2].TryGetInt64(out var bytes) || bytes < 0)
             {
                 throw new InvalidDataException("Expected [type, instance count, total bytes] in histogram.");
             }
 
-            return new Node(JsonSerializer.Serialize(row[0].GetString()), new(row[1].GetInt64(), row[2].GetInt64()), []);
+            return new Node(JsonSerializer.Serialize(type), new(instances, bytes), []);
         });
         return entries.Order().ToArray();
     }
@@ -174,7 +184,7 @@ public static class ReferenceTreeComparator
     {
         public bool TreeMatches => TreeDifferences.Count == 0;
 
-        // Unknown if either histogram is unavailable. A tree isn't a heap histogram.
+        // Unknown when histograms were omitted. A tree isn't a heap histogram.
         public bool? HistogramMatches => HistogramDifferences is null ? null : HistogramDifferences.Count == 0;
 
         // Neither wire format preserves object addresses or individual owners.
