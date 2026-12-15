@@ -184,7 +184,9 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
 
         var cdi = DatadogMetadataReader.GetAsyncAndClosureCustomDebugInfo(methodToken);
         string? methodName;
-        var isStateMachineMoveNext = cdi.StateMachineHoistedLocal && MetadataTokens.GetToken(methodHandle) == cdi.StateMachineKickoffMethodToken;
+        // An async method's own scope already has MoveNext's lines, unlike an iterator's, so its MoveNext is a closure scope only to list hoisted locals
+        var isStateMachineMoveNext = MetadataTokens.GetToken(methodHandle) == cdi.StateMachineKickoffMethodToken
+                                  && (cdi.StateMachineHoistedLocal || !DatadogMetadataReader.IsAsyncMethod(method.GetCustomAttributes()));
         if (isStateMachineMoveNext)
         {
             var kickoffDefHandle = DatadogMetadataReader.GetMethodDefHandle(cdi.StateMachineKickoffMethodToken);
