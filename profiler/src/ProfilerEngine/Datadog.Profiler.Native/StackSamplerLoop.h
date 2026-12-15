@@ -45,6 +45,7 @@ typedef enum
 class StackSamplerLoop : public ServiceBase
 {
     friend StackSamplerLoopManager;
+    friend class StackSamplerLoopTestAccess;
 
 public:
     StackSamplerLoop(
