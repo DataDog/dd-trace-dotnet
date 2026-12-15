@@ -100,38 +100,10 @@ namespace
         ON_CALL(config, CpuWallTimeSamplingRate()).WillByDefault(Return(std::chrono::milliseconds(50)));
     }
 
-    struct ScopedTestThreadHandle
-    {
-        HANDLE Handle = static_cast<HANDLE>(0);
-
-        ScopedTestThreadHandle()
-        {
-#ifdef _WINDOWS
-            Handle = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
-#else
-            Handle = reinterpret_cast<HANDLE>(1);
-#endif
-        }
-
-        ~ScopedTestThreadHandle()
-        {
-#ifdef _WINDOWS
-            if (Handle != nullptr)
-            {
-                ::CloseHandle(Handle);
-            }
-#endif
-        }
-
-        ScopedTestThreadHandle(ScopedTestThreadHandle const&) = delete;
-        ScopedTestThreadHandle& operator=(ScopedTestThreadHandle const&) = delete;
-    };
-
     void ConfigureImmediateWallTimeSampling(
         MockConfiguration& config,
         MockProfilerInfo& profilerInfo,
-        ManagedThreadList& managedThreadList,
-        HANDLE osThreadHandle)
+        ManagedThreadList& managedThreadList)
     {
         StubOutSamplingConfig(config);
         ON_CALL(config, IsWallTimeProfilingEnabled()).WillByDefault(Return(true));
@@ -139,7 +111,13 @@ namespace
         ON_CALL(config, CpuWallTimeSamplingRate()).WillByDefault(Return(0ns));
 
         auto targetThread = std::make_shared<ManagedThreadInfo>(1, &profilerInfo);
-        targetThread->SetOsInfo(1, osThreadHandle);
+#ifdef _WINDOWS
+        HANDLE osThreadHandle = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        ASSERT_NE(osThreadHandle, nullptr);
+#else
+        HANDLE osThreadHandle = reinterpret_cast<HANDLE>(1);
+#endif
+        targetThread->SetOsInfo(1, osThreadHandle); // ManagedThreadInfo takes ownership via ScopedHandle.
         ASSERT_TRUE(managedThreadList.RegisterThread(targetThread));
         managedThreadList.GetOrCreate(2); // LoopNext needs a second entry to return the first.
     }
@@ -370,9 +348,6 @@ TEST(StackSamplerLoopManagerTest, FullLifecycleMatchesStartServicesAndStopServic
 
 TEST(StackSamplerLoopManagerTest, FirstSampleRunsAfterLoopThreadIsPublished)
 {
-    ScopedTestThreadHandle osThreadHandle;
-    ASSERT_NE(osThreadHandle.Handle, static_cast<HANDLE>(0));
-
     testing::NiceMock<MockProfilerInfo> profilerInfo;
     testing::NiceMock<MockConfiguration> config;
     ThreadsCpuManager threadsCpuManager;
@@ -381,7 +356,7 @@ TEST(StackSamplerLoopManagerTest, FirstSampleRunsAfterLoopThreadIsPublished)
     MetricsRegistry metricsRegistry;
 
     ASSERT_NO_FATAL_FAILURE(
-        ConfigureImmediateWallTimeSampling(config, profilerInfo, managedThreadList, osThreadHandle.Handle));
+        ConfigureImmediateWallTimeSampling(config, profilerInfo, managedThreadList));
 
     std::promise<void> firstSamplePromise;
     std::future<void> firstSampleFuture = firstSamplePromise.get_future();
@@ -410,9 +385,6 @@ TEST(StackSamplerLoopManagerTest, FirstSampleRunsAfterLoopThreadIsPublished)
 
 TEST(StackSamplerLoopManagerTest, MainLoopBlocksSamplingUntilLoopThreadIsPublished)
 {
-    ScopedTestThreadHandle osThreadHandle;
-    ASSERT_NE(osThreadHandle.Handle, static_cast<HANDLE>(0));
-
     testing::NiceMock<MockProfilerInfo> profilerInfo;
     testing::NiceMock<MockConfiguration> config;
     ThreadsCpuManager watcherCpuManager;
@@ -424,7 +396,7 @@ TEST(StackSamplerLoopManagerTest, MainLoopBlocksSamplingUntilLoopThreadIsPublish
     MetricsRegistry metricsRegistry;
 
     ASSERT_NO_FATAL_FAILURE(
-        ConfigureImmediateWallTimeSampling(config, profilerInfo, managedThreadList, osThreadHandle.Handle));
+        ConfigureImmediateWallTimeSampling(config, profilerInfo, managedThreadList));
 
     std::promise<void> firstSamplePromise;
     std::future<void> firstSampleFuture = firstSamplePromise.get_future();
@@ -488,9 +460,6 @@ TEST(StackSamplerLoopManagerTest, MainLoopBlocksSamplingUntilLoopThreadIsPublish
 
 TEST(StackSamplerLoopManagerTest, MainLoopExitsWithoutSamplingWhenShutdownRequestedBeforePublication)
 {
-    ScopedTestThreadHandle osThreadHandle;
-    ASSERT_NE(osThreadHandle.Handle, static_cast<HANDLE>(0));
-
     testing::NiceMock<MockProfilerInfo> profilerInfo;
     testing::NiceMock<MockConfiguration> config;
     ThreadsCpuManager watcherCpuManager;
@@ -502,7 +471,7 @@ TEST(StackSamplerLoopManagerTest, MainLoopExitsWithoutSamplingWhenShutdownReques
     MetricsRegistry metricsRegistry;
 
     ASSERT_NO_FATAL_FAILURE(
-        ConfigureImmediateWallTimeSampling(config, profilerInfo, managedThreadList, osThreadHandle.Handle));
+        ConfigureImmediateWallTimeSampling(config, profilerInfo, managedThreadList));
 
     std::promise<void> firstSamplePromise;
     std::future<void> firstSampleFuture = firstSamplePromise.get_future();
