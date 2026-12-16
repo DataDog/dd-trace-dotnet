@@ -721,9 +721,11 @@ check-slo-breaches:
 generate-slos:
   stage: gate
   tags: ["arch:amd64"]
-  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:newest
+  image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:7cfba0c4
   when: always
   allow_failure: true
+  # optional: true so generate-slos still runs and produces a partial draft
+  # even if one or more *-win jobs are omitted or skipped in the pipeline.
   needs:
     - job: baseline-win
       optional: true
