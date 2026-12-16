@@ -225,7 +225,7 @@ public class ProbeProcessorTests
         var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
 
         var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
-        ProcessEntryStart(processor, snapshotCreator, in probeData, method);
+        ProcessEntryStart(processor, snapshotCreator, in probeData, method).Should().BeTrue();
         ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeFalse();
     }
 

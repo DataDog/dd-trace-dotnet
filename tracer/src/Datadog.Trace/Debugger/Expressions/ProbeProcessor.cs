@@ -494,7 +494,6 @@ namespace Datadog.Trace.Debugger.Expressions
                 SetSpanDecoration(state, in probeInfo, snapshotCreator, ref shouldStopCapture, evaluationResult);
             }
 
-            // A metric probe treats any error, a redaction included, as an evaluation error.
             if (evaluationResult.HasConditionError ||
                 evaluationResult.HasNonRedactionError ||
                 (evaluationResult.HasError && probeInfo.ProbeType == ProbeType.Metric))
