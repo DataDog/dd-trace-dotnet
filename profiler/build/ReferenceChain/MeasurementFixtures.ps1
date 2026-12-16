@@ -41,11 +41,11 @@ function New-DiagnosticLines($Mode, $Count)
             @{ event = 'dumpEnd'; dumpId = $number; gcNumber = $gc + 1; mode = $Mode.ToLowerInvariant(); exportInvalid = $false }
             @{ event = 'sessionReturn'; dumpId = $number; hresult = 0 }
             @{ event = 'sessionStop'; dumpId = $number; hresult = 0 }
-            @{ event = 'cleanup'; dumpId = $number; complete = $true }
-            @{ event = 'histogramExport'; dumpId = $number; exportSequence = 1; exportStatus = if ($Mode -eq 'Walk') { 'pending' } else { 'histogramOnly' } }
+            @{ event = 'cleanup'; dumpId = $number; gcNumber = $gc + 1; complete = $true }
+            @{ event = 'histogramExport'; dumpId = $number; gcNumber = $gc + 1; exportSequence = 1; exportStatus = if ($Mode -eq 'Walk') { 'pending' } else { 'histogramOnly' } }
             if ($Mode -eq 'Walk')
             {
-                @{ event = 'treeExport'; dumpId = $number; histogramDumpId = $number; exportSequence = 1; exportStatus = 'paired' }
+                @{ event = 'treeExport'; dumpId = $number; gcNumber = $gc + 1; histogramDumpId = $number; exportSequence = 1; exportStatus = 'paired' }
             }
         )
         foreach ($entry in $events) { 'debug RC_DIAGNOSTIC ' + ($entry | ConvertTo-Json -Compress) }

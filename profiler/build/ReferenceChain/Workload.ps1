@@ -309,15 +309,27 @@ function Test-SnapshotWindow($Run, $Settings)
     $disabled = $Settings.Mode -eq 'Disabled'
     $expected = if ($disabled) { 'Disabled' } else { "$($Settings.Policy)/$($Settings.Mode)" }
     if ($Run.SnapshotState -cne $expected) { return $false }
+    $walk = $Settings.Mode -eq 'Walk'
+    $required = 'sessionStart', 'sessionReturn', 'sessionStop', 'dumpStart', 'dumpEnd', 'cleanup', 'histogramExport'
+    if ($walk) { $required += 'treeExport' }
+    $histogramStatus = if ($walk) { 'pending' } else { 'histogramOnly' }
     $attempts = @{}
     $requests = $decisions = 0
     $collections = @{}
     foreach ($entry in $Run.Diagnostics)
     {
-        if ($entry.event -ceq 'gcEnd') { $collections[$entry.gcNumber] = $true }
+        if ($entry['event'] -isnot [string]) { return $false }
+        if ($entry.event -ceq 'gcEnd')
+        {
+            if ($entry['gcNumber'] -isnot [long] -or $entry.gcNumber -lt 0 -or $collections.ContainsKey($entry.gcNumber)) { return $false }
+            $collections[$entry.gcNumber] = $false
+            continue
+        }
         if ($entry.event -ceq 'decision')
         {
-            if ($entry.gcNumber -isnot [long] -or !$collections.ContainsKey($entry.gcNumber)) { return $false }
+            if ($entry['gcNumber'] -isnot [long] -or !$collections.ContainsKey($entry.gcNumber) -or
+                $collections[$entry.gcNumber] -or $entry['decision'] -isnot [string]) { return $false }
+            $collections[$entry.gcNumber] = $true
             $decisions++
             if ($disabled -ne ($entry.decision -ceq 'disabled')) { return $false }
             if ($entry.decision -ceq 'requested') { $requests++ }
@@ -325,13 +337,12 @@ function Test-SnapshotWindow($Run, $Settings)
             elseif ($entry.decision -ceq 'delayFirst' -and $Settings.Policy -ne 'Forced') { return $false }
             elseif ($entry.decision -cnotin 'disabled', 'pressure', 'delayFirst', 'interval', 'cooldown', 'busy') { return $false }
             if (!$Run.Dumps.Count -and $entry.decision -cnotin 'disabled', 'pressure') { return $false }
+            continue
         }
         if ($entry.event -in 'dropped', 'sessionBusy', 'exportInvalid' -or
-            ($entry.event -eq 'dumpEnd' -and $entry['exportInvalid']) -or
-            ($entry.event -in 'histogramExport', 'treeExport' -and $entry['exportStatus'] -ceq 'invalid') -or
-            ($entry.event -eq 'cleanup' -and !$entry['complete'])) { return $false }
-        if ($entry.event -notin 'sessionStart', 'sessionReturn', 'sessionStop', 'dumpStart', 'dumpEnd') { continue }
-        if ($disabled -or $entry.dumpId -isnot [long] -or $entry.dumpId -le 0) { return $false }
+            (!$walk -and $entry.event -eq 'treeExport')) { return $false }
+        if ($entry.event -notin $required) { continue }
+        if ($disabled -or $entry['dumpId'] -isnot [long] -or $entry.dumpId -le 0) { return $false }
         $id = $entry.dumpId
         if ($entry.event -eq 'sessionStart')
         {
@@ -341,15 +352,31 @@ function Test-SnapshotWindow($Run, $Settings)
         $events = $attempts[$id]
         if ($null -eq $events -or $events.ContainsKey($entry.event)) { return $false }
         if ($entry.event -in 'sessionReturn', 'sessionStop' -and
-            ($entry.hresult -isnot [long] -or $entry.hresult -lt 0)) { return $false }
-        if ($entry.event -eq 'dumpEnd' -and ($entry.mode -ne $Settings.Mode -or
-            !$events.ContainsKey('dumpStart') -or $entry.gcNumber -ne $events.dumpStart.gcNumber)) { return $false }
+            ($entry['hresult'] -isnot [long] -or $entry.hresult -lt 0)) { return $false }
+        if ($entry.event -eq 'dumpStart' -and ($entry['gcNumber'] -isnot [long] -or $entry.gcNumber -lt 0)) { return $false }
+        if ($entry.event -in 'dumpEnd', 'cleanup', 'histogramExport', 'treeExport' -and
+            (!$events.ContainsKey('dumpStart') -or $entry['gcNumber'] -isnot [long] -or
+            $entry.gcNumber -ne $events.dumpStart.gcNumber)) { return $false }
+        if ($entry.event -eq 'dumpEnd' -and ($entry['mode'] -isnot [string] -or $entry.mode -ne $Settings.Mode -or
+            $entry['exportInvalid'] -isnot [bool] -or $entry.exportInvalid)) { return $false }
+        # The exporter can race cleanup, but the histogram precedes its tree.
+        if ($entry.event -eq 'cleanup' -and (!$events.ContainsKey('sessionStop') -or
+            $entry['complete'] -isnot [bool] -or !$entry.complete)) { return $false }
+        if ($entry.event -in 'histogramExport', 'treeExport' -and ($entry['exportStatus'] -isnot [string] -or
+            $entry['exportSequence'] -isnot [long] -or $entry.exportSequence -le 0)) { return $false }
+        if ($entry.event -eq 'histogramExport' -and (!$events.ContainsKey('dumpEnd') -or
+            $entry.exportStatus -cne $histogramStatus)) { return $false }
+        if ($entry.event -eq 'treeExport' -and (!$events.ContainsKey('histogramExport') -or
+            $entry.exportStatus -cne 'paired' -or $entry['histogramDumpId'] -isnot [long] -or
+            $entry.histogramDumpId -ne $id -or
+            $entry.exportSequence -ne $events.histogramExport.exportSequence)) { return $false }
         $events[$entry.event] = $entry
     }
-    # An empty log is never a zero. Every requested session must have both
-    # successful HRESULTs and its paired dump callbacks, even on Live runs.
+    # The induced GC of a dump has no admission decision. In a zero-dump
+    # window every observed GC end must have exactly one decision.
     if (!$decisions -or $requests -ne $Run.Dumps.Count -or $attempts.Count -ne $requests) { return $false }
-    foreach ($events in $attempts.Values) { if ($events.Count -ne 5) { return $false } }
+    if (!$Run.Dumps.Count -and $decisions -ne $collections.Count) { return $false }
+    foreach ($events in $attempts.Values) { if ($events.Count -ne $required.Count) { return $false } }
     return $true
 }
 

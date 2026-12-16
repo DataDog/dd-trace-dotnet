@@ -106,11 +106,12 @@ function Assert-Reservation($Trace, $Id, $Label, $Seed, [switch] $Launching)
                 {
                     throw 'Incomplete cooling coverage.'
                 }
+                # Start-Variant can run the child before the wrapper logs launch.
+                $windows[$variant] = @{ Start = $now; Samples = 0 }
                 $phase = $null
             }
             'launch' {
                 $phase = 'running'
-                $windows[$variant] = @{ Start = $now; Samples = 0 }
             }
             'finished' {
                 if (!$windows[$variant].Samples -or ($now - $lastSample).TotalSeconds -gt 2)

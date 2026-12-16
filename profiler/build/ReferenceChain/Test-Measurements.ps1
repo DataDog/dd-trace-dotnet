@@ -286,14 +286,19 @@ function Get-FixtureProducer { 'synthetic' }
             'failed' { 'Failed to start event pipe session with hr=0x80004005 for heap snapshot.' | Add-Content $log }
             'attempt' { 'RC_DIAGNOSTIC {"event":"sessionStart","dumpId":2}' | Add-Content $log }
             'dropped' { 'RC_DIAGNOSTIC {"event":"dropped","records":1}' | Add-Content $log }
-            'wrongMode' { 'RC_DIAGNOSTIC {"event":"decision","decision":"disabled","gcNumber":1}' | Add-Content $log }
+            'missingDecision' { 'RC_DIAGNOSTIC {"event":"gcEnd","gcNumber":2}' | Add-Content $log }
+            'duplicateDecision' {
+                'RC_DIAGNOSTIC {"event":"gcEnd","gcNumber":2}',
+                'RC_DIAGNOSTIC {"event":"decision","decision":"pressure","gcNumber":1}' | Add-Content $log
+            }
+            'wrongMode' { New-DiagnosticLines Disabled 0 | Set-Content $log }
             'badTimer' { $result.ProcessElapsedMs = 100 }
         }
         return $result
     }
     & {
         Set-Alias Invoke-Workload Invoke-Unverified
-        foreach ($problem in 'inactive', 'failed', 'attempt', 'dropped', 'wrongMode', 'badTimer')
+        foreach ($problem in 'inactive', 'failed', 'attempt', 'dropped', 'missingDecision', 'duplicateDecision', 'wrongMode', 'badTimer')
         {
             & $runner @options -Label $problem -Param 36 -Policy Live
             $run = (Read-Result $problem).Runs[0]
@@ -514,6 +519,10 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
         foreach ($marker in $r.Runs[0].Markers[1..3]) { $marker.elapsedMs = 500000 }
     } 'fixed work'
     Assert-InvalidPeer $base $candidate $all { param($r) $r.Runs[0].Diagnostics = @() } 'snapshot monitoring'
+    Assert-InvalidPeer $base $candidate $all {
+        param($r)
+        $r.Runs[0].Diagnostics += @{ event = 'gcEnd'; gcNumber = 2 }
+    } 'snapshot monitoring'
     $comparisonPath = "$root/$candidate/comparison-vs-$base.json"
     $comparison = Get-Content $comparisonPath -Raw | ConvertFrom-Json
     Assert $comparison.Evidence.Valid "Rejected valid fixture: $($comparison.Evidence.Reason)"
@@ -556,6 +565,19 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
     $sparse[-1].samples = @($sparse | Where-Object event -eq sample).Count
     Assert-Throws { Assert-Reservation $sparse $id $b.GateLabel 7 } 'coverage'
     $windows = Assert-Reservation $trace $id $b.GateLabel 7
+    # The child can start between launch-requested and launch. Running
+    # samples must still follow launch, and the request is a hard lower bound.
+    $delayed = $trace | ConvertTo-Json -Depth 5 | ConvertFrom-Json -AsHashtable -DateKind String
+    $launch = $delayed | Where-Object { $_.event -eq 'launch' -and $_.label -eq $b.GateLabel }
+    $requestTime = Get-UtcInstant $launch.utc
+    $launch.utc = $requestTime.AddMilliseconds(500).ToString('o')
+    $window = (Assert-Reservation $delayed $id $b.GateLabel 7).B0
+    $early = (Read-Result $base).Runs[0]
+    $early.StartedUtc = $requestTime.AddMilliseconds(250).ToString('o')
+    $early.FinishedUtc = $requestTime.AddMilliseconds(250 + $early.ProcessElapsedMs).ToString('o')
+    Assert-ChildInterval $early $window
+    $early.StartedUtc = $requestTime.AddMilliseconds(-1).ToString('o')
+    Assert-Throws { Assert-ChildInterval $early $window } 'lifetime'
     $badTime = (Read-Result $base).Runs[0]
     $badTime.ProcessElapsedMs = 900000
     Assert-Throws { Assert-ChildInterval $badTime $windows.B0 } 'lifetime'
@@ -660,10 +682,32 @@ Assert-Throws { Assert-Reservation $trace $id "rc-m0-P-$suffix" 7 -Launching } '
         param($r)
         ($r.Runs[0].Diagnostics | Where-Object event -eq sessionReturn)[0].hresult = -1
     } 'snapshot monitoring'
+    foreach ($missing in 'cleanup', 'histogramExport', 'treeExport')
+    {
+        Assert-InvalidPeer $labels.P $labels.C $labels.Values {
+            param($r)
+            $r.Runs[0].Diagnostics = @($r.Runs[0].Diagnostics | Where-Object { $_.event -ne $missing -or $_.dumpId -ne 2 })
+        } 'snapshot monitoring'
+    }
+    Assert-InvalidPeer $labels.B0 $labels.P $labels.Values {
+        param($r)
+        ($r.Runs[0].Diagnostics | Where-Object event -eq histogramExport)[0].exportStatus = 'pending'
+    } 'snapshot monitoring'
+    $walkRow = Get-Content "$root/$($labels.C)/results.json" -Raw | ConvertFrom-Json -AsHashtable -DateKind String
+    $walkRun = $walkRow.Runs[0]
+    $walkRun.Diagnostics = @($walkRun.Diagnostics | Where-Object event -ne cleanup) +
+        @($walkRun.Diagnostics | Where-Object event -eq cleanup)
+    Assert (Test-SnapshotWindow $walkRun $walkRow.Configuration) 'Exports may precede cleanup'
     foreach ($failure in @(
         { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq dumpEnd)[0].exportInvalid = $true },
         { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq histogramExport)[0].exportStatus = 'invalid' },
         { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq treeExport)[0].exportStatus = 'invalid' },
+        { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq histogramExport)[0].exportSequence = 0 },
+        { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq treeExport)[0].exportSequence++ },
+        { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq treeExport)[0].histogramDumpId++ },
+        { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq treeExport)[0].dumpId++ },
+        { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq cleanup)[0].gcNumber++ },
+        { param($r) $r.Runs[0].Diagnostics += ($r.Runs[0].Diagnostics | Where-Object event -eq cleanup)[0] },
         { param($r) ($r.Runs[0].Diagnostics | Where-Object event -eq cleanup)[0].complete = $false }
     ))
     {

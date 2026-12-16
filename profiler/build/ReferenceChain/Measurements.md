@@ -153,9 +153,14 @@ and peers (including default heap counts), `managedLimitBytes` for L1 (0 for
 explicitly verified unset). Missing or conflicting evidence is unverified.
 Verify these producer contracts on integration before any measurements.
 
-Native metadata must confirm the child snapshot options. A verified Live
-zero requires an enabled component and pressure decisions for observed GCs
-without session attempts. Disabled controls require `disabled` decisions.
+Native metadata must confirm the child snapshot options. A verified zero
+requires at least one `gcEnd`, exactly one decision per observed GC end
+and no session attempts. Require `pressure` for Live and `disabled` for
+disabled controls. Each completed dump needs successful cleanup and a
+histogram export for the same dump and GC. Require `histogramOnly` for
+Histogram. For Walk, the `pending` histogram must be followed by a `paired`
+tree with the same positive `exportSequence` and matching `histogramDumpId`.
+Exports may precede cleanup.
 Missing or dropped diagnostics, session failures, incomplete attempts or
 cleanup, invalid exports and conflicting metadata make the count unavailable.
 Preserve all raw evidence.
@@ -168,9 +173,11 @@ the results. The comparison reads the original host trace and checks every
 peer; it cannot promote exploratory data. Preserve unsuccessful attempts
 under their original labels. Requeue a complete new block with fresh
 permission if a peer is interrupted or contaminated.
-The child must fit within its own launch/finish interval. Require ordered
-UTC phases and variant-specific cooling and running samples, nominally one
-per second with no gap over two seconds.
+The child must start no earlier than its own `launch-requested` and exit by
+the last running sample. The wrapper records `launch` after starting the
+driver, possibly after the child has started. Require ordered UTC phases and
+variant-specific cooling and running samples, nominally one per second with
+no gap over two seconds.
 
 The JSON separates validity, phase timestamps, background telemetry,
 observer wall time, wrapper CPU, validation overhead (currently unavailable)
