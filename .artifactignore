@@ -7,5 +7,3 @@
 !artifacts/ProfilerResources/**
 !packages/**
 
-# NuGet only needs the extracted package and its .nupkg.metadata; the archive itself is ~45% of the download.
-packages/**/*.nupkg

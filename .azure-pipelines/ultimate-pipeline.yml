@@ -218,43 +218,28 @@ stages:
         set -euo pipefail
         root="$(Build.ArtifactStagingDirectory)/probe"
         make_tree() {
-          d="$root/$1"
-          mkdir -p "$d/packages/foo/1.0.0/lib/net8.0" "$d/artifacts/bin" "$d/other"
-          for f in foo.1.0.0.nupkg foo.1.0.0.nupkg.sha512 .nupkg.metadata .signature.p7s foo.nuspec LICENSE icon.png logo.svg g kg lib/net8.0/Foo.dll lib/net8.0/Foo.xml lib/net8.0/Foo.pkg; do
-            echo "$f" > "$d/packages/foo/1.0.0/$f"
-          done
+          d="$root/$1"; pkg="$d/packages/$2"
+          mkdir -p "$pkg/lib" "$d/artifacts/bin" "$d/other"
+          for f in pkg.nupkg .nupkg.metadata lib/x.dll lib/inner.nupkg; do echo "$f" > "$pkg/$f"; done
           echo x > "$d/artifacts/bin/x.dll"
           echo y > "$d/other/y.txt"
-          printf '%s\n' "${@:2}" > "$d/.artifactignore"
+          printf '%s\n' "${@:3}" > "$d/.artifactignore"
           echo "== $1"; cat "$d/.artifactignore"
         }
-        # Round 1 (build 217593): a later exclusion never beats an earlier negation (v3), and
-        # extglob is rejected ("( is not a supported character"). Round 2: character classes.
-        # v1: are [!x] classes supported at all?
-        make_tree v1 '**' '!artifacts/bin/**' '!packages/**/*[!g]'
-        # v2: candidate fix, "every name that doesn't end in .nupkg" spelled with classes
-        make_tree v2 '**' '!artifacts/bin/**' '!packages/**/*[!g]' '!packages/**/*[!k]g' '!packages/**/*[!p]kg' '!packages/**/*[!u]pkg' '!packages/**/*[!n]upkg' '!packages/**/*[!.]nupkg'
-        # v3: candidate fix written with the same classes for the short names too
-        make_tree v3 '**' '!artifacts/bin/**' '!packages/**/*[!g]' '!packages/**/*[!k]g' '!packages/**/*[!p]kg' '!packages/**/*[!u]pkg' '!packages/**/*[!n]upkg' '!packages/**/*[!.]nupkg' '!packages/**/g' '!packages/**/kg' '!packages/**/pkg' '!packages/**/upkg' '!packages/**/nupkg'
-        # v4: same as v2 with ** spelled as **/* (directory depth check)
-        make_tree v4 '**' '!artifacts/bin/**' '!packages/**/**/*[!g]' '!packages/**/**/*[!k]g' '!packages/**/**/*[!p]kg' '!packages/**/**/*[!u]pkg' '!packages/**/**/*[!n]upkg' '!packages/**/**/*[!.]nupkg'
-        # v5: control, current master rules
-        make_tree v5 '**' '!artifacts/bin/**' '!packages/**' 'packages/**/*.nupkg'
+        # Round 1 (build 217593): a later exclusion never beats an earlier negation; extglob is rejected.
+        # Round 2 (build 217650): '!packages/**/*[!g]' still kept foo.1.0.0.nupkg.
+        # Round 3: does a negation matching a parent directory re-include its whole subtree?
+        # v1: every directory under packages/ ends in "g", so '*[!g]' only matches files and lib/.
+        #     Subtree hypothesis: pkg.nupkg dropped, lib/inner.nupkg kept.
+        make_tree v1 foog/1.0g '**' '!artifacts/bin/**' '!packages/**/*[!g]'
+        # v2: control, same rules, directories not ending in "g": everything kept.
+        make_tree v2 foo/1.0.0 '**' '!artifacts/bin/**' '!packages/**/*[!g]'
       displayName: Create probe trees
     - publish: $(Build.ArtifactStagingDirectory)/probe/v1
       artifact: artifactignore-probe-v1
       continueOnError: true
     - publish: $(Build.ArtifactStagingDirectory)/probe/v2
       artifact: artifactignore-probe-v2
-      continueOnError: true
-    - publish: $(Build.ArtifactStagingDirectory)/probe/v3
-      artifact: artifactignore-probe-v3
-      continueOnError: true
-    - publish: $(Build.ArtifactStagingDirectory)/probe/v4
-      artifact: artifactignore-probe-v4
-      continueOnError: true
-    - publish: $(Build.ArtifactStagingDirectory)/probe/v5
-      artifact: artifactignore-probe-v5
       continueOnError: true
 
 - stage: merge_commit_id
@@ -410,6 +395,12 @@ stages:
       displayName: Upload Windows tracer home directory
       artifact: windows-tracer-home
 
+    # TEMPORARY probe: drop the .nupkg archives (NuGet only needs the extracted folder and .nupkg.metadata)
+    - powershell: |
+        $f = Get-ChildItem -Path packages -Recurse -File -Filter *.nupkg -ErrorAction SilentlyContinue
+        "Deleting $($f.Count) .nupkg files, $([math]::Round(($f | Measure-Object Length -Sum).Sum / 1MB)) MB"
+        $f | Remove-Item -Force
+      displayName: Delete NuGet package archives before uploading the working directory
     - publish: $(System.DefaultWorkingDirectory)
       displayName: Upload working directory after the managed build
       artifact: build-windows-working-directory
@@ -508,6 +499,12 @@ stages:
       displayName: Uploading linux tracer home artifact
       artifact: linux-tracer-home-$(artifactSuffix)
 
+    # TEMPORARY probe: drop the .nupkg archives (NuGet only needs the extracted folder and .nupkg.metadata)
+    - bash: |
+        set -euo pipefail
+        echo "Deleting $(find packages -name '*.nupkg' -type f | wc -l) .nupkg files, $(find packages -name '*.nupkg' -type f -exec du -ck {} + | awk '/total$/{s+=$1} END{print int(s/1024)}') MB"
+        sudo find packages -name '*.nupkg' -type f -delete
+      displayName: Delete NuGet package archives before uploading the working directory
     - publish: $(System.DefaultWorkingDirectory)
       displayName: Upload working directory after the build
       artifact: build-$(artifactSuffix)-working-directory
@@ -556,6 +553,12 @@ stages:
           displayName: Uploading linux tracer home artifact
           artifact: linux-tracer-home-linux-x64-r2r
 
+        # TEMPORARY probe: drop the .nupkg archives (NuGet only needs the extracted folder and .nupkg.metadata)
+        - bash: |
+            set -euo pipefail
+            echo "Deleting $(find packages -name '*.nupkg' -type f | wc -l) .nupkg files, $(find packages -name '*.nupkg' -type f -exec du -ck {} + | awk '/total$/{s+=$1} END{print int(s/1024)}') MB"
+            sudo find packages -name '*.nupkg' -type f -delete
+          displayName: Delete NuGet package archives before uploading the working directory
         - publish: $(System.DefaultWorkingDirectory)
           displayName: Upload working directory after the build
           artifact: build-linux-x64-r2r-working-directory
@@ -799,6 +802,12 @@ stages:
       displayName: Uploading linux tracer home artifact
       artifact: linux-tracer-home-$(artifactSuffix)
 
+    # TEMPORARY probe: drop the .nupkg archives (NuGet only needs the extracted folder and .nupkg.metadata)
+    - bash: |
+        set -euo pipefail
+        echo "Deleting $(find packages -name '*.nupkg' -type f | wc -l) .nupkg files, $(find packages -name '*.nupkg' -type f -exec du -ck {} + | awk '/total$/{s+=$1} END{print int(s/1024)}') MB"
+        sudo find packages -name '*.nupkg' -type f -delete
+      displayName: Delete NuGet package archives before uploading the working directory
     - publish: $(System.DefaultWorkingDirectory)
       displayName: Upload working directory after the build
       artifact: build-$(artifactSuffix)-working-directory
@@ -843,6 +852,12 @@ stages:
       displayName: Uploading linux tracer home artifact
       artifact: linux-tracer-home-linux-arm64-r2r
 
+    # TEMPORARY probe: drop the .nupkg archives (NuGet only needs the extracted folder and .nupkg.metadata)
+    - bash: |
+        set -euo pipefail
+        echo "Deleting $(find packages -name '*.nupkg' -type f | wc -l) .nupkg files, $(find packages -name '*.nupkg' -type f -exec du -ck {} + | awk '/total$/{s+=$1} END{print int(s/1024)}') MB"
+        sudo find packages -name '*.nupkg' -type f -delete
+      displayName: Delete NuGet package archives before uploading the working directory
     - publish: $(System.DefaultWorkingDirectory)
       displayName: Upload working directory after the build
       artifact: build-linux-arm64-r2r-working-directory
@@ -1087,6 +1102,12 @@ stages:
       displayName: Uploading macos native tracer artifact
       artifact: build-macos-native_loader
 
+    # TEMPORARY probe: drop the .nupkg archives (NuGet only needs the extracted folder and .nupkg.metadata)
+    - bash: |
+        set -euo pipefail
+        echo "Deleting $(find packages -name '*.nupkg' -type f | wc -l) .nupkg files, $(find packages -name '*.nupkg' -type f -exec du -ck {} + | awk '/total$/{s+=$1} END{print int(s/1024)}') MB"
+        find packages -name '*.nupkg' -type f -delete
+      displayName: Delete NuGet package archives before uploading the working directory
     - publish: $(System.DefaultWorkingDirectory)
       displayName: Upload working directory after the build
       artifact: build-macos-working-directory
