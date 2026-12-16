@@ -586,23 +586,29 @@ partial class Build
             var ourCode = $"^{root}/(profiler/src|shared/src/native-src)/";
             var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -config-file={ProfilerDirectory / ".clang-tidy"} -header-filter=\"{ourCode}\" -p {NativeBuildDirectory} \"{ourCode}\"", logOutput: false);
 
-            CheckClangTidySelection(output.Select(o => o.Text), RootDirectory);
-
-            await using var file = new StreamWriter(outputFile);
-
-            foreach (var line in output)
+            // Write the report first: it is the artifact to investigate a wrong selection.
+            await using (var file = new StreamWriter(outputFile))
             {
-                await file.WriteLineAsync(line.Text);
+                foreach (var line in output)
+                {
+                    await file.WriteLineAsync(line.Text);
+                }
             }
+
+            CheckClangTidySelection(output.Select(o => o.Text), RootDirectory);
         });
 
     // A wrong file regex would analyze nothing, or miss a tree, and still give a clean report: fail instead.
     // run-clang-tidy prints one "clang-tidy ... -p=<build dir> <file>" line per translation unit it analyzes.
+    // Newer versions (LLVM 20) put "[ 1/117][0.2s] " before it, and the binary can be a full path.
+    static readonly Regex ClangTidyInvocation = new(@"^(?:\[\s*\d+/\d+\](?:\[[\d.]+s\])?\s+)?(?:\S*/)?clang-tidy(?:-\d+)?\s.*\s-p=\S+\s.*?(?<file>\S+)$");
+
     static void CheckClangTidySelection(IEnumerable<string> output, AbsolutePath rootDirectory)
     {
         var root = rootDirectory.ToString().TrimEnd('/') + "/";
-        var analyzed = output.Where(l => l.StartsWith("clang-tidy", StringComparison.Ordinal) && l.Contains(" -p="))
-                             .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries).Last())
+        var analyzed = output.Select(l => ClangTidyInvocation.Match(l))
+                             .Where(m => m.Success)
+                             .Select(m => m.Groups["file"].Value)
                              .Distinct()
                              .ToList();
         var trees = new[] { "profiler/src/", "shared/src/native-src/" };
