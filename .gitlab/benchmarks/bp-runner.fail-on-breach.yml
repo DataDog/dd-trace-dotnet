@@ -3,6 +3,20 @@ experiments:
     steps:
       - name: Fail on breach
         run: fail_on_breach
+        # Auto-generated SLO Thresholds
+        # Generated: 2026-12-15 (bp-analyzer generate slos; pre-existing passing
+        #   thresholds keep their 2026-01-29 values with units converted)
+        #
+        # Generation Strategy: tight
+        #   Formula: CI_bound / (1 ± T) (T = 15.0% for added/updated entries; T = 10.0% for kept entries)
+        #
+        # SLO Checking:
+        #   - BREACH: 90% CI boundary crosses threshold
+        #   - WARNING: 90% CI boundary crosses warning_threshold (constant)
+        #
+        # DO NOT EDIT MANUALLY - Regenerate using:
+        #   benchmark_analyzer generate slos --help
+
         scenarios:
           - name: high_load--baseline-win
             thresholds:
