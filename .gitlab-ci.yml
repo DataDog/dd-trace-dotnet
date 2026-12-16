@@ -597,7 +597,3 @@ publish-supported-versions:
     - if: '$RUN_SUPPORTED_VERSIONS_PUBLISH_TEST == "true"'
       when: on_success
     - when: never
-  script:
-    - |
-      ref="pr-9977-test-${CI_PIPELINE_ID:?CI_PIPELINE_ID is required}"
-      aws s3 cp supported_versions.json "s3://dd-apm-integrations-portal-artifacts-us1-prod/supported-versions/${CI_PROJECT_NAME}/${ref}/supported_versions.json" --content-type application/json
