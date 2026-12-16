@@ -364,7 +364,7 @@ TEST(StackSamplerLoopManagerTest, FirstSampleRunsAfterLoopThreadIsPublished)
     FirstSampleSignalingCollector collector(&config, &callstackProvider, firstSamplePromise);
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, &collector, metricsRegistry, &config);
+        &profilerInfo, nullptr, &threadsCpuManager, &collector, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
         &profilerInfo, &config, &collector, &manager, &threadsCpuManager,
@@ -404,7 +404,7 @@ TEST(StackSamplerLoopManagerTest, MainLoopBlocksSamplingUntilLoopThreadIsPublish
     FirstSampleSignalingCollector collector(&config, &callstackProvider, firstSamplePromise);
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &watcherCpuManager, &collector, metricsRegistry, &config);
+        &profilerInfo, nullptr, &watcherCpuManager, &collector, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
         &profilerInfo, &config, &collector, &manager, &samplerCpuManager,
@@ -479,7 +479,7 @@ TEST(StackSamplerLoopManagerTest, MainLoopExitsWithoutSamplingWhenShutdownReques
     FirstSampleSignalingCollector collector(&config, &callstackProvider, firstSamplePromise);
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &watcherCpuManager, &collector, metricsRegistry, &config);
+        &profilerInfo, nullptr, &watcherCpuManager, &collector, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
         &profilerInfo, &config, &collector, &manager, &samplerCpuManager,
