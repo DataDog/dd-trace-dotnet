@@ -18,7 +18,6 @@ using Datadog.Trace.RemoteConfigurationManagement.Protocol;
 using Datadog.Trace.RemoteConfigurationManagement.Protocol.Tuf;
 using Datadog.Trace.RemoteConfigurationManagement.Transport;
 using Datadog.Trace.TestHelpers;
-using Datadog.Trace.Tests.Agent;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using FluentAssertions;
@@ -615,17 +614,11 @@ public class ManagedRemoteConfigClientTests
         using var agent = MockTracerAgent.Create(_output, TcpPortProvider.GetOpenPort());
         agent.CustomResponses[MockTracerResponseType.RemoteConfig] = new(response);
         var exporter = new ExporterSettings(new NameValueConfigurationSource(new NameValueCollection { { ConfigurationKeys.AgentUri, $"http://127.0.0.1:{agent.Port}" } }));
-        var discovery = new DiscoveryServiceMock();
         var tracer = RcmClientTracer.Create("runtime-id", "1.2.3", "service", "env", "1.0", new ReadOnlyDictionary<string, string>(new Dictionary<string, string>()), ["entrypoint.name:test"]);
 
-        using var client = ManagedRemoteConfigClient.Create("client-id", tracer, RemoteConfigEndpoint.FromExporterSettings(exporter), discovery);
+        using var client = ManagedRemoteConfigClient.Create("client-id", tracer, RemoteConfigEndpoint.FromExporterSettings(exporter));
         client.SetProducts([RcmProducts.Asm, RcmProducts.AsmDd, RcmProducts.AsmFeatures], RcmCapabilitiesIndices.AsmActivation);
         client.SetExtraServices(["extra-service"]);
-
-        // Waits for the discovery service
-        client.Fetch().IsEmpty.Should().BeTrue();
-        agent.RemoteConfigRequests.Should().BeEmpty();
-        discovery.TriggerChange(configurationEndpoint: "v0.7/config");
 
         var changes = client.Fetch();
         changes.Removed.Should().BeEmpty();

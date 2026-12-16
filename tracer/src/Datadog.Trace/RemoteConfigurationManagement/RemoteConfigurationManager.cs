@@ -103,7 +103,7 @@ namespace Datadog.Trace.RemoteConfigurationManagement
                 settings.NativeClientEnabled,
                 LibDatadogAvailabilityHelper.IsLibDatadogAvailable.IsAvailable,
                 NativeRemoteConfigClient.Create,
-                (clientId, target, endpoint) => ManagedRemoteConfigClient.Create(clientId, target, endpoint, discoveryService),
+                ManagedRemoteConfigClient.Create,
                 Log);
 
             return new RemoteConfigurationManager(

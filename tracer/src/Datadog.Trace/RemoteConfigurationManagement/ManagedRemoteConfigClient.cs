@@ -11,7 +11,6 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
-using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Logging;
 using Datadog.Trace.RemoteConfigurationManagement.Protocol;
 using Datadog.Trace.RemoteConfigurationManagement.Protocol.Tuf;
@@ -27,8 +26,7 @@ namespace Datadog.Trace.RemoteConfigurationManagement;
 /// The managed remote configuration client, used instead of libdatadog's <see cref="LibDatadog.RemoteConfig.NativeRemoteConfigClient"/>
 /// where libdatadog is not available (e.g. on macOS, where it isn't shipped), when libdatadog's client can't be created, or when it is
 /// disabled with <see cref="Configuration.ConfigurationKeys.Rcm.RemoteConfigurationNativeClientEnabled"/>.
-/// It does not verify the hashes of the files. Its transport keeps the discovery service of the remote configuration manager which created it,
-/// also after the tracer manager was replaced (TracerManager.ReplaceGlobalManager), which is fine while the endpoint path discovery reports doesn't change.
+/// It does not verify the hashes of the files.
 /// </summary>
 internal sealed class ManagedRemoteConfigClient : IRemoteConfigClient
 {
@@ -68,8 +66,8 @@ internal sealed class ManagedRemoteConfigClient : IRemoteConfigClient
         _target = target;
     }
 
-    public static ManagedRemoteConfigClient Create(string clientId, RcmClientTracer target, RemoteConfigEndpoint endpoint, IDiscoveryService discoveryService)
-        => new(clientId, target, endpoint, e => RemoteConfigurationApiFactory.Create(e.ExporterSettings ?? throw new ArgumentException("The endpoint has no exporter settings", nameof(endpoint)), discoveryService));
+    public static ManagedRemoteConfigClient Create(string clientId, RcmClientTracer target, RemoteConfigEndpoint endpoint)
+        => new(clientId, target, endpoint, e => RemoteConfigurationApiFactory.Create(e.ExporterSettings ?? throw new ArgumentException("The endpoint has no exporter settings", nameof(endpoint))));
 
     public static byte[] GetCapabilities(BigInteger capabilities)
     {
