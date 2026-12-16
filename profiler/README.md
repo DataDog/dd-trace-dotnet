@@ -113,3 +113,4 @@ ctest
 ```
 
 Note: the clang compiler often finds errors that are not detected by Visual Studio
+<!-- TEMP probe (#10024): trigger profiler stages -->
