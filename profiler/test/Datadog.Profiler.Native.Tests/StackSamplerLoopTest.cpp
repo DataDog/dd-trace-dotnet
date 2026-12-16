@@ -98,7 +98,7 @@ protected:
         ManagedThreadList hotspots{nullptr};
         ThreadsCpuManager cpuManager;
         MetricsRegistry metrics;
-        StackSamplerLoopManager manager{&ProfilerInfo, nullptr, nullptr, &cpuManager, &collector, metrics, &config};
+        StackSamplerLoopManager manager{&ProfilerInfo, nullptr, &cpuManager, &collector, metrics, &config};
         StackSamplerLoop sampler{&ProfilerInfo, &config, &collector, &manager, &cpuManager,
                                  &threads, &hotspots, &wallTimeSamples, nullptr, metrics};
         manager.SetStackSamplerLoop(&sampler);
