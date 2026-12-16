@@ -425,13 +425,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                 return true;
             }
 
-            if (_typeTrie.HasMatchingPrefix(typeFullName))
-            {
-                var stringStartsWith = _typeTrie.GetStringStartingWith(typeFullName);
-                return string.IsNullOrEmpty(stringStartsWith) || stringStartsWith.Length == typeFullName.Length;
-            }
-
-            return false;
+            return _typeTrie.HasMatchingPrefix(typeFullName);
         }
 
         /// <summary>

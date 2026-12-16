@@ -262,8 +262,8 @@ namespace Datadog.Trace.Tests.Debugger
         {
             var redaction = new Redaction();
             var prefix = typeof(RedactionTests).FullName + "+Redacted";
-            // The shorter prefix is inserted first, so inserting the longer one must not drop it.
-            redaction.SetConfig([], [], [prefix + "*", prefix + "Uri*"]);
+            // The shorter prefix is inserted first, and the type's name is the start of the longer one.
+            redaction.SetConfig([], [], [prefix + "*", prefix + "SecretHolder*"]);
 
             redaction.IsRedactedType(typeof(RedactedSecret)).Should().BeTrue();
         }

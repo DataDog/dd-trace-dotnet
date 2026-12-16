@@ -10,7 +10,7 @@ using System.Text;
 namespace Datadog.Trace.Debugger.Configurations
 {
     /// <summary>
-    /// This Trie implementation is a direct translation of the Java debugger-agent implementation.
+    /// This Trie implementation is adapted from the Java debugger-agent implementation.
     /// There are 2 ways to use this Trie:
     /// 1. Insert full strings and match an exact string or a prefix on them
     /// 2. Insert prefix strings and match a full string on them (HasMatchingPrefix).
@@ -67,7 +67,7 @@ namespace Datadog.Trace.Debugger.Configurations
         // <returns>True if str matches one of the prefixes stored into the trie </returns>
         public bool HasMatchingPrefix(string str)
         {
-            return SearchNode(str, prefixMode: true) != null;
+            return SearchNode(str, prefixMode: true) is { IsLeaf: true };
         }
 
         // <returns>true is there is no string inserted into the Trie, otherwise false </returns>

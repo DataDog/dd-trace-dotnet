@@ -27,12 +27,13 @@ public class TrieTests
         }
 
         [Fact]
-        public void PrefixMatching_LongerPrefixInsertedAfterShorter_KeepsShorter()
+        public void PrefixMatching_ShorterAndLongerPrefix()
         {
             var trie = new Trie();
             trie.Insert("foo");
             trie.Insert("foobar");
             trie.HasMatchingPrefix("foox").Should().BeTrue();
+            trie.HasMatchingPrefix("fo").Should().BeFalse();
         }
 
         [Fact]
