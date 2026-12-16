@@ -479,8 +479,8 @@ public class DataStreamsManagerTests
         var fromQueueA = new object();
         var published = new object();
 
-        OutgoingMessageParents.Capture(published, dsm);
         var consumedA = await ConsumeInAsyncContinuation(dsm, new EdgeTags(["direction:in", "topic:a", "type:sqs"]));
+        OutgoingMessageParents.Capture(published, dsm);
         SqsMessagePathways.Remember(fromQueueA, consumedA!.Value);
         SqsMessagePathways.Resume(fromQueueA, dsm);
         ProduceFor(dsm, published);
@@ -505,6 +505,18 @@ public class DataStreamsManagerTests
         var points = writer.Points.ToArray();
         points.Should().HaveCount(2);
         points[1].ParentHash.Should().Be(points[0].Hash);
+    }
+
+    [Fact]
+    public async Task WhenEnabled_OutgoingMessageCaptureRecordsNothingBeforeAnyConsume()
+    {
+        var dsm = GetDataStreamManager(enabled: true, out _);
+        var message = new object();
+
+        OutgoingMessageParents.Capture(message, dsm);
+
+        OutgoingMessageParents.TryGetParent(message, out _).Should().BeFalse();
+        await dsm.DisposeAsync();
     }
 
     [Fact]

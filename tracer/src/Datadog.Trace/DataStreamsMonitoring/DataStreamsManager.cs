@@ -46,6 +46,7 @@ internal sealed class DataStreamsManager
     private MutableSettings _previousMutableSettings;
     private string? _previousContainerTagsHash;
     private bool _isEnabled;
+    private bool _hasConsumed;
     private IDataStreamsWriter? _writer;
 
     public DataStreamsManager(
@@ -87,6 +88,11 @@ internal sealed class DataStreamsManager
     /// Gets the pathway of the last consume checkpoint in the current flow, which a produce without a parent would take as parent.
     /// </summary>
     internal PathwayContext? CurrentConsumePathway => IsEnabled ? LastConsumePathway.Value : null;
+
+    /// <summary>
+    /// Gets a value indicating whether any flow has set or resumed a consume checkpoint since this manager was created.
+    /// </summary>
+    internal bool HasConsumed => Volatile.Read(ref _hasConsumed);
 
     /// <summary> Callback for AgentConfiguration updates </summary>
     private void UpdateHashWithContainerTags(AgentConfiguration conf)
@@ -357,6 +363,7 @@ internal sealed class DataStreamsManager
             if (checkpointKind == CheckpointKind.Consume)
             {
                 LastConsumePathway.Value = pathway;
+                MarkConsumed();
             }
 
             return pathway;
@@ -393,6 +400,15 @@ internal sealed class DataStreamsManager
         }
 
         LastConsumePathway.Value = pathway;
+        MarkConsumed();
+    }
+
+    private void MarkConsumed()
+    {
+        if (!Volatile.Read(ref _hasConsumed))
+        {
+            Volatile.Write(ref _hasConsumed, true);
+        }
     }
 
     /// <summary>

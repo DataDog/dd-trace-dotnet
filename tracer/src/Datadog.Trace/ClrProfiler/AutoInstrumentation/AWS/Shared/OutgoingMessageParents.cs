@@ -12,19 +12,19 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Shared;
 
 internal static class OutgoingMessageParents
 {
-    private static readonly ConditionalWeakTable<object, CapturedParent> Parents = new();
+    private static readonly ConditionalWeakTable<object, CapturedParentHolder> Parents = new();
 
     internal static void Capture(object? message, DataStreamsManager? dataStreamsManager)
     {
-        if (message is not null && dataStreamsManager is { IsEnabled: true })
+        if (message is not null && dataStreamsManager is { IsEnabled: true, HasConsumed: true })
         {
-            Parents.GetOrCreateValue(message).Pathway = dataStreamsManager.CurrentConsumePathway;
+            Parents.GetOrCreateValue(message).Captured = new CapturedParent(dataStreamsManager.CurrentConsumePathway);
         }
     }
 
     internal static bool TryGetParent(object? message, out PathwayContext? parent)
     {
-        if (message is not null && Parents.TryGetValue(message, out var captured))
+        if (message is not null && Parents.TryGetValue(message, out var holder) && holder.Captured is { } captured)
         {
             parent = captured.Pathway;
             return true;
@@ -34,8 +34,18 @@ internal static class OutgoingMessageParents
         return false;
     }
 
+    private sealed class CapturedParentHolder
+    {
+        public CapturedParent? Captured { get; set; }
+    }
+
     private sealed class CapturedParent
     {
-        public PathwayContext? Pathway { get; set; }
+        public CapturedParent(PathwayContext? pathway)
+        {
+            Pathway = pathway;
+        }
+
+        public PathwayContext? Pathway { get; }
     }
 }
