@@ -10,7 +10,6 @@ atexit
 atoi
 atoll
 bcmp
-bind
 blaze_read_elf_build_id
 btowc
 calloc
@@ -109,8 +108,6 @@ getuid
 getwc
 gmtime
 gmtime_r
-htons
-inet_addr
 ioctl
 isalnum
 isalpha
@@ -187,7 +184,6 @@ readlink
 realloc
 remove
 rename
-sendto
 setenv
 setlocale
 setvbuf
@@ -200,7 +196,6 @@ siglongjmp
 sigprocmask
 sigsetjmp
 snprintf
-socket
 sprintf
 sscanf
 stat

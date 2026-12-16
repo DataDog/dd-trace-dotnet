@@ -59,7 +59,7 @@ TEST(StackSamplerLoopManagerTest, StartFailsCleanlyWhenStackSamplerLoopWasNeverW
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr /*metricsSender*/, nullptr /*clrLifetime*/,
+        &profilerInfo, nullptr /*clrLifetime*/,
         &threadsCpuManager, nullptr /*stackFramesCollector*/, metricsRegistry, &config);
 
     // SetStackSamplerLoop() is deliberately never called. Before the fix, a mistake like this
@@ -87,7 +87,7 @@ TEST(StackSamplerLoopManagerTest, StartFailsWithoutWaitingWhenWatcherStartTimeou
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
+        &profilerInfo, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
         &profilerInfo, &config, nullptr, &manager, &threadsCpuManager,
@@ -117,7 +117,7 @@ TEST(StackSamplerLoopManagerTest, StackSamplerLoopStartsAndStopsIndependentlyOfT
     // independence this fix is meant to provide (previously, StackSamplerLoop had no lifecycle of
     // its own to test - it was entirely internal to StackSamplerLoopManager).
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
+        &profilerInfo, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
         &profilerInfo, &config, nullptr /*stackFramesCollector*/, &manager,
@@ -142,7 +142,7 @@ TEST(StackSamplerLoopManagerTest, FullLifecycleMatchesStartServicesAndStopServic
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
+        &profilerInfo, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
         &profilerInfo, &config, nullptr, &manager, &threadsCpuManager,

@@ -137,7 +137,7 @@ char* getFolder(const char* path)
     char* lastSlash = strrchr(path, '/');
     if (lastSlash == NULL)
     {
-        return "";
+        return NULL;
     }
 
     // Copying the last subfolder to a new string
