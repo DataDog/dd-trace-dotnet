@@ -344,8 +344,7 @@ namespace Datadog.Trace.DiagnosticListeners
             string aspNetRoute = trackingFeature.Route;
             string resourceName = trackingFeature.ResourceName;
             RouteTemplate routeTemplate = null;
-            RouteValueDictionary routeDefaults = null;
-            var apiSecurityRoute = default(NormalizedRouteBuilder);
+            RouteBase conventionalRoute = null;
 
             if (aspNetRoute is null || resourceName is null)
             {
@@ -365,35 +364,13 @@ namespace Datadog.Trace.DiagnosticListeners
                     var routeData = httpContext.Features.Get<IRoutingFeature>()?.RouteData;
                     if (routeData is not null)
                     {
-                        var route = routeData.Routers.OfType<RouteBase>().FirstOrDefault();
-                        routeTemplate = route?.ParsedTemplate;
-
-                        // Conventional routes declare most of their defaults outside the template
-                        routeDefaults = route?.Defaults;
+                        conventionalRoute = routeData.Routers.OfType<RouteBase>().FirstOrDefault();
+                        routeTemplate = conventionalRoute?.ParsedTemplate;
                     }
                 }
 
                 if (routeTemplate is not null)
                 {
-                    if (!isUsingEndpointRouting && isFirstExecution)
-                    {
-                        apiSecurityRoute = NormalizedRouteBuilder.Create(security, request.PathBase.Value, request.Path.Value);
-                    }
-
-                    // The OTel semantics don't use the simplified route template, so only walk the route for API Security
-                    var resourcePathName = !otelSemanticsEnabled || apiSecurityRoute.IsEnabled
-                                               ? AspNetCoreResourceNameHelper.SimplifyRouteTemplate(
-                                                   routeTemplate,
-                                                   typedArg.RouteData.Values,
-                                                   areaName: areaName,
-                                                   controllerName: controllerName,
-                                                   actionName: actionName,
-                                                   expandRouteParameters: tracer.Settings.ExpandRouteTemplatesEnabled,
-                                                   ref apiSecurityRoute,
-                                                   returnResourceName: !otelSemanticsEnabled,
-                                                   routeDefaults: routeDefaults)
-                                               : string.Empty;
-
                     if (otelSemanticsEnabled)
                     {
                         // The OTel span name must be "{method} {http.route}", so use the route verbatim
@@ -406,6 +383,14 @@ namespace Datadog.Trace.DiagnosticListeners
                         aspNetRoute = routeTemplate.TemplateText.ToLowerInvariant();
 
                         // If we have a route, overwrite the existing resource name
+                        var resourcePathName = AspNetCoreResourceNameHelper.SimplifyRouteTemplate(
+                            routeTemplate,
+                            typedArg.RouteData.Values,
+                            areaName: areaName,
+                            controllerName: controllerName,
+                            actionName: actionName,
+                            expandRouteParameters: tracer.Settings.ExpandRouteTemplatesEnabled);
+
                         resourceName = $"{rootSpanTags.HttpMethod} {request.PathBase.ToUriComponent()}{resourcePathName}";
                     }
                 }
@@ -424,7 +409,14 @@ namespace Datadog.Trace.DiagnosticListeners
                 // these will already be set correctly
                 rootSpanTags.AspNetCoreRoute = aspNetRoute;
                 rootSpan.ResourceName = effectiveResourceName;
-                apiSecurityRoute.SetTag(rootSpan, routeTemplate?.TemplateText);
+
+                if (routeTemplate is not null && NormalizedRouteBuilder.IsEnabledFor(security))
+                {
+                    // Conventional routes declare most of their defaults outside the template
+                    rootSpan.SetTag(
+                        Tags.AppSecNormalizedRoute,
+                        AspNetCoreNormalizedRoute.FromRouteTemplate(routeTemplate, typedArg.RouteData.Values, conventionalRoute?.Defaults, request.PathBase.Value, request.Path.Value));
+                }
             }
 
             if (otelSemanticsEnabled)
@@ -601,23 +593,6 @@ namespace Datadog.Trace.DiagnosticListeners
                                       ? raw as string
                                       : null;
 
-                var apiSecurityRoute = isFirstExecution && normalizedRoute is not null
-                                           ? NormalizedRouteBuilder.Create(_security, request.PathBase.Value, request.Path.Value)
-                                           : default;
-
-                // The OTel semantics don't use the simplified route pattern, so only walk the route for API Security
-                var resourcePathName = !_tracer.Settings.OtelSemanticsEnabled || apiSecurityRoute.IsEnabled
-                                           ? AspNetCoreResourceNameHelper.SimplifyRoutePattern(
-                                               routePattern,
-                                               routeValues,
-                                               areaName: areaName,
-                                               controllerName: controllerName,
-                                               actionName: actionName,
-                                               _tracer.Settings.ExpandRouteTemplatesEnabled,
-                                               ref apiSecurityRoute,
-                                               returnResourceName: !_tracer.Settings.OtelSemanticsEnabled)
-                                           : string.Empty;
-
                 string resourceName;
                 if (_tracer.Settings.OtelSemanticsEnabled)
                 {
@@ -630,6 +605,14 @@ namespace Datadog.Trace.DiagnosticListeners
                 }
                 else
                 {
+                    var resourcePathName = AspNetCoreResourceNameHelper.SimplifyRoutePattern(
+                        routePattern,
+                        routeValues,
+                        areaName: areaName,
+                        controllerName: controllerName,
+                        actionName: actionName,
+                        _tracer.Settings.ExpandRouteTemplatesEnabled);
+
                     resourceName = $"{tags.HttpMethod} {request.PathBase.ToUriComponent()}{resourcePathName}";
                 }
 
@@ -643,7 +626,11 @@ namespace Datadog.Trace.DiagnosticListeners
                     // Overwrite the route in the parent span
                     rootSpan.ResourceName = resourceName;
                     tags.AspNetCoreRoute = normalizedRoute;
-                    apiSecurityRoute.SetTag(rootSpan, routePattern.RawText);
+
+                    if (NormalizedRouteBuilder.IsEnabledFor(_security))
+                    {
+                        rootSpan.SetTag(Tags.AppSecNormalizedRoute, AspNetCoreNormalizedRoute.FromRoutePattern(routePattern, routeValues, request.PathBase.Value, request.Path.Value));
+                    }
                 }
 
                 _security.CheckPathParamsAndSessionId(httpContext, rootSpan, routeValues);

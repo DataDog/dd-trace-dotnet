@@ -142,177 +142,66 @@ public class NormalizedRouteTests
 
     [Theory]
     [MemberData(nameof(Routes))]
-    public void SimplifyRoutePattern_BuildsNormalizedRoute(string template, string routeValues, string expected)
+    public void FromRoutePattern_BuildsNormalizedRoute(string template, string routeValues, string expected)
     {
-        var routePattern = RoutePatternFactory.Parse(template).DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
-        var values = ParseRouteValues(routeValues);
-        var normalizedRoute = NormalizedRouteBuilder.Create(pathBase: null);
-
-        _ = AspNetCoreResourceNameHelper.SimplifyRoutePattern(
-            routePattern,
-            values,
-            areaName: values.TryGetValue("area", out var area) ? area as string : null,
-            controllerName: values.TryGetValue("controller", out var controller) ? controller as string : null,
-            actionName: values.TryGetValue("action", out var action) ? action as string : null,
-            expandRouteParameters: false,
-            ref normalizedRoute);
-
-        normalizedRoute.Complete(routePattern.RawText).Should().Be(expected);
+        AspNetCoreNormalizedRoute.FromRoutePattern(ParsePattern(template), ParseRouteValues(routeValues), pathBase: null, requestPath: null)
+                                 .Should().Be(expected);
     }
 
-#if NET6_0_OR_GREATER
     [Theory]
-    [MemberData(nameof(Routes))]
-    public void SingleSpan_SimplifyRoutePattern_BuildsNormalizedRoute(string template, string routeValues, string expected)
+    [MemberData(nameof(TemplateRoutes))]
+    public void FromRouteTemplate_BuildsNormalizedRoute(string template, string routeValues, string expected)
     {
-        var routePattern = RoutePatternFactory.Parse(template).DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
-        var normalizedRoute = NormalizedRouteBuilder.Create(pathBase: null);
-
-        _ = AspNetCoreResourceNameHelper.SimplifyRoutePattern(routePattern, ParseRouteValues(routeValues), expandRouteParameters: false, ref normalizedRoute);
-
-        normalizedRoute.Complete(routePattern.RawText).Should().Be(expected);
+        AspNetCoreNormalizedRoute.FromRouteTemplate(TemplateParser.Parse(template), ParseRouteValues(routeValues), routeDefaults: null, pathBase: null, requestPath: null)
+                                 .Should().Be(expected);
     }
-#endif
 
     [Theory]
     [MemberData(nameof(RequestPathRoutes))]
-    public void SimplifyRoutePattern_ResolvesPresenceFromTheRequestPath(string template, string routeValues, string requestPath, string expected)
+    public void FromRoutePattern_ResolvesPresenceFromTheRequestPath(string template, string routeValues, string requestPath, string expected)
     {
-        var routePattern = RoutePatternFactory.Parse(template).DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
-        var values = ParseRouteValues(routeValues);
-        var normalizedRoute = NormalizedRouteBuilder.Create(pathBase: null, requestPath);
-
-        _ = AspNetCoreResourceNameHelper.SimplifyRoutePattern(
-            routePattern,
-            values,
-            areaName: null,
-            controllerName: values.TryGetValue("controller", out var controller) ? controller as string : null,
-            actionName: values.TryGetValue("action", out var action) ? action as string : null,
-            expandRouteParameters: false,
-            ref normalizedRoute);
-
-        normalizedRoute.Complete(routePattern.RawText).Should().Be(expected);
+        AspNetCoreNormalizedRoute.FromRoutePattern(ParsePattern(template), ParseRouteValues(routeValues), pathBase: null, requestPath)
+                                 .Should().Be(expected);
     }
-
-#if NET6_0_OR_GREATER
-    [Theory]
-    [MemberData(nameof(RequestPathRoutes))]
-    public void SingleSpan_SimplifyRoutePattern_ResolvesPresenceFromTheRequestPath(string template, string routeValues, string requestPath, string expected)
-    {
-        var routePattern = RoutePatternFactory.Parse(template).DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
-        var normalizedRoute = NormalizedRouteBuilder.Create(pathBase: null, requestPath);
-
-        _ = AspNetCoreResourceNameHelper.SimplifyRoutePattern(routePattern, ParseRouteValues(routeValues), expandRouteParameters: false, ref normalizedRoute);
-
-        normalizedRoute.Complete(routePattern.RawText).Should().Be(expected);
-    }
-#endif
 
     [Theory]
     [MemberData(nameof(RequestPathRoutes))]
-    public void SimplifyRouteTemplate_ResolvesPresenceFromTheRequestPath(string template, string routeValues, string requestPath, string expected)
+    public void FromRouteTemplate_ResolvesPresenceFromTheRequestPath(string template, string routeValues, string requestPath, string expected)
     {
-        var routeTemplate = TemplateParser.Parse(template);
-        var values = ParseRouteValues(routeValues);
-        var normalizedRoute = NormalizedRouteBuilder.Create(pathBase: null, requestPath);
-
-        _ = AspNetCoreResourceNameHelper.SimplifyRouteTemplate(
-            routeTemplate,
-            values,
-            areaName: null,
-            controllerName: (values.TryGetValue("controller", out var controller) ? controller as string : null)?.ToLowerInvariant(),
-            actionName: (values.TryGetValue("action", out var action) ? action as string : null)?.ToLowerInvariant(),
-            expandRouteParameters: false,
-            ref normalizedRoute);
-
-        normalizedRoute.Complete(routeTemplate.TemplateText).Should().Be(expected);
+        AspNetCoreNormalizedRoute.FromRouteTemplate(TemplateParser.Parse(template), ParseRouteValues(routeValues), routeDefaults: null, pathBase: null, requestPath)
+                                 .Should().Be(expected);
     }
 
     [Theory]
     [InlineData("/", "/")]
     [InlineData("/Home", "/{controller}")]
     [InlineData("/Home/Index/5", "/{controller}/{action}/{id}")]
-    public void SimplifyRouteTemplate_UsesTheRouteDefaults(string requestPath, string expected)
+    public void FromRouteTemplate_UsesTheRouteDefaults(string requestPath, string expected)
     {
         // Conventional routes declare their defaults outside the template, e.g. MapRoute(..., defaults: new { controller = "Home" })
         var routeTemplate = TemplateParser.Parse("{controller}/{action}/{id?}");
         var routeDefaults = new RouteValueDictionary { { "controller", "Home" }, { "action", "Index" } };
         var values = ParseRouteValues(requestPath == "/Home/Index/5" ? "controller=Home&action=Index&id=5" : "controller=Home&action=Index");
-        var normalizedRoute = NormalizedRouteBuilder.Create(pathBase: null, requestPath);
 
-        _ = AspNetCoreResourceNameHelper.SimplifyRouteTemplate(
-            routeTemplate,
-            values,
-            areaName: null,
-            controllerName: "home",
-            actionName: "index",
-            expandRouteParameters: false,
-            ref normalizedRoute,
-            routeDefaults: routeDefaults);
-
-        normalizedRoute.Complete(routeTemplate.TemplateText).Should().Be(expected);
-    }
-
-    [Theory]
-    [MemberData(nameof(TemplateRoutes))]
-    public void SimplifyRouteTemplate_BuildsNormalizedRoute(string template, string routeValues, string expected)
-    {
-        var routeTemplate = TemplateParser.Parse(template);
-        var values = ParseRouteValues(routeValues);
-        var normalizedRoute = NormalizedRouteBuilder.Create(pathBase: null);
-
-        _ = AspNetCoreResourceNameHelper.SimplifyRouteTemplate(
-            routeTemplate,
-            values,
-            areaName: (values.TryGetValue("area", out var area) ? area as string : null)?.ToLowerInvariant(),
-            controllerName: (values.TryGetValue("controller", out var controller) ? controller as string : null)?.ToLowerInvariant(),
-            actionName: (values.TryGetValue("action", out var action) ? action as string : null)?.ToLowerInvariant(),
-            expandRouteParameters: false,
-            ref normalizedRoute);
-
-        normalizedRoute.Complete(routeTemplate.TemplateText).Should().Be(expected);
+        AspNetCoreNormalizedRoute.FromRouteTemplate(routeTemplate, values, routeDefaults, pathBase: null, requestPath)
+                                 .Should().Be(expected);
     }
 
     [Theory]
     [MemberData(nameof(PathBaseRoutes))]
     public void NormalizedRoute_IncludesPathBase(string template, string pathBase, string expected)
     {
-        var routePattern = RoutePatternFactory.Parse(template).DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
-        var routeTemplate = TemplateParser.Parse(template);
         var values = ParseRouteValues("id=1");
 
-        var fromPattern = NormalizedRouteBuilder.Create(pathBase);
-        _ = AspNetCoreResourceNameHelper.SimplifyRoutePattern(routePattern, values, null, null, null, expandRouteParameters: false, ref fromPattern);
-        fromPattern.Complete(routePattern.RawText).Should().Be(expected);
-
-        var fromTemplate = NormalizedRouteBuilder.Create(pathBase);
-        _ = AspNetCoreResourceNameHelper.SimplifyRouteTemplate(routeTemplate, values, null, null, null, expandRouteParameters: false, ref fromTemplate);
-        fromTemplate.Complete(routeTemplate.TemplateText).Should().Be(expected);
+        AspNetCoreNormalizedRoute.FromRoutePattern(ParsePattern(template), values, pathBase, requestPath: null).Should().Be(expected);
+        AspNetCoreNormalizedRoute.FromRouteTemplate(TemplateParser.Parse(template), values, routeDefaults: null, pathBase, requestPath: null).Should().Be(expected);
     }
 
     [Fact]
     public void NormalizedRoute_KeepsTheDeclaredRootSlashUnderPathBase()
     {
-        var routePattern = RoutePatternFactory.Parse("/").DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
-        var normalizedRoute = NormalizedRouteBuilder.Create("/api");
-
-        _ = AspNetCoreResourceNameHelper.SimplifyRoutePattern(routePattern, new RouteValueDictionary(), null, null, null, expandRouteParameters: false, ref normalizedRoute);
-
-        normalizedRoute.Complete(routePattern.RawText).Should().Be("/api/");
-    }
-
-    [Fact]
-    public void NormalizedRoute_DoesNotChangeTheResourceName()
-    {
-        var routePattern = RoutePatternFactory.Parse("{controller}/{action}/{id?}").DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
-        var values = ParseRouteValues("controller=Home&action=Index&id=5");
-        var normalizedRoute = NormalizedRouteBuilder.Create(pathBase: null);
-
-        var withNormalizedRoute = AspNetCoreResourceNameHelper.SimplifyRoutePattern(routePattern, values, null, "Home", "Index", expandRouteParameters: false, ref normalizedRoute);
-        var withoutNormalizedRoute = AspNetCoreResourceNameHelper.SimplifyRoutePattern(routePattern, values, null, "Home", "Index", expandRouteParameters: false);
-
-        withNormalizedRoute.Should().Be(withoutNormalizedRoute);
-        normalizedRoute.Complete(routePattern.RawText).Should().Be("/{controller}/{action}/{id}");
+        AspNetCoreNormalizedRoute.FromRoutePattern(ParsePattern("/"), new RouteValueDictionary(), "/api", requestPath: null)
+                                 .Should().Be("/api/");
     }
 
     [Theory]
@@ -321,44 +210,13 @@ public class NormalizedRouteTests
     public void NormalizedRoute_EncodesNonAsciiRuns(int length)
     {
         var literal = new string('é', length);
-        var routePattern = RoutePatternFactory.Parse($"a{literal}b").DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
-        var normalizedRoute = NormalizedRouteBuilder.Create(pathBase: null);
 
-        _ = AspNetCoreResourceNameHelper.SimplifyRoutePattern(routePattern, new RouteValueDictionary(), null, null, null, expandRouteParameters: false, ref normalizedRoute);
-
-        normalizedRoute.Complete(routePattern.RawText).Should().Be($"/a{string.Concat(Enumerable.Repeat("%C3%A9", length))}b");
+        AspNetCoreNormalizedRoute.FromRoutePattern(ParsePattern($"a{literal}b"), new RouteValueDictionary(), pathBase: null, requestPath: null)
+                                 .Should().Be($"/a{string.Concat(Enumerable.Repeat("%C3%A9", length))}b");
     }
 
-    [Fact]
-    public void NormalizedRoute_IsBuiltWithoutTheResourceName()
-    {
-        var routePattern = RoutePatternFactory.Parse("users/{id}").DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
-        var routeTemplate = TemplateParser.Parse("users/{id}");
-        var values = ParseRouteValues("id=1");
-
-        var fromPattern = NormalizedRouteBuilder.Create(pathBase: null);
-        AspNetCoreResourceNameHelper.SimplifyRoutePattern(routePattern, values, null, null, null, expandRouteParameters: false, ref fromPattern, returnResourceName: false).Should().BeEmpty();
-        fromPattern.Complete(routePattern.RawText).Should().Be("/users/{id}");
-
-        var fromTemplate = NormalizedRouteBuilder.Create(pathBase: null);
-        AspNetCoreResourceNameHelper.SimplifyRouteTemplate(routeTemplate, values, null, null, null, expandRouteParameters: false, ref fromTemplate, returnResourceName: false).Should().BeEmpty();
-        fromTemplate.Complete(routeTemplate.TemplateText).Should().Be("/users/{id}");
-
-#if NET6_0_OR_GREATER
-        var fromSingleSpan = NormalizedRouteBuilder.Create(pathBase: null);
-        AspNetCoreResourceNameHelper.SimplifyRoutePattern(routePattern, values, expandRouteParameters: false, ref fromSingleSpan, returnResourceName: false).Should().BeEmpty();
-        fromSingleSpan.Complete(routePattern.RawText).Should().Be("/users/{id}");
-#endif
-    }
-
-    [Fact]
-    public void DisabledBuilder_ReturnsNull()
-    {
-        var normalizedRoute = default(NormalizedRouteBuilder);
-
-        normalizedRoute.IsEnabled.Should().BeFalse();
-        normalizedRoute.Complete("users/{id}").Should().BeNull();
-    }
+    private static Datadog.Trace.DiagnosticListeners.RoutePattern ParsePattern(string template)
+        => RoutePatternFactory.Parse(template).DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
 
     private static TheoryData<string, string, string> GetTemplateRoutes()
     {

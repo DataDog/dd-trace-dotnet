@@ -8,7 +8,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
-using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Util;
 
 namespace Datadog.Trace.AppSec.ApiSec;
@@ -17,7 +16,6 @@ namespace Datadog.Trace.AppSec.ApiSec;
 /// Builds the "_dd.appsec.normalized_route" tag, as defined by RFC-1103 (API Security - Normalized HTTP Route)
 /// and its OpenAPI compliance amendment RFC-1125: the effective route of the request as an OpenAPI path template.
 /// Each segment keeps its static text and its parameters, e.g. "/users/user-{id}" or "/photos/{id}.{format}".
-/// The default value is disabled, and ignores every call.
 /// </summary>
 internal struct NormalizedRouteBuilder
 {
@@ -25,7 +23,7 @@ internal struct NormalizedRouteBuilder
     [ThreadStatic]
     private static List<Parameter>? _parametersCache;
 
-    private readonly StringBuilder? _sb;
+    private readonly StringBuilder _sb;
 
     // Number of segments of the request path (relative to the path base), or -1 when unknown
     private readonly int _requestSegmentCount;
@@ -52,30 +50,18 @@ internal struct NormalizedRouteBuilder
         _hasReplacedName = false;
     }
 
-    public readonly bool IsEnabled => _sb is not null;
-
     /// <summary>
-    /// Gets whether the normalized route is computed, so that callers don't compute its inputs otherwise.
+    /// Gets whether the normalized route is computed, so that callers don't read the route otherwise.
     /// </summary>
     /// <param name="security">The security instance</param>
     /// <returns>Whether AppSec and API Security are enabled</returns>
     public static bool IsEnabledFor(Security security) => security.AppsecEnabled && security.Settings.ApiSecurityEnabled;
 
     /// <summary>
-    /// Creates a builder when API Security is enabled, and a disabled builder otherwise.
-    /// </summary>
-    /// <param name="security">The security instance</param>
-    /// <param name="pathBase">The mount prefix of the route, for example the ASP.NET Core PathBase</param>
-    /// <param name="requestPath">The request path, relative to <paramref name="pathBase"/></param>
-    public static NormalizedRouteBuilder Create(Security security, string? pathBase, string? requestPath)
-        => IsEnabledFor(security) ? Create(pathBase, requestPath) : default;
-
-    /// <summary>
-    /// Creates an enabled builder.
+    /// Creates a builder. Complete it with <see cref="Complete"/>, which releases its buffer.
     /// </summary>
     /// <param name="pathBase">The mount prefix of the route, for example the ASP.NET Core PathBase</param>
     /// <param name="requestPath">The request path, relative to <paramref name="pathBase"/>, or null when unknown</param>
-    [TestingAndPrivateOnly]
     public static NormalizedRouteBuilder Create(string? pathBase, string? requestPath = null)
     {
         var sb = StringBuilderCache.Acquire();
@@ -134,11 +120,6 @@ internal struct NormalizedRouteBuilder
 
     public void StartSegment()
     {
-        if (_sb is null)
-        {
-            return;
-        }
-
         _segmentIndex++;
         _segmentStart = _sb.Length;
         _pendingSeparator = null;
@@ -151,7 +132,7 @@ internal struct NormalizedRouteBuilder
     /// <param name="text">The static text</param>
     public void AddStaticText(string? text)
     {
-        if (_sb is null || text is null)
+        if (text is null)
         {
             return;
         }
@@ -167,7 +148,7 @@ internal struct NormalizedRouteBuilder
     /// <param name="separator">The separator text</param>
     public void AddSeparator(string? separator)
     {
-        if (_sb is null || separator is null)
+        if (separator is null)
         {
             return;
         }
@@ -187,11 +168,6 @@ internal struct NormalizedRouteBuilder
     /// <param name="hasDefault">Whether the parameter has a default value, used when its segment is not in the request</param>
     public void AddParameter(string name, object? value, bool isOptional, bool isCatchAll, bool hasDefault)
     {
-        if (_sb is null)
-        {
-            return;
-        }
-
         if (_parameters is null)
         {
             _parameters = _parametersCache ??= [];
@@ -220,11 +196,6 @@ internal struct NormalizedRouteBuilder
 
     public void EndSegment()
     {
-        if (_sb is null)
-        {
-            return;
-        }
-
         _pendingSeparator = null;
         if (_sb.Length == _segmentStart + 1)
         {
@@ -234,37 +205,12 @@ internal struct NormalizedRouteBuilder
     }
 
     /// <summary>
-    /// Sets the normalized route on the span, and releases the builder.
-    /// </summary>
-    /// <param name="span">The span</param>
-    /// <param name="template">The route template, as declared</param>
-    public readonly void SetTag(Span span, string? template)
-    {
-        if (Complete(template) is { } normalizedRoute)
-        {
-            span.Tags.SetTag(Tags.AppSecNormalizedRoute, normalizedRoute);
-        }
-    }
-
-    /// <summary>
     /// Gets the normalized route, and releases the builder.
     /// </summary>
     /// <param name="template">The route template, as declared</param>
-    /// <returns>The normalized route, or null when the builder is disabled or there is no template</returns>
-    [TestingAndPrivateOnly]
-    public readonly string? Complete(string? template)
+    /// <returns>The normalized route</returns>
+    public readonly string Complete(string template)
     {
-        if (_sb is null)
-        {
-            return null;
-        }
-
-        if (template is null)
-        {
-            StringBuilderCache.Release(_sb);
-            return null;
-        }
-
         if (_hasReplacedName && _parameters is { } parameters)
         {
             ResolveNameCollisions(_sb, parameters);
