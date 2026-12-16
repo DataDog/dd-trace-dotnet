@@ -366,6 +366,29 @@ internal sealed class DataStreamsManager
     }
 
     /// <summary>
+    /// Makes <paramref name="pathway"/>, from a consume checkpoint set earlier in another async flow,
+    /// the parent of the next produce checkpoint in the current flow.
+    /// </summary>
+    /// <param name="pathway">The pathway returned by that consume checkpoint</param>
+    internal void ResumeConsumePathway(in PathwayContext pathway)
+    {
+        if (!IsEnabled)
+        {
+            return;
+        }
+
+        if (LastConsumePathway.Value is { } current
+         && current.Hash.Value == pathway.Hash.Value
+         && current.PathwayStart == pathway.PathwayStart
+         && current.EdgeStart == pathway.EdgeStart)
+        {
+            return;
+        }
+
+        LastConsumePathway.Value = pathway;
+    }
+
+    /// <summary>
     /// Returns cached edge tags for the given key, creating and caching them on first use.
     /// On cache hits, zero heap allocations occur, and the node hash cached on the returned
     /// <see cref="EdgeTags"/> is reused. The factory is only invoked on cache misses.

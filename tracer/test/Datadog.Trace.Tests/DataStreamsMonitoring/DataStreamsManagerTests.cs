@@ -358,6 +358,89 @@ public class DataStreamsManagerTests
     }
 
     [Fact]
+    public async Task WhenEnabled_ConsumeSetInAsyncContinuationIsNotParentOfNextProduce()
+    {
+        var dsm = GetDataStreamManager(enabled: true, out var writer);
+
+        await ConsumeInAsyncContinuation(dsm, new EdgeTags(["in"]));
+        dsm.SetCheckpoint(parentPathway: null, CheckpointKind.Produce, new EdgeTags(["out"]), payloadSizeBytes: 100, timeInQueueMs: 0);
+
+        await dsm.DisposeAsync();
+
+        var points = writer.Points.ToArray();
+        points.Should().HaveCount(2);
+        points[1].ParentHash.Value.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task WhenEnabled_ResumedConsumePathwayIsParentOfNextProduce()
+    {
+        var dsm = GetDataStreamManager(enabled: true, out var writer);
+
+        var consumed = await ConsumeInAsyncContinuation(dsm, new EdgeTags(["in"]));
+        dsm.ResumeConsumePathway(consumed!.Value);
+        dsm.SetCheckpoint(parentPathway: null, CheckpointKind.Produce, new EdgeTags(["out"]), payloadSizeBytes: 100, timeInQueueMs: 0);
+
+        await dsm.DisposeAsync();
+
+        var points = writer.Points.ToArray();
+        points.Should().HaveCount(2);
+        points[1].ParentHash.Should().Be(points[0].Hash);
+    }
+
+    [Fact]
+    public async Task WhenEnabled_SqsMessageBodyReadMakesItsConsumeTheParentOfTheNextProduce()
+    {
+        var dsm = GetDataStreamManager(enabled: true, out var writer);
+        var fromQueueA = new object();
+        var fromQueueB = new object();
+
+        var consumedA = await ConsumeInAsyncContinuation(dsm, new EdgeTags(["direction:in", "topic:a", "type:sqs"]));
+        var consumedB = await ConsumeInAsyncContinuation(dsm, new EdgeTags(["direction:in", "topic:b", "type:sqs"]));
+        SqsMessagePathways.Remember(fromQueueA, consumedA!.Value);
+        SqsMessagePathways.Remember(fromQueueB, consumedB!.Value);
+
+        SqsMessagePathways.Resume(fromQueueB, dsm);
+        dsm.SetCheckpoint(parentPathway: null, CheckpointKind.Produce, new EdgeTags(["direction:out", "topic:c", "type:sqs"]), payloadSizeBytes: 100, timeInQueueMs: 0);
+        SqsMessagePathways.Resume(fromQueueA, dsm);
+        dsm.SetCheckpoint(parentPathway: null, CheckpointKind.Produce, new EdgeTags(["direction:out", "topic:c", "type:sqs"]), payloadSizeBytes: 100, timeInQueueMs: 0);
+
+        await dsm.DisposeAsync();
+
+        var points = writer.Points.ToArray();
+        points.Should().HaveCount(4);
+        points[2].ParentHash.Should().Be(points[1].Hash);
+        points[3].ParentHash.Should().Be(points[0].Hash);
+    }
+
+    [Fact]
+    public async Task WhenEnabled_SqsMessageWithoutConsumeLeavesTheParentUnchanged()
+    {
+        var dsm = GetDataStreamManager(enabled: true, out var writer);
+
+        SqsMessagePathways.Resume(new object(), dsm);
+        dsm.SetCheckpoint(parentPathway: null, CheckpointKind.Produce, new EdgeTags(["out"]), payloadSizeBytes: 100, timeInQueueMs: 0);
+
+        await dsm.DisposeAsync();
+
+        writer.Points.Should().ContainSingle().Which.ParentHash.Value.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task WhenDisabled_SqsMessageResumeDoesNothing()
+    {
+        var enabled = GetDataStreamManager(enabled: true, out _);
+        var message = new object();
+        SqsMessagePathways.Remember(message, enabled.SetCheckpoint(parentPathway: null, CheckpointKind.Consume, new EdgeTags(["in"]), payloadSizeBytes: 100, timeInQueueMs: 0)!.Value);
+        await enabled.DisposeAsync();
+
+        var disabled = GetDataStreamManager(enabled: false, out _);
+        var act = () => SqsMessagePathways.Resume(message, disabled);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
     public async Task DisposeAsync_DisablesDsm()
     {
         var dsm = GetDataStreamManager(true, out _);
@@ -676,6 +759,12 @@ public class DataStreamsManagerTests
         }
 
         return [new WeakReference(edgeTags), new WeakReference(edgeTags.Tags)];
+    }
+
+    private static async Task<PathwayContext?> ConsumeInAsyncContinuation(DataStreamsManager dsm, EdgeTags edgeTags)
+    {
+        await Task.Yield();
+        return dsm.SetCheckpoint(parentPathway: null, CheckpointKind.Consume, edgeTags, payloadSizeBytes: 100, timeInQueueMs: 0);
     }
 
     private static DataStreamsManager GetDataStreamManager(bool enabled, out DataStreamsWriterMock writer)

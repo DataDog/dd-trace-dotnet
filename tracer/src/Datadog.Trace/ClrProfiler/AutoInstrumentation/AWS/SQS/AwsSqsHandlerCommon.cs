@@ -177,6 +177,10 @@ internal sealed class AwsSqsHandlerCommon
                     var adapter = AwsMessageAttributesHeadersAdapters.GetExtractionAdapter(message.MessageAttributes);
                     var parentPathway = dataStreamsManager.ExtractPathwayContext(adapter);
                     span.SetDataStreamsCheckpoint(dataStreamsManager, CheckpointKind.Consume, edgeTags, payloadSizeBytes: 0, sentTime, parentPathway);
+                    if (o is not null && span.Context.PathwayContext is { } consumedPathway)
+                    {
+                        SqsMessagePathways.Remember(o, consumedPathway);
+                    }
                 }
             }
         }

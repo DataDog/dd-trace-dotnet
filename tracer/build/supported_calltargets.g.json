@@ -3514,6 +3514,28 @@
     "InstrumentationCategory": 1
   },
   {
+    "IntegrationName": "AwsSqs",
+    "AssemblyName": "AWSSDK.SQS",
+    "TargetTypeName": "Amazon.SQS.Model.Message",
+    "TargetMethodName": "get_Body",
+    "TargetReturnType": "System.String",
+    "TargetParameterTypes": [],
+    "MinimumVersion": {
+      "Item1": 3,
+      "Item2": 0,
+      "Item3": 0
+    },
+    "MaximumVersion": {
+      "Item1": 4,
+      "Item2": 65535,
+      "Item3": 65535
+    },
+    "InstrumentationTypeName": "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS.MessageGetBodyIntegration",
+    "IntegrationKind": 0,
+    "IsAdoNetIntegration": false,
+    "InstrumentationCategory": 1
+  },
+  {
     "IntegrationName": "AwsStepFunctions",
     "AssemblyName": "AWSSDK.StepFunctions",
     "TargetTypeName": "Amazon.StepFunctions.AmazonStepFunctionsClient",
