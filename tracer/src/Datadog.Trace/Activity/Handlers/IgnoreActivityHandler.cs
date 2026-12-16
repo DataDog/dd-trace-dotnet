@@ -7,6 +7,8 @@
 
 using System;
 using Datadog.Trace.Activity.DuckTypes;
+using Datadog.Trace.SourceGenerators;
+using Datadog.Trace.Telemetry;
 using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Util;
 
@@ -39,6 +41,20 @@ namespace Datadog.Trace.Activity.Handlers
             "Experimental.System.Net.Security",
             "Experimental.System.Net.Sockets",
         };
+
+        private readonly Tracer? _tracer;
+        private readonly IMetricsTelemetryCollector? _metrics;
+
+        public IgnoreActivityHandler()
+        {
+        }
+
+        [TestingOnly]
+        public IgnoreActivityHandler(Tracer tracer, IMetricsTelemetryCollector metrics)
+        {
+            _tracer = tracer;
+            _metrics = metrics;
+        }
 
         public static bool ShouldIgnoreByOperationName(string? operationName)
         {
@@ -94,21 +110,11 @@ namespace Datadog.Trace.Activity.Handlers
 
         public void ActivityStarted<T>(string sourceName, T activity)
             where T : IActivity5
-        {
-            ActivityHandlerCommon.RecordActivityCreated(activity, MetricTags.ActivityHandling.IgnoredSource);
-
-            // Propagate Trace and Parent Span ids
-            IgnoreActivity(activity, (Span?)Tracer.Instance.ActiveScope?.Span);
-        }
+            => StartIgnoredActivity(activity);
 
         public void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity
-        {
-            ActivityHandlerCommon.RecordActivityCreated(activity, MetricTags.ActivityHandling.IgnoredSource);
-
-            // Propagate Trace and Parent Span ids
-            IgnoreActivity(activity, (Span?)Tracer.Instance.ActiveScope?.Span);
-        }
+            => StartIgnoredActivity(activity);
 
         public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
             where T : IActivity5
@@ -120,6 +126,15 @@ namespace Datadog.Trace.Activity.Handlers
             where T : IActivity
         {
             // Do nothing
+        }
+
+        private void StartIgnoredActivity<T>(T activity)
+            where T : IActivity
+        {
+            ActivityHandlerCommon.RecordActivityCreated(_metrics ?? TelemetryFactory.Metrics, activity, MetricTags.ActivityHandling.IgnoredSource);
+
+            // Propagate Trace and Parent Span ids
+            IgnoreActivity(activity, (Span?)(_tracer ?? Tracer.Instance).ActiveScope?.Span);
         }
     }
 }

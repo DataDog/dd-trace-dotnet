@@ -32,10 +32,8 @@ internal static class ActivityEnumerationHelper
         = FrameworkDescription.Instance.RuntimeVersion.Major >= 10;
 #endif
 
-    private static TagObjectsEnumerator.AllocationFreeForEachDelegate? _tagObjectsEnumerator;
-    private static TagsEnumerator.AllocationFreeForEachDelegate? _tagsEnumerator;
-    private static Type? _tagObjectsType;
-    private static Type? _tagsType;
+    private static CachedEnumerator<TagObjectsEnumerator.AllocationFreeForEachDelegate>? _tagObjectsEnumerator;
+    private static CachedEnumerator<TagsEnumerator.AllocationFreeForEachDelegate>? _tagsEnumerator;
 
     /// <summary>
     /// Performs an allocation-free enumeration of the TagObjects field in the provided activity
@@ -57,25 +55,24 @@ internal static class ActivityEnumerationHelper
         var tagObjects = activity5.TagObjects;
         var runtimeType = tagObjects.GetType();
 
-        // This is a safety check - we must always invoke this method with the same _runtime_ type
-        // If we have a different type, we fallback to returning null instead and doing the allocating case
-        var expected = Volatile.Read(ref _tagObjectsType);
-        if (expected == runtimeType || expected is null)
+        // This is a safety check - we must only invoke the delegate with the _runtime_ type it was built for
+        // If we have a different type, we fallback to doing the allocating case
+        var cached = Volatile.Read(ref _tagObjectsEnumerator) ?? BuildDelegate(runtimeType);
+        if (cached.Type == runtimeType)
         {
-            var forEach = Volatile.Read(ref _tagObjectsEnumerator) ?? BuildDelegate(runtimeType);
-            forEach(activity5.TagObjects, ref state, funcToRun);
+            cached.ForEach(tagObjects, ref state, funcToRun);
             return;
         }
 
         // fallback case
-        EnumerateWithAllocation(ref state, funcToRun, tagObjects, expected, runtimeType);
+        EnumerateWithAllocation(ref state, funcToRun, tagObjects, cached.Type, runtimeType);
 
-        static TagObjectsEnumerator.AllocationFreeForEachDelegate BuildDelegate(Type runtimeType)
+        static CachedEnumerator<TagObjectsEnumerator.AllocationFreeForEachDelegate> BuildDelegate(Type runtimeType)
         {
-            var forEach = TagObjectsEnumerator.BuildAllocationFreeForEachDelegate(runtimeType);
-
-            Volatile.Write(ref _tagObjectsType, runtimeType);
-            return Interlocked.CompareExchange(ref _tagObjectsEnumerator, forEach, null) ?? forEach;
+            var cached = new CachedEnumerator<TagObjectsEnumerator.AllocationFreeForEachDelegate>(
+                runtimeType,
+                TagObjectsEnumerator.BuildAllocationFreeForEachDelegate(runtimeType));
+            return Interlocked.CompareExchange(ref _tagObjectsEnumerator, cached, null) ?? cached;
         }
 
         static void EnumerateWithAllocation(ref OtelTagsEnumerationState state, TagObjectsEnumerator.ForEachDelegate forEachDelegate, IEnumerable<KeyValuePair<string, object?>> values, Type expected, Type runtimeType)
@@ -105,25 +102,24 @@ internal static class ActivityEnumerationHelper
         var tags = activity.Tags;
         var runtimeType = tags.GetType();
 
-        // This is a safety check - we must always invoke this method with the same _runtime_ type
-        // If we have a different type, we fallback to returning null instead and doing the allocating case
-        var expected = Volatile.Read(ref _tagsType);
-        if (expected == runtimeType || expected is null)
+        // This is a safety check - we must only invoke the delegate with the _runtime_ type it was built for
+        // If we have a different type, we fallback to doing the allocating case
+        var cached = Volatile.Read(ref _tagsEnumerator) ?? BuildDelegate(runtimeType);
+        if (cached.Type == runtimeType)
         {
-            var forEach = Volatile.Read(ref _tagsEnumerator) ?? BuildDelegate(runtimeType);
-            forEach(activity.Tags, ref state, funcToRun);
+            cached.ForEach(tags, ref state, funcToRun);
             return;
         }
 
         // fallback case
-        EnumerateWithAllocation(ref state, funcToRun, tags, expected, runtimeType);
+        EnumerateWithAllocation(ref state, funcToRun, tags, cached.Type, runtimeType);
 
-        static TagsEnumerator.AllocationFreeForEachDelegate BuildDelegate(Type runtimeType)
+        static CachedEnumerator<TagsEnumerator.AllocationFreeForEachDelegate> BuildDelegate(Type runtimeType)
         {
-            var forEach = TagsEnumerator.BuildAllocationFreeForEachDelegate(runtimeType);
-
-            Volatile.Write(ref _tagsType, runtimeType);
-            return Interlocked.CompareExchange(ref _tagsEnumerator, forEach, null) ?? forEach;
+            var cached = new CachedEnumerator<TagsEnumerator.AllocationFreeForEachDelegate>(
+                runtimeType,
+                TagsEnumerator.BuildAllocationFreeForEachDelegate(runtimeType));
+            return Interlocked.CompareExchange(ref _tagsEnumerator, cached, null) ?? cached;
         }
 
         static void EnumerateWithAllocation(ref OtelTagsEnumerationState state, TagsEnumerator.ForEachDelegate forEachDelegate, IEnumerable<KeyValuePair<string, string?>> values, Type expected, Type runtimeType)
@@ -171,4 +167,12 @@ internal static class ActivityEnumerationHelper
     public static bool HasLinks<T>(this T activity5)
         where T : IActivity5
         => activity5.Links is not null and not Array { Length: 0 };
+
+    private sealed class CachedEnumerator<TDelegate>(Type type, TDelegate forEach)
+        where TDelegate : Delegate
+    {
+        public Type Type { get; } = type;
+
+        public TDelegate ForEach { get; } = forEach;
+    }
 }
