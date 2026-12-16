@@ -262,66 +262,37 @@ public class SymbolExtractorTest
 #endif
     }
 
-    [SkippableFact]
+    [SkippableTheory]
     [Trait("Category", "LinuxUnsupported")]
-    private void IteratorScopeIncludesFinallyBlockLines()
-    {
-#if DEBUG
-        throw new SkipException("This test requires RELEASE mode and will always fail in DEBUG mode");
-#elif NETFRAMEWORK
-        throw new SkipException("This test is flaky - The .NET Framework snapshots produced are different in CI and locally");
-#else
-        if (!EnvironmentTools.IsWindows())
-        {
-            throw new SkipException("PDB test only on windows");
-        }
-
-        var type = typeof(IteratorSamples.IteratorWithTryFinally);
-        var root = GetSymbols(Assembly.GetAssembly(type), type.FullName);
-        var classScope = root.Scopes.Single().Scopes.Single();
-        var iteratorScope = GetIteratorScope(classScope, nameof(IteratorSamples.IteratorWithTryFinally.Numbers));
-
-        // Lines 27-28 and 32-33, the finally blocks, are only in the <>m__Finally methods
-        iteratorScope.InjectibleLines.Should().Equal(
-            new LineRange { Start = 15, End = 15 },
-            new LineRange { Start = 17, End = 17 },
-            new LineRange { Start = 20, End = 20 },
-            new LineRange { Start = 22, End = 22 },
-            new LineRange { Start = 24, End = 24 },
-            new LineRange { Start = 27, End = 29 },
-            new LineRange { Start = 32, End = 34 });
-#endif
-    }
-
-    [SkippableFact]
-    [Trait("Category", "LinuxUnsupported")]
-    private void IteratorWithoutHoistedLocalsHasInjectibleLines()
-    {
-#if DEBUG
-        throw new SkipException("This test requires RELEASE mode and will always fail in DEBUG mode");
-#elif NETFRAMEWORK
-        throw new SkipException("This test is flaky - The .NET Framework snapshots produced are different in CI and locally");
-#else
-        if (!EnvironmentTools.IsWindows())
-        {
-            throw new SkipException("PDB test only on windows");
-        }
-
-        var type = typeof(IteratorSamples.IteratorWithoutHoistedLocals);
-        var root = GetSymbols(Assembly.GetAssembly(type), type.FullName);
-        var classScope = root.Scopes.Single().Scopes.Single();
-
-        GetIteratorScope(classScope, nameof(IteratorSamples.IteratorWithoutHoistedLocals.Twice)).InjectibleLines.Should().Equal(new LineRange { Start = 17, End = 19 });
+    [InlineData(typeof(IteratorSamples.IteratorWithTryFinally), nameof(IteratorSamples.IteratorWithTryFinally.Numbers), "15-15,17-17,20-20,22-22,24-24,27-29,32-34")]
+    [InlineData(typeof(IteratorSamples.IteratorWithoutHoistedLocals), nameof(IteratorSamples.IteratorWithoutHoistedLocals.Twice), "17-19")]
 #if NETCOREAPP3_0_OR_GREATER
-        GetIteratorScope(classScope, nameof(IteratorSamples.IteratorWithoutHoistedLocals.TwiceAsync)).InjectibleLines.Should().Equal(new LineRange { Start = 24, End = 27 });
+    [InlineData(typeof(IteratorSamples.IteratorWithoutHoistedLocals), nameof(IteratorSamples.IteratorWithoutHoistedLocals.TwiceAsync), "24-27")]
 #endif
-#endif
-    }
-
-    private Trace.Debugger.Symbols.Model.Scope GetIteratorScope(Trace.Debugger.Symbols.Model.Scope classScope, string iteratorName)
+    private void IteratorScopeHasInjectibleLines(Type type, string iteratorName, string expectedLines)
     {
-        var iteratorMethod = classScope.Scopes.Single(s => s.ScopeType == ScopeType.Method && s.Name == iteratorName);
-        return iteratorMethod.Scopes.Single(s => s.ScopeType == ScopeType.Closure && s.Name == iteratorName);
+#if DEBUG || NETFRAMEWORK
+        _ = type;
+        _ = iteratorName;
+        _ = expectedLines;
+#endif
+#if DEBUG
+        throw new SkipException("This test requires RELEASE mode and will always fail in DEBUG mode");
+#elif NETFRAMEWORK
+        throw new SkipException("This test is flaky - The .NET Framework snapshots produced are different in CI and locally");
+#else
+        if (!EnvironmentTools.IsWindows())
+        {
+            throw new SkipException("PDB test only on windows");
+        }
+
+        var root = GetSymbols(Assembly.GetAssembly(type), type.FullName);
+        var iteratorMethod = root.Scopes.Single().Scopes.Single().Scopes.Single(s => s.ScopeType == ScopeType.Method && s.Name == iteratorName);
+        var iteratorScope = iteratorMethod.Scopes.Single(s => s.ScopeType == ScopeType.Closure && s.Name == iteratorName);
+
+        // The finally blocks of Numbers, lines 27-28 and 32-33, are only in its <>m__Finally methods
+        string.Join(",", iteratorScope.InjectibleLines.Select(r => $"{r.Start}-{r.End}")).Should().Be(expectedLines);
+#endif
     }
 
     private string GetStringToVerify(Root root)
