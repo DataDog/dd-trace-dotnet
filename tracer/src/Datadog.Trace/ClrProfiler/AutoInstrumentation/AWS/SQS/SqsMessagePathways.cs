@@ -16,27 +16,22 @@ internal static class SqsMessagePathways
 
     internal static void Remember(object message, PathwayContext pathway)
     {
-        Pathways.Remove(message);
-        Pathways.Add(message, new ConsumedPathway(pathway));
+        Pathways.GetOrCreateValue(message).Pathway = pathway;
     }
 
     internal static void Resume(object? message, DataStreamsManager? dataStreamsManager)
     {
         if (message is not null
          && dataStreamsManager is { IsEnabled: true }
-         && Pathways.TryGetValue(message, out var consumed))
+         && Pathways.TryGetValue(message, out var consumed)
+         && consumed.Pathway is { } pathway)
         {
-            dataStreamsManager.ResumeConsumePathway(consumed.Pathway);
+            dataStreamsManager.ResumeConsumePathway(pathway);
         }
     }
 
     private sealed class ConsumedPathway
     {
-        public ConsumedPathway(PathwayContext pathway)
-        {
-            Pathway = pathway;
-        }
-
-        public PathwayContext Pathway { get; }
+        public PathwayContext? Pathway { get; set; }
     }
 }
