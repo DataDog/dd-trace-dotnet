@@ -7,6 +7,7 @@
 
 using System;
 using Datadog.Trace.Activity.DuckTypes;
+using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Util;
 
 namespace Datadog.Trace.Activity.Handlers
@@ -94,6 +95,8 @@ namespace Datadog.Trace.Activity.Handlers
         public void ActivityStarted<T>(string sourceName, T activity)
             where T : IActivity5
         {
+            ActivityHandlerCommon.RecordActivityCreated(activity, MetricTags.ActivityHandling.IgnoredSource);
+
             // Propagate Trace and Parent Span ids
             IgnoreActivity(activity, (Span?)Tracer.Instance.ActiveScope?.Span);
         }
@@ -101,6 +104,8 @@ namespace Datadog.Trace.Activity.Handlers
         public void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity
         {
+            ActivityHandlerCommon.RecordActivityCreated(activity, MetricTags.ActivityHandling.IgnoredSource);
+
             // Propagate Trace and Parent Span ids
             IgnoreActivity(activity, (Span?)Tracer.Instance.ActiveScope?.Span);
         }

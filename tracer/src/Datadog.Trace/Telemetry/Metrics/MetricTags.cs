@@ -444,6 +444,32 @@ internal static class MetricTags
         [Description("integration_name:serverlesscompat")] ServerlessCompat
     }
 
+    public enum ActivityIdType
+    {
+        [Description("id_type:hierarchical")] Hierarchical,
+        [Description("id_type:w3c")] W3C,
+    }
+
+    public enum ActivityDefaultIdType
+    {
+        [Description("default_id_type:hierarchical")] Hierarchical,
+        [Description("default_id_type:w3c")] W3C,
+    }
+
+    public enum ActivityShape
+    {
+        [Description("activity_shape:activity")] Activity,
+        [Description("activity_shape:activity5")] Activity5,
+        [Description("activity_shape:activity6")] Activity6,
+    }
+
+    public enum ActivityHandling
+    {
+        [Description("handling:span")] Span,
+        [Description("handling:ignored_source")] IgnoredSource,
+        [Description("handling:ignored_operation_name")] IgnoredOperationName,
+    }
+
     public enum InstrumentationError
     {
         [Description("error_type:duck_typing")]DuckTyping,
