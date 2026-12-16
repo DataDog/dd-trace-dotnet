@@ -96,7 +96,8 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
 
         // There are many stats that we can grab directly, without needing to use the metrics APIs (which just wrap these calls anyway)
         statsd.Gauge(MetricsNames.ThreadPoolWorkersCount, ThreadPool.ThreadCount);
-        Log.Debug($"Sent the following metrics to the DD agent: {MetricsNames.ThreadPoolWorkersCount}");
+        statsd.Gauge(MetricsNames.ThreadPoolQueueLength, ThreadPool.PendingWorkItemCount);
+        Log.Debug($"Sent the following metrics to the DD agent: {MetricsNames.ThreadPoolWorkersCount}, {MetricsNames.ThreadPoolQueueLength}");
 
         var contentionCount = Monitor.LockContentionCount;
         if (_previousContentionCount.HasValue)

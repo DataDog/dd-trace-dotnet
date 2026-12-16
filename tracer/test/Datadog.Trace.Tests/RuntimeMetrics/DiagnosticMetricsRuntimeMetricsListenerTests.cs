@@ -40,6 +40,7 @@ public class DiagnosticMetricsRuntimeMetricsListenerTests
         listener.Refresh();
 
         statsd.Verify(s => s.Gauge(MetricsNames.ThreadPoolWorkersCount, It.IsAny<double>(), 1, null), Times.Once);
+        statsd.Verify(s => s.Gauge(MetricsNames.ThreadPoolQueueLength, It.IsInRange(0d, double.MaxValue, Range.Inclusive), 1, null), Times.Once);
 
         // some metrics are only recorded the _second_ time this is called, to avoid skewing the results at the start, so we just check for a couple
         statsd.Verify(s => s.Gauge(MetricsNames.Gen0HeapSize, It.IsAny<double>(), 1, null), Times.Once);

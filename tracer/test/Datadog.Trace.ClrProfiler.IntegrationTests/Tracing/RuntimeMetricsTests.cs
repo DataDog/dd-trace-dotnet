@@ -235,6 +235,17 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 Assert.True(contentionRequestsCount > 0, "No contention metrics received. Metrics received: " + string.Join("\n", requests));
             }
 
+            // Check if .NET Core 3.1+
+            if (EnvironmentHelper.IsCoreClr()
+             && ((Environment.Version.Major == 3 && Environment.Version.Minor == 1)
+              || Environment.Version.Major >= 5))
+            {
+                var queueLengthMetrics = metrics.Where(r => r.StartsWith(MetricsNames.ThreadPoolQueueLength + ":", StringComparison.Ordinal)).ToList();
+
+                Assert.True(queueLengthMetrics.Count > 0, "No thread-pool queue-length metrics received. Metrics received: " + string.Join("\n", requests));
+                queueLengthMetrics.Should().OnlyContain(m => m.Contains("|g|"));
+            }
+
 // using #if so it's a different test to the one we use in RuntimeMetricsWriter
 #if NETFRAMEWORK || NETCOREAPP3_1_OR_GREATER
             var runtimeIsBuggy = false;
