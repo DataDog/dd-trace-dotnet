@@ -932,8 +932,8 @@ supportedConfigurations:
     product: Debugger
     const_name: MaxTimeToSerialize
     documentation: |-
-      Configuration key for the maximum duration (in milliseconds) to run serialization for probe snapshots.
-      Default value is 150 ms.
+      Configuration key for the maximum time (in milliseconds) to serialize one captured context of a probe snapshot: method entry, method exit, or a line.
+      Default value is 200 ms.
   DD_DYNAMIC_INSTRUMENTATION_REDACTED_EXCLUDED_IDENTIFIERS:
   - implementation: A
     scope: managed

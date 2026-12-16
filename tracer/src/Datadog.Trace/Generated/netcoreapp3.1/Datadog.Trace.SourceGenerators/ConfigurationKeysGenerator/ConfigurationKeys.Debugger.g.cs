@@ -54,8 +54,8 @@ internal static partial class ConfigurationKeys
         public const string MaxDepthToSerialize = "DD_DYNAMIC_INSTRUMENTATION_MAX_DEPTH_TO_SERIALIZE";
 
         /// <summary>
-        /// Configuration key for the maximum duration (in milliseconds) to run serialization for probe snapshots.
-        /// Default value is 150 ms.
+        /// Configuration key for the maximum time (in milliseconds) to serialize one captured context of a probe snapshot: method entry, method exit, or a line.
+        /// Default value is 200 ms.
         /// </summary>
         public const string MaxTimeToSerialize = "DD_DYNAMIC_INSTRUMENTATION_MAX_TIME_TO_SERIALIZE";
 
