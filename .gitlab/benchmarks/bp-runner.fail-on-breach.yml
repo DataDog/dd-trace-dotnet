@@ -111,9 +111,10 @@ experiments:
               # n=301, mean=11855.58, CI=[11800.80, 11910.36]
               - throughput > 10728.00 op/s
 
-          # normal_operation--*-win keeps throughput because the 13,000 RPS target
-          # saturates (~10.7k-11.0k op/s achieved with ~1.2M dropped iterations), so
-          # throughput is a real capacity signal here rather than a fixed arrival rate.
+          # Normally we do not gate throughput on average-load (normal_operation)
+          # scenarios (fixed k6 rate). On Windows, 13,000 RPS saturates the app
+          # (~10.7k-11.0k op/s, ~1.2M dropped iterations), so it acts like a
+          # stress scenario and keeps throughput SLOs. See macrobenchmarks/README.md.
           - name: normal_operation--baseline-win
             thresholds:
               # n=601, mean=3.22 ms, CI=[3.00, 3.44]
