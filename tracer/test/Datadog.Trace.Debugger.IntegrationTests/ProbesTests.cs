@@ -299,6 +299,72 @@ public class ProbesTests : TestHelper
         }
     }
 
+    [SkippableFact]
+    [Trait("Category", "EndToEnd")]
+    [Trait("RunOnWindows", "True")]
+    public async Task AsyncSpanProbeSkipsCallAlreadyRunningWhenInstalled()
+    {
+        var testDescription = DebuggerTestHelper.SpecificTestDescription(typeof(AsyncSpanProbeInstalledMidCallTest));
+        var spanProbe = GetProbeConfiguration(testDescription.TestType, unlisted: true, new DeterministicGuidGenerator()).Single().Probe;
+
+        using var agent = EnvironmentHelper.GetMockAgent();
+        SetDebuggerEnvironment(agent);
+        using var logEntryWatcher = CreateLogEntryWatcher();
+        using var sample = await DebuggerTestHelper.StartSample(this, agent, testDescription.TestType.FullName);
+        try
+        {
+            // Start a call and leave it suspended at its await, then install the probe
+            await sample.RunCodeSample();
+            SetProbeConfiguration(agent, [spanProbe]);
+            await logEntryWatcher.WaitForLogEntry(AddedProbesInstrumentedLogEntry);
+
+            // Release the suspended call, then make a new call
+            await sample.RunCodeSample();
+
+            // Only the new call gets a span. No event reports a missing span, so wait briefly for one from the released call.
+            await agent.WaitForSpansAsync(1, operationName: SpanProbeOperationName);
+            var spans = await agent.WaitForSpansAsync(2, timeoutInMilliseconds: 5_000, operationName: SpanProbeOperationName, failOnTimeout: false);
+            spans.Select(s => s.Tags["debugger.probeid"]).Should().Equal(spanProbe.Id);
+        }
+        finally
+        {
+            await sample.StopSample();
+        }
+    }
+
+    [SkippableFact]
+    [Trait("Category", "EndToEnd")]
+    [Trait("RunOnWindows", "True")]
+    public async Task SecondSpanProbeOnSameMethodReportsError()
+    {
+        var testDescription = DebuggerTestHelper.SpecificTestDescription(typeof(TwoSpanProbesOnSameMethodTest));
+        var probes = GetProbeConfiguration(testDescription.TestType, unlisted: true, new DeterministicGuidGenerator()).Select(p => p.Probe).ToArray();
+
+        using var agent = EnvironmentHelper.GetMockAgent();
+        SetDebuggerEnvironment(agent);
+        using var logEntryWatcher = CreateLogEntryWatcher();
+        using var sample = await DebuggerTestHelper.StartSample(this, agent, testDescription.TestType.FullName);
+        try
+        {
+            SetProbeConfiguration(agent, probes);
+            await logEntryWatcher.WaitForLogEntry(AddedProbesInstrumentedLogEntry);
+
+            var statuses = await WaitForProbeDiagnostics(agent, probes.Length, expectedFailedStatuses: 1);
+            var rejectedProbe = probes.Single(p => statuses[p.Id]["status"].Value<string>() == "ERROR");
+            statuses[rejectedProbe.Id]["exception"]["message"].Value<string>().Should().Be("Only one span probe per method is supported; another span probe is already applied to this method.");
+
+            // Removing the applied probe lifts the other one's error
+            SetProbeConfiguration(agent, [rejectedProbe]);
+            await logEntryWatcher.WaitForLogEntry(RemovedProbesInstrumentedLogEntry);
+            statuses = await WaitForProbeDiagnostics(agent, statusCount: 1, expectedFailedStatuses: 0);
+            statuses[rejectedProbe.Id]["status"].Value<string>().Should().Be("INSTALLED");
+        }
+        finally
+        {
+            await sample.StopSample();
+        }
+    }
+
     [SkippableFact(Skip = "Too flakey")]
     [Trait("Category", "EndToEnd")]
     [Trait("RunOnWindows", "True")]
@@ -1184,6 +1250,15 @@ public class ProbesTests : TestHelper
                   .OrderBy(name => name)
                   .ToArray();
         }
+    }
+
+    private async Task<Dictionary<string, JToken>> WaitForProbeDiagnostics(MockTracerAgent agent, int statusCount, int expectedFailedStatuses)
+    {
+        // Native statuses are polled on a timer (about 1 and 11 seconds after a probe change), so allow more than the default wait
+        agent.ClearProbeStatuses();
+        var statuses = await agent.WaitForProbesStatuses(statusCount, TimeSpan.FromSeconds(15), expectedFailedStatuses);
+        return statuses.Select(s => JObject.Parse(s)["debugger"]["diagnostics"])
+                       .ToDictionary(d => d["probeId"].Value<string>());
     }
 
     private Task ApproveSnapshots(string[] snapshots, ProbeTestDescription testDescription, bool isMultiPhase, int phaseNumber)

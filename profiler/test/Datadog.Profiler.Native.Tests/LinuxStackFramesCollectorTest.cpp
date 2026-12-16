@@ -802,4 +802,40 @@ TEST_F(LinuxStackFramesCollectorFixture, CheckTheProfilerStopWorkingIfSignalHand
     }
 }
 
+TEST_F(LinuxStackFramesCollectorFixture, AllowSelfCollectWhenSignalProfilingDisabled)
+{
+    auto* signalManager = GetSignalManager();
+    testing::NiceMock<MockConfiguration> configuration;
+
+    CallstackProvider p(MemoryResourceManager::GetDefault());
+    MetricsRegistry metricsRegistry;
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
+
+    // Install a custom SIGUSR1 handler after collector setup so any SIGUSR1 sent would trigger WasCallbackCalled().
+    InstallHandler(SA_SIGINFO);
+
+    // Self-collection (synchronous unwinding on the current thread, e.g. ExceptionsProvider) must still work.
+    auto selfThreadInfo = ManagedThreadInfo::CreateForTest(OpSysTools::GetThreadId());
+    pthread_attr_t attr;
+    if (pthread_getattr_np(pthread_self(), &attr) == 0)
+    {
+        void* stackAddr = nullptr;
+        size_t stackSize = 0;
+        if (pthread_attr_getstack(&attr, &stackAddr, &stackSize) == 0)
+        {
+            auto stackBase = reinterpret_cast<std::uintptr_t>(stackAddr);
+            selfThreadInfo->SetStackBounds(stackBase, stackBase + stackSize);
+        }
+        pthread_attr_destroy(&attr);
+    }
+    selfThreadInfo->DisableSignalProfiling();
+
+    std::uint32_t hr = E_FAIL;
+    collector.PrepareForNextCollection();
+    auto* buffer = collector.CollectStackSample(selfThreadInfo.get(), &hr);
+    EXPECT_EQ(hr, S_OK);
+    EXPECT_GT(buffer->GetFramesCount(), 0);
+    EXPECT_FALSE(WasCallbackCalled());
+}
+
 #endif

@@ -739,7 +739,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -775,7 +775,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -853,7 +853,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -889,7 +889,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -967,7 +967,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1003,7 +1003,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1081,7 +1081,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1117,7 +1117,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1195,7 +1195,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1231,7 +1231,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1309,7 +1309,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1345,7 +1345,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1423,7 +1423,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1459,7 +1459,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1537,7 +1537,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1573,7 +1573,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1651,7 +1651,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1687,7 +1687,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1765,7 +1765,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"
@@ -1801,7 +1801,7 @@
                     "value": "ScrubbedValue"
                   },
                   "_target": {
-                    "type": "Object"
+                    "type": "RecursionWithInnerRefStructTest"
                   }
                 },
                 "type": "Func`2"

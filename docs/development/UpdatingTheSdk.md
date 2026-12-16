@@ -130,7 +130,7 @@ After completing updates Ensure all builds pass in CI, doing dedicated "full" ru
 
 Major version updates typically require follow-up work:
 - Rebuild VM scale sets with new SDK versions installed
-- Update benchmark environments - we need additional refactoring, as currently these will be broken for the update branch + master after merge, and will need follow up to fix. Ideally this should be done in parallel, but that may not be feasible.
+- Update benchmark environments - the macrobenchmarks pin their own SDKs; see [Updating the .NET SDK](../../.gitlab/benchmarks/README.md#updating-the-net-sdk) in the benchmarks README.
 - Monitor for any issues in master or in production
 
 ---

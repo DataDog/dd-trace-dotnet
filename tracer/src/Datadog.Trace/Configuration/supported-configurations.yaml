@@ -1654,14 +1654,6 @@ supportedConfigurations:
     product: Profiler
     documentation: |-
       Enables internal profiler metrics collection for observability of the profiler itself.
-  DD_INTERNAL_OPERATIONAL_METRICS_ENABLED:
-  - implementation: A
-    scope: native
-    type: boolean
-    default: 'false'
-    product: Profiler
-    documentation: |-
-      Enables operational metrics reporting for internal profiler health monitoring.
   DD_INTERNAL_PROFILING_ALLOCATION_RECORDER_ENABLED:
   - implementation: A
     scope: native
@@ -4255,20 +4247,16 @@ supportedConfigurations:
       traces sampler.
       to false.
   OTEL_TRACES_SPAN_METRICS_ENABLED:
-  - implementation: A
+  - implementation: B
     scope: managed
     type: boolean
-    default: null
+    default: 'false'
     product: OpenTelemetry
     const_name: TracesSpanMetricsEnabled
     documentation: |-
-      Tri-state gate for OTLP span metrics export (traces.span.sdk.metrics.duration).
-      When unset, auto-enables iff OTEL_TRACES_EXPORTER=otlp and DD_METRICS_OTEL_ENABLED=true.
-      When true, enables span metrics export, unless traces aren't actually exported using
-      OTLP encoding, in which case the setting is forced back to false (with a warning
-      logged and the calculated value reported in telemetry), since OTLP span metrics
-      require OTLP trace export.
-      When false, always disables span metrics export.
+      Enables client-side APM RED metrics computation and export over OTLP.
+      Disabled by default. Requires OTLP trace export; otherwise the setting is forced
+      back to false, with a warning logged and the calculated value reported in telemetry.
   _DD_EXTENSION_ENDPOINT:
   - implementation: A
     scope: managed

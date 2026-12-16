@@ -10,8 +10,8 @@
 #include "FrameStoreHelper.h"
 #include "IAppDomainStore.h"
 #include "ProfilerMockedInterface.h"
-
 #include "RingBuffer.h"
+#include "ScopedSampleValuesCount.h"
 
 TEST(CpuSampleProviderTest, WriteAndReadSample)
 {
@@ -75,7 +75,7 @@ TEST(CpuSampleProviderTest, WriteAndReadSample)
 
     ASSERT_EQ(samples->size(), nbSamples);
 
-    Sample::ValuesCount = 2; // Duration and CPU samples count
+    ScopedSampleValuesCount valuesCount(2); // Duration and CPU samples count
     auto sample = std::make_shared<Sample>(0ns, std::string_view{}, 10);
     size_t currentSampleIdx = 0;
     while (samples->MoveNext(sample))

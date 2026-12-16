@@ -50,7 +50,7 @@ public:
     }
 
     std::string AllocationClass;
-    int64_t AllocationSize;
-    uintptr_t Address;
-    ClassID MethodTable;
+    int64_t AllocationSize = 0;
+    uintptr_t Address = 0;
+    ClassID MethodTable = 0;
 };
