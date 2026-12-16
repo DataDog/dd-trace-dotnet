@@ -40,7 +40,13 @@ internal static class TemplateLength
 
         if (remaining > 0)
         {
-            builder.Append(value, 0, CutLength(value, remaining));
+            builder.Append(value, 0, remaining);
+        }
+
+        // Don't leave half a surrogate pair, from this value or an earlier one.
+        if (builder.Length > 0 && char.IsHighSurrogate(builder[builder.Length - 1]))
+        {
+            builder.Length--;
         }
 
         builder.Append(TruncationMarker);

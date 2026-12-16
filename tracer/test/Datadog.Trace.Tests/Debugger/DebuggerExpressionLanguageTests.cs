@@ -3235,15 +3235,17 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Theory]
-        [InlineData("bc", "b")]
-        [InlineData("😀", "")] // The cap falls inside the surrogate pair, so the whole pair is dropped.
-        public void ProbeExpressionEvaluator_Template_CutsALongValueAtTheCap(string tail, string keptTail)
+        [InlineData("bc", 0, "b")]
+        [InlineData("😀", 0, "")] // The cap falls inside the surrogate pair, so the whole pair is dropped.
+        [InlineData("😀", 1, "")] // The pair is split across two segments at the cap, so the whole pair is dropped too.
+        public void ProbeExpressionEvaluator_Template_CutsALongValueAtTheCap(string tail, int tailCharsInNextSegment, string keptTail)
         {
             var prefix = new string('a', TemplateLength.MaxLength - 1);
+            var valueEnd = tail.Length - tailCharsInNextSegment;
             var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("LongStringLocal", typeof(string), prefix + tail, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("LongStringLocal", typeof(string), prefix + tail.Substring(0, valueEnd), ScopeMemberKind.Local));
             var evaluator = CreateEvaluator(
-                templates: [new DebuggerExpression(string.Empty, @"{""ref"":""LongStringLocal""}", null), new DebuggerExpression(null, null, " after")],
+                templates: [new DebuggerExpression(string.Empty, @"{""ref"":""LongStringLocal""}", null), new DebuggerExpression(null, null, tail.Substring(valueEnd) + " after")],
                 condition: null,
                 metric: null,
                 spanDecorations: null,
