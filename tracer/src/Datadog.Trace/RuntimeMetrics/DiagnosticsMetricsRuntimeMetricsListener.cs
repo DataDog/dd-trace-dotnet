@@ -278,6 +278,7 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
         // - dotnet.gc.pause.time: MetricsNames.GcPauseTime (where possible)
         // - [dotnet.gc.collections (tagged by gc.heap.generation=gen0)] - we get these via built-in APIs which are functionally identical
         // - [dotnet.gc.last_collection.heap.size (gc.heap.generation=gen0/gen1/gen2/loh/poh)]  - we get these via built-in APIs which are functionally identical
+        // - [dotnet.thread_pool.thread.count, dotnet.thread_pool.queue.length] - read directly via ThreadPool.ThreadCount / ThreadPool.PendingWorkItemCount (avoids MeterListener overhead and the .NET 9/10 ObservableCounter classification)
         //
         // Microsoft.AspNetCore.Hosting
         // - http.server.active_requests: MetricsNames.AspNetCoreCurrentRequests

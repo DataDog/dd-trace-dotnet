@@ -242,8 +242,10 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             {
                 var queueLengthMetrics = metrics.Where(r => r.StartsWith(MetricsNames.ThreadPoolQueueLength + ":", StringComparison.Ordinal)).ToList();
 
-                Assert.True(queueLengthMetrics.Count > 0, "No thread-pool queue-length metrics received. Metrics received: " + string.Join("\n", requests));
-                queueLengthMetrics.Should().OnlyContain(m => m.Contains("|g|"));
+                queueLengthMetrics
+                   .Should()
+                   .NotBeEmpty("thread-pool queue-length metrics should be received. Metrics received: {0}", string.Join("\n", requests))
+                   .And.OnlyContain(m => m.Contains("|g|"));
             }
 
 // using #if so it's a different test to the one we use in RuntimeMetricsWriter
