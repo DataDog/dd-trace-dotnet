@@ -33,7 +33,7 @@ internal static class AspNetRouteTemplate
     {
         if (NormalizedRouteBuilder.IsEnabledFor(security))
         {
-            SetTag(security, span, routeTemplate, routeValues, request.ApplicationPath, request.AppRelativeCurrentExecutionFilePath, request.PathInfo);
+            SetTag(span, routeTemplate, routeValues, request.ApplicationPath, request.AppRelativeCurrentExecutionFilePath, request.PathInfo);
         }
     }
 
@@ -42,12 +42,12 @@ internal static class AspNetRouteTemplate
     {
         if (NormalizedRouteBuilder.IsEnabledFor(security))
         {
-            SetTag(security, span, routeTemplate, routeValues, request.ApplicationPath, request.AppRelativeCurrentExecutionFilePath, request.PathInfo);
+            SetTag(span, routeTemplate, routeValues, request.ApplicationPath, request.AppRelativeCurrentExecutionFilePath, request.PathInfo);
         }
     }
 
-    private static void SetTag(Security security, Span span, string? routeTemplate, IDictionary<string, object>? routeValues, string? applicationPath, string? appRelativePath, string? pathInfo)
-        => SetTag(security, span, routeTemplate, routeValues, applicationPath, appRelativePath, GetAppRelativePathStart(appRelativePath), pathInfo);
+    private static void SetTag(Span span, string? routeTemplate, IDictionary<string, object>? routeValues, string? applicationPath, string? appRelativePath, string? pathInfo)
+        => SetTag(span, routeTemplate, routeValues, applicationPath, appRelativePath, GetAppRelativePathStart(appRelativePath), pathInfo);
 #endif
 
     /// <summary>
@@ -68,7 +68,7 @@ internal static class AspNetRouteTemplate
         }
 
         var path = requestUri is null ? null : Uri.UnescapeDataString(requestUri.AbsolutePath);
-        SetTag(security, span, routeTemplate, routeValues, virtualPathRoot, path, GetVirtualPathRootLength(path, virtualPathRoot), requestPathSuffix: null);
+        SetTag(span, routeTemplate, routeValues, virtualPathRoot, path, GetVirtualPathRootLength(path, virtualPathRoot), requestPathSuffix: null);
     }
 
     /// <summary>
@@ -103,7 +103,7 @@ internal static class AspNetRouteTemplate
                    : 0;
     }
 
-    private static void SetTag(Security security, Span span, string? routeTemplate, IDictionary<string, object>? routeValues, string? applicationPath, string? requestPath, int requestPathStart, string? requestPathSuffix)
+    private static void SetTag(Span span, string? routeTemplate, IDictionary<string, object>? routeValues, string? applicationPath, string? requestPath, int requestPathStart, string? requestPathSuffix)
     {
         if (routeTemplate is null || routeValues is null)
         {
