@@ -59,8 +59,7 @@ protected:
     std::shared_ptr<RejitHandler> m_rejit_handler = nullptr;
     const bool m_isDesktopClr;
 
-    // methodNameOverride looks up methods with that metadata name instead of the target method name, e.g. the generated
-    // name of a C# local function targeted by its source name. It does not apply to explicit interface implementations.
+    // methodNameOverride replaces the target method name in the lookup, except for explicit interface implementations
     void ProcessTypeDefForRejit(const RejitRequestDefinition& definition, ComPtr<IMetaDataImport2>& metadataImport,
                             ComPtr<IMetaDataEmit2>& metadataEmit, ComPtr<IMetaDataAssemblyImport>& assemblyImport,
                             ComPtr<IMetaDataAssemblyEmit>& assemblyEmit, const ModuleInfo& moduleInfo,

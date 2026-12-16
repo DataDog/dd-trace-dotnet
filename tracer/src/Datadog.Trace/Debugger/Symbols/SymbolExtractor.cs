@@ -824,7 +824,6 @@ namespace Datadog.Trace.Debugger.Symbols
         /// <summary>
         /// Creates the method scope of a local function. The scope uses the name the user wrote, not the generated metadata name,
         /// and its source location is the one of the method that runs, so line probes on it resolve to the generated method.
-        /// Method probes on the source name are resolved to the generated method by DebuggerRejitPreprocessor.
         /// </summary>
         protected virtual bool TryCreateLocalFunctionScope(TypeDefinition ownerType, MethodDefinitionHandle methodHandle, MethodDefinition method, string localFunctionName, bool declaredOnClosureClass, out Model.Scope methodScope)
         {

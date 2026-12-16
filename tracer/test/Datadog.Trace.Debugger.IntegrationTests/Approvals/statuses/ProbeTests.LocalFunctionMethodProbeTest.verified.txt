@@ -52,22 +52,6 @@
     "debugger": {
       "diagnostics": {
         "exception": null,
-        "probeId": "3c5a4d30-f652-b355-51d6-9589d1d290b4",
-        "probeVersion": 0,
-        "runtimeId": "scrubbed",
-        "status": "EMITTING"
-      }
-    },
-    "debugger.product": "di",
-    "debugger.type": "diagnostic",
-    "message": "Emitted probe 3c5a4d30-f652-b355-51d6-9589d1d290b4.",
-    "service": "probes"
-  },
-  {
-    "ddsource": "dd_debugger",
-    "debugger": {
-      "diagnostics": {
-        "exception": null,
         "probeId": "8286d046-9740-a3e4-95cf-ff46699c73c4",
         "probeVersion": 0,
         "runtimeId": "scrubbed",

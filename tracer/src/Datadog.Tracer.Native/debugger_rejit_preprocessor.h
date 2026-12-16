@@ -27,22 +27,17 @@ public:
                                      const std::vector<std::shared_ptr<LineProbeDefinition>>& lineProbes,
                                      std::shared_ptr<std::promise<std::vector<RejitRequest>>> promise);
 
-    // Returns true when `name` can be the source name of a C# local function: not empty, not the wildcard and
-    // without the characters the compiler uses in generated names.
     static bool IsLocalFunctionSourceName(const shared::WSTRING& name);
 
     // Returns true when `methodName` is the metadata name the C# compiler emits for a local function
     // declared in source as `localFunctionName`, i.e. "<{containing member}>g__{localFunctionName}|{id}".
     static bool IsLocalFunctionNamed(const shared::WSTRING& methodName, const shared::WSTRING& localFunctionName);
 
-    // Returns the name Symbol Database gives a type (TypeProvider.ParseTypeDefinition), e.g. "Samples.Handlers+Nested",
-    // with at most kMaxEnclosingTypes enclosing types
+    // Returns the name Symbol Database gives a type (TypeProvider.ParseTypeDefinition), e.g. "Samples.Handlers+Nested"
     static shared::WSTRING GetSymbolDatabaseTypeName(const TypeInfo& type);
     static constexpr int kMaxEnclosingTypes = 64;
 
-    // Returns true when the parameter types of a local function match the signature Symbol Database shows for it:
-    // without the closure parameters the compiler adds, and for an instance method with its declaring type,
-    // `thisTypeName`, for `this` (empty for a static method), which a closure class method may omit.
+    // Matches the signature Symbol Database shows for a local function; `thisTypeName` is empty for a static method
     static bool IsLocalFunctionSignatureMatch(const std::vector<shared::WSTRING>& parameterTypes,
                                               const std::vector<shared::WSTRING>& expectedTypes,
                                               const shared::WSTRING& thisTypeName, bool isClosureClassMethod);
@@ -90,8 +85,6 @@ protected:
                                                                                      mdMethodDef moveNextMethod, mdTypeDef nestedAsyncClassOrStruct);
 
 private:
-    // Processes the type like ProcessTypeDefForRejit and, when no method of the type matched, the local functions
-    // declared in the type with the probe's method name as source name.
     void ProcessTypeDefAndLocalFunctionsForRejit(const std::shared_ptr<MethodProbeDefinition>& definition,
                                                  ComPtr<IMetaDataImport2>& metadataImport,
                                                  ComPtr<IMetaDataEmit2>& metadataEmit,

@@ -342,53 +342,5 @@
     "message": "ScrubbedValue",
     "service": "probes",
     "timestamp": "ScrubbedValue"
-  },
-  {
-    "dd.span_id": "ScrubbedValue",
-    "dd.trace_id": "ScrubbedValue",
-    "ddsource": "dd_debugger",
-    "debugger": {
-      "snapshot": {
-        "captures": {
-          "lines": {
-            "62": {
-              "arguments": {
-                "text": {
-                  "type": "String",
-                  "value": "twice"
-                }
-              }
-            }
-          }
-        },
-        "duration": "ScrubbedValue",
-        "id": "ScrubbedValue",
-        "language": "dotnet",
-        "probe": {
-          "id": "ScrubbedValue",
-          "location": {
-            "file": "LocalFunctionMethodProbeTest.cs",
-            "lines": [
-              "62"
-            ]
-          },
-          "version": 0
-        },
-        "stack": "ScrubbedValue",
-        "timestamp": "ScrubbedValue"
-      }
-    },
-    "debugger.product": "di",
-    "debugger.type": "snapshot",
-    "logger": {
-      "method": "<Repeat>g__Twice|3_0",
-      "name": "Samples.Probes.TestRuns.SmokeTests.LocalFunctionMethodProbeTest",
-      "thread_id": "ScrubbedValue",
-      "thread_name": "ScrubbedValue",
-      "version": "2"
-    },
-    "message": "ScrubbedValue",
-    "service": "probes",
-    "timestamp": "ScrubbedValue"
   }
 ]

@@ -283,22 +283,18 @@ void DebuggerRejitPreprocessor::ProcessTypeDefAndLocalFunctionsForRejit(
     RejitPreprocessor::ProcessTypeDefForRejit(definition, metadataImport, metadataEmit, assemblyImport, assemblyEmit,
                                               moduleInfo, typeDef, rejitRequests);
 
-    // Symbol Database exposes C# local functions as methods of their type, under their source name
-    // (e.g. Program.GetProduct). They are only looked up when no method of the type matched the probe, so a method
-    // with that name takes precedence (and probes on regular methods, e.g. Exception Replay ones, pay nothing more).
+    // A method of the type that matches the probe takes precedence over local functions with that source name
     const auto& localFunctionName = definition->target_method.method_name;
     if (rejitRequests.size() != rejitRequestsBefore || !IsLocalFunctionSourceName(localFunctionName))
     {
         return;
     }
 
-    // Local functions that capture nothing, only `this`, or only locals that no lambda captures are emitted on the
-    // type itself
     ProcessLocalFunctionsOfType(definition, metadataImport, metadataEmit, assemblyImport, assemblyEmit, moduleInfo,
                                 typeDef, rejitRequests);
 
-    // Local functions that share captured locals with a lambda are emitted on a compiler-generated closure class
-    // (e.g. "<>c__DisplayClass0_0") nested in the type. Compiler-generated type names always start with '<'.
+    // Local functions that share captured locals with a lambda are emitted on a closure class nested in the type,
+    // e.g. "<>c__DisplayClass0_0"
     for (auto nestedTypeDef : EnumTypeDefs(metadataImport))
     {
         mdTypeDef enclosingTypeDef = mdTypeDefNil;
@@ -368,7 +364,6 @@ void DebuggerRejitPreprocessor::ProcessLocalFunctionsOfType(const std::shared_pt
         }
     }
 
-    // Enqueue through the regular path, which keeps the probe definition (and its source name) as is
     for (const auto& localFunctionMethodName : localFunctionMethodNames)
     {
         Logger::Debug("    * Method probe target ", definition->target_method.type.name, ".", localFunctionName,
@@ -388,8 +383,6 @@ bool DebuggerRejitPreprocessor::IsLocalFunctionSourceName(const shared::WSTRING&
 bool DebuggerRejitPreprocessor::IsLocalFunctionNamed(const shared::WSTRING& methodName,
                                                      const shared::WSTRING& localFunctionName)
 {
-    // Roslyn emits a local function as "<{containing member}>g__{local function name}|{unique id}",
-    // e.g. "<<Main>$>g__GetProduct|0_0" for a local function declared in top-level statements.
     // Keep in sync with SymbolExtractor.TryGetLocalFunctionName, which produces the names probes use.
     static const shared::WSTRING localFunctionMarker = WStr(">g__");
     if (!IsLocalFunctionSourceName(localFunctionName) || methodName.empty() || methodName[0] != WStr('<'))
@@ -430,12 +423,11 @@ bool DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(const std::vector<
                                                               const shared::WSTRING& thisTypeName,
                                                               bool isClosureClassMethod)
 {
-    // Roslyn passes the locals a local function captures (and no lambda does) as trailing by-ref parameters of a
-    // compiler-generated struct (e.g. "<>c__DisplayClass0_0&"). They are not part of the signature the user sees.
+    // Roslyn passes the locals a local function captures (and no lambda does) as trailing by-ref closure struct
+    // parameters, e.g. "Samples.Handlers+<>c__DisplayClass0_0`1[System.Int32]&", which the user doesn't see
     auto userParameterCount = parameterTypes.size();
     while (userParameterCount > 0)
     {
-        // e.g. "Samples.Handlers+<>c__DisplayClass0_0&", or "Samples.Handlers+<>c__DisplayClass0_0`1[System.Int32]&"
         const auto& parameterType = parameterTypes[userParameterCount - 1];
         if (parameterType.empty() || parameterType.back() != WStr('&'))
         {
@@ -521,7 +513,6 @@ bool DebuggerRejitPreprocessor::CheckExactSignatureMatch(ComPtr<IMetaDataImport2
 {
     if (IsLocalFunctionNamed(functionInfo.name, targetMethod.method_name))
     {
-        // The probe signature is the one Symbol Database shows for the local function, not the compiled one
         std::vector<shared::WSTRING> parameterTypes;
         for (const auto& argument : functionInfo.method_signature.GetMethodArguments())
         {
