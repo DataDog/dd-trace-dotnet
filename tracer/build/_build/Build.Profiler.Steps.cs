@@ -580,11 +580,13 @@ partial class Build
 
             // The checks are defined in profiler/.clang-tidy. -config-file applies it to shared/src/native-src/
             // too, without a .clang-tidy there (it would also change the Windows checks).
-            // The file regexes limit the analysis to our translation units. They and -header-filter (it replaces
-            // the profiler/.clang-tidy value) are anchored to the checkout root, so a parent folder cannot match.
+            // One regex selects our translation units (file regex) and our headers (-header-filter, it replaces
+            // the profiler/.clang-tidy value). It is anchored to the checkout root, so a parent folder cannot match.
             var root = Regex.Escape(RootDirectory.ToString());
             var ourCode = $"^{root}/(profiler/src|shared/src/native-src)/";
-            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -config-file={ProfilerDirectory / ".clang-tidy"} -header-filter=\"{ourCode}\" -p {NativeBuildDirectory} \"^{root}/profiler/src/\" \"^{root}/shared/src/native-src/\"", logOutput: false);
+            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -config-file={ProfilerDirectory / ".clang-tidy"} -header-filter=\"{ourCode}\" -p {NativeBuildDirectory} \"{ourCode}\"", logOutput: false);
+
+            CheckClangTidySelection(output.Select(o => o.Text), RootDirectory);
 
             await using var file = new StreamWriter(outputFile);
 
@@ -593,6 +595,25 @@ partial class Build
                 await file.WriteLineAsync(line.Text);
             }
         });
+
+    // A wrong file regex would analyze nothing, or miss a tree, and still give a clean report: fail instead.
+    // run-clang-tidy prints one "clang-tidy ... -p=<build dir> <file>" line per translation unit it analyzes.
+    static void CheckClangTidySelection(IEnumerable<string> output, AbsolutePath rootDirectory)
+    {
+        var root = rootDirectory.ToString().TrimEnd('/') + "/";
+        var analyzed = output.Where(l => l.StartsWith("clang-tidy", StringComparison.Ordinal) && l.Contains(" -p="))
+                             .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries).Last())
+                             .Distinct()
+                             .ToList();
+        var trees = new[] { "profiler/src/", "shared/src/native-src/" };
+        var counts = trees.ToDictionary(t => t, t => analyzed.Count(f => f.StartsWith(root + t, StringComparison.Ordinal)));
+        var others = analyzed.Where(f => !trees.Any(t => f.StartsWith(root + t, StringComparison.Ordinal))).ToList();
+        Logger.Information("clang-tidy analyzed {Count} translation units: {Counts}", analyzed.Count, string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}")));
+        if (counts.Values.Any(c => c == 0) || others.Count > 0)
+        {
+            throw new Exception($"Unexpected clang-tidy selection: {string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}"))}; outside our code: {string.Join(", ", others.Take(5))}");
+        }
+    }
 
     Target RunCppCheckProfilerLinux => _ => _
         .Unlisted()
