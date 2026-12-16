@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridge;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis;
+using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Shared;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SNS;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus;
@@ -441,6 +442,84 @@ public class DataStreamsManagerTests
     }
 
     [Fact]
+    public async Task WhenEnabled_OutgoingMessageKeepsTheConsumeOfTheFlowThatSetItsBody()
+    {
+        var dsm = GetDataStreamManager(enabled: true, out var writer);
+        var fromQueueA = new object();
+        var fromQueueB = new object();
+        var forwardOfA = new object();
+        var forwardOfB = new object();
+
+        var consumedA = await ConsumeInAsyncContinuation(dsm, new EdgeTags(["direction:in", "topic:a", "type:sqs"]));
+        var consumedB = await ConsumeInAsyncContinuation(dsm, new EdgeTags(["direction:in", "topic:b", "type:sqs"]));
+        SqsMessagePathways.Remember(fromQueueA, consumedA!.Value);
+        SqsMessagePathways.Remember(fromQueueB, consumedB!.Value);
+
+        SqsMessagePathways.Resume(fromQueueA, dsm);
+        OutgoingMessageParents.Capture(forwardOfA, dsm);
+        SqsMessagePathways.Resume(fromQueueB, dsm);
+        OutgoingMessageParents.Capture(forwardOfB, dsm);
+
+        SqsMessagePathways.Resume(fromQueueA, dsm);
+        ProduceFor(dsm, forwardOfB);
+        ProduceFor(dsm, forwardOfA);
+
+        await dsm.DisposeAsync();
+
+        var points = writer.Points.ToArray();
+        points.Should().HaveCount(4);
+        points[2].ParentHash.Should().Be(points[1].Hash);
+        points[3].ParentHash.Should().Be(points[0].Hash);
+    }
+
+    [Fact]
+    public async Task WhenEnabled_OutgoingMessageWithBodySetOutsideAConsumeHasNoParent()
+    {
+        var dsm = GetDataStreamManager(enabled: true, out var writer);
+        var fromQueueA = new object();
+        var published = new object();
+
+        OutgoingMessageParents.Capture(published, dsm);
+        var consumedA = await ConsumeInAsyncContinuation(dsm, new EdgeTags(["direction:in", "topic:a", "type:sqs"]));
+        SqsMessagePathways.Remember(fromQueueA, consumedA!.Value);
+        SqsMessagePathways.Resume(fromQueueA, dsm);
+        ProduceFor(dsm, published);
+
+        await dsm.DisposeAsync();
+
+        var points = writer.Points.ToArray();
+        points.Should().HaveCount(2);
+        points[1].ParentHash.Value.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task WhenEnabled_OutgoingMessageWithoutCapturedBodyTakesTheConsumeOfTheSendingFlow()
+    {
+        var dsm = GetDataStreamManager(enabled: true, out var writer);
+
+        dsm.SetCheckpoint(parentPathway: null, CheckpointKind.Consume, new EdgeTags(["in"]), payloadSizeBytes: 100, timeInQueueMs: 0);
+        ProduceFor(dsm, new object());
+
+        await dsm.DisposeAsync();
+
+        var points = writer.Points.ToArray();
+        points.Should().HaveCount(2);
+        points[1].ParentHash.Should().Be(points[0].Hash);
+    }
+
+    [Fact]
+    public async Task WhenDisabled_OutgoingMessageCaptureRecordsNothing()
+    {
+        var dsm = GetDataStreamManager(enabled: false, out _);
+        var message = new object();
+
+        OutgoingMessageParents.Capture(message, dsm);
+
+        OutgoingMessageParents.TryGetParent(message, out _).Should().BeFalse();
+        await dsm.DisposeAsync();
+    }
+
+    [Fact]
     public async Task DisposeAsync_DisablesDsm()
     {
         var dsm = GetDataStreamManager(true, out _);
@@ -759,6 +838,12 @@ public class DataStreamsManagerTests
         }
 
         return [new WeakReference(edgeTags), new WeakReference(edgeTags.Tags)];
+    }
+
+    private static void ProduceFor(DataStreamsManager dsm, object message)
+    {
+        var captured = OutgoingMessageParents.TryGetParent(message, out var parent);
+        dsm.SetCheckpoint(parent, CheckpointKind.Produce, new EdgeTags(["direction:out", "topic:c", "type:sqs"]), payloadSizeBytes: 100, timeInQueueMs: 0, inheritConsumePathway: !captured);
     }
 
     private static async Task<PathwayContext?> ConsumeInAsyncContinuation(DataStreamsManager dsm, EdgeTags edgeTags)

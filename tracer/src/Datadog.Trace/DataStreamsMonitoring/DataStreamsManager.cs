@@ -83,6 +83,11 @@ internal sealed class DataStreamsManager
 
     public bool IsTransactionTrackingEnabled => !_isInDefaultState && IsEnabled;
 
+    /// <summary>
+    /// Gets the pathway of the last consume checkpoint in the current flow, which a produce without a parent would take as parent.
+    /// </summary>
+    internal PathwayContext? CurrentConsumePathway => IsEnabled ? LastConsumePathway.Value : null;
+
     /// <summary> Callback for AgentConfiguration updates </summary>
     private void UpdateHashWithContainerTags(AgentConfiguration conf)
     {
@@ -276,13 +281,15 @@ internal sealed class DataStreamsManager
     /// <param name="edgeTags">Edge tags to set for the new pathway. MUST be sorted in alphabetical order</param>
     /// <param name="payloadSizeBytes">Payload size in bytes</param>
     /// <param name="timeInQueueMs">Edge start time extracted from the message metadata. Used only if this is start of the pathway</param>
+    /// <param name="inheritConsumePathway">Whether a produce without <paramref name="parentPathway"/> takes the last consume of the current flow as parent</param>
     /// <returns>If disabled, returns <c>null</c>. Otherwise returns a new <see cref="PathwayContext"/></returns>
     public PathwayContext? SetCheckpoint(
         in PathwayContext? parentPathway,
         CheckpointKind checkpointKind,
         EdgeTags edgeTags,
         long payloadSizeBytes,
-        long timeInQueueMs)
+        long timeInQueueMs,
+        bool inheritConsumePathway = true)
     {
         if (!IsEnabled)
         {
@@ -292,7 +299,7 @@ internal sealed class DataStreamsManager
         try
         {
             var previousContext = parentPathway;
-            if (previousContext == null && checkpointKind == CheckpointKind.Produce)
+            if (previousContext == null && checkpointKind == CheckpointKind.Produce && inheritConsumePathway)
             {
                 // We only enter here on produce: when we consume, the only thing that matters is the parent we'd have read from the inbound message, not what happened before.
                 // We want to use the context from the previous consume (but we'll give priority to the parent passed in param if set).

@@ -26,7 +26,7 @@ internal static class SqsMessagePathways
          && Pathways.TryGetValue(message, out var consumed)
          && consumed.Pathway is { } pathway)
         {
-            dataStreamsManager.ResumeConsumePathway(pathway);
+            dataStreamsManager.ResumeConsumePathway(in pathway);
         }
     }
 

@@ -169,6 +169,10 @@ namespace Datadog.Trace.ClrProfiler
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SNS.PublishAsyncIntegration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SNS.PublishBatchIntegration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SNS.PublishBatchAsyncIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SNS.PublishMessageSetIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SNS.PublishRequestCtorIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SNS.PublishRequestWithSubjectCtorIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SNS.PublishMessageSetIntegration"
                     => Datadog.Trace.Configuration.IntegrationId.AwsSns,
                 "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS.CreateQueueIntegration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS.CreateQueueAsyncIntegration"
@@ -185,6 +189,10 @@ namespace Datadog.Trace.ClrProfiler
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS.SendMessageBatchIntegration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS.SendMessageBatchAsyncIntegration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS.MessageGetBodyIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS.SendMessageBodyCtorIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS.SendMessageBodySetIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS.SendMessageBodyCtorIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS.SendMessageBodySetIntegration"
                     => Datadog.Trace.Configuration.IntegrationId.AwsSqs,
                 "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.StepFunctions.StartExecutionIntegration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.StepFunctions.StartExecutionAsyncIntegration"
