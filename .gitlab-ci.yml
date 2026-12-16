@@ -592,9 +592,10 @@ publish-supported-versions:
   rules:
     - if: '$SUPPORTED_VERSIONS_GENERATOR == ""'
       when: never
-    - if: '$CI_COMMIT_REF_NAME != $CI_DEFAULT_BRANCH && ($CI_COMMIT_TAG == null || $CI_COMMIT_TAG == "")'
-      when: manual
-      allow_failure: true
+    - if: '$CI_COMMIT_REF_NAME == $CI_DEFAULT_BRANCH || $CI_COMMIT_TAG'
+      when: never
+    - if: '$RUN_SUPPORTED_VERSIONS_PUBLISH_TEST == "true"'
+      when: on_success
     - when: never
   script:
     - |
