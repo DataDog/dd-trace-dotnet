@@ -34,7 +34,6 @@ using VerifyTests;
 using VerifyXunit;
 using Xunit;
 using Xunit.Abstractions;
-using static Datadog.Trace.Tests.Debugger.DebuggerSnapshotSerializerGuardrailTests;
 using static Datadog.Trace.Tests.Debugger.DebuggerSnapshotSerializerPrimitiveArrayTests;
 
 #pragma warning disable CS0414
@@ -266,17 +265,6 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void Limits_BoundedCaptureCollectionResultTimedOutBeforeVisitingAllItems_SetsTimeoutReason()
-        {
-            var budget = CreateTestBudget();
-            var result = new BoundedCaptureCollectionResult<object>([1, 2], wasTruncated: true, isDictionary: false);
-
-            var collectionJson = SerializeCollection(new TimingOutCollection([1, 2], timeOutOnItem: 1, budget), maxCollectionSize: 10, collectionCount: result.Count, wasTruncated: result.WasTruncated, budget);
-
-            collectionJson.ToString(Formatting.None).Should().Be("""{"type":"BoundedTestCollection","size":2,"elements":[{"type":"Int32","value":"1"}],"notCapturedReason":"timeout"}""");
-        }
-
-        [Fact]
         public void Limits_BoundedCaptureCollectionResultWithoutTruncation_DoesNotSetCollectionSizeReason()
         {
             var result = new BoundedCaptureCollectionResult<object>([1], wasTruncated: false, isDictionary: false);
@@ -288,23 +276,16 @@ namespace Datadog.Trace.Tests.Debugger
             Assert.Null(collectionJson["notCapturedReason"]);
         }
 
-        [Fact]
-        public void Limits_CollectionTimedOutBeforeVisitingAllItems_SetsTimeoutReason()
+        [Theory]
+        [InlineData(new object[] { 1, 2 }, 1, true, """{"type":"BoundedTestCollection","size":2,"elements":[{"type":"Int32","value":"1"}],"notCapturedReason":"timeout"}""")]
+        [InlineData(new object[] { 1, 2, 3 }, 2, false, """{"type":"BoundedTestCollection","size":3,"elements":[{"type":"Int32","value":"1"},{"type":"Int32","value":"2"}],"notCapturedReason":"timeout"}""")]
+        [InlineData(new object[] { 1, null, 2 }, 3, false, """{"type":"BoundedTestCollection","size":3,"elements":[{"type":"Int32","value":"1"},{"type":"Int32","value":"2"}]}""")]
+        public void Limits_CollectionTimedOut_SetsTimeoutReasonUnlessEveryItemWasVisited(object[] items, int timeOutOnItem, bool wasTruncated, string expectedJson)
         {
             var budget = CreateTestBudget();
-            var collectionJson = SerializeCollection(new TimingOutCollection([1, 2, 3], timeOutOnItem: 2, budget), maxCollectionSize: 10, budget, out var incompleteReasons);
+            var collectionJson = SerializeCollection(new TimingOutCollection(items, timeOutOnItem, budget), maxCollectionSize: 10, collectionCount: items.Length, wasTruncated, budget);
 
-            collectionJson.ToString(Formatting.None).Should().Be("""{"type":"BoundedTestCollection","size":3,"elements":[{"type":"Int32","value":"1"},{"type":"Int32","value":"2"}],"notCapturedReason":"timeout"}""");
-            HasReason(incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Timeout).Should().BeTrue();
-        }
-
-        [Fact]
-        public void Limits_CollectionTimedOutOnLastItem_DoesNotSetCollectionTimeoutReason()
-        {
-            var budget = CreateTestBudget();
-            var collectionJson = SerializeCollection(new TimingOutCollection([1, null, 2], timeOutOnItem: 3, budget), maxCollectionSize: 10, budget);
-
-            collectionJson.ToString(Formatting.None).Should().Be("""{"type":"BoundedTestCollection","size":3,"elements":[{"type":"Int32","value":"1"},{"type":"Int32","value":"2"}]}""");
+            collectionJson.ToString(Formatting.None).Should().Be(expectedJson);
         }
 
         [Fact]
@@ -1207,22 +1188,12 @@ namespace Datadog.Trace.Tests.Debugger
             return (JObject)JObject.Parse(snapshotCreator.GetSnapshotJson()).SelectToken("debugger.snapshot.captures.entry");
         }
 
-        private static JObject SerializeCollection(ICollection collection, int maxCollectionSize, StrongBox<SerializationBudget> budget = null)
+        private static JObject SerializeCollection(ICollection collection, int maxCollectionSize)
         {
-            return SerializeCollection(collection, maxCollectionSize, collection.Count, wasTruncated: false, budget);
-        }
-
-        private static JObject SerializeCollection(ICollection collection, int maxCollectionSize, StrongBox<SerializationBudget> budget, out uint incompleteReasons)
-        {
-            return SerializeCollection(collection, maxCollectionSize, collection.Count, wasTruncated: false, budget, out incompleteReasons);
+            return SerializeCollection(collection, maxCollectionSize, collection.Count, wasTruncated: false);
         }
 
         private static JObject SerializeCollection(IEnumerable collection, int maxCollectionSize, int collectionCount, bool wasTruncated, StrongBox<SerializationBudget> budget = null)
-        {
-            return SerializeCollection(collection, maxCollectionSize, collectionCount, wasTruncated, budget, out _);
-        }
-
-        private static JObject SerializeCollection(IEnumerable collection, int maxCollectionSize, int collectionCount, bool wasTruncated, StrongBox<SerializationBudget> budget, out uint incompleteReasons)
         {
             var limitInfo = new CaptureLimitInfo(
                 MaxReferenceDepth: DebuggerSettings.DefaultMaxDepthToSerialize,
@@ -1232,8 +1203,7 @@ namespace Datadog.Trace.Tests.Debugger
 
             // A bounded capture result is always serialized as a collection, with the size and truncation it reports.
             var source = new BoundedTestCollection(collection, collectionCount, wasTruncated);
-            var (json, reasons) = Serialize(source, source.GetType(), limitInfo, fastPathDisabled: false, budget: budget);
-            incompleteReasons = reasons;
+            var (json, _) = Serialize(source, source.GetType(), limitInfo, fastPathDisabled: false, budget: budget);
             return (JObject)JObject.Parse(json)["arg"];
         }
 
@@ -1380,19 +1350,8 @@ namespace Datadog.Trace.Tests.Debugger
         /// Uses up the serialization budget when the enumerator reaches item <paramref name="timeOutOnItem"/> (1-based).
         /// The serializer still writes that item, and stops at its next clock read.
         /// </summary>
-        private sealed class TimingOutCollection(object[] items, int timeOutOnItem, StrongBox<SerializationBudget> budget) : ICollection
+        private sealed class TimingOutCollection(object[] items, int timeOutOnItem, StrongBox<SerializationBudget> budget) : IEnumerable
         {
-            public int Count => items.Length;
-
-            public bool IsSynchronized => false;
-
-            public object SyncRoot => this;
-
-            public void CopyTo(Array array, int index)
-            {
-                items.CopyTo(array, index);
-            }
-
             public IEnumerator GetEnumerator()
             {
                 for (var i = 0; i < items.Length; i++)

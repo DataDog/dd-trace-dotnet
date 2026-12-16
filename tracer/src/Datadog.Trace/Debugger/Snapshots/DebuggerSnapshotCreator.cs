@@ -50,8 +50,6 @@ namespace Datadog.Trace.Debugger.Snapshots
         private ObjectPool<MethodScopeMembers, MethodScopeMembersParameters> _scopeMembersPool;
         private bool _omitCaptureData;
         private uint _incompleteReasons;
-
-        // Created by each captured context as it opens.
         private SerializationBudget _serializationBudget;
 
         // Track opened JSON containers explicitly to avoid using JsonWriter.Path (allocations + heuristic parsing).

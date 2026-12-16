@@ -66,7 +66,13 @@ internal struct SerializationBudget
             return;
         }
 
-        _deadlineOrRemainingStopwatchTicks += Stopwatch.GetTimestamp();
+        ResumeAt(Stopwatch.GetTimestamp());
+    }
+
+    [TestingAndPrivateOnly]
+    internal void ResumeAt(long stopwatchTimestamp)
+    {
+        _deadlineOrRemainingStopwatchTicks += stopwatchTimestamp;
         _state = BudgetState.Running;
     }
 
@@ -77,7 +83,13 @@ internal struct SerializationBudget
             return;
         }
 
-        _deadlineOrRemainingStopwatchTicks -= Stopwatch.GetTimestamp();
+        PauseAt(Stopwatch.GetTimestamp());
+    }
+
+    [TestingAndPrivateOnly]
+    internal void PauseAt(long stopwatchTimestamp)
+    {
+        _deadlineOrRemainingStopwatchTicks -= stopwatchTimestamp;
         _state = BudgetState.Paused;
     }
 

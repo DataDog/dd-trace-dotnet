@@ -58,12 +58,13 @@ public class DebuggerSnapshotSerializerBudgetTests
     [Fact]
     public void Budget_WhilePaused_DoesNotUseTime()
     {
-        var budget = SerializationBudget.Create(maxSerializationTimeInMilliseconds: 100, isDebuggerAttached: false);
-        budget.Resume();
-        budget.Pause();
+        const int budgetMilliseconds = 60_000;
+        var budget = SerializationBudget.Create(budgetMilliseconds, isDebuggerAttached: false);
 
-        // Time is the input: let more pass while paused than the budget holds.
-        Thread.Sleep(200);
+        // Paused twice the budget ago, so all the time since then was paused.
+        var pausedAt = Stopwatch.GetTimestamp() - (2 * budgetMilliseconds * Stopwatch.Frequency / 1000);
+        budget.ResumeAt(pausedAt);
+        budget.PauseAt(pausedAt);
         budget.Resume();
 
         budget.TimedOutNow().Should().BeFalse();
@@ -118,20 +119,14 @@ public class DebuggerSnapshotSerializerBudgetTests
         HasReason(incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Timeout).Should().BeTrue();
     }
 
-    [Fact]
-    public void NullRootValue_AfterTimeout_IsWrittenAsNull()
+    [Theory]
+    [InlineData(false, """{"arg":{"type":"Outer","notCapturedReason":"timeout"}}""")]
+    [InlineData(true, """{"arg":{"type":"Outer","isNull":"true"}}""")]
+    public void RootValue_WithDefaultBudget_IsNotCapturedUnlessNull(bool isNull, string expectedJson)
     {
-        var (json, _) = Serialize(null, typeof(Outer), Limits, fastPathDisabled: false, before: static budget => budget.Value.Expire());
+        var (json, _) = Serialize(isNull ? null : new Outer(), typeof(Outer), Limits, fastPathDisabled: false, budget: new StrongBox<SerializationBudget>(default));
 
-        json.Should().Be("""{"arg":{"type":"Outer","isNull":"true"}}""");
-    }
-
-    [Fact]
-    public void DefaultBudget_CapturesNothing()
-    {
-        var (json, _) = Serialize(new Outer(), typeof(Outer), Limits, fastPathDisabled: false, budget: new StrongBox<SerializationBudget>(default));
-
-        json.Should().Be("""{"arg":{"type":"Outer","notCapturedReason":"timeout"}}""");
+        json.Should().Be(expectedJson);
     }
 
     [Fact]
