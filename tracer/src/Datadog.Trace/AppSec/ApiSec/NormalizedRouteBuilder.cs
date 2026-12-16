@@ -62,7 +62,7 @@ internal struct NormalizedRouteBuilder
     /// </summary>
     /// <param name="pathBase">The mount prefix of the route, for example the ASP.NET Core PathBase</param>
     /// <param name="requestPath">The request path, relative to <paramref name="pathBase"/>, or null when unknown</param>
-    public static NormalizedRouteBuilder Create(string? pathBase, string? requestPath = null)
+    public static NormalizedRouteBuilder Create(string? pathBase, string? requestPath)
     {
         var sb = StringBuilderCache.Acquire();
 

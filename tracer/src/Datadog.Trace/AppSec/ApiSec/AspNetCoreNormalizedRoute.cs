@@ -6,6 +6,8 @@
 #if !NETFRAMEWORK
 #nullable enable
 
+using System.Collections;
+using System.Collections.Generic;
 using Datadog.Trace.DiagnosticListeners;
 using Datadog.Trace.DuckTyping;
 using Microsoft.AspNetCore.Routing;
@@ -15,20 +17,20 @@ namespace Datadog.Trace.AppSec.ApiSec;
 
 /// <summary>
 /// Builds the API Security normalized route of an ASP.NET Core request from the structure of the matched route.
-/// The route is read separately from the resource name, so that it costs nothing when API Security is disabled.
 /// </summary>
 internal static class AspNetCoreNormalizedRoute
 {
     /// <summary>
     /// Gets the normalized route of an endpoint routing route.
     /// </summary>
-    /// <param name="routePattern">The route pattern of the endpoint</param>
+    /// <param name="routePatternObject">The Microsoft.AspNetCore.Routing.Patterns.RoutePattern of the endpoint</param>
     /// <param name="routeValues">The route values matched for the request</param>
     /// <param name="pathBase">The request PathBase</param>
     /// <param name="requestPath">The request Path, relative to <paramref name="pathBase"/></param>
     /// <returns>The normalized route, or null when the route has no text</returns>
-    public static string? FromRoutePattern(RoutePattern routePattern, RouteValueDictionary routeValues, string? pathBase, string? requestPath)
+    public static string? FromRoutePattern(object routePatternObject, RouteValueDictionary routeValues, string? pathBase, string? requestPath)
     {
+        var routePattern = routePatternObject.DuckCast<RoutePatternStruct>();
         if (routePattern.RawText is null)
         {
             return null;
@@ -105,7 +107,7 @@ internal static class AspNetCoreNormalizedRoute
                 }
                 else
                 {
-                    var name = part.Name!;
+                    var name = part.Name;
                     routeValues.TryGetValue(name, out var value);
                     builder.AddParameter(
                         name,
@@ -120,6 +122,22 @@ internal static class AspNetCoreNormalizedRoute
         }
 
         return builder.Complete(routeTemplate.TemplateText);
+    }
+
+    /// <summary>
+    /// RoutePattern for duck typing, with the defaults that only the normalized route needs
+    /// </summary>
+    [DuckCopy]
+    internal struct RoutePatternStruct
+    {
+        public IEnumerable PathSegments;
+
+        public string? RawText;
+
+        /// <summary>
+        /// Gets the RoutePattern.Defaults, including the inline defaults of the parameters
+        /// </summary>
+        public IReadOnlyDictionary<string, object?>? Defaults;
     }
 }
 #endif

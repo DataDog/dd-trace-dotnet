@@ -7,8 +7,6 @@
 using System;
 using System.Linq;
 using Datadog.Trace.AppSec.ApiSec;
-using Datadog.Trace.DiagnosticListeners;
-using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Util;
 using FluentAssertions;
 using Microsoft.AspNetCore.Routing;
@@ -144,7 +142,7 @@ public class NormalizedRouteTests
     [MemberData(nameof(Routes))]
     public void FromRoutePattern_BuildsNormalizedRoute(string template, string routeValues, string expected)
     {
-        AspNetCoreNormalizedRoute.FromRoutePattern(ParsePattern(template), ParseRouteValues(routeValues), pathBase: null, requestPath: null)
+        AspNetCoreNormalizedRoute.FromRoutePattern(RoutePatternFactory.Parse(template), ParseRouteValues(routeValues), pathBase: null, requestPath: null)
                                  .Should().Be(expected);
     }
 
@@ -160,7 +158,7 @@ public class NormalizedRouteTests
     [MemberData(nameof(RequestPathRoutes))]
     public void FromRoutePattern_ResolvesPresenceFromTheRequestPath(string template, string routeValues, string requestPath, string expected)
     {
-        AspNetCoreNormalizedRoute.FromRoutePattern(ParsePattern(template), ParseRouteValues(routeValues), pathBase: null, requestPath)
+        AspNetCoreNormalizedRoute.FromRoutePattern(RoutePatternFactory.Parse(template), ParseRouteValues(routeValues), pathBase: null, requestPath)
                                  .Should().Be(expected);
     }
 
@@ -193,14 +191,14 @@ public class NormalizedRouteTests
     {
         var values = ParseRouteValues("id=1");
 
-        AspNetCoreNormalizedRoute.FromRoutePattern(ParsePattern(template), values, pathBase, requestPath: null).Should().Be(expected);
+        AspNetCoreNormalizedRoute.FromRoutePattern(RoutePatternFactory.Parse(template), values, pathBase, requestPath: null).Should().Be(expected);
         AspNetCoreNormalizedRoute.FromRouteTemplate(TemplateParser.Parse(template), values, routeDefaults: null, pathBase, requestPath: null).Should().Be(expected);
     }
 
     [Fact]
     public void NormalizedRoute_KeepsTheDeclaredRootSlashUnderPathBase()
     {
-        AspNetCoreNormalizedRoute.FromRoutePattern(ParsePattern("/"), new RouteValueDictionary(), "/api", requestPath: null)
+        AspNetCoreNormalizedRoute.FromRoutePattern(RoutePatternFactory.Parse("/"), new RouteValueDictionary(), "/api", requestPath: null)
                                  .Should().Be("/api/");
     }
 
@@ -211,12 +209,9 @@ public class NormalizedRouteTests
     {
         var literal = new string('é', length);
 
-        AspNetCoreNormalizedRoute.FromRoutePattern(ParsePattern($"a{literal}b"), new RouteValueDictionary(), pathBase: null, requestPath: null)
+        AspNetCoreNormalizedRoute.FromRoutePattern(RoutePatternFactory.Parse($"a{literal}b"), new RouteValueDictionary(), pathBase: null, requestPath: null)
                                  .Should().Be($"/a{string.Concat(Enumerable.Repeat("%C3%A9", length))}b");
     }
-
-    private static Datadog.Trace.DiagnosticListeners.RoutePattern ParsePattern(string template)
-        => RoutePatternFactory.Parse(template).DuckCast<Datadog.Trace.DiagnosticListeners.RoutePattern>();
 
     private static TheoryData<string, string, string> GetTemplateRoutes()
     {

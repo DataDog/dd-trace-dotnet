@@ -292,7 +292,7 @@ namespace Datadog.Trace.DiagnosticListeners
 
                     if (NormalizedRouteBuilder.IsEnabledFor(_security))
                     {
-                        rootSpan.SetTag(Tags.AppSecNormalizedRoute, AspNetCoreNormalizedRoute.FromRoutePattern(routePattern, routeValues, request.PathBase.Value, request.Path.Value));
+                        rootSpan.SetTag(Tags.AppSecNormalizedRoute, AspNetCoreNormalizedRoute.FromRoutePattern(routeEndpoint.Value.RoutePattern, routeValues, request.PathBase.Value, httpContext.Request.Path.Value));
                     }
                 }
 
