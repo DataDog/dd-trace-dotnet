@@ -20,7 +20,6 @@ namespace Datadog.Trace.Debugger.Expressions;
 internal partial class ProbeExpressionParser<T>
 {
     private const string UndefinedValueDump = nameof(Expressions.UndefinedValue);
-    private const string RedactedValueDump = "{redacted}";
 
     // A CoreLib type's own members aren't customer code.
     private static readonly Assembly CoreLibAssembly = typeof(object).Assembly;
@@ -120,7 +119,7 @@ internal partial class ProbeExpressionParser<T>
         scopeMembers.Add(value);
         var declaredType = Nullable.GetUnderlyingType(expression.Type) ?? expression.Type;
         var isRedacted = Expression.Call(
-            GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]),
+            IsRedactedRuntimeValueMethod,
             value,
             Expression.Constant(declaredType, typeof(Type)));
 
@@ -129,7 +128,7 @@ internal partial class ProbeExpressionParser<T>
             Expression.Condition(
                 Expression.ReferenceEqual(value, Expression.Constant(null)),
                 nullDump,
-                Expression.Condition(isRedacted, Expression.Constant(RedactedValueDump), dump(value))));
+                Expression.Condition(isRedacted, Expression.Constant(RedactedPlaceholder), dump(value))));
     }
 
     private Expression DumpExpression(Expression expression, List<ParameterExpression> scopeMembers)
@@ -206,7 +205,7 @@ internal partial class ProbeExpressionParser<T>
             return DumpRuntimeValueExpression(
                 expression,
                 nullDump,
-                value => Expression.Condition(Expression.Call(isRedactedEntryMethod, value), Expression.Constant(RedactedValueDump), DumpFieldsOrKeyValueExpression(value, type, scopeMembers)),
+                value => Expression.Condition(Expression.Call(isRedactedEntryMethod, value), Expression.Constant(RedactedPlaceholder), DumpFieldsOrKeyValueExpression(value, type, scopeMembers)),
                 scopeMembers);
         }
 
@@ -417,7 +416,7 @@ internal partial class ProbeExpressionParser<T>
         var hasName = !StringUtil.IsNullOrEmpty(name);
         if (ShouldRedactValue(name, type) || Redaction.IsRedactedRuntimeValue(value, type))
         {
-            return hasName ? $"{name}={RedactedValueDump}" : RedactedValueDump;
+            return hasName ? $"{name}={RedactedPlaceholder}" : RedactedPlaceholder;
         }
 
         if (type == null)
@@ -503,7 +502,7 @@ internal partial class ProbeExpressionParser<T>
                     sb.Append('[');
                     sb.Append(DumpObject(entry.Key, entry.Key?.GetType(), null, 1));
                     sb.Append(", ");
-                    sb.Append(ShouldRedactDictionaryKey(entry.Key) ? RedactedValueDump : DumpObject(entry.Value, entry.Value?.GetType(), null, 1));
+                    sb.Append(ShouldRedactDictionaryKey(entry.Key) ? RedactedPlaceholder : DumpObject(entry.Value, entry.Value?.GetType(), null, 1));
                     sb.Append(']');
                 }
             }
