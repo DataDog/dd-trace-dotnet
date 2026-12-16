@@ -6,6 +6,12 @@ measuring tracer throughput on x86, arm64, and Windows. The suite is driven by
 `master`). `check-slo-breaches` gates releases on the SLOs defined in
 `../bp-runner.fail-on-breach.yml`.
 
+On Windows (`*-win`), `normal_operation` keeps `throughput` SLOs because its
+13,000 RPS target saturates (~10.7k-11.0k op/s achieved with ~1.2M dropped
+iterations), making throughput a real capacity signal rather than a fixed
+arrival rate. `high_load` omits `p50` (Windows timer resolution reports
+`0.0 ns`), and Windows runs do not emit CPU or RSS yet.
+
 ## Layout
 
 - `bp-runner.yml`, `bp-runner.arm.yml`: Linux experiment configs. Each job

@@ -18,6 +18,8 @@ experiments:
         #   benchmark_analyzer generate slos --help
 
         scenarios:
+          # high_load--*-win omits p50 because Windows timer resolution reports 0.0 ns;
+          # CPU and RSS are not emitted by .benchmarks-win yet.
           - name: high_load--baseline-win
             thresholds:
               # n=301, mean=529058.11, CI=[528633.08, 529483.13]
@@ -109,6 +111,9 @@ experiments:
               # n=301, mean=11855.58, CI=[11800.80, 11910.36]
               - throughput > 10728.00 op/s
 
+          # normal_operation--*-win keeps throughput because the 13,000 RPS target
+          # saturates (~10.7k-11.0k op/s achieved with ~1.2M dropped iterations), so
+          # throughput is a real capacity signal here rather than a fixed arrival rate.
           - name: normal_operation--baseline-win
             thresholds:
               # n=601, mean=3.22 ms, CI=[3.00, 3.44]
