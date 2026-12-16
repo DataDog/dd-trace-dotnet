@@ -17,9 +17,8 @@ namespace Datadog.Trace.Debugger.Expressions;
 // Runtime redaction guards. A guard is a bool check attached to an expression that is true when a value the
 // expression depends on is redacted at runtime: a value under a sensitive dictionary key, or a value whose runtime type
 // is redacted. An operation over a guarded expression yields the redacted default when the check is true, and a member
-// or item read from it carries the check on. Every check runs once per entry of its block. A check of the root block that
-// redacts sets a flag on the evaluation budget that the evaluator reports, and one of a predicate's block only makes that
-// item not match. Compile-time redaction (RedactedValue) is handled separately.
+// or item read from it carries the check on. Every check runs once per entry of its block. Compile-time redaction
+// (RedactedValue) is handled separately.
 internal partial class ProbeExpressionParser<T>
 {
     // States of a memoized check: the first guard to run stores the result, the others read it.
@@ -29,6 +28,7 @@ internal partial class ProbeExpressionParser<T>
 
     private static readonly MethodInfo IsRedactedRuntimeValueMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]);
     private static readonly MethodInfo MarkRuntimeRedactionMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(EvaluationBudget), nameof(EvaluationBudget.MarkRuntimeRedaction), [typeof(EvaluationBudget).MakeByRefType()]);
+    private static readonly MethodInfo MarkSkippedItemMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(EvaluationBudget), nameof(EvaluationBudget.MarkSkippedItem), [typeof(EvaluationBudget).MakeByRefType()]);
     private static readonly MethodInfo IsRedactedStringKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedStringKey), [typeof(string)]);
     private static readonly MethodInfo IsRedactedObjectKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedObjectKey), [typeof(object)]);
     private static readonly MethodInfo IsRedactedEntryKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedEntryKey), [typeof(object)]);
@@ -718,7 +718,8 @@ internal partial class ProbeExpressionParser<T>
 
     // Declares the predicate's guard variables in a block that resets their checks on every item: a block that a loop
     // re-enters keeps its variables' values. An item for which a check of this block found a redacted value doesn't
-    // match, even when an operator such as not inverted the redacted default.
+    // match, even when an operator such as not inverted the redacted default. The block marks the evaluation budget for
+    // that item after the predicate returns, so a predicate that throws marks nothing.
     private Expression ScopePredicateRedactionGuards(Expression predicate)
     {
         var scope = _predicateRedactionGuardScope;
@@ -729,8 +730,20 @@ internal partial class ProbeExpressionParser<T>
 
         List<Expression> expressions = [];
         scope.AddResets(expressions);
-        expressions.Add(predicate.Type == typeof(bool) ? Expression.AndAlso(predicate, Expression.Not(scope.AnyCheckRedacted())) : predicate);
-        return Expression.Block(scope.Variables, expressions);
+        if (predicate.Type != typeof(bool))
+        {
+            expressions.Add(predicate);
+            return Expression.Block(scope.Variables, expressions);
+        }
+
+        var matches = Expression.Variable(typeof(bool), "$dd_el_matches");
+        expressions.Add(Expression.Assign(matches, predicate));
+        expressions.Add(
+            Expression.Condition(
+                scope.AnyCheckRedacted(),
+                Expression.Block(Expression.Call(MarkSkippedItemMethod, _evaluationBudgetParameterExpression), Expression.Constant(false)),
+                matches));
+        return Expression.Block([.. scope.Variables, matches], expressions);
     }
 
     private void ExitPredicateRedactionGuardScope(RedactionGuardScope outerScope)

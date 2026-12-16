@@ -29,6 +29,10 @@ internal struct EvaluationBudget
     // expression already receives the budget by reference.
     private bool _hasRuntimeRedaction;
 
+    // Set only when a predicate rejects an item because a check of its block redacted a value, so a probe that redacts
+    // nothing pays no store.
+    private bool _hasSkippedItem;
+
     private EvaluationBudget(long deadlineTimestamp, int budgetMilliseconds)
     {
         _deadlineOrRemainingStopwatchTicks = deadlineTimestamp;
@@ -72,6 +76,11 @@ internal struct EvaluationBudget
     internal static void MarkRuntimeRedaction(ref EvaluationBudget budget)
     {
         budget._hasRuntimeRedaction = true;
+    }
+
+    internal static void MarkSkippedItem(ref EvaluationBudget budget)
+    {
+        budget._hasSkippedItem = true;
     }
 
     // .NET 6+ keys its process-wide Regex cache, shared with customer code, on the match timeout: each distinct
@@ -191,6 +200,17 @@ internal struct EvaluationBudget
         }
 
         _hasRuntimeRedaction = false;
+        return true;
+    }
+
+    internal bool TakeSkippedItem()
+    {
+        if (!_hasSkippedItem)
+        {
+            return false;
+        }
+
+        _hasSkippedItem = false;
         return true;
     }
 
