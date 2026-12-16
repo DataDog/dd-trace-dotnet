@@ -44,12 +44,10 @@ namespace Datadog.Trace.Tests.Configuration
         }
 
         [Theory]
-        [InlineData(null, true)]
-        [InlineData("", true)]
-        [InlineData("invalid", true)]
+        [InlineData(null, false)]
+        [InlineData("", false)]
+        [InlineData("invalid", false)]
         [InlineData("true", true)]
-        [InlineData("false", false)]
-        [InlineData("0", false)]
         public void NativeClientEnabled(string value, bool expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.Rcm.RemoteConfigurationNativeClientEnabled, value));

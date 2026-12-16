@@ -32,7 +32,7 @@ namespace Datadog.Trace.Security.IntegrationTests.Rcm
         }
     }
 
-    // The managed remote configuration client, the fallback of libdatadog's: same snapshots as AspNetCore5AsmToggleSecurityDefault
+    // The managed client: same snapshots as AspNetCore5AsmToggleSecurityDefault, which uses libdatadog's
     public class AspNetCore5AsmToggleSecurityDefaultManagedClient : AspNetCore5AsmToggle
     {
         public AspNetCore5AsmToggleSecurityDefaultManagedClient(AspNetCoreTestFixture fixture, ITestOutputHelper outputHelper)
@@ -66,10 +66,7 @@ namespace Datadog.Trace.Security.IntegrationTests.Rcm
         {
             _managedClient = managedClient;
             SetEnvironmentVariable(ConfigurationKeys.DebugEnabled, "0");
-            if (managedClient)
-            {
-                SetEnvironmentVariable(ConfigurationKeys.Rcm.RemoteConfigurationNativeClientEnabled, "false");
-            }
+            SetEnvironmentVariable(ConfigurationKeys.Rcm.RemoteConfigurationNativeClientEnabled, managedClient ? "false" : "true");
         }
 
         [SkippableFact]

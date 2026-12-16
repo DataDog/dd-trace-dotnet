@@ -23,9 +23,9 @@ using Datadog.Trace.Vendors.Serilog.Events;
 namespace Datadog.Trace.RemoteConfigurationManagement;
 
 /// <summary>
-/// The managed remote configuration client, used instead of libdatadog's <see cref="LibDatadog.RemoteConfig.NativeRemoteConfigClient"/>
-/// where libdatadog is not available (e.g. on macOS, where it isn't shipped), when libdatadog's client can't be created, or when it is
-/// disabled with <see cref="Configuration.ConfigurationKeys.Rcm.RemoteConfigurationNativeClientEnabled"/>.
+/// The managed remote configuration client: the default, and the fallback when libdatadog's <see cref="LibDatadog.RemoteConfig.NativeRemoteConfigClient"/>,
+/// enabled with <see cref="Configuration.ConfigurationKeys.Rcm.RemoteConfigurationNativeClientEnabled"/>, is not available (e.g. on macOS,
+/// where it isn't shipped) or can't be created.
 /// It does not verify the hashes of the files.
 /// </summary>
 internal sealed class ManagedRemoteConfigClient : IRemoteConfigClient

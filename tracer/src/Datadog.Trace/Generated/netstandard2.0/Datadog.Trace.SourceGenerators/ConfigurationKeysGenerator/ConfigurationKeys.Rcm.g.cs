@@ -33,10 +33,10 @@ internal static partial class ConfigurationKeys
         public const string RemoteConfigurationEnabled = "DD_REMOTE_CONFIGURATION_ENABLED";
 
         /// <summary>
-        /// Selects the remote configuration client: when <c>true</c> (the default), the client of libdatadog is used
-        /// where libdatadog is available, and the managed client elsewhere, e.g. on macOS. When <c>false</c>, the
-        /// managed client is always used. The managed client is also used when the libdatadog client can't be created;
-        /// if it is created but then fails, setting this to <c>false</c> is the remedy. For example, the libdatadog client
+        /// Selects the remote configuration client: when <c>false</c> (the default), the managed client is used. When
+        /// <c>true</c>, the client of libdatadog is used where libdatadog is available, and the managed client elsewhere,
+        /// e.g. on macOS. The managed client is also used when the libdatadog client can't be created;
+        /// if it is created but then fails, remove this setting or set it to <c>false</c>. For example, the libdatadog client
         /// sends its requests through <c>HTTP_PROXY</c> or <c>HTTPS_PROXY</c> when they are set, also to a local agent,
         /// while on .NET Framework the managed client follows the system proxy settings.
         /// </summary>

@@ -29,7 +29,7 @@ namespace Datadog.Trace.RemoteConfigurationManagement
 
             NativeClientEnabled = config
                                  .WithKeys(ConfigurationKeys.Rcm.RemoteConfigurationNativeClientEnabled)
-                                 .AsBool(defaultValue: true);
+                                 .AsBool(defaultValue: false);
         }
 
         public TimeSpan PollInterval { get; }
