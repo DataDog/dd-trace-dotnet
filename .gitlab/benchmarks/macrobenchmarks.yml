@@ -721,6 +721,7 @@ check-slo-breaches:
 generate-slos:
   stage: gate
   tags: ["arch:amd64"]
+  # TODO: bump image pin once bp-analyzer small-n guard (CI_MIN_SAMPLE_SIZE) and --statistic max/min land in DataDog/benchmarking-platform-tools
   image: registry.ddbuild.io/images/benchmarking-platform-tools-ubuntu:7cfba0c4
   when: always
   allow_failure: true

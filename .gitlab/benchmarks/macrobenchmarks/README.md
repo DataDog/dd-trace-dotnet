@@ -17,7 +17,7 @@ On Windows (`*-win`), we make three exceptions:
   the app (~10.7k-11.0k op/s achieved, ~1.2M dropped iterations), so it acts
   like a stress scenario.
 - `high_load` has no `p50` SLOs: Windows timer resolution reports `0.0 ns`.
-- No CPU or RSS SLOs yet: Windows runs do not emit those metrics.
+- No CPU, `rss`, or `max_rss_usage` SLOs yet: Windows runs do not emit those metrics.
 
 ## Layout
 
