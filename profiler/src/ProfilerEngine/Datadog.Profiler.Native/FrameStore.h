@@ -97,6 +97,7 @@ private:
 public:   // global helpers
     static bool GetAssemblyName(ICorProfilerInfo4* pInfo, ModuleID moduleId, std::string& assemblyName);
     // public for tests: decodes one element type from a signature blob and appends its name to builder
+    // returns the next byte to read, or nullptr if the signature is malformed
     PCCOR_SIGNATURE ParseElementType(
         IMetaDataImport* pMDImport,
         PCCOR_SIGNATURE signature,
