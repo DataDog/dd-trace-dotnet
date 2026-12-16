@@ -1,4 +1,4 @@
-// <copyright file="NuGetPackageInspectorTests.cs" company="Datadog">
+// <copyright file="NuGetSupportRangeTests.cs" company="Datadog">
 // Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
@@ -12,7 +12,7 @@ using Xunit;
 
 namespace SupportedVersions.Tests;
 
-public class NuGetPackageInspectorTests
+public class NuGetSupportRangeTests
 {
     [Theory]
     [InlineData("65535.65535.65535", "[2.0.0,)")]
@@ -47,7 +47,7 @@ public class NuGetPackageInspectorTests
     {
         var definition = new InstrumentationSupport.AssemblyRange("Sample", "Sample", new Version(2, 0, 0), Version.Parse(maximum));
         var assemblies = releases.ToDictionary(release => NuGetVersion.Parse(release.Package), release => Version.Parse(release.Assembly));
-        return NuGetPackageInspector.GetSupportRange(
+        return NuGetSupportRange.Resolve(
             "Sample",
             definition,
             assemblies.Keys.OrderBy(version => version).ToArray(),

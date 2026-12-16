@@ -23,8 +23,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="SupportedVersions.Tests" />
-    <Compile Include="../../src/Datadog.Trace/Util/TestingAndPrivateOnlyAttribute.cs" Link="TestingAndPrivateOnlyAttribute.cs" />
-    <Compile Include="../../src/Datadog.Trace/Util/TestingOnlyAttribute.cs" Link="TestingOnlyAttribute.cs" />
   </ItemGroup>
 
   <ItemGroup>
