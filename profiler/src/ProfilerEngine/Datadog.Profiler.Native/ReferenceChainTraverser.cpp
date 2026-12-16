@@ -582,6 +582,11 @@ void ReferenceChainTraverser::DrainTraversalStack()
                 {
                     if (IsValidObjectAddress(refAddr))
                     {
+                        // Use a dedicated flag rather than DD_TEST: DD_TEST is also defined on the
+                        // shared static library linked into the profiler binary (including Release
+                        // builds on Windows and Linux). Scoping edge recording to the test executable's
+                        // own copy of this file avoids linking Test_DirectEdges into the profiler and
+                        // keeps the production/benchmark hot path free of an extra TLS check per ref.
 #ifdef DD_TEST_REFERENCE_EDGES
                         if (Test_DirectEdges != nullptr)
                         {
