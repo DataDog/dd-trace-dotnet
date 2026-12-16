@@ -236,7 +236,7 @@ internal partial class ProbeExpressionParser<T>
     {
         if (Redaction.IsSupportedDictionary(value))
         {
-            return DumpCollection(value, typeof(IDictionary));
+            return DumpCollection(value, name: null);
         }
 
         return IsMicrosoftKeyValueCollection(value.GetType()) ? declaredType.FullName : null;
@@ -430,9 +430,9 @@ internal partial class ProbeExpressionParser<T>
         // snapshot capture supports. Those cheap checks run before the declared type's interface lookup.
         if (depth == 0 &&
             (value is null || Redaction.IsSupportedDictionary(value) || Redaction.IsSupportedCollection(value)) &&
-            (IsTypeSupportIndex(type, out var assignableFrom) || IsGenericDictionaryInterface(type)))
+            (IsTypeSupportIndex(type, out _) || IsGenericDictionaryInterface(type)))
         {
-            return DumpCollection(value, assignableFrom ?? typeof(IDictionary));
+            return DumpCollection(value, name);
         }
 
         if (hasName)
@@ -456,77 +456,59 @@ internal partial class ProbeExpressionParser<T>
                    $"{name}{type?.FullName}";
     }
 
-    private string DumpCollection(object value, Type assignableFrom)
+    private string DumpCollection(object value, string name)
     {
         var sb = StringBuilderCache.Acquire();
         try
         {
+            if (!StringUtil.IsNullOrEmpty(name))
+            {
+                sb.Append(name).Append('=');
+            }
+
             if (value == null)
             {
                 sb.Append("null");
                 return sb.ToString();
             }
 
-            int count = 0;
-            if (assignableFrom == typeof(IList))
-            {
-                sb.Append('[');
-                foreach (var item in (value as IList))
-                {
-                    sb.Append(DumpObject(item, item?.GetType(), null, 1));
-                    if (++count == 3)
-                    {
-                        sb.Append(", ...");
-                        break;
-                    }
+            var dictionaryEnumerator = (value as IDictionary)?.GetEnumerator();
+            var enumerator = dictionaryEnumerator ?? ((IEnumerable)value).GetEnumerator();
+            using var disposable = enumerator as IDisposable;
+            sb.Append(dictionaryEnumerator is null ? '[' : '{');
 
+            // The fourth MoveNext only tells whether there are more than three items, so Current isn't read for it.
+            for (var count = 0; enumerator.MoveNext(); count++)
+            {
+                if (count == 3)
+                {
+                    sb.Append(", ...");
+                    break;
+                }
+
+                if (count > 0)
+                {
                     sb.Append(", ");
                 }
 
-                sb.Append(']');
-                return sb.ToString();
-            }
-            else if (assignableFrom == typeof(IReadOnlyList<>))
-            {
-                sb.Append('[');
-                foreach (var item in (value as IEnumerable))
+                if (dictionaryEnumerator is null)
                 {
+                    var item = enumerator.Current;
                     sb.Append(DumpObject(item, item?.GetType(), null, 1));
-                    if (++count == 3)
-                    {
-                        sb.Append(", ...");
-                        break;
-                    }
-
-                    sb.Append(", ");
                 }
-
-                sb.Append(']');
-                return sb.ToString();
-            }
-            else if (assignableFrom == typeof(IDictionary))
-            {
-                sb.Append('{');
-                foreach (DictionaryEntry entry in (value as IDictionary))
+                else
                 {
+                    // Entry doesn't box the entry the way IEnumerator.Current does.
+                    var entry = dictionaryEnumerator.Entry;
                     sb.Append('[');
                     sb.Append(DumpObject(entry.Key, entry.Key?.GetType(), null, 1));
                     sb.Append(", ");
                     sb.Append(ShouldRedactDictionaryKey(entry.Key) ? RedactedValueDump : DumpObject(entry.Value, entry.Value?.GetType(), null, 1));
                     sb.Append(']');
-                    if (++count == 3)
-                    {
-                        sb.Append(", ...");
-                        break;
-                    }
-
-                    sb.Append(", ");
                 }
-
-                sb.Append('}');
-                return sb.ToString();
             }
 
+            sb.Append(dictionaryEnumerator is null ? ']' : '}');
             return sb.ToString();
         }
         finally
