@@ -10,8 +10,6 @@ using Datadog.Trace.Activity.Handlers;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Telemetry;
-using Datadog.Trace.Telemetry.Metrics;
-using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using FluentAssertions;
 using Moq;
@@ -20,8 +18,6 @@ using SD = System.Diagnostics;
 
 namespace Datadog.Trace.Tests.Activity;
 
-[Collection(nameof(TracerInstanceTestCollection))]
-[TracerRestorer]
 public class ActivityCreatedTelemetryTests
 {
     private const string SourceName = "ActivityCreatedTelemetryTests";
@@ -43,12 +39,14 @@ public class ActivityCreatedTelemetryTests
     public async Task RecordsActivityCreatedOnceWithHandling(HandlerKind handlerKind, string operationName, SD.ActivityIdFormat idFormat, string expectedHandlingTag, string expectedIdTypeTag)
     {
         await using var tracer = TracerHelper.Create(new TracerSettings(), agentWriter: Mock.Of<IAgentWriter>());
-        TracerRestorerAttribute.SetTracer(tracer);
 
         var collector = new MetricsTelemetryCollector(Timeout.InfiniteTimeSpan);
-        var previousMetrics = TelemetryFactory.SetMetricsForTesting(collector);
 
-        IActivityHandler handler = handlerKind == HandlerKind.Ignore ? ActivityHandlersRegister.IgnoreHandler : new DefaultActivityHandler();
+        // Inject the tracer and collector rather than replacing the global instances, so Activities started
+        // by tests running in parallel (e.g. via the global ActivityListener) aren't counted here
+        IActivityHandler handler = handlerKind == HandlerKind.Ignore
+                                       ? new IgnoreActivityHandler(tracer, collector)
+                                       : new DefaultActivityHandler(tracer, collector);
         var activity = new SD.Activity(operationName);
         activity.SetIdFormat(idFormat);
         activity.Start();
@@ -66,7 +64,6 @@ public class ActivityCreatedTelemetryTests
         {
             activity.Stop();
             handler.StopActivity(SourceName, activity);
-            TelemetryFactory.SetMetricsForTesting(previousMetrics);
         }
     }
 }
