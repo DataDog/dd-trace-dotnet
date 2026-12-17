@@ -3363,6 +3363,28 @@ namespace Datadog.Trace.Tests.Debugger
             result.Errors.Should().BeNullOrEmpty();
         }
 
+        [Theory]
+        [InlineData(@"{""ref"":""@exception""}", "System.Exception, constructed-message, ")]
+        [InlineData(@"{""ref"":""ExceptionHolderLocal""}", "_exception={0}, constructed-message, ")]
+        public void ProbeExpressionEvaluator_TemplateDump_DoesNotCallExceptionGetterOverrides(string json, string expectedTemplateFormat)
+        {
+            var exception = new CountingGettersException();
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.Exception = exception;
+            scopeMembers.AddMember(new ScopeMember("ExceptionHolderLocal", typeof(ExceptionHolder), new ExceptionHolder(exception), ScopeMemberKind.Local));
+            var evaluator = CreateEvaluator(
+                templates: [new DebuggerExpression(string.Empty, json, null)],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            exception.GetterCalls.Should().Be(0);
+            result.Template.Should().Be(string.Format(expectedTemplateFormat, typeof(CountingGettersException).FullName));
+        }
+
         [Fact]
         public void ProbeExpressionEvaluator_SpanDecorationDump_RedactsSensitiveObjectFields()
         {
@@ -4316,6 +4338,31 @@ namespace Datadog.Trace.Tests.Debugger
             {
                 _uri = uri;
                 _stackTrace = stackTrace;
+            }
+        }
+
+        private class ExceptionHolder
+        {
+            private readonly Exception _exception;
+
+            public ExceptionHolder(Exception exception)
+            {
+                _exception = exception;
+            }
+        }
+
+        private sealed class CountingGettersException() : Exception("constructed-message")
+        {
+            public int GetterCalls { get; private set; }
+
+            public override string Message => Count("overridden-message");
+
+            public override string StackTrace => Count("overridden-stack-trace");
+
+            private string Count(string value)
+            {
+                GetterCalls++;
+                return value;
             }
         }
 

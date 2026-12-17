@@ -40,7 +40,7 @@ Expressions: (
     var NestedObjectArg = (DebuggerExpressionLanguageTests.TestStruct.NestedObject)scopeMemberArray[20].Value;
     var $dd_el_result = (@exception == null)
         ? "System.Exception"
-        : "System.Exception" + ", " + @exception.Message + ", " + @exception.StackTrace;
+        : ProbeExpressionParser<string>.DumpException("", @exception, "System.Exception");
 
     return $dd_el_result;
 }

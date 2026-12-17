@@ -51,6 +51,8 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         private const int MessageGetterIndex = 0;
 
+        private const int StackTraceGetterIndex = 1;
+
         // Longer names are still checked but never cached, so large customer strings are not retained.
         [TestingAndPrivateOnly]
         internal const int MaxCachedNameLength = 512;
@@ -303,6 +305,11 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal static string? GetExceptionMessage(Exception exception)
         {
             return CanCallExceptionMessage(exception) ? exception.Message : ExceptionMessageField?.GetValue(exception) as string;
+        }
+
+        internal static string? GetExceptionStackTrace(Exception exception)
+        {
+            return CanCallExceptionGetter(exception, StackTraceGetterIndex) ? exception.StackTrace : null;
         }
 
         private static bool CanCallExceptionGetter(Exception exception, int getterIndex)

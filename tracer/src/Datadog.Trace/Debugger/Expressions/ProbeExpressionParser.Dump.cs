@@ -49,6 +49,11 @@ internal partial class ProbeExpressionParser<T>
         return field.IsLiteral ? StaticMemberSafety.GetRawConstantValue(field) : field.GetValue(field.IsStatic ? null : source);
     }
 
+    private static string DumpException(string prefix, Exception exception, string typeName)
+    {
+        return $"{prefix}{typeName}, {Redaction.GetExceptionMessage(exception)}, {Redaction.GetExceptionStackTrace(exception)}";
+    }
+
     private Expression DumpExpression(Expression expression, List<ParameterExpression> scopeMembers)
     {
         if (Redaction.Instance.ShouldRedact(null, expression.Type, out _))
@@ -89,19 +94,12 @@ internal partial class ProbeExpressionParser<T>
 
         if (IsSafeException(expression.Type))
         {
-            // for known Exception types we can assume it's safe to call .Message
-            // whereas the others might have overriden it in a way that could cause side effects
-            var stringConcat = GetMethodByReflection(typeof(string), nameof(string.Concat), new[] { typeof(object[]) });
             var typeNameExpression = Expression.Constant(expression.Type.FullName, typeof(string));
             var exceptionAsString = Expression.Call(
-               stringConcat,
-               Expression.NewArrayInit(
-                   typeof(string),
-                   typeNameExpression,
-                   Expression.Constant(", "),
-                   Expression.Property(expression, nameof(Exception.Message)),
-                   Expression.Constant(", "),
-                   Expression.Property(expression, nameof(Exception.StackTrace))));
+                GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(DumpException), [typeof(string), typeof(Exception), typeof(string)]),
+                Expression.Constant(string.Empty),
+                expression,
+                typeNameExpression);
 
             return Expression.Condition(ifNull, typeNameExpression, exceptionAsString);
         }
@@ -296,7 +294,7 @@ internal partial class ProbeExpressionParser<T>
         {
             return value is not Exception ex
                        ? $"{name}{type?.FullName}"
-                       : $"{name}{ex.GetType().FullName}, {ex.Message}, {ex.StackTrace}";
+                       : DumpException(name, ex, ex.GetType().FullName);
         }
 
         return Redaction.IsValueSafeToCallToString(value) ?
