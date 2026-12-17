@@ -49,40 +49,6 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
         }
 
         /// <summary>
-        /// Creates a deterministic string key from meter tags for grouping.
-        /// Sorts a copy to avoid mutating the original array.
-        /// </summary>
-        private static string JoinMeterTags(KeyValuePair<string, object?>[] tags)
-        {
-            if (tags.Length == 0)
-            {
-                return string.Empty;
-            }
-
-            var copy = new KeyValuePair<string, object?>[tags.Length];
-            Array.Copy(tags, copy, tags.Length);
-            Array.Sort(copy, (a, b) => string.CompareOrdinal(a.Key, b.Key));
-
-            var sb = new StringBuilder();
-            for (int i = 0; i < copy.Length; i++)
-            {
-                if (i > 0)
-                {
-                    sb.Append(';');
-                }
-
-                sb.Append(copy[i].Key).Append('=');
-                if (copy[i].Value is not null)
-                {
-                    // Distinguish typed scope attributes such as int 1 and string "1".
-                    sb.Append(copy[i].Value!.GetType().FullName).Append(':').Append(copy[i].Value);
-                }
-            }
-
-            return sb.ToString();
-        }
-
-        /// <summary>
         /// Returns the temporality the data point was aggregated with, so the exported label always matches the values.
         /// Points are grouped by instrument type, so every point in a group shares the same temporality.
         /// </summary>
@@ -99,12 +65,12 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
             WriteVarInt(writer, data.Length);
             writer.Write(data);
 
-            // Group metrics by meter identity (name + version + tags)
-            var meterGroups = new Dictionary<string, List<MetricPoint>>();
+            // Use the same OTLP attribute identity as measurement grouping, including array contents.
+            var meterGroups = new Dictionary<(string Name, string Version, ulong TagsHash), List<MetricPoint>>();
             for (int i = 0; i < metrics.Count; i++)
             {
                 var metric = metrics[i];
-                var meterKey = $"{metric.MeterName}|{metric.MeterVersion}|{JoinMeterTags(metric.MeterTags)}";
+                var meterKey = (metric.MeterName, metric.MeterVersion, MetricTagsHash.Compute(metric.MeterTags));
 
                 if (!meterGroups.TryGetValue(meterKey, out var meterMetrics))
                 {

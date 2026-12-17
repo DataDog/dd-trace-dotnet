@@ -288,25 +288,57 @@ public class OtlpMetricsSerializerTests
         attributes["server.port"].IntValue.Should().Be(443);
     }
 
-    [Fact]
-    public void MeterScopesWithDifferentAttributeTypesAreNotMerged()
+    [Theory]
+    [MemberData(nameof(MetricTagsHashTests.DistinctAttributeValues), MemberType = typeof(MetricTagsHashTests))]
+    public void MeterScopesWithDistinctAttributeValuesAreNotMerged(object first, object second)
     {
         var settings = TracerSettings.Create(new());
-        var points = new[]
-        {
-            CreatePoint(InstrumentType.Counter, new(), [new("attribute", 1)]),
-            CreatePoint(InstrumentType.Counter, new(), [new("attribute", "1")]),
-        };
-        var exported = MetricsData.Parser.ParseFrom(new OtlpMetricsSerializer(settings).SerializeMetrics(points));
+        var firstPoint = CreatePoint(InstrumentType.Counter, new(), [new("attribute", first)]);
+        var secondPoint = CreatePoint(InstrumentType.Counter, new(), [new("attribute", second)]);
+        firstPoint.SnapshotSum = 10;
+        secondPoint.SnapshotSum = 20;
+
+        var exported = MetricsData.Parser.ParseFrom(new OtlpMetricsSerializer(settings).SerializeMetrics([firstPoint, secondPoint]));
         var scopes = exported.ResourceMetrics.Single().ScopeMetrics;
 
         scopes.Should().HaveCount(2);
-        scopes.Select(s => s.Scope.Attributes.Single().Value.ValueCase).Should().BeEquivalentTo(
-            [AnyValue.ValueOneofCase.IntValue, AnyValue.ValueOneofCase.StringValue]);
-        scopes.Single(s => s.Scope.Attributes.Single().Value.ValueCase == AnyValue.ValueOneofCase.IntValue)
-              .Scope.Attributes.Single().Value.IntValue.Should().Be(1);
-        scopes.Single(s => s.Scope.Attributes.Single().Value.ValueCase == AnyValue.ValueOneofCase.StringValue)
-              .Scope.Attributes.Single().Value.StringValue.Should().Be("1");
+        AssertScope(first, 10);
+        AssertScope(second, 20);
+
+        void AssertScope(object value, double expectedSum)
+        {
+            var expectedAttribute = SerializeAttributes(value).First();
+            var scope = scopes.Single(s => s.Scope.Attributes.Single().Value.Equals(expectedAttribute));
+            scope.Scope.Name.Should().Be("TestMeter");
+            scope.Scope.Version.Should().Be("1.0");
+            scope.Scope.Attributes.Single().Key.Should().Be("attribute");
+            scope.Metrics.Single().Sum.DataPoints.Single().AsDouble.Should().Be(expectedSum);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(MetricTagsHashTests.EquivalentAttributeValues), MemberType = typeof(MetricTagsHashTests))]
+    public void MeterScopesWithEquivalentAttributeValuesAreGroupedRegardlessOfTagOrder(object first, object second)
+    {
+        var settings = TracerSettings.Create(new());
+        KeyValuePair<string, object>[] firstTags = [new("attribute", first), new("region", "test")];
+        KeyValuePair<string, object>[] secondTags = [new("region", "test"), new("attribute", second)];
+        var points = new[]
+        {
+            CreatePoint(InstrumentType.Counter, new(), firstTags),
+            CreatePoint(InstrumentType.Counter, new(), secondTags),
+        };
+        points[0].SnapshotSum = 10;
+        points[1].SnapshotSum = 20;
+
+        var exported = MetricsData.Parser.ParseFrom(new OtlpMetricsSerializer(settings).SerializeMetrics(points));
+        var scope = exported.ResourceMetrics.Single().ScopeMetrics.Should().ContainSingle().Subject;
+
+        scope.Scope.Attributes.Should().HaveCount(2);
+        scope.Scope.Attributes.Single(a => a.Key == "attribute").Value.Should().Be(SerializeAttributes(first).First());
+        scope.Metrics.Single().Sum.DataPoints.Select(p => p.AsDouble).Should().BeEquivalentTo([10d, 20d]);
+        firstTags.Select(t => t.Key).Should().Equal("attribute", "region");
+        secondTags.Select(t => t.Key).Should().Equal("region", "attribute");
     }
 
     private static List<AnyValue> SerializeAttributes(object value)
