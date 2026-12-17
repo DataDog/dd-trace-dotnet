@@ -87,6 +87,7 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
     static const std::string NotResolvedModuleName("NotResolvedModule");
     static const std::string NotResolvedFrame("|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:NotResolvedFrame |fg: |sg:(?)");
     static const std::string UnloadedModuleName("UnloadedModule");
+    static const std::string UnloadedFrame("|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:UnloadedFrame |fg: |sg:(?)");
     static const std::string FakeModuleName("FakeModule");
 
     static const std::string FakeContentionFrame("|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:lock-contention |fg: |sg:(?)");
@@ -152,6 +153,21 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
             return {true, {NotResolvedModuleName, NotResolvedFrame, "", 0}};
         }
 
+        if (functionInfo->IsUnavailable)
+        {
+            return {true, {NotResolvedModuleName, NotResolvedFrame, {}, 0}};
+        }
+        if (functionInfo->IsUnloaded)
+        {
+            return {true, {UnloadedModuleName, UnloadedFrame, {}, 0}};
+        }
+        if (auto text = functionInfo->Snapshot)
+        {
+            auto debug = text->DebugModule && text->DebugMethod && _pDebugInfoStore
+                           ? _pDebugInfoStore->Get(text->DebugModule, text->DebugMethod)
+                           : SymbolDebugInfo{};
+            return {true, {text->ModuleName, text->Frame, debug.File, debug.StartLine, text}};
+        }
         if (functionInfo->FunctionId == ManagedCodeCache::InvalidFunctionId)
         {
             // IP is not in managed ranges (native frame). Return isResolved=false so
@@ -175,6 +191,20 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
     return {true, frameInfo};
 }
 
+
+// Isolate the method/type caches while formatting a JIT-owned ID. The debug
+// store is keyed by module ID and its borrowed source paths cannot escape.
+FrameStore::FrameStore(ICorProfilerInfo4* info) :
+    _pCorProfilerInfo(info), _pDebugInfoStore(nullptr), _pManagedCodeCache(nullptr), _cachedItemsSize(0)
+{
+}
+
+std::shared_ptr<const ManagedFrameText> FrameStore::CaptureFrame(ICorProfilerInfo4* info, FunctionID functionId, ModuleID debugModule, mdMethodDef token)
+{
+    FrameStore temporary(info);
+    auto frame = temporary.GetManagedFrame(functionId);
+    return std::make_shared<ManagedFrameText>(ManagedFrameText{std::string(frame.ModuleName), std::string(frame.Frame), debugModule, token});
+}
 
 FrameInfoView FrameStore::GetManagedFrame(FunctionID functionId)
 {
@@ -265,7 +295,7 @@ FrameInfoView FrameStore::GetManagedFrame(FunctionID functionId)
     builder << " |fg:" << methodGenericParameters;
     builder << " |sg:" << signature;
 
-    auto debugInfo = _pDebugInfoStore->Get(moduleId, mdTokenFunc);
+    auto debugInfo = _pDebugInfoStore ? _pDebugInfoStore->Get(moduleId, mdTokenFunc) : SymbolDebugInfo{};
 
     std::string managedFrame = builder.str();
 
@@ -1079,30 +1109,9 @@ std::string FrameStore::GetMethodSignature(ICorProfilerInfo4* pInfo, IMetaDataIm
     // - fetch each parameter properties to get its name
     // NOTE: in case of non static method, the implicit 'this' parameter is not part of the parameters
     //       neither in the signature nor in the metadata enumeration EnumParams
-    hr = S_OK;
-    HCORENUM hEnum = 0;
-    ULONG paramCount;
-
-    // Note: calling EnumParams with NULL, 0 to get the size does not seem to work
-    //       so rely on the count provided by the blob
-    auto paramDefs = std::make_unique<mdParamDef[]>(argCount);
-    hr = pMetaData->EnumParams(&hEnum, mdTokenFunc, paramDefs.get(), argCount, &paramCount);
-    pMetaData->CloseEnum(hEnum);
-
-    ULONG pos;
-    WCHAR name[260];
-    ULONG length;
-
-    DWORD bIsValueType;
     builder << "(";
-    for (ULONG i = 0;
-         (SUCCEEDED(hr) && (pSigBlob != NULL) && (i < (argCount)));
-         i++)
+    for (ULONG i = 0; pSigBlob != nullptr && i < argCount; i++)
     {
-        // get the parameter name
-        hr = pMetaData->GetParamProps(paramDefs[i], NULL, &pos, name, ARRAY_LEN(name) - 1, &length, &attributes, &bIsValueType, NULL, NULL);
-        // note that we need to convert from WCHAR* to char* for the name
-
         // get the parameter type
         //
         // In case of generic function, get the type details from the runtime and not from the metadata
@@ -1112,9 +1121,11 @@ std::string FrameStore::GetMethodSignature(ICorProfilerInfo4* pInfo, IMetaDataIm
         pSigBlob = ParseElementType(pMetaData, pSigBlob, classTypeArgs, methodTypeArgs.get(), &elementType, parameterBuilder, &parameterTypeToken);
         builder << parameterBuilder.str();
 
-        builder << " ";
-        // convert from UTF16 to UTF8
-        builder << shared::ToString(name);
+        WCHAR name[260] = {};
+        if (TryGetParameterName(pMetaData, mdTokenFunc, i + 1, name))
+        {
+            builder << " " << shared::ToString(name);
+        }
 
         if (i < argCount - 1)
         {
@@ -1431,7 +1442,7 @@ PCCOR_SIGNATURE FrameStore::ParseElementType(IMetaDataImport* pMDImport,
         {
             ULONG n = CorSigUncompressData(signature);
             std::string sTypeName;
-            if (GetTypeName(methodTypeArgs[n], sTypeName))
+            if (methodTypeArgs != nullptr && GetTypeName(methodTypeArgs[n], sTypeName))
             {
                 // this happens when a reference type is passed as generic parameter
                 // --> we prefer to show in the signature the "Txx" name shown in the method name

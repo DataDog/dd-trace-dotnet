@@ -8,8 +8,10 @@
 #include "ManagedCodeCache.h"
 #include "MetricsRegistry.h"
 #include "MockProfilerInfo.h"
+#include "FrameStore.h"
 
 #include <algorithm>
+#include <future>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -122,6 +124,20 @@ protected:
     // Helper: Setup mock for single-range non-dynamic AddFunction (ICorProfilerInfo9 path)
     void SetupMockCodeInfo(FunctionID funcId, uintptr_t start, ULONG32 size) {
         SetupMockCodeInfoV9(funcId, /*rejitId*/ 0, {{start, size}});
+    }
+
+    void RegisterModule(ModuleID moduleId, DWORD flags = COR_PRF_MODULE_COLLECTIBLE) {
+        EXPECT_CALL(*mockProfiler, GetModuleInfo2(moduleId, _, _, _, _, _, _))
+            .WillOnce(DoAll(SetArgPointee<6>(flags), Return(S_OK)));
+        cache->AddModule(moduleId);
+    }
+
+    void SetupMockModule(FunctionID funcId, ModuleID moduleId, DWORD flags = COR_PRF_MODULE_COLLECTIBLE) {
+        RegisterModule(moduleId, flags);
+        EXPECT_CALL(*mockProfiler, GetFunctionInfo2(funcId, _, _, _, _, _, _, _))
+            .WillRepeatedly(DoAll(SetArgPointee<2>(funcId), SetArgPointee<3>(moduleId), SetArgPointee<6>(0), Return(S_OK)));
+        EXPECT_CALL(*mockProfiler, GetClassIDInfo2(funcId, _, _, _, _, _, _))
+            .WillRepeatedly(DoAll(SetArgPointee<1>(moduleId), SetArgPointee<5>(0), Return(S_OK)));
     }
 
     // Helper: Setup ICorProfilerInfo9 for a single native code version made of `infos` code ranges.
@@ -715,6 +731,351 @@ TEST_F(ManagedCodeCacheTest, AddFunction_RegularMethod_IsDynamicFalse) {
     ASSERT_TRUE(info.has_value());
     EXPECT_EQ(testFuncId, info->FunctionId);
     EXPECT_FALSE(info->IsDynamic);
+}
+
+// Test: when a module unloads, its JIT ranges stay in the cache, marked as unloaded (the runtime frees
+// their FunctionID). IsManaged still reports them: the unwinder needs them. A range stored in two pages
+// is marked in both, and the ranges of other modules are not marked.
+TEST_F(ManagedCodeCacheTest, RemoveModule_MarksJitRangesOfTheModuleAsUnloaded) {
+    const ModuleID unloadedModule = 0x1000;
+    const ModuleID otherModule = 0x2000;
+    const FunctionID unloadedFuncId = 0x51;
+    const FunctionID otherFuncId = 0x52;
+    const ULONG32 codeSize = 0x200;
+    // [0x5FF00, 0x600FF] is on pages 5 and 6, [0x60200, 0x603FF] on page 6
+    const uintptr_t unloadedCodeStart = 0x5FF00;
+    const uintptr_t otherCodeStart = 0x60200;
+
+    SetupMockModule(unloadedFuncId, unloadedModule);
+    SetupMockModule(otherFuncId, otherModule);
+    SetupMockCodeInfo(unloadedFuncId, unloadedCodeStart, codeSize);
+    SetupMockCodeInfo(otherFuncId, otherCodeStart, codeSize);
+    cache->AddFunction(unloadedFuncId, /*isDynamic*/ false);
+    cache->AddFunction(otherFuncId, /*isDynamic*/ false);
+
+    cache->RemoveModule(unloadedModule);
+
+    for (const uintptr_t ip : {unloadedCodeStart, unloadedCodeStart + codeSize - 1}) {
+        auto info = cache->GetFunctionInfo(ip);
+        ASSERT_TRUE(info.has_value());
+        EXPECT_TRUE(info->IsUnloaded);
+        EXPECT_TRUE(cache->IsManaged(ip).value_or(false));
+    }
+
+    auto other = cache->GetFunctionInfo(otherCodeStart + 0x10);
+    ASSERT_TRUE(other.has_value());
+    EXPECT_EQ(otherFuncId, other->FunctionId);
+    EXPECT_FALSE(other->IsUnloaded);
+}
+
+// Test: the runtime reuses the memory of an unloaded module. New code at the address of an unloaded
+// range, even with the same FunctionID and ModuleID, replaces that range and is not unloaded.
+TEST_F(ManagedCodeCacheTest, AddFunction_AddressReusedAfterModuleUnload_NewCodeIsNotUnloaded) {
+    const ModuleID moduleId = 0x1000;
+    const FunctionID funcId = 0x61;
+    const uintptr_t codeStart = 0x70000;
+    const ULONG32 codeSize = 0x100;
+
+    SetupMockModule(funcId, moduleId);
+    SetupMockCodeInfo(funcId, codeStart, codeSize);
+    cache->AddFunction(funcId, /*isDynamic*/ false);
+    cache->RemoveModule(moduleId);
+
+    auto unloaded = cache->GetFunctionInfo(codeStart);
+    ASSERT_TRUE(unloaded.has_value());
+    ASSERT_TRUE(unloaded->IsUnloaded);
+
+    RegisterModule(moduleId);
+    SetupMockCodeInfo(funcId, codeStart, codeSize);
+    cache->AddFunction(funcId, /*isDynamic*/ false);
+
+    auto info = cache->GetFunctionInfo(codeStart);
+    ASSERT_TRUE(info.has_value());
+    EXPECT_EQ(funcId, info->FunctionId);
+    EXPECT_FALSE(info->IsUnloaded);
+}
+
+TEST_F(ManagedCodeCacheTest, ReaderCanHoldFrameAcrossUnloadAndReuse) {
+    SetupMockModule(1, 2);
+    SetupMockCodeInfo(1, 0x10000, 64);
+    cache->AddFunction(1, false);
+    FrameStore store(mockProfiler.get(), nullptr, nullptr, cache.get());
+    std::promise<void> acquired, resume;
+    std::weak_ptr<const ManagedFrameText> owner;
+    std::thread reader([&] {
+        auto [resolved, frame] = store.GetFrame(0x10001);
+        owner = frame.Owner;
+        acquired.set_value();
+        resume.get_future().wait();
+        EXPECT_TRUE(resolved);
+        EXPECT_EQ(frame.ModuleName, "Unknown-Assembly");
+        EXPECT_NE(frame.Frame.find("Unknown-Method"), std::string_view::npos);
+    });
+    acquired.get_future().wait();
+    cache->RemoveModule(2);
+    RegisterModule(2);
+    SetupMockCodeInfo(1, 0x10000, 64);
+    cache->AddFunction(1, false);
+    EXPECT_FALSE(owner.expired());
+    EXPECT_NE(owner.lock(), store.GetFrame(0x10001).second.Owner);
+    resume.set_value();
+    reader.join();
+    EXPECT_TRUE(owner.expired());
+}
+
+TEST_F(ManagedCodeCacheTest, InFlightGenericFramePinsOldNameWhileDebugLookupRunsOutsideCacheLocks) {
+    struct DebugStore : IDebugInfoStore {
+        MOCK_METHOD(SymbolDebugInfo, Get, (ModuleID, mdMethodDef), (override));
+        size_t GetMemorySize() const override { return 0; }
+        void LogMemoryBreakdown() const override {}
+    };
+    StrictMock<DebugStore> debug;
+    FrameStore store(mockProfiler.get(), nullptr, &debug, cache.get());
+    RegisterModule(10, 0); // Permanent definition, collectible method argument.
+    RegisterModule(20);
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(1, _, _, _, _, _, _, _))
+        .WillRepeatedly([](FunctionID, COR_PRF_FRAME_INFO, ClassID* type, ModuleID* module, mdToken* token,
+                           ULONG32 n, ULONG32* count, ClassID* args) {
+            if (type) *type = 0;
+            if (module) *module = 10;
+            if (token) *token = 0x06000001;
+            *count = 1;
+            if (n) args[0] = 3;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetClassIDInfo2(3, _, _, _, _, _, _))
+        .WillRepeatedly(DoAll(SetArgPointee<1>(20), SetArgPointee<5>(0), Return(S_OK)));
+    SetupMockCodeInfo(1, 0x10000, 64);
+    cache->AddFunction(1, false);
+    cache->SetFrameNameForTest(0x10000, "|fn:OldGeneric");
+
+    std::promise<void> entered, resume;
+    EXPECT_CALL(debug, Get(10, 0x06000001)).WillOnce([&](auto...) {
+        entered.set_value();
+        resume.get_future().wait();
+        return SymbolDebugInfo{"Host.cs", 42};
+    });
+    auto reader = std::async(std::launch::async, [&] { return store.GetFrame(0x10001); });
+    auto status = entered.get_future().wait_for(std::chrono::seconds(5));
+    if (status != std::future_status::ready) {
+        resume.set_value();
+        FAIL() << "The stable definition was not used for deferred PDB lookup";
+    }
+    cache->RemoveModule(20);
+    EXPECT_TRUE(cache->GetFunctionInfo(0x10001)->IsUnloaded);
+    // Same IP and FunctionID, different collectible definition. No PDB call.
+    SetupMockModule(1, 20);
+    SetupMockCodeInfo(1, 0x10000, 64);
+    cache->AddFunction(1, false);
+    cache->SetFrameNameForTest(0x10000, "|fn:NewBody");
+    resume.set_value();
+    auto [resolved, old] = reader.get();
+    EXPECT_TRUE(resolved);
+    EXPECT_EQ(old.Frame, "|fn:OldGeneric");
+    EXPECT_EQ(old.Filename, "Host.cs");
+    EXPECT_EQ(old.StartLine, 42u);
+    auto current = store.GetFrame(0x10001).second;
+    EXPECT_EQ(current.Frame, "|fn:NewBody");
+    EXPECT_TRUE(current.Filename.empty());
+}
+
+TEST_F(ManagedCodeCacheTest, ReusedIdsAtDifferentAddressDoNotReviveQueuedOldAddress) {
+    SetupMockModule(1, 2);
+    SetupMockCodeInfo(1, 0x10000, 64);
+    cache->AddFunction(1, false);
+    const uintptr_t queuedIp = 0x10001;
+    cache->RemoveModule(2);
+    RegisterModule(2);
+    SetupMockCodeInfo(1, 0x20000, 64);
+    cache->AddFunction(1, false);
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(_, _, _, _, _, _, _, _)).Times(0);
+    FrameStore store(mockProfiler.get(), nullptr, nullptr, cache.get());
+    EXPECT_NE(store.GetFrame(queuedIp).second.Frame.find("|fn:UnloadedFrame "), std::string_view::npos);
+    EXPECT_TRUE(store.GetFrame(0x20001).second.Owner);
+    EXPECT_TRUE(cache->IsManaged(queuedIp).value_or(false));
+}
+
+TEST_F(ManagedCodeCacheTest, FailedJitMetadataIsNeverRetriedOnSampleThread) {
+    SetupMockCodeInfo(1, 0x10000, 64);
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(1, _, _, _, _, _, _, _)).WillOnce(Return(E_FAIL));
+    cache->AddFunction(1, false);
+    FrameStore store(mockProfiler.get(), nullptr, nullptr, cache.get());
+    EXPECT_TRUE(cache->IsManaged(0x10001).value_or(false));
+    auto [resolved, frame] = store.GetFrame(0x10001);
+    EXPECT_TRUE(resolved);
+    EXPECT_EQ(frame.Frame, "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:NotResolvedFrame |fg: |sg:(?)");
+    EXPECT_FALSE(cache->GetFunctionInfo(0x10001)->IsUnloaded);
+}
+
+TEST_F(ManagedCodeCacheTest, PlainNonCollectibleMethodStaysLazy) {
+    RegisterModule(10, 0);
+    SetupMockCodeInfo(1, 0x10000, 64);
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(1, _, _, _, _, _, _, _))
+        .WillOnce(DoAll(SetArgPointee<2>(1), SetArgPointee<3>(10), SetArgPointee<6>(0), Return(S_OK)));
+    EXPECT_CALL(*mockProfiler, GetClassIDInfo2(1, _, _, _, _, _, _))
+        .WillOnce(DoAll(SetArgPointee<1>(10), SetArgPointee<5>(0), Return(S_OK)));
+    cache->AddFunction(1, false);
+    auto info = cache->GetFunctionInfo(0x10001);
+    ASSERT_TRUE(info);
+    EXPECT_FALSE(info->Snapshot);
+    EXPECT_FALSE(info->IsUnloaded);
+    EXPECT_EQ(1u, info->FunctionId);
+}
+
+TEST_F(ManagedCodeCacheTest, SharedGenericWithoutClassIdSurvivesUnrelatedUnloadWithoutClrLookup) {
+    RegisterModule(10, 0);
+    SetupMockCodeInfo(1, 0x10000, 64);
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(1, _, _, _, _, _, _, _))
+        .WillRepeatedly(DoAll(SetArgPointee<2>(0), SetArgPointee<3>(10), SetArgPointee<6>(0), Return(S_OK)));
+    cache->AddFunction(1, false);
+    auto text = cache->GetFunctionInfo(0x10001)->Snapshot;
+    ASSERT_TRUE(text);
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(_, _, _, _, _, _, _, _)).Times(0);
+    cache->RemoveModule(99);
+    FrameStore store(mockProfiler.get(), nullptr, nullptr, cache.get());
+    EXPECT_EQ(store.GetFrame(0x10001).second.Owner, text);
+    cache->RemoveModule(10);
+    EXPECT_TRUE(cache->GetFunctionInfo(0x10001)->IsUnloaded);
+}
+
+TEST_F(ManagedCodeCacheTest, DeepRepeatedArgumentsVisitEachTypeOnceAndRevokeTheLeaf) {
+    RegisterModule(10, 0);
+    RegisterModule(20);
+    SetupMockCodeInfo(1, 0x10000, 64);
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(1, _, _, _, _, _, _, _))
+        .WillRepeatedly(DoAll(SetArgPointee<2>(1), SetArgPointee<3>(10), SetArgPointee<6>(0), Return(S_OK)));
+    // 40 levels of Pair<T,T>. The repeated argument is the same ClassID.
+    EXPECT_CALL(*mockProfiler, GetClassIDInfo2(_, _, _, _, _, _, _))
+        .Times(82) // root classification + 40 count/fill pairs + the leaf
+        .WillRepeatedly([](ClassID id, ModuleID* module, mdTypeDef*, ClassID*, ULONG32 n, ULONG32* count, ClassID* args) {
+            *module = id == 41 ? 20 : 10;
+            *count = id == 41 ? 0 : 2;
+            if (n) args[0] = args[1] = id + 1;
+            return S_OK;
+        });
+    cache->AddFunction(1, false);
+    ASSERT_TRUE(cache->GetFunctionInfo(0x10001)->Snapshot);
+    cache->RemoveModule(20);
+    EXPECT_TRUE(cache->GetFunctionInfo(0x10001)->IsUnloaded);
+}
+
+TEST_F(ManagedCodeCacheTest, FailedArgumentEnumerationDoesNotGuessAnOwnerOrDeferTheId) {
+    SetupMockModule(1, 10, 0);
+    SetupMockCodeInfo(1, 0x10000, 64);
+    EXPECT_CALL(*mockProfiler, GetClassIDInfo2(1, _, _, _, _, _, _))
+        .WillRepeatedly([](ClassID, ModuleID* module, mdTypeDef*, ClassID*, ULONG32 n, ULONG32* count, ClassID*) {
+            *module = 10;
+            *count = 1;
+            return n == 0 ? S_OK : E_FAIL;
+        });
+    cache->AddFunction(1, false);
+    auto text = cache->GetFunctionInfo(0x10001)->Snapshot;
+    ASSERT_TRUE(text);
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(_, _, _, _, _, _, _, _)).Times(0);
+    cache->RemoveModule(20);
+    FrameStore store(mockProfiler.get(), nullptr, nullptr, cache.get());
+    EXPECT_EQ(store.GetFrame(0x10001).second.Owner, text);
+    cache->RemoveModule(10);
+    EXPECT_TRUE(cache->GetFunctionInfo(0x10001)->IsUnloaded);
+}
+
+TEST_F(ManagedCodeCacheTest, CollectibleClassAndMethodArgumentsInvalidateForeignDefinitionsOnly) {
+    constexpr ModuleID core = 10, host = 20, collectible = 30;
+    SetupMockModule(1, core, 0); // List<S>.Add
+    SetupMockModule(2, host, 0); // Host.Generic<S>
+    RegisterModule(collectible);
+    EXPECT_CALL(*mockProfiler, GetClassIDInfo2(1, _, _, _, _, _, _))
+        .WillRepeatedly([](ClassID, ModuleID* module, mdTypeDef*, ClassID*, ULONG32 n, ULONG32* count, ClassID* args) {
+            if (module) *module = 10;
+            *count = 1;
+            if (n) args[0] = 3;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(2, _, _, _, _, _, _, _))
+        .WillRepeatedly([](FunctionID, COR_PRF_FRAME_INFO, ClassID* type, ModuleID* module, mdToken*, ULONG32 n, ULONG32* count, ClassID* args) {
+            if (type) *type = 2;
+            if (module) *module = 20;
+            *count = 1;
+            if (n) args[0] = 3;
+            return S_OK;
+        });
+    EXPECT_CALL(*mockProfiler, GetClassIDInfo2(3, _, _, _, _, _, _))
+        .WillRepeatedly(DoAll(SetArgPointee<1>(collectible), SetArgPointee<5>(0), Return(S_OK)));
+    SetupMockCodeInfoV9(1, 0, {{0x1fff0, 128}, {0x30000, 64}});
+    SetupMockCodeInfo(2, 0x40000, 64);
+    cache->AddFunction(1, false);
+    cache->AddFunction(2, false);
+    cache->RemoveModule(99);
+    EXPECT_FALSE(cache->GetFunctionInfo(0x20000)->IsUnloaded);
+    EXPECT_FALSE(cache->GetFunctionInfo(0x40000)->IsUnloaded);
+    cache->RemoveModule(collectible);
+    for (auto ip : {0x1fff0, 0x20000, 0x30000, 0x40000}) {
+        EXPECT_TRUE(cache->GetFunctionInfo(ip)->IsUnloaded);
+        EXPECT_TRUE(cache->IsManaged(ip).value_or(false));
+    }
+}
+
+TEST_F(ManagedCodeCacheTest, UnloadDoesNotWaitForMetadataAndDelayedPublisherCannotReplaceNewOccupant) {
+    RegisterModule(1);
+    SetupMockCodeInfo(1, 0x30000, 64);
+    std::promise<void> entered, resume;
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(1, _, _, _, _, _, _, _))
+        .WillOnce([&](auto...) {
+            entered.set_value();
+            resume.get_future().wait();
+            return E_FAIL;
+        });
+    std::thread writer([&] { cache->AddFunction(1, false); });
+    entered.get_future().wait();
+    cache->RemoveModule(1);
+    SetupMockModule(2, 1);
+    SetupMockCodeInfo(2, 0x30000, 64);
+    cache->AddFunction(2, false);
+    resume.set_value();
+    writer.join();
+    EXPECT_EQ(cache->GetFunctionInfo(0x30000)->FunctionId, 2u);
+}
+
+TEST_F(ManagedCodeCacheTest, StalledMetadataCannotReplaceRecycledLazyOrDynamicCode) {
+    for (bool success : {true, false}) {
+        for (bool dynamic : {true, false}) {
+            const uintptr_t ip = 0x4fff0 + (success ? 0x20000 : 0) + (dynamic ? 0x40000 : 0);
+            RegisterModule(1);
+            SetupMockCodeInfo(1, ip, 128);
+            std::promise<void> entered, resume;
+            EXPECT_CALL(*mockProfiler, GetClassIDInfo2(1, _, _, _, _, _, _)).Times(0);
+            EXPECT_CALL(*mockProfiler, GetFunctionInfo2(1, _, _, _, _, _, _, _))
+                .WillOnce([&](FunctionID, COR_PRF_FRAME_INFO, ClassID* type, ModuleID* module, mdToken*, ULONG32, ULONG32* count, ClassID*) {
+                    *module = 1;
+                    *type = 1;
+                    *count = 0;
+                    entered.set_value();
+                    resume.get_future().wait();
+                    return success ? S_OK : E_FAIL;
+                });
+            std::thread writer([&] { cache->AddFunction(1, false); });
+            entered.get_future().wait();
+            cache->RemoveModule(1);
+            // Recycle the module ID, with a new occupant on the second page.
+            if (dynamic) {
+                RegisterModule(1, 0);
+                SetupMockCodeInfoV2(2, ip + 32, 64);
+            } else {
+                SetupMockModule(2, 1, 0);
+                SetupMockCodeInfo(2, ip + 32, 64);
+            }
+            cache->AddFunction(2, dynamic);
+            resume.set_value();
+            writer.join();
+            auto current = cache->GetFunctionInfo(ip + 32);
+            ASSERT_TRUE(current);
+            EXPECT_EQ(current->FunctionId, 2u);
+            EXPECT_EQ(current->IsDynamic, dynamic);
+            EXPECT_FALSE(current->Snapshot);
+            EXPECT_FALSE(current->IsUnavailable);
+            cache->RemoveModule(1);
+        }
+    }
 }
 
 // Test: the R2R fallback path (GetFunctionFromIP_Original) uses GetCodeInfo2 (never Info9)
@@ -1614,6 +1975,17 @@ static_assert(offsetof(FakeR2RModuleImage, textSection) ==
 //   Band 4 [400000..499998] (even, isDynamic=false): R2R module functions (even sub-slots have code
 //                                                    ranges; odd sub-slots simulate P/Invoke stubs)
 class LockFreeConcurrentProfilerInfo : public MockProfilerInfo {
+    STDMETHOD(GetFunctionInfo2)(FunctionID, COR_PRF_FRAME_INFO, ClassID* type, ModuleID* module, mdToken*, ULONG32, ULONG32* count, ClassID*) override {
+        *type = 1;
+        *module = 1;
+        *count = 0;
+        return S_OK;
+    }
+    STDMETHOD(GetClassIDInfo2)(ClassID, ModuleID* module, mdTypeDef*, ClassID*, ULONG32, ULONG32* count, ClassID*) override {
+        *module = 1;
+        *count = 0;
+        return S_OK;
+    }
 public:
     static constexpr size_t NumModules = 32;
     static constexpr size_t NumGrowingFunctions = 64;
@@ -1736,6 +2108,10 @@ public:
 
     STDMETHOD(GetModuleInfo2)(ModuleID moduleId, LPCBYTE* ppBaseLoadAddress, ULONG,
                               ULONG*, WCHAR[], AssemblyID*, DWORD* pdwModuleFlags) override {
+        if (moduleId == 1) {
+            *pdwModuleFlags = 0;
+            return S_OK;
+        }
         if (moduleId < BaseModuleId || moduleId >= BaseModuleId + _modules.size()) {
             return E_FAIL;
         }
@@ -1782,6 +2158,7 @@ TEST(ManagedCodeCacheConcurrencyTest, ConcurrentReadersWritersAndModules_NoDataR
     MetricsRegistry metricsRegistry;
     ManagedCodeCache concurrentCache(&profilerInfo, metricsRegistry);
     ASSERT_TRUE(concurrentCache.Initialize());
+    concurrentCache.AddModule(1); // stable JIT owner, independent of the transient R2R images
 
     std::atomic<bool> go{false};
     std::atomic<uint64_t> invariantViolations{0};

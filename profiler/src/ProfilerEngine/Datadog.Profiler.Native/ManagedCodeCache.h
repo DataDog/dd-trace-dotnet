@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -47,6 +48,9 @@ struct CodeRange {
     // true when the range was registered from DynamicMethodJITCompilationFinished
     // (IL stubs, DynamicMethod/LCG)
     bool isDynamic = false;
+    // Never pass this range's FunctionID to the CLR outside the JIT callback.
+    bool useSnapshot = false;
+    bool metadataUnavailable = false;
 
     // For binary search
     bool operator<(const CodeRange& other) const {
@@ -66,6 +70,7 @@ struct ModuleCodeRange {
     UINT_PTR startAddress = 0;
     UINT_PTR endAddress = 0; // Inclusive
     bool isRemoved = false;
+    ModuleID moduleId = 0;
     // For binary search
     bool operator<(const ModuleCodeRange& other) const {
         return startAddress < other.startAddress;
@@ -78,6 +83,15 @@ struct ModuleCodeRange {
 };
 
 class IConfiguration;
+
+struct ManagedFrameText
+{
+    std::string ModuleName;
+    std::string Frame;
+    // Only a noncollectible definition can be used for deferred PDB lookup.
+    ModuleID DebugModule = 0;
+    mdMethodDef DebugMethod = mdMethodDefNil;
+};
 
 // Thread-safe cache for managed code address ranges
 //
@@ -126,6 +140,9 @@ public:
     struct FunctionInfo {
         FunctionID FunctionId;
         bool IsDynamic;
+        bool IsUnloaded = false;
+        std::shared_ptr<const ManagedFrameText> Snapshot = {};
+        bool IsUnavailable = false;
     };
 
     ManagedCodeCache(ICorProfilerInfo9* pProfilerInfo, MetricsRegistry& metricsRegistry);
@@ -221,6 +238,15 @@ public:
     {
         return std::unique_lock<CodeCacheMutex>(_modulesMutex);
     }
+    // Supply mock metadata without implementing the full IMetaDataImport2 interface.
+    void SetFrameNameForTest(UINT_PTR start, std::string frame)
+    {
+        std::unique_lock lock(_modulesMutex);
+        auto& text = _snapshots.at(start).text;
+        auto copy = std::make_shared<ManagedFrameText>(*text);
+        copy->Frame = std::move(frame);
+        text = std::move(copy);
+    }
     size_t GetPageRangeCountForTest(std::uintptr_t ip) const
     {
         uint64_t page = GetPageNumber(static_cast<UINT_PTR>(ip));
@@ -236,7 +262,7 @@ public:
 private:
 #endif
     std::vector<ModuleCodeRange> GetModuleCodeRanges(ModuleID moduleId);
-    void InsertCodeRange(const CodeRange& range);
+    void InsertCodeRange(const CodeRange& range, bool preserveExisting = false);
     static void UpsertCodeRangeInPage(std::vector<CodeRange>& ranges, const CodeRange& range);
     static void RemoveCodeRangesFromPage(std::vector<CodeRange>& ranges, const CodeRange& range);
 
@@ -246,6 +272,30 @@ private:
     PagesMap _pagesMap;
     std::vector<ModuleCodeRange> _modulesCodeRanges;
     mutable CodeCacheMutex _modulesMutex;
+
+    // Protected by _modulesMutex. Only the symbolizer reads these; the
+    // signal handler still sees the original, trivially copyable ranges.
+    struct Snapshot
+    {
+        std::vector<ModuleID> modules;
+        std::shared_ptr<const ManagedFrameText> text;
+    };
+    std::unordered_set<ModuleID> _nonCollectibleModules;
+    // An unrelated unload should not scan every live generic method.
+    std::unordered_set<ModuleID> _snapshotModules;
+    std::unordered_map<UINT_PTR, Snapshot> _snapshots;
+    // Only active callbacks need to remember concurrent unload notifications.
+    // Access to both the list and the recorded IDs is under _modulesMutex.
+    struct PendingJit
+    {
+        explicit PendingJit(ManagedCodeCache& cache);
+        ~PendingJit();
+        ManagedCodeCache& cache;
+        std::unordered_set<ModuleID> unloaded;
+    };
+    std::vector<PendingJit*> _pendingJits;
+    void PublishJit(FunctionID functionId, std::vector<CodeRange>& ranges);
+    std::vector<ModuleID> GetDependencies(FunctionID functionId, ModuleID module, ClassID type, ULONG32 methodArgs);
     
     // Coarse lock ONLY for modifying the map structure itself
     // (adding/removing pages, not modifying page contents)

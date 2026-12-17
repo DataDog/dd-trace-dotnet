@@ -55,6 +55,7 @@ public:
 
 public:
     std::pair<bool, FrameInfoView> GetFrame(uintptr_t instructionPointer) override;
+    static std::shared_ptr<const ManagedFrameText> CaptureFrame(ICorProfilerInfo4* info, FunctionID functionId, ModuleID debugModule, mdMethodDef token);
     bool GetTypeName(ClassID classId, std::string& name) override;
     bool GetTypeName(ClassID classId, std::string_view& name) override;
 
@@ -63,6 +64,7 @@ public:
     void LogMemoryBreakdown() const override;
 
 private:
+    explicit FrameStore(ICorProfilerInfo4* info);
     std::optional<std::pair<HRESULT, FunctionID>> GetFunctionFromIP(uintptr_t instructionPointer);
 
     bool GetFunctionInfo(
@@ -96,6 +98,19 @@ private:
 
 public:   // global helpers
     static bool GetAssemblyName(ICorProfilerInfo4* pInfo, ModuleID moduleId, std::string& assemblyName);
+
+    // Param rows are optional. Look up the signature position (1-based);
+    // sequence zero, if present, describes the return value.
+    template <typename Metadata>
+    static bool TryGetParameterName(Metadata* metadata, mdMethodDef method, ULONG position, WCHAR (&name)[260])
+    {
+        mdParamDef param;
+        ULONG sequence = 0;
+        ULONG length = 0;
+        return metadata->GetParamForMethodIndex(method, position, &param) == S_OK &&
+               metadata->GetParamProps(param, nullptr, &sequence, name, 260, &length, nullptr, nullptr, nullptr, nullptr) == S_OK &&
+               sequence == position && length > 1 && length <= 260 && name[length - 1] == 0;
+    }
     // public for tests: decodes one element type from a signature blob and appends its name to builder
     PCCOR_SIGNATURE ParseElementType(
         IMetaDataImport* pMDImport,
