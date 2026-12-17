@@ -88,8 +88,6 @@ public class SupportedVersionsGeneratorTests : IDisposable
     [Fact]
     public void MergesRangesPerRuntimeWithMatchingEvidence()
     {
-        var library = new SupportedVersionsGenerator.Library("Ocelot", "HttpMessageHandler", Runtimes: null);
-        library.Ranges.UnionWith(["[23.0.0,24.1.0)", "[24.1.0,26.0.0)"]);
         var recorded = new Dictionary<string, SortedSet<Version>>
         {
             ["net7.0"] = [new(23, 0, 0)],
@@ -98,7 +96,9 @@ public class SupportedVersionsGeneratorTests : IDisposable
             ["net10.0"] = [new(23, 0, 0), new(25, 0, 0)],
         };
 
-        SupportedVersionsGenerator.GetVersionGroups(library, recorded).Should().SatisfyRespectively(
+        var groups = SupportedVersionsGenerator.GetVersionGroups(
+            "Ocelot", "HttpMessageHandler", runtimes: null, ["[23.0.0,24.1.0)", "[24.1.0,26.0.0)"], recorded);
+        groups.Should().SatisfyRespectively(
             group => AssertGroup(group, "[23.0.0,24.1.0)", ["23.0.0"], ".NET", ["7.0"]),
             group => AssertGroup(group, "[23.0.0,26.0.0)", ["23.0.0", "24.1.0"], ".NET", ["8.0", "9.0"]),
             group => AssertGroup(group, "[23.0.0,26.0.0)", ["23.0.0", "25.0.0"], ".NET", ["10.0"]));
@@ -111,14 +111,13 @@ public class SupportedVersionsGeneratorTests : IDisposable
     [InlineData("[1.0.0,2.0.0]", "(2.0.0,4.0.0]", "[1.0.0,4.0.0]")]
     public void RespectsGapsAndBoundaryInclusion(string firstRange, string secondRange, string expectedRange)
     {
-        var library = new SupportedVersionsGenerator.Library("Package", "Integration", Runtimes: null);
-        library.Ranges.UnionWith([firstRange, secondRange]);
         var recorded = new Dictionary<string, SortedSet<Version>>
         {
             ["net8.0"] = [new(1, 0, 0), new(3, 0, 0)],
         };
 
-        var group = SupportedVersionsGenerator.GetVersionGroups(library, recorded).Should().ContainSingle().Which;
+        var group = SupportedVersionsGenerator.GetVersionGroups("Package", "Integration", runtimes: null, [firstRange, secondRange], recorded)
+                                              .Should().ContainSingle().Which;
         AssertGroup(group, expectedRange, ["1.0.0", "3.0.0"], ".NET", ["8.0"]);
     }
 

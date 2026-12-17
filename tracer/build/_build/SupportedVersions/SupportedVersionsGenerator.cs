@@ -82,7 +82,11 @@ internal static class SupportedVersionsGenerator
         await coverage.ResolveDefaults();
 
         var output = entries.Values.OrderBy(e => e.IntegrationName, StringComparer.Ordinal).ThenBy(e => e.LibraryName, StringComparer.Ordinal)
-                            .Select(e => new SupportedLibrary(e.LibraryName, e.IntegrationName, true, GetVersionGroups(e, coverage.Get(Key(e.LibraryName, e.IntegrationName)))))
+                            .Select(e => new SupportedLibrary(
+                                e.LibraryName,
+                                e.IntegrationName,
+                                true,
+                                GetVersionGroups(e.LibraryName, e.IntegrationName, e.Runtimes, e.Ranges, coverage.Get(Key(e.LibraryName, e.IntegrationName)))))
                             .Where(l => l.Versions.Count > 0)
                             .ToArray();
         if (output.Length == 0)
@@ -191,28 +195,34 @@ internal static class SupportedVersionsGenerator
         }
     }
 
-    internal static List<SupportedVersion> GetVersionGroups(Library entry, Dictionary<string, SortedSet<Version>> recorded)
+    [TestingAndPrivateOnly]
+    internal static List<SupportedVersion> GetVersionGroups(
+        string libraryName,
+        string integrationName,
+        Runtimes? runtimes,
+        IEnumerable<string> ranges,
+        Dictionary<string, SortedSet<Version>> recorded)
     {
         var coverageByFramework = new Dictionary<string, (List<VersionRange> Ranges, SortedSet<Version> Tested)>();
-        foreach (var rangeText in entry.Ranges)
+        foreach (var rangeText in ranges)
         {
             var range = VersionRange.Parse(rangeText);
-            var tested = entry.Runtimes is null
+            var tested = runtimes is null
                              ? recorded.Select(f => KeyValuePair.Create(f.Key, new SortedSet<Version>(f.Value.Where(v => range.Satisfies(new NuGetVersion(v))))))
                                        .Where(f => f.Value.Count > 0).ToArray()
-                             : recorded.Where(f => IsProvidedInRange(entry.LibraryName, range, f.Key)).ToArray();
+                             : recorded.Where(f => IsProvidedInRange(libraryName, range, f.Key)).ToArray();
             if (tested.Length == 0)
             {
                 // The one-pipeline contract requires tested runtimes for every range and
                 // cannot represent unknown coverage, so omit the range rather than invent evidence.
-                Logger.Information("Omitting {Library}/{Integration} {Range}: no test evidence", entry.LibraryName, entry.IntegrationName, rangeText);
+                Logger.Information("Omitting {Library}/{Integration} {Range}: no test evidence", libraryName, integrationName, rangeText);
                 continue;
             }
 
             foreach (var (framework, versions) in tested)
             {
-                var (ranges, testedVersions) = coverageByFramework.GetOrAdd(framework, static _ => (new List<VersionRange>(), new SortedSet<Version>()));
-                ranges.Add(range);
+                var (supportedRanges, testedVersions) = coverageByFramework.GetOrAdd(framework, static _ => (new List<VersionRange>(), new SortedSet<Version>()));
+                supportedRanges.Add(range);
                 testedVersions.UnionWith(versions);
             }
         }
@@ -274,7 +284,7 @@ internal static class SupportedVersionsGenerator
     private static (string Package, string Integration) Key(string package, string integration) => (package.ToUpperInvariant(), integration);
 
     /// <param name="Runtimes">The runtimes that provide the library, or null for a package.</param>
-    internal sealed record Library(string LibraryName, string IntegrationName, Runtimes? Runtimes)
+    private sealed record Library(string LibraryName, string IntegrationName, Runtimes? Runtimes)
     {
         public SortedSet<string> Ranges { get; } = new(StringComparer.Ordinal);
     }
