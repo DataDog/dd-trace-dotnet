@@ -516,6 +516,7 @@ namespace Datadog.Trace.Tests
 
             span.SetTag(Tags.ErrorMsg, null);
             span.Status.Should().Be(Status.Error);
+            span.GetTag(Tags.ErrorMsg).Should().BeNull();
 
             span.SetStatus(Status.Error, "cleared");
             ispan.Error = false;

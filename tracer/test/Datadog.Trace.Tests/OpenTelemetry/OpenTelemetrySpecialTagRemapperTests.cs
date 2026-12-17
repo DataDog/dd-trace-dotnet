@@ -273,13 +273,15 @@ namespace Datadog.Trace.Tests
         }
 
         [Theory]
-        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Unset, null, null, (int)StatusCode.Unset, null)]
-        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Ok, null, "ignored", (int)StatusCode.Ok, null)]
-        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, null, "activity error", (int)StatusCode.Error, "activity error")]
-        [InlineData(0, "UNSET", null, (int)StatusCode.Unset, null)]
-        [InlineData(0, "OK", null, (int)StatusCode.Ok, null)]
-        [InlineData(0, "ERROR", "otel desc", (int)StatusCode.Error, "otel desc")]
-        public void UpdateSpanFromActivity_MapsStatusAndDescriptionToSpanStatus(int activityStatus, string statusCodeTag, string description, int expectedStatusCode, string expectedDescription)
+        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Unset, null, null, false, (int)StatusCode.Unset, null)]
+        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Ok, null, "ignored", false, (int)StatusCode.Ok, null)]
+        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, null, "activity error", false, (int)StatusCode.Error, "activity error")]
+        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, null, "activity error", true, (int)StatusCode.Error, "activity error")]
+        [InlineData(0, "UNSET", null, false, (int)StatusCode.Unset, null)]
+        [InlineData(0, "OK", null, false, (int)StatusCode.Ok, null)]
+        [InlineData(0, "ERROR", "otel desc", false, (int)StatusCode.Error, "otel desc")]
+        [InlineData(0, "ERROR", "otel desc", true, (int)StatusCode.Error, "otel desc")]
+        public void UpdateSpanFromActivity_MapsStatusAndDescriptionToSpanStatus(int activityStatus, string statusCodeTag, string description, bool openTelemetrySemanticsEnabled, int expectedStatusCode, string expectedDescription)
         {
             var tagObjects = new Dictionary<string, object>();
             if (statusCodeTag is not null)
@@ -292,7 +294,7 @@ namespace Datadog.Trace.Tests
             }
 
             var status = statusCodeTag is null ? new ActivityStatus((Datadog.Trace.Activity.DuckTypes.ActivityStatusCode)activityStatus, description) : default;
-            var span = ApplyActivity5(tagObjects, status);
+            var span = ApplyActivity5(tagObjects, status, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
 
             span.Status.StatusCode.Should().Be((StatusCode)expectedStatusCode);
             span.Status.Description.Should().Be(expectedDescription);
@@ -354,7 +356,7 @@ namespace Datadog.Trace.Tests
             span.Tags.GetTag(Tags.ErrorMsg).Should().Be(isError ? null : expectedMsg);
         }
 
-        private Span ApplyActivity5(Dictionary<string, object> tagObjects, ActivityStatus status, object[] events = null, ActivityKind kind = ActivityKind.Internal)
+        private Span ApplyActivity5(Dictionary<string, object> tagObjects, ActivityStatus status, object[] events = null, ActivityKind kind = ActivityKind.Internal, bool openTelemetrySemanticsEnabled = false)
         {
             var activityMock = new Mock<IActivity5>();
             activityMock.Setup(x => x.Kind).Returns(kind);
@@ -364,9 +366,9 @@ namespace Datadog.Trace.Tests
                 activityMock.Setup(x => x.Events).Returns(events);
             }
 
-            var span = CreateOtelSpan("svc");
+            var span = CreateOtelSpan("svc", openTelemetrySemanticsEnabled);
             using var scope = new Scope(parent: null, span, new AsyncLocalScopeManager(), finishOnClose: true);
-            OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span, in status, openTelemetrySemanticsEnabled: false);
+            OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span, in status, openTelemetrySemanticsEnabled);
             return span;
         }
 
@@ -380,8 +382,8 @@ namespace Datadog.Trace.Tests
             return span;
         }
 
-        private Span CreateOtelSpan(string serviceName = null)
-            => new(_tracer.CreateSpanContext(parent: null, serviceName: serviceName, traceId: new TraceId(0, 1), spanId: 1), DateTimeOffset.UtcNow, new OpenTelemetryTags());
+        private Span CreateOtelSpan(string serviceName = null, bool openTelemetrySemanticsEnabled = false)
+            => new(_tracer.CreateSpanContext(parent: null, serviceName: serviceName, traceId: new TraceId(0, 1), spanId: 1), DateTimeOffset.UtcNow, new OpenTelemetryTags(), openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
 
         private sealed record FakeActivityEvent(string Name, IEnumerable<KeyValuePair<string, object>> Tags, DateTimeOffset Timestamp);
     }
