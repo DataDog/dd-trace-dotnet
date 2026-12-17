@@ -1623,7 +1623,7 @@ public class CoverageBackfillDataStoreTests
             var resultIds = new HashSet<string>();
             var deadline = TimeSpan.FromSeconds(waitForFallback ? 5 : 1);
             var elapsedReads = 0;
-            var readTimer = new Mock<ICoverageReadTimer>(MockBehavior.Strict);
+            var readTimer = new Mock<ICoverageTimer>(MockBehavior.Strict);
             readTimer.SetupGet(p => p.Elapsed).Returns(() => elapsedReads++ == 0 ? deadline - TimeSpan.FromTicks(1) : deadline);
             readTimer.Setup(p => p.Sleep(TimeSpan.FromMilliseconds(10)));
 
@@ -1659,7 +1659,7 @@ public class CoverageBackfillDataStoreTests
             File.WriteAllText(Path.Combine(workspacePath, "Coverlet-first.json"), CreateCoverageIpcResultJson("first-result", CodeCoverageReportSource.Coverlet, 25, false, 4, 1, "first"));
             var results = new List<CodeCoverageAggregationResult>();
             var resultIds = new HashSet<string>();
-            var readTimer = new Mock<ICoverageReadTimer>(MockBehavior.Strict);
+            var readTimer = new Mock<ICoverageTimer>(MockBehavior.Strict);
             readTimer.SetupGet(p => p.Elapsed).Returns(TimeSpan.FromSeconds(1));
 
             CoverageBackfillDataStore.ReadCoverageIpcResultFolder(

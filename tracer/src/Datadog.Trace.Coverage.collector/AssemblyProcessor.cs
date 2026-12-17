@@ -841,7 +841,7 @@ namespace Datadog.Trace.Coverage.Collector
         }
 
         /// <summary>
-        /// Writes the rewritten target assembly while holding the target-path write lock.
+        /// Writes the rewritten target assembly to a staging folder, then replaces the original files while holding the target-path write lock.
         /// </summary>
         /// <param name="assemblyDefinition">The rewritten assembly definition.</param>
         /// <param name="assemblyFilePath">The assembly path to overwrite.</param>
@@ -872,8 +872,7 @@ namespace Datadog.Trace.Coverage.Collector
             }
             else
             {
-                // Taken before the target-path write lock, so a thread waiting here holds no lock that the current
-                // writer may need to read its dependencies.
+                // A thread waiting here holds no path lock, so the current writer can still read the dependencies it resolves.
                 lock (WindowsPdbWriteLock)
                 {
                     WriteStagedTargetAssembly(assemblyDefinition, assemblyFilePath, strongNameKeyBlob, symbolWriterProvider: null, replaceFile, logger);
@@ -883,7 +882,6 @@ namespace Datadog.Trace.Coverage.Collector
 
         private static void WriteStagedTargetAssembly(AssemblyDefinition assemblyDefinition, string assemblyFilePath, byte[]? strongNameKeyBlob, ISymbolWriterProvider? symbolWriterProvider, Action<string, string, string?> replaceFile, ICollectorLogger? logger)
         {
-            using var assemblyLock = CoverageAssemblyPathLock.EnterWrite(assemblyFilePath);
             var targetDirectory = Path.GetDirectoryName(assemblyFilePath) ?? string.Empty;
             var stagingDirectory = Path.Combine(targetDirectory, StagingDirectoryPrefix + Path.GetRandomFileName());
             // File.Replace requires the same volume, and Cecil writes the PDB basename into the assembly.
@@ -897,6 +895,10 @@ namespace Datadog.Trace.Coverage.Collector
 
             try
             {
+                // The staged files belong to this rewrite and only this thread replaces the target, so nothing before the
+                // replacement needs the target-path lock. Cecil reads the target's dependencies through their read locks
+                // while it writes; holding the target's write lock across those reads would also make every thread that
+                // reads this target wait for them, chaining waits along the dependency graph until the lock times out.
                 // Cecil truncates this copy when writing, preserving the original Unix mode bits for publication.
                 File.Copy(assemblyFilePath, stagedAssemblyPath);
                 assemblyDefinition.Write(stagedAssemblyPath, new WriterParameters
@@ -908,7 +910,12 @@ namespace Datadog.Trace.Coverage.Collector
 
                 ValidateStagedAssemblyAndSymbols(stagedAssemblyPath);
 
-                ReplaceTargetFiles(stagedAssemblyPath, stagedSymbolsPath, assemblyFilePath, symbolsPath, assemblyBackupPath, symbolsBackupPath, replaceFile);
+                // Replacing the files must not overlap a read of the same path.
+                using (CoverageAssemblyPathLock.EnterWrite(assemblyFilePath))
+                {
+                    ReplaceTargetFiles(stagedAssemblyPath, stagedSymbolsPath, assemblyFilePath, symbolsPath, assemblyBackupPath, symbolsBackupPath, replaceFile);
+                }
+
                 published = true;
             }
             finally
