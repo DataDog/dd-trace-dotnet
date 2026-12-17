@@ -18,7 +18,8 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal override IEnumerable<MemberInfo> GetFieldsAndProps(
             Type type,
-            object source)
+            object source,
+            SerializationBudget budget)
         {
             var isValueCreatedProp = type.GetProperty("IsValueCreated");
             if (DebuggerSnapshotSerializer.TryGetValue(isValueCreatedProp, source, out var isValueCreated, out var _))

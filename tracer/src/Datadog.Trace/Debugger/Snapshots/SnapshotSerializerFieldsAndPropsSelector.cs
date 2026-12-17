@@ -36,22 +36,29 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal virtual IEnumerable<MemberInfo> GetFieldsAndProps(
             Type type,
-            object source)
+            object source,
+            SerializationBudget budget)
         {
-            return GetAllFields(type).ToArray();
+            return GetAllFields(type, budget).ToArray();
         }
 
         /// <summary>
         /// Gets all fields and auto properties e.g. property with a backing field
         /// </summary>
         /// <param name="type">Object type</param>
+        /// <param name="budget">A copy of the budget: a running copy has the same deadline.</param>
         /// <returns>Collection of fields and auto properties</returns>
-        private static IEnumerable<FieldInfo> GetAllFields(Type type)
+        private static IEnumerable<FieldInfo> GetAllFields(Type type, SerializationBudget budget)
         {
             int depth = 0;
             const int maxBaseClassesToExplore = 10;
             while (depth < maxBaseClassesToExplore && type != null && type != typeof(object))
             {
+                if (budget.TimedOutNow())
+                {
+                    yield break;
+                }
+
                 foreach (var field in type.GetFields(Flags))
                 {
                     yield return field;

@@ -33,10 +33,11 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal override IEnumerable<MemberInfo> GetFieldsAndProps(
             Type type,
-            object source)
+            object source,
+            SerializationBudget budget)
         {
             // Remove the fields declared on System.Exception - they are not interesting.
-            var fields = base.GetFieldsAndProps(type, source)
+            var fields = base.GetFieldsAndProps(type, source, budget)
                              .Where(b => b.DeclaringType != typeof(Exception));
 
             // When Message could run customer code, the serializer doesn't call it, so the message is also read from its

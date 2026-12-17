@@ -339,7 +339,7 @@ namespace Datadog.Trace.Debugger.Snapshots
         private static void WriteFields(object source, Type type, JsonWriter jsonWriter, ref SerializationBudget budget, int currentDepth, bool writeStaticFields, CaptureLimitInfo limitInfo, HashSet<object> collectionsBeingSerialized, ref uint incompleteReasons)
         {
             var selector = SnapshotSerializerFieldsAndPropsSelector.CreateDeepClonerFieldsAndPropsSelector(type);
-            var fields = selector.GetFieldsAndProps(type, source);
+            var fields = selector.GetFieldsAndProps(type, source, budget);
             WriteFieldsInternal(source, jsonWriter, ref budget, currentDepth, fields.Where(f => IsStatic(f) == writeStaticFields), writeStaticFields ? "staticFields" : "fields", limitInfo, collectionsBeingSerialized, ref incompleteReasons);
         }
 
@@ -419,8 +419,9 @@ namespace Datadog.Trace.Debugger.Snapshots
             {
                 WriteNotCapturedReason(jsonWriter, NotCapturedReason.fieldCount, ref incompleteReasons);
             }
-            else if (isTimedOut)
+            else if (isTimedOut || (index == 0 && budget.TimedOutNow()))
             {
+                // With no member written, the selector may have stopped listing members at the deadline.
                 WriteNotCapturedReason(jsonWriter, NotCapturedReason.timeout, ref incompleteReasons);
             }
         }

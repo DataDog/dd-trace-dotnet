@@ -119,6 +119,19 @@ public class DebuggerSnapshotSerializerBudgetTests
         HasReason(incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Timeout).Should().BeTrue();
     }
 
+    [Fact]
+    public void FieldDiscovery_AfterDeadline_StopsAndTheObjectIsStillMarkedTimedOut()
+    {
+        var budget = CreateTestBudget();
+        budget.Value.Resume();
+        budget.Value.Expire();
+
+        SnapshotSerializerFieldsAndPropsSelector.CreateDeepClonerFieldsAndPropsSelector(typeof(Outer)).GetFieldsAndProps(typeof(Outer), new Outer(), budget.Value).Should().BeEmpty();
+
+        var (json, _) = Serialize(new Outer(), typeof(Outer), Limits, fastPathDisabled: false, budget: budget);
+        json.Should().Be("""{"arg":{"type":"Outer","notCapturedReason":"timeout"}}""");
+    }
+
     [Theory]
     [InlineData(false, """{"arg":{"type":"Outer","notCapturedReason":"timeout"}}""")]
     [InlineData(true, """{"arg":{"type":"Outer","isNull":"true"}}""")]

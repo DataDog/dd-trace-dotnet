@@ -19,7 +19,8 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal override IEnumerable<MemberInfo> GetFieldsAndProps(
             Type type,
-            object source)
+            object source,
+            SerializationBudget budget)
         {
             yield return type.GetProperty("Id");
             var statusProp = type.GetProperty("Status");
