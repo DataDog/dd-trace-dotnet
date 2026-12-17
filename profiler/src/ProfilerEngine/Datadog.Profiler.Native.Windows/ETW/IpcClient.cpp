@@ -74,10 +74,16 @@ uint32_t IpcClient::Send(PVOID pBuffer, uint32_t bufferSize)
     return (bufferSize == writtenSize) ? NamedPipesCode::Success : NamedPipesCode::MissingData;
  }
 
-uint32_t IpcClient::Read(PVOID pBuffer, uint32_t bufferSize)
+uint32_t IpcClient::Read(PVOID pBuffer, uint32_t bufferSize, uint32_t* pReadSize)
 {
-    DWORD readSize;
-    if (::ReadFile(_hPipe, pBuffer, bufferSize, &readSize, nullptr))
+    DWORD readSize = 0;
+    BOOL success = ::ReadFile(_hPipe, pBuffer, bufferSize, &readSize, nullptr);
+    if (pReadSize != nullptr)
+    {
+        *pReadSize = readSize;
+    }
+
+    if (success)
     {
         if ((readSize != 0) && (readSize != bufferSize))
         {

@@ -34,11 +34,10 @@ struct IpcHeader
 
     // TODO: do we need blocks larger than 64KB?
     uint16_t Size; // The size of the incoming packet, size = header size + payload size
-    union
-    {
-        uint8_t CommandId;    // The command being sent (TODO: do we need to add a group/set of commands?)
-        uint8_t ResponseCode; // 0x00 in case of success and 0xFF in case of error
-    };
+
+    // The command being sent (TODO: do we need to add a group/set of commands?)
+    // or the response code: 0x00 in case of success and 0xFF in case of error
+    uint8_t CommandIdOrResponseCode;
 };  // size of header = 17 bytes
 
 // predefined headers for responses
@@ -77,15 +76,15 @@ enum class AgentReplyStatus
     Invalid,  // not a valid reply (e.g. missing or incomplete header)
 };
 
-// Interpret the reply of the Agent to a register/unregister command.
-// The reply must be zero-initialized before reading it from the pipe so that a missing reply is seen as invalid.
+// Interpret the reply of the Agent to a register/unregister command, given the number of bytes read from the pipe.
+// A missing or incomplete reply (fewer bytes than the header) is invalid, even if the read bytes look correct.
 // Note: the Size field is not checked because the Agent sets it to 0
-inline AgentReplyStatus GetAgentReplyStatus(const IpcHeader& reply)
+inline AgentReplyStatus GetAgentReplyStatus(const IpcHeader& reply, uint32_t readSize)
 {
-    if (!IsMessageValid(&reply))
+    if ((readSize != sizeof(IpcHeader)) || !IsMessageValid(&reply))
     {
         return AgentReplyStatus::Invalid;
     }
 
-    return (reply.ResponseCode == (uint8_t)ResponseId::OK) ? AgentReplyStatus::Accepted : AgentReplyStatus::Rejected;
+    return (reply.CommandIdOrResponseCode == (uint8_t)ResponseId::OK) ? AgentReplyStatus::Accepted : AgentReplyStatus::Rejected;
 }

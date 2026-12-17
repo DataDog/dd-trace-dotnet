@@ -421,7 +421,7 @@ bool EtwEventsManager::Start()
     _IpcClient = IpcClient::Connect(_logger, pipeName, TimeoutMS);
     if (_IpcClient == nullptr)
     {
-        Log::Error("Impossible to connect to the Datadog Agent named pipe...");
+        Log::Error("Impossible to connect to the Datadog Agent named pipe dedicated to profiling. Try to install the latest version of the Agent.");
         return false;
     }
 
@@ -499,12 +499,14 @@ bool EtwEventsManager::SendRegistrationCommand(bool add)
 
     const char* operation = add ? "registration" : "unregistration";
 
-    // zero-initialized so that an empty reply is not seen as valid
     IpcHeader response = {};
-    code = pClient->Read(&response, sizeof(response));
-    if (code == NamedPipesCode::Success)
+    uint32_t readSize = 0;
+    code = pClient->Read(&response, sizeof(response), &readSize);
+
+    // an incomplete reply is detected by GetAgentReplyStatus based on readSize
+    if ((code == NamedPipesCode::Success) || (code == NamedPipesCode::MissingData))
     {
-        auto status = GetAgentReplyStatus(response);
+        auto status = GetAgentReplyStatus(response, readSize);
         if (status == AgentReplyStatus::Accepted)
         {
             if (add)
@@ -519,13 +521,22 @@ bool EtwEventsManager::SendRegistrationCommand(bool add)
             return true;
         }
 
+        auto responseCode = (uint32_t)response.CommandIdOrResponseCode;
         if (status == AgentReplyStatus::Rejected)
         {
-            Log::Warn("The Datadog Agent rejected the ", operation, " (response code = ", (uint32_t)response.ResponseCode, ")");
+            Log::Warn("The Datadog Agent rejected the ", operation, " (response code = ", responseCode, ")");
+
+            if (add)
+            {
+                // the Agent has rolled back the registration: disconnect now so that Stop() does not send
+                // an unregister command (and wait for its reply)
+                _IpcClient->Disconnect();
+                _IpcClient.reset();
+            }
         }
         else
         {
-            Log::Warn("Invalid reply from the Datadog Agent to the ", operation, " command");
+            Log::Warn("Invalid reply from the Datadog Agent to the ", operation, " command (", readSize, " bytes read, response code = ", responseCode, ")");
         }
     }
     else if (code == NamedPipesCode::NotConnected)
@@ -540,10 +551,6 @@ bool EtwEventsManager::SendRegistrationCommand(bool add)
     {
         // expected when the Agent crashes
         Log::Error("Agent named pipe is broken...");
-    }
-    else if (code == NamedPipesCode::MissingData)
-    {
-        Log::Warn("Incomplete reply from the Datadog Agent to the ", operation, " command");
     }
     else
     {

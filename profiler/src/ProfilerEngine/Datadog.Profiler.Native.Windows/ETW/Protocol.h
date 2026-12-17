@@ -67,20 +67,20 @@ inline void SetupRegistrationCommand(RegistrationProcessMessage& message, uint64
 inline void SetupRegisterCommand(RegistrationProcessMessage& message, uint64_t pid)
 {
     SetupRegistrationCommand(message, pid);
-    message.CommandId = Commands::Register;
+    message.CommandIdOrResponseCode = Commands::Register;
 }
 
 inline void SetupUnregisterCommand(RegistrationProcessMessage& message, uint64_t pid)
 {
     SetupRegistrationCommand(message, pid);
-    message.CommandId = Commands::Unregister;
+    message.CommandIdOrResponseCode = Commands::Unregister;
 }
 
 inline void SetupIsAliveCommand(IpcHeader& message)
 {
     memcpy(message.Magic, &DD_Ipc_Magic_V1, sizeof(DD_Ipc_Magic_V1));
     message.Size = sizeof(IpcHeader);
-    message.CommandId = Commands::IsAlive;
+    message.CommandIdOrResponseCode = Commands::IsAlive;
 }
 
 // the given message will probably be dynamically allocated
@@ -89,5 +89,5 @@ inline void SetupSendEventsCommand(ClrEventsMessage* pMessage, uint16_t size)
 {
     memcpy(pMessage->Magic, &DD_Ipc_Magic_V1, sizeof(DD_Ipc_Magic_V1));
     pMessage->Size = size + sizeof(IpcHeader);
-    pMessage->CommandId = Commands::ClrEvents;
+    pMessage->CommandIdOrResponseCode = Commands::ClrEvents;
 }
