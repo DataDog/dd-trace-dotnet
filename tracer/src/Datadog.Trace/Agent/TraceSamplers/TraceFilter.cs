@@ -164,12 +164,7 @@ internal sealed class TraceFilter
     private static bool MatchesRegexTagFilter(Span span, RegexTagFilter filter)
     {
         var processor = new RegexTagFilterProcessor(filter);
-        span.Tags.EnumerateTags(ref processor, span.OpenTelemetrySemanticsEnabled);
-        if (!processor.Matched && span.Status.Description is { } errorMessage)
-        {
-            processor.Process(new TagItem<string>(Tags.ErrorMsg, errorMessage, default));
-        }
-
+        span.EnumerateTags(ref processor);
         return processor.Matched;
     }
 

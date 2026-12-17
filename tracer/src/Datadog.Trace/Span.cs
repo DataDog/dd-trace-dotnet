@@ -243,6 +243,7 @@ namespace Datadog.Trace
             sb.Append("Duration: ").Append(Duration).AppendLine();
             sb.Append("End: ").AppendLine(StartTime.Add(Duration).ToString("O", CultureInfo.InvariantCulture));
             sb.Append("Error: ").Append(Error).AppendLine();
+            sb.Append("Status: ").Append(Status).AppendLine();
 
             var samplingPriority = Context.TraceContext?.SamplingPriority;
             sb.Append("TraceSamplingPriority: ").AppendLine(SamplingPriorityValues.ToString(samplingPriority) ?? "not set");
@@ -554,6 +555,17 @@ namespace Datadog.Trace
                 Trace.Tags.ErrorMsg => ErrorMessage,
                 _ => Tags.GetTag(key)
             };
+        }
+
+        internal void EnumerateTags<TProcessor>(ref TProcessor processor)
+            where TProcessor : struct, IItemProcessor<string>, IItemProcessor<int>
+        {
+            if (Status.Description is { } errorMessage)
+            {
+                processor.Process(new TagItem<string>(Trace.Tags.ErrorMsg, errorMessage, default));
+            }
+
+            Tags.EnumerateTags(ref processor, OpenTelemetrySemanticsEnabled);
         }
 
         internal void Finish(TimeSpan duration)

@@ -197,7 +197,7 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
     {
         int originalOffset = offset;
 
-        offset += WriteTags(ref bytes, offset, span, tags, tagProcessors);
+        offset += WriteTags(ref bytes, offset, span, tagProcessors);
         offset += WriteMetrics(ref bytes, offset, span, tags, tagProcessors);
 
         return offset - originalOffset;
@@ -205,7 +205,7 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
 
     // TAGS
 
-    private int WriteTags(ref byte[] bytes, int offset, Span span, ITags tags, ITagProcessor[]? tagProcessors)
+    private int WriteTags(ref byte[] bytes, int offset, Span span, ITagProcessor[]? tagProcessors)
     {
         int originalOffset = offset;
         var traceContext = span.Context.TraceContext;
@@ -221,11 +221,7 @@ internal sealed class SpanMessagePackFormatter : IMessagePackFormatter<Span>
 
         // Write span tags
         var tagWriter = new TagWriter(this, tagProcessors, bytes, offset);
-        tags.EnumerateTags(ref tagWriter, span.OpenTelemetrySemanticsEnabled);
-        if (span.Status.Description is { } errorMessage)
-        {
-            tagWriter.Process(new TagItem<string>(Trace.Tags.ErrorMsg, errorMessage, default));
-        }
+        span.EnumerateTags(ref tagWriter);
 
         bytes = tagWriter.Bytes;
         offset = tagWriter.Offset;
