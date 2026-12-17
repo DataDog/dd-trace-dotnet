@@ -487,7 +487,7 @@ internal partial class ProbeExpressionParser<T>
             }
 
             // will return an instance field\property or an UndefinedValue
-            return MemberPathExpression(GetParameterExpression(parameters, ScopeMemberKind.This), constant);
+            return MemberPathExpression(RedactIfRedactedType(GetParameterExpression(parameters, ScopeMemberKind.This), null, constantValue), constant);
         }
         catch (Exception e)
         {
@@ -512,7 +512,7 @@ internal partial class ProbeExpressionParser<T>
 
         try
         {
-            if (Redaction.Instance.ShouldRedact(propertyOrFieldValue, expression.Type, out _))
+            if (Redaction.Instance.ShouldRedact(propertyOrFieldValue, propertyOrField.Type, out _))
             {
                 AddRedactionError($"{expression}.{propertyOrFieldValue}");
                 return RedactedValue();
@@ -553,16 +553,17 @@ internal partial class ProbeExpressionParser<T>
         return _redactedValue ??= Expression.Constant(RedactedValueDump);
     }
 
+    // By reference, so a literal "{redacted}" in an expression is never taken for the placeholder.
     private bool IsRedactedValue(Expression expression)
     {
         return _redactedValue is not null && ReferenceEquals(expression, _redactedValue);
     }
 
-    // Compile-time check: exact for this, arguments and locals (compiled per runtime type), declared type for anything
-    // read from them. @exception is declared as Exception.
+    // Checks the compiled type: the runtime type for this, @return, arguments and locals, and the declared type for anything
+    // read from them and for @exception.
     private Expression RedactIfRedactedType(Expression value, Expression source, string name)
     {
-        if (!Redaction.Instance.IsRedactedType(value.Type))
+        if (!Redaction.Instance.IsRedactedType(value.Type) && !ReferenceEquals(value, _redactedThis))
         {
             return value;
         }

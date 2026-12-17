@@ -11,6 +11,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using Datadog.Trace.Debugger.Helpers;
 using Datadog.Trace.Debugger.Models;
+using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Util;
 using Datadog.Trace.Util.Json;
@@ -48,10 +49,8 @@ internal partial class ProbeExpressionParser<T>
     private ParserContext _parserContext;
     private CaptureLimitInfo? _captureLimitInfo;
     private bool _hasRedaction;
-
-    // Sentinel node for a value redacted at compile time. IsRedactedValue compares it by reference, so a literal
-    // "{redacted}" string in an expression is never mistaken for it.
     private ConstantExpression _redactedValue;
+    private ParameterExpression _redactedThis;
 
     static ProbeExpressionParser()
     {
@@ -619,6 +618,11 @@ internal partial class ProbeExpressionParser<T>
 
         // Add 'this'
         var thisParameterExpression = AddParameterAndVariable(@this, thisType, "this", expressions, scopeMembers);
+        if (Redaction.IsRedactedRuntimeValue(@this.Value, @this.Type ?? thisType))
+        {
+            // `this` is compiled with its runtime type, so check it against its declaring type as the snapshot does.
+            _redactedThis = GetParameterExpression(scopeMembers, ScopeMemberKind.This);
+        }
 
         // add 'return'
         var @return = methodScopeMembers.Return;
@@ -671,7 +675,6 @@ internal partial class ProbeExpressionParser<T>
 
         if (_hasRedaction && typeof(T) == typeof(bool))
         {
-            // A condition that uses a redacted value is false. Its redaction error sets HasConditionError.
             finalExpr = Expression.Constant(false);
         }
 

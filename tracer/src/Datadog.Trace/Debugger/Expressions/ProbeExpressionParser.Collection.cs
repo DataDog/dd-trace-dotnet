@@ -93,11 +93,10 @@ internal partial class ProbeExpressionParser<T>
         }
     }
 
-    // Skips the predicate of an operation over a redacted value by its JSON structure. Parsing it without @it would
-    // add non-redaction errors, stop at the first undefined operand, and leave tokens for the enclosing operator to read.
+    // Parsing the predicate without @it would add non-redaction errors and misalign the reader. The source leaves its
+    // closing tokens unread, so count the arrays they close as ParseTree does.
     private void SkipPredicateOfRedactedSource(JsonTextReader reader)
     {
-        // The source leaves its closing tokens unread. Count the arrays they close, and skip comments, as ParseTree does.
         while (reader.Read())
         {
             if (reader.TokenType == JsonToken.EndObject || IsComment(reader))
@@ -178,7 +177,6 @@ internal partial class ProbeExpressionParser<T>
             ParameterExpression itParameter = Expression.Parameter(itParameterType);
             predicateExpression = ParseTree(reader, parameters, itParameter);
 
-            // A predicate that is itself a redacted value, such as a member of a redacted item, never matches.
             if (IsRedactedValue(predicateExpression))
             {
                 predicateExpression = Expression.Constant(false);
@@ -204,8 +202,8 @@ internal partial class ProbeExpressionParser<T>
         Expression source = null;
         try
         {
-            var sourceDeferredFilterArrayStack = _isBoundedFilterCapture || isDeferredFilterSource ? _arrayStack + 1 : -1;
-            source = ParseTreeOutsideFilterCapture(reader, parameters, itParameter: null, sourceDeferredFilterArrayStack);
+            var deferredFilterSourceArrayStack = _isBoundedFilterCapture || isDeferredFilterSource ? _arrayStack + 1 : -1;
+            source = ParseTreeOutsideFilterCapture(reader, parameters, itParameter: null, deferredFilterSourceArrayStack);
 
             if (source is GotoExpression)
             {
@@ -460,12 +458,6 @@ internal partial class ProbeExpressionParser<T>
             if (IsRedactedValue(source) || IsRedactedValue(indexOrKey))
             {
                 return RedactedValue();
-            }
-
-            var redactedSource = RedactIfRedactedType(source, source, indexOrKey);
-            if (IsRedactedValue(redactedSource))
-            {
-                return redactedSource;
             }
 
             if (!IsTypeSupportIndex(source.Type, out var assignableFrom))

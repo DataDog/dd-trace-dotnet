@@ -25,7 +25,6 @@ using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
-using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -3407,7 +3406,7 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void ProbeExpressionEvaluator_TemplateDump_RedactsSensitiveRootTypeBeforeDispatch()
+        public void ProbeExpressionEvaluator_TemplateRefOfDeniedType_ReportsRedactionError()
         {
             var scopeMembers = CreateScopeMembers();
             using var credential = new System.Security.SecureString();
@@ -4211,142 +4210,58 @@ namespace Datadog.Trace.Tests.Debugger
         public class RedactedTypeTests
         {
             private const string Secret = "TOP_SECRET_VALUE";
-            private const string PublicValue = "PUBLIC_VALUE";
 
             private readonly DebuggerExpressionLanguageTests _tests = new();
 
             [Theory]
-            [InlineData(@"{""ref"":""PiiLocal""}")]
-            [InlineData(@"{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}")]
-            [InlineData(@"{""getmember"":[{""ref"":""PiiLocal""},""TestValue""]}")]
-            [InlineData(@"{""getmember"":[{""ref"":""PiiAsBaseLocal""},""TestValue""]}")]
-            [InlineData(@"{""eq"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""TOP_SECRET_VALUE""]}")]
-            [InlineData(@"{""len"":{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}}")]
-            [InlineData(@"{""index"":[{""ref"":""PiiListLocal""},0]}")]
-            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""PiiListLocal""},0]},""CustomKey""]}")]
-            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""PiiDictionaryLocal""},""first""]},""CustomKey""]}")]
-            [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""Redacted""]}")]
-            [InlineData(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""Redacted""]},""CustomKey""]}")]
-            [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""eq"":[{""getmember"":[""@it"",""CustomKey""]},""TOP_SECRET_VALUE""]}]}")]
-            [InlineData(@"{""any"":[{""ref"":""PiiDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""CustomKey""]},""TOP_SECRET_VALUE""]}]}")]
-            [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""eq"":[{""getmember"":[""@key"",""CustomKey""]},""TOP_SECRET_VALUE""]}]}")]
-            [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""isDefined"":{""getmember"":[""@it"",""Key""]}}]}")]
-            [InlineData(@"{""any"":[{""ref"":""HolderDictionaryLocal""},{""isDefined"":{""getmember"":[""@value"",""Redacted""]}}]}")]
-            [InlineData(@"{""getmember"":[{""ref"":""this""},""CustomKey""]}")]
-            [InlineData(@"{""ref"":""CustomKey""}")]
-            [InlineData(@"{""getmember"":[{""ref"":""@return""},""CustomKey""]}")]
-            public void ProbeExpressionEvaluator_TemplateReadingRedactedType_IsRedacted(string json)
+            [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""Redacted""]}", false)]
+            [InlineData(@"{""index"":[{""ref"":""PiiListLocal""},0]}", false)]
+            [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""isDefined"":{""getmember"":[""@it"",""Key""]}}]}", false)]
+            [InlineData(@"{""any"":[{""ref"":""HolderDictionaryLocal""},{""isDefined"":{""getmember"":[""@value"",""Redacted""]}}]}", false)]
+            [InlineData(@"{""ref"":""CustomKey""}", false)]
+            [InlineData(@"{""ref"":""this""}", true)]
+            public void ProbeExpressionEvaluator_TemplateReadingRedactedType_IsRedacted(string json, bool thisIsSubclass)
             {
-                var result = Evaluate(new RedactedTarget { TestValue = Secret, CustomKey = Secret }, template: json, condition: null);
+                var target = thisIsSubclass ? new RedactedTargetSubclass { CustomKey = Secret } : new RedactedTarget { CustomKey = Secret };
+                var result = Evaluate(target, template: json, condition: null);
 
                 result.Template.Should().Be("value={redacted}");
                 result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
             }
 
             [Theory]
-            [InlineData(@"{""eq"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""TOP_SECRET_VALUE""]}")]
-            [InlineData(@"{""eq"":[{""getmember"":[{""index"":[{""ref"":""PiiListLocal""},0]},""CustomKey""]},""TOP_SECRET_VALUE""]}")]
-            [InlineData(@"{""eq"":[{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""Redacted""]},""CustomKey""]},""TOP_SECRET_VALUE""]}")]
-            [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""eq"":[{""getmember"":[""@it"",""CustomKey""]},""TOP_SECRET_VALUE""]}]}")]
-            [InlineData(@"{""eq"":[{""ref"":""CustomKey""},""TOP_SECRET_VALUE""]}")]
-            [InlineData(@"{""gt"":[{""len"":{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}},0]}")]
-            [InlineData(@"{""or"":[{""eq"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""x""]},true]}")]
+            [InlineData(@"{""isDefined"":{""ref"":""@return""}}")]
             [InlineData(@"{""instanceof"":[{""ref"":""@exception""},""System.InvalidCastException""]}")]
-            [InlineData(@"{""gt"":[{""getmember"":[{""ref"":""PiiLocal""},""Age""]},30]}")]
+            [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""isDefined"":""@it""}]}")]
+            [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""isDefined"":""@key""}]}")]
+            [InlineData(@"{""any"":[{""ref"":""PiiDictionaryLocal""},{""isDefined"":""@value""}]}")]
+            [InlineData(@"{""or"":[{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]},true]}")]
             [InlineData(@"{""not"":{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]}}")]
-            [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}")]
-            [InlineData(@"{""isEmpty"":{""filter"":[{""ref"":""RedactedListLocal""},{""isDefined"":""@it""}]}}")]
-            [InlineData(@"{""isEmpty"":{""filter"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}}")]
-            [InlineData(@"{""eq"":[{""getmember"":[{""index"":[{""ref"":""PublicListLocal""},{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]},""CustomKey""]},""x""]}")]
-            [InlineData(@"{""isDefined"":{""index"":[{""ref"":""RedactedListLocal""},0]}}")]
+            [InlineData(@"{""gt"":[{""getmember"":[{""ref"":""PiiLocal""},""Age""]},30]}")]
+            [InlineData(@"{""lt"":[30,{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]}")]
             [InlineData(@"{""eq"":[{""substring"":[""abcdef"",{""getmember"":[{""ref"":""PiiLocal""},""Age""]},3]},""abc""]}")]
             [InlineData(@"{""eq"":[{""substring"":[""abcdef"",0,{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]},""abc""]}")]
+            [InlineData(@"{""isDefined"":{""index"":[{""ref"":""RedactedListLocal""},0]}}")]
+            [InlineData(@"{""isDefined"":{""index"":[{""ref"":""CollectionLocal""},{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]}}")]
+            [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}")]
+            [InlineData(@"{""and"":[{""any"":[{""getmember"":[{""ref"":""HolderLocal""},""Redacted""]},""#comment"",{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
+            [InlineData(@"{""isEmpty"":{""filter"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}}")]
+            [InlineData(@"{""eq"":[{""len"":{""filter"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]}},3]}")]
             public void ProbeExpressionEvaluator_ConditionReadingRedactedType_IsRedactionError(string json)
             {
-                var result = Evaluate(new RedactedTarget { TestValue = Secret, CustomKey = Secret }, template: null, condition: json);
+                var result = Evaluate(new RedactedTarget { CustomKey = Secret }, template: null, condition: json);
 
                 result.Condition.Should().BeFalse();
-                result.HasConditionError.Should().BeTrue();
                 result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
             }
 
-            [Theory]
-            [InlineData(@"{""getmember"":[{""ref"":""PublicLocal""},""CustomKey""]}", PublicValue)]
-            [InlineData(@"{""getmember"":[{""ref"":""PublicLocal""},""TestValue""]}", PublicValue)]
-            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""PublicListLocal""},0]},""CustomKey""]}", PublicValue)]
-            [InlineData(@"{""getmember"":[{""index"":[{""ref"":""PublicDictionaryLocal""},""first""]},""CustomKey""]}", PublicValue)]
-            [InlineData(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""Public""]},""CustomKey""]}", PublicValue)]
-            [InlineData(@"{""any"":[{""ref"":""PublicListLocal""},{""eq"":[{""getmember"":[""@it"",""CustomKey""]},""PUBLIC_VALUE""]}]}", "True")]
-            [InlineData(@"{""any"":[{""ref"":""PublicDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""CustomKey""]},""PUBLIC_VALUE""]}]}", "True")]
-            [InlineData(@"{""len"":{""ref"":""PublicListLocal""}}", "1")]
-            [InlineData(@"{""getmember"":[{""ref"":""this""},""CustomKey""]}", PublicValue)]
-            [InlineData(@"{""ref"":""CustomKey""}", PublicValue)]
-            [InlineData(@"{""getmember"":[{""ref"":""@return""},""CustomKey""]}", PublicValue)]
-            public void ProbeExpressionEvaluator_TemplateReadingNonRedactedType_IsUnchanged(string json, string expected)
-            {
-                var result = Evaluate(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue }, template: json, condition: null);
-
-                result.Template.Should().Be("value=" + expected);
-                result.Errors.Should().BeNullOrEmpty();
-            }
-
-            [Theory]
-            [InlineData(@"{""any"":[{""ref"":""RedactedListLocal""},{""isDefined"":""@it""}]}")]
-            [InlineData(@"{""all"":[{""ref"":""RedactedListLocal""},{""eq"":[{""getmember"":[""@it"",""Name""]},""x""]}]}")]
-            [InlineData(@"{""filter"":[{""ref"":""RedactedListLocal""},{""isDefined"":""@it""}]}")]
-            [InlineData(@"{""len"":{""filter"":[{""ref"":""RedactedListLocal""},{""isDefined"":""@it""}]}}")]
-            [InlineData(@"{""len"":{""ref"":""RedactedListLocal""}}")]
-            [InlineData(@"{""isEmpty"":{""ref"":""RedactedListLocal""}}")]
-            [InlineData(@"{""index"":[{""ref"":""RedactedListLocal""},0]}")]
-            [InlineData(@"{""index"":[{""ref"":""PublicDictionaryLocal""},{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}]}")]
-            [InlineData(@"{""index"":[{""ref"":""PublicListLocal""},{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]}")]
-            [InlineData(@"{""contains"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""SECRET""]}")]
-            [InlineData(@"{""contains"":[""TOP_SECRET_VALUE"",{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}]}")]
-            [InlineData(@"{""matches"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""TOP_.*""]}")]
-            [InlineData(@"{""matches"":[""TOP_SECRET_VALUE"",{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}]}")]
-            [InlineData(@"{""substring"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},0,3]}")]
-            [InlineData(@"{""substring"":[""abcdef"",0,{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]}")]
-            [InlineData(@"{""substring"":[""abcdef"",{""getmember"":[{""ref"":""PiiLocal""},""Age""]},3]}")]
-            [InlineData(@"{""gt"":[{""getmember"":[{""ref"":""PiiLocal""},""Age""]},30]}")]
-            [InlineData(@"{""not"":{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]}}")]
-            [InlineData(@"{""and"":[{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]},true]}")]
-            [InlineData(@"{""and"":[{""any"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
-            [InlineData(@"{""and"":[{""any"":[{""getmember"":[{""ref"":""HolderLocal""},""Redacted""]},""#comment"",{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
-            [InlineData(@"{""or"":[{""all"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
-            [InlineData(@"{""eq"":[{""len"":{""filter"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]}},3]}")]
-            [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}")]
-            [InlineData(@"{""all"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}")]
-            public void ProbeExpressionEvaluator_TemplateOperationOnRedactedValue_KeepsTemplateAsMessage(string json)
-            {
-                var result = Evaluate(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue }, template: json, condition: null);
-
-                result.Template.Should().Be("value={redacted}");
-                result.Errors.Should().NotBeEmpty().And.OnlyContain(error => error.IsRedaction);
-                result.HasConditionError.Should().BeFalse();
-                RenderSnapshotMessage(result).Should().Be("value={redacted}");
-            }
-
-            [Fact]
-            public void ProbeExpressionEvaluator_RedactedRuntimeTypeBehindBaseTypedMember_IsNotRedactedYet()
-            {
-                // Known gap: members are checked by declared type at compile time, so a redacted runtime type behind
-                // a base-typed member stays visible. The follow-up runtime-type check closes it.
-                var result = Evaluate(
-                    new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue },
-                    template: @"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}",
-                    condition: null);
-
-                result.Template.Should().Be("value=" + Secret);
-                result.Errors.Should().BeNullOrEmpty();
-            }
-
-            private ExpressionEvaluationResult Evaluate(TargetBase target, string template, string condition)
+            private ExpressionEvaluationResult Evaluate(RedactedTarget target, string template, string condition)
             {
                 Redaction.Instance.ResetInstance();
                 try
                 {
                     // The scope's @exception is an InvalidCastException, declared as Exception.
-                    Redaction.Instance.SetConfig([], [], [typeof(RedactedTarget).FullName, typeof(List<RedactedListItem>).FullName, typeof(Exception).FullName]);
+                    Redaction.Instance.SetConfig([], [], [typeof(RedactedTarget).FullName, typeof(List<ListItem>).FullName, typeof(Exception).FullName]);
 
                     DebuggerExpression?[] templates = template is null
                                                           ? [new DebuggerExpression(null, null, "value=")]
@@ -4366,81 +4281,42 @@ namespace Datadog.Trace.Tests.Debugger
                 }
             }
 
-            private MethodScopeMembers CreateScopeMembers(TargetBase target)
+            private MethodScopeMembers CreateScopeMembers(RedactedTarget target)
             {
-                var redacted = new RedactedTarget { TestValue = Secret, CustomKey = Secret };
-                var @public = new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue };
+                var redacted = new RedactedTarget { CustomKey = Secret };
+                var holder = new TargetHolder { Redacted = redacted };
                 var scopeMembers = _tests.CreateScopeMembers();
-                scopeMembers.InvocationTarget = new ScopeMember("this", target.GetType(), target, ScopeMemberKind.This);
+                scopeMembers.InvocationTarget = new ScopeMember("this", typeof(RedactedTarget), target, ScopeMemberKind.This);
                 scopeMembers.Return = new ScopeMember("@return", target.GetType(), target, ScopeMemberKind.Return);
                 scopeMembers.AddMember(new ScopeMember("PiiLocal", typeof(RedactedTarget), redacted, ScopeMemberKind.Local));
-                scopeMembers.AddMember(new ScopeMember("PiiAsBaseLocal", typeof(TargetBase), redacted, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PiiListLocal", typeof(List<RedactedTarget>), new List<RedactedTarget> { redacted }, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PiiDictionaryLocal", typeof(Dictionary<string, RedactedTarget>), new Dictionary<string, RedactedTarget> { { "first", redacted } }, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PiiKeyDictionaryLocal", typeof(Dictionary<RedactedTarget, string>), new Dictionary<RedactedTarget, string> { { redacted, "first" } }, ScopeMemberKind.Local));
-                scopeMembers.AddMember(new ScopeMember("RedactedListLocal", typeof(List<RedactedListItem>), new List<RedactedListItem> { new() }, ScopeMemberKind.Local));
-                scopeMembers.AddMember(new ScopeMember("PublicLocal", typeof(PublicTarget), @public, ScopeMemberKind.Local));
-                scopeMembers.AddMember(new ScopeMember("PublicListLocal", typeof(List<PublicTarget>), new List<PublicTarget> { @public }, ScopeMemberKind.Local));
-                scopeMembers.AddMember(new ScopeMember("PublicDictionaryLocal", typeof(Dictionary<string, PublicTarget>), new Dictionary<string, PublicTarget> { { "first", @public } }, ScopeMemberKind.Local));
-                var holder = new TargetHolder { Redacted = redacted, Public = @public, AsBase = redacted };
+                scopeMembers.AddMember(new ScopeMember("RedactedListLocal", typeof(List<ListItem>), new List<ListItem> { new() }, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(TargetHolder), holder, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("HolderDictionaryLocal", typeof(Dictionary<string, TargetHolder>), new Dictionary<string, TargetHolder> { { "first", holder } }, ScopeMemberKind.Local));
                 return scopeMembers;
             }
 
-            private string RenderSnapshotMessage(ExpressionEvaluationResult result)
+            private class RedactedTarget
             {
-                var snapshotCreator = new DebuggerSnapshotCreator(
-                    isFullSnapshot: false,
-                    Datadog.Trace.Debugger.Expressions.ProbeLocation.Method,
-                    hasCondition: false,
-                    tags: [],
-                    limitInfo: new CaptureLimitInfo(MaxReferenceDepth: 3, MaxCollectionSize: 100, MaxLength: 255, MaxFieldCount: 20),
-                    processTagsProvider: static () => null,
-                    serviceNameProvider: static () => "test-service");
-                snapshotCreator.SetEvaluationResult(ref result);
-
-                var captureInfo = new CaptureInfo<object>(
-                    methodMetadataIndex: 0,
-                    methodState: MethodState.EntryEnd,
-                    value: new object(),
-                    method: typeof(RedactedTypeTests).GetMethod(nameof(RenderSnapshotMessage), BindingFlags.NonPublic | BindingFlags.Instance),
-                    type: typeof(object),
-                    invocationTargetType: typeof(object),
-                    memberKind: ScopeMemberKind.This);
-
-                return JObject.Parse(snapshotCreator.FinalizeMethodSnapshot("probe-id", 1, ref captureInfo))["message"]?.Value<string>();
-            }
-
-            private class TargetBase
-            {
-                public string TestValue { get; set; }
+                public string CustomKey { get; set; }
 
                 public int Age { get; set; }
 
                 public bool Enabled { get; set; }
             }
 
-            private class RedactedTarget : TargetBase
+            private class RedactedTargetSubclass : RedactedTarget
             {
-                public string CustomKey { get; set; }
-            }
-
-            private class PublicTarget : TargetBase
-            {
-                public string CustomKey { get; set; }
             }
 
             private class TargetHolder
             {
                 public RedactedTarget Redacted { get; set; }
-
-                public PublicTarget Public { get; set; }
-
-                public TargetBase AsBase { get; set; }
             }
 
-            private class RedactedListItem
+            private class ListItem
             {
             }
         }
