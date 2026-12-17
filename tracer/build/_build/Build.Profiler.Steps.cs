@@ -596,30 +596,29 @@ partial class Build
             }
 
             CheckClangTidySelection(output.Select(o => o.Text), RootDirectory);
+
+            // A wrong file regex would analyze nothing, or miss a tree, and still give a clean report: fail instead.
+            // run-clang-tidy prints one "clang-tidy ... -p=<build dir> <file>" line per translation unit it analyzes.
+            // Newer versions (LLVM 20) put "[ 1/117][0.2s] " before it, and the binary can be a full path.
+            static void CheckClangTidySelection(IEnumerable<string> output, AbsolutePath rootDirectory)
+            {
+                var clangTidyInvocation = new Regex(@"^(?:\[\s*\d+/\d+\](?:\[[\d.]+s\])?\s+)?(?:\S*/)?clang-tidy(?:-\d+)?\s.*\s-p=\S+\s.*?(?<file>\S+)$");
+                var root = rootDirectory.ToString().TrimEnd('/') + "/";
+                var analyzed = output.Select(l => clangTidyInvocation.Match(l))
+                                     .Where(m => m.Success)
+                                     .Select(m => m.Groups["file"].Value)
+                                     .Distinct()
+                                     .ToList();
+                var trees = new[] { "profiler/src/", "shared/src/native-src/" };
+                var counts = trees.ToDictionary(t => t, t => analyzed.Count(f => f.StartsWith(root + t, StringComparison.Ordinal)));
+                var others = analyzed.Where(f => !trees.Any(t => f.StartsWith(root + t, StringComparison.Ordinal))).ToList();
+                Logger.Information("clang-tidy analyzed {Count} translation units: {Counts}", analyzed.Count, string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}")));
+                if (counts.Values.Any(c => c == 0) || others.Count > 0)
+                {
+                    throw new Exception($"Unexpected clang-tidy selection: {string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}"))}; outside our code: {string.Join(", ", others.Take(5))}");
+                }
+            }
         });
-
-    // A wrong file regex would analyze nothing, or miss a tree, and still give a clean report: fail instead.
-    // run-clang-tidy prints one "clang-tidy ... -p=<build dir> <file>" line per translation unit it analyzes.
-    // Newer versions (LLVM 20) put "[ 1/117][0.2s] " before it, and the binary can be a full path.
-    static readonly Regex ClangTidyInvocation = new(@"^(?:\[\s*\d+/\d+\](?:\[[\d.]+s\])?\s+)?(?:\S*/)?clang-tidy(?:-\d+)?\s.*\s-p=\S+\s.*?(?<file>\S+)$");
-
-    static void CheckClangTidySelection(IEnumerable<string> output, AbsolutePath rootDirectory)
-    {
-        var root = rootDirectory.ToString().TrimEnd('/') + "/";
-        var analyzed = output.Select(l => ClangTidyInvocation.Match(l))
-                             .Where(m => m.Success)
-                             .Select(m => m.Groups["file"].Value)
-                             .Distinct()
-                             .ToList();
-        var trees = new[] { "profiler/src/", "shared/src/native-src/" };
-        var counts = trees.ToDictionary(t => t, t => analyzed.Count(f => f.StartsWith(root + t, StringComparison.Ordinal)));
-        var others = analyzed.Where(f => !trees.Any(t => f.StartsWith(root + t, StringComparison.Ordinal))).ToList();
-        Logger.Information("clang-tidy analyzed {Count} translation units: {Counts}", analyzed.Count, string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}")));
-        if (counts.Values.Any(c => c == 0) || others.Count > 0)
-        {
-            throw new Exception($"Unexpected clang-tidy selection: {string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}"))}; outside our code: {string.Join(", ", others.Take(5))}");
-        }
-    }
 
     Target RunCppCheckProfilerLinux => _ => _
         .Unlisted()
