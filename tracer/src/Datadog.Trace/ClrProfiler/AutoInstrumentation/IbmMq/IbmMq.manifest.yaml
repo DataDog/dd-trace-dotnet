@@ -7,5 +7,6 @@ packages:
 category:
 - messaging.consumer
 - messaging.producer
-systems: []
+systems:
+- ibm.mq
 creation_date: '2023-11-09'
