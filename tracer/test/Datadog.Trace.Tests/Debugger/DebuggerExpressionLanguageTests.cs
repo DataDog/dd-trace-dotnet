@@ -4230,6 +4230,8 @@ namespace Datadog.Trace.Tests.Debugger
             [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""eq"":[{""getmember"":[""@it"",""CustomKey""]},""TOP_SECRET_VALUE""]}]}")]
             [InlineData(@"{""any"":[{""ref"":""PiiDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""CustomKey""]},""TOP_SECRET_VALUE""]}]}")]
             [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""eq"":[{""getmember"":[""@key"",""CustomKey""]},""TOP_SECRET_VALUE""]}]}")]
+            [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""isDefined"":{""getmember"":[""@it"",""Key""]}}]}")]
+            [InlineData(@"{""any"":[{""ref"":""HolderDictionaryLocal""},{""isDefined"":{""getmember"":[""@value"",""Redacted""]}}]}")]
             [InlineData(@"{""getmember"":[{""ref"":""this""},""CustomKey""]}")]
             [InlineData(@"{""ref"":""CustomKey""}")]
             [InlineData(@"{""getmember"":[{""ref"":""@return""},""CustomKey""]}")]
@@ -4249,6 +4251,7 @@ namespace Datadog.Trace.Tests.Debugger
             [InlineData(@"{""eq"":[{""ref"":""CustomKey""},""TOP_SECRET_VALUE""]}")]
             [InlineData(@"{""gt"":[{""len"":{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}},0]}")]
             [InlineData(@"{""or"":[{""eq"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""x""]},true]}")]
+            [InlineData(@"{""instanceof"":[{""ref"":""@exception""},""System.InvalidCastException""]}")]
             public void ProbeExpressionEvaluator_ConditionReadingRedactedType_IsRedactionError(string json)
             {
                 var result = Evaluate(new RedactedTarget { TestValue = Secret, CustomKey = Secret }, template: null, condition: json);
@@ -4287,15 +4290,19 @@ namespace Datadog.Trace.Tests.Debugger
             [InlineData(@"{""isEmpty"":{""ref"":""RedactedListLocal""}}")]
             [InlineData(@"{""index"":[{""ref"":""RedactedListLocal""},0]}")]
             [InlineData(@"{""index"":[{""ref"":""PublicDictionaryLocal""},{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}]}")]
+            [InlineData(@"{""index"":[{""ref"":""PublicListLocal""},{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]}")]
             [InlineData(@"{""contains"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""SECRET""]}")]
             [InlineData(@"{""contains"":[""TOP_SECRET_VALUE"",{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}]}")]
             [InlineData(@"{""matches"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},""TOP_.*""]}")]
+            [InlineData(@"{""matches"":[""TOP_SECRET_VALUE"",{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]}]}")]
             [InlineData(@"{""substring"":[{""getmember"":[{""ref"":""PiiLocal""},""CustomKey""]},0,3]}")]
             [InlineData(@"{""substring"":[""abcdef"",0,{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]}")]
+            [InlineData(@"{""substring"":[""abcdef"",{""getmember"":[{""ref"":""PiiLocal""},""Age""]},3]}")]
             [InlineData(@"{""gt"":[{""getmember"":[{""ref"":""PiiLocal""},""Age""]},30]}")]
             [InlineData(@"{""not"":{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]}}")]
             [InlineData(@"{""and"":[{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]},true]}")]
             [InlineData(@"{""and"":[{""any"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
+            [InlineData(@"{""and"":[{""any"":[{""getmember"":[{""ref"":""HolderLocal""},""Redacted""]},""#comment"",{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
             [InlineData(@"{""or"":[{""all"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
             [InlineData(@"{""eq"":[{""len"":{""filter"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]}},3]}")]
             [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}")]
@@ -4329,7 +4336,8 @@ namespace Datadog.Trace.Tests.Debugger
                 Redaction.Instance.ResetInstance();
                 try
                 {
-                    Redaction.Instance.SetConfig([], [], [typeof(RedactedTarget).FullName, typeof(List<RedactedListItem>).FullName]);
+                    // The scope's @exception is an InvalidCastException, declared as Exception.
+                    Redaction.Instance.SetConfig([], [], [typeof(RedactedTarget).FullName, typeof(List<RedactedListItem>).FullName, typeof(Exception).FullName]);
 
                     DebuggerExpression?[] templates = template is null
                                                           ? [new DebuggerExpression(null, null, "value=")]
@@ -4365,7 +4373,9 @@ namespace Datadog.Trace.Tests.Debugger
                 scopeMembers.AddMember(new ScopeMember("PublicLocal", typeof(PublicTarget), @public, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PublicListLocal", typeof(List<PublicTarget>), new List<PublicTarget> { @public }, ScopeMemberKind.Local));
                 scopeMembers.AddMember(new ScopeMember("PublicDictionaryLocal", typeof(Dictionary<string, PublicTarget>), new Dictionary<string, PublicTarget> { { "first", @public } }, ScopeMemberKind.Local));
-                scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(TargetHolder), new TargetHolder { Redacted = redacted, Public = @public, AsBase = redacted }, ScopeMemberKind.Local));
+                var holder = new TargetHolder { Redacted = redacted, Public = @public, AsBase = redacted };
+                scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(TargetHolder), holder, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("HolderDictionaryLocal", typeof(Dictionary<string, TargetHolder>), new Dictionary<string, TargetHolder> { { "first", holder } }, ScopeMemberKind.Local));
                 return scopeMembers;
             }
 
