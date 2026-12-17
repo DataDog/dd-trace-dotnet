@@ -139,7 +139,15 @@ namespace Datadog.Profiler.IntegrationTests
 
                         server.Write(outBuffer, 0, replySize);
                         server.Flush();
-                        server.WaitForPipeDrain();
+                        try
+                        {
+                            server.WaitForPipeDrain();
+                        }
+                        catch (IOException)
+                        {
+                            // the profiler may have already sent its next command and closed the pipe
+                            // (e.g. after an invalid reply): keep reading what it sent
+                        }
                     }
                 }
 #pragma warning restore CA1416 // Validate platform compatibility
