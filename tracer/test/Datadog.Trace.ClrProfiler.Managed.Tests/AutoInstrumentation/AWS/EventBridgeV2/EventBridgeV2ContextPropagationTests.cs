@@ -3,6 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
+using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Globalization;
@@ -13,6 +14,7 @@ using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.DataStreamsMonitoring;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Sampling;
@@ -68,7 +70,7 @@ public class EventBridgeV2ContextPropagationTests
             Entries = [new FakePutEventsRequestEntry { Detail = "{\"order\":1}" }, new FakePutEventsRequestEntry { Detail = null }],
         };
 
-        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), GetContext(scope));
+        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
 
         foreach (var entry in request.Entries)
         {
@@ -90,7 +92,7 @@ public class EventBridgeV2ContextPropagationTests
             Entries = [new FakePutEventsRequestEntry { Detail = "{\"order\":1}" }],
         };
 
-        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), GetContext(scope));
+        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
 
         AssertCarrier(GetCarrier(request.Entries[0].Detail), scope);
     }
@@ -106,7 +108,7 @@ public class EventBridgeV2ContextPropagationTests
             Entries = [new FakePutEventsRequestEntry { Detail = "{\"order\":1}" }],
         };
 
-        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), GetContext(scope));
+        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
 
         request.Entries[0].Detail.Should().Be("{\"order\":1}");
     }
@@ -120,7 +122,7 @@ public class EventBridgeV2ContextPropagationTests
         var entry = new FakePutRawEventsRequestEntry { Data = originalData, SystemMetadata = new FakeSystemMetadata { ContentType = "application/json" } };
         var request = new FakePutRawEventsRequest { EventBusArn = EventBusArn, Entries = [entry] };
 
-        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), GetContext(scope));
+        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
 
         entry.Data.Should().BeSameAs(originalData);
         entry.Metadata.Should().BeNull();
@@ -138,7 +140,7 @@ public class EventBridgeV2ContextPropagationTests
             Entries = [new FakePutEventsRequestEntry { Detail = largeDetail }, new FakePutEventsRequestEntry { Detail = "{}" }],
         };
 
-        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), GetContext(scope));
+        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
 
         request.Entries[0].Detail.Should().BeSameAs(largeDetail);
         request.Entries[1].Detail.Should().Be("{}");
@@ -153,7 +155,7 @@ public class EventBridgeV2ContextPropagationTests
         var entry = new FakePutRawEventsRequestEntry { Data = originalData, SystemMetadata = new FakeSystemMetadata { ContentType = "application/json" } };
         var request = new FakePutRawEventsRequest { EventBusArn = EventBusArn, Entries = [entry] };
 
-        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), GetContext(scope));
+        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
 
         entry.Data.Should().NotBeSameAs(originalData);
         AssertCarrier(GetCarrier(Encoding.UTF8.GetString(entry.Data.ToArray())), scope);
@@ -180,7 +182,7 @@ public class EventBridgeV2ContextPropagationTests
         };
         var request = new FakePutRawEventsRequest { EventBusArn = EventBusArn, Entries = [entry] };
 
-        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), GetContext(scope));
+        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
 
         entry.Metadata["a"].Should().Be("1");
         AssertCarrier(JObject.Parse(entry.Metadata["datadog"]), scope);
@@ -198,9 +200,136 @@ public class EventBridgeV2ContextPropagationTests
         };
         var request = new FakePutRawEventsRequest { EventBusArn = EventBusArn, Entries = [entry] };
 
-        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), GetContext(scope));
+        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
 
         entry.Metadata.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task PutEvents_WithDsm_AddsPathwayToEveryCarrier()
+    {
+        await using var tracer = GetDsmTracer();
+        using var scope = tracer.StartActiveInternal("test");
+        var request = new FakePutEventsRequest
+        {
+            EventBusArn = EventBusArn,
+            Entries = [new FakePutEventsRequestEntry { DetailType = "order.created", Detail = "{\"order\":1}" }, new FakePutEventsRequestEntry { DetailType = "order.updated", Detail = "{}" }],
+        };
+
+        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
+
+        foreach (var entry in request.Entries)
+        {
+            AssertPathway(GetCarrier(entry.Detail));
+        }
+
+        scope.Span.GetTag("pathway.hash").Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task PutEvents_WhenDsmIsDisabled_DoesNotAddPathway()
+    {
+        await using var tracer = GetTracer(new NameValueCollection { { ConfigurationKeys.DataStreamsMonitoring.Enabled, "false" } });
+        using var scope = tracer.StartActiveInternal("test");
+        var request = new FakePutEventsRequest
+        {
+            EventBusArn = EventBusArn,
+            Entries = [new FakePutEventsRequestEntry { DetailType = "order.created", Detail = "{}" }],
+        };
+
+        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
+
+        GetCarrier(request.Entries[0].Detail).ContainsKey(DataStreamsPropagationHeaders.PropagationKeyBase64).Should().BeFalse();
+        scope.Span.GetTag("pathway.hash").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task PutEvents_WithDsm_SetsCheckpoint_WhenInjectionIsDisabled()
+    {
+        await using var tracer = GetDsmTracer(injectionEnabled: false);
+        using var scope = tracer.StartActiveInternal("test");
+        var request = new FakePutEventsRequest
+        {
+            EventBusArn = EventBusArn,
+            Entries = [new FakePutEventsRequestEntry { DetailType = "order.created", Detail = "{\"order\":1}" }],
+        };
+
+        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
+
+        request.Entries[0].Detail.Should().Be("{\"order\":1}");
+        scope.Span.GetTag("pathway.hash").Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task PutEvents_WithDsm_SetsCheckpoint_WhenSizeLimitIsReached()
+    {
+        await using var tracer = GetDsmTracer();
+        using var scope = tracer.StartActiveInternal("test");
+        var largeDetail = "{\"a\":\"" + new string('x', 1_048_300) + "\"}";
+        var request = new FakePutEventsRequest
+        {
+            EventBusArn = EventBusArn,
+            Entries = [new FakePutEventsRequestEntry { DetailType = "order.created", Detail = largeDetail }],
+        };
+
+        ContextPropagation.InjectIntoPutEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
+
+        request.Entries[0].Detail.Should().BeSameAs(largeDetail);
+        scope.Span.GetTag("pathway.hash").Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task PutRawEvents_WithDsm_WritesPathwayToMetadata_ForNonJsonData()
+    {
+        await using var tracer = GetDsmTracer();
+        using var scope = tracer.StartActiveInternal("test");
+        var entry = new FakePutRawEventsRequestEntry
+        {
+            Data = new MemoryStream(Encoding.UTF8.GetBytes("binary")),
+            SystemMetadata = new FakeSystemMetadata { ContentType = "application/avro" },
+        };
+        var request = new FakePutRawEventsRequest { EventBusArn = EventBusArn, Entries = [entry] };
+
+        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
+
+        AssertPathway(JObject.Parse(entry.Metadata["datadog"]));
+        scope.Span.GetTag("pathway.hash").Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("{\"type\":\"order.created\",\"data\":{}}", "order.created")]
+    [InlineData("{\"data\":{}}", "unknown")]
+    [InlineData("{\"type\":1}", "unknown")]
+    [InlineData("{\"type\":\"\"}", "unknown")]
+    public void GetCloudEventType_ReadsTypeOrReturnsUnknown(string json, string expected)
+    {
+        ContextPropagation.GetCloudEventType(JObject.Parse(json)).Should().Be(expected);
+    }
+
+    [Fact]
+    public void GetCloudEventType_ReturnsUnknown_WhenDataIsNotJson()
+    {
+        ContextPropagation.GetCloudEventType(null).Should().Be("unknown");
+    }
+
+    [Fact]
+    public async Task GetEdgeTags_IncludesBusNameFromArn()
+    {
+        await using var tracer = GetDsmTracer();
+
+        ContextPropagation.GetEdgeTags(tracer.TracerManager.DataStreamsManager, EventBusArn, "order.created").Tags
+            .Should().Equal("direction:out", "exchange:my-bus", "topic:order.created", "type:eventbridge");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-an-arn")]
+    public async Task GetEdgeTags_OmitsExchange_WhenBusNameIsUnknown(string eventBusArn)
+    {
+        await using var tracer = GetDsmTracer();
+
+        ContextPropagation.GetEdgeTags(tracer.TracerManager.DataStreamsManager, eventBusArn, "order.created").Tags
+            .Should().Equal("direction:out", "topic:order.created", "type:eventbridge");
     }
 
     private static async Task PutRawEventsWithMetadata(string contentType, string data)
@@ -211,7 +340,7 @@ public class EventBridgeV2ContextPropagationTests
         var entry = new FakePutRawEventsRequestEntry { Data = originalData, SystemMetadata = new FakeSystemMetadata { ContentType = contentType } };
         var request = new FakePutRawEventsRequest { EventBusArn = EventBusArn, Entries = [entry] };
 
-        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), GetContext(scope));
+        ContextPropagation.InjectIntoPutRawEvents(tracer, request.DuckCast<IAmazonEventBridgeV2PutRequest>(), scope.Span, GetContext(scope));
 
         entry.Data.Should().BeSameAs(originalData);
         AssertCarrier(JObject.Parse(entry.Metadata["datadog"]), scope);
@@ -233,6 +362,20 @@ public class EventBridgeV2ContextPropagationTests
     {
         var settings = new TracerSettings(new NameValueConfigurationSource(config ?? new NameValueCollection()));
         return TracerHelper.Create(settings, new Mock<IAgentWriter>().Object, new Mock<ITraceSampler>().Object);
+    }
+
+    private static ScopedTracer GetDsmTracer(bool injectionEnabled = true)
+        => GetTracer(new NameValueCollection
+        {
+            { ConfigurationKeys.DataStreamsMonitoring.Enabled, "true" },
+            { ConfigurationKeys.Aws.EventBridgeV2InjectDatadogAttributeEnabled, injectionEnabled ? "true" : "false" },
+        });
+
+    private static void AssertPathway(JObject carrier)
+    {
+        var encoded = carrier.Value<string>(DataStreamsPropagationHeaders.PropagationKeyBase64);
+        encoded.Should().NotBeNullOrEmpty();
+        PathwayContextEncoder.Decode(Convert.FromBase64String(encoded!)).Should().NotBeNull();
     }
 
     public class FakePutEventsRequest

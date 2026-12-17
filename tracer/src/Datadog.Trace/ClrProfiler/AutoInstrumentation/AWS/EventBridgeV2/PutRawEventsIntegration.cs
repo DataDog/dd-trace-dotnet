@@ -39,9 +39,9 @@ public sealed class PutRawEventsIntegration
 
         var tracer = Tracer.Instance;
         var scope = AwsEventBridgeV2Common.CreateScope(tracer, AwsEventBridgeV2Common.PutRawEventsOperation, request.EventBusArn, out _);
-        if (scope?.Span.Context is { } context)
+        if (scope?.Span is { } span)
         {
-            ContextPropagation.InjectIntoPutRawEvents(tracer, request, new PropagationContext(context, Baggage.Current));
+            ContextPropagation.InjectIntoPutRawEvents(tracer, request, span, new PropagationContext(span.Context, Baggage.Current));
         }
 
         return new CallTargetState(scope);
