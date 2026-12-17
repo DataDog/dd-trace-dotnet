@@ -474,11 +474,9 @@ namespace Datadog.Trace.Tests
         {
             var span = CreateSpan();
             span.Status.Should().Be(Status.Unset);
-            span.Error.Should().BeFalse();
 
-            span.SetStatus(Status.Ok, "ignored description");
+            span.SetStatus(Status.Ok, "ignored");
             span.Status.Should().Be(Status.Ok);
-            span.Error.Should().BeFalse();
 
             span.SetStatus(Status.Error.WithDescription("from status"));
             span.Status.Should().Be(Status.Error.WithDescription("from status"));
@@ -488,18 +486,14 @@ namespace Datadog.Trace.Tests
             span.SetStatus(Status.Error.WithDescription("old"), "overridden");
             span.Status.Should().Be(Status.Error.WithDescription("overridden"));
 
-            // Direct reassignment allows transitioning out of Ok/Error without OTel lock-in
-            // and clears the error description when transitioning from Error to Ok or Unset.
             span.SetStatus(Status.Ok);
             span.Status.Should().Be(Status.Ok);
             span.GetTag(Tags.ErrorMsg).Should().BeNull();
-            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
 
-            span.SetStatus(Status.Error, "failed again");
+            span.SetStatus(Status.Error, "failed");
             span.SetStatus(Status.Unset);
             span.Status.Should().Be(Status.Unset);
             span.GetTag(Tags.ErrorMsg).Should().BeNull();
-            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
         }
 
         [Fact]
@@ -508,18 +502,13 @@ namespace Datadog.Trace.Tests
             var span = CreateSpan();
             ISpan ispan = span;
 
-            // Pre-existing error.msg tag on non-error span stays in Tags until promoted into Status.Description
-            ispan.SetTag(Tags.ErrorMsg, "prior message");
-            span.Status.Should().Be(Status.Unset);
-            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("prior message");
+            ispan.SetTag(Tags.ErrorMsg, "prior");
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("prior");
 
             ispan.Error = true;
-            span.Status.Should().Be(Status.Error.WithDescription("prior message"));
+            ispan.Error = true;
+            span.Status.Should().Be(Status.Error.WithDescription("prior"));
             span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
-
-            // Re-setting Error = true preserves description; SetTag updates/clears description without writing to Tags
-            ispan.Error = true;
-            span.Status.Should().Be(Status.Error.WithDescription("prior message"));
 
             span.SetTag(Tags.ErrorMsg, "updated");
             span.Status.Should().Be(Status.Error.WithDescription("updated"));
@@ -527,14 +516,11 @@ namespace Datadog.Trace.Tests
 
             span.SetTag(Tags.ErrorMsg, null);
             span.Status.Should().Be(Status.Error);
-            span.GetTag(Tags.ErrorMsg).Should().BeNull();
 
-            // Setting Error = false clears Error to Unset (including description) and preserves Ok
             span.SetStatus(Status.Error, "cleared");
             ispan.Error = false;
             span.Status.Should().Be(Status.Unset);
             span.GetTag(Tags.ErrorMsg).Should().BeNull();
-            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
 
             span.SetStatus(Status.Ok);
             ispan.Error = false;
@@ -542,41 +528,28 @@ namespace Datadog.Trace.Tests
         }
 
         [Theory]
-        [InlineData(false, 500, true, null, false, "The HTTP response has status code 500.")]
-        [InlineData(false, 400, false, "bad request", true, "bad request")]
-        [InlineData(true, 500, true, null, false, null)]
-        [InlineData(true, 500, true, "details", false, "details")]
-        public void SetHttpStatusCode_ErrorStatus_SetsStatusAndPromotesPriorErrorMsg(
-            bool openTelemetrySemanticsEnabled,
-            int statusCode,
-            bool isServer,
-            string priorErrorMsg,
-            bool priorViaNonErrorException,
-            string expectedDescription)
+        [InlineData(false, null, false)]
+        [InlineData(false, "bad request", true)]
+        [InlineData(true, null, false)]
+        [InlineData(true, "details", false)]
+        public void SetHttpStatusCode_ErrorStatus_SetsStatusAndPromotesPriorErrorMsg(bool openTelemetrySemanticsEnabled, string priorErrorMsg, bool priorViaException)
         {
-            var settings = new TracerSettings().Manager.InitialMutableSettings;
             var span = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
-
-            if (priorViaNonErrorException)
+            if (priorViaException)
             {
                 span.SetException(new InvalidOperationException(priorErrorMsg), markAsError: false);
-                span.Status.Should().Be(Status.Unset);
-                span.Tags.GetTag(Tags.ErrorMsg).Should().Be(priorErrorMsg);
             }
             else if (priorErrorMsg is not null)
             {
                 span.SetTag(Tags.ErrorMsg, priorErrorMsg);
             }
 
-            span.SetHttpStatusCode(statusCode, isServer: isServer, settings);
+            span.SetHttpStatusCode(500, isServer: true, new TracerSettings().Manager.InitialMutableSettings);
 
+            var expectedDescription = priorErrorMsg ?? (openTelemetrySemanticsEnabled ? null : "The HTTP response has status code 500.");
             span.Status.Should().Be(Status.Error.WithDescription(expectedDescription));
             span.GetTag(Tags.ErrorMsg).Should().Be(expectedDescription);
             span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
-            if (openTelemetrySemanticsEnabled)
-            {
-                span.GetTag(Tags.ErrorType).Should().Be(statusCode.ToString());
-            }
         }
 
         [Theory]

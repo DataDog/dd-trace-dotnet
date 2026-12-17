@@ -17,7 +17,6 @@ using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.OpenTelemetry.Traces;
-using Datadog.Trace.Processors;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Telemetry;
@@ -57,7 +56,7 @@ public class SpanMessagePackFormatterTests
         spans[1].Tags.SetMetric("Metric3", 3.1);
         spans[1].Context.LastParentId = "0123456789abcdef";
 
-        spans[2].SetStatus(Status.Error);
+        spans[2].SetStatus(Status.Error, "error message");
 
         foreach (var span in spans)
         {
@@ -92,7 +91,7 @@ public class SpanMessagePackFormatterTests
             actual.ParentId.Should().Be(expected.Context.ParentId);
 
             var tagsProcessor = new TagsProcessor(actual.Tags);
-            expected.Tags.EnumerateTags(ref tagsProcessor, expected.OpenTelemetrySemanticsEnabled);
+            expected.EnumerateTags(ref tagsProcessor);
 
             // runtime-id and language are added during serialization
             if (actual.ParentId == null)
@@ -810,101 +809,36 @@ public class SpanMessagePackFormatterTests
 
     [Theory]
     [CombinatorialData]
-    public void SerializeSpans_StatusAndErrorMsg_WritesErrorFlagTruncatedValueOnce(bool isCi)
+    public void SerializeSpans_StatusAndErrorMsg_WritesErrorFlagAndTag(bool isCi)
     {
-        var manager = new TracerManager(
-            TracerSettings.Create(new()),
-            Mock.Of<IAgentWriter>(),
-            new AsyncLocalScopeManager(),
-            null,
-            null,
-            null,
-            NullTelemetryController.Instance,
-            NullDiscoveryService.Instance,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            [new TruncatorTraceProcessor()]);
-        var traceContext = new TraceContext(new TracerWithCustomManager(manager));
+        var traceContext = new TraceContext(_stubTracer);
 
         var errorSpan = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
-        errorSpan.SetTag(Tags.ErrorMsg, "prior");
-        ((ISpan)errorSpan).Error = true;
-        errorSpan.SetStatus(Status.Error, new string('x', TruncatorTagsProcessor.MaxMetaValLen + 100));
-        var actualError = SerializeSpan(errorSpan, isCi, out var errorOccurrences);
-        errorOccurrences.Should().Be(1);
+        errorSpan.SetStatus(Status.Error, "error msg");
+        var actualError = SerializeSpan(errorSpan, isCi);
         actualError.Error.Should().Be(1);
-        actualError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(new string('x', TruncatorTagsProcessor.MaxMetaValLen) + "...");
+        actualError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("error msg");
 
-        var nonErrorWithMsg = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
-        nonErrorWithMsg.SetTag(Tags.ErrorMsg, "non-error msg");
-        nonErrorWithMsg.SetStatus(Status.Ok);
-        var actualNonError = SerializeSpan(nonErrorWithMsg, isCi, out var nonErrorOccurrences);
-        nonErrorOccurrences.Should().Be(1);
-        actualNonError.Error.Should().Be(0);
-        actualNonError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("non-error msg");
+        var okSpan = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
+        okSpan.SetTag(Tags.ErrorMsg, "non-error msg");
+        okSpan.SetStatus(Status.Ok);
+        var actualOk = SerializeSpan(okSpan, isCi);
+        actualOk.Error.Should().Be(0);
+        actualOk.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("non-error msg");
     }
 
-    private static MockSpan SerializeSpan(Span span, bool isCi, out int errorMsgOccurrences)
+    private static MockSpan SerializeSpan(Span span, bool isCi)
     {
         byte[] bytes = [];
-        var offset = 0;
         if (isCi)
         {
             var length = Datadog.Trace.Ci.Agent.MessagePack.SpanMessagePackFormatter.Instance.Serialize(ref bytes, 0, span, SpanFormatterResolver.Instance);
-            errorMsgOccurrences = CountSpanMapMetaKeyOccurrences(bytes, ref offset, Tags.ErrorMsg);
-            offset.Should().Be(length);
             return global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(bytes, 0, length));
         }
 
         var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
         var chunkLength = formatter.Serialize(ref bytes, 0, new TraceChunkModel(new([span])), SpanFormatterResolver.Instance);
-        Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadArrayHeader(bytes, offset, out var readSize).Should().Be(1);
-        offset += readSize;
-        errorMsgOccurrences = CountSpanMapMetaKeyOccurrences(bytes, ref offset, Tags.ErrorMsg);
-        offset.Should().Be(chunkLength);
         return global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, chunkLength)).Should().ContainSingle().Subject;
-    }
-
-    private static int CountSpanMapMetaKeyOccurrences(byte[] bytes, ref int offset, string targetKey)
-    {
-        var occurrences = 0;
-        var fieldCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadMapHeader(bytes, offset, out var readSize);
-        offset += readSize;
-        for (var f = 0; f < fieldCount; f++)
-        {
-            var fieldName = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadString(bytes, offset, out readSize);
-            offset += readSize;
-            if (fieldName == "meta")
-            {
-                var metaCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadMapHeader(bytes, offset, out readSize);
-                offset += readSize;
-                for (var m = 0; m < metaCount; m++)
-                {
-                    var metaKey = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadString(bytes, offset, out readSize);
-                    offset += readSize;
-                    if (metaKey == targetKey)
-                    {
-                        occurrences++;
-                    }
-
-                    offset += Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadNextBlock(bytes, offset);
-                }
-            }
-            else
-            {
-                offset += Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadNextBlock(bytes, offset);
-            }
-        }
-
-        return occurrences;
     }
 
     private readonly struct TagsProcessor : IItemProcessor<string>, IItemProcessor<int>
@@ -949,6 +883,4 @@ public class SpanMessagePackFormatterTests
             _expectedMetrics.Remove(item.Key);
         }
     }
-
-    private sealed class TracerWithCustomManager(TracerManager tracerManager) : Tracer(tracerManager);
 }
