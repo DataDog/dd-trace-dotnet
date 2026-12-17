@@ -197,16 +197,11 @@ namespace Datadog.Trace
         /// <param name="description">Optional error description (only applied when status is <see cref="StatusCode.Error"/>).</param>
         internal void SetStatus(Status status, string description = null)
         {
-            var previousDescription = Status.Description;
             Status = description is not null ? status.WithDescription(description) : status;
 
             if (Status.StatusCode == StatusCode.Error)
             {
                 Tags.SetTag(Trace.Tags.ErrorMsg, null);
-            }
-            else if (!OpenTelemetrySemanticsEnabled && previousDescription is not null)
-            {
-                Tags.SetTag(Trace.Tags.ErrorMsg, previousDescription);
             }
         }
 

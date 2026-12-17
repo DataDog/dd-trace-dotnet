@@ -469,11 +469,10 @@ namespace Datadog.Trace.Tests
             span.SpanEvents.Should().ContainSingle();
         }
 
-        [Theory]
-        [CombinatorialData]
-        public void SetStatus_DirectAssignmentAndDescriptionSemantics(bool openTelemetrySemanticsEnabled)
+        [Fact]
+        public void SetStatus_DirectAssignmentAndDescriptionSemantics()
         {
-            var span = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+            var span = CreateSpan();
             span.Status.Should().Be(Status.Unset);
             span.Error.Should().BeFalse();
 
@@ -489,18 +488,18 @@ namespace Datadog.Trace.Tests
             span.SetStatus(Status.Error.WithDescription("old"), "overridden");
             span.Status.Should().Be(Status.Error.WithDescription("overridden"));
 
-            // Direct reassignment allows transitioning out of Ok/Error without OTel lock-in;
-            // clearing Error preserves the previous description in Tags.ErrorMsg only under Datadog semantics.
+            // Direct reassignment allows transitioning out of Ok/Error without OTel lock-in
+            // and clears the error description when transitioning from Error to Ok or Unset.
             span.SetStatus(Status.Ok);
             span.Status.Should().Be(Status.Ok);
-            span.GetTag(Tags.ErrorMsg).Should().Be(openTelemetrySemanticsEnabled ? null : "overridden");
-            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(openTelemetrySemanticsEnabled ? null : "overridden");
+            span.GetTag(Tags.ErrorMsg).Should().BeNull();
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
 
             span.SetStatus(Status.Error, "failed again");
             span.SetStatus(Status.Unset);
             span.Status.Should().Be(Status.Unset);
-            span.GetTag(Tags.ErrorMsg).Should().Be(openTelemetrySemanticsEnabled ? null : "failed again");
-            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(openTelemetrySemanticsEnabled ? null : "failed again");
+            span.GetTag(Tags.ErrorMsg).Should().BeNull();
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
         }
 
         [Fact]
@@ -530,11 +529,12 @@ namespace Datadog.Trace.Tests
             span.Status.Should().Be(Status.Error);
             span.GetTag(Tags.ErrorMsg).Should().BeNull();
 
-            // Setting Error = false clears Error to Unset, preserves description in Tags under DD semantics, and preserves Ok
+            // Setting Error = false clears Error to Unset (including description) and preserves Ok
             span.SetStatus(Status.Error, "cleared");
             ispan.Error = false;
             span.Status.Should().Be(Status.Unset);
-            span.Tags.GetTag(Tags.ErrorMsg).Should().Be("cleared");
+            span.GetTag(Tags.ErrorMsg).Should().BeNull();
+            span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
 
             span.SetStatus(Status.Ok);
             ispan.Error = false;
