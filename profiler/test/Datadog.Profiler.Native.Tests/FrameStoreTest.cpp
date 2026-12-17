@@ -4,6 +4,7 @@
 #include "gtest/gtest.h"
 #include "gmock/gmock.h"
 
+#include "FakeMetaDataImport.h"
 #include "FrameStore.h"
 #include "ManagedCodeCache.h"
 #include "MetricsRegistry.h"
@@ -450,4 +451,54 @@ TEST(FrameStoreTest, ParseElementType_Array_MalformedLowerBound_PropagatesThroug
     // by-ref parameter
     EXPECT_EQ(nullptr, ParseSignature({ELEMENT_TYPE_BYREF, ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 0, 1, 0xFF}, elementType, output));
     EXPECT_EQ("int[?]", output);
+}
+
+// Decodes the parameters of a method through FrameStore::GetMethodSignature. The blob is the
+// method signature (ECMA-335 II.23.2.1): calling convention, parameter count, return type, parameters.
+static std::string GetMethodSignature(std::vector<COR_SIGNATURE> const& signature, ULONG& processedParameters)
+{
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
+    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    FakeMetaDataImport metadata;
+    metadata.Signature = signature;
+
+    auto result = frameStore.GetMethodSignature(&mockProfiler, &metadata, mdTypeDefNil, 0, mdtMethodDef | 1);
+    processedParameters = metadata.GetParamPropsCalls;
+    return result;
+}
+
+TEST(FrameStoreTest, GetMethodSignature_ArrayParameters)
+{
+    // void M(int[1...5] a, int b)
+    ULONG processed = 0;
+    EXPECT_EQ("(int[1...5] a, int b)",
+              GetMethodSignature({IMAGE_CEE_CS_CALLCONV_DEFAULT, 2, ELEMENT_TYPE_VOID,
+                                  ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 1, 5, 1, 0x02,
+                                  ELEMENT_TYPE_I4},
+                                 processed));
+    EXPECT_EQ(2u, processed);
+}
+
+TEST(FrameStoreTest, GetMethodSignature_MalformedReturnType_ReturnsUnknown)
+{
+    // int[?] M(): without the check, the empty parameter list "()" would be returned
+    ULONG processed = 0;
+    EXPECT_EQ("(?)",
+              GetMethodSignature({IMAGE_CEE_CS_CALLCONV_DEFAULT, 0,
+                                  ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 0, 1, 0xFF},
+                                 processed));
+    EXPECT_EQ(0u, processed);
+}
+
+TEST(FrameStoreTest, GetMethodSignature_MalformedParameter_StopsAndReturnsUnknown)
+{
+    // void M(int[?] a, int b): the second parameter cannot be located, so it is not processed
+    // and no partial signature is returned
+    ULONG processed = 0;
+    EXPECT_EQ("(?)",
+              GetMethodSignature({IMAGE_CEE_CS_CALLCONV_DEFAULT, 2, ELEMENT_TYPE_VOID,
+                                  ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 0, 1, 0xFF,
+                                  ELEMENT_TYPE_I4},
+                                 processed));
+    EXPECT_EQ(1u, processed);
 }

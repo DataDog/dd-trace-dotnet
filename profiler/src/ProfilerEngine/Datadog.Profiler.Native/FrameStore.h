@@ -107,6 +107,16 @@ public:   // global helpers
         std::stringstream& builder,
         mdToken* typeToken);
 
+    // public for tests: returns the parameters of a method, for example "(int a, string b)", or "(?)" if its
+    // signature cannot be read
+    std::string GetMethodSignature(
+        ICorProfilerInfo4* pInfo,
+        IMetaDataImport2* pMetadataImport,
+        mdTypeDef mdTokenType,
+        FunctionID functionId,
+        mdMethodDef mdTokenFunc
+        );
+
 private:  // global helpers
     static void FixTrailingGeneric(WCHAR* name);
     static std::string GetTypeNameFromMetadata(IMetaDataImport2* pMetadata, mdTypeDef mdTokenType);
@@ -126,13 +136,6 @@ private:  // global helpers
         mdTypeDef mdTokenType,
         bool isArray,
         const char* arraySuffix);
-    std::string GetMethodSignature(
-        ICorProfilerInfo4* pInfo,
-        IMetaDataImport2* pMetadataImport,
-        mdTypeDef mdTokenType,
-        FunctionID functionId,
-        mdMethodDef mdTokenFunc
-        );
     static std::tuple<std::string, mdTypeDef, ULONG> GetMethodNameFromMetadata(
         IMetaDataImport2* pMetadataImport,
         mdMethodDef mdTokenFunc
