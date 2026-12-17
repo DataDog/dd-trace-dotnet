@@ -50,7 +50,6 @@
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\SecurityDescriptorHelpers.cpp" />
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\SymPdbParser.cpp" />
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native\CrashReporting.cpp" />
-    <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native\DogstatsdService.cpp" />
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\OsSpecificApi.cpp" />
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\SystemTime.cpp" />
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\Windows64BitStackFramesCollector.cpp" />
@@ -78,7 +77,7 @@
     <ClCompile Include="FakeSamples.cpp" />
     <ClCompile Include="FrameStoreHelper.cpp" />
     <ClCompile Include="FrameStoreTest.cpp" />
-    <ClCompile Include="IMetricsSenderFactoryTest.cpp" />
+    <ClCompile Include="GarbageCollectionProvidersTest.cpp" />
     <ClCompile Include="InlineVTCacheTest.cpp" />
     <ClCompile Include="LinkedListTest.cpp" />
     <ClCompile Include="LiveObjectsProviderTest.cpp" />
@@ -103,12 +102,18 @@
     <ClCompile Include="ServiceBaseTest.cpp" />
     <ClCompile Include="SsiManagerTest.cpp" />
     <ClCompile Include="StackSamplerLoopManagerTest.cpp" />
+    <ClCompile Include="StackSamplerLoopTest.cpp" />
     <ClCompile Include="StackSnapshotResultBufferTest.cpp" />
     <ClCompile Include="TagsTest.cpp" />
+    <ClCompile Include="TimerCreateCpuProfilerTest.cpp" />
     <ClCompile Include="TagsHelperTest.cpp" />
     <ClCompile Include="ProviderTest.cpp" />
     <ClCompile Include="ReferenceChainTest.cpp" />
     <ClCompile Include="ReferenceChainTraverserFaultTest.cpp" />
+    <!-- DD_TEST is also defined in the shared static library. Record edges only in this executable. -->
+    <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native\ReferenceChainTraverser.cpp">
+      <PreprocessorDefinitions>DD_TEST_REFERENCE_EDGES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="SnapshotCooldownTest.cpp" />
     <ClCompile Include="ThreadsCpuManagerHelper.cpp" />
     <ClCompile Include="ChronoHelperTest.cpp" />
@@ -116,17 +121,18 @@
     <ClInclude Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\SecurityDescriptorHelpers.h" />
     <ClInclude Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native\HResultConverter.h" />
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native\HResultConverter.cpp" />
-    <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native\IMetricsSenderFactory.cpp" />
     <ClInclude Include="AppDomainStoreHelper.h" />
     <ClInclude Include="CoreLibMockProfilerInfo.h" />
     <ClInclude Include="EnvironmentHelper.h" />
     <ClInclude Include="FakeSamples.h" />
     <ClInclude Include="FrameStoreHelper.h" />
     <ClInclude Include="MockProfilerInfo.h" />
+    <ClInclude Include="MockWindowsThread.h" />
     <ClInclude Include="ProfilerMockedInterface.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="RuntimeIdStoreHelper.h" />
     <ClInclude Include="RuntimeInfoHelper.h" />
+    <ClInclude Include="ScopedSampleValuesCount.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="HResultConverterTest.cpp" />
@@ -171,7 +177,7 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>DD_TEST;_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING;X64;_DEBUG;_CONSOLE;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>DD_TEST;_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING;BIT64;X64;_DEBUG;_CONSOLE;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
       <WarningLevel>Level3</WarningLevel>
@@ -215,7 +221,7 @@
     <ClCompile>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <PreprocessorDefinitions>DD_TEST;_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING;X64;NDEBUG;_CONSOLE;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>DD_TEST;_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING;BIT64;X64;NDEBUG;_CONSOLE;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <WarningLevel>Level3</WarningLevel>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>

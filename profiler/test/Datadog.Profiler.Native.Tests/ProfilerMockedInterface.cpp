@@ -1,4 +1,5 @@
 #include "ProfilerMockedInterface.h"
+#include "ScopedSampleValuesCount.h"
 
 namespace
 {
@@ -52,7 +53,7 @@ std::shared_ptr<Sample> CreateSample(std::string_view runtimeId, const std::vect
 {
     // For now sample contains only one value `value`.
     // If we change the number of values, do not forget to change this.
-    Sample::ValuesCount = 1;
+    ScopedSampleValuesCount valuesCount(1);
     auto sample = std::make_shared<Sample>(runtimeId);
 
     for (auto& [module, frame] : callstack)

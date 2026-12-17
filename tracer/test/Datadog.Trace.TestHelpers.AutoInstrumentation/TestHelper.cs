@@ -494,13 +494,13 @@ namespace Datadog.Trace.TestHelpers
         }
 
         /// <summary>
-        /// Add a workaround for the fact that .NET Core 3.1 and .NET 5 don't
+        /// Add a workaround for the fact that .NET Core 3.0, .NET Core 3.1 and .NET 5 don't
         /// support the version of alpine we're currently using, and so we need to
         /// force the correct runtime id for .NET to use
         /// </summary>
         protected void UseNativeLibraryAlpineWorkaround()
         {
-#if NETCOREAPP3_1 || NET5_0
+#if NETCOREAPP3_0 || NETCOREAPP3_1 || NET5_0
             if (EnvironmentHelper.IsAlpine())
             {
                 var rid = RuntimeInformation.ProcessArchitecture switch

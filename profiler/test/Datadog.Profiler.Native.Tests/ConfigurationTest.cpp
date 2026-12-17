@@ -94,7 +94,6 @@ protected:
                  &EV::LogPath,
                  &EV::LogDirectory,
                  &EV::DeprecatedLogDirectory,
-                 &EV::OperationalMetricsEnabled,
                  &EV::Version,
                  &EV::ServiceName,
                  &EV::Environment,
@@ -333,7 +332,6 @@ struct BoolSetting
 static const BoolSetting BoolSettings[] = {
     {"DebugLog",                     EV::DebugLogEnabled,                &Configuration::IsDebugLogEnabled,                false,   true,    nullptr},
     {"NativeFrames",                 EV::NativeFramesEnabled,            &Configuration::IsNativeFramesEnabled,            false,   true,    nullptr},
-    {"OperationalMetrics",           EV::OperationalMetricsEnabled,      &Configuration::IsOperationalMetricsEnabled,      false,   true,    nullptr},
     {"ExceptionProfiling",           EV::ExceptionProfilingEnabled,      &Configuration::IsExceptionProfilingEnabled,      true,    true,    nullptr},
     {"ContentionProfiling",          EV::LockContentionProfilingEnabled, &Configuration::IsContentionProfilingEnabled,     true,    true,    nullptr},
     {"CpuProfiling",                 EV::CpuProfilingEnabled,            &Configuration::IsCpuProfilingEnabled,            true,    true,    nullptr},
@@ -382,7 +380,6 @@ static std::vector<ConfigurationCase> BoolCases()
     // an empty value is not a valid boolean: the default value is used
     AddValueCases<bool>(cases, "DebugLog", EV::DebugLogEnabled, &Configuration::IsDebugLogEnabled, {{"", false}});
     AddValueCases<bool>(cases, "NativeFrames", EV::NativeFramesEnabled, &Configuration::IsNativeFramesEnabled, {{"", false}});
-    AddValueCases<bool>(cases, "OperationalMetrics", EV::OperationalMetricsEnabled, &Configuration::IsOperationalMetricsEnabled, {{"", false}});
     AddValueCases<bool>(cases, "UseManagedCodeCache", EV::UseManagedCodeCache, &Configuration::UseManagedCodeCache, {{"", IsArm64}});
 
     // debug logs are enabled by default in development mode

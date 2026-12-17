@@ -572,20 +572,25 @@ public class CoverageResolverTests
     }
 
     /// <summary>
-    /// Verifies that resolver dependency reads wait behind an active rewrite for the same assembly path.
+    /// Verifies that resolver dependency reads wait behind an active rewrite for the same assembly path, and that the
+    /// resolver doesn't log the timeout as an error, because CoverageFolderProcessor retries the target and reports the
+    /// final failure.
     /// </summary>
     [Fact]
     public void ResolverCannotReadDependencyWhileTargetWriteLockIsHeld()
     {
         using var directory = TemporaryDirectory.Create();
         var dependencyPath = CopyCoverageFixture(directory.Path);
-        using var resolver = CreateResolver(directory.Path);
+        var logger = new RecordingCollectorLogger();
+        using var resolver = CreateResolver(directory.Path, logger);
         var assemblyName = AssemblyNameReference.Parse(AssemblyName.GetAssemblyName(dependencyPath).FullName);
         using var writeLock = CoverageAssemblyPathLock.EnterWrite(dependencyPath, LockAcquisitionTimeout);
 
         var exception = CaptureExceptionFromThread(() => resolver.Resolve(assemblyName));
 
         exception.Should().BeOfType<IOException>();
+        logger.Errors.Should().BeEmpty();
+        logger.DebugMessages.Should().Contain(message => message.Contains(assemblyName.FullName));
     }
 
     [Fact]
@@ -635,6 +640,43 @@ public class CoverageResolverTests
         var exception = CaptureExceptionFromThread(() => AssemblyProcessor.WriteTargetAssembly(assembly, assemblyPath, strongNameKeyBlob: null, writePortablePdb: true));
 
         exception.Should().BeOfType<IOException>();
+    }
+
+    /// <summary>
+    /// Verifies that a rewrite doesn't hold the target-path lock while Cecil writes the assembly and resolves its dependencies,
+    /// so a thread that reads the target as a dependency doesn't wait for those resolutions too.
+    /// </summary>
+    [Fact]
+    public void WriteTargetAssemblyDoesNotHoldPathLockWhileResolvingDependencies()
+    {
+        using var directory = TemporaryDirectory.Create();
+        var enumAssembly = CreateEnumAssembly(directory.Path, "Sibling.Enums", new Version(1, 0, 0, 0));
+        var assemblyPath = CopyCoverageFixture(directory.Path);
+        var resolutions = 0;
+        var readFailures = new List<Exception>();
+        using var coverageResolver = CreateResolver(directory.Path);
+        using var resolver = new ObservingAssemblyResolver(
+            coverageResolver,
+            () =>
+            {
+                resolutions++;
+                var exception = CaptureExceptionFromThread(() =>
+                {
+                    using var readLock = CoverageAssemblyPathLock.EnterRead(assemblyPath, ExpectedContentionTimeout);
+                });
+
+                if (exception is not null)
+                {
+                    readFailures.Add(exception);
+                }
+            });
+        using var assembly = AssemblyProcessor.ReadTargetAssembly(assemblyPath, resolver);
+        AddOptionalParameterWithEnumDefault(assembly.MainModule, enumAssembly, "MethodWithSiblingEnumDefault");
+
+        AssemblyProcessor.WriteTargetAssembly(assembly, assemblyPath, strongNameKeyBlob: null, writePortablePdb: true);
+
+        resolutions.Should().BePositive();
+        readFailures.Should().BeEmpty();
     }
 
     /// <summary>
@@ -821,10 +863,10 @@ public class CoverageResolverTests
         exception.Should().BeOfType<IOException>();
     }
 
-    private static CoverageAssemblyResolver CreateResolver(string directory)
+    private static CoverageAssemblyResolver CreateResolver(string directory, ICollectorLogger logger = null)
     {
         var targetPath = Path.Combine(directory, "Target.dll");
-        var resolver = new CoverageAssemblyResolver(new ConsoleCollectorLogger(), targetPath);
+        var resolver = new CoverageAssemblyResolver(logger ?? new ConsoleCollectorLogger(), targetPath);
         resolver.AddSearchDirectory(directory);
         return resolver;
     }
@@ -964,6 +1006,55 @@ public class CoverageResolverTests
     private static void AssertCanOpenExclusively(string path)
     {
         using var stream = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    /// <summary>
+    /// Runs a callback on every resolution before delegating to the coverage resolver.
+    /// </summary>
+    private sealed class ObservingAssemblyResolver(IAssemblyResolver resolver, Action onResolve) : IAssemblyResolver
+    {
+        public AssemblyDefinition Resolve(AssemblyNameReference name)
+        {
+            onResolve();
+            return resolver.Resolve(name);
+        }
+
+        public AssemblyDefinition Resolve(AssemblyNameReference name, ReaderParameters parameters)
+        {
+            onResolve();
+            return resolver.Resolve(name, parameters);
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class RecordingCollectorLogger : ICollectorLogger
+    {
+        public List<string> Errors { get; } = [];
+
+        public List<string> DebugMessages { get; } = [];
+
+        public void Error(string text) => Add(Errors, text);
+
+        public void Error(Exception exception) => Add(Errors, exception.ToString());
+
+        public void Error(Exception exception, string text) => Add(Errors, text);
+
+        public void Warning(string text)
+        {
+        }
+
+        public void Debug(string text) => Add(DebugMessages, text);
+
+        private static void Add(List<string> messages, string text)
+        {
+            lock (messages)
+            {
+                messages.Add(text);
+            }
+        }
     }
 
     private sealed class TemporaryDirectory : IDisposable

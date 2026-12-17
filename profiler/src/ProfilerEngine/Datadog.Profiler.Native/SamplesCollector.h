@@ -6,7 +6,6 @@
 #include "IBatchedSamplesProvider.h"
 #include "IConfiguration.h"
 #include "IExporter.h"
-#include "IMetricsSender.h"
 #include "ISamplesCollector.h"
 #include "IThreadsCpuManager.h"
 #include "ServiceBase.h"
@@ -24,7 +23,7 @@ class SamplesCollector
     public ServiceBase
 {
 public:
-    SamplesCollector(IConfiguration* configuration, IThreadsCpuManager* pThreadsCpuManager, IExporter* exporter, IMetricsSender* metricsSender);
+    SamplesCollector(IConfiguration* configuration, IThreadsCpuManager* pThreadsCpuManager, IExporter* exporter);
 
     // Inherited via IService
     const char* GetName() override;
@@ -34,10 +33,6 @@ public:
 
     // Public but should only be called privately or from tests
     void Export(bool lastCall = false);
-
-    // Total number of raw samples still waiting in the registered providers. Stays close to zero in
-    // normal operation; a value that keeps growing means samples are created but never drained (SCP-1413).
-    std::size_t GetPendingSamplesCount() const;
 
     inline static constexpr std::chrono::nanoseconds CollectingPeriod = 60ms;
 
@@ -50,13 +45,10 @@ private:
     void SamplesWork();
     void ExportWork();
     void CollectSamples(std::forward_list<std::pair<ISamplesProvider*, uint64_t>>& samplesProviders);
-    void SendHeartBeatMetric(bool success);
 
     const char* _serviceName = "SamplesCollector";
     const WCHAR* WorkerThreadName = WStr("DD_worker");
     const WCHAR* ExporterThreadName = WStr("DD_exporter");
-
-    inline static std::string const SuccessfulExportsMetricName = "datadog.profiling.dotnet.operational.exports";
 
     std::chrono::seconds _uploadInterval;
     IThreadsCpuManager* _pThreadsCpuManager;
@@ -67,7 +59,6 @@ private:
     std::recursive_mutex _exportLock;
     std::promise<void> _exporterThreadPromise;
     std::promise<void> _workerThreadPromise;
-    IMetricsSender* _metricsSender;
     IExporter* _exporter;
 
     // OPTIM
