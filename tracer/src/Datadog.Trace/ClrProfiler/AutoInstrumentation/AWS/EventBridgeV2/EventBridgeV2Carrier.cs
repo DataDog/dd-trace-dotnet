@@ -1,4 +1,4 @@
-// <copyright file="EventBridgeCarrier.cs" company="Datadog">
+// <copyright file="EventBridgeV2Carrier.cs" company="Datadog">
 // Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
@@ -12,12 +12,12 @@ using Datadog.Trace.Propagators;
 using Datadog.Trace.Util;
 using Datadog.Trace.Util.Json;
 
-namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Shared
+namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
 {
     /// <summary>
-    /// Builds the trace context carrier that EventBridge integrations write under the datadog key
+    /// Builds the trace context carrier that the EventBridgeV2 integration writes under the datadog key
     /// </summary>
-    internal static class EventBridgeCarrier
+    internal static class EventBridgeV2Carrier
     {
         internal const string StartTimeKey = "x-datadog-start-time";
         internal const string EventBusArnKey = "x-datadog-eventbus-arn";

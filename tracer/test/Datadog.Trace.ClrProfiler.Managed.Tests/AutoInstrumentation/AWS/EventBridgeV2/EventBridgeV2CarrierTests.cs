@@ -1,4 +1,4 @@
-// <copyright file="EventBridgeCarrierTests.cs" company="Datadog">
+// <copyright file="EventBridgeV2CarrierTests.cs" company="Datadog">
 // Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
@@ -9,7 +9,7 @@ using System.Collections.Specialized;
 using System.Globalization;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
-using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Shared;
+using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Sampling;
@@ -19,9 +19,9 @@ using FluentAssertions;
 using Moq;
 using Xunit;
 
-namespace Datadog.Trace.ClrProfiler.Managed.Tests.AutoInstrumentation.AWS.Shared;
+namespace Datadog.Trace.ClrProfiler.Managed.Tests.AutoInstrumentation.AWS.EventBridgeV2;
 
-public class EventBridgeCarrierTests
+public class EventBridgeV2CarrierTests
 {
     private const string EventBusArn = "arn:aws:events:us-east-1:123456789012:event-busv2/my-bus/abc123";
 
@@ -31,7 +31,7 @@ public class EventBridgeCarrierTests
         await using var tracer = GetTracer();
         using var scope = tracer.StartActiveInternal("test");
 
-        var carrier = EventBridgeCarrier.Create(tracer, GetContext(scope), EventBusArn);
+        var carrier = EventBridgeV2Carrier.Create(tracer, GetContext(scope), EventBusArn);
 
         carrier.Should().ContainKey("x-datadog-trace-id");
         carrier["x-datadog-parent-id"].Should().Be(scope.Span.SpanId.ToString(CultureInfo.InvariantCulture));
@@ -48,7 +48,7 @@ public class EventBridgeCarrierTests
         await using var tracer = GetTracer();
         using var scope = tracer.StartActiveInternal("test");
 
-        var carrier = EventBridgeCarrier.Create(tracer, GetContext(scope), eventBusArn);
+        var carrier = EventBridgeV2Carrier.Create(tracer, GetContext(scope), eventBusArn);
 
         carrier.Should().NotContainKey("x-datadog-eventbus-arn");
         carrier.Should().ContainKey("x-datadog-start-time");
@@ -60,7 +60,7 @@ public class EventBridgeCarrierTests
         await using var tracer = GetTracer(new NameValueCollection { { ConfigurationKeys.PropagationStyleInject, "tracecontext" } });
         using var scope = tracer.StartActiveInternal("test");
 
-        var carrier = EventBridgeCarrier.Create(tracer, GetContext(scope), EventBusArn);
+        var carrier = EventBridgeV2Carrier.Create(tracer, GetContext(scope), EventBusArn);
 
         carrier.Should().ContainKey("traceparent");
         carrier.Should().NotContainKey("x-datadog-trace-id");
@@ -71,9 +71,9 @@ public class EventBridgeCarrierTests
     {
         await using var tracer = GetTracer();
         using var scope = tracer.StartActiveInternal("test");
-        var carrier = EventBridgeCarrier.Create(tracer, GetContext(scope), EventBusArn);
+        var carrier = EventBridgeV2Carrier.Create(tracer, GetContext(scope), EventBusArn);
 
-        var json = JObject.Parse(EventBridgeCarrier.Serialize(carrier));
+        var json = JObject.Parse(EventBridgeV2Carrier.Serialize(carrier));
 
         json.Value<string>("x-datadog-eventbus-arn").Should().Be(EventBusArn);
         json.Count.Should().Be(carrier.Count);
