@@ -139,6 +139,13 @@ namespace Datadog.Profiler.IntegrationTests
 
                         server.Write(outBuffer, 0, replySize);
                         server.Flush();
+                        if (reply == EtwProxyReply.Oversized)
+                        {
+                            // the profiler only reads the header and never the extra byte, so the drain would never
+                            // complete, and the profiler would block when sending its next command
+                            continue;
+                        }
+
                         try
                         {
                             server.WaitForPipeDrain();
