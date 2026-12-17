@@ -311,7 +311,7 @@ namespace Datadog.Trace.Tests
         }
 
         [Fact]
-        public void UpdateSpanFromActivity_Activity5ErrorWithHttpStatusFallback_SetsStatusDescription()
+        public void UpdateSpanFromActivity_DatadogSemantics_FallsBackToHttpStatusForErrorDescription()
         {
             var tagObjects = new Dictionary<string, object> { { "otel.status_code", "ERROR" }, { "http.status_code", "503" }, { "http.status_text", "Service Unavailable" } };
             var span = ApplyActivity5(tagObjects, status: default, kind: ActivityKind.Client);
