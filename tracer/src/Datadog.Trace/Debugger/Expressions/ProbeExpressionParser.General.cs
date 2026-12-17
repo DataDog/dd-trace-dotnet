@@ -570,6 +570,17 @@ internal partial class ProbeExpressionParser<T>
         return RedactedValue();
     }
 
+    private Expression RedactIfRedactedType(Expression value, Expression source, Expression indexOrKey)
+    {
+        if (!Redaction.Instance.IsRedactedType(value.Type))
+        {
+            return value;
+        }
+
+        AddRedactionError($"{source}[{indexOrKey}]");
+        return RedactedValue();
+    }
+
     private GotoExpression ReturnDefaultValueExpression()
     {
         if (typeof(T) == typeof(bool))

@@ -53,7 +53,7 @@ internal partial class ProbeExpressionParser<T>
     {
         if (Redaction.Instance.ShouldRedact(null, expression.Type, out _))
         {
-            return Expression.Constant(RedactedValueDump);
+            return RedactedValue();
         }
 
         if (expression.Type == ProbeExpressionParserHelper.UndefinedValueType)
