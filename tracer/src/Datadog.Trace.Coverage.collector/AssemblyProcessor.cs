@@ -120,9 +120,20 @@ namespace Datadog.Trace.Coverage.Collector
                     return;
                 }
 
+                // The settings filter only needs the file name, so it applies before anything that can fail, such as reading
+                // the assembly, its symbols, the .snk file or the tracer assembly, and an excluded assembly is never recorded
+                // as one that couldn't be rewritten.
+                if (FiltersHelper.FilteredByAssemblyAndType(_assemblyFilePath, null, _settings.ExcludeFilters))
+                {
+                    _logger.Debug($"Assembly: {FilePath}, ignored by settings filter.");
+                    return;
+                }
+
                 using var assemblyResolver = new CoverageAssemblyResolver(_logger, _assemblyFilePath);
                 assemblyResolver.AddSearchDirectory(Path.GetDirectoryName(_assemblyFilePath));
-                using var assemblyDefinition = ReadTargetAssembly(_assemblyFilePath, assemblyResolver);
+                // An assembly whose symbols don't match it is read without them, so the checks below still skip it when it
+                // isn't meant to be rewritten, and it fails only where it would be rewritten.
+                using var assemblyDefinition = ReadTargetAssembly(_assemblyFilePath, assemblyResolver, out var symbolsMismatch);
 
                 var hasInternalsVisibleAttribute = false;
                 foreach (var cAttr in assemblyDefinition.CustomAttributes)
@@ -173,6 +184,9 @@ namespace Datadog.Trace.Coverage.Collector
                     }
                 }
 
+                var module = assemblyDefinition.MainModule;
+                _logger.Debug($"Processing module: {module.Name}");
+
                 // Gets the Datadog.Trace target framework
                 var tracerTarget = GetTracerTarget(assemblyDefinition);
 
@@ -212,6 +226,14 @@ namespace Datadog.Trace.Coverage.Collector
                     }
                 }
 
+                if (symbolsMismatch is not null)
+                {
+                    // Unlike missing symbols, which mean the assembly isn't meant to be rewritten, symbols that don't match,
+                    // such as a PDB left over from an older build, leave an assembly that should have probes without them.
+                    // Failing here records it as uninstrumented instead of skipping it.
+                    throw new InvalidOperationException($"The symbols of {_assemblyFilePath} don't match the assembly, so it can't be rewritten for code coverage.", symbolsMismatch);
+                }
+
                 // We open the exact datadog assembly to be copied to the target, this is because the AssemblyReference lists
                 // differs depends on the target runtime. (netstandard, .NET 5.0 or .NET 4.6.2)
                 using var datadogTracerAssembly = AssemblyDefinition.ReadAssembly(GetDatadogTracer(tracerTarget), new ReaderParameters
@@ -221,15 +243,6 @@ namespace Datadog.Trace.Coverage.Collector
 
                 var isDirty = false;
                 var fileMetadataIndex = 0;
-
-                // Process all modules in the assembly
-                var module = assemblyDefinition.MainModule;
-                _logger.Debug($"Processing module: {module.Name}");
-                if (FiltersHelper.FilteredByAssemblyAndType(module.FileName, null, _settings.ExcludeFilters))
-                {
-                    _logger.Debug($"Module: {module.FileName}, ignored by settings filter");
-                    return;
-                }
 
                 // Process all types defined in the module
                 var moduleTypes = module.GetTypes().ToList();
@@ -817,9 +830,11 @@ namespace Datadog.Trace.Coverage.Collector
             {
                 Ci.Coverage.Exceptions.PdbNotFoundException.Throw();
             }
-            catch (SymbolsNotMatchingException)
+            catch (SymbolsNotMatchingException ex)
             {
-                Ci.Coverage.Exceptions.PdbNotFoundException.Throw();
+                // The symbols of the target are checked when it's read, so these come from the rewritten files, and the
+                // assembly keeps its original code without probes.
+                throw new InvalidOperationException($"Couldn't rewrite {_assemblyFilePath} for code coverage because symbols don't match their assembly.", ex);
             }
         }
 
@@ -830,11 +845,35 @@ namespace Datadog.Trace.Coverage.Collector
         /// <param name="assemblyResolver">The resolver used for Cecil metadata resolution.</param>
         /// <returns>The in-memory assembly definition to rewrite.</returns>
         internal static AssemblyDefinition ReadTargetAssembly(string assemblyFilePath, IAssemblyResolver assemblyResolver)
+            => ReadTargetAssembly(assemblyFilePath, assemblyResolver, readSymbols: true);
+
+        /// <summary>
+        /// Reads the target assembly with its symbols, or without them when they don't match it.
+        /// </summary>
+        /// <param name="assemblyFilePath">The assembly path to read.</param>
+        /// <param name="assemblyResolver">The resolver used for Cecil metadata resolution.</param>
+        /// <param name="symbolsMismatch">The error raised by symbols that don't match the assembly, or null if they match.</param>
+        /// <returns>The in-memory assembly definition to rewrite.</returns>
+        private static AssemblyDefinition ReadTargetAssembly(string assemblyFilePath, IAssemblyResolver assemblyResolver, out SymbolsNotMatchingException? symbolsMismatch)
+        {
+            try
+            {
+                symbolsMismatch = null;
+                return ReadTargetAssembly(assemblyFilePath, assemblyResolver, readSymbols: true);
+            }
+            catch (SymbolsNotMatchingException ex)
+            {
+                symbolsMismatch = ex;
+                return ReadTargetAssembly(assemblyFilePath, assemblyResolver, readSymbols: false);
+            }
+        }
+
+        private static AssemblyDefinition ReadTargetAssembly(string assemblyFilePath, IAssemblyResolver assemblyResolver, bool readSymbols)
         {
             using var assemblyLock = CoverageAssemblyPathLock.EnterRead(assemblyFilePath);
             return AssemblyDefinition.ReadAssembly(assemblyFilePath, new ReaderParameters
             {
-                ReadSymbols = true,
+                ReadSymbols = readSymbols,
                 InMemory = true,
                 AssemblyResolver = assemblyResolver,
             });

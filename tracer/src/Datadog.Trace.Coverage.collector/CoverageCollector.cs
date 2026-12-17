@@ -154,7 +154,7 @@ namespace Datadog.Trace.Coverage.Collector
                 return;
             }
 
-            var numAssemblies = CoverageFolderProcessor.ProcessFolder(folder, searchOption, _settings, _logger);
+            var numAssemblies = CoverageFolderProcessor.ProcessFolder(folder, searchOption, _settings, _logger, out var uninstrumentedAssemblies);
             _logger?.Warning($"Processed {numAssemblies.ToString(CultureInfo.InvariantCulture)} assemblies in folder: {folder}");
 
             // The following is just a best effort approach to indicate in the test session that
@@ -173,7 +173,7 @@ namespace Datadog.Trace.Coverage.Collector
                     var name = $"session_{sessionContext.SpanId}";
                     _logger?.Debug($"CoverageCollector.Enabling IPC client: {name} and sending injection tags");
                     using var ipcClient = new IpcClient(name);
-                    ipcClient.TrySendMessage(new SetSessionTagMessage(CodeCoverageTags.Instrumented, numAssemblies > 0 ? "true" : "false"));
+                    ipcClient.TrySendMessage(new SetSessionTagMessage(CodeCoverageTags.Instrumented, numAssemblies > 0 && uninstrumentedAssemblies == 0 ? "true" : "false"));
                 }
                 catch (Exception ex)
                 {
