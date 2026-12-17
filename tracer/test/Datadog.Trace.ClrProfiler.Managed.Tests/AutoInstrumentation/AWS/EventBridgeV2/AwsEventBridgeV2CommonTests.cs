@@ -33,32 +33,14 @@ public class AwsEventBridgeV2CommonTests
         AwsEventBridgeV2Common.GetEventBusName(arn).Should().Be(expected);
     }
 
-    [Theory]
-    [InlineData("CreateEventBusRequest", "CreateEventBus")]
-    [InlineData("RotateWebhookCredentialsRequest", "RotateWebhookCredentials")]
-    [InlineData("SomethingElse", "SomethingElse")]
-    public void GetOperationFromRequestTypeName(string typeName, string expected)
-    {
-        AwsEventBridgeV2Common.GetOperationFromRequestTypeName(typeName).Should().Be(expected);
-    }
-
-    [Fact]
-    public void OperationNameCacheUsesRequestTypeName()
-    {
-        AwsEventBridgeV2Common.OperationNameCache<ListEventBusesRequest>.Value.Should().Be("ListEventBuses");
-    }
-
     [Fact]
     public async Task GetCorrectOperationName()
     {
         await using var tracerV0 = GetTracer("v0");
-        AwsEventBridgeV2Common.GetOperationName(tracerV0, "PutEvents").Should().Be("eventbridgev2.request");
-        AwsEventBridgeV2Common.GetOperationName(tracerV0, "ListEventBuses").Should().Be("eventbridgev2.request");
+        AwsEventBridgeV2Common.GetOperationName(tracerV0).Should().Be("eventbridgev2.request");
 
         await using var tracerV1 = GetTracer("v1");
-        AwsEventBridgeV2Common.GetOperationName(tracerV1, "PutEvents").Should().Be("aws.eventbridgev2.send");
-        AwsEventBridgeV2Common.GetOperationName(tracerV1, "PutRawEvents").Should().Be("aws.eventbridgev2.send");
-        AwsEventBridgeV2Common.GetOperationName(tracerV1, "ListEventBuses").Should().Be("aws.eventbridgev2.request");
+        AwsEventBridgeV2Common.GetOperationName(tracerV1).Should().Be("aws.eventbridgev2.send");
     }
 
     private static ScopedTracer GetTracer(string schemaVersion)
@@ -70,9 +52,5 @@ public class AwsEventBridgeV2CommonTests
         var samplerMock = new Mock<ITraceSampler>();
 
         return TracerHelper.Create(settings, writerMock.Object, samplerMock.Object);
-    }
-
-    private sealed class ListEventBusesRequest
-    {
     }
 }

@@ -187,7 +187,7 @@ namespace Datadog.Trace.TestHelpers
 
         public static Result IsAwsEventBridgeV2RequestV1(this MockSpan span) => Result.FromSpan(span)
             .Properties(s => s
-                .MatchesOneOf(Name, "aws.eventbridgev2.send", "aws.eventbridgev2.request")
+                .Matches(Name, "aws.eventbridgev2.send")
                 .Matches(Type, "http"))
             .Tags(s => s
                 .Matches("aws.agent", "dotnet-aws-sdk")

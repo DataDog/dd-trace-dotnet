@@ -27,7 +27,6 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
         private const string DatadogAwsEventBridgeV2ServiceName = "aws-eventbridgev2";
         private const string EventBridgeV2ServiceName = "EventBridgeV2";
         private const string OperationNameV0 = "eventbridgev2.request";
-        private const string OperationNameV1Request = "aws.eventbridgev2.request";
         private const string OperationNameV1Send = "aws.eventbridgev2.send";
         private const string EventBusResourcePrefix = "event-busv2";
 
@@ -50,7 +49,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
             {
                 tags = new AwsEventBridgeV2Tags();
                 var (serviceName, serviceNameSource) = perTraceSettings.GetServiceNameMetadata(DatadogAwsEventBridgeV2ServiceName);
-                var operationName = GetOperationName(tracer, operation);
+                var operationName = GetOperationName(tracer);
                 scope = tracer.StartActiveInternal(operationName, tags: tags, serviceName: serviceName, serviceNameSource: serviceNameSource);
                 var span = scope.Span;
 
@@ -77,16 +76,11 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
             return scope;
         }
 
-        internal static string GetOperationName(Tracer tracer, string operation)
+        internal static string GetOperationName(Tracer tracer)
         {
-            if (tracer.CurrentTraceSettings.Schema.Version == SchemaVersion.V0)
-            {
-                return OperationNameV0;
-            }
-
-            return operation is PutEventsOperation or PutRawEventsOperation
-                       ? OperationNameV1Send
-                       : OperationNameV1Request;
+            return tracer.CurrentTraceSettings.Schema.Version == SchemaVersion.V0
+                       ? OperationNameV0
+                       : OperationNameV1Send;
         }
 
         // arn:<partition>:events:<region>:<account>:event-busv2/<bus-name>/<bus-id>
@@ -110,19 +104,6 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
             }
 
             return resourceParts[1];
-        }
-
-        internal static string GetOperationFromRequestTypeName(string requestTypeName)
-        {
-            const string suffix = "Request";
-            return requestTypeName.EndsWith(suffix, StringComparison.Ordinal)
-                       ? requestTypeName.Substring(0, requestTypeName.Length - suffix.Length)
-                       : requestTypeName;
-        }
-
-        internal static class OperationNameCache<TRequest>
-        {
-            internal static readonly string Value = GetOperationFromRequestTypeName(typeof(TRequest).Name);
         }
     }
 }
