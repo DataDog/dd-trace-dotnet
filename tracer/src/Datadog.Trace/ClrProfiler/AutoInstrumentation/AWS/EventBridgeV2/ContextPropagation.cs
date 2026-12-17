@@ -11,7 +11,6 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Text;
-using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Shared;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Propagators;
@@ -241,7 +240,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2
         }
 
         private static string CreateCarrier(Tracer tracer, PropagationContext context, string? eventBusArn)
-            => EventBridgeCarrier.Serialize(EventBridgeCarrier.Create(tracer, context, eventBusArn));
+            => EventBridgeV2Carrier.Serialize(EventBridgeV2Carrier.Create(tracer, context, eventBusArn));
 
         private static bool IsJsonContentType(object? systemMetadata)
             => systemMetadata.TryDuckCast<IPutRawEventsSystemMetadata>(out var metadata)
