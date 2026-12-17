@@ -90,13 +90,17 @@ namespace Datadog.Profiler.IntegrationTests
             try
             {
                 // simulate the Agent that accepts register/unregister commands from the profiler
+                // Like the Agent pipe, use buffers: without them, a write only completes when the other side has read
+                // the whole message, so a reply that the profiler only partly reads (oversized) would block both sides
 #pragma warning disable CA1416 // Validate platform compatibility
                 using (var server = new NamedPipeServerStream(
                                             _agentEndPoint,
                                             PipeDirection.InOut,
                                             2,
                                             PipeTransmissionMode.Message,
-                                            PipeOptions.WriteThrough))
+                                            PipeOptions.WriteThrough,
+                                            inBufferSize: 4096,
+                                            outBufferSize: 4096))
                 {
                     WriteLine($"NamedPipeServer is waiting for a connection on {_agentEndPoint}...");
                     _serverStarted.Set();
