@@ -20,8 +20,8 @@ namespace Datadog.Profiler.IntegrationTests
         private const string ProfilerNamedPipePrefix = "DD_ETW_CLIENT_";
 
         private readonly ITestOutputHelper _output;
-        private readonly bool _rejectRegistration;
-        private readonly bool _rejectUnregistration;
+        private readonly EtwProxyReply _registrationReply;
+        private readonly EtwProxyReply _unregistrationReply;
         private string _agentEndPoint;
         private string _eventsFilename;
         private bool _profilerHasRegistered;
@@ -31,11 +31,11 @@ namespace Datadog.Profiler.IntegrationTests
         private NamedPipeClientStream _pipeClient;
         private ManualResetEvent _serverStarted;
 
-        public AgentEtwProxy(ITestOutputHelper output, string agentEndPoint, string eventsFilename, bool rejectRegistration = false, bool rejectUnregistration = false)
+        public AgentEtwProxy(ITestOutputHelper output, string agentEndPoint, string eventsFilename, EtwProxyReply registrationReply = EtwProxyReply.Success, EtwProxyReply unregistrationReply = EtwProxyReply.Success)
         {
             _agentEndPoint = agentEndPoint;
-            _rejectRegistration = rejectRegistration;
-            _rejectUnregistration = rejectUnregistration;
+            _registrationReply = registrationReply;
+            _unregistrationReply = unregistrationReply;
             _eventsFilename = eventsFilename;
             _profilerHasRegistered = false;
             _profilerHasUnregistered = false;
@@ -110,20 +110,34 @@ namespace Datadog.Profiler.IntegrationTests
 
                     while ((bytesRead = await server.ReadAsync(inBuffer, 0, inBuffer.Length)) > 0)
                     {
-                        bool success = ProcessCommand(inBuffer);
+                        EtwProxyReply reply = ProcessCommand(inBuffer);
+                        if (reply == EtwProxyReply.None)
+                        {
+                            // keep the pipe open without replying
+                            WriteLine("No reply sent");
+                            continue;
+                        }
 
-                        // build the response based on success/failure
+                        // build the response based on the expected reply
                         IpcHeader header = new IpcHeader
                         {
                             Size = IpcHeader.HeaderSize,
-                            CommandIdOrResponseCode = success ? ResponseCodes.Success : ResponseCodes.Failure,
+                            CommandIdOrResponseCode = (reply == EtwProxyReply.Failure) ? ResponseCodes.Failure : ResponseCodes.Success,
                         };
                         Encoding.ASCII.GetBytes(
-                            IpcHeader.MagicValue,
+                            (reply == EtwProxyReply.InvalidMagic) ? "XX_ETW_IPC_V1" : IpcHeader.MagicValue,
                             MemoryMarshal.CreateSpan<byte>(ref header.Magic._element, 14));
                         MemoryMarshal.Write<IpcHeader>(outBuffer, in header);
 
-                        server.Write(outBuffer, 0, IpcHeader.HeaderSize);
+                        int replySize = IpcHeader.HeaderSize;
+                        if (reply == EtwProxyReply.Oversized)
+                        {
+                            // one extra byte in the same message
+                            outBuffer[replySize] = 0;
+                            replySize++;
+                        }
+
+                        server.Write(outBuffer, 0, replySize);
                         server.Flush();
                         server.WaitForPipeDrain();
                     }
@@ -165,7 +179,7 @@ namespace Datadog.Profiler.IntegrationTests
             }
         }
 
-        private bool ProcessCommand(byte[] receivedData)
+        private EtwProxyReply ProcessCommand(byte[] receivedData)
         {
             RegistrationCommand command = MemoryMarshal.Read<RegistrationCommand>(receivedData);
 
@@ -178,31 +192,30 @@ namespace Datadog.Profiler.IntegrationTests
                 OnProfilerRegistered(_pid);
                 _profilerHasRegistered = (_pid != 0);
 
-                // simulate an Agent that rejects the registration if needed
-                if (_rejectRegistration)
+                if (!_profilerHasRegistered)
                 {
-                    return false;
+                    return EtwProxyReply.Failure;
                 }
 
-                if (_profilerHasRegistered)
+                // send events only if the registration is accepted
+                if (_registrationReply == EtwProxyReply.Success)
                 {
                     // NOTE: we want to accept the profiler registration command before starting to send events from another thread
                     //       so we don't await this async method
                     Task.Run(StartClientAsync);
                 }
 
-                return _profilerHasRegistered;
+                return _registrationReply;
             }
             else if (command.Header.CommandIdOrResponseCode == AgentCommands.Unregister)
             {
                 OnProfilerUnregistered((int)command.Pid);
                 _profilerHasUnregistered = (_pid == (int)command.Pid);
 
-                // simulate an Agent that rejects the unregistration if needed
-                return _profilerHasUnregistered && !_rejectUnregistration;
+                return _profilerHasUnregistered ? _unregistrationReply : EtwProxyReply.Failure;
             }
 
-            return (command.Header.CommandIdOrResponseCode == AgentCommands.KeepAlive);
+            return (command.Header.CommandIdOrResponseCode == AgentCommands.KeepAlive) ? EtwProxyReply.Success : EtwProxyReply.Failure;
         }
 
         private async Task StartClientAsync()

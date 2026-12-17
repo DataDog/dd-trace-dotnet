@@ -73,15 +73,16 @@ enum class AgentReplyStatus
 {
     Accepted, // the Agent replied ResponseId::OK
     Rejected, // the Agent replied ResponseId::Error or an unknown response code
-    Invalid,  // not a valid reply (e.g. missing or incomplete header)
+    Invalid,  // not a valid reply (e.g. missing, incomplete or oversized header)
 };
 
-// Interpret the reply of the Agent to a register/unregister command, given the number of bytes read from the pipe.
-// A missing or incomplete reply (fewer bytes than the header) is invalid, even if the read bytes look correct.
+// Interpret the reply of the Agent to a register/unregister command, given the number of bytes read from the pipe
+// and whether the message was larger than the header (i.e. more data was left in the pipe).
+// A missing, incomplete or oversized reply is invalid, even if the read bytes look correct.
 // Note: the Size field is not checked because the Agent sets it to 0
-inline AgentReplyStatus GetAgentReplyStatus(const IpcHeader& reply, uint32_t readSize)
+inline AgentReplyStatus GetAgentReplyStatus(const IpcHeader& reply, uint32_t readSize, bool hasMoreData)
 {
-    if ((readSize != sizeof(IpcHeader)) || !IsMessageValid(&reply))
+    if (hasMoreData || (readSize != sizeof(IpcHeader)) || !IsMessageValid(&reply))
     {
         return AgentReplyStatus::Invalid;
     }

@@ -52,7 +52,7 @@ namespace Datadog.Profiler.IntegrationTests
 
         public static NamedPipeAgent CreateNamedPipeAgent(ITestOutputHelper output) => new NamedPipeAgent(output);
 
-        public void StartEtwProxy(ITestOutputHelper output, string namedPipeEndpoint, string eventsFilename = null, bool rejectRegistration = false, bool rejectUnregistration = false)
+        public void StartEtwProxy(ITestOutputHelper output, string namedPipeEndpoint, string eventsFilename = null, EtwProxyReply registrationReply = EtwProxyReply.Success, EtwProxyReply unregistrationReply = EtwProxyReply.Success)
         {
             // simulate the Agent as an ETW proxy to replay events (if any)
             // 1. create a named pipe server with the given endpoint to receive registration/unregistration commands from the profiler
@@ -60,10 +60,10 @@ namespace Datadog.Profiler.IntegrationTests
             // 2. read the events from the given file and send them to the profiler
             //    --> keep track of any error
             //    --> if no file is provided, don't send any event but accept registration/unregistration commands
-            //    --> if rejectRegistration is true, reply with an error to the registration command and don't send any event
-            //    --> if rejectUnregistration is true, reply with an error to the unregistration command
+            //    --> registrationReply/unregistrationReply define how to reply to the registration/unregistration commands
+            //        (events are sent only if the registration reply is Success)
             // NOTE: this method must be called before calling Run() on the TestApplicationRunner
-            _etwProxy = new AgentEtwProxy(output, namedPipeEndpoint, eventsFilename, rejectRegistration, rejectUnregistration);
+            _etwProxy = new AgentEtwProxy(output, namedPipeEndpoint, eventsFilename, registrationReply, unregistrationReply);
             _etwProxy.ProfilerRegistered += (sender, e) => ProfilerRegistered?.Invoke(this, e);
             _etwProxy.EventsSent += (sender, e) => EventsSent?.Invoke(this, e);
             _etwProxy.ProfilerUnregistered += (sender, e) => ProfilerUnregistered?.Invoke(this, e);

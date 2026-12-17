@@ -102,6 +102,11 @@ uint32_t IpcClient::Read(PVOID pBuffer, uint32_t bufferSize, uint32_t* pReadSize
     {
         return NamedPipesCode::Broken;
     }
+    else if (lastError == ERROR_MORE_DATA)
+    {
+        // the message is larger than the buffer: the first bufferSize bytes have been read
+        return NamedPipesCode::MoreData;
+    }
     else
     {
         ShowLastError("Failed to read result", lastError);
@@ -152,6 +157,20 @@ HANDLE IpcClient::GetEndPoint(IIpcLogger* pLogger, const std::string& portName, 
         OPEN_EXISTING,
         SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS | FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH,
         nullptr);
+
+    if (hPipe != INVALID_HANDLE_VALUE)
+    {
+        // read whole messages: a reply larger than the read buffer fails with ERROR_MORE_DATA instead of
+        // being silently split (the Agent, the profiler and the test tools create message-type pipes)
+        DWORD mode = PIPE_READMODE_MESSAGE;
+        if (!::SetNamedPipeHandleState(hPipe, &mode, nullptr, nullptr) && (pLogger != nullptr))
+        {
+            auto error = ::GetLastError();
+            std::ostringstream builder;
+            builder << "Failed to set the message read mode on " << portName << " (" << error << ")";
+            pLogger->Warn(builder.str());
+        }
+    }
 
     return hPipe;
 }

@@ -503,10 +503,11 @@ bool EtwEventsManager::SendRegistrationCommand(bool add)
     uint32_t readSize = 0;
     code = pClient->Read(&response, sizeof(response), &readSize);
 
-    // an incomplete reply is detected by GetAgentReplyStatus based on readSize
-    if ((code == NamedPipesCode::Success) || (code == NamedPipesCode::MissingData))
+    // incomplete and oversized replies are detected by GetAgentReplyStatus
+    bool hasMoreData = (code == NamedPipesCode::MoreData);
+    if ((code == NamedPipesCode::Success) || (code == NamedPipesCode::MissingData) || hasMoreData)
     {
-        auto status = GetAgentReplyStatus(response, readSize);
+        auto status = GetAgentReplyStatus(response, readSize, hasMoreData);
         if (status == AgentReplyStatus::Accepted)
         {
             if (add)
@@ -525,18 +526,27 @@ bool EtwEventsManager::SendRegistrationCommand(bool add)
         if (status == AgentReplyStatus::Rejected)
         {
             Log::Warn("The Datadog Agent rejected the ", operation, " (response code = ", responseCode, ")");
-
-            if (add)
-            {
-                // the Agent has rolled back the registration: disconnect now so that Stop() does not send
-                // an unregister command (and wait for its reply)
-                _IpcClient->Disconnect();
-                _IpcClient.reset();
-            }
         }
         else
         {
-            Log::Warn("Invalid reply from the Datadog Agent to the ", operation, " command (", readSize, " bytes read, response code = ", responseCode, ")");
+            Log::Warn("Invalid reply from the Datadog Agent to the ", operation, " command (", readSize, " bytes read",
+                      (hasMoreData ? " and more data available" : ""), ", response code = ", responseCode, ")");
+        }
+
+        if (add)
+        {
+            if (status == AgentReplyStatus::Invalid)
+            {
+                // an invalid reply does not prove that the Agent rolled back the registration: send a best effort
+                // unregister command but don't wait for its reply because the peer might never answer
+                SetupUnregisterCommand(message, pid);
+                pClient->Send(&message, sizeof(message));
+            }
+
+            // disconnect now so that Stop() does not send an unregister command and wait for its reply:
+            // the Agent has rolled back a rejected registration, and any unread data of an invalid reply is dropped
+            _IpcClient->Disconnect();
+            _IpcClient.reset();
         }
     }
     else if (code == NamedPipesCode::NotConnected)
