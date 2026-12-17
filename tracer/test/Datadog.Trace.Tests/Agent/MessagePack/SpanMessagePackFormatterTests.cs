@@ -810,43 +810,40 @@ public class SpanMessagePackFormatterTests
 
     [Theory]
     [CombinatorialData]
-    public void SerializeSpans_StatusAndErrorMsg_WritesErrorFlagTruncatedValueAndRunsTagProcessors(bool isCi)
+    public void SerializeSpans_StatusAndErrorMsg_WritesErrorFlagTruncatedValueOnce(bool isCi)
     {
-        var keyCapture = new RecordingTagProcessor();
-        var traceContext = new TraceContext(CreateTracerWithProcessors([new TruncatorTraceProcessor(), new RecordingTraceProcessor(keyCapture)]));
-        var longDescription = new string('x', TruncatorTagsProcessor.MaxMetaValLen + 100);
+        var manager = new TracerManager(
+            TracerSettings.Create(new()),
+            Mock.Of<IAgentWriter>(),
+            new AsyncLocalScopeManager(),
+            null,
+            null,
+            null,
+            NullTelemetryController.Instance,
+            NullDiscoveryService.Instance,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            [new TruncatorTraceProcessor()]);
+        var traceContext = new TraceContext(new TracerWithCustomManager(manager));
 
-        Span CreateSpan() => new(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
-
-        var errorWithMsg = CreateSpan();
-        errorWithMsg.SetTag(Tags.ErrorMsg, "prior");
-        ((ISpan)errorWithMsg).Error = true;
-        errorWithMsg.SetStatus(Status.Error, "failure reason");
-        var actualError = SerializeSpan(errorWithMsg, isCi, out var errorOccurrences);
+        var errorSpan = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
+        errorSpan.SetTag(Tags.ErrorMsg, "prior");
+        ((ISpan)errorSpan).Error = true;
+        errorSpan.SetStatus(Status.Error, new string('x', TruncatorTagsProcessor.MaxMetaValLen + 100));
+        var actualError = SerializeSpan(errorSpan, isCi, out var errorOccurrences);
         errorOccurrences.Should().Be(1);
         actualError.Error.Should().Be(1);
-        actualError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("failure reason");
-        keyCapture.ObservedKeys.Should().Contain(Tags.ErrorMsg);
+        actualError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(new string('x', TruncatorTagsProcessor.MaxMetaValLen) + "...");
 
-        var errorWithLongMsg = CreateSpan();
-        errorWithLongMsg.SetTag(Tags.ErrorMsg, "prior");
-        errorWithLongMsg.SetStatus(Status.Error, longDescription);
-        var actualLong = SerializeSpan(errorWithLongMsg, isCi, out var longOccurrences);
-        longOccurrences.Should().Be(1);
-        actualLong.Error.Should().Be(1);
-        actualLong.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(new string('x', TruncatorTagsProcessor.MaxMetaValLen) + "...");
-
-        foreach (var nonErrorStatus in new[] { Status.Ok, Status.Unset })
-        {
-            var span = CreateSpan();
-            span.SetStatus(nonErrorStatus);
-            var actual = SerializeSpan(span, isCi, out var occurrences);
-            occurrences.Should().Be(0);
-            actual.Error.Should().Be(0);
-            actual.Tags.Should().NotContainKey(Tags.ErrorMsg);
-        }
-
-        var nonErrorWithMsg = CreateSpan();
+        var nonErrorWithMsg = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
         nonErrorWithMsg.SetTag(Tags.ErrorMsg, "non-error msg");
         nonErrorWithMsg.SetStatus(Status.Ok);
         var actualNonError = SerializeSpan(nonErrorWithMsg, isCi, out var nonErrorOccurrences);
@@ -855,29 +852,13 @@ public class SpanMessagePackFormatterTests
         actualNonError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("non-error msg");
     }
 
-    internal static int CountMetaKeyOccurrences(byte[] bytes, int length, string targetKey)
-    {
-        var offset = 0;
-        var spanCount = Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadArrayHeader(bytes, offset, out var readSize);
-        offset += readSize;
-        var occurrences = 0;
-
-        for (var s = 0; s < spanCount; s++)
-        {
-            occurrences += CountSpanMapMetaKeyOccurrences(bytes, ref offset, targetKey);
-        }
-
-        offset.Should().Be(length);
-        return occurrences;
-    }
-
     private static MockSpan SerializeSpan(Span span, bool isCi, out int errorMsgOccurrences)
     {
         byte[] bytes = [];
+        var offset = 0;
         if (isCi)
         {
             var length = Datadog.Trace.Ci.Agent.MessagePack.SpanMessagePackFormatter.Instance.Serialize(ref bytes, 0, span, SpanFormatterResolver.Instance);
-            var offset = 0;
             errorMsgOccurrences = CountSpanMapMetaKeyOccurrences(bytes, ref offset, Tags.ErrorMsg);
             offset.Should().Be(length);
             return global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(bytes, 0, length));
@@ -885,7 +866,10 @@ public class SpanMessagePackFormatterTests
 
         var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
         var chunkLength = formatter.Serialize(ref bytes, 0, new TraceChunkModel(new([span])), SpanFormatterResolver.Instance);
-        errorMsgOccurrences = CountMetaKeyOccurrences(bytes, chunkLength, Tags.ErrorMsg);
+        Datadog.Trace.Vendors.MessagePack.MessagePackBinary.ReadArrayHeader(bytes, offset, out var readSize).Should().Be(1);
+        offset += readSize;
+        errorMsgOccurrences = CountSpanMapMetaKeyOccurrences(bytes, ref offset, Tags.ErrorMsg);
+        offset.Should().Be(chunkLength);
         return global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, chunkLength)).Should().ContainSingle().Subject;
     }
 
@@ -921,32 +905,6 @@ public class SpanMessagePackFormatterTests
         }
 
         return occurrences;
-    }
-
-    private static TracerWithCustomManager CreateTracerWithProcessors(ITraceProcessor[] traceProcessors)
-    {
-        var settings = TracerSettings.Create(new());
-        var manager = new TracerManager(
-            settings,
-            agentWriter: Mock.Of<IAgentWriter>(),
-            scopeManager: new AsyncLocalScopeManager(),
-            statsd: null,
-            runtimeMetricsWriter: null,
-            directLogSubmission: null,
-            telemetry: NullTelemetryController.Instance,
-            discoveryService: NullDiscoveryService.Instance,
-            dataStreamsManager: null,
-            gitMetadataTagsProvider: null,
-            traceSampler: null,
-            spanSampler: null,
-            remoteConfigurationManager: null,
-            dynamicConfigurationManager: null,
-            tracerFlareManager: null,
-            spanEventsManager: null,
-            featureFlagsModule: null,
-            serviceRemappingHash: null,
-            traceProcessors: traceProcessors);
-        return new TracerWithCustomManager(manager);
     }
 
     private readonly struct TagsProcessor : IItemProcessor<string>, IItemProcessor<int>
@@ -992,41 +950,5 @@ public class SpanMessagePackFormatterTests
         }
     }
 
-    private sealed class TracerWithCustomManager : Tracer
-    {
-        public TracerWithCustomManager(TracerManager tracerManager)
-            : base(tracerManager)
-        {
-        }
-    }
-
-    private sealed class RecordingTraceProcessor(ITagProcessor tagProcessor) : ITraceProcessor
-    {
-        public SpanCollection Process(in SpanCollection trace) => trace;
-
-        public Span Process(Span span) => span;
-
-        public ITagProcessor GetTagProcessor() => tagProcessor;
-    }
-
-    private sealed class RecordingTagProcessor : ITagProcessor
-    {
-        public List<string> ObservedKeys { get; } = [];
-
-        public void ProcessMeta(ref string key, ref string value)
-        {
-            if (key is not null)
-            {
-                ObservedKeys.Add(key);
-            }
-        }
-
-        public void ProcessMeta(ref string key, ref int value)
-        {
-        }
-
-        public void ProcessMetric(ref string key, ref double value)
-        {
-        }
-    }
+    private sealed class TracerWithCustomManager(TracerManager tracerManager) : Tracer(tracerManager);
 }

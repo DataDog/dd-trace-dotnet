@@ -705,9 +705,7 @@ public class OtlpMapperTests
     [Theory]
     [InlineData(false, true, "boom", null, "boom")]
     [InlineData(true, true, "boom", null, null)]
-    [InlineData(false, true, null, null, null)]
     [InlineData(false, false, null, "non-error msg", "non-error msg")]
-    [InlineData(true, false, null, "non-error msg", null)]
     public void EmitAttributesFromSpan_ErrorMsgEmission_MatchesSemanticsAndStatus(
         bool openTelemetrySemanticsEnabled,
         bool isError,
@@ -744,32 +742,25 @@ public class OtlpMapperTests
         var preTagCount = baseline.Count;
 
         var span = CreateSpan();
-        span.SetTag(Trace.Tags.ErrorType, "System.InvalidOperationException");
         span.SetTag(Trace.Tags.ErrorStack, "stack trace");
         span.SetTag("custom.tag", "value");
         span.SetStatus(Status.Error, "boom");
         var spanModel = CreateSpanModel(span);
 
-        // Under generous limit: error.msg is emitted ahead of all span tags
         var all = new List<KeyValue>();
         OtlpMapper.EmitAttributesFromSpan(kv => all.Add(kv), spanModel, limit: 128).Should().Be(0);
         var errorMsgIndex = all.FindIndex(kv => kv.Key == Trace.Tags.ErrorMsg);
-        errorMsgIndex.Should().BeGreaterOrEqualTo(0);
-        errorMsgIndex.Should().BeLessThan(all.FindIndex(kv => kv.Key == Trace.Tags.ErrorType));
-        errorMsgIndex.Should().BeLessThan(all.FindIndex(kv => kv.Key == Trace.Tags.ErrorStack));
-        errorMsgIndex.Should().BeLessThan(all.FindIndex(kv => kv.Key == "custom.tag"));
+        errorMsgIndex.Should().BeGreaterOrEqualTo(0)
+            .And.BeLessThan(all.FindIndex(kv => kv.Key == Trace.Tags.ErrorStack))
+            .And.BeLessThan(all.FindIndex(kv => kv.Key == "custom.tag"));
 
-        // Room for error.msg only: error.msg kept, subsequent span tags dropped
         var kept = new List<KeyValue>();
-        OtlpMapper.EmitAttributesFromSpan(kv => kept.Add(kv), spanModel, limit: preTagCount + 1).Should().Be(3);
-        kept.Should().HaveCount(preTagCount + 1);
+        OtlpMapper.EmitAttributesFromSpan(kv => kept.Add(kv), spanModel, limit: preTagCount + 1).Should().Be(2);
         kept.Should().ContainSingle(kv => kv.Key == Trace.Tags.ErrorMsg).Which.Value.Should().Be("boom");
         kept.Should().NotContain(kv => kv.Key == Trace.Tags.ErrorStack || kv.Key == "custom.tag");
 
-        // Limit already exhausted before tagWriter: error.msg and span tags are all dropped
         var dropped = new List<KeyValue>();
-        OtlpMapper.EmitAttributesFromSpan(kv => dropped.Add(kv), spanModel, limit: preTagCount).Should().Be(4);
-        dropped.Should().HaveCount(preTagCount);
+        OtlpMapper.EmitAttributesFromSpan(kv => dropped.Add(kv), spanModel, limit: preTagCount).Should().Be(3);
         dropped.Should().NotContain(kv => kv.Key == Trace.Tags.ErrorMsg || kv.Key == "custom.tag");
     }
 

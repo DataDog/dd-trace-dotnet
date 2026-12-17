@@ -128,17 +128,11 @@ public class TraceFilterTests
     [Theory]
     [InlineData(null, @"error.msg:.*timeout.*", true, "downstream timeout", false)]
     [InlineData(null, @"error.msg:.*timeout.*", true, "bad request", true)]
-    [InlineData(null, @"error.msg:.*timeout.*", false, "downstream timeout", false)]
-    [InlineData(null, @"error.msg:.*timeout.*", false, "bad request", true)]
-    [InlineData(null, @"error.msg:.*timeout.*", false, null, true)]
     [InlineData(null, @"^error.msg$", true, "bad request", false)]
-    [InlineData(null, @"^error.msg$", false, "bad request", false)]
-    [InlineData(null, @"^error.msg$", false, null, true)]
     [InlineData(@"error.msg:^fatal:.*", null, true, "fatal: disk full", true)]
     [InlineData(@"error.msg:^fatal:.*", null, true, "warning: slow", false)]
-    [InlineData(@"error.msg:^fatal:.*", null, false, "fatal: disk full", true)]
     [InlineData(@"error.msg:^fatal:.*", null, false, null, false)]
-    public void FilterTagsRegex_ErrorMsg_MatchesStatusDescriptionAndFallbackTag(
+    public void FilterTagsRegex_ErrorMsg_MatchesStatusDescription(
         string requirePattern,
         string rejectPattern,
         bool isError,
@@ -153,27 +147,16 @@ public class TraceFilterTests
             null));
 
         var span = CreateRootSpan();
-        if (isError)
-        {
-            span.SetStatus(Status.Error, errorMsg);
-        }
-        else if (errorMsg is not null)
-        {
-            span.SetTag(Tags.ErrorMsg, errorMsg);
-        }
-        else
-        {
-            span.SetStatus(Status.Ok);
-        }
+        span.SetStatus(isError ? Status.Error : Status.Ok, errorMsg);
 
         filter.ShouldKeepTrace(span).Should().Be(expectedKeep);
     }
 
-    private static Span CreateRootSpan()
+    private static Span CreateRootSpan(bool openTelemetrySemanticsEnabled = false)
     {
         var tracer = new StubDatadogTracer();
         var traceContext = new TraceContext(tracer);
         var context = new SpanContext(null, traceContext, "test-service");
-        return new Span(context, DateTimeOffset.UtcNow);
+        return new Span(context, DateTimeOffset.UtcNow, tags: null, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
     }
 }

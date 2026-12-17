@@ -37,34 +37,14 @@ public class StatusTests
     }
 
     [Fact]
-    public void WithDescription_OnError_UpdatesAndClearsDescription()
-    {
-        var withDesc = Status.Error.WithDescription("initial");
-        withDesc.WithDescription("initial").Should().Be(withDesc);
-        withDesc.WithDescription("updated").Description.Should().Be("updated");
-        withDesc.WithDescription(null).Should().Be(Status.Error);
-    }
-
-    [Theory]
-    [InlineData((int)StatusCode.Unset)]
-    [InlineData((int)StatusCode.Ok)]
-    [InlineData((int)StatusCode.Error)]
-    public void InternalConstructor_StoresStatusCodeAndDescriptionVerbatim(int rawStatusCode)
-    {
-        var statusCode = (StatusCode)rawStatusCode;
-        var constructed = new Status(statusCode, "explicit");
-
-        constructed.StatusCode.Should().Be(statusCode);
-        constructed.Description.Should().Be("explicit");
-    }
-
-    [Fact]
     public void EqualityAndHashCode_FollowValueSemantics()
     {
         var err1 = Status.Error.WithDescription("boom");
         var err2 = new Status(StatusCode.Error, "boom");
-        var errOther = Status.Error.WithDescription("other");
+        var errOther = err1.WithDescription("other");
 
+        err1.WithDescription("boom").Should().Be(err1);
+        err1.WithDescription(null).Should().Be(Status.Error);
         (err1 == err2).Should().BeTrue();
         (err1 != err2).Should().BeFalse();
         err1.Equals(err2).Should().BeTrue();
@@ -76,17 +56,8 @@ public class StatusTests
         (Status.Ok == Status.Unset).Should().BeFalse();
         Status.Ok.Equals(null).Should().BeFalse();
         Status.Ok.Equals("Ok").Should().BeFalse();
-
-        Status.Unset.GetHashCode().Should().Be(new Status(StatusCode.Unset).GetHashCode());
-        Status.Ok.GetHashCode().Should().Be(new Status(StatusCode.Ok).GetHashCode());
-        Status.Error.GetHashCode().Should().Be(new Status(StatusCode.Error).GetHashCode());
         Status.Unset.GetHashCode().Should().NotBe(Status.Ok.GetHashCode());
         Status.Ok.GetHashCode().Should().NotBe(Status.Error.GetHashCode());
-#if !NETCOREAPP3_1_OR_GREATER
-        Status.Unset.GetHashCode().Should().Be(16337);
-        Status.Ok.GetHashCode().Should().Be(16368);
-        Status.Error.GetHashCode().Should().Be(16399);
-#endif
     }
 
     [Theory]

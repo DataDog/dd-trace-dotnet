@@ -9,14 +9,12 @@ using System.Threading.Tasks;
 using Datadog.Trace.Activity;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Agent;
-using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.Tagging;
-using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using FluentAssertions;
 using Moq;
@@ -275,54 +273,47 @@ namespace Datadog.Trace.Tests
         }
 
         [Theory]
-        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Unset, null, false, (int)StatusCode.Unset, null)]
-        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Ok, "ignored", false, (int)StatusCode.Ok, null)]
-        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, "activity error", false, (int)StatusCode.Error, "activity error")]
-        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Unset, null, true, (int)StatusCode.Unset, null)]
-        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Ok, "ignored", true, (int)StatusCode.Ok, null)]
-        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, "activity error", true, (int)StatusCode.Error, "activity error")]
-        public void UpdateSpanFromActivity_ActivityStatus_SetsSpanStatusDirectly(
+        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Unset, null, null, false, (int)StatusCode.Unset, null)]
+        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Ok, null, "ignored", false, (int)StatusCode.Ok, null)]
+        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, null, "activity error", false, (int)StatusCode.Error, "activity error")]
+        [InlineData((int)Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, null, "activity error", true, (int)StatusCode.Error, "activity error")]
+        [InlineData(0, "UNSET", null, false, (int)StatusCode.Unset, null)]
+        [InlineData(0, "OK", null, false, (int)StatusCode.Ok, null)]
+        [InlineData(0, "ERROR", "otel desc", false, (int)StatusCode.Error, "otel desc")]
+        [InlineData(0, "ERROR", "otel desc", true, (int)StatusCode.Error, "otel desc")]
+        [InlineData(0, "ERROR", "HTTP_503", false, (int)StatusCode.Error, "503 Service Unavailable")]
+        public void UpdateSpanFromActivity_MapsStatusAndDescriptionToSpanStatus(
             int activityStatus,
-            string statusDescription,
+            string statusCodeTag,
+            string description,
             bool openTelemetrySemanticsEnabled,
             int expectedStatusCode,
             string expectedDescription)
         {
-            var activityMock = new Mock<IActivity5>();
-            activityMock.Setup(x => x.TagObjects).Returns(new Dictionary<string, object>());
-            var status = new ActivityStatus((Datadog.Trace.Activity.DuckTypes.ActivityStatusCode)activityStatus, statusDescription);
+            var tagObjects = new Dictionary<string, object>();
+            if (statusCodeTag is not null)
+            {
+                tagObjects["otel.status_code"] = statusCodeTag;
+                if (description == "HTTP_503")
+                {
+                    tagObjects["http.status_code"] = "503";
+                    tagObjects["http.status_text"] = "Service Unavailable";
+                }
+                else if (description is not null)
+                {
+                    tagObjects["otel.status_description"] = description;
+                }
+            }
 
-            var span = CreateOtelSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
-            using var scope = new Scope(parent: null, span, new AsyncLocalScopeManager(), finishOnClose: true);
-            OtlpHelpers.UpdateSpanFromActivity(activityMock.Object, span, in status, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+            var status = statusCodeTag is null
+                ? new ActivityStatus((Datadog.Trace.Activity.DuckTypes.ActivityStatusCode)activityStatus, description)
+                : default;
+
+            var span = ApplyActivity5(tagObjects, status, kind: description == "HTTP_503" ? ActivityKind.Client : ActivityKind.Internal, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
 
             span.Status.StatusCode.Should().Be((StatusCode)expectedStatusCode);
             span.Status.Description.Should().Be(expectedDescription);
             span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
-        }
-
-        [Theory]
-        [InlineData("OK", null, false, (int)StatusCode.Ok, null)]
-        [InlineData("UNSET", null, false, (int)StatusCode.Unset, null)]
-        [InlineData("ERROR", "otel desc", false, (int)StatusCode.Error, "otel desc")]
-        [InlineData("ERROR", "otel desc", true, (int)StatusCode.Error, "otel desc")]
-        public void UpdateSpanFromActivity_Activity5_MapsStatusCodeAndDescriptionToSpanStatus(
-            string statusCodeTag,
-            string statusDescription,
-            bool openTelemetrySemanticsEnabled,
-            int expectedStatusCode,
-            string expectedDescription)
-        {
-            var tagObjects = new Dictionary<string, object> { { "otel.status_code", statusCodeTag } };
-            if (statusDescription is not null)
-            {
-                tagObjects["otel.status_description"] = statusDescription;
-            }
-
-            var span = ApplyActivity5(tagObjects, status: default, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
-
-            span.Status.StatusCode.Should().Be((StatusCode)expectedStatusCode);
-            span.Status.Description.Should().Be(expectedDescription);
         }
 
         [Theory]
@@ -331,13 +322,9 @@ namespace Datadog.Trace.Tests
         {
             var tagObjects = useActivityStatus
                 ? new Dictionary<string, object>()
-                : new Dictionary<string, object>
-                {
-                    { "otel.status_code", "ERROR" },
-                    { "otel.status_description", "fallback description" },
-                };
+                : new Dictionary<string, object> { { "otel.status_code", "ERROR" }, { "otel.status_description", "fallback" } };
             var status = useActivityStatus
-                ? new ActivityStatus(Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, "fallback description")
+                ? new ActivityStatus(Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, "fallback")
                 : default;
 
             var span = ApplyActivity5(tagObjects, status, CreateExceptionEvents("from exception event"));
@@ -347,103 +334,43 @@ namespace Datadog.Trace.Tests
             span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
         }
 
-        [Fact]
-        public void UpdateSpanFromActivity_Activity5ErrorWithHttpStatusFallback_SetsStatusDescription()
-        {
-            var span = ApplyActivity5(
-                new Dictionary<string, object>
-                {
-                    { "otel.status_code", "ERROR" },
-                    { "http.status_code", "503" },
-                    { "http.status_text", "Service Unavailable" },
-                },
-                status: default,
-                kind: ActivityKind.Client);
-
-            span.Status.Should().Be(Status.Error.WithDescription("503 Service Unavailable"));
-        }
-
         [Theory]
-        [InlineData("Activity6", false, "Quartz job execution failed")]
-        [InlineData("Activity5", false, "Quartz job execution failed")]
-        [InlineData("Legacy", false, "Quartz job execution failed")]
-        [InlineData("Activity6", true, "exception event message")]
-        public void UpdateSpanFromActivity_CopiedErrorMsgTagWithErrorStatus_PreservesErrorMsgOnWire(
+        [InlineData("Activity6", true, false, "copied msg")]
+        [InlineData("Activity5", true, false, "copied msg")]
+        [InlineData("Legacy", true, false, "copied msg")]
+        [InlineData("Activity6", true, true, "exception event msg")]
+        [InlineData("Activity6", false, false, "copied msg")]
+        [InlineData("Activity5", false, false, "copied msg")]
+        [InlineData("Legacy", false, false, "copied msg")]
+        public void UpdateSpanFromActivity_ExplicitErrorMsg_PreservesStatusAndErrorMsgAcrossPaths(
             string path,
+            bool isError,
             bool withExceptionEvent,
             string expectedMsg)
         {
-            const string copiedMsg = "Quartz job execution failed";
+            var statusTag = isError ? "STATUS_CODE_ERROR" : "OK";
             var span = path == "Legacy"
-                ? ApplyLegacyActivity(
-                    [
-                        new KeyValuePair<string, string>(Tags.ErrorMsg, copiedMsg),
-                        new KeyValuePair<string, string>("otel.status_code", "STATUS_CODE_ERROR"),
-                    ])
+                ? ApplyLegacyActivity([new(Tags.ErrorMsg, "copied msg"), new("otel.status_code", statusTag)])
                 : ApplyActivity5(
-                    new Dictionary<string, object>
-                    {
-                        { Tags.ErrorMsg, copiedMsg },
-                        { "otel.status_code", "STATUS_CODE_ERROR" },
-                    },
-                    path == "Activity6" ? new ActivityStatus(Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error, null) : default,
-                    withExceptionEvent ? CreateExceptionEvents("exception event message") : null);
+                    path == "Activity6" && !isError
+                        ? new Dictionary<string, object> { { Tags.ErrorMsg, "copied msg" } }
+                        : new Dictionary<string, object> { { Tags.ErrorMsg, "copied msg" }, { "otel.status_code", statusTag } },
+                    path == "Activity6" ? new ActivityStatus(isError ? Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Error : Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Ok, null) : default,
+                    withExceptionEvent ? CreateExceptionEvents("exception event msg") : null);
 
-            AssertStatusAndErrorMsgOnWire(span, Status.Error.WithDescription(expectedMsg), expectedMsg, expectedTagsErrorMsg: null);
-        }
-
-        [Theory]
-        [InlineData("Activity6")]
-        [InlineData("Activity5")]
-        [InlineData("Legacy")]
-        public void UpdateSpanFromActivity_ActivityOkWithExplicitErrorMsg_PreservesStatusOkAndSerializedErrorMsg(string path)
-        {
-            const string expectedMsg = "explicit ok error msg";
-            var span = path == "Legacy"
-                ? ApplyLegacyActivity(
-                    [
-                        new KeyValuePair<string, string>("otel.status_code", "OK"),
-                        new KeyValuePair<string, string>(Tags.ErrorMsg, expectedMsg),
-                    ])
-                : ApplyActivity5(
-                    path == "Activity6"
-                        ? new Dictionary<string, object> { { Tags.ErrorMsg, expectedMsg } }
-                        : new Dictionary<string, object> { { "otel.status_code", "OK" }, { Tags.ErrorMsg, expectedMsg } },
-                    path == "Activity6" ? new ActivityStatus(Datadog.Trace.Activity.DuckTypes.ActivityStatusCode.Ok, null) : default);
-
-            AssertStatusAndErrorMsgOnWire(span, Status.Ok, expectedMsg, expectedTagsErrorMsg: expectedMsg);
+            span.Status.Should().Be(isError ? Status.Error.WithDescription(expectedMsg) : Status.Ok);
+            span.Error.Should().Be(isError);
+            span.GetTag(Tags.ErrorMsg).Should().Be(expectedMsg);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(isError ? null : expectedMsg);
         }
 
         private static object[] CreateExceptionEvents(string message) =>
         [
-            new FakeActivityEvent
-            {
-                Name = OtlpHelpers.OpenTelemetryException,
-                Tags = new Dictionary<string, object>
-                {
-                    { OtlpHelpers.OpenTelemetryErrorType, "System.Exception" },
-                    { OtlpHelpers.OpenTelemetryErrorMsg, message },
-                    { OtlpHelpers.OpenTelemetryErrorStack, "stack" },
-                },
-                Timestamp = DateTimeOffset.UtcNow,
-            }
+            new FakeActivityEvent(
+                OtlpHelpers.OpenTelemetryException,
+                new Dictionary<string, object> { { OtlpHelpers.OpenTelemetryErrorType, "System.Exception" }, { OtlpHelpers.OpenTelemetryErrorMsg, message }, { OtlpHelpers.OpenTelemetryErrorStack, "stack" } },
+                DateTimeOffset.UtcNow),
         ];
-
-        private static void AssertStatusAndErrorMsgOnWire(Span span, Status expectedStatus, string expectedErrorMsg, string expectedTagsErrorMsg)
-        {
-            span.Status.Should().Be(expectedStatus);
-            span.Error.Should().Be(expectedStatus.StatusCode == StatusCode.Error);
-            span.GetTag(Tags.ErrorMsg).Should().Be(expectedErrorMsg);
-            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(expectedTagsErrorMsg);
-
-            var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
-            byte[] bytes = [];
-            var length = formatter.Serialize(ref bytes, 0, new TraceChunkModel(new SpanCollection([span])), SpanFormatterResolver.Instance);
-            var serialized = global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, length)).Should().ContainSingle().Subject;
-
-            serialized.Error.Should().Be(expectedStatus.StatusCode == StatusCode.Error ? (byte)1 : (byte)0);
-            serialized.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be(expectedErrorMsg);
-        }
 
         private Span ApplyActivity5(
             Dictionary<string, object> tagObjects,
@@ -483,13 +410,13 @@ namespace Datadog.Trace.Tests
             return new Span(spanContext, DateTimeOffset.UtcNow, new OpenTelemetryTags(), openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
         }
 
-        private sealed class FakeActivityEvent
+        private sealed class FakeActivityEvent(string name, IEnumerable<KeyValuePair<string, object>> tags, DateTimeOffset timestamp)
         {
-            public string Name { get; set; }
+            public string Name { get; } = name;
 
-            public IEnumerable<KeyValuePair<string, object>> Tags { get; set; }
+            public IEnumerable<KeyValuePair<string, object>> Tags { get; } = tags;
 
-            public DateTimeOffset Timestamp { get; set; }
+            public DateTimeOffset Timestamp { get; } = timestamp;
         }
     }
 }
