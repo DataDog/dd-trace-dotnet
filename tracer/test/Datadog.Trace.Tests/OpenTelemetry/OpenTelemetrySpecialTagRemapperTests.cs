@@ -281,7 +281,6 @@ namespace Datadog.Trace.Tests
         [InlineData(0, "OK", null, false, (int)StatusCode.Ok, null)]
         [InlineData(0, "ERROR", "otel desc", false, (int)StatusCode.Error, "otel desc")]
         [InlineData(0, "ERROR", "otel desc", true, (int)StatusCode.Error, "otel desc")]
-        [InlineData(0, "ERROR", "HTTP_503", false, (int)StatusCode.Error, "503 Service Unavailable")]
         public void UpdateSpanFromActivity_MapsStatusAndDescriptionToSpanStatus(
             int activityStatus,
             string statusCodeTag,
@@ -294,12 +293,7 @@ namespace Datadog.Trace.Tests
             if (statusCodeTag is not null)
             {
                 tagObjects["otel.status_code"] = statusCodeTag;
-                if (description == "HTTP_503")
-                {
-                    tagObjects["http.status_code"] = "503";
-                    tagObjects["http.status_text"] = "Service Unavailable";
-                }
-                else if (description is not null)
+                if (description is not null)
                 {
                     tagObjects["otel.status_description"] = description;
                 }
@@ -309,11 +303,20 @@ namespace Datadog.Trace.Tests
                 ? new ActivityStatus((Datadog.Trace.Activity.DuckTypes.ActivityStatusCode)activityStatus, description)
                 : default;
 
-            var span = ApplyActivity5(tagObjects, status, kind: description == "HTTP_503" ? ActivityKind.Client : ActivityKind.Internal, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+            var span = ApplyActivity5(tagObjects, status, openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
 
             span.Status.StatusCode.Should().Be((StatusCode)expectedStatusCode);
             span.Status.Description.Should().Be(expectedDescription);
             span.Tags.GetTag(Tags.ErrorMsg).Should().BeNull();
+        }
+
+        [Fact]
+        public void UpdateSpanFromActivity_Activity5ErrorWithHttpStatusFallback_SetsStatusDescription()
+        {
+            var tagObjects = new Dictionary<string, object> { { "otel.status_code", "ERROR" }, { "http.status_code", "503" }, { "http.status_text", "Service Unavailable" } };
+            var span = ApplyActivity5(tagObjects, status: default, kind: ActivityKind.Client);
+
+            span.Status.Should().Be(Status.Error.WithDescription("503 Service Unavailable"));
         }
 
         [Theory]

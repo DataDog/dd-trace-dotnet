@@ -703,15 +703,12 @@ public class OtlpMapperTests
     }
 
     [Theory]
-    [InlineData(false, true, "boom", null, "boom")]
-    [InlineData(true, true, "boom", null, null)]
-    [InlineData(false, false, null, "non-error msg", "non-error msg")]
+    [CombinatorialData]
     public void EmitAttributesFromSpan_ErrorMsgEmission_MatchesSemanticsAndStatus(
         bool openTelemetrySemanticsEnabled,
         bool isError,
-        string? statusDescription,
-        string? tagErrorMsg,
-        string? expectedErrorMsg)
+        [CombinatorialValues(null, "status error")] string? statusDescription,
+        [CombinatorialValues(null, "tag error")] string? tagErrorMsg)
     {
         var span = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
         if (tagErrorMsg is not null)
@@ -724,6 +721,7 @@ public class OtlpMapperTests
         var attributes = new List<KeyValue>();
         OtlpMapper.EmitAttributesFromSpan(kv => attributes.Add(kv), CreateSpanModel(span), limit: 128);
 
+        var expectedErrorMsg = openTelemetrySemanticsEnabled ? null : isError ? statusDescription : tagErrorMsg;
         if (expectedErrorMsg is not null)
         {
             attributes.Should().ContainSingle(kv => kv.Key == Trace.Tags.ErrorMsg).Which.Value.Should().Be(expectedErrorMsg);

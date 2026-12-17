@@ -434,20 +434,21 @@ namespace Datadog.Trace.Tests
 
         [Theory]
         [CombinatorialData]
-        public void SetException_DefaultSemantics_SetsErrorTags(bool markAsError)
+        public void SetException_DefaultSemantics_SetsErrorTags(bool markAsError, bool isAggregate)
         {
             var span = CreateSpan();
-            var exception = new InvalidOperationException("test message");
+            var innerException = new InvalidOperationException("test message");
+            Exception exception = isAggregate ? new AggregateException("outer message", innerException) : innerException;
 
             span.SetException(exception, markAsError);
 
             span.Error.Should().Be(markAsError);
-            span.Status.Should().Be(markAsError ? Status.Error.WithDescription(exception.Message) : Status.Unset);
-            span.GetTag(Tags.ErrorMsg).Should().Be(exception.Message);
-            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(markAsError ? null : exception.Message);
+            span.Status.Should().Be(markAsError ? Status.Error.WithDescription(innerException.Message) : Status.Unset);
+            span.GetTag(Tags.ErrorMsg).Should().Be(innerException.Message);
+            span.Tags.GetTag(Tags.ErrorMsg).Should().Be(markAsError ? null : innerException.Message);
 
-            span.GetTag(Tags.ErrorType).Should().Be(exception.GetType().ToString());
-            span.GetTag(Tags.ErrorStack).Should().Be(exception.ToString());
+            span.GetTag(Tags.ErrorType).Should().Be(innerException.GetType().ToString());
+            span.GetTag(Tags.ErrorStack).Should().Be(innerException.ToString());
             span.SpanEvents.Should().BeNullOrEmpty();
         }
 
