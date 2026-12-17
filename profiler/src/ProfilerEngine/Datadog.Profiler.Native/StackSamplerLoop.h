@@ -45,6 +45,7 @@ typedef enum
 class StackSamplerLoop : public ServiceBase
 {
     friend StackSamplerLoopManager;
+    friend class StackSamplerLoopTestAccess;
 
 public:
     StackSamplerLoop(
@@ -98,7 +99,7 @@ private:
     std::shared_ptr<MeanMaxMetric> _cpuDurationMetric;
 
 private:
-    void MainLoop(std::promise<void> loopReadyPromise);
+    void MainLoop(std::promise<void> loopReadyPromise, std::future<void> loopThreadPublished);
     void MainLoopIteration();
     void CpuProfilingIteration();
     void WalltimeProfilingIteration();
