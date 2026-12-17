@@ -108,27 +108,45 @@ protected:
     std::vector<std::string> rows;
     std::unique_ptr<HeapSnapshotManager> manager;
     std::unique_ptr<ClrEventsParser> parser;
+    const bool previousDebugLogging = Log::IsDebugEnabled();
     ptrdiff_t layout[4] = {-static_cast<ptrdiff_t>(sizeof(void*)), sizeof(void*), 1, GCDesc::Flag_ContainsPointers};
     std::array<Node, MaxTreeDepth + 1> nodes{};
+
+    void SetUp() override
+    {
+        Log::SetDebugEnabled(true);
+    }
+
+    void TearDown() override
+    {
+        Finish();
+        Log::SetDebugEnabled(previousDebugLogging);
+    }
 
     void Init(bool snapshots, bool histogram, uint32_t format = 5)
     {
         ON_CALL(config, GetReferenceTreeFormat()).WillByDefault(Return(format));
         ON_CALL(config, IsHeapSnapshotSkipTraversal()).WillByDefault(Return(histogram));
-        auto recorder = std::make_shared<rc::Recorder>([this](const std::string& row) { rows.push_back(row); });
         if (snapshots)
         {
             metrics = std::make_unique<MetricsRegistry>();
             manager = std::make_unique<HeapSnapshotManager>(&config, &runtime, &frames, nullptr, nullptr, *metrics, nullptr, nullptr);
-            if (manager->_diagnostics)
-            {
-                manager->_diagnostics = recorder;
-            }
         }
         parser = std::make_unique<ClrEventsParser>(nullptr, nullptr, nullptr, &config, manager.get());
-        if (parser->_diagnostics)
+        const bool enabled = Log::IsDebugEnabled() && (format & ReferenceTreeFormat_BenchmarkDiagnostics) != 0;
+        EXPECT_EQ(enabled, parser->_diagnostics != nullptr);
+        if (manager != nullptr)
         {
-            parser->_diagnostics = recorder;
+            EXPECT_EQ(manager->_diagnostics, parser->_diagnostics);
+            EXPECT_EQ(enabled, manager->_pReferenceChainBenchmarkStats != nullptr);
+        }
+        if (parser->_diagnostics != nullptr)
+        {
+            parser->_diagnostics = std::make_shared<rc::Recorder>([this](const std::string& row) { rows.push_back(row); });
+            if (manager != nullptr)
+            {
+                manager->_diagnostics = parser->_diagnostics;
+            }
         }
         parser->Register(manager.get());
         for (size_t i = 0; i < nodes.size(); i++)
@@ -181,6 +199,12 @@ protected:
         Begin(number, GCReason::AllocSmall);
         End(number);
         Tick();
+        if (auto* walk = manager->_pReferenceChainTraverser.get())
+        {
+            EXPECT_EQ(manager->_diagnostics != nullptr, walk->_benchmarkStats != nullptr);
+            EXPECT_EQ(manager->_diagnostics != nullptr, walk->_storage != nullptr);
+            EXPECT_EQ(Log::IsDebugEnabled(), walk->_logTraversalDuration);
+        }
     }
 
     void Bulk()
@@ -294,6 +318,49 @@ TEST_F(ReferenceChainLifecycleTest, AggregatesPackedNodeKeysAcrossInsertionAndLo
     EXPECT_THAT(Row("dumpEnd"), HasSubstr("\"residualMs\":"));
 }
 
+TEST_F(ReferenceChainLifecycleTest, BenchmarkBitWithoutDebugLoggingSkipsDiagnosticsButStillExports)
+{
+    Log::SetDebugEnabled(false);
+    Init(false, false);
+    Begin(1);
+    End(1);
+    Finish();
+
+    Init(true, false);
+    Request(1);
+    Begin(2);
+    Bulk();
+    End(2);
+    Tick();
+    EXPECT_FALSE(manager->GetAndClearHeapSnapshotText().empty());
+    EXPECT_FALSE(manager->GetAndClearReferenceTreeContent().empty());
+    Finish();
+    EXPECT_TRUE(rows.empty());
+}
+
+TEST_F(ReferenceChainLifecycleTest, HeapStatsReportPinnedObjectsAndHandlesButOnlyV2HasPoh)
+{
+    Init(false, false);
+    Begin(1);
+    GCHeapStatsV1Payload v1{};
+    v1.PinnedObjectCount = 2;
+    v1.GCHandleCount = 3;
+    Send(4, v1);
+    End(1);
+    Begin(2);
+    GCHeapStatsV2Payload v2{};
+    v2.PinnedObjectCount = 4;
+    v2.GCHandleCount = 5;
+    v2.GenerationSize4 = 6;
+    Send(4, v2, 2);
+    End(2);
+    Finish();
+    EXPECT_THAT(Row("heapStats"), HasSubstr("\"pinnedObjects\":2,\"handles\":3"));
+    EXPECT_THAT(Row("heapStats"), Not(HasSubstr("pohBytes")));
+    EXPECT_THAT(Row("heapStats", 1), HasSubstr("\"pinnedObjects\":4,\"handles\":5"));
+    EXPECT_THAT(Row("heapStats", 1), HasSubstr("\"pohBytes\":6"));
+}
+
 TEST_F(ReferenceChainLifecycleTest, DisabledControlSeparatesInducedAndPressureDecisions)
 {
     Init(false, false);
@@ -383,6 +450,8 @@ TEST_F(ReferenceChainLifecycleTest, ResetsCountersAndPreservesOutputAcrossCleanu
             auto dump = Row("dumpEnd", i);
             EXPECT_THAT(dump, HasSubstr("\"dumpId\":" + std::to_string(i + 1)));
             EXPECT_THAT(dump, HasSubstr("\"acceptedRoots\":1,"));
+            EXPECT_THAT(dump, HasSubstr("\"slots\":" + std::to_string(MaxTreeDepth) + ","));
+            EXPECT_THAT(dump, HasSubstr("\"edges\":" + std::to_string(MaxTreeDepth) + ","));
             EXPECT_THAT(dump, HasSubstr("\"depthLoss\":1,"));
             EXPECT_THAT(dump, HasSubstr("\"residualMs\":"));
             EXPECT_THAT(dump, HasSubstr("\"completePeakAvailable\":false"));
@@ -475,6 +544,33 @@ TEST_F(ReferenceChainLifecycleTest, ConsecutiveFaultStopsAreNotReportedAsLayoutF
     }
     Finish();
     EXPECT_THAT(Row("dumpEnd", 3), HasSubstr("\"skipReason\":\"repeatedFaults\""));
+}
+
+TEST(ReferenceChainRecorderTest, StopDrainsPublishedRecordsAndIgnoresLateCallbacks)
+{
+    std::vector<std::string> rows;
+    auto recorder = std::make_unique<rc::Recorder>([&](const std::string& row) { rows.push_back(row); });
+    recorder->Emit("before", 1, 0, [](auto&) {});
+    recorder->Stop();
+    ASSERT_EQ(1u, rows.size());
+    EXPECT_THAT(rows.front(), HasSubstr("\"event\":\"before\""));
+    recorder->Emit("late", 1, 0, [](auto&) { ADD_FAILURE() << "Unexpected producer after shutdown"; });
+    recorder->Stop();
+    EXPECT_EQ(1u, rows.size());
+}
+
+TEST(ReferenceChainRecorderTest, StopReportsUnfinishedReservationsWithoutWaitingForProducers)
+{
+    std::vector<std::string> rows;
+    auto recorder = std::make_unique<rc::Recorder>([&](const std::string& row) { rows.push_back(row); });
+    recorder->Emit("unfinished", 1, 0, [&](auto& out) {
+        recorder->Emit("behind", 1, 0, [](auto&) {});
+        recorder->Stop();
+        out << ",\"late\":true";
+    });
+    ASSERT_EQ(1u, rows.size());
+    EXPECT_THAT(rows.front(), HasSubstr("\"event\":\"dropped\""));
+    EXPECT_THAT(rows.front(), HasSubstr("\"records\":2"));
 }
 
 TEST(ReferenceChainRecorderTest, OverlappingProducersPublishEveryReservationBelowCapacity)

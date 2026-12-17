@@ -6,7 +6,10 @@ existing benchmark bit). Keep `DD_PROFILING_GC_ENABLED=1` for all three controls
 `DD_PROFILING_HEAPSNAPSHOT_ENABLED=0` observes GC only. With snapshots enabled,
 `DD_INTERNAL_PROFILING_HEAPSNAPSHOT_SKIP_TRAVERSAL=1` selects histogram only;
 `0` selects the legacy walk. Format `1` disables benchmark diagnostics and keeps
-binary output. No new wire format, forced collection or changed limit.
+binary output. The benchmark bit and native debug logging must both be on at
+initialization. Otherwise there is no diagnostic writer or benchmark state,
+and the scanner skips slot and edge counters. No new wire format, forced
+collection or changed limit.
 
 Read one JSON object after `RC_DIAGNOSTIC ` in each native log line. Partition
 by process before joining. Absent fields/events mean **unavailable**, not zero.
@@ -14,7 +17,9 @@ by process before joining. Absent fields/events mean **unavailable**, not zero.
 at callback delivery, not UTC or runtime emission times. The diagnostic writer
 has 256 bounded slots. Concurrent producers reserve separate slots and publish
 numeric values and literal tokens without waiting for other callbacks to finish.
-A native thread formats and logs them in reservation order. A `dropped` record
+A native thread formats and logs them in reservation order. The recorder's
+only mutex coordinates the writer's timed wait with shutdown; producers never
+take it. A `dropped` record
 invalidates the whole process, including the GC-only control; do not interpolate
 missing rows. Legacy benchmark logging is still part of the observer cost.
 

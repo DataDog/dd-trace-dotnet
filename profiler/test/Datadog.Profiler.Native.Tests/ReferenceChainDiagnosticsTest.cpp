@@ -170,24 +170,28 @@ TEST(ReferenceChainDiagnosticsTest, SlotsIncludeNullsButCallbacksDoNot)
     uintptr_t fields[] = {0, 42, 0, 42};
     uint64_t slots = 0;
     uint64_t edges = 0;
+    auto countSlot = [&] { ++slots; };
     auto visit = [&](const uintptr_t*, uintptr_t, ULONG) { ++edges; };
     auto object = reinterpret_cast<uintptr_t>(fields);
     auto type = reinterpret_cast<ClassID>(&series[3]);
-    GCDesc::EnumerateObjectRefs(type, object, sizeof(fields), visit, &slots);
+    GCDesc::EnumerateObjectRefs(type, object, sizeof(fields), visit, countSlot);
     EXPECT_EQ(3u, slots);
     EXPECT_EQ(2u, edges);
     GCDesc::EnumerateObjectRefs(type, object, sizeof(fields), visit);
     EXPECT_EQ(3u, slots);
     EXPECT_EQ(4u, edges);
     series[1] = -1; // malformed offset
-    GCDesc::EnumerateObjectRefs(type, object, sizeof(fields), visit, &slots);
+    GCDesc::EnumerateObjectRefs(type, object, sizeof(fields), visit, countSlot);
     EXPECT_EQ(3u, slots);
     EXPECT_EQ(4u, edges);
 
     ptrdiff_t vtSeries[] = {1, word, -1, 0};
-    GCDesc::EnumerateVTArrayRefs(reinterpret_cast<ClassID>(&vtSeries[3]), object, 3, visit, &slots);
+    GCDesc::EnumerateVTArrayRefs(reinterpret_cast<ClassID>(&vtSeries[3]), object, 3, visit, countSlot);
     EXPECT_EQ(6u, slots);
     EXPECT_EQ(6u, edges);
+    GCDesc::EnumerateVTArrayRefs(reinterpret_cast<ClassID>(&vtSeries[3]), object, 3, visit);
+    EXPECT_EQ(6u, slots);
+    EXPECT_EQ(8u, edges);
 }
 
 TEST(ReferenceChainDiagnosticsTest, SparsePagesIncludeReservedIndexesAndAreNotCountedAgainOnReuse)

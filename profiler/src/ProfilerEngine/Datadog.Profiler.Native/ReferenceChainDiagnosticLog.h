@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "IHeapSnapshotManager.h"
 #include "Log.h"
 #include "ReferenceChainDiagnostics.h"
 #include <atomic>
@@ -13,6 +14,13 @@
 #include <thread>
 
 namespace ReferenceChainDiagnostics {
+// Check once at setup. Without a debug sink there is no reason to start a
+// writer, time callbacks or collect per-dump traversal statistics.
+inline bool IsEnabled(uint32_t format)
+{
+    return (format & ReferenceTreeFormat_BenchmarkDiagnostics) != 0 && Log::IsDebugEnabled();
+}
+
 // Producers reserve independent slots without waiting for a writer or another
 // producer to finish filling its slot. Only the native worker
 // formats JSON or calls the logger. Losing even one record invalidates the run.
@@ -29,9 +37,20 @@ public:
 
     ~Recorder()
     {
+        Stop();
+    }
+
+    // Stop the writer without invalidating slots held by a late callback.
+    // The queue itself is released only when its last owner goes away.
+    void Stop()
+    {
         {
             std::lock_guard lock(_stopMutex);
-            _stop = true;
+            if (_stop.load(std::memory_order_relaxed))
+            {
+                return;
+            }
+            _stop.store(true, std::memory_order_relaxed);
         }
         _wake.notify_one();
         _writer.join();
@@ -40,6 +59,11 @@ public:
     template <typename T>
     void Emit(const char* event, int32_t gc, uint64_t dump, T fields, Time timestamp = Now()) noexcept
     {
+        if (_stop.load(std::memory_order_relaxed))
+        {
+            return;
+        }
+
         // Bound callback work even under sustained contention. Each failed
         // strong CAS means another producer successfully reserved a slot.
         for (size_t attempt = 0; attempt < Capacity; ++attempt)
@@ -68,16 +92,15 @@ public:
             {
                 slot.event = nullptr;
             }
-            if (!slot.event || slot.fields.Overflowed())
+            if (slot.event == nullptr || slot.fields.Overflowed())
             {
                 // Publish a skip marker so the writer can advance past this reservation.
                 slot.event = nullptr;
-                ++_dropped;
             }
             slot.ready.store(true, std::memory_order_release);
             return;
         }
-        ++_dropped;
+        _dropped.fetch_add(1, std::memory_order_relaxed);
     }
 
 private:
@@ -95,9 +118,13 @@ private:
     {
         for (;;)
         {
-            std::unique_lock lock(_stopMutex);
-            bool stop = _wake.wait_for(lock, std::chrono::milliseconds(20), [this] { return _stop; });
-            lock.unlock();
+            // Only the writer and Stop synchronize on shutdown. Never
+            // hold this mutex while draining slots or calling the logger.
+            bool stop;
+            {
+                std::unique_lock lock(_stopMutex);
+                stop = _wake.wait_for(lock, std::chrono::milliseconds(20), [this] { return _stop.load(std::memory_order_relaxed); });
+            }
             auto tail = _tail.load(std::memory_order_relaxed);
             auto head = _head.load(std::memory_order_relaxed);
             while (tail != head)
@@ -105,18 +132,30 @@ private:
                 auto& slot = _queue[tail % Capacity];
                 if (!slot.ready.load(std::memory_order_acquire))
                 {
+                    // A callback may still be filling this reservation if
+                    // EventPipe failed to stop. Don't wait on a GC thread.
+                    if (stop)
+                    {
+                        _dropped.fetch_add(static_cast<uint32_t>(head - tail), std::memory_order_relaxed);
+                    }
                     break;
                 }
-                if (slot.event)
+                if (slot.event != nullptr)
                 {
                     Write(slot.timestamp, slot.event, slot.gc, slot.dump, slot.fields);
+                }
+                else
+                {
+                    _dropped.fetch_add(1, std::memory_order_relaxed);
                 }
                 slot.ready.store(false, std::memory_order_relaxed);
                 _tail.store(++tail, std::memory_order_release);
             }
-            auto lost = _dropped.exchange(0);
-            if (lost)
+            // Avoid a read-modify-write on every idle wake. The counter
+            // publishes no slot data; concurrent drops carry over to the next drain.
+            if (_dropped.load(std::memory_order_relaxed) != 0)
             {
+                auto lost = _dropped.exchange(0, std::memory_order_relaxed);
                 Write(Now(), "dropped", -1, 0, [lost](auto& out) { out << ",\"records\":" << lost; });
             }
             if (stop)
@@ -148,7 +187,7 @@ private:
         }
         catch (...)
         {
-            ++_dropped;
+            _dropped.fetch_add(1, std::memory_order_relaxed);
         }
     }
 
@@ -159,7 +198,7 @@ private:
     std::atomic<uint32_t> _dropped{0};
     std::mutex _stopMutex;
     std::condition_variable _wake;
-    bool _stop = false;
+    std::atomic<bool> _stop{false};
     std::thread _writer;
 };
 } // namespace ReferenceChainDiagnostics

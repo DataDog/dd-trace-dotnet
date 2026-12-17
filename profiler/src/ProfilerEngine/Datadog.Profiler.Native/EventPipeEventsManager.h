@@ -35,7 +35,8 @@ public:
                            IConfiguration* pConfiguration,
                            IGCDumpListener* pGCDumpListener);
     void Register(IGarbageCollectionsListener* pGarbageCollectionsListener);
-    void ReleaseDiagnostics() { _clrParser->ReleaseDiagnostics(); }
+    bool HasDiagnostics() const { return _clrParser->HasDiagnostics(); }
+    void StopDiagnosticWriter() const { _clrParser->StopDiagnosticWriter(); }
     void OnProviderCreated(EVENTPIPE_PROVIDER provider);
     void ParseEvent(EVENTPIPE_PROVIDER provider,
                     DWORD eventId,

@@ -7,11 +7,11 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <type_traits>
 
 #include "IAllocationsListener.h"
 #include "IContentionListener.h"
 #include "EventsParserHelper.h"
-#include "IHeapSnapshotManager.h"
 #include "Log.h"
 #include "ManagedThreadInfo.h"
 #include "OpSysTools.h"
@@ -55,10 +55,10 @@ ClrEventsParser::ClrEventsParser(
 {
     _skipReferenceChain = pConfiguration->IsHeapSnapshotSkipTraversal();
     _skipGcLifecycleEvents = pConfiguration->IsGcLifecycleEventsProcessingSkipped();
-    if ((pConfiguration->GetReferenceTreeFormat() & ReferenceTreeFormat_BenchmarkDiagnostics) != 0)
+    if (rc::IsEnabled(pConfiguration->GetReferenceTreeFormat()))
     {
-        _diagnostics = pGCDumpListener ? pGCDumpListener->GetDiagnosticRecorder() : nullptr;
-        if (!_diagnostics)
+        _diagnostics = pGCDumpListener != nullptr ? pGCDumpListener->GetDiagnosticRecorder() : nullptr;
+        if (_diagnostics == nullptr)
         {
             _diagnostics = std::make_shared<rc::Recorder>();
         }
@@ -240,6 +240,141 @@ bool ClrEventsParser::ParseAllocationSampledEvent(ULONG cbEventData, LPCBYTE pEv
     return true;
 }
 
+void ClrEventsParser::StopDiagnosticWriter() const
+{
+    if (_diagnostics != nullptr)
+    {
+        _diagnostics->Stop();
+    }
+}
+
+void ClrEventsParser::RecordGCStart(const GCStartPayload& payload)
+{
+    if (_diagnostics == nullptr)
+    {
+        return;
+    }
+
+    if (auto begin = _diagnosticSuspension.Start(payload.Count, _currentBGC.Number))
+    {
+        _diagnostics->Emit("suspendBegin", payload.Count, 0, [&](auto& out) {
+            out << ",\"beginMs\":" << rc::Ms(*begin) << ",\"reason\":" << static_cast<uint32_t>(COR_PRF_SUSPEND_FOR_GC);
+        }, *begin);
+    }
+    _diagnostics->Emit("gcStart", payload.Count, 0, [&](auto& out) {
+        out << ",\"generation\":" << payload.Depth << ",\"reason\":" << payload.Reason
+            << ",\"type\":" << payload.Type;
+        if (payload.Reason <= GCReason::LowMemoryHostBlocking)
+        {
+            // Match GarbageCollectionProvider: reason 9 is blocking low memory.
+            const bool induced = payload.Reason == GCReason::Induced || payload.Reason == GCReason::InducedNotForced ||
+                                 payload.Reason == GCReason::InducedCompacting;
+            out << ",\"induced\":" << (induced ? "true" : "false")
+                << ",\"memoryPressure\":" << (payload.Reason == GCReason::InducedLowMemory ? "true" : "false");
+        }
+    });
+}
+
+void ClrEventsParser::RecordGCEnd(int32_t number)
+{
+    if (_diagnostics == nullptr)
+    {
+        return;
+    }
+
+    _diagnostics->Emit("gcEnd", number, 0, [](auto&) {});
+    if (_pGCDumpListener == nullptr)
+    {
+        _diagnostics->Emit("decision", number, 0, [](auto& out) { out << ",\"decision\":\"disabled\""; });
+    }
+}
+
+void ClrEventsParser::RecordSuspendBegin(DWORD version, ULONG size, LPCBYTE data)
+{
+    if (_diagnostics == nullptr)
+    {
+        return;
+    }
+
+    auto begin = rc::Now();
+    GCSuspendEEBeginV1Payload payload{};
+    ULONG offset = 0;
+    bool decoded = version == 1 && data != nullptr && EventsParserHelper::Read(payload, data, size, offset);
+    if (decoded && payload.Reason == COR_PRF_SUSPEND_FOR_GC)
+    {
+        // Defer the row until GCStart supplies the actual collection number.
+        _diagnosticSuspension.Begin(begin, static_cast<uint32_t>(payload.Count));
+        return;
+    }
+    const bool preparation = decoded && payload.Reason == COR_PRF_SUSPEND_FOR_GC_PREP &&
+                             _currentBGC.Number >= 0 && payload.Count == static_cast<uint32_t>(_currentBGC.Number);
+    _diagnosticSuspension.Begin(begin, preparation ? std::optional<uint32_t>(_currentBGC.Number) : std::nullopt, preparation);
+    _diagnostics->Emit("suspendBegin", preparation ? _currentBGC.Number : -1, 0, [&](auto& out) {
+        out << ",\"beginMs\":" << rc::Ms(begin);
+        if (decoded)
+        {
+            out << ",\"reason\":" << payload.Reason;
+        }
+    });
+}
+
+void ClrEventsParser::RecordRestartEnd(const GCDetails& gc)
+{
+    if (_diagnostics == nullptr)
+    {
+        return;
+    }
+
+    auto end = rc::Now();
+    auto pause = _diagnosticSuspension.Restart(gc.Number, end, gc.Type == GCType::BackgroundGC);
+    _diagnostics->Emit("restartEnd", pause ? gc.Number : -1, 0, [&](auto& out) {
+        out << ",\"endMs\":" << rc::Ms(end);
+        if (pause)
+        {
+            out << ",\"beginMs\":" << rc::Ms(pause->begin)
+                << ",\"suspensionMs\":" << rc::Ms(end - pause->begin);
+        }
+    });
+    if (gc.Number >= 0 && _pGCDumpListener != nullptr)
+    {
+        _pGCDumpListener->OnDiagnosticRestart(gc.Number, pause);
+    }
+}
+
+template <typename TPayload>
+void ClrEventsParser::RecordHeapStats(const TPayload& payload)
+{
+    if (_diagnostics == nullptr)
+    {
+        return;
+    }
+
+    _diagnostics->Emit("heapStats", GetCurrentGC().Number, 0, [&](auto& out) {
+        out << ",\"pinnedObjects\":" << payload.PinnedObjectCount << ",\"handles\":" << payload.GCHandleCount
+            << ",\"gen2Bytes\":" << payload.GenerationSize2 << ",\"lohBytes\":" << payload.GenerationSize3;
+        if constexpr (std::is_same_v<TPayload, GCHeapStatsV2Payload>)
+        {
+            out << ",\"pohBytes\":" << payload.GenerationSize4;
+        }
+    });
+}
+
+void ClrEventsParser::RecordHeapHistory(int32_t number, const GCGlobalHeapPayload& payload)
+{
+    if (_diagnostics != nullptr)
+    {
+        _diagnostics->Emit("heapHistory", number, 0, [&](auto& out) { rc::WriteHeapHistory(out, payload); });
+    }
+}
+
+void ClrEventsParser::RecordStaticBatch()
+{
+    if (_diagnostics != nullptr)
+    {
+        _pGCDumpListener->OnDiagnosticStaticBatch();
+    }
+}
+
 void
 ClrEventsParser::ParseGcEvent(std::chrono::nanoseconds timestamp, DWORD id, DWORD version, ULONG cbEventData, LPCBYTE pEventData)
 {
@@ -358,10 +493,7 @@ ClrEventsParser::ParseGcEvent(std::chrono::nanoseconds timestamp, DWORD id, DWOR
             }
 
             LogGcEvent("  count = ", payload.Count);
-            if (_diagnostics)
-            {
-                _pGCDumpListener->OnDiagnosticStaticBatch();
-            }
+            RecordStaticBatch();
 
             // Each GCBulkRootStaticVarValue is followed by a null-terminated UTF-16 string
             // (the static variable name), so we must parse entries one by one
@@ -445,8 +577,6 @@ ClrEventsParser::ParseGcEvent(std::chrono::nanoseconds timestamp, DWORD id, DWOR
         uint64_t gen2Size = 0;
         uint64_t lohSize = 0;
         uint64_t pohSize = 0;
-        uint32_t pinned = 0;
-        uint32_t handles = 0;
 
         // check for size and see if V2 with POH numbers could be read from payload
         if (version == 1)
@@ -461,8 +591,7 @@ ClrEventsParser::ParseGcEvent(std::chrono::nanoseconds timestamp, DWORD id, DWOR
             gen2Size = payload.GenerationSize2;
             lohSize = payload.GenerationSize3;
             pohSize = 0;
-            pinned = payload.PinnedObjectCount;
-            handles = payload.GCHandleCount;
+            RecordHeapStats(payload);
         }
         else if (version == 2)
         {
@@ -476,20 +605,7 @@ ClrEventsParser::ParseGcEvent(std::chrono::nanoseconds timestamp, DWORD id, DWOR
             gen2Size = payload.GenerationSize2;
             lohSize = payload.GenerationSize3;
             pohSize = payload.GenerationSize4;
-            pinned = payload.PinnedObjectCount;
-            handles = payload.GCHandleCount;
-        }
-
-        if (_diagnostics && (version == 1 || version == 2))
-        {
-            _diagnostics->Emit("heapStats", GetCurrentGC().Number, 0, [&](auto& out) {
-                out << ",\"pinnedObjects\":" << pinned << ",\"handles\":" << handles
-                    << ",\"gen2Bytes\":" << gen2Size << ",\"lohBytes\":" << lohSize;
-                if (version == 2)
-                {
-                    out << ",\"pohBytes\":" << pohSize;
-                }
-            });
+            RecordHeapStats(payload);
         }
 
         //LogGcEvent("OnGCHeapStats");
@@ -723,27 +839,7 @@ void ClrEventsParser::OnGCTriggered()
 
 void ClrEventsParser::OnGCStart(std::chrono::nanoseconds timestamp, GCStartPayload& payload)
 {
-    if (_diagnostics)
-    {
-        if (auto begin = _diagnosticSuspension.Start(payload.Count, _currentBGC.Number))
-        {
-            _diagnostics->Emit("suspendBegin", payload.Count, 0, [&](auto& out) {
-                out << ",\"beginMs\":" << rc::Ms(*begin) << ",\"reason\":" << static_cast<uint32_t>(COR_PRF_SUSPEND_FOR_GC);
-            }, *begin);
-        }
-        _diagnostics->Emit("gcStart", payload.Count, 0, [&](auto& out) {
-            out << ",\"generation\":" << payload.Depth << ",\"reason\":" << payload.Reason
-                << ",\"type\":" << payload.Type;
-            if (payload.Reason <= GCReason::LowMemoryHostBlocking)
-            {
-                // Match GarbageCollectionProvider: reason 9 is blocking low memory.
-                const bool induced = payload.Reason == GCReason::Induced || payload.Reason == GCReason::InducedNotForced ||
-                                     payload.Reason == GCReason::InducedCompacting;
-                out << ",\"induced\":" << (induced ? "true" : "false")
-                    << ",\"memoryPressure\":" << (payload.Reason == GCReason::InducedLowMemory ? "true" : "false");
-            }
-        });
-    }
+    RecordGCStart(payload);
 
     NotifyGarbageCollectionStarted(
         timestamp,
@@ -766,14 +862,7 @@ void ClrEventsParser::OnGCStart(std::chrono::nanoseconds timestamp, GCStartPaylo
 
 void ClrEventsParser::OnGCEnd(GCEndPayload& payload)
 {
-    if (_diagnostics)
-    {
-        _diagnostics->Emit("gcEnd", payload.Count, 0, [](auto&) {});
-        if (_pGCDumpListener == nullptr)
-        {
-            _diagnostics->Emit("decision", payload.Count, 0, [](auto& out) { out << ",\"decision\":\"disabled\""; });
-        }
-    }
+    RecordGCEnd(payload.Count);
 }
 
 void ClrEventsParser::OnGCSuspendEEBegin(std::chrono::nanoseconds timestamp, DWORD version, ULONG size, LPCBYTE data)
@@ -781,51 +870,14 @@ void ClrEventsParser::OnGCSuspendEEBegin(std::chrono::nanoseconds timestamp, DWO
     // we don't know yet what will be the next GC corresponding to this suspension
     // so it is kept until next GCStart
     _suspensionStart = timestamp;
-    if (_diagnostics)
-    {
-        auto begin = rc::Now();
-        GCSuspendEEBeginV1Payload payload{};
-        ULONG offset = 0;
-        bool decoded = version == 1 && data && EventsParserHelper::Read(payload, data, size, offset);
-        if (decoded && payload.Reason == COR_PRF_SUSPEND_FOR_GC)
-        {
-            // Defer the row until GCStart supplies the actual collection number.
-            _diagnosticSuspension.Begin(begin, static_cast<uint32_t>(payload.Count));
-            return;
-        }
-        const bool preparation = decoded && payload.Reason == COR_PRF_SUSPEND_FOR_GC_PREP &&
-                                 _currentBGC.Number >= 0 && payload.Count == static_cast<uint32_t>(_currentBGC.Number);
-        _diagnosticSuspension.Begin(begin, preparation ? std::optional<uint32_t>(_currentBGC.Number) : std::nullopt, preparation);
-        _diagnostics->Emit("suspendBegin", preparation ? _currentBGC.Number : -1, 0, [&](auto& out) {
-            out << ",\"beginMs\":" << rc::Ms(begin);
-            if (decoded)
-            {
-                out << ",\"reason\":" << payload.Reason;
-            }
-        });
-    }
+    RecordSuspendBegin(version, size, data);
 }
 
 void ClrEventsParser::OnGCRestartEEEnd(std::chrono::nanoseconds timestamp)
 {
     GCDetails& gc = GetCurrentGC();
-    if (_diagnostics)
-    {
-        auto end = rc::Now();
-        auto pause = _diagnosticSuspension.Restart(gc.Number, end, gc.Type == GCType::BackgroundGC);
-        _diagnostics->Emit("restartEnd", pause ? gc.Number : -1, 0, [&](auto& out) {
-            out << ",\"endMs\":" << rc::Ms(end);
-            if (pause)
-            {
-                out << ",\"beginMs\":" << rc::Ms(pause->begin)
-                    << ",\"suspensionMs\":" << rc::Ms(end - pause->begin);
-            }
-        });
-        if (_pGCDumpListener != nullptr)
-        {
-            _pGCDumpListener->OnDiagnosticRestart(gc.Number, pause);
-        }
-    }
+    RecordRestartEnd(gc);
+
     if (gc.Number == -1)
     {
         // this might happen (seen in workstation + concurrent mode)
@@ -919,10 +971,7 @@ void ClrEventsParser::OnGCGlobalHeapHistory(std::chrono::nanoseconds timestamp, 
     }
     gc.HasGlobalHeapHistoryBeenReceived = true;
     gc.memPressure = payload.MemPressure;
-    if (_diagnostics)
-    {
-        _diagnostics->Emit("heapHistory", gc.Number, 0, [&](auto& out) { rc::WriteHeapHistory(out, payload); });
-    }
+    RecordHeapHistory(gc.Number, payload);
 
     // check if the collection was compacting
     gc.IsCompacting =

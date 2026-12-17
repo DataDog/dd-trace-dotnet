@@ -86,7 +86,7 @@ struct HeapSnapshotManager::HandlerTimer
     HandlerTimer(ReferenceChainBenchmarkStats* stats, rc::Time rc::Handlers::*group) :
         stats(stats), group(group)
     {
-        if (stats)
+        if (stats != nullptr)
         {
             start = rc::Now();
             cpu = ThreadCpu();
@@ -95,7 +95,7 @@ struct HeapSnapshotManager::HandlerTimer
 
     ~HandlerTimer()
     {
-        if (stats)
+        if (stats != nullptr)
         {
             auto end = ThreadCpu();
             if (stats->cpu && cpu && end && *end >= *cpu)
@@ -151,7 +151,7 @@ HeapSnapshotManager::HeapSnapshotManager(
     _memPressureThreshold = pConfiguration->GetHeapSnapshotMemoryPressureThreshold();
     _snapshotCheckInterval = pConfiguration->GetHeapSnapshotCheckInterval();
     _referenceTreeFormat = pConfiguration->GetReferenceTreeFormat();
-    _isReferenceChainBenchmarkEnabled = (_referenceTreeFormat & ReferenceTreeFormat_BenchmarkDiagnostics) != 0;
+    _isReferenceChainBenchmarkEnabled = rc::IsEnabled(_referenceTreeFormat);
     if (_isReferenceChainBenchmarkEnabled)
     {
         _diagnostics = std::make_shared<rc::Recorder>();
@@ -1211,7 +1211,7 @@ void HeapSnapshotManager::OnEndGCDump()
         }
     }
 
-    if (_pInlineVTCache)
+    if (_pInlineVTCache != nullptr && Log::IsDebugEnabled())
     {
         Log::Debug("InlineVTCache memory: ", _pInlineVTCache->GetMemorySize(), " bytes (",
                    _pInlineVTCache->GetEntryCount(), " types with inline VTs)");

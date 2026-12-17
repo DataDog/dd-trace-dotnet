@@ -155,6 +155,7 @@ private:
     // or the GCDesc self-test fails). Because each frame is popped BEFORE it is
     // scanned, this can be safely re-entered after a fault: the faulting frame is
     // already gone and every unscanned frame is still on the stack.
+    template <bool CollectDiagnostics>
     void DrainTraversalStack();
 
     // Fault-guarded wrapper around DrainTraversalStack. On a memory access fault it
@@ -163,6 +164,7 @@ private:
     void DrainTraversalStackGuarded();
 
     // Enqueue reference fields from inline value type array elements via GCDesc negative series.
+    template <bool CollectDiagnostics>
     void EnqueueValueTypeArrayChildren(
         uintptr_t arrayAddress,
         ClassID arrayClassID,
@@ -191,6 +193,7 @@ private:
 
     // Process a discovered reference: insert into visited set, resolve class/size, build tree.
     // Returns true if the reference was newly inserted and pushed onto the stack.
+    template <bool CollectDiagnostics>
     bool ProcessDiscoveredRef(uintptr_t refAddress, TypeTreeNode* parentNode, uint32_t depth);
 
     bool TryGetClassIDForFirstVisit(uintptr_t objectAddress, ClassID& classID);
@@ -250,6 +253,7 @@ private:
     uint64_t _objectsTraversed;
     uint64_t _rootsProcessed;
     uint64_t _rootCategoryCounts[RootCategoryCount] = {};
+    const bool _logTraversalDuration;
     std::chrono::nanoseconds _totalTraversalDuration{0};
 
     struct BenchmarkStats

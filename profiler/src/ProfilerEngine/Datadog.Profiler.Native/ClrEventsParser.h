@@ -343,7 +343,8 @@ public:
         );
 
     void Register(IGarbageCollectionsListener* pGarbageCollectionsListener);
-    void ReleaseDiagnostics() { _diagnostics.reset(); }
+    bool HasDiagnostics() const { return _diagnostics != nullptr; }
+    void StopDiagnosticWriter() const;
 
 private:
     void ParseGcEvent(std::chrono::nanoseconds timestamp, DWORD id, DWORD version, ULONG cbEventData, LPCBYTE pEventData);
@@ -361,6 +362,16 @@ private:
     void OnGCRestartEEEnd(std::chrono::nanoseconds timestamp);
     void OnGCHeapStats(std::chrono::nanoseconds timestamp, uint64_t gen2Size, uint64_t lohSize, uint64_t pohSize);
     void OnGCGlobalHeapHistory(std::chrono::nanoseconds timestamp, GCGlobalHeapPayload& payload);
+
+    void RecordGCStart(const GCStartPayload& payload);
+    void RecordGCEnd(int32_t number);
+    void RecordSuspendBegin(DWORD version, ULONG size, LPCBYTE data);
+    void RecordRestartEnd(const GCDetails& gc);
+    template <typename TPayload>
+    void RecordHeapStats(const TPayload& payload);
+    void RecordHeapHistory(int32_t number, const GCGlobalHeapPayload& payload);
+    void RecordStaticBatch();
+
     void NotifySuspension(std::chrono::nanoseconds timestamp, uint32_t number, uint32_t generation, std::chrono::nanoseconds duration);
     void NotifyGarbageCollectionStarted(std::chrono::nanoseconds timestamp, int32_t number, uint32_t generation, GCReason reason, GCType type);
 
