@@ -70,6 +70,18 @@ public class InjectedContextHelperTests
         InjectedContextHelper.StripContext(input).Should().BeSameAs(input);
     }
 
+    // -----------------------------------------------------------------------
+    // EventBridgeV2 carrier ("datadog" string value) must not be stripped
+    // -----------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("{\"order\":1,\"datadog\":\"{\\\"x-datadog-trace-id\\\":\\\"1\\\"}\"}")]
+    [InlineData("{\"detail-type\":\"order.created\",\"detail\":{\"order\":1,\"datadog\":\"{\\\"x-datadog-trace-id\\\":\\\"1\\\"}\"}}")]
+    public void EventBridgeV2_DatadogStringCarrier_IsNotStripped(string input)
+    {
+        InjectedContextHelper.StripContext(input).Should().BeSameAs(input);
+    }
+
     [Theory]
     [InlineData("{\"_datadog\":{\"x-datadog-trace-id\":\"1\"")]
     [InlineData("{\"_datadog\":{\"a\":1},\"x\":{\"_datadog\":{\"b\":2")]
