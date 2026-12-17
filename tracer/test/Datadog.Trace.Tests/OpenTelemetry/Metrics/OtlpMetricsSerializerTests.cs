@@ -28,6 +28,40 @@ namespace Datadog.Trace.Tests.OpenTelemetry.Metrics;
 public class OtlpMetricsSerializerTests
 {
     [Theory]
+    [MemberData(nameof(MetricTagsHashTests.DistinctAttributeValues), MemberType = typeof(MetricTagsHashTests))]
+    public async Task MeasurementsWithDistinctAttributeValuesAreExportedSeparately(object first, object second)
+    {
+        var settings = TracerSettings.Create(new());
+        var exporter = new InMemoryExporter();
+        await using var pipeline = new OtelMetricsPipeline(settings, exporter);
+        pipeline.Start();
+
+        using var meter = new Meter("TestMeter");
+        var counter = meter.CreateCounter<long>("test.counter");
+        counter.Add(10, new KeyValuePair<string, object>("attribute", first));
+        counter.Add(20, new KeyValuePair<string, object>("attribute", second));
+        counter.Add(5, new KeyValuePair<string, object>("attribute", first));
+
+        await pipeline.ForceCollectAndExportAsync();
+
+        var metric = MetricsData.Parser.ParseFrom(new OtlpMetricsSerializer(settings).SerializeMetrics(exporter.ExportedMetrics))
+                                .ResourceMetrics.SelectMany(r => r.ScopeMetrics).SelectMany(s => s.Metrics)
+                                .Single(m => m.Name == "test.counter");
+
+        metric.Sum.DataPoints.Should().HaveCount(2);
+        AssertPoint(first, 15);
+        AssertPoint(second, 20);
+
+        void AssertPoint(object value, long expectedSum)
+        {
+            var expectedAttribute = SerializeAttributes(value).First();
+            var point = metric.Sum.DataPoints.Single(p => p.Attributes.Single().Value.Equals(expectedAttribute));
+            point.Attributes.Single().Key.Should().Be("attribute");
+            point.AsInt.Should().Be(expectedSum);
+        }
+    }
+
+    [Theory]
     [InlineData("cumulative", "Cumulative", "Cumulative")]
     [InlineData("delta", "Delta", "Delta")]
     [InlineData("lowmemory", "Delta", "Cumulative")]
