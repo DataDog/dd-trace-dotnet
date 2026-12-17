@@ -80,9 +80,46 @@ public class SupportedVersionsGeneratorTests : IDisposable
         library.LibraryName.Should().Be("Quartz");
         library.IntegrationName.Should().Be("Quartz");
         library.Versions.Should().SatisfyRespectively(
-            group => AssertGroup(group, ["3.2.0"], ".NET", ["8.0", "9.0"]),
-            group => AssertGroup(group, ["3.2.0", "3.3.0"], ".NET", ["10.0"]),
-            group => AssertGroup(group, ["3.4.0"], ".NET Framework", ["4.8"]));
+            group => AssertGroup(group, "[3.1.0,)", ["3.2.0"], ".NET", ["8.0", "9.0"]),
+            group => AssertGroup(group, "[3.1.0,)", ["3.2.0", "3.3.0"], ".NET", ["10.0"]),
+            group => AssertGroup(group, "[3.1.0,)", ["3.4.0"], ".NET Framework", ["4.8"]));
+    }
+
+    [Fact]
+    public void MergesRangesPerRuntimeWithMatchingEvidence()
+    {
+        var library = new SupportedVersionsGenerator.Library("Ocelot", "HttpMessageHandler", Runtimes: null);
+        library.Ranges.UnionWith(["[23.0.0,24.1.0)", "[24.1.0,26.0.0)"]);
+        var recorded = new Dictionary<string, SortedSet<Version>>
+        {
+            ["net7.0"] = [new(23, 0, 0)],
+            ["net8.0"] = [new(22, 0, 0), new(23, 0, 0), new(24, 1, 0)],
+            ["net9.0"] = [new(23, 0, 0), new(24, 1, 0)],
+            ["net10.0"] = [new(23, 0, 0), new(25, 0, 0)],
+        };
+
+        SupportedVersionsGenerator.GetVersionGroups(library, recorded).Should().SatisfyRespectively(
+            group => AssertGroup(group, "[23.0.0,24.1.0)", ["23.0.0"], ".NET", ["7.0"]),
+            group => AssertGroup(group, "[23.0.0,26.0.0)", ["23.0.0", "24.1.0"], ".NET", ["8.0", "9.0"]),
+            group => AssertGroup(group, "[23.0.0,26.0.0)", ["23.0.0", "25.0.0"], ".NET", ["10.0"]));
+    }
+
+    [Theory]
+    [InlineData("[1.0.0,3.0.0)", "[2.0.0,)", "[1.0.0,)")]
+    [InlineData("[1.0.0,2.0.0)", "[3.0.0,4.0.0)", "[1.0.0,2.0.0) || [3.0.0,4.0.0)")]
+    [InlineData("[1.0.0,2.0.0)", "(2.0.0,4.0.0]", "[1.0.0,2.0.0) || (2.0.0,4.0.0]")]
+    [InlineData("[1.0.0,2.0.0]", "(2.0.0,4.0.0]", "[1.0.0,4.0.0]")]
+    public void RespectsGapsAndBoundaryInclusion(string firstRange, string secondRange, string expectedRange)
+    {
+        var library = new SupportedVersionsGenerator.Library("Package", "Integration", Runtimes: null);
+        library.Ranges.UnionWith([firstRange, secondRange]);
+        var recorded = new Dictionary<string, SortedSet<Version>>
+        {
+            ["net8.0"] = [new(1, 0, 0), new(3, 0, 0)],
+        };
+
+        var group = SupportedVersionsGenerator.GetVersionGroups(library, recorded).Should().ContainSingle().Which;
+        AssertGroup(group, expectedRange, ["1.0.0", "3.0.0"], ".NET", ["8.0"]);
     }
 
     public void Dispose() => _directory.Delete(recursive: true);
@@ -96,9 +133,9 @@ public class SupportedVersionsGeneratorTests : IDisposable
         generator.Finish();
     }
 
-    private static void AssertGroup(SupportedVersionsGenerator.SupportedVersion group, string[] packages, string runtime, string[] versions)
+    private static void AssertGroup(SupportedVersionsGenerator.SupportedVersion group, string range, string[] packages, string runtime, string[] versions)
     {
-        group.SupportedRange.Should().Be("[3.1.0,)");
+        group.SupportedRange.Should().Be(range);
         group.Tested.Should().Equal(packages);
         var testedRuntime = group.TestedRuntimes.Should().ContainSingle().Which;
         testedRuntime.Key.Should().Be(runtime);

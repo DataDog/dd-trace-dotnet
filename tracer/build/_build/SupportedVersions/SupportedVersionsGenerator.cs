@@ -191,9 +191,9 @@ internal static class SupportedVersionsGenerator
         }
     }
 
-    private static List<SupportedVersion> GetVersionGroups(Library entry, Dictionary<string, SortedSet<Version>> recorded)
+    internal static List<SupportedVersion> GetVersionGroups(Library entry, Dictionary<string, SortedSet<Version>> recorded)
     {
-        var groups = new List<SupportedVersion>();
+        var coverageByFramework = new Dictionary<string, (List<VersionRange> Ranges, SortedSet<Version> Tested)>();
         foreach (var rangeText in entry.Ranges)
         {
             var range = VersionRange.Parse(rangeText);
@@ -209,18 +209,54 @@ internal static class SupportedVersionsGenerator
                 continue;
             }
 
-            // Share runtimes only when their complete package sets match. Unioning
-            // frameworks and versions independently would invent tested combinations.
-            groups.AddRange(tested.GroupBy(f => string.Join(",", f.Value)).OrderBy(g => g.Key, StringComparer.Ordinal).Select(group => new SupportedVersion(
-                rangeText,
-                group.First().Value.Select(v => v.ToString()).ToArray(),
-                group.Select(f => GetRuntime(f.Key))
-                     .GroupBy(r => r.Runtime == Runtimes.NetFramework ? ".NET Framework" : ".NET")
-                     .OrderBy(r => r.Key, StringComparer.Ordinal)
-                     .ToDictionary(r => r.Key, r => r.Select(v => v.Version).Distinct().OrderBy(v => v).Select(v => v.ToString()).ToArray()))));
+            foreach (var (framework, versions) in tested)
+            {
+                var (ranges, testedVersions) = coverageByFramework.GetOrAdd(framework, static _ => (new List<VersionRange>(), new SortedSet<Version>()));
+                ranges.Add(range);
+                testedVersions.UnionWith(versions);
+            }
         }
 
-        return groups;
+        // The portal stores one range per runtime. Group runtimes only when both
+        // their combined support range and their complete tested package sets match.
+        return coverageByFramework
+              .GroupBy(f => (Range: MergeRanges(f.Value.Ranges), Tested: string.Join(",", f.Value.Tested)))
+              .OrderBy(g => g.Key.Range, StringComparer.Ordinal)
+              .ThenBy(g => g.Key.Tested, StringComparer.Ordinal)
+              .Select(group => new SupportedVersion(
+                  group.Key.Range,
+                  group.First().Value.Tested.Select(v => v.ToString()).ToArray(),
+                  group.Select(f => GetRuntime(f.Key))
+                       .GroupBy(r => r.Runtime == Runtimes.NetFramework ? ".NET Framework" : ".NET")
+                       .OrderBy(r => r.Key, StringComparer.Ordinal)
+                       .ToDictionary(r => r.Key, r => r.Select(v => v.Version).Distinct().OrderBy(v => v).Select(v => v.ToString()).ToArray())))
+              .ToList();
+    }
+
+    private static string MergeRanges(List<VersionRange> ranges)
+    {
+        var merged = new List<VersionRange>();
+        foreach (var range in ranges.OrderBy(r => r.MinVersion).ThenByDescending(r => r.IsMinInclusive))
+        {
+            if (merged.Count == 0)
+            {
+                merged.Add(range);
+                continue;
+            }
+
+            var previous = merged[^1];
+            if (previous.MaxVersion is { } maximum && range.MinVersion is { } minimum
+             && (minimum > maximum || (minimum == maximum && !previous.IsMaxInclusive && !range.IsMinInclusive)))
+            {
+                merged.Add(range);
+            }
+            else
+            {
+                merged[^1] = VersionRange.Combine([previous, range]);
+            }
+        }
+
+        return string.Join(" || ", merged.Select(r => $"{(r.IsMinInclusive ? '[' : '(')}{r.MinVersion?.ToNormalizedString()},{r.MaxVersion?.ToNormalizedString()}{(r.IsMaxInclusive ? ']' : ')')}"));
     }
 
     /// <summary>
@@ -238,7 +274,7 @@ internal static class SupportedVersionsGenerator
     private static (string Package, string Integration) Key(string package, string integration) => (package.ToUpperInvariant(), integration);
 
     /// <param name="Runtimes">The runtimes that provide the library, or null for a package.</param>
-    private sealed record Library(string LibraryName, string IntegrationName, Runtimes? Runtimes)
+    internal sealed record Library(string LibraryName, string IntegrationName, Runtimes? Runtimes)
     {
         public SortedSet<string> Ranges { get; } = new(StringComparer.Ordinal);
     }
