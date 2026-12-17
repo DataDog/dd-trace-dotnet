@@ -19,6 +19,7 @@
 
 #include "cor.h"
 #include "corprof.h"
+#include "ManagedFrameText.h"
 
 #ifndef _WINDOWS
 #include "ReaderWriterSpinningMutex.hpp"
@@ -83,15 +84,6 @@ struct ModuleCodeRange {
 };
 
 class IConfiguration;
-
-struct ManagedFrameText
-{
-    std::string ModuleName;
-    std::string Frame;
-    // Only a noncollectible definition can be used for deferred PDB lookup.
-    ModuleID DebugModule = 0;
-    mdMethodDef DebugMethod = mdMethodDefNil;
-};
 
 // Thread-safe cache for managed code address ranges
 //
@@ -295,7 +287,7 @@ private:
     };
     std::vector<PendingJit*> _pendingJits;
     void PublishJit(FunctionID functionId, std::vector<CodeRange>& ranges);
-    std::vector<ModuleID> GetDependencies(FunctionID functionId, ModuleID module, ClassID type, ULONG32 methodArgs);
+    std::vector<ModuleID> GetDependencies(ModuleID module, ClassID type, std::vector<ClassID> work);
     
     // Coarse lock ONLY for modifying the map structure itself
     // (adding/removing pages, not modifying page contents)

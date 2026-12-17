@@ -46,6 +46,7 @@ namespace Datadog.Profiler.IntegrationTests.LinuxOnly
 
             run.Logs.NativeProfiler.Should().ContainLine("FrameStore will rely on ManagedCodeCache to resolve function IDs.");
             Regex.Matches(run.ProcessOutput, @"Collectible context #\d+ collected").Count.Should().BePositive();
+            run.ProcessOutput.Should().Contain("after List<RegexOptions>.Add");
             foreach (var value in new[] { ProfileValue.WallTime, ProfileValue.CpuTime })
             {
                 var stacks = run.Profiles.WithNonZeroValue(value).CallStacks;

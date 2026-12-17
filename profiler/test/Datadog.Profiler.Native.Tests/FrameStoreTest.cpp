@@ -6,6 +6,7 @@
 
 #include "FrameStore.h"
 #include "ManagedCodeCache.h"
+#include "ManagedFrameResolver.h"
 #include "MetricsRegistry.h"
 #include "MockProfilerInfo.h"
 
@@ -19,9 +20,8 @@ using namespace testing;
 
 namespace {
 
-// The strings produced by FrameStore::GetFrame. Kept in sync with the private constants
-// in FrameStore.cpp. If the production strings change, update these so the test intent
-// stays explicit.
+// The strings produced by FrameStore::GetFrame. Keep these expectations
+// independent of the production constants so the test intent stays explicit.
 constexpr const char* NotResolvedFrameText =
     "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:NotResolvedFrame |fg: |sg:(?)";
 constexpr const char* FakeContentionFrameText =
@@ -58,10 +58,10 @@ TEST(FrameStoreTest, ParameterNamesUseSignaturePositionAndIgnoreMissingOrFailedM
     } metadata;
 
     WCHAR name[260]{};
-    EXPECT_FALSE(FrameStore::TryGetParameterName(&metadata, 1, 1, name));
-    EXPECT_FALSE(FrameStore::TryGetParameterName(&metadata, 1, 2, name));
-    EXPECT_FALSE(FrameStore::TryGetParameterName(&metadata, 1, 3, name));
-    ASSERT_TRUE(FrameStore::TryGetParameterName(&metadata, 1, 4, name));
+    EXPECT_FALSE(ManagedFrameResolver::TryGetParameterName(&metadata, 1, 1, name));
+    EXPECT_FALSE(ManagedFrameResolver::TryGetParameterName(&metadata, 1, 2, name));
+    EXPECT_FALSE(ManagedFrameResolver::TryGetParameterName(&metadata, 1, 3, name));
+    ASSERT_TRUE(ManagedFrameResolver::TryGetParameterName(&metadata, 1, 4, name));
     EXPECT_EQ(name[0], 'x');
 }
 
@@ -348,6 +348,22 @@ TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceho
 }
 #endif
 
+TEST(ManagedFrameResolverTest, MissingMethodArgumentUsesPlaceholderWithoutClrLookup)
+{
+    StrictMock<MockProfilerInfo> profiler;
+    ManagedFrameResolver resolver(&profiler);
+    const COR_SIGNATURE signature[] = {ELEMENT_TYPE_MVAR, 1};
+    const ClassID arguments[] = {42};
+    ULONG elementType = 0;
+    std::stringstream builder;
+
+    auto end = resolver.ParseElementType(nullptr, signature, {}, arguments, &elementType, builder, nullptr);
+
+    EXPECT_EQ(signature + 2, end);
+    EXPECT_EQ(ELEMENT_TYPE_MVAR, elementType);
+    EXPECT_EQ("M1", builder.str());
+}
+
 // ParseElementType keeps the bounds of an array in a 32-entry stack buffer (the CLR limit)
 // and switches to the heap above it. Parse an `int` array of the given rank where every
 // dimension has its own lower bound and size, to check that all the bounds are read.
@@ -368,12 +384,12 @@ static void CheckArrayBoundsAreParsed(ULONG rank)
     }
 
     testing::NiceMock<MockProfilerInfo> mockProfiler;
-    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    ManagedFrameResolver resolver(&mockProfiler);
     std::vector<std::string> classTypeArgs;
     ULONG elementType = 0;
     std::stringstream builder;
 
-    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+    auto end = resolver.ParseElementType(nullptr, signature.data(), classTypeArgs, {}, &elementType, builder, nullptr);
 
     EXPECT_EQ(ELEMENT_TYPE_ARRAY, elementType);
     // Consuming the whole signature means every size and lower bound was read. The text is not
@@ -405,12 +421,12 @@ TEST(FrameStoreTest, ParseElementType_ArrayRank100_UsesHeapBuffer)
 static void CheckNestedArrayIsParsed(std::vector<COR_SIGNATURE> signature, ULONG expectedElementType, const std::string& expectedName)
 {
     testing::NiceMock<MockProfilerInfo> mockProfiler;
-    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    ManagedFrameResolver resolver(&mockProfiler);
     std::vector<std::string> classTypeArgs;
     ULONG elementType = 0;
     std::stringstream builder;
 
-    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+    auto end = resolver.ParseElementType(nullptr, signature.data(), classTypeArgs, {}, &elementType, builder, nullptr);
 
     EXPECT_EQ(expectedElementType, elementType);
     EXPECT_EQ(signature.data() + signature.size(), end);

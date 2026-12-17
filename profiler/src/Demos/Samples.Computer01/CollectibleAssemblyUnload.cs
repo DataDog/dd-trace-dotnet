@@ -5,6 +5,8 @@
 
 #if NETCOREAPP3_0_OR_GREATER
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -47,7 +49,7 @@ namespace Samples.Computer01
             var count = Interlocked.Increment(ref _contextCount);
 
             Console.WriteLine(isUnloaded
-                ? $"Collectible context #{count} collected in {sw.ElapsedMilliseconds} ms"
+                ? $"Collectible context #{count} collected in {sw.ElapsedMilliseconds} ms after List<RegexOptions>.Add"
                 : $"Collectible context #{count} still alive after {MaxUnloadAttempts} garbage collections");
         }
 
@@ -57,6 +59,17 @@ namespace Samples.Computer01
         {
             var context = new AssemblyLoadContext(nameof(CollectibleAssemblyUnload), isCollectible: true);
             var assembly = context.LoadFromAssemblyPath(AssemblyPath);
+
+            // List<T> is defined in CoreLib, but its value-type argument and
+            // the specialized code for this list belong to the collectible context.
+            var options = assembly.GetType("System.Text.RegularExpressions.RegexOptions", throwOnError: true);
+            var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(options));
+            list.Add(Activator.CreateInstance(options));
+            if (list.Count != 1 || !options.IsValueType || AssemblyLoadContext.GetLoadContext(options.Assembly) != context)
+            {
+                throw new InvalidOperationException("Expected a List<T> with a collectible value-type argument.");
+            }
+
             var regexType = assembly.GetType("System.Text.RegularExpressions.Regex", throwOnError: true);
             var regex = Activator.CreateInstance(regexType, Pattern);
             var isMatch = (Func<string, bool>)Delegate.CreateDelegate(

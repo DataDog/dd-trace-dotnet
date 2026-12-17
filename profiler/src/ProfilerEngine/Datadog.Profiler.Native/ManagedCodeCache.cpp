@@ -6,8 +6,8 @@
 #include "Configuration.h"
 #include "CorProfilerArray.h"
 #include "CounterMetric.h"
-#include "FrameStore.h"
 #include "HResultConverter.h"
+#include "ManagedFrameResolver.h"
 #include "MetricsRegistry.h"
 
 #include <algorithm>
@@ -359,14 +359,9 @@ ManagedCodeCache::PendingJit::~PendingJit()
 
 // Follow the visible generic argument graph once per ClassID. A missing
 // ClassID (e.g. a shared class on .NET 8) is not evidence of any owner.
-std::vector<ModuleID> ManagedCodeCache::GetDependencies(FunctionID functionId, ModuleID module, ClassID type, ULONG32 methodArgs)
+std::vector<ModuleID> ManagedCodeCache::GetDependencies(ModuleID module, ClassID type, std::vector<ClassID> work)
 {
     std::vector<ModuleID> modules{module};
-    std::vector<ClassID> work(methodArgs);
-    if (methodArgs && FAILED(_profilerInfo->GetFunctionInfo2(functionId, 0, nullptr, nullptr, nullptr, methodArgs, &methodArgs, work.data())))
-    {
-        work.clear();
-    }
     work.push_back(type);
     std::unordered_set<ClassID> seen;
     while (!work.empty())
@@ -406,11 +401,9 @@ void ManagedCodeCache::PublishJit(FunctionID functionId, std::vector<CodeRange>&
     // Check overlapping unloads as well: a recycled ModuleID must not turn
     // an old lookup into a lazy publication for a different module.
     PendingJit pending(*this);
-    ClassID type = 0;
-    ModuleID module = 0;
-    mdToken token = mdTokenNil;
-    ULONG32 methodArgs = 0;
-    if (FAILED(_profilerInfo->GetFunctionInfo2(functionId, 0, &type, &module, &token, 0, &methodArgs, nullptr)))
+    ManagedFrameResolver resolver(_profilerInfo);
+    ManagedFrameResolver::Method method{functionId};
+    if (!resolver.GetFunctionInfo(method))
     {
         // No owner to check. Retain recognition without retrying this ID or
         // replacing newer code when an unload interrupted the lookup.
@@ -427,23 +420,24 @@ void ManagedCodeCache::PublishJit(FunctionID functionId, std::vector<CodeRange>&
     bool stableDefinition;
     {
         std::shared_lock lock(_modulesMutex);
-        if (pending.unloaded.contains(module))
+        if (pending.unloaded.contains(method.Module))
         {
             return;
         }
-        stableDefinition = _nonCollectibleModules.contains(module);
+        stableDefinition = _nonCollectibleModules.contains(method.Module);
     }
 
     // The definition alone is insufficient: List<S>.Add lives in CoreLib
     // but its native code can disappear with a collectible value type S.
     ModuleID classModule = 0;
     ULONG32 classArgs = 0;
-    bool plain = type != 0 && SUCCEEDED(_profilerInfo->GetClassIDInfo2(type, &classModule, nullptr, nullptr, 0, &classArgs, nullptr)) &&
-                 classModule == module && classArgs == 0 && methodArgs == 0;
+    bool plain = method.Type != 0 && SUCCEEDED(_profilerInfo->GetClassIDInfo2(method.Type, &classModule, nullptr, nullptr, 0, &classArgs, nullptr)) &&
+                 classModule == method.Module && classArgs == 0 && method.ArgumentCount == 0;
     Snapshot snapshot;
     if (!plain || !stableDefinition)
     {
-        snapshot.modules = GetDependencies(functionId, module, classArgs ? type : 0, methodArgs);
+        auto args = resolver.GetMethodArguments(method);
+        snapshot.modules = GetDependencies(method.Module, classArgs ? method.Type : 0, args);
         {
             std::shared_lock lock(_modulesMutex);
             for (auto owner : snapshot.modules)
@@ -454,12 +448,20 @@ void ManagedCodeCache::PublishJit(FunctionID functionId, std::vector<CodeRange>&
                 }
             }
         }
-        snapshot.text = FrameStore::CaptureFrame(_profilerInfo, functionId, stableDefinition ? module : 0, token);
+        auto text = resolver.Resolve(method, args);
+        if (!text)
+        {
+            text.emplace(ManagedFrameResolver::UnknownManagedAssembly, ManagedFrameResolver::UnknownManagedFrame);
+        }
+        // Only a permanent definition is safe for a later debug lookup.
+        text->DebugModule = stableDefinition ? method.Module : 0;
+        text->DebugMethod = method.Token;
+        snapshot.text = std::make_shared<ManagedFrameText>(std::move(*text));
     }
 
     ScopedProfilerSignalBlocker blocker;
     std::unique_lock lock(_modulesMutex);
-    if (pending.unloaded.contains(module) ||
+    if (pending.unloaded.contains(method.Module) ||
         std::any_of(snapshot.modules.begin(), snapshot.modules.end(), [&](auto id) { return pending.unloaded.contains(id); }))
     {
         return;

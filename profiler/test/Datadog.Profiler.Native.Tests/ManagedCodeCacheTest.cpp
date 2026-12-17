@@ -981,7 +981,7 @@ TEST_F(ManagedCodeCacheTest, FailedArgumentEnumerationDoesNotGuessAnOwnerOrDefer
 
 TEST_F(ManagedCodeCacheTest, CollectibleClassAndMethodArgumentsInvalidateForeignDefinitionsOnly) {
     constexpr ModuleID core = 10, host = 20, collectible = 30;
-    SetupMockModule(1, core, 0); // List<S>.Add
+    SetupMockModule(1, core, 0); // List<S>.AddWithResize, where only S is collectible
     SetupMockModule(2, host, 0); // Host.Generic<S>
     RegisterModule(collectible);
     EXPECT_CALL(*mockProfiler, GetClassIDInfo2(1, _, _, _, _, _, _))
@@ -992,6 +992,7 @@ TEST_F(ManagedCodeCacheTest, CollectibleClassAndMethodArgumentsInvalidateForeign
             return S_OK;
         });
     EXPECT_CALL(*mockProfiler, GetFunctionInfo2(2, _, _, _, _, _, _, _))
+        .Times(2) // Count then fill; formatting reuses the arguments found for ownership.
         .WillRepeatedly([](FunctionID, COR_PRF_FRAME_INFO, ClassID* type, ModuleID* module, mdToken*, ULONG32 n, ULONG32* count, ClassID* args) {
             if (type) *type = 2;
             if (module) *module = 20;
@@ -1006,12 +1007,26 @@ TEST_F(ManagedCodeCacheTest, CollectibleClassAndMethodArgumentsInvalidateForeign
     cache->AddFunction(1, false);
     cache->AddFunction(2, false);
     cache->RemoveModule(99);
+    ASSERT_TRUE(cache->GetFunctionInfo(0x20000)->Snapshot);
+    ASSERT_TRUE(cache->GetFunctionInfo(0x40000)->Snapshot);
     EXPECT_FALSE(cache->GetFunctionInfo(0x20000)->IsUnloaded);
     EXPECT_FALSE(cache->GetFunctionInfo(0x40000)->IsUnloaded);
     cache->RemoveModule(collectible);
+
+    // Neither definition unloaded. A queued sample reaches a cold FrameStore
+    // only after the argument's module (and the instantiated code) went away.
+    EXPECT_CALL(*mockProfiler, GetFunctionFromIP(_, _)).Times(0);
+    EXPECT_CALL(*mockProfiler, GetFunctionInfo2(_, _, _, _, _, _, _, _)).Times(0);
+    EXPECT_CALL(*mockProfiler, GetClassIDInfo2(_, _, _, _, _, _, _)).Times(0);
+    FrameStore store(mockProfiler.get(), nullptr, nullptr, cache.get());
     for (auto ip : {0x1fff0, 0x20000, 0x30000, 0x40000}) {
         EXPECT_TRUE(cache->GetFunctionInfo(ip)->IsUnloaded);
         EXPECT_TRUE(cache->IsManaged(ip).value_or(false));
+        auto [keep, frame] = store.GetFrame(ip);
+        EXPECT_TRUE(keep);
+        EXPECT_EQ(frame.ModuleName, "UnloadedModule");
+        EXPECT_EQ(frame.Frame, "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:UnloadedFrame |fg: |sg:(?)");
+        EXPECT_FALSE(frame.Owner);
     }
 }
 
