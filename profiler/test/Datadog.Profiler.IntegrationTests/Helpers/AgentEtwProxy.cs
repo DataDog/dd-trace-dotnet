@@ -20,6 +20,7 @@ namespace Datadog.Profiler.IntegrationTests
         private const string ProfilerNamedPipePrefix = "DD_ETW_CLIENT_";
 
         private readonly ITestOutputHelper _output;
+        private readonly bool _rejectCommands;
         private string _agentEndPoint;
         private string _eventsFilename;
         private bool _profilerHasRegistered;
@@ -29,9 +30,10 @@ namespace Datadog.Profiler.IntegrationTests
         private NamedPipeClientStream _pipeClient;
         private ManualResetEvent _serverStarted;
 
-        public AgentEtwProxy(ITestOutputHelper output, string agentEndPoint, string eventsFilename)
+        public AgentEtwProxy(ITestOutputHelper output, string agentEndPoint, string eventsFilename, bool rejectCommands = false)
         {
             _agentEndPoint = agentEndPoint;
+            _rejectCommands = rejectCommands;
             _eventsFilename = eventsFilename;
             _profilerHasRegistered = false;
             _profilerHasUnregistered = false;
@@ -106,7 +108,8 @@ namespace Datadog.Profiler.IntegrationTests
 
                     while ((bytesRead = await server.ReadAsync(inBuffer, 0, inBuffer.Length)) > 0)
                     {
-                        bool success = ProcessCommand(inBuffer);
+                        // simulate an Agent that rejects the register/unregister commands if needed
+                        bool success = ProcessCommand(inBuffer) && !_rejectCommands;
 
                         // build the response based on success/failure
                         IpcHeader header = new IpcHeader
@@ -174,7 +177,7 @@ namespace Datadog.Profiler.IntegrationTests
                 OnProfilerRegistered(_pid);
                 _profilerHasRegistered = (_pid != 0);
 
-                if (_profilerHasRegistered)
+                if (_profilerHasRegistered && !_rejectCommands)
                 {
                     // NOTE: we want to accept the profiler registration command before starting to send events from another thread
                     //       so we don't await this async method
@@ -186,7 +189,7 @@ namespace Datadog.Profiler.IntegrationTests
             else if (command.Header.CommandIdOrResponseCode == AgentCommands.Unregister)
             {
                 OnProfilerUnregistered((int)command.Pid);
-                _profilerHasUnregistered = (_pid != (int)command.Pid);
+                _profilerHasUnregistered = (_pid == (int)command.Pid);
 
                 return _profilerHasUnregistered;
             }

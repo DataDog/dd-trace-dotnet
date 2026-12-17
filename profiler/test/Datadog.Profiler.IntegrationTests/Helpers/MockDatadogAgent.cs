@@ -52,7 +52,7 @@ namespace Datadog.Profiler.IntegrationTests
 
         public static NamedPipeAgent CreateNamedPipeAgent(ITestOutputHelper output) => new NamedPipeAgent(output);
 
-        public void StartEtwProxy(ITestOutputHelper output, string namedPipeEndpoint, string eventsFilename = null)
+        public void StartEtwProxy(ITestOutputHelper output, string namedPipeEndpoint, string eventsFilename = null, bool rejectCommands = false)
         {
             // simulate the Agent as an ETW proxy to replay events (if any)
             // 1. create a named pipe server with the given endpoint to receive registration/unregistration commands from the profiler
@@ -60,8 +60,9 @@ namespace Datadog.Profiler.IntegrationTests
             // 2. read the events from the given file and send them to the profiler
             //    --> keep track of any error
             //    --> if no file is provided, don't send any event but accept registration/unregistration commands
+            //    --> if rejectCommands is true, reply with an error to registration/unregistration commands and don't send any event
             // NOTE: this method must be called before calling Run() on the TestApplicationRunner
-            _etwProxy = new AgentEtwProxy(output, namedPipeEndpoint, eventsFilename);
+            _etwProxy = new AgentEtwProxy(output, namedPipeEndpoint, eventsFilename, rejectCommands);
             _etwProxy.ProfilerRegistered += (sender, e) => ProfilerRegistered?.Invoke(this, e);
             _etwProxy.EventsSent += (sender, e) => EventsSent?.Invoke(this, e);
             _etwProxy.ProfilerUnregistered += (sender, e) => ProfilerUnregistered?.Invoke(this, e);

@@ -497,23 +497,38 @@ bool EtwEventsManager::SendRegistrationCommand(bool add)
     }
     Log::Info("Command sent to the Datadog Agent");
 
-    IpcHeader response;
+    const char* operation = add ? "registration" : "unregistration";
+
+    // zero-initialized so that an empty reply is not seen as valid
+    IpcHeader response = {};
     code = pClient->Read(&response, sizeof(response));
     if (code == NamedPipesCode::Success)
     {
-        if (add)
+        auto status = GetAgentReplyStatus(response);
+        if (status == AgentReplyStatus::Accepted)
         {
-            Log::Info("Registered with the Agent");
+            if (add)
+            {
+                Log::Info("Registered with the Agent");
+            }
+            else
+            {
+                Log::Info("Unregistered from the Agent");
+            }
+
+            return true;
+        }
+
+        if (status == AgentReplyStatus::Rejected)
+        {
+            Log::Warn("The Datadog Agent rejected the ", operation, " (response code = ", (uint32_t)response.ResponseCode, ")");
         }
         else
         {
-            Log::Info("Unregistered from the Agent");
+            Log::Warn("Invalid reply from the Datadog Agent to the ", operation, " command");
         }
-
-        return true;
     }
-
-    if (code == NamedPipesCode::NotConnected)
+    else if (code == NamedPipesCode::NotConnected)
     {
         // expected after unregistration (i.e. !add) because the pipe will be closed by the Agent
         if (add)
@@ -525,6 +540,10 @@ bool EtwEventsManager::SendRegistrationCommand(bool add)
     {
         // expected when the Agent crashes
         Log::Error("Agent named pipe is broken...");
+    }
+    else if (code == NamedPipesCode::MissingData)
+    {
+        Log::Warn("Incomplete reply from the Datadog Agent to the ", operation, " command");
     }
     else
     {
