@@ -110,6 +110,12 @@ namespace Datadog.Trace.ClrProfiler
                     return null;
                 }
 
+                if (tracer.InternalActiveScope?.Span.Tags is AwsSdkTags)
+                {
+                    // the AWS SDK span already represents this request
+                    return null;
+                }
+
                 var operationName = tracer.CurrentTraceSettings.Schema.Client.GetOperationNameForProtocol(ClientSchema.Protocol.Http);
                 var (serviceName, serviceNameSource) = tracer.CurrentTraceSettings.Schema.Client.GetServiceNameMetadata(ClientSchema.Component.Http);
                 tags = tracer.CurrentTraceSettings.Schema.Client.CreateHttpTags();
