@@ -1100,7 +1100,7 @@ std::string FrameStore::GetMethodSignature(ICorProfilerInfo4* pInfo, IMetaDataIm
     DWORD bIsValueType;
     builder << "(";
     for (ULONG i = 0;
-         (SUCCEEDED(hr) && (pSigBlob != NULL) && (i < (argCount)));
+         (SUCCEEDED(hr) && (i < (argCount)));
          i++)
     {
         // get the parameter name
@@ -1161,7 +1161,7 @@ std::pair<std::string, std::string> FrameStore::GetManagedTypeName(ICorProfilerI
 // Reads the rank, sizes and lower bounds of an ELEMENT_TYPE_ARRAY (after its element type) and
 // appends them to builder. This is a separate, never inlined, function so that its bounds buffers
 // are only on the stack while the shape is read, and not in every recursive ParseElementType frame.
-// Returns the next byte to read, or nullptr if a lower bound is malformed (the rest of the
+// Returns the next byte to read, or nullptr if the shape is malformed (the rest of the
 // signature cannot be located then).
 static DD_NOINLINE PCCOR_SIGNATURE ParseArrayShape(PCCOR_SIGNATURE signature, std::stringstream& builder)
 {
@@ -1172,7 +1172,7 @@ static DD_NOINLINE PCCOR_SIGNATURE ParseArrayShape(PCCOR_SIGNATURE signature, st
     if (rank == 0 || rank >= 65536)
     {
         StrAppend(builder, "[?]");
-        return signature;
+        return nullptr;
     }
 
     // The CLR rejects arrays with more than 32 dimensions (MAX_RANK), so a real
@@ -1197,7 +1197,8 @@ static DD_NOINLINE PCCOR_SIGNATURE ParseArrayShape(PCCOR_SIGNATURE signature, st
     ULONG numsizes = CorSigUncompressData(signature);
     if (numsizes > rank)
     {
-        return signature;
+        StrAppend(builder, "[?]");
+        return nullptr;
     }
     for (ULONG i = 0; i < numsizes; i++)
     {
@@ -1207,7 +1208,8 @@ static DD_NOINLINE PCCOR_SIGNATURE ParseArrayShape(PCCOR_SIGNATURE signature, st
     ULONG numlower = CorSigUncompressData(signature);
     if (numlower > rank)
     {
-        return signature;
+        StrAppend(builder, "[?]");
+        return nullptr;
     }
     for (ULONG i = 0; i < numlower; i++)
     {

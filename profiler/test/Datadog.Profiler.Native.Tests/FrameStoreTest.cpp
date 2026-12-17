@@ -435,6 +435,39 @@ TEST(FrameStoreTest, ParseElementType_Array_MalformedLowerBound_ReturnsNull)
     EXPECT_EQ("int[?]", output);
 }
 
+// The other malformed shapes also stop the parsing: the bytes left in the shape are not read
+static void CheckMalformedArrayShapeReturnsNull(std::vector<COR_SIGNATURE> const& signature)
+{
+    ULONG elementType = 0;
+    std::string output;
+    auto end = ParseSignature(signature, elementType, output);
+
+    EXPECT_EQ(nullptr, end);
+    EXPECT_EQ(ELEMENT_TYPE_ARRAY, elementType);
+    EXPECT_EQ("int[?]", output);
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_ZeroRank_ReturnsNull)
+{
+    CheckMalformedArrayShapeReturnsNull({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 0, 0, 0});
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_TooLargeRank_ReturnsNull)
+{
+    // rank 65536 (4-byte compressed integer)
+    CheckMalformedArrayShapeReturnsNull({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 0xC0, 0x01, 0x00, 0x00, 0, 0});
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_MoreSizesThanRank_ReturnsNull)
+{
+    CheckMalformedArrayShapeReturnsNull({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 2, 5, 5, 0});
+}
+
+TEST(FrameStoreTest, ParseElementType_Array_MoreLowerBoundsThanRank_ReturnsNull)
+{
+    CheckMalformedArrayShapeReturnsNull({ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 1, 0, 2, 0, 0});
+}
+
 TEST(FrameStoreTest, ParseElementType_Array_MalformedLowerBound_PropagatesThroughEnclosingTypes)
 {
     ULONG elementType = 0;
