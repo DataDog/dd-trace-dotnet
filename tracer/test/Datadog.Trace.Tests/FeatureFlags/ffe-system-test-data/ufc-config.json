@@ -8,6 +8,292 @@
   "unknownTopLevelField": "ignored",
   "unknownTopLevelNull": null,
   "flags": {
+    "invalid-dolog-missing": {
+      "key": "invalid-dolog-missing",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Malformed doLog must reject this flag without affecting other flags.",
+      "variations": {
+        "unexpected": {
+          "key": "unexpected",
+          "value": "unexpected"
+        }
+      },
+      "allocations": [
+        {
+          "key": "invalid",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ]
+        }
+      ]
+    },
+    "invalid-dolog-null": {
+      "key": "invalid-dolog-null",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Malformed doLog must reject this flag without affecting other flags.",
+      "variations": {
+        "unexpected": {
+          "key": "unexpected",
+          "value": "unexpected"
+        }
+      },
+      "allocations": [
+        {
+          "key": "invalid",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": null
+        }
+      ]
+    },
+    "invalid-dolog-string-true": {
+      "key": "invalid-dolog-string-true",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Malformed doLog must reject this flag without affecting other flags.",
+      "variations": {
+        "unexpected": {
+          "key": "unexpected",
+          "value": "unexpected"
+        }
+      },
+      "allocations": [
+        {
+          "key": "invalid",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": "true"
+        }
+      ]
+    },
+    "invalid-dolog-string-false": {
+      "key": "invalid-dolog-string-false",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Malformed doLog must reject this flag without affecting other flags.",
+      "variations": {
+        "unexpected": {
+          "key": "unexpected",
+          "value": "unexpected"
+        }
+      },
+      "allocations": [
+        {
+          "key": "invalid",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": "false"
+        }
+      ]
+    },
+    "invalid-dolog-number-zero": {
+      "key": "invalid-dolog-number-zero",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Malformed doLog must reject this flag without affecting other flags.",
+      "variations": {
+        "unexpected": {
+          "key": "unexpected",
+          "value": "unexpected"
+        }
+      },
+      "allocations": [
+        {
+          "key": "invalid",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": 0
+        }
+      ]
+    },
+    "invalid-dolog-number-one": {
+      "key": "invalid-dolog-number-one",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Malformed doLog must reject this flag without affecting other flags.",
+      "variations": {
+        "unexpected": {
+          "key": "unexpected",
+          "value": "unexpected"
+        }
+      },
+      "allocations": [
+        {
+          "key": "invalid",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": 1
+        }
+      ]
+    },
+    "invalid-dolog-array": {
+      "key": "invalid-dolog-array",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Malformed doLog must reject this flag without affecting other flags.",
+      "variations": {
+        "unexpected": {
+          "key": "unexpected",
+          "value": "unexpected"
+        }
+      },
+      "allocations": [
+        {
+          "key": "invalid",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": []
+        }
+      ]
+    },
+    "invalid-dolog-object": {
+      "key": "invalid-dolog-object",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Malformed doLog must reject this flag without affecting other flags.",
+      "variations": {
+        "unexpected": {
+          "key": "unexpected",
+          "value": "unexpected"
+        }
+      },
+      "allocations": [
+        {
+          "key": "invalid",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": {}
+        }
+      ]
+    },
+    "invalid-dolog-before-fallback": {
+      "key": "invalid-dolog-before-fallback",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Reject the whole flag during ingestion, regardless of which allocation would match.",
+      "variations": {
+        "unexpected": {
+          "key": "unexpected",
+          "value": "unexpected"
+        },
+        "fallback": {
+          "key": "fallback",
+          "value": "fallback"
+        }
+      },
+      "allocations": [
+        {
+          "key": "invalid",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ]
+        },
+        {
+          "key": "fallback",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "fallback",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": false
+        }
+      ]
+    },
+    "invalid-dolog-after-match": {
+      "key": "invalid-dolog-after-match",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Reject the whole flag during ingestion, regardless of which allocation would match.",
+      "variations": {
+        "unexpected": {
+          "key": "unexpected",
+          "value": "unexpected"
+        }
+      },
+      "allocations": [
+        {
+          "key": "match",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": false
+        },
+        {
+          "key": "invalid",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "unexpected",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": null
+        }
+      ]
+    },
     "empty_flag": {
       "key": "empty_flag",
       "enabled": true,
@@ -6377,6 +6663,190 @@
               "variationKey": "within-double",
               "shards": [],
               "reason": "STATIC"
+            }
+          ],
+          "doLog": true
+        }
+      ]
+    },
+    "reason-time-bounded-full-range-shard": {
+      "key": "reason-time-bounded-full-range-shard",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "A date-window allocation whose only split has a full-range shard. The split has shards, so the reason is SPLIT.",
+      "variations": {
+        "on": {
+          "key": "on",
+          "value": "on"
+        },
+        "off": {
+          "key": "off",
+          "value": "off"
+        }
+      },
+      "allocations": [
+        {
+          "key": "dated-full-range",
+          "rules": [],
+          "startAt": "2022-10-31T09:00:00.594Z",
+          "endAt": "2050-10-31T09:00:00.594Z",
+          "splits": [
+            {
+              "variationKey": "on",
+              "shards": [
+                {
+                  "salt": "reason-full-range",
+                  "totalShards": 10000,
+                  "ranges": [
+                    {
+                      "start": 0,
+                      "end": 10000
+                    }
+                  ]
+                }
+              ],
+              "reason": "SPLIT"
+            }
+          ],
+          "doLog": true
+        }
+      ]
+    },
+    "reason-time-bounded-covering-ranges": {
+      "key": "reason-time-bounded-covering-ranges",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "Same as reason-time-bounded-full-range-shard, with the full range written as two adjacent ranges.",
+      "variations": {
+        "on": {
+          "key": "on",
+          "value": "on"
+        },
+        "off": {
+          "key": "off",
+          "value": "off"
+        }
+      },
+      "allocations": [
+        {
+          "key": "dated-covering-ranges",
+          "rules": [],
+          "startAt": "2022-10-31T09:00:00.594Z",
+          "endAt": "2050-10-31T09:00:00.594Z",
+          "splits": [
+            {
+              "variationKey": "on",
+              "shards": [
+                {
+                  "salt": "reason-full-range",
+                  "totalShards": 10000,
+                  "ranges": [
+                    {
+                      "start": 0,
+                      "end": 5000
+                    },
+                    {
+                      "start": 5000,
+                      "end": 10000
+                    }
+                  ]
+                }
+              ],
+              "reason": "SPLIT"
+            }
+          ],
+          "doLog": true
+        }
+      ]
+    },
+    "reason-zero-percent-split-static": {
+      "key": "reason-zero-percent-split-static",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "A 0% split (only an empty range) before an unsharded split. The selected split has no shards, so the reason is STATIC.",
+      "variations": {
+        "on": {
+          "key": "on",
+          "value": "on"
+        },
+        "off": {
+          "key": "off",
+          "value": "off"
+        }
+      },
+      "allocations": [
+        {
+          "key": "zero-percent-then-everyone",
+          "rules": [],
+          "splits": [
+            {
+              "variationKey": "off",
+              "shards": [
+                {
+                  "salt": "reason-zero-percent",
+                  "totalShards": 10000,
+                  "ranges": [
+                    {
+                      "start": 0,
+                      "end": 0
+                    }
+                  ]
+                }
+              ],
+              "reason": "SPLIT"
+            },
+            {
+              "variationKey": "on",
+              "shards": [],
+              "reason": "STATIC"
+            }
+          ],
+          "doLog": true
+        }
+      ]
+    },
+    "reason-time-bounded-zero-percent-split-default": {
+      "key": "reason-time-bounded-zero-percent-split-default",
+      "enabled": true,
+      "variationType": "STRING",
+      "comment": "A date-window allocation with a 0% split before an unsharded split. The selected split has no shards, so the reason is DEFAULT; the split count does not matter.",
+      "variations": {
+        "on": {
+          "key": "on",
+          "value": "on"
+        },
+        "off": {
+          "key": "off",
+          "value": "off"
+        }
+      },
+      "allocations": [
+        {
+          "key": "dated-zero-percent-then-everyone",
+          "rules": [],
+          "startAt": "2022-10-31T09:00:00.594Z",
+          "endAt": "2050-10-31T09:00:00.594Z",
+          "splits": [
+            {
+              "variationKey": "off",
+              "shards": [
+                {
+                  "salt": "reason-zero-percent",
+                  "totalShards": 10000,
+                  "ranges": [
+                    {
+                      "start": 0,
+                      "end": 0
+                    }
+                  ]
+                }
+              ],
+              "reason": "SPLIT"
+            },
+            {
+              "variationKey": "on",
+              "shards": [],
+              "reason": "DEFAULT"
             }
           ],
           "doLog": true
