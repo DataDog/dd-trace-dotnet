@@ -31,7 +31,7 @@ namespace Datadog.Trace.Activity.Handlers
             }
 
             var tags = tracer.CurrentTraceSettings.Schema.Client.CreateAzureServiceBusTags();
-            ActivityHandlerCommon.ActivityStarted(tracer, TelemetryFactory.Metrics, IntegrationId.AzureServiceBus, sourceName, activity, tags: tags, out _);
+            ActivityHandlerCommon.ActivityStarted(tracer, TelemetryFactory.Metrics, IntegrationId.AzureServiceBus, sourceName, activity, tags: tags);
         }
 
         public void LegacyActivityStarted<T>(string sourceName, T activity)
@@ -45,7 +45,7 @@ namespace Datadog.Trace.Activity.Handlers
             }
 
             var tags = tracer.CurrentTraceSettings.Schema.Client.CreateAzureServiceBusTags();
-            ActivityHandlerCommon.LegacyActivityStarted(tracer, TelemetryFactory.Metrics, IntegrationId.AzureServiceBus, sourceName, activity, tags: tags, out _);
+            ActivityHandlerCommon.LegacyActivityStarted(tracer, TelemetryFactory.Metrics, IntegrationId.AzureServiceBus, sourceName, activity, tags: tags);
         }
 
         public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)

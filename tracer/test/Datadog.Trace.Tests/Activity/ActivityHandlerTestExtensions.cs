@@ -13,6 +13,14 @@ namespace Datadog.Trace.Tests.Activity;
 internal static class ActivityHandlerTestExtensions
 {
     /// <summary>
+    /// Gets the scope stored for the Activity, using the store that matches the Activity shape available on the current runtime.
+    /// </summary>
+    public static bool TryGetStoredScope(this SD.Activity activity, out Scope scope)
+        => activity.TryDuckCast<IActivity5>(out var activity5)
+               ? ActivityScopeStore.TryGet(activity5, out scope)
+               : ActivityScopeStore.TryGetLegacy(activity, out scope);
+
+    /// <summary>
     /// Calls the start method that matches the Activity shape available on the current runtime.
     /// </summary>
     public static void StartActivity(this IActivityHandler handler, string sourceName, SD.Activity activity)
