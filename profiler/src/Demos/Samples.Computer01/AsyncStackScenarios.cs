@@ -90,10 +90,18 @@ namespace Samples.Computer01
 
         public static async Task RunAsync(string name, TimeSpan duration, int iterations, bool dumpAsyncStacks)
         {
-            var all = name.Equals("all", StringComparison.OrdinalIgnoreCase);
-            if (!all && !Cases.ContainsKey(name))
+            // "all" or a comma-separated list of case names.
+            HashSet<string> selected = null;
+            if (!name.Equals("all", StringComparison.OrdinalIgnoreCase))
             {
-                throw new ArgumentException($"Unknown async case '{name}'.", nameof(name));
+                selected = new HashSet<string>(name.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+                foreach (var caseName in selected)
+                {
+                    if (!Cases.ContainsKey(caseName))
+                    {
+                        throw new ArgumentException($"Unknown async case '{caseName}'.", nameof(name));
+                    }
+                }
             }
 
             var assembly = typeof(AsyncStackScenarios).Assembly;
@@ -108,7 +116,7 @@ namespace Samples.Computer01
             Check(IsRuntimeAsync(typeof(NestedCopySource), "NestedReadBridgeAsync", prefix: false) == expectedRuntimeAsync, "Unexpected async lowering in the stream override.");
             Console.WriteLine($"Computer01 runtime-async: {expectedRuntimeAsync}");
 
-            if (Environment.Version.Major == 11 && (all || name.Equals("copy", StringComparison.OrdinalIgnoreCase) || name.Equals("nested-copy", StringComparison.OrdinalIgnoreCase)))
+            if (Environment.Version.Major == 11 && (selected is null || selected.Contains("copy") || selected.Contains("nested-copy")))
             {
                 // CopyToAsync is an ordinary wrapper. Check the actual BCL body instead.
                 Check(IsRuntimeAsync(typeof(Stream), "<CopyToAsync>g__Core|", prefix: true), "The .NET 11 Stream.CopyToAsync body is not runtime-async.");
@@ -139,7 +147,7 @@ namespace Samples.Computer01
                             return;
                         }
 
-                        if (all || name.Equals(caseName, StringComparison.OrdinalIgnoreCase))
+                        if (selected is null || selected.Contains(caseName))
                         {
                             if (timed && elapsed.Elapsed >= duration)
                             {
