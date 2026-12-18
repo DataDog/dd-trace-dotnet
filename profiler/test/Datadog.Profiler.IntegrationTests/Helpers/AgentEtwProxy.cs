@@ -230,8 +230,18 @@ namespace Datadog.Profiler.IntegrationTests
             {
                 OnProfilerUnregistered((int)command.Pid);
                 _profilerHasUnregistered = (_pid == (int)command.Pid);
+                if (!_profilerHasUnregistered)
+                {
+                    return EtwProxyReply.Failure;
+                }
 
-                return _profilerHasUnregistered ? _unregistrationReply : EtwProxyReply.Failure;
+                if (_unregistrationReply == EtwProxyReply.Success)
+                {
+                    // the process is not registered anymore
+                    _pid = 0;
+                }
+
+                return _unregistrationReply;
             }
 
             return (command.Header.CommandIdOrResponseCode == AgentCommands.KeepAlive) ? EtwProxyReply.Success : EtwProxyReply.Failure;
