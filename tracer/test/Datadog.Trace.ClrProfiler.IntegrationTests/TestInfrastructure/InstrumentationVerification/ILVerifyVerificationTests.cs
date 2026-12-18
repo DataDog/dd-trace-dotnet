@@ -17,8 +17,10 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.TestInfrastructure.Instrume
 [Trait("RunOnWindows", "True")]
 public class ILVerifyVerificationTests
 {
-    [Fact]
-    public void Verify_ReportsInvalidIlOnlyInTheInstrumentedMethods()
+    [Theory]
+    [InlineData("Samples.Outer/Inner", "Broken()", "[StackUnderflow]: [IvBroken.dll : Samples.Outer/Inner::Broken()]")]
+    [InlineData("Samples.Outer", "Missing()", "verified none of the 1 instrumented methods")]
+    public void Verify_ChecksOnlyTheInstrumentedMethods(string type, string method, string expectedError)
     {
         var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()));
         try
@@ -29,31 +31,10 @@ public class ILVerifyVerificationTests
             WriteAssemblyWithStackUnderflows(assemblyPath);
             using var logger = new InstrumentationVerificationLogger(assemblyPath);
 
-            var errors = new ILVerifyVerification(assemblyPath, assemblyPath, [("Samples.Outer/Inner", "Broken()")], logger).Verify();
+            var errors = new ILVerifyVerification(assemblyPath, assemblyPath, [(type, method)], logger).Verify();
 
             errors.Should().ContainSingle()
-                  .Which.Should().Contain("[StackUnderflow]").And.Contain("Samples.Outer/Inner::Broken()");
-        }
-        finally
-        {
-            folder.Delete(recursive: true);
-        }
-    }
-
-    [Fact]
-    public void Verify_ReportsAnErrorWhenNoInstrumentedMethodIsVerified()
-    {
-        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()));
-        try
-        {
-            var assemblyPath = Path.Combine(folder.FullName, "IvBroken.dll");
-            WriteAssemblyWithStackUnderflows(assemblyPath);
-            using var logger = new InstrumentationVerificationLogger(assemblyPath);
-
-            var errors = new ILVerifyVerification(assemblyPath, assemblyPath, [("Samples.Outer", "Missing()")], logger).Verify();
-
-            errors.Should().ContainSingle()
-                  .Which.Should().Contain("verified none of the 1 instrumented methods").And.NotContain(folder.FullName);
+                  .Which.Should().Contain(expectedError).And.NotContain(folder.FullName);
         }
         finally
         {

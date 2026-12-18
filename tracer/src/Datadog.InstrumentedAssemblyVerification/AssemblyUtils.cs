@@ -182,7 +182,7 @@ namespace Datadog.InstrumentedAssemblyVerification
                             .ToList();
 
             string preferredKind = isNetCore ? NetCoreKind : NetFrameworkKind;
-            var runtimeCap = isNetCore && runtimeVersion != null ? new Version(runtimeVersion.Major, runtimeVersion.Minor) : null;
+            var runtimeCap = isNetCore ? runtimeVersion : null;
             var netStandardCap = runtimeCap != null && runtimeCap.Major >= 3 ? null : new Version(2, 0);
             return frameworks.FirstOrDefault(folder => folder.framework.Value.kind == preferredKind &&
                                                        (runtimeCap == null || folder.framework.Value.version <= runtimeCap)).name ??

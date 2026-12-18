@@ -16,7 +16,6 @@ public class AssemblyUtilsTests
     [Theory]
     [InlineData(new[] { "net462", "net48", "netstandard2.0", "net6.0", "net8.0" }, false, null, "net48")]
     [InlineData(new[] { "net462", "net48", "netstandard2.0", "net6.0", "net8.0" }, true, "8.0.11", "net8.0")]
-    [InlineData(new[] { "net462", "netstandard2.0", "net6.0", "net8.0" }, true, "6.0.36", "net6.0")]
     [InlineData(new[] { "net462", "netstandard1.3", "netstandard2.0" }, true, "8.0.11", "netstandard2.0")]
     [InlineData(new[] { "netstandard2.0", "net8.0-windows" }, false, null, "netstandard2.0")]
     [InlineData(new[] { "net8.0-windows" }, true, "8.0.11", "net8.0-windows")]

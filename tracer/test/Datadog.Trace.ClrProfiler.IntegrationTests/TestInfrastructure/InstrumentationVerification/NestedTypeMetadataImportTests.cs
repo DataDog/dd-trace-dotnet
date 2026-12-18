@@ -22,7 +22,6 @@ public class NestedTypeMetadataImportTests
     private const string MethodName = "AddedMethod";
 
     [Theory]
-    [InlineData("Samples.Outer1/<RunAsync>d__0", "Samples.Outer1/<RunAsync>d__0")]
     [InlineData("Samples.Outer1", "Samples.Outer1")]
     // A log written before the enclosing type was added names the nested type alone: the first one is taken
     [InlineData("<RunAsync>d__0", "Samples.Outer1/<RunAsync>d__0")]

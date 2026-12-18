@@ -399,16 +399,16 @@ namespace Datadog.InstrumentedAssemblyVerification
                 }
 
                 // Instrumented code calls Datadog.Trace, which is in neither folder but is loaded here
-                string name = Path.GetExtension(simpleName) is ".dll" or ".exe" ? Path.GetFileNameWithoutExtension(simpleName) : simpleName;
-                var loaded = !name.StartsWith("Datadog.Trace", StringComparison.OrdinalIgnoreCase)
-                                 ? null
-                                 : AppDomain.CurrentDomain.GetAssemblies()
-                                            .FirstOrDefault(assembly => !assembly.IsDynamic &&
-                                                                        !string.IsNullOrEmpty(assembly.Location) &&
-                                                                        string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase));
-                if (loaded != null)
+                if (simpleName.StartsWith("Datadog.Trace", StringComparison.OrdinalIgnoreCase))
                 {
-                    return new PEReader(File.OpenRead(loaded.Location));
+                    var loaded = AppDomain.CurrentDomain.GetAssemblies()
+                                          .FirstOrDefault(assembly => !assembly.IsDynamic &&
+                                                                      !string.IsNullOrEmpty(assembly.Location) &&
+                                                                      string.Equals(assembly.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase));
+                    if (loaded != null)
+                    {
+                        return new PEReader(File.OpenRead(loaded.Location));
+                    }
                 }
 
                 throw new AssemblyResolutionException("Could not resolve assembly " + simpleName);
