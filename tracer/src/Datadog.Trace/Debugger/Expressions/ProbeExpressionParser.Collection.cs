@@ -425,7 +425,7 @@ internal partial class ProbeExpressionParser<T>
                 throw new InvalidOperationException("Source must implement IList or IDictionary");
             }
 
-            if (indexOrKey?.Type == typeof(string))
+            if (indexOrKey.Type == typeof(string))
             {
                 // Fold string keys computed only from constants so they are redaction-checked like literal keys.
                 if (indexOrKey is not ConstantExpression && TryFoldStringKey(indexOrKey, out var foldedKey))
@@ -436,7 +436,7 @@ internal partial class ProbeExpressionParser<T>
                 if (indexOrKey is ConstantExpression expr &&
                     Redaction.Instance.ShouldRedact(expr.Value?.ToString(), expr.Type, out _))
                 {
-                    AddRedactionError($"{source?.ToString() ?? "N/A"}[{indexOrKey.ToString()}]");
+                    AddRedactionError($"{source?.ToString() ?? "N/A"}[{indexOrKey}]");
                     return RedactedValue();
                 }
             }

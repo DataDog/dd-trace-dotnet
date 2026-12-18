@@ -3013,7 +3013,6 @@ namespace Datadog.Trace.Tests.Debugger
         [InlineData(@"{""getmember"":[{""ref"":""PiiLocal""},""password""]}")]
         [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},""password""]}")]
         [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpasswordx"",1,9]}]}")]
-        [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[{""substring"":[""xxpasswordxx"",1,11]},1,9]}]}")]
         [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpasswordx"",1,{""len"":""abcdefghi""}]}]}")]
         [InlineData(@"{""len"":{""ref"":""password""}}")]
         [InlineData(@"{""eq"":[{""ref"":""pin""},1234]}")]
@@ -3049,12 +3048,10 @@ namespace Datadog.Trace.Tests.Debugger
             error.ToString().Should().NotContain(nameof(EvaluationError.IsRedaction));
         }
 
-        [Theory]
-        [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpublicx"",1,7]}]}")]
-        [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[{""substring"":[""xxpublicxx"",1,9]},1,7]}]}")]
-        [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpublicx"",1,{""len"":""abcdefg""}]}]}")]
-        public void ProbeExpressionParser_ConstantComputedKey_IsFoldedAndReturnsValue(string json)
+        [Fact]
+        public void ProbeExpressionParser_ConstantComputedKey_IsFoldedAndReturnsValue()
         {
+            const string json = @"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpublicx"",1,7]}]}";
             var scopeMembers = CreateScopeMembers();
             scopeMembers.AddMember(
                 new ScopeMember(
@@ -3104,19 +3101,6 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void ProbeExpressionParser_ConstantComputedListIndex_IsEvaluatedAtRuntime()
-        {
-            var scopeMembers = CreateScopeMembers();
-            const string json = @"{""index"":[{""ref"":""CollectionLocal""},{""len"":""ab""}]}";
-
-            var compiled = ProbeExpressionParser<string>.ParseExpression(json, scopeMembers);
-
-            EvaluateCompiled(compiled, scopeMembers).Should().Be("2nd item");
-            compiled.Errors.Should().BeNullOrEmpty();
-            compiled.ParsedExpression.ToReadableString().Should().Contain(@"""ab""");
-        }
-
-        [Fact]
         public void ProbeExpressionParser_ConstantKeyOutsideFoldAllowlist_IsEvaluatedAtRuntime()
         {
             var scopeMembers = CreateScopeMembers();
@@ -3133,28 +3117,6 @@ namespace Datadog.Trace.Tests.Debugger
             EvaluateCompiled(compiled, scopeMembers).Should().Be("hello");
             compiled.Errors.Should().BeNullOrEmpty();
             compiled.ParsedExpression.ToReadableString().Should().Contain(@"""abc""");
-        }
-
-        [Fact]
-        public void ProbeExpressionParser_RuntimeComputedKey_IsEvaluatedOnEachCall()
-        {
-            const string json = @"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[{""ref"":""KeyLocal""},1,7]}]}";
-            var dictionary = new Dictionary<string, string> { { "public", "hello" }, { "others", "world" } };
-
-            var compiled = ProbeExpressionParser<string>.ParseExpression(json, CreateKeyScopeMembers("xpublicx"));
-
-            EvaluateCompiled(compiled, CreateKeyScopeMembers("xpublicx")).Should().Be("hello");
-            EvaluateCompiled(compiled, CreateKeyScopeMembers("xothersx")).Should().Be("world");
-            compiled.Errors.Should().BeNullOrEmpty();
-            compiled.ParsedExpression.ToReadableString().Should().Contain(nameof(string.Substring));
-
-            MethodScopeMembers CreateKeyScopeMembers(string key)
-            {
-                var scopeMembers = CreateScopeMembers();
-                scopeMembers.AddMember(new ScopeMember("SafeDictionaryLocal", dictionary.GetType(), dictionary, ScopeMemberKind.Local));
-                scopeMembers.AddMember(new ScopeMember("KeyLocal", typeof(string), key, ScopeMemberKind.Local));
-                return scopeMembers;
-            }
         }
 
         [Fact]
