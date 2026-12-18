@@ -14,6 +14,7 @@
 #include "IDebugInfoStore.h"
 
 #include "shared/src/native-src/com_ptr.h"
+#include "shared/src/native-src/dd_span.hpp"
 
 // Owns managed frame and type text. Filenames are borrowed from the debug info store.
 class ManagedFrameRepository
@@ -112,7 +113,7 @@ public:
         IMetaDataImport* pMDImport,
         PCCOR_SIGNATURE signature,
         std::vector<std::string>& classTypeArgs,
-        ClassID* methodTypeArgs,
+        shared::span<const ClassID> methodTypeArgs,
         ULONG* elementType,
         std::stringstream& builder,
         mdToken* typeToken);

@@ -60,6 +60,7 @@ public:
 
     STDMETHOD(GetTypeDefProps)(mdTypeDef type, LPWSTR name, ULONG, ULONG* length, DWORD*, mdToken*) override
     {
+        if (type == 30) return CopyName(WStr("System.__Canon"), name, length);
         return type == 10 ? CopyName(WStr("Example.Container"), name, length) : CopyName(WStr("Example.Item"), name, length);
     }
 
@@ -91,6 +92,9 @@ class MethodProfiler : public CoreLibMockProfilerInfo
 public:
     MethodMetadata Metadata;
     std::atomic<int> FunctionQueries{0};
+    ULONG32 NameArgumentCount = 1;
+    HRESULT SignatureResult = S_OK;
+    ULONG32 SignatureArgumentCount = 1;
 
     STDMETHOD(GetFunctionInfo2)(FunctionID, COR_PRF_FRAME_INFO, ClassID* type, ModuleID* module, mdToken* token,
                                 ULONG32, ULONG32* count, ClassID args[]) override
@@ -99,9 +103,15 @@ public:
         if (type != nullptr) *type = 10;
         if (module != nullptr) *module = 1;
         if (token != nullptr) *token = 42;
-        *count = 1;
-        if (args != nullptr) args[0] = 20;
-        return S_OK;
+        if (args == nullptr)
+        {
+            *count = 1;
+            return S_OK;
+        }
+        args[0] = 20;
+        // Only the signature lookup requests the declaring type together with the arguments.
+        *count = type == nullptr ? NameArgumentCount : SignatureArgumentCount;
+        return type == nullptr ? S_OK : SignatureResult;
     }
 
     STDMETHOD(GetClassIDInfo)(ClassID id, ModuleID* module, mdTypeDef* token) override
@@ -134,6 +144,80 @@ public:
 };
 
 } // namespace
+
+TEST(FrameStoreTest, MissingMethodArgumentUsesPlaceholderWithoutClrLookup)
+{
+    struct NoTypeLookup : MockProfilerInfo
+    {
+        STDMETHOD(IsArrayClass)(ClassID, CorElementType*, ClassID*, ULONG*) override
+        {
+            ADD_FAILURE() << "Missing method arguments must not trigger a CLR type lookup";
+            return E_FAIL;
+        }
+    } profiler;
+    ManagedFrameRepository frames(&profiler, nullptr);
+    std::vector<std::string> classArgs;
+    auto check = [&](COR_SIGNATURE index, shared::span<const ClassID> args, const char* expected) {
+        const COR_SIGNATURE signature[] = {ELEMENT_TYPE_MVAR, index};
+        ULONG elementType = 0;
+        std::stringstream builder;
+        auto end = frames.ParseElementType(nullptr, signature, classArgs, args, &elementType, builder, nullptr);
+        EXPECT_EQ(signature + 2, end);
+        EXPECT_EQ(ELEMENT_TYPE_MVAR, elementType);
+        EXPECT_EQ(expected, builder.str());
+    };
+    const ClassID args[] = {42, 0};
+    check(0, {}, "M0");
+    check(2, args, "M2");
+    check(1, args, "M1");
+}
+
+TEST(FrameStoreTest, NestedMethodArgumentsPreserveTypeAndCanonNames)
+{
+    MethodProfiler profiler;
+    profiler.AddModule(1, WStr("ExampleAssembly"));
+    ManagedFrameRepository frames(&profiler, nullptr);
+    std::vector<std::string> classArgs;
+    const ClassID args[] = {20, 30};
+    const COR_SIGNATURE signature[] = {ELEMENT_TYPE_SZARRAY, ELEMENT_TYPE_MVAR, 0, ELEMENT_TYPE_MVAR, 1};
+    ULONG elementType = 0;
+    std::stringstream builder;
+    auto next = frames.ParseElementType(nullptr, signature, classArgs, args, &elementType, builder, nullptr);
+    ASSERT_EQ(signature + 3, next);
+    EXPECT_EQ("Example.Item[]", builder.str());
+    builder.str("");
+    EXPECT_EQ(signature + 5, frames.ParseElementType(nullptr, next, classArgs, args, &elementType, builder, nullptr));
+    EXPECT_EQ("T1", builder.str());
+}
+
+TEST(FrameStoreTest, InvalidSignatureArgumentsUsePlaceholder)
+{
+    MethodProfiler profiler;
+    profiler.AddModule(1, WStr("ExampleAssembly"));
+    DebugFiles debug;
+    EXPECT_CALL(debug, Get(1, 42)).Times(3).WillRepeatedly(Return(SymbolDebugInfo{debug.File, 37}));
+    ManagedFrameRepository frames(&profiler, &debug);
+    const auto expected = "|lm:ExampleAssembly |ns:Example |ct:Container |cg: |fn:Apply |fg:<Example.Item> |sg:(M0 value)";
+    profiler.SignatureResult = E_FAIL;
+    EXPECT_EQ(expected, frames.GetManagedFrame(1).Frame);
+    profiler.SignatureResult = S_OK;
+    profiler.SignatureArgumentCount = 0;
+    EXPECT_EQ(expected, frames.GetManagedFrame(2).Frame);
+    profiler.SignatureArgumentCount = 2;
+    EXPECT_EQ(expected, frames.GetManagedFrame(3).Frame);
+}
+
+TEST(FrameStoreTest, InconsistentMethodArgumentCountStopsBeforeFormatting)
+{
+    MethodProfiler profiler;
+    StrictMock<DebugFiles> debug;
+    ManagedFrameRepository frames(&profiler, &debug);
+    profiler.NameArgumentCount = 0;
+    EXPECT_EQ(UnknownManagedFrameText, frames.GetManagedFrame(1).Frame);
+    profiler.NameArgumentCount = 2;
+    EXPECT_EQ(UnknownManagedFrameText, frames.GetManagedFrame(2).Frame);
+    EXPECT_EQ(0u, frames.ComputeMemoryStats().methodsCount);
+}
 
 TEST(FrameStoreTest, ManagedFrameAndTypeViewsSurviveRepeatedLookupsAndMapGrowth)
 {
@@ -537,7 +621,7 @@ static void CheckArrayBoundsAreParsed(ULONG rank)
     ULONG elementType = 0;
     std::stringstream builder;
 
-    auto end = managedFrames.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+    auto end = managedFrames.ParseElementType(nullptr, signature.data(), classTypeArgs, {}, &elementType, builder, nullptr);
 
     EXPECT_EQ(ELEMENT_TYPE_ARRAY, elementType);
     // Consuming the whole signature means every size and lower bound was read. The text is not
@@ -574,7 +658,7 @@ static void CheckNestedArrayIsParsed(std::vector<COR_SIGNATURE> signature, ULONG
     ULONG elementType = 0;
     std::stringstream builder;
 
-    auto end = managedFrames.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+    auto end = managedFrames.ParseElementType(nullptr, signature.data(), classTypeArgs, {}, &elementType, builder, nullptr);
 
     EXPECT_EQ(expectedElementType, elementType);
     EXPECT_EQ(signature.data() + signature.size(), end);

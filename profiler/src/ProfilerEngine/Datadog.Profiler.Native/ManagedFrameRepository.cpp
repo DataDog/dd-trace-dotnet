@@ -394,7 +394,8 @@ bool ManagedFrameRepository::GetFunctionInfo(
     {
         // in case of generic function, it's time to allocate the array
         // that will receive the ClassID for each generic parameter
-        genericParameters = std::make_unique<ClassID[]>(genericParametersCount); // move
+        genericParameters = std::make_unique<ClassID[]>(genericParametersCount);
+        ULONG32 written = 0;
         hr = _pCorProfilerInfo->GetFunctionInfo2(
             functionId,
             (COR_PRF_FRAME_INFO)(nullptr), /* clrFrameInfo */
@@ -402,10 +403,10 @@ bool ManagedFrameRepository::GetFunctionInfo(
             nullptr,                       // these parameters have already been retrieved in the first call
             nullptr,                       //
             genericParametersCount,
-            &genericParametersCount,
+            &written,
             genericParameters.get());
 
-        if (FAILED(hr))
+        if (FAILED(hr) || written != genericParametersCount)
         {
             // This is not supposed to happen but just in case, since generic parameters are not available,
             // let's say that this is not a generic function
@@ -866,27 +867,23 @@ std::string ManagedFrameRepository::GetMethodSignature(ICorProfilerInfo4* pInfo,
     ULONG argCount = 0;
     ClassID classId = 0;
     // for generic support
-    std::unique_ptr<ClassID[]> methodTypeArgs = nullptr;
-    ULONG genericArgCount = 0;
-    UINT32 methodTypeArgCount = 0;
+    std::vector<ClassID> methodTypeArgs;
     std::vector<std::string> classTypeArgs;
 
     if ((callConv & IMAGE_CEE_CS_CALLCONV_GENERIC) != 0)
     {
         ModuleID moduleId;
 
-        //
-        // Grab the generic type argument count
-        //
+        ULONG genericArgCount = 0;
         pSigBlob += CorSigUncompressData(pSigBlob, &genericArgCount);
 
-        // get the generic details for the function
-        methodTypeArgs = std::make_unique<ClassID[]>(genericArgCount);
-        hr = pInfo->GetFunctionInfo2(functionId, (COR_PRF_FRAME_INFO)NULL, &classId, &moduleId, NULL, genericArgCount, &methodTypeArgCount, methodTypeArgs.get());
-        assert(FAILED(hr) || (genericArgCount == methodTypeArgCount));
-        if (FAILED(hr))
+        ULONG32 written = 0;
+        methodTypeArgs.resize(genericArgCount);
+        hr = pInfo->GetFunctionInfo2(functionId, 0, &classId, &moduleId, nullptr, genericArgCount, &written, methodTypeArgs.data());
+        if (FAILED(hr) || written != genericArgCount)
         {
-            methodTypeArgs = nullptr;
+            // The runtime arguments cannot be matched to the signature. Use M<n> placeholders.
+            methodTypeArgs.clear();
         }
     }
 
@@ -908,7 +905,7 @@ std::string ManagedFrameRepository::GetMethodSignature(ICorProfilerInfo4* pInfo,
     //
     mdToken returnTypeToken;
     std::stringstream returnTypeBuilder; // it is not used today
-    pSigBlob = ParseElementType(pMetaData, pSigBlob, classTypeArgs, methodTypeArgs.get(), &elementType, returnTypeBuilder, &returnTypeToken);
+    pSigBlob = ParseElementType(pMetaData, pSigBlob, classTypeArgs, methodTypeArgs, &elementType, returnTypeBuilder, &returnTypeToken);
     // if the return type returned back empty, should correspond to "void"
     // NOTE: elementType should be ELEMENT_TYPE_VOID in that case
 
@@ -953,7 +950,7 @@ std::string ManagedFrameRepository::GetMethodSignature(ICorProfilerInfo4* pInfo,
         // We don't know in advance which parameter is a generic parameter and this is given by elementType == MVAR
         mdToken parameterTypeToken = mdTypeDefNil;
         std::stringstream parameterBuilder;
-        pSigBlob = ParseElementType(pMetaData, pSigBlob, classTypeArgs, methodTypeArgs.get(), &elementType, parameterBuilder, &parameterTypeToken);
+        pSigBlob = ParseElementType(pMetaData, pSigBlob, classTypeArgs, methodTypeArgs, &elementType, parameterBuilder, &parameterTypeToken);
         builder << parameterBuilder.str();
 
         builder << " ";
@@ -1094,7 +1091,7 @@ static DD_NOINLINE PCCOR_SIGNATURE ParseArrayShape(PCCOR_SIGNATURE signature, st
 PCCOR_SIGNATURE ManagedFrameRepository::ParseElementType(IMetaDataImport* pMDImport,
                                  PCCOR_SIGNATURE signature,
                                  std::vector<std::string>& classTypeArgs,
-                                 ClassID* methodTypeArgs,
+                                 shared::span<const ClassID> methodTypeArgs,
                                  ULONG* elementType,
                                  std::stringstream& builder,
                                  mdToken* typeToken // type ref/def token for reference and value types
@@ -1275,7 +1272,7 @@ PCCOR_SIGNATURE ManagedFrameRepository::ParseElementType(IMetaDataImport* pMDImp
         {
             ULONG n = CorSigUncompressData(signature);
             std::string sTypeName;
-            if (GetTypeName(methodTypeArgs[n], sTypeName))
+            if (n < methodTypeArgs.size() && methodTypeArgs[n] != 0 && GetTypeName(methodTypeArgs[n], sTypeName))
             {
                 // this happens when a reference type is passed as generic parameter
                 // --> we prefer to show in the signature the "Txx" name shown in the method name
