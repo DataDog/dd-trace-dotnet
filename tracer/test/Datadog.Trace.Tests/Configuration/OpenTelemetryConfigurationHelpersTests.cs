@@ -20,6 +20,9 @@ public class OpenTelemetryConfigurationHelpersTests
     [InlineData("a=b=c", new[] { "a|b=c" })]
     [InlineData("k=", new[] { "k|" })]
     [InlineData("k=1,k=2", new[] { "k|2" })]
+    [InlineData("resource.test=comma%2Cequals%3Dvalue", new[] { "resource.test|comma,equals=value" })]
+    [InlineData("a%3Ab=v", new[] { "a:b|v" })]
+    [InlineData("a%3Db=v", new[] { "a=b|v" })]
     public void ParseResourceAttributes_Valid(string value, string[] expected)
     {
         var result = OpenTelemetryConfigurationHelpers.ParseResourceAttributes(value, out var problems);
@@ -50,5 +53,51 @@ public class OpenTelemetryConfigurationHelpersTests
 
         result.IsValid.Should().BeFalse();
         problems.Should().Be(expectedProblems);
+    }
+
+    [Theory]
+    [InlineData("service.name=svc,discount=50%", "member(s) [\"discount=50%\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)")]
+    [InlineData("k=%ZZ", "member(s) [\"k=%ZZ\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)")]
+    [InlineData("%ZZ=v", "member(s) [\"%ZZ=v\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)")]
+    [InlineData("k=caf%E9", "member(s) [\"k=caf%E9\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)")]
+    [InlineData("%FF=v", "member(s) [\"%FF=v\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)")]
+    [InlineData("%20=v", "member(s) [\"%20=v\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)")]
+    [InlineData("a=b,first,k=%ZZ", "malformed member(s) [\"first\"], expected key=value; member(s) [\"k=%ZZ\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)")]
+    public void ParseResourceAttributes_Undecodable_IsFailure(string value, string expectedProblems)
+    {
+        var result = OpenTelemetryConfigurationHelpers.ParseResourceAttributes(value, out var problems);
+
+        result.IsValid.Should().BeFalse();
+        problems.Should().Be(expectedProblems);
+    }
+
+    [Theory]
+    [InlineData("comma%2Cequals%3Dvalue", "comma,equals=value")]
+    [InlineData("hello%20world", "hello world")]
+    [InlineData("%2c", ",")]
+    [InlineData("caf%C3%A9", "café")]
+    [InlineData("1.0+build", "1.0+build")]
+    [InlineData("%25", "%")]
+    [InlineData("%2520", "%20")]
+    [InlineData("café", "café")]
+    [InlineData("", "")]
+    public void TryPercentDecode_Valid(string value, string expected)
+    {
+        OpenTelemetryConfigurationHelpers.TryPercentDecode(value, out var decoded).Should().BeTrue();
+        decoded.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("%ZZ")]
+    [InlineData("%4")]
+    [InlineData("50%")]
+    [InlineData("promo=50%off")]
+    [InlineData("caf%E9")]
+    [InlineData("%FF")]
+    [InlineData("%C3x%A9")]
+    public void TryPercentDecode_Invalid(string value)
+    {
+        OpenTelemetryConfigurationHelpers.TryPercentDecode(value, out var decoded).Should().BeFalse();
+        decoded.Should().BeNull();
     }
 }

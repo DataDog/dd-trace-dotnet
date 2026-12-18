@@ -383,6 +383,8 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData(null, null, "otel_key=otel_value", new[] { "otel_key:otel_value" })]
         [InlineData(null, null, "resource.test=discarded,invalid", new string[0])]
         [InlineData("key1:value1", null, "resource.test=discarded,invalid", new[] { "key1:value1" })]
+        [InlineData(null, null, "resource.test=comma%2Cequals%3Dvalue", new[] { "resource.test:comma,equals=value" })]
+        [InlineData(null, null, "promo=50%off", new string[0])]
         public void GlobalTags(string value, string legacyValue, string otelValue, string[] expected)
         {
             const string legacyGlobalTagsKey = "DD_TRACE_GLOBAL_TAGS";
@@ -803,6 +805,10 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData("resource.test=discarded,invalid", "malformed member(s) [\"invalid\"], expected key=value", true)]
         [InlineData("first,a=b,=c", "malformed member(s) [\"first\" \"=c\"], expected key=value", false)]
         [InlineData("first,a=b,=c", "malformed member(s) [\"first\" \"=c\"], expected key=value", true)]
+        [InlineData("k=%ZZ", "member(s) [\"k=%ZZ\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", false)]
+        [InlineData("k=%ZZ", "member(s) [\"k=%ZZ\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", true)]
+        [InlineData("k=caf%E9", "member(s) [\"k=caf%E9\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", false)]
+        [InlineData("k=caf%E9", "member(s) [\"k=caf%E9\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", true)]
         public void InvalidOtelResourceAttributesAreDiscardedAndReported(string otelValue, string expectedProblems, bool experimentalDdTags)
         {
             var values = new NameValueCollection { { ConfigurationKeys.OpenTelemetry.ResourceAttributes, otelValue } };
@@ -839,6 +845,20 @@ namespace Datadog.Trace.Tests.Configuration
                 Count.OpenTelemetryConfigInvalid,
                 ConfigurationKeys.OpenTelemetry.ResourceAttributes.ToLowerInvariant(),
                 "dd_tags");
+        }
+
+        [Fact]
+        public void OtelResourceAttributesDecodesReservedKey()
+        {
+            var source = new NameValueConfigurationSource(new()
+            {
+                { ConfigurationKeys.OpenTelemetry.ResourceAttributes, "service%2Ename=svc,deployment.environment=a%20b" },
+            });
+            var tracerSettings = new TracerSettings(source, NullConfigurationTelemetry.Instance, new OverrideErrorLog());
+            var mutable = GetMutableSettings(source, tracerSettings);
+
+            mutable.ServiceName.Should().Be("svc");
+            mutable.Environment.Should().Be("a b");
         }
 
         [Fact]

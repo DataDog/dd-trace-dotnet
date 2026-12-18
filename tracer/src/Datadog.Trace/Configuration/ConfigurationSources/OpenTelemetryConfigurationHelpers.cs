@@ -39,6 +39,7 @@ internal static class OpenTelemetryConfigurationHelpers
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         List<string>? malformed = null;
+        List<string>? undecodable = null;
 
         foreach (var rawMember in value.Split(','))
         {
@@ -64,17 +65,125 @@ internal static class OpenTelemetryConfigurationHelpers
                 continue;
             }
 
-            result[key] = rawValue;
+            // keys and values are percent-decoded once, and "+" is kept as "+"
+            if (!TryPercentDecode(key, out var decodedKey)
+             || StringUtil.IsNullOrWhiteSpace(decodedKey)
+             || !TryPercentDecode(rawValue, out var decodedValue))
+            {
+                (undecodable ??= new()).Add(member);
+                continue;
+            }
+
+            result[decodedKey] = decodedValue;
         }
 
-        if (malformed is null)
+        if (malformed is null && undecodable is null)
         {
             problems = null;
             return ParsingResult<IDictionary<string, string>>.Success(result);
         }
 
-        problems = $"malformed member(s) {FormatMembers(malformed)}, expected key=value";
+        var sb = new StringBuilder();
+        if (malformed is not null)
+        {
+            sb.Append("malformed member(s) ").Append(FormatMembers(malformed)).Append(", expected key=value");
+        }
+
+        if (undecodable is not null)
+        {
+            if (sb.Length > 0)
+            {
+                sb.Append("; ");
+            }
+
+            sb.Append("member(s) ").Append(FormatMembers(undecodable)).Append(" that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)");
+        }
+
+        problems = sb.ToString();
         return ParsingResult<IDictionary<string, string>>.Failure();
+    }
+
+    /// <summary>
+    /// Strictly percent-decodes <paramref name="value"/>: every '%' must be followed by two hex digits,
+    /// and the decoded bytes must be valid UTF-8. '+' is not treated as a space.
+    /// </summary>
+    internal static bool TryPercentDecode(string value, [NotNullWhen(true)] out string? decoded)
+    {
+        if (value.IndexOf('%') < 0)
+        {
+            decoded = value;
+            return true;
+        }
+
+        var sb = StringBuilderCache.Acquire(value.Length);
+        try
+        {
+            var bytes = new List<byte>();
+            var i = 0;
+            while (i < value.Length)
+            {
+                if (value[i] != '%')
+                {
+                    sb.Append(value[i]);
+                    i++;
+                    continue;
+                }
+
+                // decode a run of consecutive %XX escapes together, so multi-byte UTF-8 sequences are handled
+                bytes.Clear();
+                while (i < value.Length && value[i] == '%')
+                {
+                    if (i + 2 >= value.Length || !TryParseHex(value[i + 1], out var high) || !TryParseHex(value[i + 2], out var low))
+                    {
+                        decoded = null;
+                        return false;
+                    }
+
+                    bytes.Add((byte)((high << 4) | low));
+                    i += 3;
+                }
+
+                try
+                {
+                    sb.Append(EncodingHelpers.Utf8NoBom.GetString(bytes.ToArray()));
+                }
+                catch (ArgumentException)
+                {
+                    decoded = null;
+                    return false;
+                }
+            }
+
+            decoded = sb.ToString();
+            return true;
+        }
+        finally
+        {
+            StringBuilderCache.Release(sb);
+        }
+    }
+
+    private static bool TryParseHex(char c, out int value)
+    {
+        if (c is >= '0' and <= '9')
+        {
+            value = c - '0';
+        }
+        else if (c is >= 'a' and <= 'f')
+        {
+            value = c - 'a' + 10;
+        }
+        else if (c is >= 'A' and <= 'F')
+        {
+            value = c - 'A' + 10;
+        }
+        else
+        {
+            value = 0;
+            return false;
+        }
+
+        return true;
     }
 
     // Mirrors Go's %q on a []string: ["a" "b"], with '"' and '\' escaped
