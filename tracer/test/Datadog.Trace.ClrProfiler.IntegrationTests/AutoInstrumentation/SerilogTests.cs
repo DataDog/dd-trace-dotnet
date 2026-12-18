@@ -93,7 +93,6 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         {
             // Older versions of Serilog.Settings.Configuration have bugs. LatestSpecific
             // includes versions on both sides of 2.12.0 to cover code configuration and appsettings.
-            SkipIfModernDefaultSample(packageVersion);
             await InjectsLogsWhenEnabledBase(packageVersion, enableLogShipping, loadFromConfig: false, enable128BitInjection);
         }
 
@@ -107,7 +106,6 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             bool enableLogShipping,
             bool enable128BitInjection)
         {
-            SkipIfModernDefaultSample(packageVersion);
             await DoesNotInjectLogsWhenDisabledBase(packageVersion, enableLogShipping, loadFromConfig: false, enable128BitInjection);
         }
 
@@ -120,13 +118,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             [PackageVersionData(nameof(PackageVersions.Serilog), maxInclusive: "2.11.*")] string packageVersion,
             bool enable128BitInjection)
         {
-            SkipIfModernDefaultSample(packageVersion);
             await DirectlyShipsLogsBase(packageVersion, loadFromConfig: false, enable128BitInjection);
-        }
-
-        private void SkipIfModernDefaultSample(string packageVersion)
-        {
-            Skip.If(packageVersion == string.Empty && EnvironmentHelper.IsCoreClr(), "The default Serilog sample for modern .NET is covered by the newer-version theories.");
         }
 
         private async Task InjectsLogsWhenEnabledBase(string packageVersion, bool enableLogShipping, bool loadFromConfig, bool enable128BitInjection)
