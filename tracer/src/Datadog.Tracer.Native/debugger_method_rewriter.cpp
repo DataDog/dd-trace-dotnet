@@ -2588,34 +2588,6 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
         }
     }
 
-    // ModifyLocalSig adds a local of the declaring struct, written as its TypeDef, on the same condition as here. If
-    // that TypeDef is generic, the local fails to load and the method throws TypeLoadException. Genericity comes from
-    // metadata, since TypeInfo::isGeneric relies on the type's name.
-    if (bool isValueType = caller->type.valueType;
-        isValueType && isStatic && debuggerTokens->GetCurrentTypeRef(&caller->type, isValueType) != mdTokenNil)
-    {
-        HCORENUM genericParamsEnum = nullptr;
-        mdGenericParam genericParam = mdGenericParamNil;
-        ULONG genericParamsCount = 0;
-        const HRESULT genericParamsHr = module_metadata.metadata_import->EnumGenericParams(
-            &genericParamsEnum, caller->type.id, &genericParam, 1, &genericParamsCount);
-        if (genericParamsEnum != nullptr)
-        {
-            module_metadata.metadata_import->CloseEnum(genericParamsEnum);
-        }
-
-        if (FAILED(genericParamsHr) || genericParamsCount > 0)
-        {
-            if (FAILED(genericParamsHr))
-            {
-                Logger::Warn("DebuggerRewriter: Failed to determine if the type we are instrumenting is generic.");
-            }
-            MarkAllProbesAsError(methodProbes, lineProbes, spanOnMethodProbes,
-                                 invalid_probe_static_method_in_generic_struct);
-            return E_NOTIMPL;
-        }
-    }
-
     // An instance method passes `this` as TTarget, which a ref struct can't be. A static one passes null as
     // System.Object (see GetInvokerTargetType).
     if (caller->type.valueType && !isStatic)
@@ -2649,6 +2621,33 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
         MarkAllProbesAsError(methodProbes, lineProbes, spanOnMethodProbes, invalid_probe_failed_to_add_di_locals);
         // Error message is already written in ModifyLocalSigAndInitialize
         return S_FALSE; // TODO https://datadoghq.atlassian.net/browse/DEBUG-706
+    }
+
+    // For a static struct method, ModifyLocalSig added a local of the struct's TypeDef. If that TypeDef is generic,
+    // the local fails to load and the method throws TypeLoadException. Genericity comes from metadata, since
+    // TypeInfo::isGeneric relies on the type's name.
+    if (isStatic && staticValueTypeIndex != static_cast<ULONG>(ULONG_MAX))
+    {
+        HCORENUM genericParamsEnum = nullptr;
+        mdGenericParam genericParam = mdGenericParamNil;
+        ULONG genericParamsCount = 0;
+        const HRESULT genericParamsHr = module_metadata.metadata_import->EnumGenericParams(
+            &genericParamsEnum, caller->type.id, &genericParam, 1, &genericParamsCount);
+        if (genericParamsEnum != nullptr)
+        {
+            module_metadata.metadata_import->CloseEnum(genericParamsEnum);
+        }
+
+        if (FAILED(genericParamsHr) || genericParamsCount > 0)
+        {
+            if (FAILED(genericParamsHr))
+            {
+                Logger::Warn("DebuggerRewriter: Failed to determine if the type we are instrumenting is generic.");
+            }
+            MarkAllProbesAsError(methodProbes, lineProbes, spanOnMethodProbes,
+                                 invalid_probe_static_method_in_generic_struct);
+            return E_NOTIMPL;
+        }
     }
 
     const auto instrumentedMethodIndex = ProbesMetadataTracker::Instance()->GetInstrumentedMethodIndex(module_id, function_token);
