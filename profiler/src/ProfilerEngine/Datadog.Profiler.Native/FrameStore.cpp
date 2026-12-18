@@ -7,6 +7,8 @@
 #include "ManagedCodeCache.h"
 #include "ManagedFrameRepository.h"
 
+#include <cassert>
+
 FrameStore::FrameStore(ICorProfilerInfo4* pCorProfilerInfo,
     ManagedFrameRepository* pManagedFrameRepository,
     ManagedCodeCache* pManagedCodeCache) :
@@ -14,6 +16,8 @@ FrameStore::FrameStore(ICorProfilerInfo4* pCorProfilerInfo,
     _pManagedFrameRepository{pManagedFrameRepository},
     _pManagedCodeCache{pManagedCodeCache}
 {
+    assert(_pManagedFrameRepository != nullptr);
+
     if (_pManagedCodeCache == nullptr)
     {
         Log::Info("FrameStore will not rely on ManagedCodeCache to resolve function IDs.");
