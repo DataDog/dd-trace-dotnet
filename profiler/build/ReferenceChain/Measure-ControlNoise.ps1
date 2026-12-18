@@ -63,8 +63,21 @@ function Get-ProcessCosts($Run)
     if ([math]::Abs($Run.UserCpuMs + $Run.KernelCpuMs - $Run.CpuTimeMs) -gt 0.000001) { throw 'Inconsistent process CPU.' }
     $metrics.CpuMsPerWorkUnit = $Run.CpuTimeMs / $Run.WorkUnits
     $metrics.ThroughputPerSecond = 1000.0 * $Run.WorkUnits / $Run.WallTimeMs
-    $ends = @($Run.Diagnostics | Where-Object event -CEQ dumpEnd)
-    $cleanup = @($Run.Diagnostics | Where-Object event -CEQ cleanup)
+    $ends = @()
+    $cleanup = @()
+    foreach ($entry in $Run.Diagnostics)
+    {
+        if ($entry.event -ceq 'dumpEnd') { $ends += $entry }
+        if ($entry.event -ceq 'cleanup')
+        {
+            # Exports can race cleanup, but the matching walk must have ended.
+            if ($cleanup.Count -ge $ends.Count -or $ends[$cleanup.Count].dumpId -ne $entry.dumpId)
+            {
+                throw 'Cleanup before matching dump end or out of order.'
+            }
+            $cleanup += $entry
+        }
+    }
     if ($ends.Count -lt 3 -or $ends.Count -ne $Run.CompletedDumps -or $cleanup.Count -ne $ends.Count)
     {
         throw 'Missing dump or cleanup evidence.'
@@ -74,12 +87,13 @@ function Get-ProcessCosts($Run)
     for ($i = 0; $i -lt $ends.Count; $i++)
     {
         $dump = $ends[$i]
+        $legacy = $Run.Dumps[$i]
         # M1 verifies unique paired exports, GC/dump IDs and complete sessions.
         # Also require ordered cleanup and a full legacy walk for every dump.
-        if (!$seen.Add($dump.gcNumber) -or $cleanup[$i].dumpId -ne $dump.dumpId -or
+        if (!$seen.Add($dump.gcNumber) -or
             ($i -and $dump.dumpId -le $ends[$i - 1].dumpId) -or $dump.mode -cne 'walk' -or
             $dump.layoutTrusted -isnot [bool] -or !$dump.layoutTrusted -or $dump.Contains('skipReason') -or
-            $Run.Dumps[$i].StopReason -cne 'none' -or $Run.Dumps[$i].Faults -ne 0)
+            $legacy.StopReason -cne 'none' -or $legacy.Faults -ne 0)
         {
             throw 'Unordered, incomplete or untrusted walk.'
         }
@@ -91,10 +105,20 @@ function Get-ProcessCosts($Run)
         {
             if ($dump[$key] -isnot [long] -or $dump[$key] -lt 0) { throw "Invalid or missing $key." }
         }
+        foreach ($key in 'HeapObjects', 'HeapBytes', 'RootClassLookupFailures', 'RootSizeLookupFailures',
+            'TraversalObjects', 'TraversalEdges', 'TreeNodes')
+        {
+            if ($legacy[$key] -isnot [long] -or $legacy[$key] -lt 0) { throw "Invalid or missing $key." }
+        }
         if (!$dump.objects -or !$dump.liveBytes -or !$dump.acceptedRoots -or
-            $dump.objects -ne $Run.Dumps[$i].HeapObjects -or $dump.liveBytes -ne $Run.Dumps[$i].HeapBytes)
+            $dump.objects -ne $legacy.HeapObjects -or $dump.liveBytes -ne $legacy.HeapBytes)
         {
             throw 'Missing or conflicting live counts.'
+        }
+        if ($dump.classLookupFailed -ne $legacy.RootClassLookupFailures -or
+            $dump.sizeLookupFailed -ne $legacy.RootSizeLookupFailures)
+        {
+            throw 'Conflicting root lookup failures.'
         }
         if ($null -ne $dump['suspensionMs'])
         {
@@ -112,6 +136,7 @@ function Get-ProcessCosts($Run)
             DumpId = $dump.dumpId; GcNumber = $dump.gcNumber; Objects = $dump.objects; LiveBytes = $dump.liveBytes
             AcceptedRoots = $dump.acceptedRoots; DepthLoss = $dump.depthLoss
             ClassLookupFailed = $dump.classLookupFailed; SizeLookupFailed = $dump.sizeLookupFailed
+            TraversalObjects = $legacy.TraversalObjects; TraversalEdges = $legacy.TraversalEdges; TreeNodes = $legacy.TreeNodes
             SuspensionMs = $dump['suspensionMs']; RetainedTrackedBytes = $cleanup[$i].retainedTrackedBytes
             CacheBytes = $cleanup[$i].cacheBytes
         }
@@ -212,8 +237,16 @@ function Read-ControlBlock($Label, $Suffix, $Id, $Seed)
             if (!$row[$key] -or $row[$key] -cne $previous[$key]) { throw "A/A control mismatch: $key." }
             $identity[$key] = $row[$key]
         }
-        if ($row.Runs[0].EffectiveHeapCount -ne $identity.EffectiveHeapCount) { throw 'Heap count drift.' }
-        $costs = Get-ProcessCosts $row.Runs[0]
+        $run = $row.Runs[0]
+        $history = @($run.Diagnostics | Where-Object event -CEQ heapHistory)
+        $heaps = Get-EffectiveHeapCount $history $row.Configuration
+        if (!$heaps -or $run.EffectiveHeapCount -isnot [long] -or $heaps -ne $run.EffectiveHeapCount -or
+            $heaps -ne $identity.EffectiveHeapCount -or $history.Count -ne $run.HeapObservations.Count -or
+            $heaps -ne (Get-EffectiveHeapCount $run.HeapObservations $row.Configuration))
+        {
+            throw "Missing, changing or inconsistent heap count in $slot."
+        }
+        $costs = Get-ProcessCosts $run
         $labels[$slot] = [ordered]@{
             Trial = "rc-m5-$slot-$Suffix"; Source = $name
             Sha256 = (Get-FileHash -LiteralPath "$Root/$name/results.json").Hash
@@ -223,6 +256,20 @@ function Read-ControlBlock($Label, $Suffix, $Id, $Seed)
         if ($slot -ceq 'C') { $c = $costs.Metrics }
     }
     $identity.Configuration.Remove('Seed')
+    # Different processes have different GC identities. Compare dump ordinals,
+    # not IDs or addresses, and never cancel out losses between dumps.
+    $mismatch = $false
+    $quality = for ($i = 0; $i -lt $identity.Dumps; $i++)
+    {
+        $delta = [ordered]@{ Dump = $i + 1 }
+        foreach ($key in 'Objects', 'LiveBytes', 'AcceptedRoots', 'DepthLoss', 'ClassLookupFailed',
+            'SizeLookupFailed', 'TraversalObjects', 'TraversalEdges', 'TreeNodes')
+        {
+            $delta[$key] = $labels.C.Dumps[$i][$key] - $labels.P.Dumps[$i][$key]
+            if ($delta[$key] -ne 0) { $mismatch = $true }
+        }
+        $delta
+    }
     $differences = [ordered]@{}
     foreach ($key in $p.Keys)
     {
@@ -236,6 +283,7 @@ function Read-ControlBlock($Label, $Suffix, $Id, $Seed)
     }
     return [ordered]@{
         ReservationId = $Id; Seed = $Seed; Labels = $labels; Reason = $pair.Reason; Identity = $identity
+        QualityMismatch = $mismatch; QualityDeltas = $quality
         ObserverWallMs = $pair.ObserverWallMs; WrapperCpuMs = $pair.WrapperCpuMs; Costs = $differences
     }
 }
@@ -256,6 +304,13 @@ foreach ($label in $PreviousLabels)
     catch
     {
         $excluded += [ordered]@{ Source = $label; ReservationId = $id; Reason = $_.Exception.Message }
+        continue
+    }
+    if ($block.QualityMismatch)
+    {
+        $block.Source = $label
+        $block.Reason = 'P/C quality counts differ; see QualityDeltas.'
+        $excluded += $block
         continue
     }
     if (!$seeds.Add($seed)) { throw 'Repeated seed.' }

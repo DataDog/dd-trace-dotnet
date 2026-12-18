@@ -311,6 +311,16 @@ In a shared PowerShell job, with `$labels` an array of `rc-m1-P-…` labels:
   or mixed cells stop analysis. Keep the raw traces and failures. Verify
   hardware, toolchain, binary provenance, workload shape and idle calibration
   independently; the recorded commit identifies the driver checkout.
+- Require one stable observed heap count across all slots, including Default.
+  Missing or changing `heapHistory` counts cannot establish a fixed-heap
+  comparison. Each cleanup must follow its dump end; exports can precede or
+  follow cleanup. Diagnostic and legacy root lookup failures must agree.
+- `QualityDeltas` reports C−P by dump ordinal, not GC ID. Without calibrated
+  tolerances this screen conservatively excludes any difference in live objects
+  or bytes, accepted roots, traversal objects or edges, tree nodes, depth loss
+  or lookup failures. `Excluded` retains mismatched pairs and their costs.
+  These are cross-process drift checks, not proof of same-snapshot parity.
+  If too few pairs match, report inconclusive; do not select runs by speed.
 - Use the signed C−P difference per block. Percent is relative to P and
   unavailable for zero P. At five or more independent pairs, `Noise` gives
   the median, MAD about that median, maximum and nearest-rank 95% percentile
