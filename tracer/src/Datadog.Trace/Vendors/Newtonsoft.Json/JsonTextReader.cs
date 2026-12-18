@@ -1163,6 +1163,18 @@ namespace Datadog.Trace.Vendors.Newtonsoft.Json
                                 _charPos = charPos;
                                 throw JsonReaderException.Create(this, "Unterminated string. Expected delimiter: {0}.".FormatWith(CultureInfo.InvariantCulture, quote));
                             }
+
+#if NETCOREAPP
+                            // Datadog: skip long runs of ordinary characters in large strings, such as base64 payloads.
+                            // The scalar loop still handles escapes, quotes and line position tracking.
+                            if (charPos - initialPosition >= 1024)
+                            {
+                                ReadOnlySpan<char> available = _chars.AsSpan(charPos, _charsUsed - charPos);
+                                ReadOnlySpan<char> delimiters = (quote == '"' ? "\"\\\r\n\0" : "'\\\r\n\0").AsSpan();
+                                int special = available.IndexOfAny(delimiters);
+                                charPos += special < 0 ? available.Length : special;
+                            }
+#endif
                         }
                         break;
                     case '\\':
