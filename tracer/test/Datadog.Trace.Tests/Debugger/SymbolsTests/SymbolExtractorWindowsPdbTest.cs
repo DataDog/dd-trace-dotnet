@@ -21,8 +21,8 @@ using SymbolScope = Datadog.Trace.Debugger.Symbols.Model.Scope;
 namespace Datadog.Trace.Tests.Debugger.SymbolsTests;
 
 /// <summary>
-/// Covers the dnlib PDB path of <see cref="Datadog.Trace.Pdb.DatadogMetadataReader"/>, used when the assembly has
-/// no portable PDB that System.Reflection.Metadata can find: Windows PDBs, and portable PDBs found only next to the DLL.
+/// Covers the dnlib PDB path of <see cref="Datadog.Trace.Pdb.DatadogMetadataReader"/>, used for Windows PDBs and for
+/// portable PDBs that System.Reflection.Metadata doesn't find through the assembly's debug directory.
 /// </summary>
 public class SymbolExtractorWindowsPdbTest
 {
