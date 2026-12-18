@@ -3012,6 +3012,8 @@ namespace Datadog.Trace.Tests.Debugger
         [InlineData(@"{""ref"":""password""}")]
         [InlineData(@"{""getmember"":[{""ref"":""PiiLocal""},""password""]}")]
         [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},""password""]}")]
+        [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpasswordx"",1,9]}]}")]
+        [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpasswordx"",1,{""len"":""abcdefghi""}]}]}")]
         [InlineData(@"{""len"":{""ref"":""password""}}")]
         [InlineData(@"{""eq"":[{""ref"":""pin""},1234]}")]
         [InlineData(@"{""getmember"":[{""ref"":""session""},""Id""]}")]
@@ -3044,6 +3046,77 @@ namespace Datadog.Trace.Tests.Debugger
             error.Message.Should().Be("The property or field is redacted.");
             error.IsRedaction.Should().BeTrue();
             error.ToString().Should().NotContain(nameof(EvaluationError.IsRedaction));
+        }
+
+        [Fact]
+        public void ProbeExpressionParser_ConstantComputedKey_IsFoldedAndReturnsValue()
+        {
+            const string json = @"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""xpublicx"",1,7]}]}";
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(
+                new ScopeMember(
+                    "SafeDictionaryLocal",
+                    typeof(Dictionary<string, string>),
+                    new Dictionary<string, string> { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } },
+                    ScopeMemberKind.Local));
+
+            var compiled = ProbeExpressionParser<string>.ParseExpression(json, scopeMembers);
+
+            EvaluateCompiled(compiled, scopeMembers).Should().Be("hello");
+            compiled.Errors.Should().BeNullOrEmpty();
+            var parsedExpression = compiled.ParsedExpression.ToReadableString();
+            parsedExpression.Should().NotContain(nameof(string.Substring));
+            parsedExpression.Should().Contain(@"""public""");
+        }
+
+        [Fact]
+        public void ProbeExpressionEvaluator_ConstantKeyThatThrowsWhenFolded_KeepsRuntimeError()
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(
+                new ScopeMember(
+                    "SafeDictionaryLocal",
+                    typeof(Dictionary<string, string>),
+                    new Dictionary<string, string> { { "public", "hello" } },
+                    ScopeMemberKind.Local));
+            var evaluator = CreateEvaluator(
+                templates:
+                [
+                    new DebuggerExpression(null, null, "value="),
+                    new DebuggerExpression(string.Empty, @"{""index"":[{""ref"":""SafeDictionaryLocal""},{""substring"":[""abc"",5,9]}]}", null)
+                ],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+            var expectedError = Record.Exception(() => "abc".Substring(5, 4));
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            result.Template.Should().Be("value=");
+            var error = result.Errors.Should().ContainSingle().Subject;
+            error.Message.Should().Be(expectedError.Message);
+            error.IsRedaction.Should().BeFalse();
+            evaluator.CompiledTemplates[1].ParsedExpression.ToReadableString().Should().Contain(nameof(string.Substring));
+        }
+
+        [Fact]
+        public void ProbeExpressionParser_ConstantKeyOutsideFoldAllowlist_IsEvaluatedAtRuntime()
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(
+                new ScopeMember(
+                    "SafeDictionaryLocal",
+                    typeof(Dictionary<string, string>),
+                    new Dictionary<string, string> { { typeof(string).FullName, "hello" } },
+                    ScopeMemberKind.Local));
+            const string json = @"{""index"":[{""ref"":""SafeDictionaryLocal""},{""typeof"":""abc""}]}";
+
+            var compiled = ProbeExpressionParser<string>.ParseExpression(json, scopeMembers);
+
+            EvaluateCompiled(compiled, scopeMembers).Should().Be("hello");
+            compiled.Errors.Should().BeNullOrEmpty();
+            compiled.ParsedExpression.ToReadableString().Should().Contain(@"""abc""");
         }
 
         [Fact]
