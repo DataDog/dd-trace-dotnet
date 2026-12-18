@@ -178,11 +178,12 @@ internal sealed class VirusTotalScanner
     // Splits the engine verdicts into malicious/suspicious/ignored, in the same format as the datadog-agent's scan
     void Classify(VirusTotalScanResult result)
     {
-        // Without any engine results we can't say the file is clean
+        // We can only say the file is clean if at least one engine actually scanned it. The other
+        // categories (failure, timeout, confirmed-timeout, type-unsupported) are unsuccessful scans
         if (VirusTotalJson.GetAttribute(result.Report, "last_analysis_results") is not { ValueKind: JsonValueKind.Object } engines
-         || !engines.EnumerateObject().Any())
+         || !engines.EnumerateObject().Any(e => VirusTotalJson.GetString(e.Value, "category") is "undetected" or "harmless" or "malicious" or "suspicious"))
         {
-            throw new VirusTotalException("VirusTotal's report for this file contains no engine results");
+            throw new VirusTotalException("No VirusTotal engine successfully scanned this file");
         }
 
         foreach (var engine in engines.EnumerateObject().OrderBy(e => e.Name, StringComparer.Ordinal))
