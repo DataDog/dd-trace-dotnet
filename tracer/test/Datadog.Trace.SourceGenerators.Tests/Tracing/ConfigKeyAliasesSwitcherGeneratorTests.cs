@@ -13,7 +13,7 @@ namespace Datadog.Trace.SourceGenerators.Tests;
 public class ConfigKeyAliasesSwitcherGeneratorTests
 {
     [Fact]
-    public void GeneratesAliasSwitchWithLazyArrays()
+    public void GeneratesAliasSwitchWithCachedSpans()
     {
         const string supportedConfigYaml = """
                                            version: '2'
@@ -52,25 +52,13 @@ internal static partial class ConfigKeyAliasesSwitcher
     /// Gets all aliases for the given configuration key.
     /// </summary>
     /// <param name="mainKey">The configuration key.</param>
-    /// <returns>A read-only span of aliases for the key (on .NET Core), or an array of aliases (on .NET Framework). Returns empty if no aliases exist.</returns>
-#if NETCOREAPP
-    public static System.ReadOnlySpan<string> GetAliases(string mainKey)
+    /// <returns>A read-only span of aliases for the key. Returns empty if no aliases exist.</returns>
+    public static System.ReadOnlySpan<string> GetAliases(string mainKey) => mainKey switch
     {
-        return mainKey switch
-        {
-        "DD_AGENT_HOST" => new string[] {"DATADOG_TRACE_AGENT_HOSTNAME_OPTIMIZED", "DD_TRACE_AGENT_HOSTNAME"},
-        "DD_TRACE_AGENT_URL" => new string[] {"DD_AGENT_URL", "DD_TRACE_AGENT_PORT"},
-            _ => []
-        };
-    }
-#else
-    public static string[] GetAliases(string mainKey) => mainKey switch
-    {
-            "DD_AGENT_HOST" => ["DATADOG_TRACE_AGENT_HOSTNAME_OPTIMIZED", "DD_TRACE_AGENT_HOSTNAME"],
-            "DD_TRACE_AGENT_URL" => ["DD_AGENT_URL", "DD_TRACE_AGENT_PORT"],
+        "DD_AGENT_HOST" => (System.ReadOnlySpan<string>)new string[] { "DATADOG_TRACE_AGENT_HOSTNAME_OPTIMIZED", "DD_TRACE_AGENT_HOSTNAME" },
+        "DD_TRACE_AGENT_URL" => (System.ReadOnlySpan<string>)new string[] { "DD_AGENT_URL", "DD_TRACE_AGENT_PORT" },
         _ => []
     };
-#endif
 }
 """;
 
@@ -120,21 +108,11 @@ internal static partial class ConfigKeyAliasesSwitcher
     /// Gets all aliases for the given configuration key.
     /// </summary>
     /// <param name="mainKey">The configuration key.</param>
-    /// <returns>A read-only span of aliases for the key (on .NET Core), or an array of aliases (on .NET Framework). Returns empty if no aliases exist.</returns>
-#if NETCOREAPP
-    public static System.ReadOnlySpan<string> GetAliases(string mainKey)
-    {
-        return mainKey switch
-        {
-            _ => []
-        };
-    }
-#else
-    public static string[] GetAliases(string mainKey) => mainKey switch
+    /// <returns>A read-only span of aliases for the key. Returns empty if no aliases exist.</returns>
+    public static System.ReadOnlySpan<string> GetAliases(string mainKey) => mainKey switch
     {
         _ => []
     };
-#endif
 }
 """;
 
@@ -183,21 +161,11 @@ internal static partial class ConfigKeyAliasesSwitcher
     /// Gets all aliases for the given configuration key.
     /// </summary>
     /// <param name="mainKey">The configuration key.</param>
-    /// <returns>A read-only span of aliases for the key (on .NET Core), or an array of aliases (on .NET Framework). Returns empty if no aliases exist.</returns>
-#if NETCOREAPP
-    public static System.ReadOnlySpan<string> GetAliases(string mainKey)
-    {
-        return mainKey switch
-        {
-            _ => []
-        };
-    }
-#else
-    public static string[] GetAliases(string mainKey) => mainKey switch
+    /// <returns>A read-only span of aliases for the key. Returns empty if no aliases exist.</returns>
+    public static System.ReadOnlySpan<string> GetAliases(string mainKey) => mainKey switch
     {
         _ => []
     };
-#endif
 }
 """;
 

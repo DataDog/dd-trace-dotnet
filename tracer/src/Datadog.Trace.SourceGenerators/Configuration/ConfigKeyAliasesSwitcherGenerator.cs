@@ -153,43 +153,21 @@ public class ConfigKeyAliasesSwitcherGenerator : IIncrementalGenerator
         sb.AppendLine("    /// Gets all aliases for the given configuration key.");
         sb.AppendLine("    /// </summary>");
         sb.AppendLine("    /// <param name=\"mainKey\">The configuration key.</param>");
-        sb.AppendLine("    /// <returns>A read-only span of aliases for the key (on .NET Core), or an array of aliases (on .NET Framework). Returns empty if no aliases exist.</returns>");
-        sb.AppendLine("#if NETCOREAPP");
-        sb.AppendLine("    public static System.ReadOnlySpan<string> GetAliases(string mainKey)");
+        sb.AppendLine("    /// <returns>A read-only span of aliases for the key. Returns empty if no aliases exist.</returns>");
+        sb.AppendLine("    public static System.ReadOnlySpan<string> GetAliases(string mainKey) => mainKey switch");
         sb.AppendLine("    {");
-        sb.AppendLine("        return mainKey switch");
-        sb.AppendLine("        {");
 
-        // Generate switch cases for each alias
+        // Cast each arm so that the array creation is converted directly to ReadOnlySpan<string>. That lets the
+        // compiler cache the array in a static field rather than allocating on every call. Without the cast, the
+        // switch's natural type is string[] and a new array is allocated each time. Collection expressions can't
+        // be used here (CS9203) because a ReadOnlySpan<string> collection expression can't escape the method.
         foreach (var kvp in configurationAliases.Aliases.OrderBy(a => a.Key))
         {
             var mainKey = kvp.Key;
             var aliases = kvp.Value;
 
-            // Build the collection expression
             var aliasesStr = string.Join(", ", aliases.Select(a => $"\"{a}\""));
-            sb.AppendLine($"        \"{mainKey}\" => new string[] {{{aliasesStr}}},");
-        }
-
-        // Default case
-        sb.AppendLine("            _ => []");
-
-        // Close switch and method
-        sb.AppendLine("        };");
-        sb.AppendLine("    }");
-        sb.AppendLine("#else");
-        sb.AppendLine("    public static string[] GetAliases(string mainKey) => mainKey switch");
-        sb.AppendLine("    {");
-
-        // Generate switch cases for .NET Framework
-        foreach (var kvp in configurationAliases.Aliases.OrderBy(a => a.Key))
-        {
-            var mainKey = kvp.Key;
-            var aliases = kvp.Value;
-
-            // Build the collection expression
-            var aliasesStr = string.Join(", ", aliases.Select(a => $"\"{a}\""));
-            sb.AppendLine($"            \"{mainKey}\" => [{aliasesStr}],");
+            sb.AppendLine($"        \"{mainKey}\" => (System.ReadOnlySpan<string>)new string[] {{ {aliasesStr} }},");
         }
 
         // Default case
@@ -197,7 +175,6 @@ public class ConfigKeyAliasesSwitcherGenerator : IIncrementalGenerator
 
         // Close method and class
         sb.AppendLine("    };");
-        sb.AppendLine("#endif");
         sb.AppendLine("}");
 
         return sb.ToString();

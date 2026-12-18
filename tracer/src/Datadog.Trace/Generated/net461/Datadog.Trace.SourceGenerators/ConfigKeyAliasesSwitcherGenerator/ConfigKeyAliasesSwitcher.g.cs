@@ -19,67 +19,33 @@ internal static partial class ConfigKeyAliasesSwitcher
     /// Gets all aliases for the given configuration key.
     /// </summary>
     /// <param name="mainKey">The configuration key.</param>
-    /// <returns>A read-only span of aliases for the key (on .NET Core), or an array of aliases (on .NET Framework). Returns empty if no aliases exist.</returns>
-#if NETCOREAPP
-    public static System.ReadOnlySpan<string> GetAliases(string mainKey)
+    /// <returns>A read-only span of aliases for the key. Returns empty if no aliases exist.</returns>
+    public static System.ReadOnlySpan<string> GetAliases(string mainKey) => mainKey switch
     {
-        return mainKey switch
-        {
-        "DD_AGENT_HOST" => new string[] {"DD_TRACE_AGENT_HOSTNAME", "DATADOG_TRACE_AGENT_HOSTNAME"},
-        "DD_API_SECURITY_ENABLED" => new string[] {"DD_EXPERIMENTAL_API_SECURITY_ENABLED"},
-        "DD_EXCEPTION_REPLAY_ENABLED" => new string[] {"DD_EXCEPTION_DEBUGGING_ENABLED"},
-        "DD_REMOTE_CONFIG_POLL_INTERVAL_SECONDS" => new string[] {"DD_INTERNAL_RCM_POLL_INTERVAL"},
-        "DD_SERVICE" => new string[] {"DD_SERVICE_NAME"},
-        "DD_TAGS" => new string[] {"DD_TRACE_GLOBAL_TAGS"},
-        "DD_TRACE_AGENT_PORT" => new string[] {"DATADOG_TRACE_AGENT_PORT"},
-        "DD_TRACE_CLIENT_IP_HEADER" => new string[] {"DD_APPSEC_IPHEADER"},
-        "DD_TRACE_CONFIG_FILE" => new string[] {"DD_DOTNET_TRACER_CONFIG_FILE"},
-        "DD_TRACE_HTTP_CLIENT_ERROR_STATUSES" => new string[] {"DD_HTTP_CLIENT_ERROR_STATUSES"},
-        "DD_TRACE_HTTP_SERVER_ERROR_STATUSES" => new string[] {"DD_HTTP_SERVER_ERROR_STATUSES"},
-        "DD_TRACE_OTEL_ENABLED" => new string[] {"DD_TRACE_ACTIVITY_LISTENER_ENABLED"},
-        "DD_TRACE_PROPAGATION_STYLE_EXTRACT" => new string[] {"DD_PROPAGATION_STYLE_EXTRACT", "DD_TRACE_PROPAGATION_STYLE"},
-        "DD_TRACE_PROPAGATION_STYLE_INJECT" => new string[] {"DD_PROPAGATION_STYLE_INJECT", "DD_TRACE_PROPAGATION_STYLE"},
-        "DD_TRACE_RATE_LIMIT" => new string[] {"DD_MAX_TRACES_PER_SECOND"},
-        "OTEL_EXPORTER_OTLP_LOGS_HEADERS" => new string[] {"OTEL_EXPORTER_OTLP_HEADERS"},
-        "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL" => new string[] {"OTEL_EXPORTER_OTLP_PROTOCOL"},
-        "OTEL_EXPORTER_OTLP_LOGS_TIMEOUT" => new string[] {"OTEL_EXPORTER_OTLP_TIMEOUT"},
-        "OTEL_EXPORTER_OTLP_METRICS_HEADERS" => new string[] {"OTEL_EXPORTER_OTLP_HEADERS"},
-        "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL" => new string[] {"OTEL_EXPORTER_OTLP_PROTOCOL"},
-        "OTEL_EXPORTER_OTLP_METRICS_TIMEOUT" => new string[] {"OTEL_EXPORTER_OTLP_TIMEOUT"},
-        "OTEL_EXPORTER_OTLP_TRACES_HEADERS" => new string[] {"OTEL_EXPORTER_OTLP_HEADERS"},
-        "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL" => new string[] {"OTEL_EXPORTER_OTLP_PROTOCOL"},
-        "OTEL_EXPORTER_OTLP_TRACES_TIMEOUT" => new string[] {"OTEL_EXPORTER_OTLP_TIMEOUT"},
-            _ => []
-        };
-    }
-#else
-    public static string[] GetAliases(string mainKey) => mainKey switch
-    {
-            "DD_AGENT_HOST" => ["DD_TRACE_AGENT_HOSTNAME", "DATADOG_TRACE_AGENT_HOSTNAME"],
-            "DD_API_SECURITY_ENABLED" => ["DD_EXPERIMENTAL_API_SECURITY_ENABLED"],
-            "DD_EXCEPTION_REPLAY_ENABLED" => ["DD_EXCEPTION_DEBUGGING_ENABLED"],
-            "DD_REMOTE_CONFIG_POLL_INTERVAL_SECONDS" => ["DD_INTERNAL_RCM_POLL_INTERVAL"],
-            "DD_SERVICE" => ["DD_SERVICE_NAME"],
-            "DD_TAGS" => ["DD_TRACE_GLOBAL_TAGS"],
-            "DD_TRACE_AGENT_PORT" => ["DATADOG_TRACE_AGENT_PORT"],
-            "DD_TRACE_CLIENT_IP_HEADER" => ["DD_APPSEC_IPHEADER"],
-            "DD_TRACE_CONFIG_FILE" => ["DD_DOTNET_TRACER_CONFIG_FILE"],
-            "DD_TRACE_HTTP_CLIENT_ERROR_STATUSES" => ["DD_HTTP_CLIENT_ERROR_STATUSES"],
-            "DD_TRACE_HTTP_SERVER_ERROR_STATUSES" => ["DD_HTTP_SERVER_ERROR_STATUSES"],
-            "DD_TRACE_OTEL_ENABLED" => ["DD_TRACE_ACTIVITY_LISTENER_ENABLED"],
-            "DD_TRACE_PROPAGATION_STYLE_EXTRACT" => ["DD_PROPAGATION_STYLE_EXTRACT", "DD_TRACE_PROPAGATION_STYLE"],
-            "DD_TRACE_PROPAGATION_STYLE_INJECT" => ["DD_PROPAGATION_STYLE_INJECT", "DD_TRACE_PROPAGATION_STYLE"],
-            "DD_TRACE_RATE_LIMIT" => ["DD_MAX_TRACES_PER_SECOND"],
-            "OTEL_EXPORTER_OTLP_LOGS_HEADERS" => ["OTEL_EXPORTER_OTLP_HEADERS"],
-            "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL" => ["OTEL_EXPORTER_OTLP_PROTOCOL"],
-            "OTEL_EXPORTER_OTLP_LOGS_TIMEOUT" => ["OTEL_EXPORTER_OTLP_TIMEOUT"],
-            "OTEL_EXPORTER_OTLP_METRICS_HEADERS" => ["OTEL_EXPORTER_OTLP_HEADERS"],
-            "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL" => ["OTEL_EXPORTER_OTLP_PROTOCOL"],
-            "OTEL_EXPORTER_OTLP_METRICS_TIMEOUT" => ["OTEL_EXPORTER_OTLP_TIMEOUT"],
-            "OTEL_EXPORTER_OTLP_TRACES_HEADERS" => ["OTEL_EXPORTER_OTLP_HEADERS"],
-            "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL" => ["OTEL_EXPORTER_OTLP_PROTOCOL"],
-            "OTEL_EXPORTER_OTLP_TRACES_TIMEOUT" => ["OTEL_EXPORTER_OTLP_TIMEOUT"],
+        "DD_AGENT_HOST" => (System.ReadOnlySpan<string>)new string[] { "DD_TRACE_AGENT_HOSTNAME", "DATADOG_TRACE_AGENT_HOSTNAME" },
+        "DD_API_SECURITY_ENABLED" => (System.ReadOnlySpan<string>)new string[] { "DD_EXPERIMENTAL_API_SECURITY_ENABLED" },
+        "DD_EXCEPTION_REPLAY_ENABLED" => (System.ReadOnlySpan<string>)new string[] { "DD_EXCEPTION_DEBUGGING_ENABLED" },
+        "DD_REMOTE_CONFIG_POLL_INTERVAL_SECONDS" => (System.ReadOnlySpan<string>)new string[] { "DD_INTERNAL_RCM_POLL_INTERVAL" },
+        "DD_SERVICE" => (System.ReadOnlySpan<string>)new string[] { "DD_SERVICE_NAME" },
+        "DD_TAGS" => (System.ReadOnlySpan<string>)new string[] { "DD_TRACE_GLOBAL_TAGS" },
+        "DD_TRACE_AGENT_PORT" => (System.ReadOnlySpan<string>)new string[] { "DATADOG_TRACE_AGENT_PORT" },
+        "DD_TRACE_CLIENT_IP_HEADER" => (System.ReadOnlySpan<string>)new string[] { "DD_APPSEC_IPHEADER" },
+        "DD_TRACE_CONFIG_FILE" => (System.ReadOnlySpan<string>)new string[] { "DD_DOTNET_TRACER_CONFIG_FILE" },
+        "DD_TRACE_HTTP_CLIENT_ERROR_STATUSES" => (System.ReadOnlySpan<string>)new string[] { "DD_HTTP_CLIENT_ERROR_STATUSES" },
+        "DD_TRACE_HTTP_SERVER_ERROR_STATUSES" => (System.ReadOnlySpan<string>)new string[] { "DD_HTTP_SERVER_ERROR_STATUSES" },
+        "DD_TRACE_OTEL_ENABLED" => (System.ReadOnlySpan<string>)new string[] { "DD_TRACE_ACTIVITY_LISTENER_ENABLED" },
+        "DD_TRACE_PROPAGATION_STYLE_EXTRACT" => (System.ReadOnlySpan<string>)new string[] { "DD_PROPAGATION_STYLE_EXTRACT", "DD_TRACE_PROPAGATION_STYLE" },
+        "DD_TRACE_PROPAGATION_STYLE_INJECT" => (System.ReadOnlySpan<string>)new string[] { "DD_PROPAGATION_STYLE_INJECT", "DD_TRACE_PROPAGATION_STYLE" },
+        "DD_TRACE_RATE_LIMIT" => (System.ReadOnlySpan<string>)new string[] { "DD_MAX_TRACES_PER_SECOND" },
+        "OTEL_EXPORTER_OTLP_LOGS_HEADERS" => (System.ReadOnlySpan<string>)new string[] { "OTEL_EXPORTER_OTLP_HEADERS" },
+        "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL" => (System.ReadOnlySpan<string>)new string[] { "OTEL_EXPORTER_OTLP_PROTOCOL" },
+        "OTEL_EXPORTER_OTLP_LOGS_TIMEOUT" => (System.ReadOnlySpan<string>)new string[] { "OTEL_EXPORTER_OTLP_TIMEOUT" },
+        "OTEL_EXPORTER_OTLP_METRICS_HEADERS" => (System.ReadOnlySpan<string>)new string[] { "OTEL_EXPORTER_OTLP_HEADERS" },
+        "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL" => (System.ReadOnlySpan<string>)new string[] { "OTEL_EXPORTER_OTLP_PROTOCOL" },
+        "OTEL_EXPORTER_OTLP_METRICS_TIMEOUT" => (System.ReadOnlySpan<string>)new string[] { "OTEL_EXPORTER_OTLP_TIMEOUT" },
+        "OTEL_EXPORTER_OTLP_TRACES_HEADERS" => (System.ReadOnlySpan<string>)new string[] { "OTEL_EXPORTER_OTLP_HEADERS" },
+        "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL" => (System.ReadOnlySpan<string>)new string[] { "OTEL_EXPORTER_OTLP_PROTOCOL" },
+        "OTEL_EXPORTER_OTLP_TRACES_TIMEOUT" => (System.ReadOnlySpan<string>)new string[] { "OTEL_EXPORTER_OTLP_TIMEOUT" },
         _ => []
     };
-#endif
 }
