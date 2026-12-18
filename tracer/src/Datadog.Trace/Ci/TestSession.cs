@@ -111,6 +111,7 @@ public sealed class TestSession
             string.IsNullOrEmpty(framework) ? "test_session" : $"{StringUtil.ToLowerInvariant(framework)}.test_session",
             tags: tags,
             startTime: startDate);
+        _testOptimization.Settings.RuntimeTags.SetTags(span);
         TelemetryFactory.Metrics.RecordCountSpanCreated(MetricTags.IntegrationName.CiAppManual);
 
         span.Type = SpanTypes.TestSession;

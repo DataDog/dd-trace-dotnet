@@ -41,6 +41,7 @@ public sealed class TestSuite
             string.IsNullOrEmpty(module.Framework) ? "test_suite" : $"{StringUtil.ToLowerInvariant(module.Framework)}.test_suite",
             tags: tags,
             startTime: startDate);
+        _testOptimization.Settings.RuntimeTags.SetTags(span);
         TelemetryFactory.Metrics.RecordCountSpanCreated(MetricTags.IntegrationName.CiAppManual);
 
         span.Type = SpanTypes.TestSuite;
