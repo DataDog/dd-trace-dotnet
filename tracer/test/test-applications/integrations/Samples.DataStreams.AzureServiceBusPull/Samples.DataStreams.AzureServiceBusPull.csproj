@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <!-- 7.18.1 is the oldest Azure.Messaging.ServiceBus version that the Service Bus emulator accepts AMQP connections from -->
+    <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.18.1" />
+    <PackageReference Include="OpenTelemetry" Version="1.4.0" />
+    <PackageReference Include="OpenTelemetry.Exporter.Console" Version="1.4.0" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Samples.AzureServiceBus\CustomTracerProviderBuilderExtensions.cs">
+      <Link>CustomTracerProviderBuilderExtensions.cs</Link>
+    </Compile>
+  </ItemGroup>
+</Project>

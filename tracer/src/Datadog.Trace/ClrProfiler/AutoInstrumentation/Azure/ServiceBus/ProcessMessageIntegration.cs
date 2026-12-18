@@ -5,14 +5,11 @@
 
 #nullable enable
 
-using System;
 using System.ComponentModel;
 using System.Threading;
-using Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.Shared;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DataStreamsMonitoring;
-using Datadog.Trace.Logging;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
 {
@@ -32,11 +29,6 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
     [EditorBrowsable(EditorBrowsableState.Never)]
     public sealed class ProcessMessageIntegration
     {
-        private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ProcessMessageIntegration));
-
-        // Used when the entity path is unknown — direction:in and type:servicebus but no topic tag
-        private static readonly EdgeTags DefaultConsumeEdgeTags = new(["direction:in", "type:servicebus"]);
-
         /// <summary>
         /// OnMethodBegin callback
         /// </summary>
@@ -61,43 +53,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
                 && tracer.InternalActiveScope?.Span is Span span
                 && dataStreamsManager.IsEnabled)
             {
-                PathwayContext? pathwayContext = null;
-
-                if (message.ApplicationProperties is not null)
-                {
-                    var headers = new AzureHeadersCollectionAdapter(message.ApplicationProperties);
-
-                    try
-                    {
-                        pathwayContext = dataStreamsManager.ExtractPathwayContextAsBase64String(headers);
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Error(ex, "Error extracting PathwayContext from Azure Service Bus message");
-                    }
-                }
-
-                var consumeTime = span.StartTime.UtcDateTime;
-                var produceTime = message.EnqueuedTime.UtcDateTime;
-                var messageQueueTimeMs = Math.Max(0, (consumeTime - produceTime).TotalMilliseconds);
-                span.Tags.SetMetric(Trace.Metrics.MessageQueueTimeMs, messageQueueTimeMs);
-
-                var namespaceString = instance.Processor.EntityPath;
-
-                // NOTE: the tags must be sorted in alphabetical order
-                var edgeTags = string.IsNullOrEmpty(namespaceString)
-                                    ? DefaultConsumeEdgeTags
-                                    : dataStreamsManager.GetOrCreateEdgeTags(
-                                        new ServiceBusEdgeTagCacheKey(namespaceString, IsConsume: true),
-                                        static k => new EdgeTags(["direction:in", $"topic:{k.EntityPath}", "type:servicebus"]));
-                var msgSize = dataStreamsManager.IsInDefaultState ? 0 : AzureServiceBusCommon.GetMessageSize(message);
-                span.SetDataStreamsCheckpoint(
-                    dataStreamsManager,
-                    CheckpointKind.Consume,
-                    edgeTags,
-                    msgSize,
-                    (long)messageQueueTimeMs,
-                    pathwayContext);
+                AzureServiceBusCommon.SetConsumeCheckpoint(dataStreamsManager, span, message, instance.Processor.EntityPath);
             }
 
             return CallTargetState.GetDefault();
