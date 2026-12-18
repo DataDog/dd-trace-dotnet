@@ -7,7 +7,9 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Dynamic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -48,6 +50,10 @@ namespace Datadog.Trace.Tests.Debugger
         private const string TemplatesFolder = "Templates";
 
         private const string MetricsFolder = "Metrics";
+
+        private const string GetMemberHeaders = @"{""getmember"":[{""ref"":""TargetLocal""},""headers""]}";
+
+        private const string DumpTarget = @"{""ref"":""TargetLocal""}";
 
         private static int _staticExpressionInitializedCount;
 
@@ -97,6 +103,25 @@ namespace Datadog.Trace.Tests.Debugger
             yield return [new SortedDictionary<string, string> { { "password", secret }, { "public", "hello" } }];
             yield return [new ConcurrentDictionary<string, string>(new[] { new KeyValuePair<string, string>("password", secret), new KeyValuePair<string, string>("public", "hello") })];
             yield return [new Hashtable { { "password", secret }, { "public", "hello" } }];
+        }
+
+        public static IEnumerable<object[]> SensitiveDictionaryDumps()
+        {
+            var dictionary = new Dictionary<string, string> { { "password", "TOP_SECRET_VALUE" }, { "public", "hello" } };
+            yield return [dictionary, DumpTarget];
+            yield return [new Hashtable(dictionary), DumpTarget];
+
+            var holder = new DumpFieldHolder<IReadOnlyDictionary<string, string>>(dictionary);
+            yield return [holder, GetMemberHeaders];
+            yield return [holder, DumpTarget];
+        }
+
+        public static IEnumerable<object[]> DictionaryDumpsWithoutEntries()
+        {
+            yield return [null, DumpTarget, typeof(Dictionary<string, string>), "value=null"];
+            yield return [new DumpFieldHolder<IDictionary>(null), DumpTarget, null, "value=null"];
+            yield return [new DumpFieldHolder<IDictionary<string, string>>(new ReadOnlyDictionary<string, string>(new Dictionary<string, string>())), GetMemberHeaders, null, "value=" + typeof(IDictionary<string, string>).FullName];
+            yield return [new ExpandoObject(), DumpTarget, null, "value=" + typeof(ExpandoObject).FullName];
         }
 
         public static IEnumerable<object[]> IndexerArgumentsImplicitlyConvertibleToInt32()
@@ -3534,6 +3559,40 @@ namespace Datadog.Trace.Tests.Debugger
             result.Errors.Should().BeNullOrEmpty();
         }
 
+        [Theory]
+        [MemberData(nameof(SensitiveDictionaryDumps))]
+        public void ProbeExpressionEvaluator_TemplateDump_Dictionary_RedactsSensitiveValues(object target, string expression)
+        {
+            var result = EvaluateTemplateOnTarget(target, expression);
+
+            result.Template.Should().Contain("[password, {redacted}]");
+            result.Template.Should().Contain("[public, hello]");
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(DumpTarget, "value=headers=System.Collections.IDictionary")]
+        [InlineData(GetMemberHeaders, "value=<GetEnumeratorCallCount>k__BackingField=0")]
+        public void ProbeExpressionEvaluator_TemplateDump_DoesNotEnumerateCustomDictionaryBehindIDictionaryField(string expression, string expected)
+        {
+            var customDictionary = new EnumeratorTrackingGenericDictionary();
+
+            var result = EvaluateTemplateOnTarget(new DumpFieldHolder<IDictionary>(customDictionary), expression);
+
+            customDictionary.GetEnumeratorCallCount.Should().Be(0);
+            result.Template.Should().Be(expected);
+        }
+
+        [Theory]
+        [MemberData(nameof(DictionaryDumpsWithoutEntries))]
+        public void ProbeExpressionEvaluator_TemplateDump_NullOrUnsupportedDictionary_RendersWithoutEntries(object target, string expression, Type declaredType, string expected)
+        {
+            var result = EvaluateTemplateOnTarget(target, expression, declaredType);
+
+            result.Template.Should().Be(expected);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
         [Fact]
         public void ProbeExpressionEvaluator_SpanDecorationDump_RedactsSensitiveObjectFields()
         {
@@ -3902,6 +3961,21 @@ namespace Datadog.Trace.Tests.Debugger
             return evaluator.Evaluate(scopeMembers);
         }
 
+        private ExpressionEvaluationResult EvaluateTemplateOnTarget(object target, string json, Type declaredType = null)
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("TargetLocal", declaredType ?? target.GetType(), target, ScopeMemberKind.Local));
+
+            var evaluator = CreateEvaluator(
+                templates: [new DebuggerExpression(null, null, "value="), new DebuggerExpression(string.Empty, json, null)],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+
+            return evaluator.Evaluate(scopeMembers);
+        }
+
         private (string Template, bool? Condition, double? Metric, List<EvaluationError> Errors) Evaluate((ProbeExpressionEvaluator Evaluator, MethodScopeMembers ScopeMembers) evaluator)
         {
             var result = evaluator.Evaluator.Evaluate(evaluator.ScopeMembers);
@@ -4252,6 +4326,23 @@ namespace Datadog.Trace.Tests.Debugger
 
                 result.Condition.Should().BeFalse();
                 result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+
+            [Fact]
+            public void ProbeExpressionEvaluator_TemplateDump_GetMemberIDictionaryField_RedactsConfiguredRuntimeType()
+            {
+                Redaction.Instance.ResetInstance();
+                try
+                {
+                    Redaction.Instance.SetConfig([], [], [typeof(Hashtable).FullName]);
+                    var holder = new DumpFieldHolder<IDictionary>(new Hashtable { { "public", "hello" } });
+
+                    _tests.EvaluateTemplateOnTarget(holder, GetMemberHeaders).Template.Should().Be("value={redacted}");
+                }
+                finally
+                {
+                    Redaction.Instance.ResetInstance();
+                }
             }
 
             private ExpressionEvaluationResult Evaluate(RedactedTarget target, string template, string condition)
@@ -4637,6 +4728,28 @@ namespace Datadog.Trace.Tests.Debugger
             {
                 _toStringCalls++;
                 return "subclass ToString";
+            }
+        }
+
+        private sealed class DumpFieldHolder<THeaders>
+        {
+            private readonly THeaders headers;
+
+            public DumpFieldHolder(THeaders headers)
+            {
+                this.headers = headers;
+            }
+        }
+
+        // Re-implements IDictionary because Dictionary's IDictionary.GetEnumerator isn't virtual.
+        private sealed class EnumeratorTrackingGenericDictionary : Dictionary<string, string>, IDictionary
+        {
+            public int GetEnumeratorCallCount { get; private set; }
+
+            IDictionaryEnumerator IDictionary.GetEnumerator()
+            {
+                GetEnumeratorCallCount++;
+                return new Hashtable().GetEnumerator();
             }
         }
 

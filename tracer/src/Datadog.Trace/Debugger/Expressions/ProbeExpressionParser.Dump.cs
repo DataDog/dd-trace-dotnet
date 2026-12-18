@@ -49,6 +49,17 @@ internal partial class ProbeExpressionParser<T>
         return field.IsLiteral ? StaticMemberSafety.GetRawConstantValue(field) : field.GetValue(field.IsStatic ? null : source);
     }
 
+    private static bool IsGenericDictionaryInterface(Type type)
+    {
+        if (!type.IsInterface || !type.IsGenericType)
+        {
+            return false;
+        }
+
+        var definition = type.GetGenericTypeDefinition();
+        return definition == typeof(IDictionary<,>) || definition == typeof(IReadOnlyDictionary<,>);
+    }
+
     private Expression DumpExpression(Expression expression, List<ParameterExpression> scopeMembers)
     {
         if (Redaction.Instance.ShouldRedact(null, expression.Type, out _))
@@ -85,6 +96,11 @@ internal partial class ProbeExpressionParser<T>
                         Expression.Constant(expression.Type.FullName))));
         }
 
+        if (IsDictionaryDumpType(expression.Type))
+        {
+            return DumpDictionaryExpression(expression, scopeMembers);
+        }
+
         var ifNull = Expression.Equal(expression, Expression.Constant(null));
 
         if (IsSafeException(expression.Type))
@@ -111,6 +127,52 @@ internal partial class ProbeExpressionParser<T>
                                  DumpFieldsExpression(expression, scopeMembers);
 
         return Expression.Condition(ifNull, Expression.Constant("null"), dumpExpression);
+    }
+
+    private BlockExpression DumpDictionaryExpression(Expression dictionary, List<ParameterExpression> scopeMembers)
+    {
+        var value = Expression.Variable(typeof(object), "dictionaryDumpValue");
+        scopeMembers.Add(value);
+
+        var assignValue = Expression.Assign(value, Expression.Convert(dictionary, typeof(object)));
+        var isNull = Expression.ReferenceEqual(value, Expression.Constant(null));
+        var isRedacted = Expression.Call(
+            GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]),
+            value,
+            Expression.Constant(dictionary.Type, typeof(Type)));
+        var isSupportedDictionary = Expression.Call(
+            GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsSupportedDictionary), [typeof(object)]),
+            value);
+        var dumpEntries = Expression.Call(
+            Expression.Constant(this),
+            GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(DumpCollection), [typeof(object), typeof(Type)]),
+            value,
+            Expression.Constant(typeof(IDictionary)));
+
+        // Other Microsoft dictionaries can keep values apart from their keys (FrozenDictionary's array), so they aren't field-dumped.
+        var isMicrosoftType = Expression.Call(
+            Expression.Constant(this),
+            GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsMicrosoftType), [typeof(Type)]),
+            Expression.Call(value, GetMethodByReflection(typeof(object), nameof(object.GetType), Type.EmptyTypes)));
+        var fallback = Expression.Condition(
+            isMicrosoftType,
+            Expression.Constant(dictionary.Type.FullName, typeof(string)),
+            DumpFieldsExpression(value, scopeMembers));
+        var dump = Expression.Condition(isSupportedDictionary, dumpEntries, fallback);
+
+        return Expression.Block(
+            assignValue,
+            Expression.Condition(
+                isNull,
+                Expression.Constant("null"),
+                Expression.Condition(isRedacted, Expression.Constant(RedactedValueDump), dump)));
+    }
+
+    private bool IsDictionaryDumpType(Type type)
+    {
+        return IsSafeNonGenericDictionary(type) ||
+               (IsMicrosoftType(type) &&
+                (IsGenericDictionaryInterface(type) || type.GetInterfaces().Any(IsGenericDictionaryInterface)));
     }
 
     private BlockExpression DumpCollectionExpression(Expression collection, List<ParameterExpression> scopeMembers)
@@ -277,9 +339,15 @@ internal partial class ProbeExpressionParser<T>
         }
 
         // only one level depth of collection
-        if (depth == 0 && IsTypeSupportIndex(type, out var assignableFrom))
+        if (depth == 0 && (IsTypeSupportIndex(type, out var assignableFrom) || IsGenericDictionaryInterface(type)))
         {
-            return DumpCollection(value, assignableFrom);
+            assignableFrom ??= typeof(IDictionary);
+
+            // Enumerate only the dictionary types snapshot capture supports, so a customer or wrapped enumerator never runs.
+            if (assignableFrom != typeof(IDictionary) || value is null || Redaction.IsSupportedDictionary(value))
+            {
+                return DumpCollection(value, assignableFrom);
+            }
         }
 
         if (hasName)
