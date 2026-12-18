@@ -4,6 +4,7 @@
 // </copyright>
 
 using Datadog.Trace.Debugger.Configurations;
+using FluentAssertions;
 using Xunit;
 
 namespace Datadog.Trace.ClrProfiler.Managed.Tests;
@@ -23,6 +24,16 @@ public class TrieTests
             Assert.False(trie.HasMatchingPrefix("fobar"));
             Assert.False(trie.HasMatchingPrefix("bafoo"));
             Assert.False(trie.HasMatchingPrefix(string.Empty));
+        }
+
+        [Fact]
+        public void PrefixMatching_ShorterAndLongerPrefix()
+        {
+            var trie = new Trie();
+            trie.Insert("foo");
+            trie.Insert("foobar");
+            trie.HasMatchingPrefix("foox").Should().BeTrue();
+            trie.HasMatchingPrefix("fo").Should().BeFalse();
         }
 
         [Fact]
