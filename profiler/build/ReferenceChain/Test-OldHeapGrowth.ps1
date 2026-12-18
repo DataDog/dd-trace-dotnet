@@ -59,6 +59,15 @@ $trace[15].timestampMs = 5000.5
 Assert ((& $replay $trace $policy).decisions[-1].reason -eq 'belowRate') 'Slow interval cannot hide behind the average'
 Assert ((& $replay (New-Series @(0, 10, 20, 29)) $policy).decisions[-1].reason -eq 'belowRise') 'Total rise'
 
+$boundary = $policy.Clone()
+$boundary.minimumRiseBytes = 21
+$boundary.minimumBytesPerSecond = 100
+$trace = foreach ($i in 0..3) { New-GC $i (1000 + 70 * $i) (7 * $i) }
+$last = (& $replay $trace $boundary).decisions[-1]
+Assert ($last.growth -and $last.slowestBytesPerSecond -eq 100) 'Seven bytes in 70 ms meets 100 B/s'
+$trace[15].timestampMs += 0.001
+Assert ((& $replay $trace $boundary).decisions[-1].reason -eq 'belowRate') 'Just below 100 B/s'
+
 # W9-like cold fill, plateau under pressure, release, recovery and repeated ring wrap.
 $rows = (& $replay (New-Series @(0, 100, 200, 200, 200, 200, 100, 110, 120, 130, 140) 50) $policy).decisions
 Assert (($rows.pressure -notcontains $false) -and ($rows[0..8].growth -notcontains $true)) 'Pressure is not growth'
@@ -83,6 +92,16 @@ $trace += New-GC 5 8001 50
 $trace += New-GC 6 9001 60
 $rows = (& $replay $trace $policy).decisions
 Assert ($rows[3].reason -eq 'sparse' -and !$rows[5].growth -and $rows[6].growth) 'Do not bridge sparse observations'
+
+# An incomplete sample breaks the streak, not the monotonic clock.
+$trace = (New-GC 0 5000 0) + (New-GC 1 6000 10)
+$trace[7].Remove('pohBytes')
+foreach ($i in 1..4) { $trace += New-GC ($i + 1) ($i * 1000) ($i * 10) }
+Assert-Throws { & $replay $trace $policy } 'Non-increasing'
+$trace = (New-GC 0 1000 0) + (New-GC 1 2000 10)
+$trace[7].Remove('pohBytes')
+Assert-Throws { & $replay ($trace + (New-GC 2 500 20)) $policy } 'Non-increasing'
+Assert-Throws { & $replay ($trace + (New-GC 2 1000 20)) $policy } 'Non-increasing'
 
 # Nested foreground collection: a late history event completes the outer sample.
 $outer = New-GC 1 1000 100

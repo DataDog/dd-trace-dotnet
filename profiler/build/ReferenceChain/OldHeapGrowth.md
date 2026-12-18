@@ -52,15 +52,26 @@ missed or delayed diagnoses explicitly. Induced GCs change later observations.
 
 Follow [the laptop protocol](README.md) and [measurement contract](Measurements.md).
 Require local notice, explicit permission, exclusive access, safe memory and
-disk headroom, matching binaries, sample, harness and seed manifest. Pair B0
-(`d89223ca76cb0e83f0e6f5d7dc04b1a330fd6c36`), matched B0m, prior accepted
-control and candidate under immutable `rc-a1-<variant>-<workload>-<scale>-<profile>-<seed>-<run>`
-labels. Archive failures, reservation ID and validity reason. Exclude interrupted
+disk headroom, matching binaries, sample, harness and seed manifest. Use
+immutable `rc-a1-<variant>-<workload>-<scale>-<profile>-<seed>-<run>` labels.
+Archive failures, reservation ID and validity reason. Exclude interrupted
 blocks and waiting time.
 
-Run equal work over matched horizons for W9–W11, W0 control, L1 steady
-pressure versus growth at each limit, and W12 at 100K. Verify actual live
-counts and retaining roots. Report episode detections, false probes/hour,
-lag in ms and natural gen2 collections, time to first useful path (censor
+Keep the pinned W0 recordings for B0 (`d89223ca76cb0e83f0e6f5d7dc04b1a330fd6c36`)
+separate and descriptive. B0 lacks M3 diagnostics. Mark diagnostic comparisons
+against B0 unavailable; never substitute B0m. Compare the candidate with
+matched B0m and the previous accepted control in the same diagnostic block.
+
+- W9/W10: match configured horizons and settings, not request counts. Report
+  observed work including the partial tail, elapsed window ms and completed
+  and interrupted episodes. Fixed-work wall time, throughput and CPU per
+  fixed unit are unavailable.
+- W11/W12: pair equal batches (8 module loads for W11, 1024 requests for
+  W12 at 100K). Report fixed-work wall ms from `workEnd.elapsedMs`.
+- L1: compare steady pressure with growth at each limit for scaled W9/W10
+  and screen W12 at 100K, keeping the same stream and batch rules.
+
+Verify actual live counts and retaining roots. Report episode detections,
+false probes/hour, lag in ms and natural gen2 collections, time to first useful path (censor
 misses), quality, CPU ms per interval and total, peak and retained memory in
-bytes, total suspension and fixed-work wall ms. Less output is not a speedup.
+bytes and total suspension ms. Less output is not a speedup.

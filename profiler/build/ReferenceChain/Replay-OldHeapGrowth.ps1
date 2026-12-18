@@ -35,9 +35,10 @@ function Get-GrowthReason($Ring, $Next, $Decision)
     for ($i = 1; $i -le 3; $i++)
     {
         $current = $Ring[($Next + $i) % 4]
-        $seconds = ($current.timestampMs - $previous.timestampMs) / 1000.0
-        $rate = ($current.oldHeapBytes - $previous.oldHeapBytes) / $seconds
-        $minimum = [math]::Min($minimum, [double]$rate)
+        $elapsedMs = $current.timestampMs - $previous.timestampMs
+        $deltaBytes = $current.oldHeapBytes - $previous.oldHeapBytes
+        $rate = ([double]$deltaBytes * 1000.0) / $elapsedMs
+        $minimum = [math]::Min($minimum, $rate)
         $previous = $current
     }
     $Decision.slowestBytesPerSecond = $minimum
@@ -74,6 +75,7 @@ foreach ($row in $Events)
 
 $ring = [object[]]::new(4)
 $next = $count = 0
+$lastValidMs = $null
 $decisions = @(foreach ($gc in ($collections.Values | Sort-Object { $_.order }))
 {
     $start = $gc['gcStart']
@@ -105,16 +107,17 @@ $decisions = @(foreach ($gc in ($collections.Values | Sort-Object { $_.order }))
         $decision.oldHeapBytes = [long]$bytes
         $decision.pressure = $history.memPressure -ge $Policy.pressureThreshold
         $decision.reason = 'insufficientHistory'
-        if ($count -gt 0)
+        if ($null -ne $lastValidMs)
         {
-            $gap = $gc.timestampMs - $ring[($next + 3) % 4].timestampMs
+            $gap = $gc.timestampMs - $lastValidMs
             if ($gap -le 0) { throw 'Non-increasing sample clock.' }
-            if ($gap -gt $Policy.maximumGapMs)
+            if ($count -gt 0 -and $gap -gt $Policy.maximumGapMs)
             {
                 $count = 0
                 $decision.reason = 'sparse'
             }
         }
+        $lastValidMs = $gc.timestampMs
         $ring[$next] = $decision
         $next = ($next + 1) % 4
         $count = [math]::Min(4, $count + 1)
