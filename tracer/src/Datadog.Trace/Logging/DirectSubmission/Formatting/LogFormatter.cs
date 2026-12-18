@@ -273,7 +273,18 @@ namespace Datadog.Trace.Logging.DirectSubmission.Formatting
                 }
             }
 
-            writer.WriteValue(Convert.ToString(value, CultureInfo.InvariantCulture));
+            string? stringValue;
+            try
+            {
+                stringValue = Convert.ToString(value, CultureInfo.InvariantCulture);
+            }
+            catch (ObjectDisposedException)
+            {
+                // A property can outlive its data, such as a JsonElement backed by a disposed JsonDocument.
+                stringValue = null;
+            }
+
+            writer.WriteValue(stringValue);
         }
 
         internal static JsonTextWriter GetJsonWriter(StringBuilder builder)
