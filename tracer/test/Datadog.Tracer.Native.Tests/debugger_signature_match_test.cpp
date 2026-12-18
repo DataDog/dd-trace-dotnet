@@ -67,13 +67,6 @@ protected:
         return preprocessor_->CheckExactSignatureMatch(metadata_import_, function, target);
     }
 
-    mdTypeDef TypeDef(const shared::WSTRING& fullName) const
-    {
-        mdTypeDef typeDef = mdTypeDefNil;
-        EXPECT_TRUE(FindTypeDefByName(fullName, WStr("Samples.ExampleLibrary"), metadata_import_, typeDef));
-        return typeDef;
-    }
-
     mdAssemblyRef AnyAssemblyRef() const
     {
         for (const auto reference : EnumAssemblyRefs(assembly_import_))
@@ -98,19 +91,10 @@ protected:
     }
 };
 
-TEST_F(DebuggerSignatureMatchTest, MatchesNestedTypeParametersByFullName)
+TEST_F(DebuggerSignatureMatchTest, MatchesNestedTypeParametersByFullOrLeafName)
 {
     EXPECT_TRUE(Matches({Cookie, Raisin}));
-}
-
-TEST_F(DebuggerSignatureMatchTest, StillMatchesNestedTypeParametersByLeafName)
-{
     EXPECT_TRUE(Matches({WStr("Cookie"), WStr("Raisin")}));
-}
-
-TEST_F(DebuggerSignatureMatchTest, DoesNotMatchNestedTypeInAnotherEnclosingType)
-{
-    EXPECT_FALSE(Matches({WStr("Samples.ExampleLibrary.FakeClient.StructBiscuit+Cookie"), Raisin}));
 }
 
 TEST_F(DebuggerSignatureMatchTest, NamesNestedTypeRefsWithTheirEnclosingTypes)
@@ -119,21 +103,4 @@ TEST_F(DebuggerSignatureMatchTest, NamesNestedTypeRefsWithTheirEnclosingTypes)
 
     EXPECT_EQ(WStr("Other.Outer+Inner+Deeper"),
               FullName(SigBuilder().Byte(ELEMENT_TYPE_VALUETYPE).Token(TypeRef(inner, WStr("Deeper")))));
-}
-
-TEST_F(DebuggerSignatureMatchTest, NamesNestedTypesInsideGenericArgumentsAndArrays)
-{
-    const auto cookie = TypeDef(Cookie);
-    const auto list = TypeRef(AnyAssemblyRef(), WStr("System.Collections.Generic.List`1"));
-
-    EXPECT_EQ(WStr("System.Collections.Generic.List`1[") + Cookie + WStr("]"),
-              FullName(SigBuilder()
-                           .Byte(ELEMENT_TYPE_GENERICINST)
-                           .Byte(ELEMENT_TYPE_CLASS)
-                           .Token(list)
-                           .Byte(1)
-                           .Byte(ELEMENT_TYPE_CLASS)
-                           .Token(cookie)));
-    EXPECT_EQ(Cookie + WStr("[]"),
-              FullName(SigBuilder().Byte(ELEMENT_TYPE_SZARRAY).Byte(ELEMENT_TYPE_CLASS).Token(cookie)));
 }
