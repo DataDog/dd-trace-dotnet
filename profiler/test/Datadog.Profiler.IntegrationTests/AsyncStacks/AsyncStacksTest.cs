@@ -380,10 +380,12 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 return true;
             }
 
-            // Only async bodies have a thunk, and only runtime-async lowering emits one.
+            // Only async bodies have a thunk, and only runtime-async lowering emits one. The app's methods
+            // follow the build under test, but the CoreLib copy body follows how the runtime itself was
+            // built: Linux walks show its thunk even when the app uses compiler async.
             bool IsThunkDuplicate(StackFrame previous, StackFrame frame) =>
-                runtimeAsync &&
-                (frame.Function.EndsWith("Async", StringComparison.Ordinal) || frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal)) &&
+                ((runtimeAsync && frame.Function.EndsWith("Async", StringComparison.Ordinal)) ||
+                 (frame.Module == CoreLib && frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal))) &&
                 previous.Module == frame.Module && FullTypeName(previous) == FullTypeName(frame) && previous.Function == frame.Function;
         }
 
