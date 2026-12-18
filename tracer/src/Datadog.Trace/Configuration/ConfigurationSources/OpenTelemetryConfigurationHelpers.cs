@@ -59,12 +59,6 @@ internal static class OpenTelemetryConfigurationHelpers
 
             var key = member.Substring(0, separatorIndex).Trim();
             var rawValue = member.Substring(separatorIndex + 1).Trim();
-            if (key.Length == 0)
-            {
-                (malformed ??= new()).Add(member);
-                continue;
-            }
-
             // keys and values are percent-decoded once, and "+" is kept as "+"
             if (!TryPercentDecode(key, out var decodedKey)
              || StringUtil.IsNullOrWhiteSpace(decodedKey)
@@ -74,7 +68,8 @@ internal static class OpenTelemetryConfigurationHelpers
                 continue;
             }
 
-            result[decodedKey] = decodedValue;
+            // trim after decoding too (as DD_TAGS is), so that "key" and "%20key" cannot become two keys that GlobalTags later collapses
+            result[decodedKey.Trim()] = decodedValue.Trim();
         }
 
         if (malformed is null && undecodable is null)

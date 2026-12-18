@@ -21,6 +21,7 @@ public class OpenTelemetryConfigurationHelpersTests
     [InlineData("k=", new[] { "k|" })]
     [InlineData("k=1,k=2", new[] { "k|2" })]
     [InlineData("resource.test=comma%2Cequals%3Dvalue", new[] { "resource.test|comma,equals=value" })]
+    [InlineData("key=one,%20key=two", new[] { "key|two" })]
     [InlineData("a%3Ab=v", new[] { "a:b|v" })]
     [InlineData("a%3Db=v", new[] { "a=b|v" })]
     public void ParseResourceAttributes_Valid(string value, string[] expected)

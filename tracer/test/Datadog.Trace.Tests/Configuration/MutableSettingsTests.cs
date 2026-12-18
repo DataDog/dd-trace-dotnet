@@ -385,6 +385,7 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData("key1:value1", null, "resource.test=discarded,invalid", new[] { "key1:value1" })]
         [InlineData(null, null, "resource.test=comma%2Cequals%3Dvalue", new[] { "resource.test:comma,equals=value" })]
         [InlineData(null, null, "promo=50%off", new string[0])]
+        [InlineData(null, null, "key=one,%20key=two", new[] { "key:two" })]
         public void GlobalTags(string value, string legacyValue, string otelValue, string[] expected)
         {
             const string legacyGlobalTagsKey = "DD_TRACE_GLOBAL_TAGS";
@@ -845,6 +846,24 @@ namespace Datadog.Trace.Tests.Configuration
                 Count.OpenTelemetryConfigInvalid,
                 ConfigurationKeys.OpenTelemetry.ResourceAttributes.ToLowerInvariant(),
                 "dd_tags");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OtelResourceAttributesDecodedKeysThatDifferByWhitespaceDoNotCollide(bool experimentalDdTags)
+        {
+            var values = new NameValueCollection { { ConfigurationKeys.OpenTelemetry.ResourceAttributes, "key=one,%20key=two" } };
+            if (experimentalDdTags)
+            {
+                values.Add(ConfigurationKeys.ExperimentalFeaturesEnabled, "DD_TAGS");
+            }
+
+            var source = new NameValueConfigurationSource(values);
+            var tracerSettings = new TracerSettings(source, NullConfigurationTelemetry.Instance, new OverrideErrorLog());
+            var mutable = GetMutableSettings(source, tracerSettings);
+
+            mutable.GlobalTags.Should().BeEquivalentTo(new Dictionary<string, string> { { "key", "two" } });
         }
 
         [Fact]
