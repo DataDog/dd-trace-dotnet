@@ -126,8 +126,8 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
 
         private void SkipIfNoLegacySample(string packageVersion)
         {
-            // On modern .NET, LatestSpecific can have no Serilog versions in the legacy range.
-            // The theory data provider fails on an empty set, so allowEmpty gives us a null version to skip.
+            // On modern .NET, LatestSpecific starts at Serilog 2.12.0, above the upper bound
+            // for the legacy theories. The version filter leaves no cases in those runs.
             Skip.If(packageVersion is null, "The selected package matrix has no Serilog versions in the legacy theory range.");
             Skip.If(packageVersion == string.Empty && EnvironmentHelper.IsCoreClr(), "The default Serilog sample for modern .NET is covered by the newer-version theories.");
         }
