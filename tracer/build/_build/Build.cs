@@ -476,13 +476,27 @@ partial class Build : NukeBuild
             var publishFolder = ArtifactsDirectory / "dd-dotnet" / rid;
 
             var useGlibc217Sysroot = UseHarvestedSysroot && IsLinux && !IsAlpine;
+            var useMuslSysroot = UseHarvestedSysroot && IsAlpine;
+            var useSysroot = useGlibc217Sysroot || useMuslSysroot;
 
-            // Must match the defaults in build/cmake/Glibc217.cmake.*, which NativeAOT publishing doesn't read.
-            AbsolutePath sysrootDirectory = (AbsolutePath)$"/sysroot/{(IsArm64 ? "aarch64" : "x86_64")}-glibc217";
-            AbsolutePath toolchainLibDirectory = sysrootDirectory / (IsArm64 ? "devtoolset10" : "devtoolset11") / "lib";
+            // Must match the defaults in build/cmake/Glibc217.cmake.* and Musl.cmake.*, which NativeAOT publishing doesn't read.
+            var arch = IsArm64 ? "aarch64" : "x86_64";
+            AbsolutePath sysrootDirectory = useMuslSysroot
+                                                ? (AbsolutePath)$"/sysroot/{arch}-musl"
+                                                : (AbsolutePath)$"/sysroot/{arch}-glibc217";
+            // glibc only: the Developer Toolset folder is outside clang's GCC search path. The musl sysroot keeps Alpine's layout.
+            AbsolutePath glibc217ToolchainLibDirectory = sysrootDirectory / (IsArm64 ? "devtoolset10" : "devtoolset11") / "lib";
             if (useGlibc217Sysroot)
             {
-                Assert.DirectoryExists(toolchainLibDirectory, "The harvested glibc 2.17 sysroot is missing. It is provided by ubuntu.dockerfile.");
+                Assert.DirectoryExists(glibc217ToolchainLibDirectory, "The harvested glibc 2.17 sysroot is missing. It is provided by ubuntu.dockerfile.");
+            }
+
+            // alpine.dockerfile creates the folder even with SkipMuslSysrootFetch=true: check a link input.
+            if (useMuslSysroot)
+            {
+                Assert.FileExists(
+                    sysrootDirectory / "usr" / "lib" / "libc.so",
+                    $"The harvested musl sysroot is missing. alpine.dockerfile provides it, or bind-mount it at {sysrootDirectory} when the image was built with SkipMuslSysrootFetch=true.");
             }
 
             DotNetPublish(x => x
@@ -492,11 +506,12 @@ partial class Build : NukeBuild
                 .SetRuntime(rid)
                 .SetConfiguration(BuildConfiguration)
                 .SetOutput(publishFolder)
-                .When(useGlibc217Sysroot, o => o
+                .When(useSysroot, o => o
                     .SetProperty("SysRoot", sysrootDirectory)
-                    .SetProperty("Glibc217ToolchainLibPath", toolchainLibDirectory)
-                    // Only the glibc 2.17 validation needs the decompressed copy; Alpine and ordinary publishes must not run upx -d.
-                    .SetProperty("UncompressedNativeBinaryPath", GetUncompressedDdDotnetPath(rid))));
+                    // Only the sysroot validations need the decompressed copy; ordinary publishes must not run upx -d.
+                    .SetProperty("UncompressedNativeBinaryPath", GetUncompressedDdDotnetPath(rid)))
+                .When(useGlibc217Sysroot, o => o
+                    .SetProperty("Glibc217ToolchainLibPath", glibc217ToolchainLibDirectory)));
 
             var file = IsWin ? "dd-dotnet.exe" : "dd-dotnet";
             CopyFileToDirectory(publishFolder / file, MonitoringHomeDirectory / rid, FileExistsPolicy.Overwrite);
