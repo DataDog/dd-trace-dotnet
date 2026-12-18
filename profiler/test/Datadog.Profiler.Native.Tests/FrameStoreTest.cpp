@@ -190,6 +190,43 @@ TEST(FrameStoreTest, NestedMethodArgumentsPreserveTypeAndCanonNames)
     EXPECT_EQ("T1", builder.str());
 }
 
+TEST(FrameStoreTest, MissingMethodArgumentInGenericArrayPreservesPlaceholderWithoutClrLookup)
+{
+    struct DictionaryMetadata : MockMetadataImport
+    {
+        STDMETHOD(GetTypeRefProps)(mdTypeRef, mdToken*, LPWSTR name, ULONG capacity, ULONG* length) override
+        {
+            const WCHAR typeName[] = WStr("Dictionary`2");
+            if (capacity < std::size(typeName)) return E_FAIL;
+            std::memcpy(name, typeName, sizeof(typeName));
+            *length = static_cast<ULONG>(std::size(typeName));
+            return S_OK;
+        }
+    } metadata;
+    struct NoTypeLookup : MockProfilerInfo
+    {
+        STDMETHOD(IsArrayClass)(ClassID, CorElementType*, ClassID*, ULONG*) override
+        {
+            ADD_FAILURE() << "Missing method arguments must not trigger a CLR type lookup";
+            return E_FAIL;
+        }
+    } profiler;
+    ManagedFrameRepository frames(&profiler, nullptr);
+    std::vector<std::string> classArgs;
+    const ClassID args[] = {42};
+    const COR_SIGNATURE signature[] = {
+        ELEMENT_TYPE_GENERICINST, ELEMENT_TYPE_CLASS, 0x05, // TypeRef row 1 (Dictionary`2)
+        2, ELEMENT_TYPE_I4, ELEMENT_TYPE_SZARRAY, ELEMENT_TYPE_MVAR, 1};
+    ULONG elementType = 0;
+    std::stringstream builder;
+
+    auto end = frames.ParseElementType(&metadata, signature, classArgs, args, &elementType, builder, nullptr);
+
+    EXPECT_EQ(ELEMENT_TYPE_GENERICINST, elementType);
+    EXPECT_EQ(std::end(signature), end);
+    EXPECT_EQ("Dictionary<int, M1[]>", builder.str());
+}
+
 TEST(FrameStoreTest, InvalidSignatureArgumentsUsePlaceholder)
 {
     MethodProfiler profiler;
