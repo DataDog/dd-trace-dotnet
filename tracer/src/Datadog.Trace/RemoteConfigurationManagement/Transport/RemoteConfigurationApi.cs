@@ -79,7 +79,8 @@ namespace Datadog.Trace.RemoteConfigurationManagement.Transport
 
             try
             {
-                return await apiResponse.ReadAsTypeAsync<GetRcmResponse>().ConfigureAwait(false);
+                var stream = await apiResponse.GetStreamAsync().ConfigureAwait(false);
+                return apiResponse.ReadAsType<GetRcmResponse>(stream, static response => response.DecodeTargets());
             }
             catch (Exception ex)
             {

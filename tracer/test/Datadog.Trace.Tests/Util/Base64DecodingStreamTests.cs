@@ -181,7 +181,7 @@ namespace Datadog.Trace.Tests.Util
         [InlineData("Hello \u00e9\u00e8\u00ea \u4e16\u754c \ud83d\ude00")]
         public void Read_DecodesCorrectly(string expected)
         {
-            // Simulates the TufRootBase64Converter use case
+            // Simulates decoding the signed targets metadata.
             var bytes = Encoding.UTF8.GetBytes(expected);
             var base64 = Convert.ToBase64String(bytes);
 
