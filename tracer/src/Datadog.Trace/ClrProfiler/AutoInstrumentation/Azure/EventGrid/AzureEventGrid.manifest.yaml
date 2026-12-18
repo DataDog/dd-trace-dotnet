@@ -9,5 +9,5 @@ category:
 - messaging.consumer
 - messaging.producer
 systems:
-- eventgrid
+- azure.eventgrid
 creation_date: '2026-10-20'
