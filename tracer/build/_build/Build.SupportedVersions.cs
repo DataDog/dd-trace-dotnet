@@ -16,8 +16,8 @@ partial class Build
        .Executes(async () =>
        {
            // The CI jobs that run Datadog.Trace.ClrProfiler.IntegrationTests on master, with the
-           // filters RunIntegrationTests applies. Only the Linux Test and DockerTest jobs run every
-           // package version.
+           // filters RunIntegrationTests applies. The Linux Test and DockerTest jobs select
+           // package versions from a generated matrix.
            var linux = GetTestingFrameworks(PlatformFamily.Linux);
            var jobs = new List<CiTestJob>
            {

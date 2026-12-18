@@ -18,8 +18,8 @@ using static SupportedVersions.InstrumentationSupport;
 namespace SupportedVersions;
 
 /// <summary>
-/// A CI job that runs the integration tests, with its default trait filter. Jobs that
-/// don't run every package version build each sample with its default package version.
+/// A CI job that runs the integration tests, with its default trait filter. Jobs with
+/// TestAllPackageVersions use the generated package matrix. Other jobs use the default sample.
 /// </summary>
 internal sealed record CiTestJob(string Name, string Filter, TargetFramework[] Frameworks, bool IsWindows, bool AllPackageVersions);
 

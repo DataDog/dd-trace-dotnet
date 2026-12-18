@@ -110,11 +110,10 @@ internal static class SupportedVersionsGenerator
         TestEvidence evidence,
         SamplePackages samples)
     {
-        // Reuse the updater's reader. Sample names cannot identify matrices because
-        // several package definitions can share a sample project.
-        var matrices = new[] { "LatestMinors", "LatestSpecific" }
-                      .Select(strategy => new XUnitFileGenerator(Path.Combine(testDirectory, $"PackageVersions{strategy}.g.cs"), $"PackageVersions{strategy}").LoadExistingVersions())
-                      .ToArray();
+        // Read the package matrix used by regular CI. Sample names cannot identify matrices
+        // because several package definitions can share a sample project.
+        const string matrixName = "PackageVersionsLatestSpecific";
+        var matrix = new XUnitFileGenerator(Path.Combine(testDirectory, $"{matrixName}.g.cs"), matrixName).LoadExistingVersions();
         foreach (var definition in definitions)
         {
             if (GetMatrixExclusionReason(definition.IntegrationName) is { } reason)
@@ -132,12 +131,12 @@ internal static class SupportedVersionsGenerator
                 throw new InvalidOperationException($"{definition.IntegrationName}/{definition.NugetPackageSearchName}: TestedIntegrationName must identify an exported package/integration pair in PackageVersionsGeneratorDefinitions.json.");
             }
 
-            var rows = matrices.SelectMany(matrix => matrix.TryGetValue(definition.IntegrationName, out var frameworks)
-                                                         ? frameworks
-                                                         : throw new InvalidOperationException($"{definition.IntegrationName}: missing generated test matrix. Run GeneratePackageVersions."))
-                               .ToArray();
+            if (!matrix.TryGetValue(definition.IntegrationName, out var rows))
+            {
+                throw new InvalidOperationException($"{definition.IntegrationName}: missing generated test matrix. Run GeneratePackageVersions.");
+            }
 
-            // Jobs that run every package version run the generated rows for their framework.
+            // Jobs with TestAllPackageVersions use the selected rows for their framework.
             // The other jobs build the sample with its default $(ApiVersion) (DEFAULT_SAMPLES).
             foreach (var runs in evidence.GetMatrixRuns(definition.IntegrationName).GroupBy(r => r.Framework))
             {

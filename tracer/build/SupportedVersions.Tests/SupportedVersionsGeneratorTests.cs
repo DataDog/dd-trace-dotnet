@@ -67,7 +67,13 @@ public class SupportedVersionsGeneratorTests : IDisposable
             (TargetFramework.NET9_0, [new Version(3, 2, 0)]),
             (TargetFramework.NET10_0, [new Version(3, 2, 0)]),
             (TargetFramework.NET48, [new Version(3, 5, 0)]));
-        WriteMatrix(tests, "LatestSpecific", matrix, (TargetFramework.NET10_0, [new Version(3, 3, 0)]));
+        WriteMatrix(
+            tests,
+            "LatestSpecific",
+            matrix,
+            (TargetFramework.NET8_0, [new Version(3, 0, 0), new Version(3, 2, 0)]),
+            (TargetFramework.NET9_0, [new Version(3, 2, 0)]),
+            (TargetFramework.NET10_0, [new Version(3, 3, 0)]));
 
         CiTestJob[] jobs =
         [
@@ -84,7 +90,7 @@ public class SupportedVersionsGeneratorTests : IDisposable
         library.IntegrationName.Should().Be("Quartz");
         library.Versions.Should().SatisfyRespectively(
             group => AssertGroup(group, "[3.1.0,)", ["3.2.0"], ".NET", ["8.0", "9.0"]),
-            group => AssertGroup(group, "[3.1.0,)", ["3.2.0", "3.3.0", "3.6.0"], ".NET", ["10.0"]),
+            group => AssertGroup(group, "[3.1.0,)", ["3.3.0", "3.6.0"], ".NET", ["10.0"]),
             group => AssertGroup(group, "[3.1.0,)", ["3.4.0"], ".NET Framework", ["4.8"]));
     }
 

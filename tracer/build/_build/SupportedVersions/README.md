@@ -38,8 +38,9 @@ The generator infers coverage from the test sources and the CI jobs listed in
 `Datadog.Trace.ClrProfiler.IntegrationTests` with each job's preprocessor symbols and applies
 the job's trait filter. Tests excluded by the filter or an `#if` provide no evidence.
 
-- The Linux Test and DockerTest jobs run every version in the checked-in LatestMinors and
-  LatestSpecific matrices for the tests that consume them.
+- The Linux Test and DockerTest jobs contribute versions from the checked-in `LatestSpecific`
+  matrix for the tests that consume it. This is the matrix selected with `IncludeMinorPackageVersions`
+  set to false in regular CI.
 - Windows and other default-sample jobs contribute the sample's `$(ApiVersion)`
   (`DEFAULT_SAMPLES`) for every framework where they run the tests. When both job types test
   the same framework, the `tested` list includes the versions from both.
