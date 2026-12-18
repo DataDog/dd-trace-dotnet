@@ -8,7 +8,6 @@
 using System;
 using System.IO;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
@@ -28,35 +27,21 @@ namespace Datadog.Trace.RemoteConfigurationManagement.Transport
 
         private readonly IApiRequestFactory _apiRequestFactory;
         private readonly ContainerMetadata _containerMetadata;
-        private string? _configEndpoint;
 
-        private RemoteConfigurationApi(IApiRequestFactory apiRequestFactory, IDiscoveryService discoveryService)
+        private RemoteConfigurationApi(IApiRequestFactory apiRequestFactory)
         {
             _apiRequestFactory = apiRequestFactory;
-            discoveryService.SubscribeToChanges(
-                config =>
-                {
-                    _configEndpoint = config.ConfigurationEndpoint;
-                });
-
             _containerMetadata = ContainerMetadata.Instance;
         }
 
-        public static RemoteConfigurationApi Create(IApiRequestFactory apiRequestFactory, IDiscoveryService discoveryService)
+        public static RemoteConfigurationApi Create(IApiRequestFactory apiRequestFactory)
         {
-            return new RemoteConfigurationApi(apiRequestFactory, discoveryService);
+            return new RemoteConfigurationApi(apiRequestFactory);
         }
 
         public async Task<GetRcmResponse?> GetConfigs(GetRcmRequest request)
         {
-            var configEndpoint = Volatile.Read(ref _configEndpoint);
-            if (string.IsNullOrEmpty(configEndpoint))
-            {
-                Log.Debug("Waiting for discovery service to retrieve configuration.");
-                return null;
-            }
-
-            var uri = _apiRequestFactory.GetEndpoint(configEndpoint);
+            var uri = _apiRequestFactory.GetEndpoint(DiscoveryService.SupportedConfigurationEndpoint);
             var apiRequest = _apiRequestFactory.Create(uri);
 
             apiRequest.AddContainerMetadataHeaders(_containerMetadata);

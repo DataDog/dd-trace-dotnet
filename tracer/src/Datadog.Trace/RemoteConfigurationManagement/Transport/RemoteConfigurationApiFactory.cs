@@ -6,7 +6,6 @@
 
 using System;
 using Datadog.Trace.Agent;
-using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.HttpOverStreams;
 
@@ -14,7 +13,7 @@ namespace Datadog.Trace.RemoteConfigurationManagement.Transport
 {
     internal static class RemoteConfigurationApiFactory
     {
-        public static IRemoteConfigurationApi Create(ExporterSettings exporterSettings, IDiscoveryService discoveryService)
+        public static IRemoteConfigurationApi Create(ExporterSettings exporterSettings)
         {
             var apiRequestFactory = AgentTransportStrategy.Get(
                 exporterSettings,
@@ -22,7 +21,7 @@ namespace Datadog.Trace.RemoteConfigurationManagement.Transport
                 tcpTimeout: TimeSpan.FromSeconds(15),
                 httpHeaderHelper: MinimalAgentHeaderHelper.Instance);
 
-            return RemoteConfigurationApi.Create(apiRequestFactory, discoveryService);
+            return RemoteConfigurationApi.Create(apiRequestFactory);
         }
     }
 }

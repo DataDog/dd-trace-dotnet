@@ -28,11 +28,11 @@ namespace Datadog.Trace.Agent.DiscoveryService
     internal sealed class DiscoveryService : IDiscoveryService
 #pragma warning restore MA0049
     {
+        internal const string SupportedConfigurationEndpoint = "v0.7/config";
         private const string SupportedDebuggerEndpoint = "debugger/v1/input";
         private const string SupportedDebuggerV2Endpoint = "debugger/v2/input";
         private const string SupportedDiagnosticsEndpoint = "debugger/v1/diagnostics";
         private const string SupportedSymbolDbEndpoint = "symdb/v1/input";
-        private const string SupportedConfigurationEndpoint = "v0.7/config";
         private const string SupportedStatsEndpoint = "v0.6/stats";
         private const string SupportedDataStreamsEndpoint = "v0.1/pipeline_stats";
         private const string SupportedEventPlatformProxyEndpointV2 = "evp_proxy/v2";
