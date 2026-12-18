@@ -53,30 +53,39 @@ public:
 
     // Restrict the first trial to the simple direct layout used by the
     // fixtures. A malformed series may otherwise be silently skipped.
-    static bool IsSupportedLayout(ClassID type, SIZE_T size, ptrdiff_t seriesCount)
+    static const GCDesc::GCDescSeries* GetSupportedLayout(ClassID type, SIZE_T size, ptrdiff_t seriesCount)
     {
         if (seriesCount != 1 || size > PTRDIFF_MAX)
         {
-            return false;
+            return nullptr;
         }
         const auto* descriptors = reinterpret_cast<const ptrdiff_t*>(type) - 1;
         const auto& series = reinterpret_cast<const GCDesc::GCDescSeries*>(descriptors)[-1];
         if (series.offset < static_cast<ptrdiff_t>(sizeof(void*)) || series.offset % sizeof(void*) != 0 ||
             static_cast<SIZE_T>(series.offset) >= size || series.encodedSize > -series.offset)
         {
-            return false;
+            return nullptr;
         }
         const ptrdiff_t bytes = series.encodedSize + static_cast<ptrdiff_t>(size);
-        return bytes > 0 && bytes % sizeof(void*) == 0;
+        return bytes > 0 && bytes % sizeof(void*) == 0 ? &series : nullptr;
     }
 
     // SeedRoot has already counted this occurrence, including its own category
     // and first field, and marked it visited. Never copy a merged root node.
     bool Begin(const RootInfo& root, TypeTreeNode* node, uint64_t processed)
     {
+        // Still inside the seed guard. Only a single series is supported;
+        // copy its contents, never a pointer into mutable MethodTable storage.
+        const auto* series = GetSupportedLayout(root.classID, root.layoutSize, GCDesc::GetSeriesCount(root.classID));
+        if (series == nullptr)
+        {
+            Discard();
+            return false;
+        }
         _nodes[0] = node;
         if (_complete && processed == roots && root.address == _address &&
-            root.classID == _classID && root.layoutSize == _layoutSize)
+            root.classID == _classID && root.layoutSize == _layoutSize &&
+            series->offset == _rootSeries.offset && series->encodedSize == _rootSeries.encodedSize)
         {
             for (size_t i = 1; i < _count; ++i)
             {
@@ -93,6 +102,7 @@ public:
         _address = root.address;
         _classID = root.classID;
         _layoutSize = root.layoutSize;
+        _rootSeries = *series;
         _count = 1;
         peakEntries = (std::max)(peakEntries, _count);
         return false;
@@ -160,6 +170,7 @@ private:
     uintptr_t _address = 0;
     ClassID _classID = 0;
     SIZE_T _layoutSize = 0;
+    GCDesc::GCDescSeries _rootSeries{};
     bool _complete = false;
     size_t _count = 0;
     std::array<Entry, Capacity> _scratch{};

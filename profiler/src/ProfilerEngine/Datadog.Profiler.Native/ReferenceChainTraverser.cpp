@@ -588,6 +588,13 @@ void ReferenceChainTraverser::DrainTraversalStack()
                 _selfTest = GCDesc::SelfTestResult::Passed;
             }
             // Pending: inconclusive on this object; try the next scannable one.
+#ifdef DD_TEST_REFERENCE_EDGES
+            else
+            {
+                // A later successful check must not mask a failed layout lookup.
+                AdjacentRootReplay::Reject(this);
+            }
+#endif
         }
 
         ptrdiff_t seriesCount = GCDesc::GetSeriesCount(classID);
@@ -595,7 +602,7 @@ void ReferenceChainTraverser::DrainTraversalStack()
         // The first trial records direct references only. Unsupported layouts
         // still go through the complete legacy walker.
         if (auto* replay = AdjacentRootReplay::For(this);
-            replay && !AdjacentRootReplay::IsSupportedLayout(classID, layoutSize, seriesCount))
+            replay && AdjacentRootReplay::GetSupportedLayout(classID, layoutSize, seriesCount) == nullptr)
         {
             replay->Discard();
         }
@@ -617,6 +624,18 @@ void ReferenceChainTraverser::DrainTraversalStack()
         // A type met for the first time is only known from the next snapshot on: it cannot be
         // inspected from here (see InlineVTCache::ResolvePendingTypes).
         const InlineVTCache::InlineVTInfo* vtInfo = GetInlineVTInfoCached(classID);
+#ifdef DD_TEST_REFERENCE_EDGES
+        // Only an explicitly verified empty fixture entry proves that a
+        // scannable type has no inline fields. A null result can also be a fault.
+        if (vtInfo == nullptr)
+        {
+            AdjacentRootReplay::Reject(this);
+        }
+        else if (vtInfo->fields.empty())
+        {
+            vtInfo = nullptr;
+        }
+#endif
 
         if (vtInfo == nullptr)
         {

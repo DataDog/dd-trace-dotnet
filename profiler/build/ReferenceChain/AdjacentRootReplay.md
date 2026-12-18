@@ -16,13 +16,18 @@ synthetic dump. Never carry the trial or its address key across dumps.
   first nonempty field. A completed walk records **increments**, not totals
   from the merged tree. Only descendant types, parent indices and counts are
   replayed. Node pointers are temporary and cleared between calls.
-- The key is the preceding eligible address, class and layout size. Only
-  direct, single-series layouts with stable, resolved metadata qualify.
+- The key includes the preceding eligible address, class, layout size and
+  the single reference series (offset and encoded size). Recheck the root
+  descriptor under the seed guard before replay. Only direct layouts with
+  an explicit successful fixture verdict for every scanned type qualify.
+  A cached null result alone cannot distinguish a negative from a fault.
   Pending self-tests, unresolved metadata, module unload, inline attribution,
   failed lookups, faults, depth loss, stops or more than 256 scratch entries
   (including the root) prevent reuse. The original walk is never deferred
   or repeated to fill the cache.
-- The oracle compares every ordered prefix on 1,000 seeded graphs. The
+- The oracle compares every ordered prefix on 1,000 seeded graphs. Compare
+  the tree and expansion count to an independent legacy walk of the same
+  synthetic heap with matching layout checks and warmed metadata. The
   eight-occurrence same-hub fixture expects seven distance-one hits and
   no expansions on hits. The two distinct wrappers in `A,B,A` share a hub
   but expect zero hits (the repeat is distance two). These are fixed test

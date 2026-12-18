@@ -249,7 +249,9 @@ public:
 
     void SetNoInlineVTForTests(ClassID classID)
     {
-        _cache.insert_or_assign(classID, std::nullopt);
+        // Only synthetic fixtures can certify a negative lookup. Real cache
+        // entries use nullopt for both a negative verdict and a failed inspection.
+        _cache.insert_or_assign(classID, InlineVTInfo{});
     }
 
     size_t GetLookupCountForTests() const
