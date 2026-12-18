@@ -1112,21 +1112,21 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
 
     // An OTEL_RESOURCE_ATTRIBUTES value with a malformed member is discarded entirely,
     // and the problem description is reported through the invalid OpenTelemetry configuration path.
-    // This is a separate method so that the closure is only created here, and the problem-reporting handler
-    // is only created when the variable is set.
+    // A dictionary read is used so that every source, including a JSON object in datadog.json, keeps working:
+    // only string values go through the strict parser. The problem-reporting handler is only created when the variable is set.
     private static ConfigurationBuilder.ClassConfigurationResultWithKey<IDictionary<string, string>> GetOtelResourceAttributes(
         in ConfigurationBuilder config,
         OverrideErrorLog errorLog,
         out IConfigurationOverrideHandler overrideHandler)
     {
-        string? problems = null;
         var otelTags = config
                       .WithKeys(ConfigurationKeys.OpenTelemetry.ResourceAttributes)
-                      .GetAsClassResult<IDictionary<string, string>>(
-                           converter: value => OpenTelemetryConfigurationHelpers.ParseResourceAttributes(value, out problems));
+                      .AsDictionaryResult(
+                           OpenTelemetryConfigurationHelpers.ParseResourceAttributesOrInvalid,
+                           OpenTelemetryConfigurationHelpers.IsValidResourceAttributes);
 
         overrideHandler = otelTags.ConfigurationResult.IsPresent
-                              ? errorLog.WithInvalidConfigurationProblems(() => problems)
+                              ? errorLog.WithInvalidConfigurationProblems(OpenTelemetryConfigurationHelpers.GetResourceAttributesProblems)
                               : errorLog;
         return otelTags;
     }

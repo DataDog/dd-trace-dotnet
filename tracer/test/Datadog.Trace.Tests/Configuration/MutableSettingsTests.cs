@@ -10,6 +10,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Configuration.ConfigurationSources;
 using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Logging;
@@ -866,6 +867,37 @@ namespace Datadog.Trace.Tests.Configuration
             var mutable = GetMutableSettings(source, tracerSettings);
 
             mutable.GlobalTags.Should().BeEquivalentTo(new Dictionary<string, string> { { "key", "two" } });
+        }
+
+        [Theory]
+        [InlineData("{ \"OTEL_RESOURCE_ATTRIBUTES\": { \"team\": \"payments\", \"region\": \"eu\" } }", new[] { "team|payments", "region|eu" }, null)]
+        [InlineData("{ \"OTEL_RESOURCE_ATTRIBUTES\": { \"team\": \"a%2Cb\" } }", new[] { "team|a%2Cb" }, null)]
+        [InlineData("{ \"OTEL_RESOURCE_ATTRIBUTES\": \"team=payments,note=a%2Cb\" }", new[] { "team|payments", "note|a,b" }, null)]
+        [InlineData("{ \"OTEL_RESOURCE_ATTRIBUTES\": \"resource.test=discarded,invalid\" }", new string[0], "malformed member(s) [\"invalid\"], expected key=value")]
+        [InlineData("{ \"OTEL_RESOURCE_ATTRIBUTES\": \"k=%ZZ\" }", new string[0], "member(s) [\"k=%ZZ\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)")]
+        public void OtelResourceAttributesInJsonConfigurationSource(string json, string[] expectedTags, string expectedProblems)
+        {
+            var source = new JsonConfigurationSource(json, ConfigurationOrigins.Code);
+            var errorLog = new OverrideErrorLog();
+            var tracerSettings = new TracerSettings(source, NullConfigurationTelemetry.Instance, errorLog);
+            var mutable = GetMutableSettings(source, tracerSettings);
+
+            mutable.GlobalTags.Should().BeEquivalentTo(expectedTags.ToDictionary(t => t.Substring(0, t.IndexOf('|')), t => t.Substring(t.IndexOf('|') + 1)));
+
+            var log = new Mock<IDatadogLogger>();
+            errorLog.Clone().ProcessAndClearActions(log.Object, new MetricsTelemetryCollector());
+            log.Verify(
+                l => l.Warning(
+                    "Invalid {OpenTelemetryConfiguration}, the entire value is discarded: {Problems}",
+                    ConfigurationKeys.OpenTelemetry.ResourceAttributes,
+                    expectedProblems ?? It.IsAny<string>(),
+                    It.IsAny<int>(),
+                    It.IsAny<string>()),
+                expectedProblems is null ? Times.Never() : Times.Once());
+            errorLog.ShouldHaveExpectedOtelMetric(
+                expectedProblems is null ? null : Count.OpenTelemetryConfigInvalid,
+                ConfigurationKeys.OpenTelemetry.ResourceAttributes.ToLowerInvariant(),
+                "dd_tags");
         }
 
         [Fact]

@@ -100,6 +100,26 @@ internal static class OpenTelemetryConfigurationHelpers
     }
 
     /// <summary>
+    /// Parses <paramref name="value"/> as <see cref="ParseResourceAttributes"/> does, for sources that take a dictionary parser.
+    /// A dictionary cannot represent a failure, so a malformed value is returned as an <see cref="InvalidResourceAttributes"/>
+    /// instance, which <see cref="IsValidResourceAttributes"/> rejects and which carries the problem description.
+    /// </summary>
+    internal static IDictionary<string, string> ParseResourceAttributesOrInvalid(string value)
+    {
+        var result = ParseResourceAttributes(value, out var problems);
+        return result.IsValid ? result.Result : new InvalidResourceAttributes(problems);
+    }
+
+    internal static bool IsValidResourceAttributes(IDictionary<string, string> attributes)
+        => attributes is not InvalidResourceAttributes;
+
+    /// <summary>
+    /// Gets the problem description when <paramref name="attributes"/> is the result of a malformed value, otherwise null
+    /// </summary>
+    internal static string? GetResourceAttributesProblems(object? attributes)
+        => (attributes as InvalidResourceAttributes)?.Problems;
+
+    /// <summary>
     /// Strictly percent-decodes <paramref name="value"/>: every '%' must be followed by two hex digits,
     /// and the decoded bytes must be valid UTF-8. '+' is not treated as a space.
     /// </summary>
@@ -260,4 +280,9 @@ internal static class OpenTelemetryConfigurationHelpers
                          or UnicodeCategory.PrivateUse
                          or UnicodeCategory.OtherNotAssigned
                          or UnicodeCategory.SpaceSeparator);
+
+    private sealed class InvalidResourceAttributes(string? problems) : Dictionary<string, string>
+    {
+        public string? Problems { get; } = problems;
+    }
 }
