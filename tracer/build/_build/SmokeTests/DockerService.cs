@@ -165,6 +165,74 @@ public class DockerService
             RetryDelays);
     }
 
+    /// <summary>
+    /// Frees disk space by deleting the images of <paramref name="repository"/> (e.g. the SDK image used only by the
+    /// <c>builder</c> stage of a Dockerfile) together with the untagged build stage images built on top of them.
+    /// The images can't be deleted on their own: Docker refuses with "image has dependent child images".
+    /// Best effort: it never throws, and it does nothing if a tagged image is built on top of one of them.
+    /// </summary>
+    public static async Task RemoveImageAndBuildStagesAsync(string repository)
+    {
+        try
+        {
+            using var client = CreateDockerClient();
+            var images = await client.Images.ListImagesAsync(new ImagesListParameters {All = true});
+            var roots = images
+                .Where(i => i.RepoTags is not null && i.RepoTags.Any(t => t.StartsWith(repository + ":", StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            if (roots.Count == 0)
+            {
+                Logger.Information("No {Repository} image to remove", repository);
+                return;
+            }
+
+            // Walk down the image tree, level by level: depth 0 = the images to remove
+            var depths = roots.ToDictionary(i => i.ID, _ => 0);
+            var byId = images.ToDictionary(i => i.ID);
+            var current = roots;
+            for (var depth = 1; current.Count > 0 && depth < 100; depth++)
+            {
+                current = images.Where(i => !depths.ContainsKey(i.ID) && !string.IsNullOrEmpty(i.ParentID) && depths.ContainsKey(i.ParentID)).ToList();
+                foreach (var child in current)
+                {
+                    depths[child.ID] = depth;
+                }
+            }
+
+            var tagged = depths.Keys
+                .Where(id => depths[id] > 0 && byId[id].RepoTags is { Count: > 0 } && byId[id].RepoTags.Any(t => t != "<none>:<none>"))
+                .ToList();
+            if (tagged.Count > 0)
+            {
+                Logger.Warning("Not removing {Repository}: tagged images are built on top of it ({Tags})", repository, string.Join(", ", tagged.SelectMany(id => byId[id].RepoTags)));
+                return;
+            }
+
+            // Children first, then the images themselves
+            var removedBytes = 0L;
+            var removedCount = 0;
+            foreach (var id in depths.Keys.OrderByDescending(id => depths[id]))
+            {
+                try
+                {
+                    await client.Images.DeleteImageAsync(id, new ImageDeleteParameters {Force = true});
+                    removedBytes += byId[id].Size;
+                    removedCount++;
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warning("Failed to remove image {Id}: {Message}", id, ex.Message);
+                }
+            }
+
+            Logger.Information("Removed {Repository} and {Count} build stage images (~{Size:F1} GB)", repository, removedCount - roots.Count, removedBytes / 1e9);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Failed to remove {Repository} images", repository);
+        }
+    }
+
     public static async Task CreateNetwork(string networkName)
     {
         await RetryAsync(

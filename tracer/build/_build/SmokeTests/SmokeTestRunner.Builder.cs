@@ -404,6 +404,11 @@ public static partial class SmokeTestRunner
             }
             static async Task BuildWindowsTestAgentImageAsync(AbsolutePath tracerDir)
             {
+                // The SDK image (several GB) is only used by the builder stage of the smoke test images, which are
+                // already built. Free it: the test agent brings its own Windows base image, and the hosted agents
+                // sometimes run out of disk space here.
+                await DockerService.RemoveImageAndBuildStagesAsync("mcr.microsoft.com/dotnet/sdk");
+
                 var buildArgs = new Dictionary<string, string>
                 {
                     ["BASE_IMAGE"] = WindowsTestAgentBaseImage,
