@@ -200,7 +200,7 @@ public class DockerService
             }
 
             var tagged = depths.Keys
-                .Where(id => depths[id] > 0 && byId[id].RepoTags is { Count: > 0 } && byId[id].RepoTags.Any(t => t != "<none>:<none>"))
+                .Where(id => depths[id] > 0 && byId[id].RepoTags is not null && byId[id].RepoTags.Any(t => t != "<none>:<none>"))
                 .ToList();
             if (tagged.Count > 0)
             {
@@ -208,24 +208,37 @@ public class DockerService
                 return;
             }
 
-            // Children first, then the images themselves
+            // Children first, then the images themselves. NoPrune: we delete every image ourselves, in this order;
+            // otherwise Docker also deletes the untagged parents, and our later deletes of them fail.
             var removedBytes = 0L;
-            var removedCount = 0;
+            var removedRoots = 0;
+            var removedStages = 0;
             foreach (var id in depths.Keys.OrderByDescending(id => depths[id]))
             {
                 try
                 {
-                    await client.Images.DeleteImageAsync(id, new ImageDeleteParameters {Force = true});
-                    removedBytes += byId[id].Size;
-                    removedCount++;
+                    await client.Images.DeleteImageAsync(id, new ImageDeleteParameters {Force = true, NoPrune = true});
+
+                    // Size includes the parent layers, so only count the layers this image adds on top of its parent
+                    var image = byId[id];
+                    var parentSize = !string.IsNullOrEmpty(image.ParentID) && byId.TryGetValue(image.ParentID, out var parent) ? parent.Size : 0;
+                    removedBytes += Math.Max(0, image.Size - parentSize);
+                    if (depths[id] == 0)
+                    {
+                        removedRoots++;
+                    }
+                    else
+                    {
+                        removedStages++;
+                    }
                 }
                 catch (Exception ex)
                 {
-                    Logger.Warning("Failed to remove image {Id}: {Message}", id, ex.Message);
+                    Logger.Warning(ex, "Failed to remove image {Id}", id);
                 }
             }
 
-            Logger.Information("Removed {Repository} and {Count} build stage images (~{Size:F1} GB)", repository, removedCount - roots.Count, removedBytes / 1e9);
+            Logger.Information("Removed {RootCount}/{RootTotal} {Repository} images and {StageCount} build stage images (~{Size:F1} GB)", removedRoots, roots.Count, repository, removedStages, removedBytes / 1e9);
         }
         catch (Exception ex)
         {
