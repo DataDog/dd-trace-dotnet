@@ -3,9 +3,7 @@
 
 #pragma once
 
-#include <mutex>
 #include <optional>
-#include <unordered_map>
 #include <string>
 #include "IFrameStore.h"
 
@@ -43,6 +41,4 @@ private:
     ICorProfilerInfo4* _pCorProfilerInfo;
     ManagedFrameRepository* _pManagedFrameRepository; // Required, owned by CorProfilerCallback.
     ManagedCodeCache* _pManagedCodeCache;
-    mutable std::mutex _nativeLock;
-    std::unordered_map<std::string, std::string> _framePerNativeModule;
 };

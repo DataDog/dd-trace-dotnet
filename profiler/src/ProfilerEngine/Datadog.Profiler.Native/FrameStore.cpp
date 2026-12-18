@@ -165,38 +165,17 @@ bool FrameStore::GetTypeName(ClassID classId, std::string_view& name)
 
 size_t FrameStore::GetMemorySize() const
 {
-    size_t totalSize = sizeof(FrameStore) + _pManagedFrameRepository->GetMemorySize();
-    {
-        std::lock_guard<std::mutex> lock(_nativeLock);
-        totalSize += _framePerNativeModule.bucket_count() * (sizeof(std::string) * 2 + sizeof(void*));
-    }
-    return totalSize;
+    return sizeof(FrameStore) + _pManagedFrameRepository->GetMemorySize();
 }
 
 void FrameStore::LogMemoryBreakdown() const
 {
     auto stats = _pManagedFrameRepository->ComputeMemoryStats();
-    size_t nativeFramesBuckets;
-    size_t nativeFramesCount;
-    size_t nativeFramesCacheSize;
-    {
-        std::lock_guard<std::mutex> lock(_nativeLock);
-        nativeFramesBuckets = _framePerNativeModule.bucket_count();
-        nativeFramesCount = _framePerNativeModule.size();
-        nativeFramesCacheSize = nativeFramesBuckets * (sizeof(std::string) + sizeof(std::string) + sizeof(void*));
-        for (const auto& [key, value] : _framePerNativeModule)
-        {
-            nativeFramesCacheSize += key.capacity();
-            nativeFramesCacheSize += value.capacity();
-        }
-    }
-
-    const auto total = sizeof(FrameStore) + stats.GetTotal() + nativeFramesCacheSize;
+    const auto total = sizeof(FrameStore) + stats.GetTotal();
     Log::Debug("FrameStore Memory Breakdown:");
     Log::Debug("  Base object size:        ", sizeof(FrameStore) + stats.baseSize, " bytes");
     Log::Debug("  Methods cache:           ", stats.methodsCacheSize, " bytes (", stats.methodsCount, " entries, ", stats.methodsBuckets, " buckets)");
     Log::Debug("  Types cache:             ", stats.typesCacheSize, " bytes (", stats.typesCount, " entries, ", stats.typesBuckets, " buckets)");
-    Log::Debug("  Native frames cache:     ", nativeFramesCacheSize, " bytes (", nativeFramesCount, " entries, ", nativeFramesBuckets, " buckets)");
     Log::Debug("  Full type names cache:   ", stats.fullTypeNamesCacheSize, " bytes (", stats.fullTypeNamesCount, " entries, ", stats.fullTypeNamesBuckets, " buckets)");
     Log::Debug("  Total memory:            ", total, " bytes (", (total / 1024.0), " KB)");
 }

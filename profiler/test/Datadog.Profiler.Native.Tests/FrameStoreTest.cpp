@@ -241,6 +241,7 @@ TEST(FrameStoreTest, ManagedFrameAndTypeViewsSurviveRepeatedLookupsAndMapGrowth)
     FrameStore cached(&profiler, &frames, &cache);
     const auto initialSize = direct.GetMemorySize();
     const auto initialManagedSize = frames.GetMemorySize();
+    EXPECT_EQ(sizeof(FrameStore) + initialManagedSize, initialSize);
 
     auto [resolved, first] = direct.GetFrame(0x10001);
     ASSERT_TRUE(resolved);
@@ -271,7 +272,10 @@ TEST(FrameStoreTest, ManagedFrameAndTypeViewsSurviveRepeatedLookupsAndMapGrowth)
     ASSERT_TRUE(cached.GetTypeName(20, repeated));
     EXPECT_EQ(shortName.data(), repeated.data());
     EXPECT_EQ("Item", shortName);
-    EXPECT_EQ(frames.ComputeMemoryStats().GetTotal(), frames.GetMemorySize());
+    const auto stats = frames.ComputeMemoryStats();
+    EXPECT_EQ(sizeof(ManagedFrameRepository), stats.baseSize);
+    EXPECT_EQ(stats.GetTotal(), frames.GetMemorySize());
+    EXPECT_EQ(sizeof(FrameStore) + frames.GetMemorySize(), cached.GetMemorySize());
     EXPECT_EQ(frames.GetMemorySize() - initialManagedSize, direct.GetMemorySize() - initialSize);
 }
 
