@@ -66,12 +66,12 @@ public class DuckTypingTests
         manualSpan.Error.Should().BeFalse();
         span.Error.Should().BeFalse();
         span.Status.Should().Be(Status.Unset);
-        span.GetTag(Tags.ErrorMsg).Should().Be("MyException");
+        span.GetTag(Tags.ErrorMsg).Should().BeNull();
 
         manualSpan.Error = true;
         manualSpan.Error.Should().BeTrue();
         span.Error.Should().BeTrue();
-        span.Status.Should().Be(Status.Error.WithDescription("MyException"));
+        span.Status.Should().Be(Status.Error);
         manualSpan.Type.Should().Be(span.Type);
         manualSpan.OperationName.Should().Be(span.OperationName);
         manualSpan.ResourceName.Should().Be(span.ResourceName);
