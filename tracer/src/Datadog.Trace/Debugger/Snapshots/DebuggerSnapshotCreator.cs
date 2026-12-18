@@ -16,6 +16,7 @@ using Datadog.Trace.Debugger.Configurations.Models;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Helpers;
 using Datadog.Trace.Debugger.Models;
+using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Util;
 using Datadog.Trace.Util.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -736,7 +737,13 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal void SetEvaluationResult(ref ExpressionEvaluationResult evaluationResult)
         {
             _errors = evaluationResult.Errors;
-            _message = _errors?.Find(error => !string.IsNullOrEmpty(error.Message)).Message ?? evaluationResult.Template;
+            var errorMessage = _errors?.Find(error => !string.IsNullOrEmpty(error.Message)).Message;
+            _message = errorMessage ?? evaluationResult.Template;
+            if (errorMessage is null && evaluationResult.IsTemplateTruncated)
+            {
+                DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref _incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.StringLength);
+            }
+
             if (evaluationResult.HasConditionError)
             {
                 _omitCaptureData = true;
