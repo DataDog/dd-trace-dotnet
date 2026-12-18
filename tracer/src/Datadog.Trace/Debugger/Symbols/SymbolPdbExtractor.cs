@@ -311,8 +311,9 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
             }
 
             iteratorScope.InjectibleLines = BuildInjectibleLineRanges(memory.Memory.Span.Slice(0, count), iteratorScope.InjectibleLines);
-            iteratorScope.HasInjectibleLines = iteratorScope.InjectibleLines is { Length: > 0 };
         }
+
+        iteratorScope.HasInjectibleLines = iteratorScope.InjectibleLines is { Length: > 0 };
     }
 
     private Model.Scope[]? GetLocalSymbols(MethodDefinitionHandle methodHandle, MethodDefinition methodDefinition, ReadOnlySpan<DatadogMetadataReader.DatadogSequencePoint> sequencePoints, Model.Scope methodScope)
