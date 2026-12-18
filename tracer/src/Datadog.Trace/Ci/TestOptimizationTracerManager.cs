@@ -7,6 +7,7 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using Datadog.Trace.Activity;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Ci.Agent;
@@ -48,7 +49,8 @@ namespace Datadog.Trace.Ci
             ITracerFlareManager tracerFlareManager,
             ISpanEventsManager spanEventsManager,
             FeatureFlagsModule featureFlags,
-            ServiceRemappingHash serviceRemappingHash)
+            ServiceRemappingHash serviceRemappingHash,
+            ActivityLeakDetector activityLeakDetector)
             : base(
                 settings,
                 agentWriter,
@@ -68,6 +70,7 @@ namespace Datadog.Trace.Ci
                 spanEventsManager,
                 featureFlags,
                 serviceRemappingHash,
+                activityLeakDetector,
                 GetProcessors(settings.PartialFlushEnabled, agentWriter is CIVisibilityProtocolWriter))
         {
         }
@@ -168,7 +171,8 @@ namespace Datadog.Trace.Ci
                 ITracerFlareManager tracerFlareManager,
                 ISpanEventsManager spanEventsManager,
                 FeatureFlagsModule featureFlags,
-                ServiceRemappingHash serviceRemappingHash)
+                ServiceRemappingHash serviceRemappingHash,
+                ActivityLeakDetector activityLeakDetector)
             : base(
                 settings,
                 agentWriter,
@@ -187,7 +191,8 @@ namespace Datadog.Trace.Ci
                 tracerFlareManager,
                 spanEventsManager,
                 featureFlags,
-                serviceRemappingHash)
+                serviceRemappingHash,
+                activityLeakDetector)
             {
             }
         }

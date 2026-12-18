@@ -325,7 +325,7 @@ namespace Datadog.Trace.Activity
         }
 
         // Update Service with a reasonable default
-        private static void ApplyServiceNameFallback(Span span)
+        internal static void ApplyServiceNameFallback(Span span)
         {
             if (span.ServiceName is null)
             {
