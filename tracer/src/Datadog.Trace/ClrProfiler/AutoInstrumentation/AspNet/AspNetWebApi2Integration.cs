@@ -368,14 +368,16 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AspNet
 
         private static void SetNormalizedRoute(Span span, string route, IDictionary<string, object> routeValues, IHttpControllerContext controllerContext, HttpContext httpContext)
         {
-            // Web-hosted Web API is routed by System.Web on the app-relative path, like MVC
-            if (httpContext?.Request is { } request)
+            // Web-hosted Web API is routed by System.Web on the app-relative path, like MVC. OWIN, also under IIS, routes
+            // the path without its PathBase, which is the virtual path root and includes the mount prefix of Map().
+            var isOwin = controllerContext.Request?.Properties.ContainsKey(OwinContextKey) == true;
+            if (!isOwin && httpContext?.Request is { } request)
             {
                 AspNetRouteTemplate.SetTag(Security.Instance, span, route, routeValues, request);
             }
             else
             {
-                AspNetRouteTemplate.SetTagForSelfHost(Security.Instance, span, route, routeValues, controllerContext.RequestContext.VirtualPathRoot, controllerContext.Request?.RequestUri);
+                AspNetRouteTemplate.SetTagFromVirtualPathRoot(Security.Instance, span, route, routeValues, controllerContext.RequestContext.VirtualPathRoot, controllerContext.Request?.RequestUri);
             }
         }
 

@@ -51,8 +51,8 @@ internal static class AspNetRouteTemplate
 #endif
 
     /// <summary>
-    /// Sets the normalized route on the span when API Security is enabled, for self-hosted Web API, whose routing matches
-    /// the decoded request path without the virtual path root.
+    /// Sets the normalized route on the span when API Security is enabled, for Web API that System.Web doesn't route
+    /// (self-host, and OWIN also under IIS), whose routing matches the decoded request path without the virtual path root.
     /// </summary>
     /// <param name="security">The security instance</param>
     /// <param name="span">The span that has the http.route tag</param>
@@ -60,7 +60,7 @@ internal static class AspNetRouteTemplate
     /// <param name="routeValues">The route values matched for the request</param>
     /// <param name="virtualPathRoot">The virtual path root of the request context</param>
     /// <param name="requestUri">The request URI</param>
-    internal static void SetTagForSelfHost(Security security, Span span, string? routeTemplate, IDictionary<string, object>? routeValues, string? virtualPathRoot, Uri? requestUri)
+    internal static void SetTagFromVirtualPathRoot(Security security, Span span, string? routeTemplate, IDictionary<string, object>? routeValues, string? virtualPathRoot, Uri? requestUri)
     {
         if (!NormalizedRouteBuilder.IsEnabledFor(security))
         {
