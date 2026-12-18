@@ -3108,6 +3108,69 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
+        public void ProbeExpressionEvaluator_ConditionalProbeRendersTemplateOnlyInDeferredStep()
+        {
+            var scopeMembers = CreateScopeMembers();
+            var evaluator = CreateEvaluator(
+                templates: [new DebuggerExpression(null, null, "value="), new DebuggerExpression(string.Empty, @"{""ref"":""StringArg""}", null)],
+                condition: new DebuggerExpression(string.Empty, @"{""eq"":[1,1]}", null),
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers, out var entry);
+            result.Template.Should().BeNull();
+            result.EvaluationBudget.IsPaused.Should().BeTrue();
+
+            evaluator.EvaluateDeferredTemplates(ref result, scopeMembers, entry);
+            result.Template.Should().Be("value=Hello world!");
+        }
+
+        [Fact]
+        public void ProbeExpressionEvaluator_DeferredTemplateTimeoutStopsAndKeepsRenderedPrefix()
+        {
+            var scopeMembers = CreateScopeMembers();
+            var evaluator = CreateEvaluator(
+                templates:
+                [
+                    new DebuggerExpression(null, null, "value="),
+                    new DebuggerExpression(string.Empty, @"{""ref"":""StringArg""}", null),
+                    new DebuggerExpression(string.Empty, @"{""ref"":""StringArg""}", null)
+                ],
+                condition: new DebuggerExpression(string.Empty, @"{""eq"":[1,1]}", null),
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers, out var entry);
+            result.EvaluationBudget = EvaluationBudget.Create(0);
+            evaluator.EvaluateDeferredTemplates(ref result, scopeMembers, entry);
+
+            result.Template.Should().Be("value=");
+            result.Errors.Should().ContainSingle().Which.Message.Should().Be(EvaluationTimeBudgetExceededException.ErrorMessage);
+        }
+
+        [Fact]
+        public void ProbeExpressionEvaluator_DeferredTemplatesLeaveBudgetPausedForCaptureExpressions()
+        {
+            var scopeMembers = CreateScopeMembers();
+            var evaluator = CreateEvaluator(
+                templates: [new DebuggerExpression(null, null, "value")],
+                condition: new DebuggerExpression(string.Empty, @"{""eq"":[1,1]}", null),
+                metric: null,
+                spanDecorations: null,
+                captureExpressions:
+                [
+                    new CaptureExpressionDefinition("value", new DebuggerExpression(string.Empty, @"{""ref"":""StringArg""}", null), default)
+                ]);
+
+            var result = evaluator.Evaluate(scopeMembers, out var entry);
+            evaluator.EvaluateDeferredTemplates(ref result, scopeMembers, entry);
+
+            result.EvaluationBudget.IsPaused.Should().BeTrue();
+        }
+
+        [Fact]
         public void ProbeExpressionEvaluator_TimeoutStopsRemainingExpressionsAndCapture()
         {
             var scopeMembers = CreateScopeMembers();
@@ -3129,9 +3192,6 @@ namespace Datadog.Trace.Tests.Debugger
             var result = evaluator.Evaluate(scopeMembers, out var entry);
             evaluator.EvaluateCaptureExpressions(ref result, scopeMembers, entry);
 
-            result.Template.Should().BeEmpty();
-            result.Condition.Should().BeTrue();
-            result.HasConditionError.Should().BeTrue();
             result.Metric.Should().BeNull();
             result.CaptureExpressionCount.Should().Be(0);
             result.EvaluationBudget.TimedOut.Should().BeTrue();

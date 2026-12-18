@@ -138,6 +138,8 @@ internal sealed class ProbeExpressionEvaluator
 
     internal int MaxEvaluationTimeInMilliseconds { get; }
 
+    private bool HasDeferredTemplates => Condition is not null && Templates is not null;
+
     private static bool ReturnFalse(ScopeMember invocationTarget, ScopeMember returnValue, ScopeMember duration, Exception exception, ScopeMember[] members, ref EvaluationBudget budget)
     {
         budget.ThrowIfExceededImmediately();
@@ -167,10 +169,11 @@ internal sealed class ProbeExpressionEvaluator
         var compiled = entry.GetOrCompile(this, scopeMembers);
 
         var result = new ExpressionEvaluationResult { EvaluationBudget = CreateBudget() };
-        EvaluateTemplates(ref result, scopeMembers, compiled.Templates);
-        if (!result.EvaluationBudget.TimedOut)
+        EvaluateCondition(ref result, scopeMembers, compiled.Condition);
+
+        if (!HasDeferredTemplates)
         {
-            EvaluateCondition(ref result, scopeMembers, compiled.Condition);
+            EvaluateTemplates(ref result, scopeMembers, compiled.Templates);
         }
 
         if (!result.EvaluationBudget.TimedOut)
@@ -183,18 +186,29 @@ internal sealed class ProbeExpressionEvaluator
             EvaluateSpanDecorations(ref result, scopeMembers, compiled.Decorations);
         }
 
-        if (result.EvaluationBudget.TimedOut && Condition is not null && result.Condition is null)
-        {
-            result.Condition = true;
-            result.HasConditionError = true;
-        }
-
-        if (CaptureExpressions is not null)
+        if (CaptureExpressions is not null || (HasDeferredTemplates && result.Condition is true))
         {
             result.EvaluationBudget.Pause();
         }
 
         return result;
+    }
+
+    internal void EvaluateDeferredTemplates(ref ExpressionEvaluationResult result, MethodScopeMembers scopeMembers, ProbeExpressionsCacheEntry entry)
+    {
+        if (!HasDeferredTemplates)
+        {
+            return;
+        }
+
+        result.EvaluationBudget.Resume();
+        EvaluateTemplates(ref result, scopeMembers, entry.GetOrCompile(this, scopeMembers).Templates);
+
+        // Capture expressions resume the budget only after compiling, so their compile time isn't counted.
+        if (CaptureExpressions is not null)
+        {
+            result.EvaluationBudget.Pause();
+        }
     }
 
     internal void EvaluateCaptureExpressions(ref ExpressionEvaluationResult result, MethodScopeMembers scopeMembers)
