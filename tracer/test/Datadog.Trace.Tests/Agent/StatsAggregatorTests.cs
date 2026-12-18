@@ -15,6 +15,7 @@ using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DogStatsd;
 using Datadog.Trace.ExtensionMethods;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Processors;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.TestHelpers;
@@ -447,7 +448,7 @@ namespace Datadog.Trace.Tests.Agent
                 success2Span.SetDuration(TimeSpan.FromMilliseconds(200));
 
                 var errorSpan = CreateTopLevelSpan(start, "service");
-                errorSpan.Error = true;
+                errorSpan.SetStatus(Status.Error);
                 errorSpan.SetDuration(TimeSpan.FromMilliseconds(400));
 
                 aggregator.Add(success1Span, success2Span, errorSpan);

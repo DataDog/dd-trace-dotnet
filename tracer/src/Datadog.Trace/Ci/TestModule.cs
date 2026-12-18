@@ -22,6 +22,7 @@ using Datadog.Trace.Ci.Tags;
 using Datadog.Trace.Ci.Telemetry;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Logging;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
@@ -309,9 +310,8 @@ public sealed class TestModule
     public void SetErrorInfo(string type, string message, string? callStack)
     {
         var span = _span;
-        span.Error = true;
+        span.SetStatus(Status.Error, message);
         span.SetTag(Trace.Tags.ErrorType, type);
-        span.SetTag(Trace.Tags.ErrorMsg, message);
         if (callStack is not null)
         {
             span.SetTag(Trace.Tags.ErrorStack, callStack);
