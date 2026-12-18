@@ -72,6 +72,11 @@ internal partial class ProbeExpressionParser<T>
 
         var startIndex = ParseTree(reader, parameters, itParameter);
         var endIndex = ParseTree(reader, parameters, itParameter);
+        if (IsRedactedValue(startIndex) || IsRedactedValue(endIndex))
+        {
+            return RedactedValue();
+        }
+
         var lengthExpr = Expression.Subtract(endIndex, startIndex);
         return RedactDictionaryOperation(
             source,

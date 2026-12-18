@@ -464,7 +464,7 @@ internal partial class ProbeExpressionParser<T>
         {
             // method local variable and method argument
             var refMember = ParseTree(reader, parameters, itParameter);
-            if (refMember is not ConstantExpression constant)
+            if (refMember is not ConstantExpression constant || IsRedactedValue(refMember))
             {
                 return refMember;
             }
@@ -482,12 +482,12 @@ internal partial class ProbeExpressionParser<T>
                 var parameter = parameters[i];
                 if (parameter.Name == constantValue)
                 {
-                    return parameter;
+                    return RedactIfRedactedType(parameter, null, constantValue);
                 }
             }
 
             // will return an instance field\property or an UndefinedValue
-            return MemberPathExpression(GetParameterExpression(parameters, ScopeMemberKind.This), constant);
+            return MemberPathExpression(RedactIfRedactedType(GetParameterExpression(parameters, ScopeMemberKind.This), null, constantValue), constant);
         }
         catch (Exception e)
         {
@@ -505,6 +505,11 @@ internal partial class ProbeExpressionParser<T>
             return UndefinedValue();
         }
 
+        if (IsRedactedValue(expression))
+        {
+            return expression;
+        }
+
         try
         {
             if (Redaction.Instance.ShouldRedact(propertyOrFieldValue, propertyOrField.Type, out _))
@@ -515,7 +520,7 @@ internal partial class ProbeExpressionParser<T>
 
             if (TryGetDictionaryEntryMember(expression, propertyOrFieldValue, out var dictionaryEntryMember))
             {
-                return dictionaryEntryMember;
+                return RedactIfRedactedType(dictionaryEntryMember, expression, propertyOrFieldValue);
             }
 
             if (TryGetRedactedDictionaryValue(expression, out var redactedDictionaryValue))
@@ -529,7 +534,7 @@ internal partial class ProbeExpressionParser<T>
                 return UndefinedValue();
             }
 
-            return memberExpression;
+            return RedactIfRedactedType(memberExpression, expression, propertyOrFieldValue);
         }
         catch (Exception e)
         {
@@ -545,7 +550,37 @@ internal partial class ProbeExpressionParser<T>
 
     private ConstantExpression RedactedValue()
     {
-        return Expression.Constant(RedactedValueDump);
+        return _redactedValue ??= Expression.Constant(RedactedValueDump);
+    }
+
+    // By reference, so a literal "{redacted}" in an expression is never taken for the placeholder.
+    private bool IsRedactedValue(Expression expression)
+    {
+        return _redactedValue is not null && ReferenceEquals(expression, _redactedValue);
+    }
+
+    // Checks the compiled type: the runtime type for this, @return, arguments and locals, and the declared type for anything
+    // read from them and for @exception.
+    private Expression RedactIfRedactedType(Expression value, Expression source, string name)
+    {
+        if (!Redaction.Instance.IsRedactedType(value.Type) && !ReferenceEquals(value, _redactedThis))
+        {
+            return value;
+        }
+
+        AddRedactionError(source is null ? name : $"{source}.{name}");
+        return RedactedValue();
+    }
+
+    private Expression RedactIfRedactedType(Expression value, Expression source, Expression indexOrKey)
+    {
+        if (!Redaction.Instance.IsRedactedType(value.Type))
+        {
+            return value;
+        }
+
+        AddRedactionError($"{source}[{indexOrKey}]");
+        return RedactedValue();
     }
 
     private GotoExpression ReturnDefaultValueExpression()

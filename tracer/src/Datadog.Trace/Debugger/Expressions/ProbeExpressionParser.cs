@@ -11,6 +11,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using Datadog.Trace.Debugger.Helpers;
 using Datadog.Trace.Debugger.Models;
+using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Util;
 using Datadog.Trace.Util.Json;
@@ -48,6 +49,8 @@ internal partial class ProbeExpressionParser<T>
     private ParserContext _parserContext;
     private CaptureLimitInfo? _captureLimitInfo;
     private bool _hasRedaction;
+    private ConstantExpression _redactedValue;
+    private ParameterExpression _redactedThis;
 
     static ProbeExpressionParser()
     {
@@ -69,6 +72,8 @@ internal partial class ProbeExpressionParser<T>
 
         return default;
     }
+
+    private static bool IsComment(JsonTextReader reader) => reader is { TokenType: JsonToken.String, Value: string value } && value.StartsWith('#');
 
     private Expression ParseRoot(
         JsonTextReader reader,
@@ -148,6 +153,11 @@ internal partial class ProbeExpressionParser<T>
 
         Expression AsBoolean(Expression operand)
         {
+            if (IsRedactedValue(operand))
+            {
+                return Expression.Constant(false);
+            }
+
             return operand?.Type == ProbeExpressionParserHelper.UndefinedValueType
                        ? Expression.Constant(true)
                        : operand;
@@ -346,7 +356,7 @@ internal partial class ProbeExpressionParser<T>
 
                     case JsonToken.String:
                         {
-                            if (readerValue?.StartsWith('#') == true)
+                            if (IsComment(reader))
                             {
                                 // skip comment
                                 return ParseTree(reader, parameters, itParameter);
@@ -354,17 +364,17 @@ internal partial class ProbeExpressionParser<T>
 
                             if (readerValue == This)
                             {
-                                return GetParameterExpression(parameters, ScopeMemberKind.This);
+                                return RedactIfRedactedType(GetParameterExpression(parameters, ScopeMemberKind.This), null, readerValue);
                             }
 
                             if (readerValue == Return)
                             {
-                                return GetParameterExpression(parameters, ScopeMemberKind.Return);
+                                return RedactIfRedactedType(GetParameterExpression(parameters, ScopeMemberKind.Return), null, readerValue);
                             }
 
                             if (readerValue == Exceptions)
                             {
-                                return GetParameterExpression(parameters, ScopeMemberKind.Exception);
+                                return RedactIfRedactedType(GetParameterExpression(parameters, ScopeMemberKind.Exception), null, readerValue);
                             }
 
                             if (readerValue == Duration)
@@ -381,7 +391,7 @@ internal partial class ProbeExpressionParser<T>
                                     return Expression.Parameter(UndefinedValueType, UndefinedValueDump);
                                 }
 
-                                return itParameter;
+                                return RedactIfRedactedType(itParameter, null, readerValue);
                             }
 
                             if (readerValue == Key)
@@ -394,7 +404,7 @@ internal partial class ProbeExpressionParser<T>
 
                                 if (TryGetCollectionIteratorProperty(itParameter, nameof(KeyValuePair<int, int>.Key), out var keyExpression))
                                 {
-                                    return keyExpression;
+                                    return RedactIfRedactedType(keyExpression, null, readerValue);
                                 }
 
                                 AddError(readerValue, $"{readerValue} is only supported when iterating over dictionary entries");
@@ -411,7 +421,7 @@ internal partial class ProbeExpressionParser<T>
 
                                 if (TryGetCollectionIteratorProperty(itParameter, nameof(KeyValuePair<int, int>.Value), out var valueExpression))
                                 {
-                                    return valueExpression;
+                                    return RedactIfRedactedType(valueExpression, null, readerValue);
                                 }
 
                                 AddError(readerValue, $"{readerValue} is only supported when iterating over dictionary entries");
@@ -608,6 +618,11 @@ internal partial class ProbeExpressionParser<T>
 
         // Add 'this'
         var thisParameterExpression = AddParameterAndVariable(@this, thisType, "this", expressions, scopeMembers);
+        if (Redaction.IsRedactedRuntimeValue(@this.Value, @this.Type ?? thisType))
+        {
+            // `this` is compiled with its runtime type, so check it against its declaring type as the snapshot does.
+            _redactedThis = GetParameterExpression(scopeMembers, ScopeMemberKind.This);
+        }
 
         // add 'return'
         var @return = methodScopeMembers.Return;
@@ -656,6 +671,11 @@ internal partial class ProbeExpressionParser<T>
             // placeholder text, such as len(password) = 10. The expression never runs, so its other errors don't apply.
             finalExpr = RedactedValue();
             _errors.RemoveAll(static error => !error.IsRedaction);
+        }
+
+        if (_hasRedaction && typeof(T) == typeof(bool))
+        {
+            finalExpr = Expression.Constant(false);
         }
 
         finalExpr = HandleReturnType(finalExpr, scopeMembers);

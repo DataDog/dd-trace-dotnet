@@ -21,6 +21,7 @@ using Datadog.Trace.Debugger;
 using Datadog.Trace.Debugger.Configurations.Models;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Models;
+using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -3405,7 +3406,7 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void ProbeExpressionEvaluator_TemplateDump_RedactsSensitiveRootTypeBeforeDispatch()
+        public void ProbeExpressionEvaluator_TemplateRefOfDeniedType_ReportsRedactionError()
         {
             var scopeMembers = CreateScopeMembers();
             using var credential = new System.Security.SecureString();
@@ -3421,7 +3422,7 @@ namespace Datadog.Trace.Tests.Debugger
             var result = evaluator.Evaluate(scopeMembers);
 
             result.Template.Should().Be("{redacted}");
-            result.Errors.Should().BeNullOrEmpty();
+            result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
         }
 
         [Fact]
@@ -4202,6 +4203,120 @@ namespace Datadog.Trace.Tests.Debugger
 #pragma warning disable CS0414 // Field is assigned but its value is never used
                 private string _childPrivateMember = "Hello from child private member";
 #pragma warning restore CS0414 // Field is assigned but its value is never used
+            }
+        }
+
+        [Collection(nameof(RedactionTests))]
+        public class RedactedTypeTests
+        {
+            private const string Secret = "TOP_SECRET_VALUE";
+
+            private readonly DebuggerExpressionLanguageTests _tests = new();
+
+            [Theory]
+            [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""Redacted""]}", false)]
+            [InlineData(@"{""index"":[{""ref"":""PiiListLocal""},0]}", false)]
+            [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""isDefined"":{""getmember"":[""@it"",""Key""]}}]}", false)]
+            [InlineData(@"{""any"":[{""ref"":""HolderDictionaryLocal""},{""isDefined"":{""getmember"":[""@value"",""Redacted""]}}]}", false)]
+            [InlineData(@"{""ref"":""CustomKey""}", false)]
+            [InlineData(@"{""ref"":""this""}", true)]
+            public void ProbeExpressionEvaluator_TemplateReadingRedactedType_IsRedacted(string json, bool thisIsSubclass)
+            {
+                var target = thisIsSubclass ? new RedactedTargetSubclass { CustomKey = Secret } : new RedactedTarget { CustomKey = Secret };
+                var result = Evaluate(target, template: json, condition: null);
+
+                result.Template.Should().Be("value={redacted}");
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+
+            [Theory]
+            [InlineData(@"{""isDefined"":{""ref"":""@return""}}")]
+            [InlineData(@"{""instanceof"":[{""ref"":""@exception""},""System.InvalidCastException""]}")]
+            [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""isDefined"":""@key""}]}")]
+            [InlineData(@"{""any"":[{""ref"":""PiiDictionaryLocal""},{""isDefined"":""@value""}]}")]
+            [InlineData(@"{""or"":[{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]},true]}")]
+            [InlineData(@"{""not"":{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]}}")]
+            [InlineData(@"{""gt"":[{""getmember"":[{""ref"":""PiiLocal""},""Age""]},30]}")]
+            [InlineData(@"{""lt"":[30,{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]}")]
+            [InlineData(@"{""eq"":[{""substring"":[""abcdef"",{""getmember"":[{""ref"":""PiiLocal""},""Age""]},3]},""abc""]}")]
+            [InlineData(@"{""eq"":[{""substring"":[""abcdef"",0,{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]},""abc""]}")]
+            [InlineData(@"{""isDefined"":{""index"":[{""ref"":""RedactedListLocal""},0]}}")]
+            [InlineData(@"{""isDefined"":{""index"":[{""ref"":""CollectionLocal""},{""getmember"":[{""ref"":""PiiLocal""},""Age""]}]}}")]
+            [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}")]
+            [InlineData(@"{""and"":[{""any"":[{""getmember"":[{""ref"":""HolderLocal""},""Redacted""]},""#comment"",{""eq"":[""@it"",5]}]},{""eq"":[1,1]}]}")]
+            [InlineData(@"{""isEmpty"":{""filter"":[{""ref"":""PiiListLocal""},{""getmember"":[""@it"",""Enabled""]}]}}")]
+            [InlineData(@"{""eq"":[{""len"":{""filter"":[{""ref"":""RedactedListLocal""},{""eq"":[""@it"",5]}]}},3]}")]
+            public void ProbeExpressionEvaluator_ConditionReadingRedactedType_IsRedactionError(string json)
+            {
+                var result = Evaluate(new RedactedTarget { CustomKey = Secret }, template: null, condition: json);
+
+                result.Condition.Should().BeFalse();
+                result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
+            }
+
+            private ExpressionEvaluationResult Evaluate(RedactedTarget target, string template, string condition)
+            {
+                Redaction.Instance.ResetInstance();
+                try
+                {
+                    // The scope's @exception is an InvalidCastException, declared as Exception.
+                    Redaction.Instance.SetConfig([], [], [typeof(RedactedTarget).FullName, typeof(List<ListItem>).FullName, typeof(Exception).FullName]);
+
+                    DebuggerExpression?[] templates = template is null
+                                                          ? [new DebuggerExpression(null, null, "value=")]
+                                                          : [new DebuggerExpression(null, null, "value="), new DebuggerExpression(string.Empty, template, null)];
+                    var evaluator = _tests.CreateEvaluator(
+                        templates: templates,
+                        condition: condition is null ? null : new DebuggerExpression(string.Empty, condition, null),
+                        metric: null,
+                        spanDecorations: null,
+                        captureExpressions: null);
+
+                    return evaluator.Evaluate(CreateScopeMembers(target));
+                }
+                finally
+                {
+                    Redaction.Instance.ResetInstance();
+                }
+            }
+
+            private MethodScopeMembers CreateScopeMembers(RedactedTarget target)
+            {
+                var redacted = new RedactedTarget { CustomKey = Secret };
+                var holder = new TargetHolder { Redacted = redacted };
+                var scopeMembers = _tests.CreateScopeMembers();
+                scopeMembers.InvocationTarget = new ScopeMember("this", typeof(RedactedTarget), target, ScopeMemberKind.This);
+                scopeMembers.Return = new ScopeMember("@return", target.GetType(), target, ScopeMemberKind.Return);
+                scopeMembers.AddMember(new ScopeMember("PiiLocal", typeof(RedactedTarget), redacted, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("PiiListLocal", typeof(List<RedactedTarget>), new List<RedactedTarget> { redacted }, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("PiiDictionaryLocal", typeof(Dictionary<string, RedactedTarget>), new Dictionary<string, RedactedTarget> { { "first", redacted } }, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("PiiKeyDictionaryLocal", typeof(Dictionary<RedactedTarget, string>), new Dictionary<RedactedTarget, string> { { redacted, "first" } }, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("RedactedListLocal", typeof(List<ListItem>), new List<ListItem> { new() }, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(TargetHolder), holder, ScopeMemberKind.Local));
+                scopeMembers.AddMember(new ScopeMember("HolderDictionaryLocal", typeof(Dictionary<string, TargetHolder>), new Dictionary<string, TargetHolder> { { "first", holder } }, ScopeMemberKind.Local));
+                return scopeMembers;
+            }
+
+            private class RedactedTarget
+            {
+                public string CustomKey { get; set; }
+
+                public int Age { get; set; }
+
+                public bool Enabled { get; set; }
+            }
+
+            private class RedactedTargetSubclass : RedactedTarget
+            {
+            }
+
+            private class TargetHolder
+            {
+                public RedactedTarget Redacted { get; set; }
+            }
+
+            private class ListItem
+            {
             }
         }
 
