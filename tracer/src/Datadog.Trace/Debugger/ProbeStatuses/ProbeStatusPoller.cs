@@ -285,23 +285,22 @@ namespace Datadog.Trace.Debugger.ProbeStatuses
             AddProbesLocked(newProbeStatuses);
         }
 
-        public bool TryMarkEmitting(string probeId, int probeVersion)
+        public void MarkEmitting(string probeId, int probeVersion)
         {
             if (_isDisposed)
             {
-                return false;
+                return;
             }
 
             lock (_locker)
             {
                 if (_isDisposed || !IsTrackedAndNotEmitting(probeId, probeVersion))
                 {
-                    return false;
+                    return;
                 }
 
                 var emitting = new FetchProbeStatus(probeId, probeVersion, new PInvoke.ProbeStatus(probeId, Status.EMITTING));
                 UpdateProbesLocked([probeId], [emitting]);
-                return true;
             }
         }
 

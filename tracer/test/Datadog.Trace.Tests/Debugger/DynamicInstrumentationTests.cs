@@ -1743,11 +1743,10 @@ public class DynamicInstrumentationTests
             _updatedProbeStatuses.Add(newProbeStatus);
         }
 
-        public bool TryMarkEmitting(string probeId, int probeVersion)
+        public void MarkEmitting(string probeId, int probeVersion)
         {
             Called = true;
             _markedEmitting.Add($"{probeId}:{probeVersion}");
-            return true;
         }
 
         public string[] GetBoundedProbes()

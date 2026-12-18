@@ -24,8 +24,7 @@ namespace Datadog.Trace.Debugger.ProbeStatuses
         /// An emit from a call that started before the probe was removed or updated can still arrive,
         /// and must not bring back that probe's status.
         /// </summary>
-        /// <returns><c>true</c> if the status changed to EMITTING.</returns>
-        bool TryMarkEmitting(string probeId, int probeVersion);
+        void MarkEmitting(string probeId, int probeVersion);
 
         string[] GetBoundedProbes();
     }

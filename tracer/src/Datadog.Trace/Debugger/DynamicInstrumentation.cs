@@ -956,7 +956,7 @@ namespace Datadog.Trace.Debugger
                 return;
             }
 
-            _probeStatusPoller.TryMarkEmitting(probe.ProbeId, probe.ProbeVersion);
+            _probeStatusPoller.MarkEmitting(probe.ProbeId, probe.ProbeVersion);
         }
 
         internal void SendMetrics(ProbeInfo probe, MetricKind metricKind, string metricName, double value, string probeId)

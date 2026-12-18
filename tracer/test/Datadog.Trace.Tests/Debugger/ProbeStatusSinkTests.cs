@@ -753,10 +753,10 @@ namespace Datadog.Trace.Tests.Debugger
             using var poller = ProbeStatusPoller.Create(_sink, _settings);
             poller.UpdateProbe(probeId, new FetchProbeStatus(probeId, 1));
 
-            poller.TryMarkEmitting(probeId, 1);
+            poller.MarkEmitting(probeId, 1);
             _sink.GetDiagnostics().Should().Equal([new ProbeStatus(nameof(ProbeStatusSinkTests), probeId, Status.EMITTING, probeVersion: 1)]);
 
-            poller.TryMarkEmitting(probeId, 1);
+            poller.MarkEmitting(probeId, 1);
             _sink.GetDiagnostics().Should().BeEmpty();
         }
 
@@ -768,7 +768,7 @@ namespace Datadog.Trace.Tests.Debugger
             poller.UpdateProbe(probeId, new FetchProbeStatus(probeId, 1));
             poller.RemoveProbes([probeId]);
 
-            poller.TryMarkEmitting(probeId, 1);
+            poller.MarkEmitting(probeId, 1);
 
             _sink.GetDiagnostics().Should().BeEmpty();
             poller.GetBoundedProbes().Should().BeEmpty();
@@ -782,7 +782,7 @@ namespace Datadog.Trace.Tests.Debugger
             poller.UpdateProbe(probeId, new FetchProbeStatus(probeId, 2));
             _sink.AddProbeStatus(probeId, Status.INSTALLED, probeVersion: 2);
 
-            poller.TryMarkEmitting(probeId, 1);
+            poller.MarkEmitting(probeId, 1);
 
             _sink.GetDiagnostics().Should().Equal([new ProbeStatus(nameof(ProbeStatusSinkTests), probeId, Status.INSTALLED, probeVersion: 2)]);
         }
