@@ -276,3 +276,60 @@ The comparison dashboard and JSON are created once per baseline in the
 candidate directory. Use a new `-OutputPath` ending in `.html` to repeat a
 comparison. Medians and signed changes are descriptive, not a decision to
 keep a candidate. Schema 4 process durations are never fixed-work times.
+
+## M5: offline repeat-control screen
+
+**Inconclusive.** There are no measured noise floors, calibrated host limits
+or verified speedups here. Start, Build and Stop remain legacy; keep immediate
+traversal. No change to callbacks, limits or defaults.
+
+After release, pass the M1 `P` labels of one predeclared series, including
+failed attempts, in block order. Use the original results root and host
+traces. The offline scripts do not launch a workload or ask for permission.
+Run tests and analysis under shared access:
+
+```powershell
+.\Invoke-Laptop.ps1 -Executable "$PSHOME\pwsh.exe" -Arguments @('-NoProfile', '-File', "$PWD\Test-ControlNoise.ps1", '-Scratch', $scratch)
+```
+
+In a shared PowerShell job, with `$labels` an array of `rc-m1-P-…` labels:
+
+```powershell
+.\Measure-ControlNoise.ps1 -PreviousLabels $labels -Root $resultsRoot -OutputPath $newJsonPath
+```
+
+- Only W8, W11 and W12 schema 5 fixed batches with forced full walks.
+  All slots must use **one identical diagnostic binary** for this A/A check.
+  P and C are the two repeated series. B0 and optional B0m are additional
+  gate slots here, **not** evidence for the pinned original or its overhead.
+  The original has no M3 diagnostics. Retain its separate W0 recordings as
+  described in [Measurements.md](Measurements.md).
+- The report maps `rc-m5-` trial labels to raw labels and SHA-256 hashes
+  without moving the inputs or overwriting a report. M1 validates all peers
+  and the original reservation. Inspect `Excluded` even on success. A bad
+  peer excludes its whole block. Repeated reservations, repeated usable seeds
+  or mixed cells stop analysis. Keep the raw traces and failures. Verify
+  hardware, toolchain, binary provenance, workload shape and idle calibration
+  independently; the recorded commit identifies the driver checkout.
+- Use the signed C−P difference per block. Percent is relative to P and
+  unavailable for zero P. At five or more independent pairs, `Noise` gives
+  the median, MAD about that median, maximum and nearest-rank 95% percentile
+  interval of the median (2,000 paired bootstrap resamples, seed 17193).
+  `MedianAbsoluteDelta` estimates typical absolute repeat noise in the
+  metric's units. Missing pairs suppress that metric. Repeat promising or
+  uncertain cells to at least 15 blocks. Never treat this screen as acceptance.
+- CPU covers the process; wall and throughput use the fixed batch only.
+  Observer wall and wrapper CPU are separate. First dump and per-process
+  median of later dumps stay separate. Suspension totals and maxima cover
+  diagnostic dump pauses only, not independent runtime measurements. Tracked
+  components are simultaneous at the tracked peak, not a complete allocation
+  peak. Last-minus-first cleanup samples are signed bytes, not leak rates.
+  Keep actual live counts and losses per dump. Output parity remains unknown.
+
+Still unverified: all live workloads and profiles, off/histogram controls,
+observer cost, W0/W3 order on Windows and Linux (.NET 6/8/9/10; 11 exploratory),
+and same-snapshot validation. The older `TraversalAmplification` divides by
+heap objects, **not** unique expanded scannable objects. Do not use it for
+the W2/W3 >20× check. That requires counting addresses only inside a valid
+full-dump validation walk, retaining no raw addresses after GC, and comparing
+independent walks with equal metadata and ordered roots.
