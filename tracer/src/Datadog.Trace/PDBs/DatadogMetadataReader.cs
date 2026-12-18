@@ -746,6 +746,8 @@ namespace Datadog.Trace.Pdb
                     return default;
                 }
 
+                MethodDebugInformation methodDebugInformation = PdbReader.GetMethodDebugInformation(methodHandle.ToDebugInformationHandle());
+                cdiAsyncAndClosure.StateMachineKickoffMethodToken = MetadataTokens.GetToken(methodDebugInformation.GetStateMachineKickoffMethod());
                 foreach (var handle in PdbReader.GetCustomDebugInformation(methodHandle))
                 {
                     if (handle.IsNil)
@@ -769,8 +771,6 @@ namespace Datadog.Trace.Pdb
                     {
                         // https://github.com/dotnet/runtime/blob/main/docs/design/specs/PortablePdb-Metadata.md#state-machine-hoisted-local-scopes-c--vb-compilers
                         cdiAsyncAndClosure.StateMachineHoistedLocal = true;
-                        MethodDebugInformation methodDebugInformation = PdbReader.GetMethodDebugInformation(methodHandle.ToDebugInformationHandle());
-                        cdiAsyncAndClosure.StateMachineKickoffMethodToken = MetadataTokens.GetToken(methodDebugInformation.GetStateMachineKickoffMethod());
                     }
                 }
             }

@@ -262,10 +262,20 @@ public class SymbolExtractorTest
 #endif
     }
 
-    [SkippableFact]
+    [SkippableTheory]
     [Trait("Category", "LinuxUnsupported")]
-    private void IteratorScopeIncludesFinallyBlockLines()
+    [InlineData(typeof(IteratorSamples.IteratorWithTryFinally), nameof(IteratorSamples.IteratorWithTryFinally.Numbers), "15-15,17-17,20-20,22-22,24-24,27-29,32-34")]
+    [InlineData(typeof(IteratorSamples.IteratorWithoutHoistedLocals), nameof(IteratorSamples.IteratorWithoutHoistedLocals.Twice), "17-19")]
+#if NETCOREAPP3_0_OR_GREATER
+    [InlineData(typeof(IteratorSamples.IteratorWithoutHoistedLocals), nameof(IteratorSamples.IteratorWithoutHoistedLocals.TwiceAsync), "24-27")]
+#endif
+    private void IteratorScopeHasInjectibleLines(Type type, string iteratorName, string expectedLines)
     {
+#if DEBUG || NETFRAMEWORK
+        _ = type;
+        _ = iteratorName;
+        _ = expectedLines;
+#endif
 #if DEBUG
         throw new SkipException("This test requires RELEASE mode and will always fail in DEBUG mode");
 #elif NETFRAMEWORK
@@ -276,21 +286,12 @@ public class SymbolExtractorTest
             throw new SkipException("PDB test only on windows");
         }
 
-        var type = typeof(IteratorSamples.IteratorWithTryFinally);
         var root = GetSymbols(Assembly.GetAssembly(type), type.FullName);
-        var classScope = root.Scopes.Single().Scopes.Single();
-        var numbersMethod = classScope.Scopes.Single(s => s.ScopeType == ScopeType.Method && s.Name == nameof(IteratorSamples.IteratorWithTryFinally.Numbers));
-        var iteratorScope = numbersMethod.Scopes.Single(s => s.ScopeType == ScopeType.Closure && s.Name == nameof(IteratorSamples.IteratorWithTryFinally.Numbers));
+        var iteratorMethod = root.Scopes.Single().Scopes.Single().Scopes.Single(s => s.ScopeType == ScopeType.Method && s.Name == iteratorName);
+        var iteratorScope = iteratorMethod.Scopes.Single(s => s.ScopeType == ScopeType.Closure && s.Name == iteratorName);
 
-        // Lines 27-28 and 32-33, the finally blocks, are only in the <>m__Finally methods
-        iteratorScope.InjectibleLines.Should().Equal(
-            new LineRange { Start = 15, End = 15 },
-            new LineRange { Start = 17, End = 17 },
-            new LineRange { Start = 20, End = 20 },
-            new LineRange { Start = 22, End = 22 },
-            new LineRange { Start = 24, End = 24 },
-            new LineRange { Start = 27, End = 29 },
-            new LineRange { Start = 32, End = 34 });
+        // The finally blocks of Numbers, lines 27-28 and 32-33, are only in its <>m__Finally methods
+        string.Join(",", iteratorScope.InjectibleLines.Select(r => $"{r.Start}-{r.End}")).Should().Be(expectedLines);
 #endif
     }
 
