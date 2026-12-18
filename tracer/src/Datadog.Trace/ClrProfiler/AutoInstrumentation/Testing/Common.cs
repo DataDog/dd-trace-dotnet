@@ -193,7 +193,12 @@ internal static class Common
 
         if (!skippableFeature.CanSkipWithCoverageBackfill(skippableTest, moduleName, out var reason))
         {
-            Log.Debug("Common: Test cannot be skipped because coverage backfill is required but unsafe: {Reason}", reason);
+            if (!string.Equals(reason, skippableFeature.CoverageBackfillUnsupportedReason, StringComparison.Ordinal) &&
+                !string.Equals(reason, TestOptimizationSkippableFeature.NoUsableCoverageMapReason, StringComparison.Ordinal))
+            {
+                Log.Debug("Common: Test cannot be skipped because coverage backfill is required but unsafe: {Reason}", reason);
+            }
+
             return false;
         }
 
