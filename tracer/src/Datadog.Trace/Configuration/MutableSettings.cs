@@ -818,14 +818,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
                                   .WithKeys(ConfigurationKeys.LogsInjectionEnabled)
                                   .AsBool(defaultValue: true);
 
-        // An OTEL_RESOURCE_ATTRIBUTES value with a malformed member is discarded entirely,
-        // and the problem description is reported through the invalid OpenTelemetry configuration path
-        string? otelTagsProblems = null;
-        var otelTags = config
-                      .WithKeys(ConfigurationKeys.OpenTelemetry.ResourceAttributes)
-                      .GetAsClassResult<IDictionary<string, string>>(
-                           converter: value => OpenTelemetryConfigurationHelpers.ParseResourceAttributes(value, out otelTagsProblems));
-        var otelTagsOverrideHandler = errorLog.WithInvalidConfigurationProblems(() => otelTagsProblems);
+        var otelTags = GetOtelResourceAttributes(in config, errorLog, out var otelTagsOverrideHandler);
 
         Dictionary<string, string>? globalTags;
         if (tracerSettings.ExperimentalFeaturesEnabled.Contains("DD_TAGS"))
@@ -1116,6 +1109,27 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
             new ConfigurationTelemetry(),
             new OverrideErrorLog(),
             tracerSettings);
+
+    // An OTEL_RESOURCE_ATTRIBUTES value with a malformed member is discarded entirely,
+    // and the problem description is reported through the invalid OpenTelemetry configuration path.
+    // This is a separate method so that the closure is only created here, and the problem-reporting handler
+    // is only created when the variable is set.
+    private static ConfigurationBuilder.ClassConfigurationResultWithKey<IDictionary<string, string>> GetOtelResourceAttributes(
+        in ConfigurationBuilder config,
+        OverrideErrorLog errorLog,
+        out IConfigurationOverrideHandler overrideHandler)
+    {
+        string? problems = null;
+        var otelTags = config
+                      .WithKeys(ConfigurationKeys.OpenTelemetry.ResourceAttributes)
+                      .GetAsClassResult<IDictionary<string, string>>(
+                           converter: value => OpenTelemetryConfigurationHelpers.ParseResourceAttributes(value, out problems));
+
+        overrideHandler = otelTags.ConfigurationResult.IsPresent
+                              ? errorLog.WithInvalidConfigurationProblems(() => problems)
+                              : errorLog;
+        return otelTags;
+    }
 
     private static ConfigurationBuilder.ClassConfigurationResultWithKey<IDictionary<string, string>> RemapOtelTags(
         in ConfigurationBuilder.ClassConfigurationResultWithKey<IDictionary<string, string>> original)
