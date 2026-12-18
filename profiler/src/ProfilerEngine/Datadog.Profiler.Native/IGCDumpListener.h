@@ -4,6 +4,8 @@
 #pragma once
 
 #include "cor.h"
+#include "ReferenceChainDiagnostics.h"
+#include <memory>
 
 #pragma pack(1)
 
@@ -104,6 +106,16 @@ struct GCBulkRootStaticVarPayload
 class IGCDumpListener
 {
 public:
+    virtual std::shared_ptr<ReferenceChainDiagnostics::Recorder> GetDiagnosticRecorder() const { return nullptr; }
+
+    virtual void OnDiagnosticRestart(int32_t number, std::optional<ReferenceChainDiagnostics::Pause> pause)
+    {
+    }
+
+    virtual void OnDiagnosticStaticBatch()
+    {
+    }
+
     virtual void OnBulkNodes(
         uint32_t Index,
         uint32_t Count,

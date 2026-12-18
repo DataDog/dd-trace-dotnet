@@ -260,6 +260,8 @@
     <ClInclude Include="HeapSnapshotManager.h" />
     <ClInclude Include="SnapshotCooldown.h" />
     <ClInclude Include="IGCDumpListener.h" />
+    <ClInclude Include="ReferenceChainDiagnosticLog.h" />
+    <ClInclude Include="ReferenceChainDiagnostics.h" />
     <ClInclude Include="ReferenceChainTraverser.h" />
     <ClInclude Include="ReferenceChainTypes.h" />
     <ClInclude Include="TypeReferenceTree.h" />

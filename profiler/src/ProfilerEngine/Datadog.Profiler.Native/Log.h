@@ -44,9 +44,9 @@ public:
         return Instance->IsDebugEnabled();
     }
 
-    static void EnableDebug()
+    static void SetDebugEnabled(bool enabled)
     {
-        Instance->EnableDebug(true);
+        Instance->EnableDebug(enabled);
     }
 
     template <typename... Args>

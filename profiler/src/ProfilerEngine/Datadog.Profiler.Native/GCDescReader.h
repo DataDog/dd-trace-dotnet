@@ -190,13 +190,20 @@ inline bool LooksLikeValidSeriesCount(ptrdiff_t count, SIZE_T objectSize)
 // ============================================================================
 
 
+// A separate observer counts successful slot reads (including nulls) without
+// adding a counter check to the normal scanner's inner loop.
+struct IgnoreSlot
+{
+    void operator()() const {}
+};
+
 // Enumerate all GC references in a non-array object (positive series count).
 // objectAddress: the ObjectID (points to the MethodTable pointer at offset 0).
 // objectSize: from GetObjectSize2 (needed for the size decoding).
 // callback: invoked for each non-null reference found, with
 // (slotAddress, refAddress, offsetFromObject).
-template <typename TCallback>
-inline void EnumerateObjectRefs(ClassID classID, uintptr_t objectAddress, SIZE_T objectSize, TCallback&& callback)
+template <typename TCallback, typename TOnSlot = IgnoreSlot>
+inline void EnumerateObjectRefs(ClassID classID, uintptr_t objectAddress, SIZE_T objectSize, TCallback&& callback, TOnSlot onSlot = {})
 {
     auto* mt = reinterpret_cast<const ptrdiff_t*>(classID);
     ptrdiff_t seriesCount = mt[-1];
@@ -243,6 +250,7 @@ inline void EnumerateObjectRefs(ClassID classID, uintptr_t objectAddress, SIZE_T
         {
             auto* slot = rangeStart + j;
             uintptr_t refValue = *slot;
+            onSlot();
             if (refValue != 0)
             {
                 ULONG refOffset = static_cast<ULONG>(s.offset + j * sizeof(void*));
@@ -258,8 +266,8 @@ inline void EnumerateObjectRefs(ClassID classID, uintptr_t objectAddress, SIZE_T
 //   totalElements: number of elements in the array.
 //   callback: invoked for each non-null reference found, with
 //             (slotAddress, refAddress, offsetFromObject).
-template <typename TCallback>
-inline void EnumerateVTArrayRefs(ClassID arrayClassID, uintptr_t arrayAddress, uint64_t totalElements, TCallback&& callback)
+template <typename TCallback, typename TOnSlot = IgnoreSlot>
+inline void EnumerateVTArrayRefs(ClassID arrayClassID, uintptr_t arrayAddress, uint64_t totalElements, TCallback&& callback, TOnSlot onSlot = {})
 {
     auto* mt = reinterpret_cast<const ptrdiff_t*>(arrayClassID);
     ptrdiff_t seriesCount = mt[-1];
@@ -307,6 +315,7 @@ inline void EnumerateVTArrayRefs(ClassID arrayClassID, uintptr_t arrayAddress, u
             {
                 auto* slot = cur;
                 uintptr_t refValue = *cur;
+                onSlot();
                 if (refValue != 0)
                 {
                     ULONG refOffset = static_cast<ULONG>(

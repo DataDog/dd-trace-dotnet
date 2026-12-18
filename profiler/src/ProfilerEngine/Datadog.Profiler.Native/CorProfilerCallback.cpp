@@ -9,6 +9,7 @@
 #include "CorProfilerCallback.h"
 
 #include <inttypes.h>
+#include <optional>
 
 #ifdef _WINDOWS
 #include <VersionHelpers.h>
@@ -1201,6 +1202,13 @@ void CorProfilerCallback::DisposeInternal()
             DisposeServices();
         }
 
+        // Drain the writer after the final export, not during library unload.
+        // Keep the queue alive with the parser in case EventPipe failed to stop.
+        if (_pEventPipeEventsManager != nullptr)
+        {
+            _pEventPipeEventsManager->StopDiagnosticWriter();
+        }
+
         ICorProfilerInfo9* pCorProfilerInfoCodeCache = _pCorProfilerInfoCodeCache;
         if (pCorProfilerInfoCodeCache != nullptr)
         {
@@ -1541,7 +1549,7 @@ void CorProfilerCallback::ConfigureDebugLog()
 
     if (enabled)
     {
-        Log::EnableDebug();
+        Log::SetDebugEnabled(true);
     }
 }
 
@@ -3017,7 +3025,25 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::EventPipeEventDelivered(EVENTPIPE
                                                                        ULONG numStackFrames,
                                                                        UINT_PTR stackFrames[])
 {
-    if (_pEventPipeEventsManager != nullptr && _pSsiManager->IsProfilerStarted())
+    if (_pEventPipeEventsManager == nullptr)
+    {
+        return S_OK;
+    }
+
+    // Diagnostic events can call the heap snapshot listener even outside an
+    // active dump. Protect it through dispatch if EventPipe fails to stop,
+    // without acquiring the engine lock on the normal, diagnostics-off path.
+    std::optional<EngineActiveGuard> diagnosticGuard;
+    if (_pEventPipeEventsManager->HasDiagnostics())
+    {
+        diagnosticGuard.emplace(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
+        if (!diagnosticGuard->IsActive())
+        {
+            return S_OK;
+        }
+    }
+
+    if (_pSsiManager->IsProfilerStarted())
     {
         _pEventPipeEventsManager->ParseEvent(
             provider,
