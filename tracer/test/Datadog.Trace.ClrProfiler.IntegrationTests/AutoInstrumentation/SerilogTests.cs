@@ -81,19 +81,19 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             await DirectlyShipsLogsBase(packageVersion, loadFromConfig, enable128BitInjection);
         }
 
-#if NETFRAMEWORK
         [SkippableTheory]
         [CombinatorialOrPairwiseData]
         [Trait("Category", "EndToEnd")]
         [Trait("RunOnWindows", "True")]
         [Trait("SupportsInstrumentationVerification", "True")]
         public async Task InjectsLogsWhenEnabled_Pre_2_12_0(
-            [PackageVersionData(nameof(PackageVersions.Serilog), maxInclusive: "2.11.*")] string packageVersion,
+            [PackageVersionData(nameof(PackageVersions.Serilog), allowEmpty: true, maxInclusive: "2.11.*")] string packageVersion,
             bool enableLogShipping,
             bool enable128BitInjection)
         {
             // loadFromConfig = true and false are covered in 2.12.0 and later
             // loadFromConfig = false needs to be covered for anything below 2.12.0 - that is what this does
+            SkipIfNoLegacySample(packageVersion);
             await InjectsLogsWhenEnabledBase(packageVersion, enableLogShipping, loadFromConfig: false, enable128BitInjection);
         }
 
@@ -103,10 +103,11 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         [Trait("RunOnWindows", "True")]
         [Trait("SupportsInstrumentationVerification", "True")]
         public async Task DoesNotInjectLogsWhenDisabled_Pre_2_12_0(
-            [PackageVersionData(nameof(PackageVersions.Serilog), maxInclusive: "2.11.*")] string packageVersion,
+            [PackageVersionData(nameof(PackageVersions.Serilog), allowEmpty: true, maxInclusive: "2.11.*")] string packageVersion,
             bool enableLogShipping,
             bool enable128BitInjection)
         {
+            SkipIfNoLegacySample(packageVersion);
             await DoesNotInjectLogsWhenDisabledBase(packageVersion, enableLogShipping, loadFromConfig: false, enable128BitInjection);
         }
 
@@ -116,12 +117,18 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         [Trait("RunOnWindows", "True")]
         [Trait("SupportsInstrumentationVerification", "True")]
         public async Task DirectlyShipsLogs_Pre_2_12_0(
-            [PackageVersionData(nameof(PackageVersions.Serilog), maxInclusive: "2.11.*")] string packageVersion,
+            [PackageVersionData(nameof(PackageVersions.Serilog), allowEmpty: true, maxInclusive: "2.11.*")] string packageVersion,
             bool enable128BitInjection)
         {
+            SkipIfNoLegacySample(packageVersion);
             await DirectlyShipsLogsBase(packageVersion, loadFromConfig: false, enable128BitInjection);
         }
-#endif
+
+        private void SkipIfNoLegacySample(string packageVersion)
+        {
+            Skip.If(packageVersion is null, "The selected package matrix has no Serilog versions in the legacy theory range.");
+            Skip.If(packageVersion == string.Empty && EnvironmentHelper.IsCoreClr(), "The default Serilog sample for modern .NET is covered by the newer-version theories.");
+        }
 
         private async Task InjectsLogsWhenEnabledBase(string packageVersion, bool enableLogShipping, bool loadFromConfig, bool enable128BitInjection)
         {
