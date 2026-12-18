@@ -189,9 +189,8 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AspNet
                             // set the resource name in the HttpContext so TracingHttpModule can update root span
                             httpContext.Items[SharedItems.HttpContextPropagatedResourceNameKey] = resourceName;
                             existingServerSpan.ResourceName = resourceName;
-                            HttpSemanticConventions.SetHttpRoute(existingServerSpan, routeUrl);
-
-                            if (!string.IsNullOrEmpty(routeUrl))
+                            // The normalized route must describe the same route as http.route, which keeps the first route
+                            if (HttpSemanticConventions.SetHttpRoute(existingServerSpan, routeUrl))
                             {
                                 AspNetRouteTemplate.SetTag(Security.Instance, existingServerSpan, routeUrl, routeValues, httpContext.Request);
                             }
