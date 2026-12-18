@@ -207,12 +207,16 @@ namespace Datadog.Trace.OpenTelemetry
         /// </summary>
         /// <param name="span">The HTTP server span</param>
         /// <param name="route">The matched route template</param>
-        internal static void SetHttpRoute(Span span, string? route)
+        /// <returns>Whether "http.route" was set to <paramref name="route"/></returns>
+        internal static bool SetHttpRoute(Span span, string? route)
         {
             if (!StringUtil.IsNullOrEmpty(route) && StringUtil.IsNullOrEmpty(span.Tags.GetTag(Trace.Tags.HttpRoute)))
             {
                 span.Tags.SetTag(Trace.Tags.HttpRoute, route);
+                return true;
             }
+
+            return false;
         }
 
         /// <summary>
