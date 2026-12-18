@@ -16,8 +16,8 @@ using Xunit.Abstractions;
 namespace Datadog.Profiler.IntegrationTests.AsyncStacks
 {
     // Checks that sampled stacks are correct through compiler-generated state machines and .NET 11
-    // runtime-async frames: names resolve to the async bodies, walks reach the dispatch or harness frames,
-    // and every sampled stack agrees with the live StackTrace the app captured at the same marker.
+    // runtime-async frames. For each marker, a sampled walk must reach the dispatch or harness frames,
+    // resolve the async bodies by name, and agree with the live StackTrace the app captured at the marker.
     // Scenario 34 has more cases (continuation inlining, faults, WhenAll). They characterize runtime
     // scheduling rather than the profiler, so they stay in the demo and are not checked here.
     public class AsyncStacksTest(ITestOutputHelper output)
@@ -27,11 +27,9 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         private const string ScenarioType = AppModule + ".AsyncStackScenarios";
         private const string CopyBodyPrefix = "<CopyToAsync>g__Core|";
 
-        // Sampling is statistical and a slow agent can miss a short marker in every pass.
-        // Run the workload again only when a case was not sampled at all; a wrong stack fails at once.
+        // Sampling is statistical and a slow agent can miss a short marker in every pass. Run the
+        // workload again while a marker has no matching complete walk; a complete but wrong walk fails at once.
         private const int MaxRuns = 3;
-
-        private static readonly string[] CheckedCases = ["sync", "completed", "gated", "timer", "socket", "task", "copy", "nested-copy"];
 
         [TestAppFact(TestApplication.Computer01, TestFramework.Net10)]
         public void CapturesPhysicalAsyncStacksWithCompilerAsync(TestAppContext app) =>
@@ -44,27 +42,41 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         private void CheckPhysicalAsyncStacks(TestAppContext app, bool runtimeAsync)
         {
             var expected = ExpectedMarkers(runtimeAsync);
-            var uncovered = new HashSet<string>(CheckedCases);
-            for (int run = 1; run <= MaxRuns && uncovered.Count > 0; run++)
+            var cases = expected.Select(item => item.Case).Distinct().ToArray();
+            var cpuCovered = new HashSet<string>();
+            var wallCovered = new HashSet<string>();
+            string[] uncovered = [];
+            for (int run = 1; run <= MaxRuns; run++)
             {
-                uncovered.ExceptWith(RunWorkload(app, runtimeAsync, expected));
-                if (uncovered.Count > 0)
+                RunWorkload(app, runtimeAsync, cases, expected, cpuCovered, wallCovered);
+                uncovered = expected.Select(item => item.Marker).Where(marker => !IsCovered(marker)).ToArray();
+                if (uncovered.Length == 0)
                 {
-                    output.WriteLine($"Run {run} of {MaxRuns}: no CPU or wall time sample covered [{string.Join(", ", uncovered)}].");
+                    break;
                 }
+
+                output.WriteLine($"Run {run} of {MaxRuns}: no matching complete walk yet for [{string.Join(", ", uncovered)}] (CPU: [{string.Join(", ", cpuCovered)}], wall time: [{string.Join(", ", wallCovered)}]).");
             }
 
-            uncovered.Should().BeEmpty("each checked case should be sampled at least once in {0} runs", MaxRuns);
+            uncovered.Should().BeEmpty("after {0} runs", MaxRuns);
+
+            // On Linux the CPU sampler walks from its own signal handler, so both walkers must match.
+            // On Windows both samplers share the same suspend-and-walk path, so either one is enough.
+            bool IsCovered(string marker) =>
+                OperatingSystem.IsWindows()
+                    ? cpuCovered.Contains(marker) || wallCovered.Contains(marker)
+                    : cpuCovered.Contains(marker) && wallCovered.Contains(marker);
         }
 
-        // Returns the cases for which at least one sampler captured a complete, matching stack.
-        private HashSet<string> RunWorkload(TestAppContext app, bool runtimeAsync, ExpectedMarker[] expected)
+        // Adds each marker to the set of every sampler that captured a matching complete walk for it.
+        private void RunWorkload(TestAppContext app, bool runtimeAsync, string[] cases, ExpectedMarker[] expected, HashSet<string> cpuCovered, HashSet<string> wallCovered)
         {
-            var runner = new TestApplicationRunner(app, output, $"--scenario 34 --async-case {string.Join(",", CheckedCases)} --dump-async-stacks")
+            var runner = new TestApplicationRunner(app, output, $"--scenario 34 --async-case {string.Join(",", cases)} --dump-async-stacks")
             {
                 UseTestRuntime = true,
-                // Always finish the first pass for the live stacks. Give the x86 CLR walker more passes.
-                Iterations = Environment.Is64BitProcess ? 4 : 7,
+                // Always finish the first pass for the live stacks. Windows samples each ~83 ms marker
+                // only about once per pass, so give it more passes than Linux.
+                Iterations = OperatingSystem.IsWindows() ? 8 : 4,
                 MaxTestRunDuration = TimeSpan.FromMinutes(2),
             };
             runner.Environment.EnableOnly(ProfilerFeature.WallTime, ProfilerFeature.Cpu);
@@ -79,7 +91,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                          .And.Contain($"Async workload: .NETCoreApp,Version=v{(runtimeAsync ? "11.0" : "10.0")}, CoreCLR 11.")
                          .And.Contain($"Computer01 runtime-async: {runtimeAsync}")
                          .And.Contain("Stream.CopyToAsync runtime-async: True");
-            foreach (var name in CheckedCases)
+            foreach (var name in cases)
             {
                 run.ProcessOutput.Should().Contain($"Async case completed: {name}{Environment.NewLine}")
                              .And.Contain($"Async case: {name}{Environment.NewLine}Async stack: ");
@@ -88,21 +100,20 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             var managedStacks = ReadManagedStacks(run.ProcessOutput);
             var cpuStacks = run.Profiles.WithNonZeroValue(ProfileValue.CpuTime).CallStacks;
             var wallStacks = run.Profiles.WithNonZeroValue(ProfileValue.WallTime).CallStacks;
-            var covered = new HashSet<string>();
             foreach (var (caseName, marker, callers) in expected)
             {
                 var managedFrames = ComparableManagedFrames(managedStacks, caseName, marker, runtimeAsync);
-                // Validate every sampler that saw the marker: a malformed complete stack fails the test.
-                // A walk that stops early is a sampling miss, and one sampler is enough for coverage.
-                var cpu = CheckSampledStack(cpuStacks, "CPU", caseName, marker, callers, managedFrames);
-                var wall = CheckSampledStack(wallStacks, "wall time", caseName, marker, callers, managedFrames);
-                if (cpu || wall)
+                // Validate every sampler that saw the marker, even when an earlier run already covered it.
+                if (CheckSampledStack(cpuStacks, "CPU", caseName, marker, callers, managedFrames))
                 {
-                    covered.Add(caseName);
+                    cpuCovered.Add(marker);
+                }
+
+                if (CheckSampledStack(wallStacks, "wall time", caseName, marker, callers, managedFrames))
+                {
+                    wallCovered.Add(marker);
                 }
             }
-
-            return covered;
         }
 
         private static ExpectedMarker[] ExpectedMarkers(bool runtimeAsync)
@@ -231,8 +242,9 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                    });
         }
 
-        // True when a complete stack containing the marker has the expected callers and the live frames in order.
-        // Fails the test when complete stacks contain the marker but none of them match.
+        // True when at least one complete walk containing the marker has the expected callers and the
+        // live frames in order. Fails the test when complete walks contain the marker but none of them match.
+        // A walk that stops early can't prove or disprove the callers, so it only counts as a sampling miss.
         private static bool CheckSampledStack(
             IReadOnlyList<StackTrace> stacks,
             string sampleType,
@@ -244,7 +256,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             var markerFrame = AppFrame(marker);
             foreach (var stack in stacks)
             {
-                if (IsCandidate(stack) && Matches(stack) && MatchesManagedFrames(stack))
+                if (IsCandidate(stack) && IsCompleteWalk(stack) && Matches(stack) && MatchesManagedFrames(stack))
                 {
                     return true;
                 }
