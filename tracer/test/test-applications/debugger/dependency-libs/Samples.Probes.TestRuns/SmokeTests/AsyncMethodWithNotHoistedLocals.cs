@@ -17,7 +17,7 @@ namespace Samples.Probes.TestRuns.SmokeTests
         public async Task<int> Foo(string value)
         {
             var result = value.Length > 10 ? "some value" : "some other value";
-            var otherValue = value + $" - {DateTime.Now.ToShortDateString()}";
+            var otherValue = value + $" - {value.Length}";
             Bar(result);
             Bar(otherValue);
             await Task.Delay(20);
