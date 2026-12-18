@@ -92,8 +92,8 @@ internal static class InstrumentationSupport
         => runtime.Major >= 5 || (runtime.Major == 3 && IsAspNetCore(assembly)) ? new Version(runtime.Major, runtime.Minor, 0) : null;
 
     /// <summary>
-    /// Gets the test classes whose CI runs are evidence for an integration that has no package
-    /// version matrix, such as runtime-provided assemblies and packages pinned by a sample.
+    /// Gets the test classes whose CI runs provide evidence for runtime-provided assemblies
+    /// or packages pinned by a sample.
     /// The matrices for an integration count as evidence too.
     /// </summary>
     public static string[] GetTestClasses(string integration) => integration switch
@@ -107,6 +107,7 @@ internal static class InstrumentationSupport
         ],
         "AspNetMvc" => ["AspNetMvc4Tests", "AspNetMvc5Tests"],
         "AspNetWebApi2" => ["AspNetWebApi2Tests", "OwinIisWebApi2Tests", "OwinWebApi2Tests"],
+        "GraphQL" => ["GraphQL2Tests", "GraphQL3Tests"],
         // Hangfire's tests don't consume its matrix, so they run the sample's default version.
         "Hangfire" => ["HangfireTests"],
         "HttpMessageHandler" => ["HttpMessageHandlerTests"],
