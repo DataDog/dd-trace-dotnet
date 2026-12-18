@@ -79,6 +79,7 @@
       "tracer\\test\\test-applications\\integrations\\Samples.AspNetCoreRazorPages\\Samples.AspNetCoreRazorPages.csproj",
       "tracer\\test\\test-applications\\integrations\\Samples.AWS.DynamoDBv2\\Samples.AWS.DynamoDBv2.csproj",
       "tracer\\test\\test-applications\\integrations\\Samples.AWS.EventBridge\\Samples.AWS.EventBridge.csproj",
+      "tracer\\test\\test-applications\\integrations\\Samples.AWS.EventBridgeV2\\Samples.AWS.EventBridgeV2.csproj",
       "tracer\\test\\test-applications\\integrations\\Samples.AWS.Kinesis\\Samples.AWS.Kinesis.csproj",
       "tracer\\test\\test-applications\\integrations\\Samples.AWS.Lambda\\Samples.AWS.Lambda.csproj",
       "tracer\\test\\test-applications\\integrations\\Samples.AWS.S3\\Samples.AWS.S3.csproj",
