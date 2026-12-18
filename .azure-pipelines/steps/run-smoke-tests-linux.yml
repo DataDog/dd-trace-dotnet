@@ -6,13 +6,24 @@ parameters:
     type: object
     default: []
 
+  # Skip the test job, and report the stage as skipped, when generate_variables reduced the matrix.
+  # The stage must define the RunFullMatrix and stageStatusDescription variables.
+  - name: skipWhenReducedMatrix
+    type: boolean
+    default: false
+
 jobs:
 - template: update-github-status-jobs.yml
   parameters:
     jobs: [test]
+    ${{ if parameters.skipWhenReducedMatrix }}:
+      allowSkipped: true
+      successDescription: $(stageStatusDescription)
 
 - job: test
   timeoutInMinutes: 20
+  ${{ if parameters.skipWhenReducedMatrix }}:
+    condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, true), ne(variables.RunFullMatrix, 'False')))
   variables:
     targetShaId: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.sha']]
     targetBranch: $[ stageDependencies.merge_commit_id.fetch.outputs['set_sha.branch']]
