@@ -98,14 +98,14 @@ public class ProbeProcessorTests
         var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
         var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
 
-        ProcessEntryStart(processor, snapshotCreator, in probeData, method).Should().BeTrue();
-        ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeTrue();
+        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
+        Assert.True(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
 
         var snapshot = JObject.Parse(FinalizeMethodSnapshot(snapshotCreator, "probe-id", method));
 
-        snapshot.SelectToken("debugger.snapshot.evaluationErrors").Should().ContainSingle().Which.Value<string>("expr").Should().Be("this.undefined");
-        CapturesContainData(snapshot.SelectToken("debugger.snapshot.captures")).Should().BeFalse();
-        snapshot.SelectToken("debugger.snapshot.stack").Should().NotBeNull();
+        Assert.Equal("this.undefined", Assert.Single(snapshot.SelectToken("debugger.snapshot.evaluationErrors")!).Value<string>("expr"));
+        Assert.False(CapturesContainData(snapshot.SelectToken("debugger.snapshot.captures")));
+        Assert.NotNull(snapshot.SelectToken("debugger.snapshot.stack"));
     }
 
     [Fact]
@@ -225,8 +225,9 @@ public class ProbeProcessorTests
         var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
 
         var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
-        ProcessEntryStart(processor, snapshotCreator, in probeData, method).Should().BeTrue();
-        ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeFalse();
+        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
+        Assert.False(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
+        Assert.Equal(0, sampler.SampleCalls);
     }
 
     [Fact]
@@ -263,12 +264,12 @@ public class ProbeProcessorTests
         var method = typeof(SampleTarget).GetMethod(nameof(SampleTarget.Execute))!;
 
         var snapshotCreator = CreateSnapshotCreator(processor, in probeData);
-        ProcessEntryStart(processor, snapshotCreator, in probeData, method).Should().BeTrue();
-        ProcessEntryEnd(processor, snapshotCreator, in probeData, method).Should().BeTrue();
-        sampler.SampleCalls.Should().Be(1);
+        Assert.True(ProcessEntryStart(processor, snapshotCreator, in probeData, method));
+        Assert.True(ProcessEntryEnd(processor, snapshotCreator, in probeData, method));
+        Assert.Equal(1, sampler.SampleCalls);
 
         var snapshot = JObject.Parse(FinalizeMethodSnapshot(snapshotCreator, probe.Id, method));
-        snapshot.Value<string>("message").Should().Be("value={redacted}");
+        Assert.Equal("value={redacted}", snapshot["message"]?.Value<string>());
     }
 
     [Fact]

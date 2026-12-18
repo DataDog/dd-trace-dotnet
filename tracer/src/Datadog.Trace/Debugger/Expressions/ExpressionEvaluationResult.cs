@@ -34,8 +34,6 @@ internal ref struct ExpressionEvaluationResult
 
     internal readonly bool HasError => Errors is { Count: > 0 };
 
-    internal readonly bool HasNonRedactionError => Errors?.Exists(static error => !error.IsRedaction) == true;
-
     internal readonly bool HasCaptureExpressions => CaptureExpressionCount > 0;
 
     internal readonly bool IsNull()
