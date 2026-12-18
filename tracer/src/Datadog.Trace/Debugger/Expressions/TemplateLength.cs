@@ -59,12 +59,12 @@ internal static class TemplateLength
     /// </summary>
     internal static string? Truncate(string? value)
     {
-        return value is null || value.Length <= MaxLength ? value : value.Substring(0, CutLength(value, MaxLength));
-    }
+        if (value is null || value.Length <= MaxLength)
+        {
+            return value;
+        }
 
-    // Don't split a surrogate pair.
-    private static int CutLength(string value, int length)
-    {
-        return char.IsHighSurrogate(value[length - 1]) ? length - 1 : length;
+        // Don't split a surrogate pair.
+        return value.Substring(0, char.IsHighSurrogate(value[MaxLength - 1]) ? MaxLength - 1 : MaxLength);
     }
 }

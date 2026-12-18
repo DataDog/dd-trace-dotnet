@@ -3236,6 +3236,7 @@ namespace Datadog.Trace.Tests.Debugger
 
         [Theory]
         [InlineData("bc", 0, "b")]
+        [InlineData("bc", 1, "b")] // The value fills the cap, so the cut falls on the literal after it.
         [InlineData("😀", 0, "")] // The cap falls inside the surrogate pair, so the whole pair is dropped.
         [InlineData("😀", 1, "")] // The pair is split across two segments at the cap, so the whole pair is dropped too.
         public void ProbeExpressionEvaluator_Template_CutsALongValueAtTheCap(string tail, int tailCharsInNextSegment, string keptTail)
@@ -3245,29 +3246,10 @@ namespace Datadog.Trace.Tests.Debugger
             var scopeMembers = CreateScopeMembers();
             scopeMembers.AddMember(new ScopeMember("LongStringLocal", typeof(string), prefix + tail.Substring(0, valueEnd), ScopeMemberKind.Local));
             var evaluator = CreateEvaluator(
-                templates: [new DebuggerExpression(string.Empty, @"{""ref"":""LongStringLocal""}", null), new DebuggerExpression(null, null, tail.Substring(valueEnd) + " after")],
-                condition: null,
-                metric: null,
-                spanDecorations: null,
-                captureExpressions: null);
-
-            var result = evaluator.Evaluate(scopeMembers);
-
-            result.Template.Should().Be(prefix + keptTail + TemplateLength.TruncationMarker);
-            result.IsTemplateTruncated.Should().BeTrue();
-        }
-
-        [Fact]
-        public void ProbeExpressionEvaluator_Template_SkipsSegmentsAfterTheCapButReportsTheirParseErrors()
-        {
-            var fullLength = new string('a', TemplateLength.MaxLength);
-            var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("FullLengthLocal", typeof(string), fullLength, ScopeMemberKind.Local));
-            var evaluator = CreateEvaluator(
                 templates:
                 [
-                    new DebuggerExpression(string.Empty, @"{""ref"":""FullLengthLocal""}", null),
-                    new DebuggerExpression(null, null, " after"),
+                    new DebuggerExpression(string.Empty, @"{""ref"":""LongStringLocal""}", null),
+                    new DebuggerExpression(null, null, tail.Substring(valueEnd) + " after"),
                     new DebuggerExpression(string.Empty, @"{""ref"":""MissingLocal""}", null)
                 ],
                 condition: null,
@@ -3277,7 +3259,7 @@ namespace Datadog.Trace.Tests.Debugger
 
             var result = evaluator.Evaluate(scopeMembers);
 
-            result.Template.Should().Be(fullLength + TemplateLength.TruncationMarker);
+            result.Template.Should().Be(prefix + keptTail + TemplateLength.TruncationMarker);
             result.IsTemplateTruncated.Should().BeTrue();
             result.Errors.Should().ContainSingle().Which.Expression.Should().Contain("MissingLocal");
         }
