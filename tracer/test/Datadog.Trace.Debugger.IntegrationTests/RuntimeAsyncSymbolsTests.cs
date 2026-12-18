@@ -38,7 +38,7 @@ public class RuntimeAsyncSymbolsTests : TestHelper
     [Trait("RunOnWindows", "True")]
     public void RuntimeAsyncMethodIsAnnotatedAsync()
     {
-        var contextReference = CheckRuntimeAsyncBuild(Path.Combine(EnvironmentHelper.GetSampleApplicationOutputDirectory(), "Samples.Probes.TestRuns.dll"));
+        var contextReference = AssertAnnotatedAsyncInCollectibleContext(Path.Combine(EnvironmentHelper.GetSampleApplicationOutputDirectory(), "Samples.Probes.TestRuns.dll"));
         for (var i = 0; contextReference.IsAlive && i < 10; i++)
         {
             GC.Collect();
@@ -49,7 +49,7 @@ public class RuntimeAsyncSymbolsTests : TestHelper
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference CheckRuntimeAsyncBuild(string path)
+    private static WeakReference AssertAnnotatedAsyncInCollectibleContext(string path)
     {
         var context = new AssemblyLoadContext(nameof(RuntimeAsyncSymbolsTests), isCollectible: true);
         try
