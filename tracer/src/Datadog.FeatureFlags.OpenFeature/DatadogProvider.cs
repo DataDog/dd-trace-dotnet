@@ -35,6 +35,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     private static readonly FeatureFlagsSdk.EvaluationCallback EvaluateDeferred = FeatureFlagsSdk.EvaluateDeferred;
     private static Action? _onNewConfig = null;
     private readonly FeatureFlagsSdk.EvaluationCallback? _evaluate;
+    private readonly bool _experimentationOptOutImmediate;
     private readonly FeatureFlagsSdk.EvaluationCallback? _evaluateDeferred;
     private readonly Action _releaseFlagSelection;
 
@@ -102,6 +103,9 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
             throw new ArgumentNullException(nameof(options));
         }
 
+        // Resolved before the flag selection claim, so an unsupported mode leaves no claim behind.
+        _experimentationOptOutImmediate = ResolveExperimentationOptOutMode(options.ExperimentationOptOutMode);
+
         // Handed over at construction rather than at initialization, because an evaluation before
         // InitializeAsync also starts delivery. The lists are copied, so later changes have no effect.
         var selection = options.FlagSelection;
@@ -133,6 +137,41 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
 
     /// <summary> Gets a value indicating whether the Datadog's provider is instrumented and available  </summary>
     public static bool IsAvailable => FeatureFlagsSdk.IsAvailable();
+
+    [TestingOnly]
+    internal bool ExperimentationOptOutImmediate => _experimentationOptOutImmediate;
+
+    [TestingAndPrivateOnly]
+    internal static bool ResolveExperimentationOptOutMode(ExperimentationOptOutMode mode, string? configured = null)
+    {
+        switch (mode)
+        {
+            case ExperimentationOptOutMode.Disabled:
+                return false;
+            case ExperimentationOptOutMode.Immediate:
+                return true;
+            case ExperimentationOptOutMode.Default:
+                // Older tracers do not implement the configuration bridge. Honor the environment
+                // in that case so immediate mode cannot silently use their ordinary evaluator.
+                var value = (configured
+                          ?? FeatureFlagsSdk.GetExperimentationOptOutMode()
+                          ?? Environment.GetEnvironmentVariable("DD_FEATURE_FLAGS_EXPERIMENTATION_OPT_OUT_MODE")
+                          ?? "disabled").Trim();
+                if (value.Length == 0 || value.Equals("disabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                if (value.Equals("immediate", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                throw new ArgumentException("DD_FEATURE_FLAGS_EXPERIMENTATION_OPT_OUT_MODE must be disabled or immediate", nameof(mode));
+            default:
+                throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+    }
 
     /// <summary> Notifies when a new config is available </summary>
     /// <param name="onNewConfig"> Action to be called </param>
@@ -300,7 +339,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     public override Task<ResolutionDetails<bool>> ResolveBooleanValueAsync(string flagKey, bool defaultValue, EvaluationContext? context = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var res = FeatureFlagsSdk.Resolve<bool>(flagKey, Trace.FeatureFlags.ValueType.Boolean, defaultValue, context, Evaluator(), _evpHook, _deferExposures);
+        var res = FeatureFlagsSdk.Resolve<bool>(flagKey, Trace.FeatureFlags.ValueType.Boolean, defaultValue, context, Evaluator(), _evpHook, _deferExposures, _experimentationOptOutImmediate);
         return Task.FromResult(res);
     }
 
@@ -313,7 +352,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     public override Task<ResolutionDetails<double>> ResolveDoubleValueAsync(string flagKey, double defaultValue, EvaluationContext? context = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var res = FeatureFlagsSdk.Resolve<double>(flagKey, Trace.FeatureFlags.ValueType.Numeric, defaultValue, context, Evaluator(), _evpHook, _deferExposures);
+        var res = FeatureFlagsSdk.Resolve<double>(flagKey, Trace.FeatureFlags.ValueType.Numeric, defaultValue, context, Evaluator(), _evpHook, _deferExposures, _experimentationOptOutImmediate);
         return Task.FromResult(res);
     }
 
@@ -326,7 +365,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     public override Task<ResolutionDetails<int>> ResolveIntegerValueAsync(string flagKey, int defaultValue, EvaluationContext? context = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var res = FeatureFlagsSdk.Resolve<int>(flagKey, Trace.FeatureFlags.ValueType.Integer, defaultValue, context, Evaluator(), _evpHook, _deferExposures);
+        var res = FeatureFlagsSdk.Resolve<int>(flagKey, Trace.FeatureFlags.ValueType.Integer, defaultValue, context, Evaluator(), _evpHook, _deferExposures, _experimentationOptOutImmediate);
         return Task.FromResult(res);
     }
 
@@ -339,7 +378,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     public override Task<ResolutionDetails<string>> ResolveStringValueAsync(string flagKey, string defaultValue, EvaluationContext? context = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var res = FeatureFlagsSdk.Resolve<string>(flagKey, Trace.FeatureFlags.ValueType.String, defaultValue, context, Evaluator(), _evpHook, _deferExposures);
+        var res = FeatureFlagsSdk.Resolve<string>(flagKey, Trace.FeatureFlags.ValueType.String, defaultValue, context, Evaluator(), _evpHook, _deferExposures, _experimentationOptOutImmediate);
         return Task.FromResult(res);
     }
 
@@ -352,7 +391,7 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
     public override Task<ResolutionDetails<Value>> ResolveStructureValueAsync(string flagKey, Value defaultValue, EvaluationContext? context = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var res = FeatureFlagsSdk.Resolve<Value>(flagKey, Trace.FeatureFlags.ValueType.Json, defaultValue, context, Evaluator(), _evpHook, _deferExposures);
+        var res = FeatureFlagsSdk.Resolve<Value>(flagKey, Trace.FeatureFlags.ValueType.Json, defaultValue, context, Evaluator(), _evpHook, _deferExposures, _experimentationOptOutImmediate);
         return Task.FromResult(res);
     }
 
@@ -380,7 +419,11 @@ public sealed partial class DatadogProvider : global::OpenFeature.FeatureProvide
         }
     }
 
-    private FeatureFlagsSdk.EvaluationCallback? Evaluator() => _deferExposures ? _evaluateDeferred ?? EvaluateDeferred : _evaluate;
+    // Immediate opt-out has its own bridge, which also defers exposures, so it takes no callback.
+    private FeatureFlagsSdk.EvaluationCallback? Evaluator()
+        => _deferExposures
+               ? _evaluateDeferred ?? (_experimentationOptOutImmediate ? null : EvaluateDeferred)
+               : _evaluate;
 
     private IImmutableList<Hook> CreateProviderHooks()
     {

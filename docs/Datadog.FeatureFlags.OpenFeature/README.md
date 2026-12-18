@@ -271,6 +271,67 @@ exception behavior.
 These APIs report diagnostic `DDFF001`; suppress it explicitly to opt in. Older
 compilers may not enforce this diagnostic. Existing async calls require no opt-in.
 
+## Per-subject experimentation opt-out
+
+Set this environment variable before starting the application:
+
+```sh
+DD_FEATURE_FLAGS_EXPERIMENTATION_OPT_OUT_MODE=immediate
+```
+
+Pass each subject's stored opt-out time in its evaluation context:
+
+```csharp
+var provider = new DatadogProvider();
+await OpenFeature.Api.Instance.SetProviderAsync(provider);
+var client = OpenFeature.Api.Instance.GetClient();
+var context = EvaluationContext.Builder()
+    .SetTargetingKey("subject-123")
+    .Set("dd_experimentation_opt_out_at", "2026-10-19T12:00:00Z")
+    .Build();
+bool enabled = await client.GetBooleanValueAsync("new-checkout", false, context);
+```
+
+Supply an RFC3339 timestamp with an explicit timezone, as shown above. Validation
+uses the same parser as allocation `startAt` and `endAt` timestamps, preserving
+its accepted formats: date-only and timezone-less strings are also accepted.
+Opt-out does not impose stricter syntax than allocation timestamps.
+The default mode is `disabled`. In `immediate` mode, an accepted timestamp
+excludes the subject from allocations that record experiment exposures.
+Evaluation continues through ordinary feature allocations. If none match, the
+provider returns the application's default value.
+
+Omit the attribute for subjects who can participate. Null, malformed, and
+non-string values return the application's default with `InvalidContext`.
+A future timestamp takes effect immediately; it does not schedule exclusion.
+Disabled mode ignores the attribute.
+
+The provider resolves the mode at construction. An explicit
+`DatadogProviderOptions.ExperimentationOptOutMode` overrides central configuration
+and combines with the other provider options:
+
+```csharp
+var provider = new DatadogProvider(new DatadogProviderOptions
+{
+    ExperimentationOptOutMode = ExperimentationOptOutMode.Immediate,
+});
+```
+
+Unsupported configuration values cause construction to fail.
+
+Update both the automatic tracer and the `Datadog.FeatureFlags.OpenFeature` package
+to versions that support this setting. With an older tracer, the provider cannot
+read tracer configuration sources such as `datadog.json`, `App.config` or
+`Web.config`, or fleet configuration. In that case immediate mode applies only
+when it is set explicitly in `DatadogProviderOptions` or in the
+`DD_FEATURE_FLAGS_EXPERIMENTATION_OPT_OUT_MODE` environment variable, and it never
+falls back to ordinary evaluation. A mode set only in another configuration
+source is not visible to the provider, which then uses disabled mode, enrolling
+opted-out subjects and recording their exposures.
+
+This setting does not change evaluation telemetry. Immediate withdrawal can change
+an enrolled subject's experience. Account for that change in experiment analysis.
+
 ## Get in touch
 
 If you have questions, feedback, or feature requests, reach our [support](https://docs.datadoghq.com/help).
