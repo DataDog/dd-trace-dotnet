@@ -1,0 +1,52 @@
+﻿{
+  "service": "test",
+  "env": "test",
+  "version": "0",
+  "language": "dotnet",
+  "scopes": [
+    {
+      "scope_type": "assembly",
+      "name": "Datadog.Trace.Tests",
+      "start_line": 0,
+      "end_line": 0,
+      "scopes": [
+        {
+          "scope_type": "class",
+          "name": "Datadog.Trace.Tests.Debugger.SymbolsTests.TestSamples.ClassHierarchy",
+          "start_line": 0,
+          "end_line": 0,
+          "language_specifics": {
+            "super_classes": [
+              "Datadog.Trace.Tests.Debugger.SymbolsTests.ClassHierarchyBases+Middle",
+              "Datadog.Trace.Tests.Debugger.SymbolsTests.ClassHierarchyBases+GenericBase`1",
+              "System.Object"
+            ],
+            "pdb_exist": true
+          },
+          "scopes": [
+            {
+              "scope_type": "method",
+              "name": ".ctor",
+              "start_line": 0,
+              "end_line": 0,
+              "language_specifics": {
+                "access_modifiers": [
+                  "sanitized"
+                ],
+                "return_type": "System.Void"
+              },
+              "symbols": [
+                {
+                  "name": "this",
+                  "type": "Datadog.Trace.Tests.Debugger.SymbolsTests.TestSamples.ClassHierarchy",
+                  "symbol_type": "arg",
+                  "line": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
