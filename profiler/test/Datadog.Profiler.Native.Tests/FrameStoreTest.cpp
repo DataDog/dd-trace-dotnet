@@ -4,13 +4,22 @@
 #include "gtest/gtest.h"
 #include "gmock/gmock.h"
 
+#include "CoreLibMockProfilerInfo.h"
 #include "FrameStore.h"
 #include "ManagedCodeCache.h"
+#include "ManagedFrameRepository.h"
 #include "MetricsRegistry.h"
+#include "MockMetadataImport.h"
 #include "MockProfilerInfo.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -31,7 +40,391 @@ constexpr const char* FakeAllocationFrameText =
 constexpr const char* UnknownManagedFrameText =
     "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:Unknown-Method |fg: |sg:(?)";
 
+// Example.Container.Apply<Example.Item>(Example.Item value)
+class MethodMetadata : public MockMetadataImport
+{
+public:
+    STDMETHOD(GetMethodProps)(mdMethodDef, mdTypeDef* type, LPWSTR name, ULONG, ULONG* length,
+                              DWORD*, PCCOR_SIGNATURE* signature, ULONG* size, ULONG*, DWORD*) override
+    {
+        static const COR_SIGNATURE blob[] = {IMAGE_CEE_CS_CALLCONV_GENERIC, 1, 1, ELEMENT_TYPE_VOID, ELEMENT_TYPE_MVAR, 0};
+        if (signature != nullptr)
+        {
+            *signature = blob;
+            *size = sizeof(blob);
+            return S_OK;
+        }
+        if (type != nullptr) *type = 10;
+        return CopyName(WStr("Apply"), name, length);
+    }
+
+    STDMETHOD(GetTypeDefProps)(mdTypeDef type, LPWSTR name, ULONG, ULONG* length, DWORD*, mdToken*) override
+    {
+        if (type == 30) return CopyName(WStr("System.__Canon"), name, length);
+        return type == 10 ? CopyName(WStr("Example.Container"), name, length) : CopyName(WStr("Example.Item"), name, length);
+    }
+
+    STDMETHOD(EnumParams)(HCORENUM*, mdMethodDef, mdParamDef params[], ULONG, ULONG* count) override
+    {
+        *count = 1;
+        params[0] = 1;
+        return S_OK;
+    }
+
+    STDMETHOD(GetParamProps)(mdParamDef, mdMethodDef*, ULONG*, LPWSTR name, ULONG, ULONG* length,
+                             DWORD*, DWORD*, UVCP_CONSTANT*, ULONG*) override
+    {
+        return CopyName(WStr("value"), name, length);
+    }
+
+private:
+    template <size_t N>
+    static HRESULT CopyName(const WCHAR (&text)[N], LPWSTR name, ULONG* length)
+    {
+        *length = static_cast<ULONG>(N);
+        if (name != nullptr) std::memcpy(name, text, sizeof(text));
+        return S_OK;
+    }
+};
+
+class MethodProfiler : public CoreLibMockProfilerInfo
+{
+public:
+    MethodMetadata Metadata;
+    std::atomic<int> FunctionQueries{0};
+    ULONG32 NameArgumentCount = 1;
+    HRESULT SignatureResult = S_OK;
+    ULONG32 SignatureArgumentCount = 1;
+
+    STDMETHOD(GetFunctionInfo2)(FunctionID, COR_PRF_FRAME_INFO, ClassID* type, ModuleID* module, mdToken* token,
+                                ULONG32, ULONG32* count, ClassID args[]) override
+    {
+        FunctionQueries++;
+        if (type != nullptr) *type = 10;
+        if (module != nullptr) *module = 1;
+        if (token != nullptr) *token = 42;
+        if (args == nullptr)
+        {
+            *count = 1;
+            return S_OK;
+        }
+        args[0] = 20;
+        // Only the signature lookup requests the declaring type together with the arguments.
+        *count = type == nullptr ? NameArgumentCount : SignatureArgumentCount;
+        return type == nullptr ? S_OK : SignatureResult;
+    }
+
+    STDMETHOD(GetClassIDInfo)(ClassID id, ModuleID* module, mdTypeDef* token) override
+    {
+        *module = 1;
+        *token = static_cast<mdTypeDef>(id);
+        return S_OK;
+    }
+
+    STDMETHOD(GetClassIDInfo2)(ClassID, ModuleID*, mdTypeDef*, ClassID*, ULONG32, ULONG32* count, ClassID[]) override
+    {
+        *count = 0;
+        return S_OK;
+    }
+
+    STDMETHOD(GetModuleMetaData)(ModuleID, DWORD, REFIID, IUnknown** result) override
+    {
+        *result = &Metadata;
+        return S_OK;
+    }
+};
+
+class DebugFiles : public IDebugInfoStore
+{
+public:
+    std::string File = "/src/Container.cs";
+    MOCK_METHOD(SymbolDebugInfo, Get, (ModuleID, mdMethodDef), (override));
+    size_t GetMemorySize() const override { return 0; }
+    void LogMemoryBreakdown() const override {}
+};
+
 } // namespace
+
+TEST(FrameStoreTest, MissingMethodArgumentUsesPlaceholderWithoutClrLookup)
+{
+    struct NoTypeLookup : MockProfilerInfo
+    {
+        STDMETHOD(IsArrayClass)(ClassID, CorElementType*, ClassID*, ULONG*) override
+        {
+            ADD_FAILURE() << "Missing method arguments must not trigger a CLR type lookup";
+            return E_FAIL;
+        }
+    } profiler;
+    ManagedFrameRepository frames(&profiler, nullptr);
+    std::vector<std::string> classArgs;
+    auto check = [&](COR_SIGNATURE index, shared::span<const ClassID> args, const char* expected) {
+        const COR_SIGNATURE signature[] = {ELEMENT_TYPE_MVAR, index};
+        ULONG elementType = 0;
+        std::stringstream builder;
+        auto end = frames.ParseElementType(nullptr, signature, classArgs, args, &elementType, builder, nullptr);
+        EXPECT_EQ(signature + 2, end);
+        EXPECT_EQ(ELEMENT_TYPE_MVAR, elementType);
+        EXPECT_EQ(expected, builder.str());
+    };
+    const ClassID args[] = {42, 0};
+    check(0, {}, "M0");
+    check(2, args, "M2");
+    check(1, args, "M1");
+}
+
+TEST(FrameStoreTest, NestedMethodArgumentsPreserveTypeAndCanonNames)
+{
+    MethodProfiler profiler;
+    profiler.AddModule(1, WStr("ExampleAssembly"));
+    ManagedFrameRepository frames(&profiler, nullptr);
+    std::vector<std::string> classArgs;
+    const ClassID args[] = {20, 30};
+    const COR_SIGNATURE signature[] = {ELEMENT_TYPE_SZARRAY, ELEMENT_TYPE_MVAR, 0, ELEMENT_TYPE_MVAR, 1};
+    ULONG elementType = 0;
+    std::stringstream builder;
+    auto next = frames.ParseElementType(nullptr, signature, classArgs, args, &elementType, builder, nullptr);
+    ASSERT_EQ(signature + 3, next);
+    EXPECT_EQ("Example.Item[]", builder.str());
+    builder.str("");
+    EXPECT_EQ(signature + 5, frames.ParseElementType(nullptr, next, classArgs, args, &elementType, builder, nullptr));
+    EXPECT_EQ("T1", builder.str());
+}
+
+TEST(FrameStoreTest, MissingMethodArgumentInGenericArrayPreservesPlaceholderWithoutClrLookup)
+{
+    struct DictionaryMetadata : MockMetadataImport
+    {
+        STDMETHOD(GetTypeRefProps)(mdTypeRef, mdToken*, LPWSTR name, ULONG capacity, ULONG* length) override
+        {
+            const WCHAR typeName[] = WStr("Dictionary`2");
+            if (capacity < std::size(typeName)) return E_FAIL;
+            std::memcpy(name, typeName, sizeof(typeName));
+            *length = static_cast<ULONG>(std::size(typeName));
+            return S_OK;
+        }
+    } metadata;
+    struct NoTypeLookup : MockProfilerInfo
+    {
+        STDMETHOD(IsArrayClass)(ClassID, CorElementType*, ClassID*, ULONG*) override
+        {
+            ADD_FAILURE() << "Missing method arguments must not trigger a CLR type lookup";
+            return E_FAIL;
+        }
+    } profiler;
+    ManagedFrameRepository frames(&profiler, nullptr);
+    std::vector<std::string> classArgs;
+    const ClassID args[] = {42};
+    const COR_SIGNATURE signature[] = {
+        ELEMENT_TYPE_GENERICINST, ELEMENT_TYPE_CLASS, 0x05, // TypeRef row 1 (Dictionary`2)
+        2, ELEMENT_TYPE_I4, ELEMENT_TYPE_SZARRAY, ELEMENT_TYPE_MVAR, 1};
+    ULONG elementType = 0;
+    std::stringstream builder;
+
+    auto end = frames.ParseElementType(&metadata, signature, classArgs, args, &elementType, builder, nullptr);
+
+    EXPECT_EQ(ELEMENT_TYPE_GENERICINST, elementType);
+    EXPECT_EQ(std::end(signature), end);
+    EXPECT_EQ("Dictionary<int, M1[]>", builder.str());
+}
+
+TEST(FrameStoreTest, InvalidSignatureArgumentsUsePlaceholder)
+{
+    MethodProfiler profiler;
+    profiler.AddModule(1, WStr("ExampleAssembly"));
+    DebugFiles debug;
+    EXPECT_CALL(debug, Get(1, 42)).Times(3).WillRepeatedly(Return(SymbolDebugInfo{debug.File, 37}));
+    ManagedFrameRepository frames(&profiler, &debug);
+    const auto expected = "|lm:ExampleAssembly |ns:Example |ct:Container |cg: |fn:Apply |fg:<Example.Item> |sg:(M0 value)";
+    profiler.SignatureResult = E_FAIL;
+    EXPECT_EQ(expected, frames.GetManagedFrame(1).Frame);
+    profiler.SignatureResult = S_OK;
+    profiler.SignatureArgumentCount = 0;
+    EXPECT_EQ(expected, frames.GetManagedFrame(2).Frame);
+    profiler.SignatureArgumentCount = 2;
+    EXPECT_EQ(expected, frames.GetManagedFrame(3).Frame);
+}
+
+TEST(FrameStoreTest, InconsistentMethodArgumentCountStopsBeforeFormatting)
+{
+    MethodProfiler profiler;
+    StrictMock<DebugFiles> debug;
+    ManagedFrameRepository frames(&profiler, &debug);
+    profiler.NameArgumentCount = 0;
+    EXPECT_EQ(UnknownManagedFrameText, frames.GetManagedFrame(1).Frame);
+    profiler.NameArgumentCount = 2;
+    EXPECT_EQ(UnknownManagedFrameText, frames.GetManagedFrame(2).Frame);
+    EXPECT_EQ(0u, frames.ComputeMemoryStats().methodsCount);
+}
+
+TEST(FrameStoreTest, ManagedFrameAndTypeViewsSurviveRepeatedLookupsAndMapGrowth)
+{
+    MethodProfiler profiler;
+    profiler.AddModule(1, WStr("ExampleAssembly"));
+    DebugFiles debug;
+    EXPECT_CALL(debug, Get(1, 42)).WillRepeatedly(Return(SymbolDebugInfo{debug.File, 37}));
+    EXPECT_CALL(profiler, GetFunctionFromIP(_, _)).WillOnce(DoAll(SetArgPointee<1>(1), Return(S_OK)));
+    EXPECT_CALL(profiler, GetCodeInfo2(1, _, _, _)).WillOnce([](FunctionID, ULONG32, ULONG32* count, COR_PRF_CODE_INFO code[]) {
+        *count = 1;
+        code[0] = {0x10000, 64};
+        return S_OK;
+    });
+
+    MetricsRegistry metrics;
+    ManagedCodeCache cache(static_cast<ICorProfilerInfo4*>(&profiler), metrics);
+    ASSERT_TRUE(cache.Initialize());
+    cache.AddFunction(1, false);
+    ManagedFrameRepository frames(&profiler, &debug);
+    FrameStore direct(&profiler, &frames, nullptr);
+    FrameStore cached(&profiler, &frames, &cache);
+    const auto initialSize = direct.GetMemorySize();
+    const auto initialManagedSize = frames.GetMemorySize();
+    EXPECT_EQ(sizeof(FrameStore) + initialManagedSize, initialSize);
+
+    auto [resolved, first] = direct.GetFrame(0x10001);
+    ASSERT_TRUE(resolved);
+    std::string fullName;
+    std::string_view shortName;
+    ASSERT_TRUE(direct.GetTypeName(20, fullName));
+    ASSERT_TRUE(direct.GetTypeName(20, shortName));
+    EXPECT_EQ("Example.Item", fullName);
+
+    for (FunctionID id = 100; id < 612; id++)
+    {
+        frames.GetManagedFrame(id);
+        std::string_view other;
+        ASSERT_TRUE(direct.GetTypeName(id, other));
+    }
+
+    auto queries = profiler.FunctionQueries.load();
+    auto [found, again] = cached.GetFrame(0x10001);
+    ASSERT_TRUE(found);
+    EXPECT_EQ(queries, profiler.FunctionQueries.load());
+    EXPECT_EQ(first.ModuleName.data(), again.ModuleName.data());
+    EXPECT_EQ(first.Frame.data(), again.Frame.data());
+    EXPECT_EQ("ExampleAssembly", first.ModuleName);
+    EXPECT_EQ("|lm:ExampleAssembly |ns:Example |ct:Container |cg: |fn:Apply |fg:<Example.Item> |sg:(Example.Item value)", first.Frame);
+    EXPECT_EQ(debug.File.data(), first.Filename.data());
+    EXPECT_EQ(37u, first.StartLine);
+    std::string_view repeated;
+    ASSERT_TRUE(cached.GetTypeName(20, repeated));
+    EXPECT_EQ(shortName.data(), repeated.data());
+    EXPECT_EQ("Item", shortName);
+    const auto stats = frames.ComputeMemoryStats();
+    EXPECT_EQ(sizeof(ManagedFrameRepository), stats.baseSize);
+    EXPECT_EQ(stats.GetTotal(), frames.GetMemorySize());
+    EXPECT_EQ(sizeof(FrameStore) + frames.GetMemorySize(), cached.GetMemorySize());
+    EXPECT_EQ(frames.GetMemorySize() - initialManagedSize, direct.GetMemorySize() - initialSize);
+}
+
+TEST(FrameStoreTest, ConcurrentFirstLookupsReturnAndCountOnlyTheStoredFrame)
+{
+    MethodProfiler profiler;
+    profiler.AddModule(1, WStr("ExampleAssembly"));
+    DebugFiles debug;
+    std::mutex mutex;
+    std::condition_variable ready;
+    int arrived = 0;
+    // Both lookups must get past metadata and into the debug store before either inserts.
+    EXPECT_CALL(debug, Get(1, 42)).Times(2).WillRepeatedly([&](ModuleID, mdMethodDef) {
+        std::unique_lock lock(mutex);
+        ++arrived;
+        ready.notify_all();
+        EXPECT_TRUE(ready.wait_for(lock, std::chrono::seconds(5), [&] { return arrived == 2; }));
+        return SymbolDebugInfo{debug.File, 37};
+    });
+    ManagedFrameRepository frames(&profiler, &debug);
+    auto other = std::async(std::launch::async, [&] { return frames.GetManagedFrame(1); });
+    auto first = frames.GetManagedFrame(1);
+    auto second = other.get();
+    EXPECT_EQ(first.Frame.data(), second.Frame.data());
+    EXPECT_EQ(first.ModuleName.data(), second.ModuleName.data());
+    EXPECT_EQ(first.Frame.data(), frames.GetManagedFrame(1).Frame.data());
+    auto stats = frames.ComputeMemoryStats();
+    EXPECT_EQ(1u, stats.methodsCount);
+    EXPECT_EQ(stats.GetTotal(), frames.GetMemorySize());
+}
+
+TEST(FrameStoreTest, FailedFunctionLookupKeepsUnknownManagedFrameWithoutCachingIt)
+{
+    MockProfilerInfo profiler;
+    EXPECT_CALL(profiler, GetFunctionFromIP(_, _)).WillOnce(DoAll(SetArgPointee<1>(1), Return(S_OK)));
+    ManagedFrameRepository frames(&profiler, nullptr);
+    FrameStore store(&profiler, &frames, nullptr);
+
+    auto [resolved, frame] = store.GetFrame(0x10001);
+    EXPECT_TRUE(resolved);
+    EXPECT_EQ("Unknown-Assembly", frame.ModuleName);
+    EXPECT_EQ(UnknownManagedFrameText, frame.Frame);
+    EXPECT_TRUE(frame.Filename.empty());
+    EXPECT_EQ(0u, frame.StartLine);
+    EXPECT_EQ(0u, frames.ComputeMemoryStats().methodsCount);
+}
+
+TEST(FrameStoreTest, MissingAssemblyCachesTheMethodWithUnknownType)
+{
+    MethodProfiler profiler; // No module registered.
+    StrictMock<DebugFiles> debug;
+    ManagedFrameRepository frames(&profiler, &debug);
+
+    auto first = frames.GetManagedFrame(1);
+    EXPECT_EQ("Unknown-Assembly", first.ModuleName);
+    // The unknown type prefix already ends in a space, so there are two before |fn.
+    EXPECT_EQ("|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg:  |fn:Apply |fg:<Example.Item> |sg:(M0 value)", first.Frame);
+    EXPECT_TRUE(first.Filename.empty());
+    EXPECT_EQ(0u, first.StartLine);
+    auto queries = profiler.FunctionQueries.load();
+    EXPECT_EQ(first.Frame.data(), frames.GetManagedFrame(1).Frame.data());
+    EXPECT_EQ(queries, profiler.FunctionQueries.load());
+    EXPECT_EQ(frames.ComputeMemoryStats().GetTotal(), frames.GetMemorySize());
+}
+
+TEST(FrameStoreTest, LateMissingAssemblyDoesNotReplaceAnAlreadyResolvedFrame)
+{
+    struct BlockingProfiler : MethodProfiler
+    {
+        std::atomic<bool> FailNextAssemblyLookup{false};
+        std::promise<void> Blocked;
+        std::promise<void> Resume;
+
+        STDMETHOD(GetAssemblyInfo)(AssemblyID id, ULONG size, ULONG* length, WCHAR name[], AppDomainID* domain, ModuleID* module) override
+        {
+            if (FailNextAssemblyLookup.exchange(false))
+            {
+                Blocked.set_value();
+                EXPECT_EQ(std::future_status::ready, Resume.get_future().wait_for(std::chrono::seconds(5)));
+                return E_FAIL;
+            }
+            return MethodProfiler::GetAssemblyInfo(id, size, length, name, domain, module);
+        }
+    } profiler;
+    profiler.AddModule(1, WStr("ExampleAssembly"));
+    DebugFiles debug;
+    EXPECT_CALL(debug, Get(1, 42)).WillOnce(Return(SymbolDebugInfo{debug.File, 37}));
+    ManagedFrameRepository frames(&profiler, &debug);
+
+    // Prime the generic argument so the blocked assembly lookup is for the declaring type.
+    std::string argument;
+    ASSERT_TRUE(frames.GetTypeName(20, argument));
+    profiler.FailNextAssemblyLookup = true;
+    auto pending = std::async(std::launch::async, [&] { return frames.GetManagedFrame(1); });
+    ASSERT_EQ(std::future_status::ready, profiler.Blocked.get_future().wait_for(std::chrono::seconds(5)));
+    auto winner = frames.GetManagedFrame(1);
+    auto size = frames.GetMemorySize();
+    profiler.Resume.set_value();
+    auto late = pending.get();
+
+    EXPECT_EQ("ExampleAssembly", late.ModuleName);
+    EXPECT_EQ("|lm:ExampleAssembly |ns:Example |ct:Container |cg: |fn:Apply |fg:<Example.Item> |sg:(Example.Item value)", late.Frame);
+    EXPECT_EQ(winner.ModuleName.data(), late.ModuleName.data());
+    EXPECT_EQ(winner.Frame.data(), late.Frame.data());
+    EXPECT_EQ(debug.File.data(), winner.Filename.data());
+    EXPECT_EQ(winner.Filename.data(), late.Filename.data());
+    EXPECT_EQ(37u, winner.StartLine);
+    EXPECT_EQ(winner.StartLine, late.StartLine);
+    EXPECT_EQ(winner.Frame.data(), frames.GetManagedFrame(1).Frame.data());
+    EXPECT_EQ(size, frames.GetMemorySize());
+    EXPECT_EQ(1u, frames.ComputeMemoryStats().methodsCount);
+}
 
 // These tests guard the contract that FrameStore::GetFrame uses to tell
 // RawSampleTransformer whether a frame is resolved (kept) or not (dropped):
@@ -60,11 +453,8 @@ TEST(FrameStoreTest, GetFrame_NoCache_NativeIp_ReturnsNotResolvedAndDropped)
     EXPECT_CALL(mockProfiler, GetFunctionFromIP(_, _))
         .WillRepeatedly(Return(E_FAIL));
 
-    FrameStore frameStore(
-        /*pCorProfilerInfo*/ &mockProfiler,
-        /*pConfiguration  */ nullptr,
-        /*pDebugInfoStore */ nullptr,
-        /*pManagedCodeCache*/ nullptr);
+    ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
+    FrameStore frameStore(&mockProfiler, &managedFrames, nullptr);
 
     // IP must be greater than FrameStore::MaxFakeIP so we don't hit the fake-IP
     // short-circuit at the top of GetFrame.
@@ -94,11 +484,8 @@ TEST(FrameStoreTest, GetFrame_WithCache_NativeIp_ReturnsNotResolvedAndDropped)
     auto cache = std::make_unique<ManagedCodeCache>(&mockProfiler, metricsRegistry);
     cache->Initialize();
 
-    FrameStore frameStore(
-        /*pCorProfilerInfo*/ &mockProfiler,
-        /*pConfiguration  */ nullptr,
-        /*pDebugInfoStore */ nullptr,
-        /*pManagedCodeCache*/ cache.get());
+    ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
+    FrameStore frameStore(&mockProfiler, &managedFrames, cache.get());
 
     // Sanity-check the upstream contract we rely on: the cache must report the IP
     // as "definitely native" (a value equal to InvalidFunctionId), not nullopt.
@@ -145,11 +532,8 @@ TEST(FrameStoreTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolvedAndDropp
     cache->Initialize();
     cache->AddFunction(dynamicFuncId, /*isDynamic*/ true);
 
-    FrameStore frameStore(
-        /*pCorProfilerInfo*/ &mockProfiler,
-        /*pConfiguration  */ nullptr,
-        /*pDebugInfoStore */ nullptr,
-        /*pManagedCodeCache*/ cache.get());
+    ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
+    FrameStore frameStore(&mockProfiler, &managedFrames, cache.get());
 
     auto [isResolved, frameInfo] = frameStore.GetFrame(codeStart + 0x10);
 
@@ -173,11 +557,8 @@ TEST(FrameStoreTest, GetFrame_FakeIps_ShortCircuitToResolvedPlaceholders)
     // before reaching the resolver. Setting a strict mock verifies this contract.
     EXPECT_CALL(mockProfiler, GetFunctionFromIP(_, _)).Times(0);
 
-    FrameStore frameStore(
-        /*pCorProfilerInfo*/ &mockProfiler,
-        /*pConfiguration  */ nullptr,
-        /*pDebugInfoStore */ nullptr,
-        /*pManagedCodeCache*/ nullptr);
+    ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
+    FrameStore frameStore(&mockProfiler, &managedFrames, nullptr);
 
     {
         auto [isResolved, frameInfo] = frameStore.GetFrame(FrameStore::FakeLockContentionIP);
@@ -232,11 +613,8 @@ TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceho
             return S_OK; // unreachable
         });
 
-    FrameStore frameStore(
-        /*pCorProfilerInfo*/ &mockProfiler,
-        /*pConfiguration  */ nullptr,
-        /*pDebugInfoStore */ nullptr,
-        /*pManagedCodeCache*/ cache.get());
+    ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
+    FrameStore frameStore(&mockProfiler, &managedFrames, cache.get());
 
     // Sanity-check the upstream contract: the cache reports nullopt (SEH path).
     ASSERT_FALSE(cache->GetFunctionInfo(ipInR2R).has_value());
@@ -279,12 +657,12 @@ static void CheckArrayBoundsAreParsed(ULONG rank)
     }
 
     testing::NiceMock<MockProfilerInfo> mockProfiler;
-    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
     std::vector<std::string> classTypeArgs;
     ULONG elementType = 0;
     std::stringstream builder;
 
-    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+    auto end = managedFrames.ParseElementType(nullptr, signature.data(), classTypeArgs, {}, &elementType, builder, nullptr);
 
     EXPECT_EQ(ELEMENT_TYPE_ARRAY, elementType);
     // Consuming the whole signature means every size and lower bound was read. The text is not
@@ -316,12 +694,12 @@ TEST(FrameStoreTest, ParseElementType_ArrayRank100_UsesHeapBuffer)
 static void CheckNestedArrayIsParsed(std::vector<COR_SIGNATURE> signature, ULONG expectedElementType, const std::string& expectedName)
 {
     testing::NiceMock<MockProfilerInfo> mockProfiler;
-    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
     std::vector<std::string> classTypeArgs;
     ULONG elementType = 0;
     std::stringstream builder;
 
-    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+    auto end = managedFrames.ParseElementType(nullptr, signature.data(), classTypeArgs, {}, &elementType, builder, nullptr);
 
     EXPECT_EQ(expectedElementType, elementType);
     EXPECT_EQ(signature.data() + signature.size(), end);

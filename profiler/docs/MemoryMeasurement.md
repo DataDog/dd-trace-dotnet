@@ -58,12 +58,11 @@ ManagedThreadList Memory Breakdown:
   Total memory:               8120 bytes (7.93 KB)
 
 FrameStore Memory Breakdown:
-  Base object size:        128 bytes
+  Base object size:        392 bytes
   Methods cache:           52480 bytes (120 entries, 256 buckets)
   Types cache:             31744 bytes (75 entries, 128 buckets)
-  Native frames cache:     2048 bytes (5 entries, 64 buckets)
   Full type names cache:   8192 bytes (18 entries, 64 buckets)
-  Total memory:            94592 bytes (92.38 KB)
+  Total memory:            92808 bytes (90.63 KB)
 
 DebugInfoStore Memory Breakdown:
   Base object size:        64 bytes
@@ -410,22 +409,20 @@ ManagedThreadList Memory Breakdown:
 
 | Component | Description |
 |-----------|-------------|
-| Base object | Size of `FrameStore` structure |
+| Base object | Combined size of `FrameStore` and `ManagedFrameRepository` |
 | Methods cache | Map of FunctionID → FrameInfo (method names and metadata) |
 | Types cache | Map of ClassID → TypeDesc (type names and metadata) |
-| Native frames cache | Map of native module names → frame strings |
 | Full type names cache | Map of ClassID → fully qualified type names (for allocations) |
 
 #### Example Output
 
 ```
 FrameStore Memory Breakdown:
-  Base object size:        240 bytes
+  Base object size:        392 bytes
   Methods cache:           45600 bytes (150 entries, 211 buckets)
   Types cache:             32400 bytes (100 entries, 211 buckets)
-  Native frames cache:     8200 bytes (25 entries, 53 buckets)
   Full type names cache:   12800 bytes (80 entries, 97 buckets)
-  Total memory:            99240 bytes (96.91 KB)
+  Total memory:            91192 bytes (89.05 KB)
 ```
 
 #### Implementation Details
@@ -438,7 +435,7 @@ FrameStore Memory Breakdown:
 - Locks each cache separately for fine-grained synchronization
 
 **FrameStore::LogMemoryBreakdown()**
-- Separates memory by cache type (methods, types, native frames, full type names)
+- Separates memory by cache type (methods, types, full type names)
 - Shows both entry counts and bucket counts for each map
 - Helps identify which caches are growing
 
