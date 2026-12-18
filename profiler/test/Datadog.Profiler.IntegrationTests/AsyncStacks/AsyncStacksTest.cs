@@ -28,7 +28,8 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         private const string CopyBodyPrefix = "<CopyToAsync>g__Core|";
 
         // Sampling is statistical and a slow agent can miss a short marker in every pass. Run the
-        // workload again while a marker has no matching complete walk; a complete but wrong walk fails at once.
+        // workload again while a marker has no matching complete walk. When complete walks contain the
+        // marker but none of them match, the test fails at once.
         private const int MaxRuns = 3;
 
         [TestAppFact(TestApplication.Computer01, TestFramework.Net10)]
@@ -43,9 +44,9 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         {
             var expected = ExpectedMarkers(runtimeAsync);
             var cases = expected.Select(item => item.Case).Distinct().ToArray();
-            var cpuCovered = new HashSet<(string Case, string Marker)>();
-            var wallCovered = new HashSet<(string Case, string Marker)>();
-            var uncovered = new List<string>();
+            HashSet<(string Case, string Marker)> cpuCovered = [];
+            HashSet<(string Case, string Marker)> wallCovered = [];
+            List<string> uncovered = [];
             for (int run = 1; run <= MaxRuns; run++)
             {
                 var outputDirectory = RunWorkload(app, runtimeAsync, cases, expected, cpuCovered, wallCovered);
@@ -253,9 +254,8 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 ? AppFrame(name)
                 : new ExpectedFrame($"{name}.MoveNext", frame => frame.Module == AppModule && frame.Function == "MoveNext" && frame.Type.Contains($"<{name}>d__", StringComparison.Ordinal));
 
-        // Reflection uses '+' for nested types; the profiler uses '.'.
         private static bool IsComparisonFrame(ManagedFrame frame, string marker, bool runtimeAsync) =>
-            IsComparisonFrame(frame.Module, frame.Type.Replace('+', '.'), frame.Function, marker, runtimeAsync);
+            IsComparisonFrame(frame.Module, frame.ProfilerType, frame.Function, marker, runtimeAsync);
 
         private static bool IsComparisonFrame(StackFrame frame, string marker, bool runtimeAsync) =>
             IsComparisonFrame(frame.Module, FullTypeName(frame), frame.Function, marker, runtimeAsync);
@@ -347,10 +347,10 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             // The comparable frames of the walk must be exactly the live ones, so a stale or phantom
             // workload frame fails the match. A runtime-async method called from synchronous code appears
             // twice in a native walk (its Task-returning thunk and its async variant) but once in StackTrace,
-            // so adjacent duplicates are collapsed first. None of the checked workloads recurse.
+            // so adjacent duplicates of a runtime-async body are collapsed first. None of the workloads recurse.
             bool MatchesManagedFrames(StackTrace stack)
             {
-                var sampled = new List<StackFrame>();
+                List<StackFrame> sampled = [];
                 foreach (var frame in stack)
                 {
                     if (IsHarness(frame))
@@ -358,7 +358,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                         break;
                     }
 
-                    if (IsComparisonFrame(frame, marker, runtimeAsync) && (sampled.Count == 0 || !IsSameMethod(sampled[^1], frame)))
+                    if (IsComparisonFrame(frame, marker, runtimeAsync) && !(sampled.Count > 0 && IsThunkDuplicate(sampled[^1], frame)))
                     {
                         sampled.Add(frame);
                     }
@@ -380,8 +380,11 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 return true;
             }
 
-            static bool IsSameMethod(StackFrame left, StackFrame right) =>
-                left.Module == right.Module && FullTypeName(left) == FullTypeName(right) && left.Function == right.Function;
+            // Only async bodies have a thunk, and only runtime-async lowering emits one.
+            bool IsThunkDuplicate(StackFrame previous, StackFrame frame) =>
+                runtimeAsync &&
+                (frame.Function.EndsWith("Async", StringComparison.Ordinal) || frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal)) &&
+                previous.Module == frame.Module && FullTypeName(previous) == FullTypeName(frame) && previous.Function == frame.Function;
         }
 
         private readonly record struct ExpectedMarker(string Case, string Marker, ExpectedFrame[] Callers);
@@ -390,11 +393,13 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
 
         private readonly record struct ManagedFrame(string Module, string Type, string Function)
         {
+            // Reflection uses '+' for nested types; the profiler uses '.'.
+            public string ProfilerType => Type.Replace('+', '.');
+
             public bool Matches(StackFrame frame) =>
                 frame.Module == Module &&
                 frame.Function == Function &&
-                // Reflection uses '+' for nested types; the profiler uses '.'.
-                FullTypeName(frame) == Type.Replace('+', '.');
+                FullTypeName(frame) == ProfilerType;
 
             public override string ToString() => $"{Module}!{Type}.{Function}";
         }
