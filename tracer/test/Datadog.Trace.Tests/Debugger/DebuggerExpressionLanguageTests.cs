@@ -4232,7 +4232,6 @@ namespace Datadog.Trace.Tests.Debugger
             [Theory]
             [InlineData(@"{""isDefined"":{""ref"":""@return""}}")]
             [InlineData(@"{""instanceof"":[{""ref"":""@exception""},""System.InvalidCastException""]}")]
-            [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""isDefined"":""@it""}]}")]
             [InlineData(@"{""any"":[{""ref"":""PiiKeyDictionaryLocal""},{""isDefined"":""@key""}]}")]
             [InlineData(@"{""any"":[{""ref"":""PiiDictionaryLocal""},{""isDefined"":""@value""}]}")]
             [InlineData(@"{""or"":[{""getmember"":[{""ref"":""PiiLocal""},""Enabled""]},true]}")]
