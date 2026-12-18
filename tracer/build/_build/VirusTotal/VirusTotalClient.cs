@@ -57,20 +57,30 @@ internal sealed class VirusTotalClient : IDisposable
             throw new VirusTotalException($"{path.Name} is {size} bytes, larger than VirusTotal's {MaxUploadSize} byte limit");
         }
 
-        string url;
-        if (size > DirectUploadLimit)
+        // Uploads are retried here rather than in Send, because each attempt of a large upload needs a
+        // new upload URL: they're single-use, so re-posting to the same one can never succeed.
+        for (var attempt = 0; ; attempt++)
         {
-            var uploadUrl = await Send(() => new HttpRequestMessage(HttpMethod.Get, $"{ApiBase}/files/upload_url"), "GET /files/upload_url");
-            url = uploadUrl!.Value.GetProperty("data").GetString();
-        }
-        else
-        {
-            url = $"{ApiBase}/files";
-        }
+            var url = size > DirectUploadLimit
+                          ? GetString(await Send(() => new HttpRequestMessage(HttpMethod.Get, $"{ApiBase}/files/upload_url"), "GET /files/upload_url"), "data")
+                          : $"{ApiBase}/files";
 
-        // A fresh request (and file stream) per attempt, so retries re-send the whole file
-        var response = await Send(() => new HttpRequestMessage(HttpMethod.Post, url) { Content = CreateFileContent(path) }, $"upload of {path.Name}");
-        return response!.Value.GetProperty("data").GetProperty("id").GetString();
+            try
+            {
+                var response = await Send(
+                    () => new HttpRequestMessage(HttpMethod.Post, url) { Content = CreateFileContent(path) },
+                    $"upload of {path.Name}",
+                    retryTransientErrors: false);
+                return GetString(response!.Value.GetProperty("data"), "id");
+            }
+            catch (VirusTotalTransientException ex) when (!ex.IsTimeout && attempt < MaxRetries)
+            {
+                // Don't retry after a timeout: VirusTotal may have received the file anyway,
+                // and re-sending a large package could take longer than the job has left
+                Logger.Warning("  {Error}, retrying in {Backoff}", ex.Message, ex.Backoff);
+                await Task.Delay(ex.Backoff);
+            }
+        }
     }
 
     public void Dispose() => _http.Dispose();
@@ -90,8 +100,14 @@ internal sealed class VirusTotalClient : IDisposable
         return form;
     }
 
-    // `description` is used in logs and errors instead of the URL, as upload URLs are one-time credentials
-    async Task<JsonElement?> Send(Func<HttpRequestMessage> createRequest, string description, bool allowNotFound = false)
+    static string GetString(JsonElement? element, string property)
+        => element is { ValueKind: JsonValueKind.Object } e && e.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+               ? value.GetString()
+               : throw new VirusTotalException($"VirusTotal's response did not contain the expected '{property}' value");
+
+    // `description` is used in logs and errors instead of the URL, as upload URLs are one-time credentials.
+    // When retryTransientErrors is false, transient failures throw VirusTotalTransientException so the caller can decide.
+    async Task<JsonElement?> Send(Func<HttpRequestMessage> createRequest, string description, bool allowNotFound = false, bool retryTransientErrors = true)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -121,14 +137,22 @@ internal sealed class VirusTotalClient : IDisposable
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
+                var isTimeout = ex is TaskCanceledException;
+                var message = isTimeout ? $"{description} timed out after {_http.Timeout}" : $"{description} failed: {ex.Message}";
+                var backoff = TimeSpan.FromSeconds(30);
+                if (!retryTransientErrors)
+                {
+                    throw new VirusTotalTransientException(message, backoff, isTimeout);
+                }
+
                 if (attempt < MaxRetries)
                 {
-                    Logger.Warning("  Error calling VirusTotal ({Description}), retrying: {Error}", description, ex.Message);
-                    await Task.Delay(TimeSpan.FromSeconds(30));
+                    Logger.Warning("  {Error}, retrying in {Backoff}", message, backoff);
+                    await Task.Delay(backoff);
                     continue;
                 }
 
-                throw new VirusTotalException($"{description} failed: {ex.Message}");
+                throw new VirusTotalException(message);
             }
 
             using (response)
@@ -136,8 +160,15 @@ internal sealed class VirusTotalClient : IDisposable
                 var body = await response.Content.ReadAsStringAsync();
                 if (response.IsSuccessStatusCode)
                 {
-                    using var doc = JsonDocument.Parse(string.IsNullOrEmpty(body) ? "{}" : body);
-                    return doc.RootElement.Clone();
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(string.IsNullOrEmpty(body) ? "{}" : body);
+                        return doc.RootElement.Clone();
+                    }
+                    catch (JsonException ex)
+                    {
+                        throw new VirusTotalException($"{description} returned a response that isn't valid JSON: {ex.Message}");
+                    }
                 }
 
                 if (response.StatusCode == HttpStatusCode.NotFound && allowNotFound)
@@ -146,16 +177,25 @@ internal sealed class VirusTotalClient : IDisposable
                 }
 
                 var detail = body.Length > 500 ? body[..500] : body;
+                var message = $"{description} failed with HTTP {(int)response.StatusCode}: {detail}";
                 // 429 = QuotaExceededError (per-minute) or TooManyRequests; 5xx = transient
-                if ((response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500) && attempt < MaxRetries)
+                if (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
                 {
                     var backoff = TimeSpan.FromSeconds(60 * (attempt + 1));
-                    Logger.Warning("  VirusTotal returned {StatusCode} for {Description}, retrying in {Backoff}: {Detail}", (int)response.StatusCode, description, backoff, detail);
-                    await Task.Delay(backoff);
-                    continue;
+                    if (!retryTransientErrors)
+                    {
+                        throw new VirusTotalTransientException(message, backoff, isTimeout: false);
+                    }
+
+                    if (attempt < MaxRetries)
+                    {
+                        Logger.Warning("  {Error}, retrying in {Backoff}", message, backoff);
+                        await Task.Delay(backoff);
+                        continue;
+                    }
                 }
 
-                throw new VirusTotalException($"{description} failed with HTTP {(int)response.StatusCode}: {detail}");
+                throw new VirusTotalException(message);
             }
         }
     }

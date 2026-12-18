@@ -18,11 +18,11 @@ internal sealed class VirusTotalScanResult(string name, string sha256)
 
     public bool Reused { get; set; }
 
-    public List<string> Malicious { get; } = new();
+    public List<string> Malicious { get; } = [];
 
-    public List<string> Suspicious { get; } = new();
+    public List<string> Suspicious { get; } = [];
 
-    public List<string> Ignored { get; } = new();
+    public List<string> Ignored { get; } = [];
 
     public bool Failed => Error is not null || Malicious.Count > 0 || Suspicious.Count > 0;
 
@@ -32,6 +32,14 @@ internal sealed class VirusTotalScanResult(string name, string sha256)
 internal class VirusTotalException(string message) : Exception(message);
 
 internal sealed class VirusTotalBudgetExceededException(string message) : VirusTotalException(message);
+
+// A failure that may succeed if retried (network error, timeout, 429 or 5xx)
+internal sealed class VirusTotalTransientException(string message, TimeSpan backoff, bool isTimeout) : VirusTotalException(message)
+{
+    public TimeSpan Backoff { get; } = backoff;
+
+    public bool IsTimeout { get; } = isTimeout;
+}
 
 internal static class VirusTotalJson
 {

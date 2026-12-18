@@ -23,7 +23,7 @@ partial class Build
 
     Target ScanVirusTotal => _ => _
         .Description(
-            "Uploads every file in the artifacts/virustotal-scan directory to VirusTotal, writes a JUnit report, and fails if any engine flags a file or a file could not be scanned")
+            "Uploads every file in <ArtifactsDirectory>/virustotal-scan (artifacts/output/virustotal-scan by default) to VirusTotal, writes a JUnit report to <ArtifactsDirectory>/virustotal, and fails if any engine flags a file or a file could not be scanned")
         .Executes(async () =>
         {
             var virusTotalScanDirectory = ArtifactsDirectory / "virustotal-scan";

@@ -32,21 +32,19 @@ internal static class VirusTotalJUnitReport
         var signature = VirusTotalJson.GetAttribute(result.Report, "signature_info") is { ValueKind: JsonValueKind.Object } sig
                             ? VirusTotalJson.GetString(sig, "verified")
                             : null;
-        var lines = new List<string>
-        {
+        List<string> lines =
+        [
             $"File: {result.Name}",
             $"SHA256: {result.Sha256}",
             $"Report: {result.Url}",
             $"Reused existing analysis: {result.Reused}",
             $"Signature verified: {signature ?? "N/A"}",
             $"Analysis stats: {VirusTotalJson.GetAttribute(result.Report, "last_analysis_stats")?.GetRawText() ?? "{}"}",
-        };
+        ];
 
         if (result.Ignored.Count > 0)
         {
-            lines.Add(string.Empty);
-            lines.Add("Ignored detections:");
-            lines.AddRange(result.Ignored);
+            lines.AddRange([string.Empty, "Ignored detections:", .. result.Ignored]);
         }
 
         var testCase = new XElement("testcase", new XAttribute("classname", "virustotal"), new XAttribute("name", result.Name), new XAttribute("time", "0"));
@@ -56,10 +54,16 @@ internal static class VirusTotalJUnitReport
         }
         else if (result.Malicious.Count > 0 || result.Suspicious.Count > 0)
         {
-            var detail = new[] { $"Detections: malicious={result.Malicious.Count} suspicious={result.Suspicious.Count}", string.Empty, "Malicious engines:" }
-                        .Concat(result.Malicious)
-                        .Concat(new[] { string.Empty, "Suspicious engines:" })
-                        .Concat(result.Suspicious);
+            string[] detail =
+            [
+                $"Detections: malicious={result.Malicious.Count} suspicious={result.Suspicious.Count}",
+                string.Empty,
+                "Malicious engines:",
+                .. result.Malicious,
+                string.Empty,
+                "Suspicious engines:",
+                .. result.Suspicious,
+            ];
             testCase.Add(new XElement("failure", new XAttribute("message", "VirusTotal detections found"), string.Join("\n", detail)));
         }
 

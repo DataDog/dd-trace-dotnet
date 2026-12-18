@@ -379,7 +379,8 @@ sign-nuget-packages:
 scan-virustotal:
   stage: publish-artifacts
   # Each package upload is ~5 requests; polls are deliberately slow to conserve the small daily quota.
-  timeout: 1h
+  # Worst case is ~10 minutes per new file (8 one-minute polls plus request pacing), on top of building _build.
+  timeout: 1h30m
   tags: ["windows-v2:2022"]
   rules:
     - if: $DEPLOY_TO_REL_ENV == "true"

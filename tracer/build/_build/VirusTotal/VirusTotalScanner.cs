@@ -64,7 +64,7 @@ internal sealed class VirusTotalScanner
                           : files.SelectMany(ExpandArchive).ToList();
 
         using var client = new VirusTotalClient(_apiKey, _maxRequests);
-        var results = new List<VirusTotalScanResult>();
+        List<VirusTotalScanResult> results = [];
 
         Logger.Information("Scanning {Count} file(s) with a budget of {Budget} VirusTotal API requests", targets.Count, _maxRequests);
         try
@@ -142,10 +142,11 @@ internal sealed class VirusTotalScanner
 
             Classify(result);
         }
-        catch (VirusTotalException ex) when (ex is not VirusTotalBudgetExceededException)
+        catch (Exception ex) when (ex is not VirusTotalBudgetExceededException)
         {
-            // Out of budget aborts the whole scan, everything else just fails this file
-            result.Error = ex.Message;
+            // Out of budget aborts the whole scan. Anything else (including unexpected errors,
+            // so we still write the report) just fails this file
+            result.Error = ex is VirusTotalException ? ex.Message : $"Unexpected error: {ex}";
         }
 
         if (result.Error is not null)
@@ -176,9 +177,11 @@ internal sealed class VirusTotalScanner
     // Splits the engine verdicts into malicious/suspicious/ignored, in the same format as the datadog-agent's scan
     void Classify(VirusTotalScanResult result)
     {
-        if (VirusTotalJson.GetAttribute(result.Report, "last_analysis_results") is not { ValueKind: JsonValueKind.Object } engines)
+        // Without any engine results we can't say the file is clean
+        if (VirusTotalJson.GetAttribute(result.Report, "last_analysis_results") is not { ValueKind: JsonValueKind.Object } engines
+         || !engines.EnumerateObject().Any())
         {
-            return;
+            throw new VirusTotalException("VirusTotal's report for this file contains no engine results");
         }
 
         foreach (var engine in engines.EnumerateObject().OrderBy(e => e.Name, StringComparer.Ordinal))
@@ -214,14 +217,14 @@ internal sealed class VirusTotalScanner
         var extension = Path.GetExtension(archive);
         if (!extension.Equals(".nupkg", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".zip", StringComparison.OrdinalIgnoreCase))
         {
-            return new[] { (archive, archive.Name) };
+            return [(archive, archive.Name)];
         }
 
         var target = _expandDirectory / archive.Name;
         EnsureCleanDirectory(target);
 
-        var files = new List<(AbsolutePath, string)>();
-        var seen = new HashSet<string>();
+        List<(AbsolutePath, string)> files = [];
+        HashSet<string> seen = [];
         using var zip = ZipFile.OpenRead(archive);
         foreach (var entry in zip.Entries)
         {
@@ -251,7 +254,7 @@ internal sealed class VirusTotalScanner
 
     static HashSet<(string Engine, string Sha256)> LoadIgnoreList(AbsolutePath path)
     {
-        var ignore = new HashSet<(string, string)>();
+        HashSet<(string, string)> ignore = [];
         if (path is null)
         {
             return ignore;
