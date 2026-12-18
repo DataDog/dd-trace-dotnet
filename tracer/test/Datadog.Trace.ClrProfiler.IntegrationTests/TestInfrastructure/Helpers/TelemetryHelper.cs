@@ -94,6 +94,23 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             return GetConfigurationValues(allData, key);
         }
 
+        internal static bool? GetAppSecProductEnabled(TelemetryData data)
+            => (data.TryGetPayload<AppStartedPayload>(TelemetryRequestTypes.AppStarted)?.Products
+             ?? data.TryGetPayload<AppProductChangePayload>(TelemetryRequestTypes.AppProductChanged)?.Products)?.Appsec?.Enabled;
+
+        internal static async Task<IEnumerable<bool>> GetAppSecProductEnabledValuesAsync(this MockTelemetryAgent telemetry)
+        {
+            await telemetry.WaitForLatestTelemetryAsync(x => x.IsRequestType(TelemetryRequestTypes.AppClosing));
+
+            return telemetry.Telemetry
+                            .Cast<TelemetryData>()
+                            .OrderBy(x => x.SeqId)
+                            .Select(GetAppSecProductEnabled)
+                            .Where(x => x.HasValue)
+                            .Select(x => x.Value)
+                            .ToList();
+        }
+
         internal static async Task<IEnumerable<(string[] Tags, int Value, long Timestamp)>> GetMetricDataPointsAsync(this MockTelemetryAgent telemetry, string metric, string tag1 = null, string tag2 = null, string tag3 = null)
         {
             await telemetry.WaitForLatestTelemetryAsync(x => x.IsRequestType(TelemetryRequestTypes.AppClosing));
