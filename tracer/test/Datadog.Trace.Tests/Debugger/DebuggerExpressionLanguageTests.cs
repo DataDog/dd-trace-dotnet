@@ -3138,6 +3138,46 @@ namespace Datadog.Trace.Tests.Debugger
             result.Errors.Should().ContainSingle().Which.IsRedaction.Should().BeTrue();
         }
 
+        [Theory]
+        [InlineData(@"{""ref"":""password""}")]
+        [InlineData(@"{""len"":{""ref"":""password""}}")]
+        public void ProbeExpressionEvaluator_MetricRedaction_ReportsErrorWithoutValue(string json)
+        {
+            var scopeMembers = CreateScopeMembers();
+            var evaluator = CreateEvaluator(
+                templates: null,
+                condition: null,
+                metric: new DebuggerExpression(string.Empty, json, null),
+                spanDecorations: null,
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            result.Metric.Should().BeNull();
+            var error = result.Errors.Should().ContainSingle().Subject;
+            error.Message.Should().Be("The property or field is redacted.");
+            error.IsRedaction.Should().BeTrue();
+        }
+
+        [Fact]
+        public void ProbeExpressionEvaluator_MetricRedactionThatFailsToParse_ReportsErrorsWithoutValue()
+        {
+            // The filter result is a list, so assigning it to the metric result throws while parsing.
+            var scopeMembers = CreateScopeMembers();
+            var evaluator = CreateEvaluator(
+                templates: null,
+                condition: null,
+                metric: new DebuggerExpression(string.Empty, @"{""filter"":[{""ref"":""CollectionLocal""},{""eq"":[""@it"",{""ref"":""password""}]}]}", null),
+                spanDecorations: null,
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            result.Metric.Should().BeNull();
+            result.Errors.Should().Contain(error => error.IsRedaction);
+            result.Errors.Should().Contain(error => !error.IsRedaction);
+        }
+
         [Fact]
         public void ProbeExpressionEvaluator_ConditionTimeout_SetsConditionError()
         {
