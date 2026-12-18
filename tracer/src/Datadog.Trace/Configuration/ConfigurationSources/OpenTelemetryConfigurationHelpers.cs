@@ -160,7 +160,8 @@ internal static class OpenTelemetryConfigurationHelpers
         }
     }
 
-    // Mirrors Go's %q on a []string: ["a" "b"], with '"' and '\' escaped
+    // Mirrors Go's %q on a []string: ["a" "b"], with '"' and '\' escaped, and control characters escaped
+    // so that user-supplied configuration cannot inject raw newlines or control characters into the log
     private static string FormatMembers(List<string> members)
     {
         var sb = new StringBuilder("[");
@@ -174,12 +175,27 @@ internal static class OpenTelemetryConfigurationHelpers
             sb.Append('"');
             foreach (var c in members[i])
             {
-                if (c is '"' or '\\')
+                switch (c)
                 {
-                    sb.Append('\\');
+                    case '"' or '\\':
+                        sb.Append('\\').Append(c);
+                        break;
+                    case '\n':
+                        sb.Append("\\n");
+                        break;
+                    case '\r':
+                        sb.Append("\\r");
+                        break;
+                    case '\t':
+                        sb.Append("\\t");
+                        break;
+                    case var _ when char.IsControl(c):
+                        sb.Append(c <= 0xFF ? "\\x" : "\\u").Append(((int)c).ToString(c <= 0xFF ? "x2" : "x4", System.Globalization.CultureInfo.InvariantCulture));
+                        break;
+                    default:
+                        sb.Append(c);
+                        break;
                 }
-
-                sb.Append(c);
             }
 
             sb.Append('"');

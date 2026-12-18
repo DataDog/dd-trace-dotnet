@@ -806,6 +806,8 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData("resource.test=discarded,invalid", "malformed member(s) [\"invalid\"], expected key=value", true)]
         [InlineData("first,a=b,=c", "malformed member(s) [\"first\" \"=c\"], expected key=value", false)]
         [InlineData("first,a=b,=c", "malformed member(s) [\"first\" \"=c\"], expected key=value", true)]
+        [InlineData("a\nforged\u001b[0m,k=v", "malformed member(s) [\"a\\nforged\\x1b[0m\"], expected key=value", false)]
+        [InlineData("a\nforged\u001b[0m,k=v", "malformed member(s) [\"a\\nforged\\x1b[0m\"], expected key=value", true)]
         [InlineData("k=%ZZ", "member(s) [\"k=%ZZ\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", false)]
         [InlineData("k=%ZZ", "member(s) [\"k=%ZZ\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", true)]
         [InlineData("k=caf%E9", "member(s) [\"k=caf%E9\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", false)]

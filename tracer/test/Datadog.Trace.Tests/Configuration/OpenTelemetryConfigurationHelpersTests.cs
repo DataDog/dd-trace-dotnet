@@ -48,12 +48,18 @@ public class OpenTelemetryConfigurationHelpersTests
     [InlineData("a=b,,=c", "malformed member(s) [\"=c\"], expected key=value")]
     [InlineData("first,a=b,=c", "malformed member(s) [\"first\" \"=c\"], expected key=value")]
     [InlineData("a\"b", "malformed member(s) [\"a\\\"b\"], expected key=value")]
+    [InlineData("a\nb", "malformed member(s) [\"a\\nb\"], expected key=value")]
+    [InlineData("a\tb", "malformed member(s) [\"a\\tb\"], expected key=value")]
+    [InlineData("a\rb", "malformed member(s) [\"a\\rb\"], expected key=value")]
+    [InlineData("a\u001bb", "malformed member(s) [\"a\\x1bb\"], expected key=value")]
+    [InlineData("a\u0085b", "malformed member(s) [\"a\\x85b\"], expected key=value")]
     public void ParseResourceAttributes_Malformed_IsFailure(string value, string expectedProblems)
     {
         var result = OpenTelemetryConfigurationHelpers.ParseResourceAttributes(value, out var problems);
 
         result.IsValid.Should().BeFalse();
         problems.Should().Be(expectedProblems);
+        problems.Should().NotContain("\n").And.NotContain("\r").And.NotContain("\t").And.NotContain("\u001b");
     }
 
     [Theory]
