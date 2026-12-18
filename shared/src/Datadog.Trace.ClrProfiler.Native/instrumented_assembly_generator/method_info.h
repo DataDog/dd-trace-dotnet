@@ -40,7 +40,7 @@ struct MethodInfo
                                     ULONG methodSignatureLen)
     {
         shared::WSTRING name;
-        auto const hr = GetTypeName(metadataImport, parentToken, name);
+        auto const hr = GetQualifiedTypeName(metadataImport, parentToken, name);
         if (FAILED(hr))
         {
             return {};

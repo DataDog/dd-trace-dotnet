@@ -18,7 +18,7 @@ namespace Datadog.InstrumentedAssemblyVerification
             // Safe to ignore
             ("(Exception from HRESULT: 0x80131040)", (error, excludeString) => error.Contains(excludeString)),
             ("because the parent does not exist. Unable to resolve token.", (error, excludeString) => error.EndsWith(excludeString)),
-            // todo: added because in CI we don't have the full message like the above message, we should find away to resolve it or move to ILVerify in NET Framework as well
+            // todo: added because in CI we don't have the full message like the above message, we should find a way to resolve it
             ("] Unable to resolve token.", (error, excludeString) => error.EndsWith(excludeString)),
             ("The located assembly's manifest definition does not match the assembly reference.", (error, excludeString) => error.EndsWith(excludeString)),
             ("[HRESULT 0x80070002] - The system cannot find the file specified.", (error, excludeString) => error.EndsWith(excludeString)),
