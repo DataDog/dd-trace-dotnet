@@ -12,7 +12,9 @@ using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Telemetry;
+using Datadog.Trace.Logging;
 using Datadog.Trace.Sampling;
+using Datadog.Trace.Telemetry;
 using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
@@ -379,6 +381,8 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData("", "", "otel_key=otel_value", new string[0])]
         [InlineData("invalid", "invalid", "otel_key=otel_value", new string[0])]
         [InlineData(null, null, "otel_key=otel_value", new[] { "otel_key:otel_value" })]
+        [InlineData(null, null, "resource.test=discarded,invalid", new string[0])]
+        [InlineData("key1:value1", null, "resource.test=discarded,invalid", new[] { "key1:value1" })]
         public void GlobalTags(string value, string legacyValue, string otelValue, string[] expected)
         {
             const string legacyGlobalTagsKey = "DD_TRACE_GLOBAL_TAGS";
@@ -792,6 +796,61 @@ namespace Datadog.Trace.Tests.Configuration
             mutable.ServiceVersion.Should().NotBe("datadog_version");
             mutable.ServiceName.Should().NotBe("datadog_service");
             errorLog.ShouldHaveExpectedOtelMetric(Count.OpenTelemetryConfigHiddenByDatadogConfig, "OTEL_RESOURCE_ATTRIBUTES".ToLowerInvariant(), "DD_TAGS".ToLowerInvariant());
+        }
+
+        [Theory]
+        [InlineData("resource.test=discarded,invalid", "malformed member(s) [\"invalid\"], expected key=value", false)]
+        [InlineData("resource.test=discarded,invalid", "malformed member(s) [\"invalid\"], expected key=value", true)]
+        [InlineData("first,a=b,=c", "malformed member(s) [\"first\" \"=c\"], expected key=value", false)]
+        [InlineData("first,a=b,=c", "malformed member(s) [\"first\" \"=c\"], expected key=value", true)]
+        public void InvalidOtelResourceAttributesAreDiscardedAndReported(string otelValue, string expectedProblems, bool experimentalDdTags)
+        {
+            var values = new NameValueCollection { { ConfigurationKeys.OpenTelemetry.ResourceAttributes, otelValue } };
+            if (experimentalDdTags)
+            {
+                values.Add(ConfigurationKeys.ExperimentalFeaturesEnabled, "DD_TAGS");
+            }
+
+            var source = new NameValueConfigurationSource(values);
+            var errorLog = new OverrideErrorLog();
+            var tracerSettings = new TracerSettings(source, NullConfigurationTelemetry.Instance, errorLog);
+            var mutable = GetMutableSettings(source, tracerSettings);
+
+            mutable.GlobalTags.Should().BeEmpty();
+
+            var log = new Mock<IDatadogLogger>();
+            errorLog.Clone().ProcessAndClearActions(log.Object, new MetricsTelemetryCollector());
+            log.Verify(
+                l => l.Warning(
+                    "Invalid {OpenTelemetryConfiguration}, the entire value is discarded: {Problems}",
+                    ConfigurationKeys.OpenTelemetry.ResourceAttributes,
+                    expectedProblems,
+                    It.IsAny<int>(),
+                    It.IsAny<string>()),
+                Times.Once());
+            log.Verify(
+                l => l.Warning(
+                    "OpenTelemetry configuration {OpenTelemetryConfiguration} is invalid.",
+                    It.IsAny<string>(),
+                    It.IsAny<int>(),
+                    It.IsAny<string>()),
+                Times.Never());
+            errorLog.ShouldHaveExpectedOtelMetric(
+                Count.OpenTelemetryConfigInvalid,
+                ConfigurationKeys.OpenTelemetry.ResourceAttributes.ToLowerInvariant(),
+                "dd_tags");
+        }
+
+        [Fact]
+        public void ValidOtelResourceAttributesRecordNoInvalidMetric()
+        {
+            var source = new NameValueConfigurationSource(new() { { ConfigurationKeys.OpenTelemetry.ResourceAttributes, "a=b,c=d" } });
+            var errorLog = new OverrideErrorLog();
+            var tracerSettings = new TracerSettings(source, NullConfigurationTelemetry.Instance, errorLog);
+            var mutable = GetMutableSettings(source, tracerSettings);
+
+            mutable.GlobalTags.Should().BeEquivalentTo(new Dictionary<string, string> { { "a", "b" }, { "c", "d" } });
+            errorLog.ShouldHaveExpectedOtelMetric((Count?)null, ConfigurationKeys.OpenTelemetry.ResourceAttributes.ToLowerInvariant(), "dd_tags");
         }
 
         [Theory]

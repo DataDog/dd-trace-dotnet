@@ -93,6 +93,24 @@ internal sealed class OverrideErrorLog : IConfigurationOverrideHandler
             });
     }
 
+    public void LogInvalidConfiguration(string otelKey, string problems)
+    {
+        EnqueueAction(
+            (log, metrics) =>
+            {
+                log.Warning("Invalid {OpenTelemetryConfiguration}, the entire value is discarded: {Problems}", otelKey, problems);
+                OpenTelemetryHelpers.GetConfigurationMetricTags(otelKey, out var openTelemetryConfig, out var datadogConfig);
+                metrics.RecordCountOpenTelemetryConfigInvalid(datadogConfig, openTelemetryConfig);
+            });
+    }
+
+    /// <summary>
+    /// Creates a handler that behaves like this log, except that an invalid OpenTelemetry value
+    /// is reported with the problem description returned by <paramref name="getProblems"/> (when not null)
+    /// </summary>
+    public IConfigurationOverrideHandler WithInvalidConfigurationProblems(Func<string?> getProblems)
+        => new ProblemsOverrideHandler(this, getProblems);
+
     public void LogUnsupportedConfiguration(string otelKey, string otelValue, string replacementValue)
     {
         EnqueueAction(
@@ -127,6 +145,15 @@ internal sealed class OverrideErrorLog : IConfigurationOverrideHandler
         ConfigurationResult<T> otelConfigResult,
         [NotNullWhen(true)] out T? value)
         where T : default
+        => TryHandleOverrides(datadogKey, datadogConfigResult, otelKey, otelConfigResult, invalidProblems: null, out value);
+
+    private bool TryHandleOverrides<T>(
+        string datadogKey,
+        ConfigurationResult<T> datadogConfigResult,
+        string otelKey,
+        ConfigurationResult<T> otelConfigResult,
+        string? invalidProblems,
+        [NotNullWhen(true)] out T? value)
     {
         if (datadogConfigResult.IsPresent && otelConfigResult.IsPresent)
         {
@@ -142,10 +169,37 @@ internal sealed class OverrideErrorLog : IConfigurationOverrideHandler
                 }
             }
 
-            LogInvalidConfiguration(otelKey);
+            if (invalidProblems is null)
+            {
+                LogInvalidConfiguration(otelKey);
+            }
+            else
+            {
+                LogInvalidConfiguration(otelKey, invalidProblems);
+            }
         }
 
         value = default;
         return false;
+    }
+
+    private sealed class ProblemsOverrideHandler : IConfigurationOverrideHandler
+    {
+        private readonly OverrideErrorLog _errorLog;
+        private readonly Func<string?> _getProblems;
+
+        public ProblemsOverrideHandler(OverrideErrorLog errorLog, Func<string?> getProblems)
+        {
+            _errorLog = errorLog;
+            _getProblems = getProblems;
+        }
+
+        public bool TryHandleOverrides<T>(
+            string datadogKey,
+            ConfigurationResult<T> datadogConfigResult,
+            string otelKey,
+            ConfigurationResult<T> otelConfigResult,
+            [NotNullWhen(true)] out T? value)
+            => _errorLog.TryHandleOverrides(datadogKey, datadogConfigResult, otelKey, otelConfigResult, _getProblems(), out value);
     }
 }

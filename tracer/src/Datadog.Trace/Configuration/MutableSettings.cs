@@ -818,9 +818,14 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
                                   .WithKeys(ConfigurationKeys.LogsInjectionEnabled)
                                   .AsBool(defaultValue: true);
 
+        // An OTEL_RESOURCE_ATTRIBUTES value with a malformed member is discarded entirely,
+        // and the problem description is reported through the invalid OpenTelemetry configuration path
+        string? otelTagsProblems = null;
         var otelTags = config
                       .WithKeys(ConfigurationKeys.OpenTelemetry.ResourceAttributes)
-                      .AsDictionaryResult(separator: '=');
+                      .GetAsClassResult<IDictionary<string, string>>(
+                           converter: value => OpenTelemetryConfigurationHelpers.ParseResourceAttributes(value, out otelTagsProblems));
+        var otelTagsOverrideHandler = errorLog.WithInvalidConfigurationProblems(() => otelTagsProblems);
 
         Dictionary<string, string>? globalTags;
         if (tracerSettings.ExperimentalFeaturesEnabled.Contains("DD_TAGS"))
@@ -877,7 +882,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
                         .AsDictionaryResult(parser: updatedTagsParser)
                         .OverrideWith(
                              RemapOtelTags(in otelTags),
-                             errorLog,
+                             otelTagsOverrideHandler,
                              () => new DefaultResult<IDictionary<string, string>>(new Dictionary<string, string>(), string.Empty))
 
                          // Filter out tags with empty keys, and trim whitespace
@@ -891,7 +896,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
                         .AsDictionaryResult()
                         .OverrideWith(
                              RemapOtelTags(in otelTags),
-                             errorLog,
+                             otelTagsOverrideHandler,
                              () => new DefaultResult<IDictionary<string, string>>(new Dictionary<string, string>(), string.Empty))
 
                          // Filter out tags with empty keys or empty values, and trim whitespace
