@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text;
 using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Util;
@@ -30,7 +31,7 @@ internal static class OpenTelemetryConfigurationHelpers
     /// <summary>
     /// Parses the value of OTEL_RESOURCE_ATTRIBUTES: a comma-separated list of <c>key=value</c> members.
     /// If any member is malformed, the whole value is discarded (<see cref="ParsingResult{T}.Failure"/>)
-    /// and <paramref name="problems"/> describes the offending members, matching dd-trace-go.
+    /// and <paramref name="problems"/> describes the offending members.
     /// https://opentelemetry.io/docs/specs/otel/resource/sdk/#specifying-resource-information-via-an-environment-variable
     /// </summary>
     /// <param name="value">The raw value of the environment variable</param>
@@ -160,8 +161,11 @@ internal static class OpenTelemetryConfigurationHelpers
         }
     }
 
-    // Mirrors Go's %q on a []string: ["a" "b"], with '"' and '\' escaped, and control characters escaped
-    // so that user-supplied configuration cannot inject raw newlines or control characters into the log
+    /// <summary>
+    /// Formats members as a bracketed list of double-quoted strings, for example <c>["a" "b"]</c>.
+    /// Quotes, backslashes and non-printable characters are escaped, so that user-supplied configuration
+    /// cannot inject raw newlines or other control characters into the log.
+    /// </summary>
     private static string FormatMembers(List<string> members)
     {
         var sb = new StringBuilder("[");
@@ -173,12 +177,40 @@ internal static class OpenTelemetryConfigurationHelpers
             }
 
             sb.Append('"');
-            foreach (var c in members[i])
+            var member = members[i];
+            for (var j = 0; j < member.Length; j++)
             {
+                var c = member[j];
+                if (char.IsHighSurrogate(c) && j + 1 < member.Length && char.IsLowSurrogate(member[j + 1]))
+                {
+                    // a valid surrogate pair is one code point: keep it, unless it is not printable
+                    var codePoint = char.ConvertToUtf32(c, member[j + 1]);
+                    if (IsPrintable(CharUnicodeInfo.GetUnicodeCategory(member, j)))
+                    {
+                        sb.Append(c).Append(member[j + 1]);
+                    }
+                    else
+                    {
+                        sb.Append("\\U").Append(codePoint.ToString("x8", CultureInfo.InvariantCulture));
+                    }
+
+                    j++;
+                    continue;
+                }
+
                 switch (c)
                 {
                     case '"' or '\\':
                         sb.Append('\\').Append(c);
+                        break;
+                    case '\a':
+                        sb.Append("\\a");
+                        break;
+                    case '\b':
+                        sb.Append("\\b");
+                        break;
+                    case '\f':
+                        sb.Append("\\f");
                         break;
                     case '\n':
                         sb.Append("\\n");
@@ -189,11 +221,26 @@ internal static class OpenTelemetryConfigurationHelpers
                     case '\t':
                         sb.Append("\\t");
                         break;
-                    case var _ when char.IsControl(c):
-                        sb.Append(c <= 0xFF ? "\\x" : "\\u").Append(((int)c).ToString(c <= 0xFF ? "x2" : "x4", System.Globalization.CultureInfo.InvariantCulture));
+                    case '\v':
+                        sb.Append("\\v");
+                        break;
+                    case < ' ' or '\u007f':
+                        sb.Append("\\x").Append(((int)c).ToString("x2", CultureInfo.InvariantCulture));
+                        break;
+                    case ' ':
+                        sb.Append(c);
                         break;
                     default:
-                        sb.Append(c);
+                        if (char.IsSurrogate(c) || !IsPrintable(CharUnicodeInfo.GetUnicodeCategory(c)))
+                        {
+                            // includes an unpaired surrogate, which has no valid UTF-8 form
+                            sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                        }
+                        else
+                        {
+                            sb.Append(c);
+                        }
+
                         break;
                 }
             }
@@ -203,4 +250,14 @@ internal static class OpenTelemetryConfigurationHelpers
 
         return sb.Append(']').ToString();
     }
+
+    // Letters, marks, numbers, punctuation and symbols are printable. The ASCII space is handled by the caller.
+    private static bool IsPrintable(UnicodeCategory category)
+        => category is not (UnicodeCategory.Control
+                         or UnicodeCategory.Format
+                         or UnicodeCategory.LineSeparator
+                         or UnicodeCategory.ParagraphSeparator
+                         or UnicodeCategory.PrivateUse
+                         or UnicodeCategory.OtherNotAssigned
+                         or UnicodeCategory.SpaceSeparator);
 }

@@ -52,7 +52,19 @@ public class OpenTelemetryConfigurationHelpersTests
     [InlineData("a\tb", "malformed member(s) [\"a\\tb\"], expected key=value")]
     [InlineData("a\rb", "malformed member(s) [\"a\\rb\"], expected key=value")]
     [InlineData("a\u001bb", "malformed member(s) [\"a\\x1bb\"], expected key=value")]
-    [InlineData("a\u0085b", "malformed member(s) [\"a\\x85b\"], expected key=value")]
+    [InlineData("a\u0085b", "malformed member(s) [\"a\\u0085b\"], expected key=value")]
+    [InlineData("a\ab", "malformed member(s) [\"a\\ab\"], expected key=value")]
+    [InlineData("a\bb", "malformed member(s) [\"a\\bb\"], expected key=value")]
+    [InlineData("a\fb", "malformed member(s) [\"a\\fb\"], expected key=value")]
+    [InlineData("a\vb", "malformed member(s) [\"a\\vb\"], expected key=value")]
+    [InlineData("a\u007fb", "malformed member(s) [\"a\\x7fb\"], expected key=value")]
+    [InlineData("a\u00a0b", "malformed member(s) [\"a\\u00a0b\"], expected key=value")]
+    [InlineData("a\u200bb", "malformed member(s) [\"a\\u200bb\"], expected key=value")]
+    [InlineData("a\u2028b", "malformed member(s) [\"a\\u2028b\"], expected key=value")]
+    [InlineData("a\u202eb", "malformed member(s) [\"a\\u202eb\"], expected key=value")]
+    [InlineData("a\ue000b", "malformed member(s) [\"a\\ue000b\"], expected key=value")]
+    [InlineData("caf\u00e9 \U0001F600", "malformed member(s) [\"caf\u00e9 \U0001F600\"], expected key=value")]
+    [InlineData("a\U000E0001b", "malformed member(s) [\"a\\U000e0001b\"], expected key=value")]
     public void ParseResourceAttributes_Malformed_IsFailure(string value, string expectedProblems)
     {
         var result = OpenTelemetryConfigurationHelpers.ParseResourceAttributes(value, out var problems);
@@ -60,6 +72,16 @@ public class OpenTelemetryConfigurationHelpersTests
         result.IsValid.Should().BeFalse();
         problems.Should().Be(expectedProblems);
         problems.Should().NotContain("\n").And.NotContain("\r").And.NotContain("\t").And.NotContain("\u001b");
+    }
+
+    [Fact]
+    public void ParseResourceAttributes_UnpairedSurrogate_IsEscaped()
+    {
+        // not a theory row: xunit cannot round-trip an unpaired surrogate through its test case serialization
+        var result = OpenTelemetryConfigurationHelpers.ParseResourceAttributes("a" + '\ud800' + "b", out var problems);
+
+        result.IsValid.Should().BeFalse();
+        problems.Should().Be("malformed member(s) [\"a\\ud800b\"], expected key=value");
     }
 
     [Theory]
