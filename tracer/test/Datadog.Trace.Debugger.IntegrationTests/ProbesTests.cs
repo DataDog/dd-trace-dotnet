@@ -72,6 +72,15 @@ public class ProbesTests : ProbesTestsBase
 #endif
     };
 
+    private static readonly Type[] _runtimeAsyncOnlyTypes =
+    [
+        typeof(AsyncStructInstanceMethod),
+        typeof(AsyncCallerOfTaskReturningMethod),
+#if NETCOREAPP3_0_OR_GREATER
+        typeof(AsyncValueTaskOfT),
+#endif
+    ];
+
     public ProbesTests(ITestOutputHelper output)
         : base(nameof(ProbeTests), output)
     {
@@ -830,7 +839,7 @@ public class ProbesTests : ProbesTestsBase
             throw new SkipException("Probe status not found or log entry not found.");
         }
 
-        if (testDescription.TestType == typeof(AsyncStructInstanceMethod))
+        if (_runtimeAsyncOnlyTypes.Contains(testDescription.TestType))
         {
             throw new SkipException("Only the runtime-async build of this sample adds coverage, see RuntimeAsyncProbesTests.");
         }
