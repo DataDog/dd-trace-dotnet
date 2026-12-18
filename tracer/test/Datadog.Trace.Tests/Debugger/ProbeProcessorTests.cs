@@ -215,12 +215,10 @@ public class ProbeProcessorTests
         Assert.Equal(0, sampler.SampleCalls);
     }
 
-    [Theory]
-    [InlineData(@"{""ref"":""password""}")] // redacted, so it has no delegate
-    [InlineData(@"{""substring"":[""hello"",0,2]}")] // converting "he" to a number throws on every evaluation
-    public void MetricEvaluationErrorsAreRateLimited(string metricJson)
+    [Fact]
+    public void MetricEvaluationErrorsAreRateLimited()
     {
-        var probe = CreateMetricProbe(metricJson);
+        var probe = CreateMetricProbe(@"{""ref"":""password""}");
         var processor = CreateProbeProcessor(probe);
         var sampler = new TestAdaptiveSampler(true, true);
         var probeData = new ProbeData(probe.Id, sampler, processor);

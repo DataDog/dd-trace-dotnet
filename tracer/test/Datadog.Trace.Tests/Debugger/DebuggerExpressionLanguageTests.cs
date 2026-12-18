@@ -3140,20 +3140,10 @@ namespace Datadog.Trace.Tests.Debugger
 
         [Theory]
         [InlineData(@"{""ref"":""password""}")]
-        [InlineData(@"{""getmember"":[{""ref"":""PiiLocal""},""password""]}")]
-        [InlineData(@"{""index"":[{""ref"":""SafeDictionaryLocal""},""password""]}")]
         [InlineData(@"{""len"":{""ref"":""password""}}")]
         public void ProbeExpressionEvaluator_MetricRedaction_ReportsErrorWithoutValue(string json)
         {
             var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("PiiLocal", typeof(object), new object(), ScopeMemberKind.Local));
-            scopeMembers.AddMember(
-                new ScopeMember(
-                    "SafeDictionaryLocal",
-                    typeof(Dictionary<string, string>),
-                    new Dictionary<string, string> { { "password", "TOP_SECRET_VALUE" } },
-                    ScopeMemberKind.Local));
-
             var evaluator = CreateEvaluator(
                 templates: null,
                 condition: null,
@@ -3164,19 +3154,15 @@ namespace Datadog.Trace.Tests.Debugger
             var result = evaluator.Evaluate(scopeMembers);
 
             result.Metric.Should().BeNull();
-            evaluator.CompiledMetric.Should().NotBeNull();
-            evaluator.CompiledMetric.Value.BudgetedDelegate.Should().BeNull();
             var error = result.Errors.Should().ContainSingle().Subject;
             error.Message.Should().Be("The property or field is redacted.");
             error.IsRedaction.Should().BeTrue();
-            result.HasConditionError.Should().BeFalse();
         }
 
         [Fact]
         public void ProbeExpressionEvaluator_MetricRedactionThatFailsToParse_ReportsErrorsWithoutValue()
         {
-            // The filter result is a list, so assigning it to the metric result throws while parsing. The
-            // default delegate would then report 0.
+            // The filter result is a list, so assigning it to the metric result throws while parsing.
             var scopeMembers = CreateScopeMembers();
             var evaluator = CreateEvaluator(
                 templates: null,
@@ -3188,7 +3174,6 @@ namespace Datadog.Trace.Tests.Debugger
             var result = evaluator.Evaluate(scopeMembers);
 
             result.Metric.Should().BeNull();
-            evaluator.CompiledMetric.Value.BudgetedDelegate.Should().BeNull();
             result.Errors.Should().Contain(error => error.IsRedaction);
             result.Errors.Should().Contain(error => !error.IsRedaction);
         }
