@@ -22,18 +22,6 @@ internal partial class ProbeExpressionParser<T>
     private const string UndefinedValueDump = nameof(Expressions.UndefinedValue);
     private const string RedactedValueDump = "{redacted}";
 
-    // A CoreLib type's own members aren't customer code.
-    private static readonly Assembly CoreLibAssembly = typeof(object).Assembly;
-
-    // CoreLib exceptions whose Message formats values that can be customer objects: on .NET Core,
-    // ReflectionTypeLoadException reads each loader exception's Message, and SwitchExpressionException formats the
-    // unmatched value. .NET Framework has no SwitchExpressionException, so it's looked up by name and can be null.
-    private static readonly Type ReflectionTypeLoadExceptionType = typeof(ReflectionTypeLoadException);
-    private static readonly Type SwitchExpressionExceptionType = CoreLibAssembly.GetType("System.Runtime.CompilerServices.SwitchExpressionException");
-
-    // Read as a field, so a Message override never runs.
-    private static readonly FieldInfo ExceptionMessageField = typeof(Exception).GetField("_message", BindingFlags.Instance | BindingFlags.NonPublic);
-
     private static FieldInfo[] GetSafeFieldsForDump(FieldInfo[] fields)
     {
         var writeIndex = 0;
@@ -77,27 +65,9 @@ internal partial class ProbeExpressionParser<T>
         return type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>) && IsDictionaryEntryType(type.GetGenericArguments()[0]);
     }
 
-    // Message and StackTrace are virtual, so they run only on a CoreLib runtime type. AggregateException and
-    // ArgumentOutOfRangeException also format values in their Message and are still called.
-    private static bool CanCallExceptionMembers(Type exceptionType)
-    {
-        return ReferenceEquals(exceptionType.Assembly, CoreLibAssembly) &&
-               !ReferenceEquals(exceptionType, ReflectionTypeLoadExceptionType) &&
-               !ReferenceEquals(exceptionType, SwitchExpressionExceptionType);
-    }
-
     private static string DumpException(Exception exception, string prefix)
     {
-        var runtimeType = exception.GetType();
-        if (CanCallExceptionMembers(runtimeType))
-        {
-            return $"{prefix}{runtimeType.FullName}, {exception.Message}, {exception.StackTrace}";
-        }
-
-        // Any other runtime type shows the message it was constructed with, without calling any member.
-        return ExceptionMessageField?.GetValue(exception) is string message
-                   ? $"{prefix}{runtimeType.FullName}, {message}"
-                   : $"{prefix}{runtimeType.FullName}";
+        return $"{prefix}{exception.GetType().FullName}, {Redaction.GetExceptionMessage(exception)}, {Redaction.GetExceptionStackTrace(exception)}";
     }
 
     // Reading Key on a CoreLib KeyValuePair<,> or DictionaryEntry runs no customer code.
@@ -174,7 +144,7 @@ internal partial class ProbeExpressionParser<T>
 
         if (IsDictionaryDumpType(type))
         {
-            // The declared type may be an interface over a customer dictionary, or a wrapper such as ReadOnlyDictionary.
+            // Must come before the collection branch, which can't enumerate a generic dictionary.
             return DumpRuntimeValueExpression(expression, nullDump, value => DumpFieldsOrKeyValueExpression(value, type, scopeMembers), scopeMembers);
         }
 
@@ -241,9 +211,8 @@ internal partial class ProbeExpressionParser<T>
         return IsMicrosoftKeyValueCollection(value.GetType()) ? declaredType.FullName : null;
     }
 
-    // A field dump can print a key-value collection's values apart from their keys, so key redaction can't apply:
-    // SortedList and FrozenDictionary keep their values in arrays, and the state of a log call in an object array.
-    // Every one is IEnumerable, which skips the interface scan for most other types.
+    // A field dump can print the values apart from their keys (FrozenDictionary keeps them in an array), past key
+    // redaction. The IEnumerable check skips the interface scan for most other types.
     private bool IsMicrosoftKeyValueCollection(Type type)
     {
         return IsMicrosoftType(type) &&
@@ -423,8 +392,7 @@ internal partial class ProbeExpressionParser<T>
         }
 
         // only one level depth of collection
-        // The declared type doesn't tell which collection the field holds, so enumerate only the runtime types
-        // snapshot capture supports. Those cheap checks run before the declared type's interface lookup.
+        // Enumerate only the runtime types snapshot capture supports. Those cheap checks run before the interface lookup.
         if (depth == 0 &&
             (value is null || Redaction.IsSupportedDictionary(value) || Redaction.IsSupportedCollection(value)) &&
             (IsTypeSupportIndex(type, out var assignableFrom) || IsGenericDictionaryInterface(type)))

@@ -42,49 +42,56 @@ Expressions: (
     var StringArg = (string)scopeMemberArray[18].Value;
     var CollectionArg = (List<string>)scopeMemberArray[19].Value;
     var NestedObjectArg = (DebuggerExpressionLanguageTests.TestStruct.NestedObject)scopeMemberArray[20].Value;
-    var $dd_el_result = (ArrayLocal == null)
-        ? "null"
-        : {
-            enumerator = ArrayLocal.GetEnumerator();
-            index = 0;
-            itemValues = new StringBuilder();
-            itemValues.Append("[");
-            while (true)
-            {
-                if (enumerator.MoveNext())
-                {
-                    object loopItem;
+    var $dd_el_result =
+    {
+        var dumpValue = (object)ArrayLocal;
 
-                    if (index < 3)
+        return (dumpValue == null)
+            ? "null"
+            : Redaction.IsRedactedRuntimeValue(dumpValue, typeof(string[]))
+                ? "{redacted}"
+                : {
+                    enumerator = ((string[])dumpValue).GetEnumerator();
+                    index = 0;
+                    itemValues = new StringBuilder();
+                    itemValues.Append("[");
+                    while (true)
                     {
-                        if (index > 0)
+                        if (enumerator.MoveNext())
                         {
-                            return itemValues.Append(", ");
+                            object loopItem;
+
+                            if (index < 3)
+                            {
+                                if (index > 0)
+                                {
+                                    return itemValues.Append(", ");
+                                }
+
+                                loopItem = enumerator.Current;
+                                itemValues.Append(ProbeExpressionParser<string>.DumpObject(
+                                    loopItem,
+                                    typeof(object),
+                                    "",
+                                    1));
+                                index++;
+                            }
+                            else
+                            {
+                                itemValues.Append(", ...");
+                                break;
+                            }
                         }
-
-                        loopItem = enumerator.Current;
-                        itemValues.Append(ProbeExpressionParser<string>.DumpObject(
-                            loopItem,
-                            typeof(object),
-                            "",
-                            1));
-                        index++;
+                        else
+                        {
+                            break;
+                        }
                     }
-                    else
-                    {
-                        itemValues.Append(", ...");
-                        break;
-                    }
-                }
-                else
-                {
-                    break;
-                }
-            }
-            itemValues.Append("]");
+                    itemValues.Append("]");
 
-            return itemValues.ToString();
-        };
+                    return itemValues.ToString();
+                };
+    };
 
     return $dd_el_result;
 }
