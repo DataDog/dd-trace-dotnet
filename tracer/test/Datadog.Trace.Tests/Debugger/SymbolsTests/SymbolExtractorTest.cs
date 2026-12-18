@@ -419,7 +419,7 @@ public class SymbolExtractorTest
         localNames.Should().BeEquivalentTo(Enumerable.Range(0, LocalsOverflowSamples.ManyLocals.LocalCount).Select(i => $"v{i}"));
 
         static IEnumerable<Trace.Debugger.Symbols.Model.Scope> SelfAndNestedScopes(Trace.Debugger.Symbols.Model.Scope scope) =>
-            new[] { scope }.Concat(scope.Scopes?.SelectMany(SelfAndNestedScopes) ?? []);
+            [scope, .. scope.Scopes?.SelectMany(SelfAndNestedScopes) ?? []];
 #endif
     }
 }
