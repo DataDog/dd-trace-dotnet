@@ -368,11 +368,31 @@ namespace Datadog.Trace.Tests.Activity
                 using var listener = Listen(activities, startedSpanIds: startedIds);
 
                 var uri = new Uri("http://localhost/downstream/1");
-                var reserved = ScopeFactory.CreateOutboundHttpContext(tracer, uri, IntegrationId.HttpMessageHandler);
+
+                // Azure Functions tests in this assembly mutate the process-wide static
+                // PlatformStrategy.ShouldSkipClientSpan callback to skip parentless outbound HTTP spans.
+                // Exercise ScopeFactory when a parent scope is active, and exercise root (parentless)
+                // reservation directly through Tracer.CreateReservedSpanContext.
+                var reserved = hasParent
+                    ? ScopeFactory.CreateOutboundHttpContext(tracer, uri, IntegrationId.HttpMessageHandler)
+                    : tracer.CreateReservedSpanContext(serviceName: "downstream-http-client");
                 reserved.Should().NotBeNull();
                 activities.Should().BeEmpty();
 
-                using (var scope = ScopeFactory.CreateOutboundHttpScope(tracer, "GET", uri, IntegrationId.HttpMessageHandler, out var httpTags, reserved!.TraceId128, reserved.SpanId))
+                HttpTags? httpTags;
+                Scope? scope;
+                if (hasParent)
+                {
+                    scope = ScopeFactory.CreateOutboundHttpScope(tracer, "GET", uri, IntegrationId.HttpMessageHandler, out httpTags, reserved!.TraceId128, reserved.SpanId);
+                }
+                else
+                {
+                    httpTags = new HttpTags();
+                    var span = tracer.StartSpan("http.request", tags: httpTags, traceId: reserved!.TraceId128, spanId: reserved.SpanId);
+                    scope = tracer.ActivateSpan(span);
+                }
+
+                using (scope)
                 {
                     scope.Should().NotBeNull();
                     scope!.Span.Tags.Should().BeSameAs(httpTags);
