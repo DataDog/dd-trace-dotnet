@@ -158,6 +158,12 @@
     <ClInclude Include="FrameStore.h">
       <Filter>SymbolResolution</Filter>
     </ClInclude>
+    <ClInclude Include="ManagedFrameResolver.h">
+      <Filter>SymbolResolution</Filter>
+    </ClInclude>
+    <ClInclude Include="ManagedFrameText.h">
+      <Filter>SymbolResolution</Filter>
+    </ClInclude>
     <ClInclude Include="IAppDomainStore.h">
       <Filter>SymbolResolution</Filter>
     </ClInclude>
@@ -591,6 +597,9 @@
       <Filter>Walltime</Filter>
     </ClCompile>
     <ClCompile Include="FrameStore.cpp">
+      <Filter>SymbolResolution</Filter>
+    </ClCompile>
+    <ClCompile Include="ManagedFrameResolver.cpp">
       <Filter>SymbolResolution</Filter>
     </ClCompile>
     <ClCompile Include="AppDomainStore.cpp">

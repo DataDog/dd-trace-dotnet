@@ -48,6 +48,7 @@ namespace Samples.Computer01
         TieredCompilation,
         FailedAllocations,
         AsyncStacks,
+        CollectibleAssemblyUnload,
     }
 
     public class Program
@@ -92,10 +93,11 @@ namespace Samples.Computer01
             // 32: tiered compilation hot worker (Tier 1)
             // 33: allocations that fail with a caught OutOfMemoryException (needs a GC heap hard limit)
             // 34: async stack workloads (.NET 10+, select a workload with --async-case)
+            // 35: repeatedly load and collect a plug-in in a collectible AssemblyLoadContext
             //
             Console.WriteLine($"{Environment.NewLine}Usage:{Environment.NewLine} > {Process.GetCurrentProcess().ProcessName} " +
             $"[--service] [--iterations <number of iterations to execute>] " +
-            $"[--scenario <0=all 1=computer 2=generics 3=wall time 4=pi computation 5=compute fibonacci 6=n sleeping threads 7=async calls 8=iterator calls 9=allocate array of Generic<int>> 10=threads competing for a lock 11=lunix signal handler 12=trigger garbage collections 13=memory leak 14=short lived threads 34=async stacks] " +
+            $"[--scenario <0=all 1=computer 2=generics 3=wall time 4=pi computation 5=compute fibonacci 6=n sleeping threads 7=async calls 8=iterator calls 9=allocate array of Generic<int>> 10=threads competing for a lock 11=lunix signal handler 12=trigger garbage collections 13=memory leak 14=short lived threads 34=async stacks 35=collectible assembly unload] " +
             $"[--param <any number to pass to the scenario - used for contention duration for example>] " +
             $"[--async-case <sync|completed|gated|timer|socket|task|copy|nested-copy|completion|outcome|timer-chain|timer-chain-fault|when-all|when-all-fault|when-all-overlap-fault|when-all-parallel-fault|all> (scenario 34 only, default: all)] " +
             $"[--dump-async-stacks (scenario 34 only, print live managed stacks from the first pass)] " +

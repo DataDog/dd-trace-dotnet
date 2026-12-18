@@ -8,7 +8,10 @@
 #include "IMemoryFootprintProvider.h"
 
 #include <string>
+#include <memory>
 #include <cstdint>
+
+struct ManagedFrameText;
 
 struct FrameInfoView
 {
@@ -17,6 +20,8 @@ public:
     std::string_view Frame;
     std::string_view Filename;
     std::uint32_t StartLine;
+    // Keep the backing text alive through Sample and Profile::Add, even after unload.
+    std::shared_ptr<const ManagedFrameText> Owner = {};
 };
 
 class IFrameStore : public IMemoryFootprintProvider

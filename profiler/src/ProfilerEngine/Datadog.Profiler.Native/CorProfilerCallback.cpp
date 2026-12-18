@@ -2297,6 +2297,16 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleLoadFinished(ModuleID modul
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadStarted(ModuleID moduleId)
 {
+    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
+    if (!engineGuard.IsActive())
+    {
+        return S_OK;
+    }
+    if (_managedCodeCache != nullptr)
+    {
+        _managedCodeCache->RemoveModule(moduleId);
+    }
+
     if (_pHeapSnapshotManager != nullptr)
     {
         // Notified here rather than from ModuleUnloadFinished so that the ClassIDs of the
@@ -2309,16 +2319,6 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadStarted(ModuleID modu
 
 HRESULT STDMETHODCALLTYPE CorProfilerCallback::ModuleUnloadFinished(ModuleID moduleId, HRESULT hrStatus)
 {
-    EngineActiveGuard engineGuard(_isInitialized, _engineLifetimeMutex, _isServicesShutdown);
-    if (!engineGuard.IsActive())
-    {
-        return S_OK;
-    }
-
-    if (_managedCodeCache != nullptr)
-    {
-        _managedCodeCache->RemoveModule(moduleId);
-    }
     return S_OK;
 }
 
