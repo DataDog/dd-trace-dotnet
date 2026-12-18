@@ -116,14 +116,14 @@ bool StackSamplerLoop::StartImpl()
 {
     std::promise<void> loopReadyPromise;
     std::future<void> loopReadyFuture = loopReadyPromise.get_future();
+    std::promise<void> loopThreadPublishedPromise;
 
     try
     {
         _pLoopThread = std::make_unique<std::thread>(
-            [this, promise = std::move(loopReadyPromise)]() mutable
-            {
+            [this, promise = std::move(loopReadyPromise), published = loopThreadPublishedPromise.get_future()]() mutable {
                 OpSysTools::SetNativeThreadName(ThreadName);
-                MainLoop(std::move(promise));
+                MainLoop(std::move(promise), std::move(published));
             });
     }
     catch (const std::exception& ex)
@@ -134,6 +134,7 @@ bool StackSamplerLoop::StartImpl()
 
     if (loopReadyFuture.wait_for(LoopStartupTimeout) == std::future_status::ready)
     {
+        loopThreadPublishedPromise.set_value();
         return true;
     }
 
@@ -146,6 +147,7 @@ bool StackSamplerLoop::StartImpl()
     // deliberately: join() could itself hang on a genuinely stuck thread, which would just move
     // the unbounded-wait problem this timeout exists to avoid onto the caller of Start() instead.
     _shutdownRequested = true;
+    loopThreadPublishedPromise.set_value();
 
     return false;
 }
@@ -168,7 +170,7 @@ bool StackSamplerLoop::StopImpl()
     return true;
 }
 
-void StackSamplerLoop::MainLoop(std::promise<void> loopReadyPromise)
+void StackSamplerLoop::MainLoop(std::promise<void> loopReadyPromise, std::future<void> loopThreadPublished)
 {
     Log::Debug("StackSamplerLoop::MainLoop started.");
 
@@ -186,6 +188,8 @@ void StackSamplerLoop::MainLoop(std::promise<void> loopReadyPromise)
 
     _loopThreadOsId = OpSysTools::GetThreadId();
     _pThreadsCpuManager->Map(_loopThreadOsId, ThreadName);
+
+    loopThreadPublished.wait();
 
     while (!_shutdownRequested)
     {

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFrameworks>net11.0</TargetFrameworks>
+    <AssemblyName>Samples.BuggyBits</AssemblyName>
+    <PackageId>Samples.BuggyBits.RuntimeAsync</PackageId>
+    <!-- Use the shared appsettings files while keeping the same relative paths to the native loader. -->
+    <RunWorkingDirectory>$(MSBuildProjectDirectory)/../Samples.BuggyBits</RunWorkingDirectory>
+    <Features>$(Features);runtime-async=on</Features>
+  </PropertyGroup>
+
+  <Import Project="..\Samples.BuggyBits\Samples.BuggyBits.props" />
+
+  <ItemGroup>
+    <Compile Include="..\Samples.BuggyBits\**\*.cs"
+             Exclude="..\Samples.BuggyBits\**\bin\**;..\Samples.BuggyBits\**\obj\**"
+             LinkBase="Workload" />
+    <Content Include="..\Samples.BuggyBits\Views\**\*.cshtml" LinkBase="Views" />
+    <Content Include="..\Samples.BuggyBits\wwwroot\**\*" LinkBase="wwwroot" />
+    <Content Include="..\Samples.BuggyBits\*.json" Link="%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -27,7 +27,7 @@ public static class ReferenceTreeBinaryLoader
 
     public static ReferenceTree Load(Stream stream)
     {
-        using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+        using var reader = new BinaryReader(stream, new UTF8Encoding(false, true), leaveOpen: true);
 
         var magic = reader.ReadBytes(4);
         if (magic.Length < 4 || magic[0] != Magic[0] || magic[1] != Magic[1] || magic[2] != Magic[2] || magic[3] != Magic[3])
@@ -36,15 +36,13 @@ public static class ReferenceTreeBinaryLoader
         }
 
         int version = reader.Read7BitEncodedInt();
-        int typeCount = reader.Read7BitEncodedInt();
-        int rootCount = reader.Read7BitEncodedInt();
+        int typeCount = ReadCount(reader, 1);
+        int rootCount = ReadCount(reader, 6);
 
         var typeTable = new string[typeCount];
         for (int i = 0; i < typeCount; i++)
         {
-            int nameLen = reader.Read7BitEncodedInt();
-            var nameBytes = reader.ReadBytes(nameLen);
-            typeTable[i] = Encoding.UTF8.GetString(nameBytes);
+            typeTable[i] = reader.ReadString();
         }
 
         var roots = new List<ReferenceRootNode>(rootCount);
@@ -53,7 +51,24 @@ public static class ReferenceTreeBinaryLoader
             roots.Add(ReadRootNode(reader));
         }
 
+        if (stream.CanSeek && stream.Position != stream.Length)
+        {
+            throw new InvalidDataException("Trailing data after binary reference tree.");
+        }
+
         return new ReferenceTree(version, typeTable, roots);
+    }
+
+    private static int ReadCount(BinaryReader reader, int minimumBytes)
+    {
+        var count = reader.Read7BitEncodedInt();
+        var stream = reader.BaseStream;
+        if (count < 0 || (stream.CanSeek && count > (stream.Length - stream.Position) / minimumBytes))
+        {
+            throw new InvalidDataException("Invalid binary reference tree entry count.");
+        }
+
+        return count;
     }
 
     private static ReferenceRootNode ReadRootNode(BinaryReader reader)
@@ -63,42 +78,50 @@ public static class ReferenceTreeBinaryLoader
         long instanceCount = reader.Read7BitEncodedInt64();
         long totalSize = reader.Read7BitEncodedInt64();
 
-        int fieldLen = reader.Read7BitEncodedInt();
-        string? fieldName = fieldLen > 0
-            ? Encoding.UTF8.GetString(reader.ReadBytes(fieldLen))
-            : null;
+        var field = reader.ReadString();
+        string? fieldName = field.Length == 0 ? null : field;
+        if (categoryByte >= CategoryCodes.Length)
+        {
+            throw new InvalidDataException("Invalid binary root category.");
+        }
 
-        int childCount = reader.Read7BitEncodedInt();
-        var children = ReadChildren(reader, childCount);
+        string categoryCode = CategoryCodes[categoryByte];
 
-        string categoryCode = categoryByte < CategoryCodes.Length ? CategoryCodes[categoryByte] : "?";
-
-        return new ReferenceRootNode(typeIndex, instanceCount, totalSize, categoryCode, fieldName, children);
+        return new ReferenceRootNode(typeIndex, instanceCount, totalSize, categoryCode, fieldName, ReadChildren(reader));
     }
 
-    private static ReferenceNode ReadNode(BinaryReader reader)
+    private static IReadOnlyList<ReferenceNode> ReadChildren(BinaryReader reader)
     {
-        int typeIndex = reader.Read7BitEncodedInt();
-        long instanceCount = reader.Read7BitEncodedInt64();
-        long totalSize = reader.Read7BitEncodedInt64();
-
-        int childCount = reader.Read7BitEncodedInt();
-        var children = ReadChildren(reader, childCount);
-
-        return new ReferenceNode(typeIndex, instanceCount, totalSize, children);
-    }
-
-    private static IReadOnlyList<ReferenceNode> ReadChildren(BinaryReader reader, int count)
-    {
+        int count = ReadCount(reader, 4);
         if (count == 0)
         {
             return Array.Empty<ReferenceNode>();
         }
 
-        var children = new List<ReferenceNode>(count);
-        for (int i = 0; i < count; i++)
+        // DDRT is preorder. Inline value types can extend beyond the traversal
+        // depth, so resume each unfinished sibling list on an explicit stack.
+        var children = new List<ReferenceNode>();
+        var pending = new Stack<(List<ReferenceNode> Siblings, int Remaining)>();
+        pending.Push((children, count));
+        while (pending.TryPop(out var frame))
         {
-            children.Add(ReadNode(reader));
+            var type = reader.Read7BitEncodedInt();
+            var instances = reader.Read7BitEncodedInt64();
+            var bytes = reader.Read7BitEncodedInt64();
+            var childCount = ReadCount(reader, 4);
+            if (frame.Remaining > 1)
+            {
+                pending.Push((frame.Siblings, frame.Remaining - 1));
+            }
+
+            List<ReferenceNode>? descendants = null;
+            if (childCount > 0)
+            {
+                descendants = [];
+                pending.Push((descendants, childCount));
+            }
+
+            frame.Siblings.Add(new ReferenceNode(type, instances, bytes, descendants is null ? [] : descendants));
         }
 
         return children;

@@ -6,6 +6,8 @@
 #nullable enable
 
 using System;
+using System.Reflection;
+using System.Reflection.Emit;
 using Datadog.Trace.Debugger;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Snapshots;
@@ -24,7 +26,7 @@ public class DebuggerSnapshotSerializerNullableTests
 
         var (snapshot, incompleteReasons) = Capture(point, typeof(Point?));
 
-        snapshot.Should().Contain("\"type\":\"Nullable`1\"");
+        snapshot.Should().Contain("\"type\":\"Point\"");
         snapshot.Should().Contain("\"X\":{\"type\":\"Int32\",\"value\":\"7\"}");
         snapshot.Should().Contain("\"Y\":{\"type\":\"Int32\",\"value\":\"9\"}");
         snapshot.Should().NotContain("hasValue");
@@ -65,6 +67,24 @@ public class DebuggerSnapshotSerializerNullableTests
         HasRuntimeError(incompleteReasons).Should().BeFalse();
     }
 
+    [Fact]
+    public void Capture_NonNullNullableCompilerGeneratedStructField_CapturesStructFields()
+    {
+        // A compiler-generated struct is walked when it's the declared type, and a T? member declares T.
+        var structType = CreateCompilerGeneratedStruct();
+        var value = Activator.CreateInstance(structType)!;
+        structType.GetField("X")!.SetValue(value, 7);
+        var holderType = typeof(NullableHolder<>).MakeGenericType(structType);
+        var holder = Activator.CreateInstance(holderType)!;
+        holderType.GetProperty("Value")!.SetValue(holder, value);
+
+        var (snapshot, incompleteReasons) = Capture(holder, holderType);
+
+        snapshot.Should().Contain("\"X\":{\"type\":\"Int32\",\"value\":\"7\"}");
+        snapshot.Should().NotContain("hasValue");
+        HasRuntimeError(incompleteReasons).Should().BeFalse();
+    }
+
     private static (string Snapshot, uint IncompleteReasons) Capture(object? value, Type declaredType)
     {
         var snapshotCreator = new DebuggerSnapshotCreator(
@@ -81,6 +101,14 @@ public class DebuggerSnapshotSerializerNullableTests
         snapshotCreator.EndEntry();
         snapshotCreator.FinalizeSnapshot("Foo", "Bar", "foo");
         return (snapshotCreator.GetSnapshotJson(), snapshotCreator.IncompleteReasons);
+    }
+
+    private static Type CreateCompilerGeneratedStruct()
+    {
+        var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("CompilerGeneratedStruct"), AssemblyBuilderAccess.Run);
+        var typeBuilder = assembly.DefineDynamicModule("Main").DefineType("<>c__DisplayClass0_0", TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.SequentialLayout, typeof(ValueType));
+        typeBuilder.DefineField("X", typeof(int), FieldAttributes.Public);
+        return typeBuilder.CreateTypeInfo()!;
     }
 
     private static bool HasRuntimeError(uint incompleteReasons)
@@ -109,5 +137,11 @@ public class DebuggerSnapshotSerializerNullableTests
     private sealed class PointHolder
     {
         public Point? Point { get; set; }
+    }
+
+    private sealed class NullableHolder<T>
+        where T : struct
+    {
+        public T? Value { get; set; }
     }
 }

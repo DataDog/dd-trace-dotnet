@@ -47,6 +47,9 @@
     <ClInclude Include="ETW\IpcClient.h">
       <Filter>ETW</Filter>
     </ClInclude>
+    <ClInclude Include="ETW\IpcHeader.h">
+      <Filter>ETW</Filter>
+    </ClInclude>
     <ClInclude Include="ETW\IpcServer.h">
       <Filter>ETW</Filter>
     </ClInclude>

@@ -1673,6 +1673,22 @@ TEST_F(TypeReferenceTreeBinarySerializerTest, StaticFieldNameRoundTrip)
     ASSERT_EQ(reader.ReadRoot().fieldName, "_staticOrders");
 }
 
+TEST_F(TypeReferenceTreeBinarySerializerTest, BothFormatsKeepFirstNamedStaticAndCountAllRoots)
+{
+    const auto type = Register(100, "App.Cache");
+    _tree.AddRoot(type, RootCategory::StaticVariable);
+    _tree.AddRoot(type, RootCategory::StaticVariable, shared::ToWSTRING("_first").c_str());
+    _tree.AddRoot(type, RootCategory::StaticVariable, shared::ToWSTRING("_second").c_str());
+
+    EXPECT_EQ(Json(), R"({"v":1,"tt":["App.Cache"],"r":[{"t":0,"c":"S","ic":3,"ts":0,"fn":"_first"}]})");
+    BinReader reader(Binary());
+    ASSERT_EQ(reader.ReadHeader(), (BinHeader{.typeCount = 1, .rootCount = 1}));
+    reader.ReadStrings(1);
+    auto root = reader.ReadRoot();
+    EXPECT_EQ(root.instanceCount, 3u);
+    EXPECT_EQ(root.fieldName, "_first");
+}
+
 // The type names must stay namespace qualified so they can be matched against the
 // ones emitted in histogram.json for the same snapshot.
 TEST_F(TypeReferenceTreeBinarySerializerTest, TypeNamesAreNamespaceQualified)
