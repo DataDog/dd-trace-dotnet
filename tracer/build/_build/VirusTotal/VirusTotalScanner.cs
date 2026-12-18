@@ -28,9 +28,10 @@ internal sealed class VirusTotalScanner
     static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(60);
     const int MaxPolls = 8;
 
+    // "" matches files without an extension, i.e. the Linux and macOS executables (e.g. dd-dotnet)
     static readonly HashSet<string> ScannableExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".dll", ".exe", ".so", ".dylib", ".msi", ".ps1", ".sh", ".cmd",
+        ".dll", ".exe", ".so", ".dylib", ".msi", ".ps1", ".sh", ".cmd", string.Empty,
     };
 
     readonly string _apiKey;
