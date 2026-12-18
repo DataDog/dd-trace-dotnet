@@ -93,7 +93,7 @@ namespace Datadog.Trace.Agent
 
         private int _tracerObfuscationVersion;
         private TraceFilter _traceFilter;
-        private List<PeerTagKey> _peerTagKeys = [];
+        private PeerTagLookup _peerTagLookup = PeerTagLookup.Empty;
         private int _computeStatsState;
 
         private int _maxResourceLengthBytes = DefaultMaxResourceLengthBytes;
@@ -340,123 +340,23 @@ namespace Datadog.Trace.Agent
         }
 
         public StatsAggregationKey BuildKey(Span span)
-            => BuildKey(span, Volatile.Read(ref _peerTagKeys), out _, out _);
+            => BuildKey(span, GetSpanKind(span), Volatile.Read(ref _peerTagLookup), out _, out _);
 
         /// <summary>
         /// Computes a <see cref="StatsAggregationKey"/> for the given span, including the peer tags hash
         /// and the span-derived additional-tags hash.
-        /// The <paramref name="peerTagResults"/> carries context to <see cref="GetEncodedPeerTags"/>
+        /// The <paramref name="peerTagResults"/> carries context to <see cref="GetEncodedPeerTags(Span, List{PeerTagKey}, in PeerTagResults)"/>
         /// so the cold path can skip re-deriving spanKind/baseService and pre-allocate the result list.
         /// The <paramref name="additionalTagResults"/> carries context to <see cref="GetEncodedAdditionalTags"/>.
         /// </summary>
         [TestingAndPrivateOnly]
         internal StatsAggregationKey BuildKey(Span span, List<PeerTagKey> peerTagKeys, out PeerTagResults peerTagResults, out AdditionalTagResults additionalTagResults)
-        {
-            // Check gRPC status code tags in priority order per CSS v1.2.0 spec.
-            // Stored as string to match the Go agent's wire format (GRPCStatusCode is a string field).
-            // This preserves the distinction between "0" (gRPC OK) and "" (no gRPC status).
-            var grpcStatusCode = span.GetTag("rpc.grpc.status_code")
-                              ?? span.GetTag("grpc.code")
-                              ?? span.GetTag("rpc.grpc.status.code")
-                              ?? span.GetTag(Tags.GrpcStatusCode)
-                              ?? string.Empty;
-
-            // Based on https://github.com/DataDog/datadog-agent/blob/ce22e11ee71e55be717b9d9a3f8f3d7721a9c6d7/pkg/trace/stats/aggregation.go
-            var spanKind = (span.Tags is InstrumentationTags t ? t.SpanKind : span.GetTag(Tags.SpanKind)) ?? string.Empty;
-            var isTraceRoot = span.Context.ParentId is null or 0;
-            var httpMethod = span.GetHttpMethod() ?? string.Empty;
-            var httpEndpoint = span.GetTag(Tags.HttpRoute) ?? string.Empty;
-
-            // Normalize service source to match trace serialization behavior:
-            // clear the source when service name equals the default, unless it's
-            // a configuration-driven override (opt.*).
-            var serviceSource = span.Context.ServiceNameSource;
-            var serviceNameEqualsDefault = string.Equals(span.ServiceName, span.Context.TraceContext?.Tracer?.DefaultServiceName, StringComparison.OrdinalIgnoreCase);
-            if (serviceNameEqualsDefault && serviceSource?.StartsWith("opt.", StringComparison.Ordinal) != true)
-            {
-                serviceSource = string.Empty;
-            }
-
-            // Based on https://github.com/DataDog/datadog-agent/blob/ce22e11ee71e55be717b9d9a3f8f3d7721a9c6d7/pkg/trace/stats/span_concentrator.go#L53-L99
-            // Peer tags are extracted for client/server/producer/consumer spans.
-            // If the span kind is missing or internal, and we have a "base service" tag `_dd.base_service`
-            // then we only aggregate based on the `_dd.base_service`.
-            // This computes only the hash; see GetEncodedPeerTags() for the cold-path encoding.
-            ulong peerTagsHash;
-            if ((string.IsNullOrEmpty(spanKind) || spanKind is SpanKinds.Internal) && span.GetTag(Tags.BaseService) is { Length: > 0 } baseService)
-            {
-                peerTagsHash = HashTag(BaseServiceUtf8Prefix, baseService, FnvHash64.Version.V1A);
-                peerTagResults = new PeerTagResults { BaseService = baseService };
-            }
-            else if (spanKind is SpanKinds.Client or SpanKinds.Server or SpanKinds.Producer or SpanKinds.Consumer)
-            {
-                // Hash should be generated as TAGNAME:TAGVALUE, in sorted order (peerTagKeys is pre-sorted).
-                ulong? previousHash = null;
-                var peerTagCount = 0;
-                foreach (var peerTag in peerTagKeys)
-                {
-                    var tagValue = span.GetTag(peerTag.Name);
-                    if (string.IsNullOrEmpty(tagValue))
-                    {
-                        continue;
-                    }
-
-                    tagValue = IpAddressObfuscationUtil.QuantizePeerIpAddresses(tagValue);
-
-                    if (previousHash.HasValue)
-                    {
-                        // add the separator between tags
-                        previousHash = FnvHash64.GenerateHash(PeerTagSeparator, FnvHash64.Version.V1A, previousHash.Value);
-                    }
-
-                    previousHash = HashTag(peerTag.Utf8Prefix, tagValue, FnvHash64.Version.V1A, previousHash);
-                    peerTagCount++;
-                }
-
-                peerTagResults = new PeerTagResults { PeerTagCount = peerTagCount };
-                peerTagsHash = previousHash ?? 0;
-            }
-            else
-            {
-                peerTagsHash = 0;
-                peerTagResults = default;
-            }
-
-            // Span-derived additional tags: hash the configured tag values present on the span.
-            ulong additionalTagsHash;
-            if (_additionalTagKeys.Length == 0)
-            {
-                additionalTagsHash = 0;
-                additionalTagResults = default;
-            }
-            else
-            {
-                additionalTagsHash = ComputeSpanDerivedAdditionalTagsHash(span, out additionalTagResults);
-            }
-
-            // When submitting trace metrics over OTLP, we must create inidividual timeseries
-            // timeseries for each unique set of attributes, including the Error and IsTopLevel attributes.
-            // As a result, we must create distinct Aggregation keys (and consequently, unique stats) by these attributes.
-            // Outside of OTLP, we make no distinction between these attributes for histograms, so we can set a constant 'false' value for each.
-            return new StatsAggregationKey(
-                span.ResourceName,
-                span.ServiceName,
-                span.OperationName,
-                span.Type,
-                span.GetHttpStatusCode() ?? 0,
-                span.Context.Origin?.StartsWithOrdinal("synthetics") == true,
-                spanKind,
-                _isOtlp ? span.Error : false,
-                _isOtlp ? span.IsTopLevel : false,
-                isTraceRoot,
-                httpMethod,
-                httpEndpoint,
-                grpcStatusCode,
-                serviceSource,
-                peerTagsHash,
-                additionalTagsHash,
-                truncatedFields: additionalTagResults.FirstBlockedTagName is null ? StatsCardinalityTruncatedFields.None : StatsCardinalityTruncatedFields.AdditionalMetricTags);
-        }
+            => BuildKey(
+                span,
+                GetSpanKind(span),
+                peerTagKeys is { Count: > 0 } ? new PeerTagLookup(peerTagKeys) : PeerTagLookup.Empty,
+                out peerTagResults,
+                out additionalTagResults);
 
         /// <summary>
         /// Hashes "keyPrefix + tagValue" using FNV-64.
@@ -516,32 +416,46 @@ namespace Datadog.Trace.Agent
         /// to skip re-deriving spanKind/baseService and to pre-allocate the result list.
         /// </summary>
         internal static List<byte[]> GetEncodedPeerTags(Span span, List<PeerTagKey> peerTagKeys, in PeerTagResults results)
+            => GetEncodedPeerTags(span, peerTagKeys is { Count: > 0 } ? new PeerTagLookup(peerTagKeys) : PeerTagLookup.Empty, in results);
+
+        private static List<byte[]> GetEncodedPeerTags(Span span, PeerTagLookup peerTagLookup, in PeerTagResults results)
         {
             if (results.BaseService is not null)
             {
                 return [EncodeKeyValue(BaseServiceUtf8Prefix, results.BaseService)];
             }
 
-            if (results.PeerTagCount == 0)
+            if (results.PeerTagCount == 0 || peerTagLookup.Count == 0)
             {
                 return EmptyTags;
             }
 
-            var result = new List<byte[]>(results.PeerTagCount);
-            foreach (var peerTag in peerTagKeys)
-            {
-                var tagValue = span.GetTag(peerTag.Name);
-                if (string.IsNullOrEmpty(tagValue))
-                {
-                    continue;
-                }
+            var otelSemantics = span.OpenTelemetrySemanticsEnabled;
+            var extractor = new PeerTagOnlyProcessor(peerTagLookup);
+            span.Tags.EnumerateTags(ref extractor, otelSemantics);
+            peerTagLookup.AddSupplementalPeerTags(span, otelSemantics, ref extractor.PeerTags);
 
-                tagValue = IpAddressObfuscationUtil.QuantizePeerIpAddresses(tagValue);
-                result.Add(EncodeKeyValue(peerTag.Utf8Prefix, tagValue));
+            var count = extractor.PeerTags.Count;
+            if (count == 0)
+            {
+                return EmptyTags;
+            }
+
+            var keys = peerTagLookup.Keys;
+            var result = new List<byte[]>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var entry = extractor.PeerTags.GetAt(i);
+                var tagValue = IpAddressObfuscationUtil.QuantizePeerIpAddresses(entry.Value);
+                result.Add(EncodeKeyValue(keys[entry.Index].Utf8Prefix, tagValue));
             }
 
             return result;
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static string GetSpanKind(Span span)
+            => span.Tags is InstrumentationTags t ? t.SpanKind : span.GetTag(Tags.SpanKind);
 
         /// <summary>
         /// Builds a "key:value" UTF-8 byte array by reusing the pre-encoded <paramref name="utf8KeyPrefix"/>
@@ -558,6 +472,148 @@ namespace Datadog.Trace.Agent
             EncodingHelpers.Utf8NoBom.GetBytes(tagValue, charIndex: 0, charCount: tagValue.Length, encoded, byteIndex: utf8KeyPrefix.Length);
 
             return encoded;
+        }
+
+        private StatsAggregationKey BuildKey(Span span, string spanKind, PeerTagLookup peerTagLookup, out PeerTagResults peerTagResults, out AdditionalTagResults additionalTagResults)
+        {
+            // Based on https://github.com/DataDog/datadog-agent/blob/ce22e11ee71e55be717b9d9a3f8f3d7721a9c6d7/pkg/trace/stats/aggregation.go
+            spanKind ??= string.Empty;
+            var isTraceRoot = span.Context.ParentId is null or 0;
+            var otelSemantics = span.OpenTelemetrySemanticsEnabled;
+
+            var hasTypedHttpMethod = span.Tags is IHasHttpMethod;
+            var httpMethod = hasTypedHttpMethod ? ((IHasHttpMethod)span.Tags).HttpMethod : null;
+
+            var hasTypedStatusCode = span.Tags is IHasStatusCode;
+            var httpStatusCode = hasTypedStatusCode ? ((IHasStatusCode)span.Tags).HttpStatusCode ?? 0 : 0;
+
+            var needBaseService = string.IsNullOrEmpty(spanKind) || spanKind is SpanKinds.Internal;
+            var needPeerTags = !needBaseService
+                               && spanKind is SpanKinds.Client or SpanKinds.Server or SpanKinds.Producer or SpanKinds.Consumer
+                               && peerTagLookup.Count > 0;
+
+            // Single pass over the span's tags extracts gRPC status code (all 4 priority keys),
+            // http.route, untyped http.method / http.status_code, _dd.base_service, and all matching
+            // peer tags in sorted key order — replacing ~48 sequential span.GetTag() calls.
+            var extractor = new TagExtractionProcessor(
+                needPeerTags ? peerTagLookup : null,
+                needBaseService,
+                needHttpMethod: !hasTypedHttpMethod,
+                needHttpStatusCode: !hasTypedStatusCode,
+                otelSemantics);
+            span.Tags.EnumerateTags(ref extractor, otelSemantics);
+
+            var grpcStatusCode = extractor.GrpcStatusCode ?? string.Empty;
+            var httpEndpoint = extractor.HttpEndpoint ?? string.Empty;
+            httpMethod = (hasTypedHttpMethod ? httpMethod : extractor.HttpMethod) ?? string.Empty;
+
+            if (!hasTypedStatusCode)
+            {
+                if (extractor.HasHttpStatusCode)
+                {
+                    httpStatusCode = extractor.HttpStatusCode;
+                }
+                else if (extractor.HttpStatusCodeStr is { } rawHttpStatusCode
+                         && int.TryParseInvariant(rawHttpStatusCode, out var parsedStatusCode))
+                {
+                    httpStatusCode = parsedStatusCode;
+                }
+            }
+
+            // Normalize service source to match trace serialization behavior:
+            // clear the source when service name equals the default, unless it's
+            // a configuration-driven override (opt.*).
+            var serviceSource = span.Context.ServiceNameSource;
+            var serviceNameEqualsDefault = string.Equals(span.ServiceName, span.Context.TraceContext?.Tracer?.DefaultServiceName, StringComparison.OrdinalIgnoreCase);
+            if (serviceNameEqualsDefault && serviceSource?.StartsWith("opt.", StringComparison.Ordinal) != true)
+            {
+                serviceSource = string.Empty;
+            }
+
+            // Based on https://github.com/DataDog/datadog-agent/blob/ce22e11ee71e55be717b9d9a3f8f3d7721a9c6d7/pkg/trace/stats/span_concentrator.go#L53-L99
+            // Peer tags are extracted for client/server/producer/consumer spans.
+            // If the span kind is missing or internal, and we have a "base service" tag `_dd.base_service`
+            // then we only aggregate based on the `_dd.base_service`.
+            // This computes only the hash; see GetEncodedPeerTags() for the cold-path encoding.
+            ulong peerTagsHash;
+            if (needBaseService && extractor.BaseService is { Length: > 0 } baseService)
+            {
+                peerTagsHash = HashTag(BaseServiceUtf8Prefix, baseService, FnvHash64.Version.V1A);
+                peerTagResults = new PeerTagResults { BaseService = baseService };
+            }
+            else if (needPeerTags)
+            {
+                peerTagLookup.AddSupplementalPeerTags(span, otelSemantics, ref extractor.PeerTags);
+
+                var peerTagCount = extractor.PeerTags.Count;
+                if (peerTagCount == 0)
+                {
+                    peerTagsHash = 0;
+                    peerTagResults = default;
+                }
+                else
+                {
+                    // Hash should be generated as TAGNAME:TAGVALUE, in sorted order (extractor.PeerTags is sorted by PeerTagLookup index).
+                    ulong? previousHash = null;
+                    var keys = peerTagLookup.Keys;
+                    for (var i = 0; i < peerTagCount; i++)
+                    {
+                        var entry = extractor.PeerTags.GetAt(i);
+                        var tagValue = IpAddressObfuscationUtil.QuantizePeerIpAddresses(entry.Value);
+
+                        if (previousHash.HasValue)
+                        {
+                            // add the separator between tags
+                            previousHash = FnvHash64.GenerateHash(PeerTagSeparator, FnvHash64.Version.V1A, previousHash.Value);
+                        }
+
+                        previousHash = HashTag(keys[entry.Index].Utf8Prefix, tagValue, FnvHash64.Version.V1A, previousHash);
+                    }
+
+                    peerTagResults = new PeerTagResults { PeerTagCount = peerTagCount };
+                    peerTagsHash = previousHash ?? 0;
+                }
+            }
+            else
+            {
+                peerTagsHash = 0;
+                peerTagResults = default;
+            }
+
+            // Span-derived additional tags: hash the configured tag values present on the span.
+            ulong additionalTagsHash;
+            if (_additionalTagKeys.Length == 0)
+            {
+                additionalTagsHash = 0;
+                additionalTagResults = default;
+            }
+            else
+            {
+                additionalTagsHash = ComputeSpanDerivedAdditionalTagsHash(span, out additionalTagResults);
+            }
+
+            // When submitting trace metrics over OTLP, we must create inidividual timeseries
+            // timeseries for each unique set of attributes, including the Error and IsTopLevel attributes.
+            // As a result, we must create distinct Aggregation keys (and consequently, unique stats) by these attributes.
+            // Outside of OTLP, we make no distinction between these attributes for histograms, so we can set a constant 'false' value for each.
+            return new StatsAggregationKey(
+                span.ResourceName,
+                span.ServiceName,
+                span.OperationName,
+                span.Type,
+                httpStatusCode,
+                span.Context.Origin?.StartsWithOrdinal("synthetics") == true,
+                spanKind,
+                _isOtlp ? span.Error : false,
+                _isOtlp ? span.IsTopLevel : false,
+                isTraceRoot,
+                httpMethod,
+                httpEndpoint,
+                grpcStatusCode,
+                serviceSource,
+                peerTagsHash,
+                additionalTagsHash,
+                truncatedFields: additionalTagResults.FirstBlockedTagName is null ? StatsCardinalityTruncatedFields.None : StatsCardinalityTruncatedFields.AdditionalMetricTags);
         }
 
         /// <summary>
@@ -715,7 +771,7 @@ namespace Datadog.Trace.Agent
         private void AddToBuffer(Span span)
         {
             // Based on https://github.com/DataDog/datadog-agent/blob/ce22e11ee71e55be717b9d9a3f8f3d7721a9c6d7/pkg/trace/stats/span_concentrator.go#L210-L217
-            var spanKind = (span.Tags is InstrumentationTags t ? t.SpanKind : span.GetTag(Tags.SpanKind));
+            var spanKind = GetSpanKind(span);
             var isSpanKindEligible = spanKind is SpanKinds.Client or SpanKinds.Server or SpanKinds.Consumer or SpanKinds.Producer;
 
             // SEMCON-1093 FR04: OTLP span metrics only for service-entry (top-level) or explicitly measured spans.
@@ -733,8 +789,8 @@ namespace Datadog.Trace.Agent
             }
 
             var buffer = CurrentBuffer;
-            var peerTagKeys = Volatile.Read(ref _peerTagKeys);
-            var key = BuildKey(span, peerTagKeys, out var peerTagResults, out var additionalTagResults);
+            var peerTagLookup = Volatile.Read(ref _peerTagLookup);
+            var key = BuildKey(span, spanKind, peerTagLookup, out var peerTagResults, out var additionalTagResults);
 
             // Per-field admission-stop (RFC): once a field's distinct-value cap is reached for the flush
             // window, new values are folded to the sentinel so the field stops growing cardinality, while
@@ -762,7 +818,7 @@ namespace Datadog.Trace.Agent
                     // The overflow row carries no peer/additional tags; folded fields encode empty/masked.
                     var encodedPeerTags = (key.CardinalityLimitedFields & StatsCardinalityLimitedFields.PeerTags) == StatsCardinalityLimitedFields.PeerTags
                                               ? BlockedByTracerSentinelList
-                                              : GetEncodedPeerTags(span, peerTagKeys, in peerTagResults);
+                                              : GetEncodedPeerTags(span, peerTagLookup, in peerTagResults);
 
                     var encodedAdditionalTags = (key.CardinalityLimitedFields & StatsCardinalityLimitedFields.AdditionalMetricTags) == StatsCardinalityLimitedFields.AdditionalMetricTags
                                                     ? BlockedByTracerSentinelList
@@ -811,11 +867,11 @@ namespace Datadog.Trace.Agent
             if (span.Error && !_isOtlp)
             {
                 bucket.Errors++;
-                bucket.ErrorSummary.Add(ConvertTimestamp(duration));
+                bucket.AddErrorDuration(ConvertTimestamp(duration));
             }
             else
             {
-                bucket.OkSummary.Add(ConvertTimestamp(duration));
+                bucket.AddOkDuration(ConvertTimestamp(duration));
             }
         }
 
@@ -839,19 +895,19 @@ namespace Datadog.Trace.Agent
             // plain store to CanComputeStats that follows.
             if (config.PeerTags is { Count: > 0 })
             {
-                // Sort, deduplicate, and pre-compute the UTF-8 key prefixes so that
-                // BuildKey can hash without per-call string encoding.
+                // Sort, deduplicate, and pre-compute the UTF-8 key prefixes and lookup index so that
+                // BuildKey can match and hash without per-call string encoding or repeated GetTag scans.
                 var precomputed = new List<PeerTagKey>(config.PeerTags.Count);
                 foreach (var tag in config.PeerTags.Where(x => !string.IsNullOrEmpty(x)).Distinct().OrderBy(x => x))
                 {
                     precomputed.Add(new PeerTagKey(tag));
                 }
 
-                Interlocked.Exchange(ref _peerTagKeys, precomputed);
+                Interlocked.Exchange(ref _peerTagLookup, precomputed.Count > 0 ? new PeerTagLookup(precomputed) : PeerTagLookup.Empty);
             }
             else
             {
-                Interlocked.Exchange(ref _peerTagKeys, []);
+                Interlocked.Exchange(ref _peerTagLookup, PeerTagLookup.Empty);
             }
 
             // Update trace filter from agent configuration
@@ -898,6 +954,587 @@ namespace Datadog.Trace.Agent
 
             // First configured tag whose value was masked by the per-value length cap; null if none.
             public string FirstBlockedTagName { get; init; }
+        }
+
+        private readonly struct PeerTagEntry(int index, string value)
+        {
+            public readonly int Index = index;
+            public readonly string Value = value;
+        }
+
+        private struct MatchedPeerTags
+        {
+            private const int InlineCapacity = 8;
+
+            private PeerTagEntry _e0;
+            private PeerTagEntry _e1;
+            private PeerTagEntry _e2;
+            private PeerTagEntry _e3;
+            private PeerTagEntry _e4;
+            private PeerTagEntry _e5;
+            private PeerTagEntry _e6;
+            private PeerTagEntry _e7;
+            private int _count;
+            private List<PeerTagEntry> _overflow;
+
+            public readonly int Count => _overflow is not null ? _overflow.Count : _count;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public readonly PeerTagEntry GetAt(int i) => _overflow is not null ? _overflow[i] : GetInline(i);
+
+            public void TryAdd(int index, string value)
+            {
+                if (_overflow is not null)
+                {
+                    AddToOverflow(index, value);
+                    return;
+                }
+
+                var pos = 0;
+                while (pos < _count)
+                {
+                    var existingIndex = GetInline(pos).Index;
+                    if (existingIndex == index)
+                    {
+                        // First-wins matches GetTag() when a derived tag class shadows a base property.
+                        return;
+                    }
+
+                    if (existingIndex > index)
+                    {
+                        break;
+                    }
+
+                    pos++;
+                }
+
+                if (_count == InlineCapacity)
+                {
+                    SpillToOverflow(pos, index, value);
+                    return;
+                }
+
+                for (var i = _count; i > pos; i--)
+                {
+                    SetInline(i, GetInline(i - 1));
+                }
+
+                SetInline(pos, new PeerTagEntry(index, value));
+                _count++;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private readonly PeerTagEntry GetInline(int i) => i switch
+            {
+                0 => _e0,
+                1 => _e1,
+                2 => _e2,
+                3 => _e3,
+                4 => _e4,
+                5 => _e5,
+                6 => _e6,
+                _ => _e7,
+            };
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private void SetInline(int i, PeerTagEntry entry)
+            {
+                switch (i)
+                {
+                    case 0: _e0 = entry; break;
+                    case 1: _e1 = entry; break;
+                    case 2: _e2 = entry; break;
+                    case 3: _e3 = entry; break;
+                    case 4: _e4 = entry; break;
+                    case 5: _e5 = entry; break;
+                    case 6: _e6 = entry; break;
+                    default: _e7 = entry; break;
+                }
+            }
+
+            private void SpillToOverflow(int insertPos, int index, string value)
+            {
+                var list = new List<PeerTagEntry>(InlineCapacity * 2);
+                for (var i = 0; i < insertPos; i++)
+                {
+                    list.Add(GetInline(i));
+                }
+
+                list.Add(new PeerTagEntry(index, value));
+
+                for (var i = insertPos; i < InlineCapacity; i++)
+                {
+                    list.Add(GetInline(i));
+                }
+
+                _overflow = list;
+            }
+
+            private readonly void AddToOverflow(int index, string value)
+            {
+                var list = _overflow;
+                var pos = 0;
+                while (pos < list.Count)
+                {
+                    var existingIndex = list[pos].Index;
+                    if (existingIndex == index)
+                    {
+                        return;
+                    }
+
+                    if (existingIndex > index)
+                    {
+                        break;
+                    }
+
+                    pos++;
+                }
+
+                list.Insert(pos, new PeerTagEntry(index, value));
+            }
+        }
+
+        private struct TagExtractionProcessor : IItemProcessor<string>, IItemProcessor<int>
+        {
+            private readonly PeerTagLookup _peerTagLookup;
+            private readonly bool _needBaseService;
+            private readonly bool _needHttpMethod;
+            private readonly bool _needHttpStatusCode;
+            private readonly bool _otelSemantics;
+            private int _grpcPriority;
+
+            public string GrpcStatusCode;
+            public string HttpEndpoint;
+            public string HttpMethod;
+            public string HttpStatusCodeStr;
+            public int HttpStatusCode;
+            public bool HasHttpStatusCode;
+            public string BaseService;
+            public MatchedPeerTags PeerTags;
+
+            public TagExtractionProcessor(
+                PeerTagLookup peerTagLookup,
+                bool needBaseService,
+                bool needHttpMethod,
+                bool needHttpStatusCode,
+                bool otelSemantics)
+            {
+                _peerTagLookup = peerTagLookup;
+                _needBaseService = needBaseService;
+                _needHttpMethod = needHttpMethod;
+                _needHttpStatusCode = needHttpStatusCode;
+                _otelSemantics = otelSemantics;
+                _grpcPriority = 4;
+
+                GrpcStatusCode = null;
+                HttpEndpoint = null;
+                HttpMethod = null;
+                HttpStatusCodeStr = null;
+                HttpStatusCode = 0;
+                HasHttpStatusCode = false;
+                BaseService = null;
+                PeerTags = default;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Process(TagItem<string> item)
+            {
+                var value = item.Value;
+                if (value is null)
+                {
+                    return;
+                }
+
+                var key = item.Key;
+                switch (key)
+                {
+                    // Check gRPC status code tags in priority order per CSS v1.2.0 spec.
+                    case "rpc.grpc.status_code":
+                        if (_grpcPriority > 0)
+                        {
+                            GrpcStatusCode = value;
+                            _grpcPriority = 0;
+                        }
+
+                        break;
+
+                    case "grpc.code":
+                        if (_grpcPriority > 1)
+                        {
+                            GrpcStatusCode = value;
+                            _grpcPriority = 1;
+                        }
+
+                        break;
+
+                    case "rpc.grpc.status.code":
+                        if (_grpcPriority > 2)
+                        {
+                            GrpcStatusCode = value;
+                            _grpcPriority = 2;
+                        }
+
+                        break;
+
+                    case Tags.GrpcStatusCode:
+                        if (_grpcPriority > 3)
+                        {
+                            GrpcStatusCode = value;
+                            _grpcPriority = 3;
+                        }
+
+                        break;
+
+                    case Tags.HttpRoute:
+                        HttpEndpoint ??= value;
+                        break;
+
+                    case Tags.BaseService:
+                        if (_needBaseService)
+                        {
+                            BaseService ??= value;
+                        }
+
+                        break;
+
+                    case Tags.HttpMethod:
+                        if (_needHttpMethod && !_otelSemantics)
+                        {
+                            HttpMethod ??= value;
+                        }
+
+                        break;
+
+                    case Tags.HttpRequestMethod:
+                        if (_needHttpMethod && _otelSemantics)
+                        {
+                            HttpMethod ??= value;
+                        }
+
+                        break;
+
+                    case Tags.HttpStatusCode:
+                        if (_needHttpStatusCode && !_otelSemantics)
+                        {
+                            HttpStatusCodeStr ??= value;
+                        }
+
+                        break;
+
+                    case Tags.HttpResponseStatusCode:
+                        if (_needHttpStatusCode && _otelSemantics)
+                        {
+                            HttpStatusCodeStr ??= value;
+                        }
+
+                        break;
+                }
+
+                if (_peerTagLookup is not null
+                    && value.Length > 0
+                    && _peerTagLookup.TryGetIndex(key, out var peerIndex))
+                {
+                    PeerTags.TryAdd(peerIndex, value);
+                }
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Process(TagItem<int> item)
+            {
+                if (_peerTagLookup is not null && _peerTagLookup.TryGetIndex(item.Key, out var peerIndex))
+                {
+                    PeerTags.TryAdd(peerIndex, IntStringCache.ToInvariantString(item.Value));
+                }
+
+                if (_needHttpStatusCode && !HasHttpStatusCode)
+                {
+                    var expectedKey = _otelSemantics ? Tags.HttpResponseStatusCode : Tags.HttpStatusCode;
+                    if (string.Equals(item.Key, expectedKey, StringComparison.Ordinal))
+                    {
+                        HttpStatusCode = item.Value;
+                        HasHttpStatusCode = true;
+                    }
+                }
+            }
+        }
+
+        private struct PeerTagOnlyProcessor : IItemProcessor<string>, IItemProcessor<int>
+        {
+            private readonly PeerTagLookup _peerTagLookup;
+
+            public MatchedPeerTags PeerTags;
+
+            public PeerTagOnlyProcessor(PeerTagLookup peerTagLookup)
+            {
+                _peerTagLookup = peerTagLookup;
+                PeerTags = default;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Process(TagItem<string> item)
+            {
+                if (!string.IsNullOrEmpty(item.Value) && _peerTagLookup.TryGetIndex(item.Key, out var peerIndex))
+                {
+                    PeerTags.TryAdd(peerIndex, item.Value);
+                }
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Process(TagItem<int> item)
+            {
+                if (_peerTagLookup.TryGetIndex(item.Key, out var peerIndex))
+                {
+                    PeerTags.TryAdd(peerIndex, IntStringCache.ToInvariantString(item.Value));
+                }
+            }
+        }
+
+        private sealed class PeerTagLookup
+        {
+            public static readonly PeerTagLookup Empty = new([]);
+
+            private readonly Dictionary<string, int> _indexByName;
+            private readonly ulong _lengthMask;
+            private readonly bool _hasLongKeys;
+
+            // Pre-resolved indices (-1 when absent) for [Tag(..., OtelName = ...)] aliased properties
+            // so EnumerateTags matches Span.GetTag() semantics for both Datadog and OTel alias names.
+            private readonly bool _hasHttpTagAliases;
+            private readonly bool _hasWebTagAliases;
+            private readonly bool _hasAwsOrProxyAliases;
+            private readonly int _outHostIndex;
+            private readonly int _serverAddressIndex;
+            private readonly int _httpUrlIndex;
+            private readonly int _urlFullIndex;
+            private readonly int _httpMethodIndex;
+            private readonly int _httpRequestMethodIndex;
+            private readonly int _httpStatusCodeIndex;
+            private readonly int _httpResponseStatusCodeIndex;
+            private readonly int _httpUserAgentIndex;
+            private readonly int _userAgentOriginalIndex;
+            private readonly int _networkClientIpIndex;
+            private readonly int _networkPeerAddressIndex;
+            private readonly int _httpClientIpIndex;
+            private readonly int _clientAddressIndex;
+            private readonly int _awsQueueUrlIndex;
+            private readonly int _awsSqsQueueUrlIndex;
+
+            // Indices of any configured peer tags that Span.GetTag() resolves from TraceContext
+            // rather than span.Tags (null in the common case when none are configured).
+            private readonly int[] _traceLevelKeyIndices;
+
+            public PeerTagLookup(List<PeerTagKey> peerTagKeys)
+            {
+                var count = peerTagKeys.Count;
+                Keys = count == 0 ? [] : peerTagKeys.ToArray();
+                _indexByName = new Dictionary<string, int>(count, StringComparer.Ordinal);
+
+                List<int> traceLevelIndices = null;
+                for (var i = 0; i < Keys.Length; i++)
+                {
+                    var name = Keys[i].Name;
+                    if (name is Tags.SamplingPriority or Tags.Env or Tags.Version or Tags.Origin or Tags.TraceId)
+                    {
+                        var alreadyAdded = false;
+                        if (traceLevelIndices is not null)
+                        {
+                            for (var j = 0; j < traceLevelIndices.Count; j++)
+                            {
+                                if (string.Equals(Keys[traceLevelIndices[j]].Name, name, StringComparison.Ordinal))
+                                {
+                                    alreadyAdded = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (!alreadyAdded)
+                        {
+                            traceLevelIndices ??= new List<int>(5);
+                            traceLevelIndices.Add(i);
+                        }
+
+                        continue;
+                    }
+
+                    if (_indexByName.ContainsKey(name))
+                    {
+                        continue;
+                    }
+
+                    _indexByName.Add(name, i);
+
+                    if ((uint)name.Length < 64)
+                    {
+                        _lengthMask |= 1UL << name.Length;
+                    }
+                    else
+                    {
+                        _hasLongKeys = true;
+                    }
+                }
+
+                _traceLevelKeyIndices = traceLevelIndices?.ToArray();
+
+                _outHostIndex = GetIndexOrNegativeOne(Tags.OutHost);
+                _serverAddressIndex = GetIndexOrNegativeOne(Tags.ServerAddress);
+                _httpUrlIndex = GetIndexOrNegativeOne(Tags.HttpUrl);
+                _urlFullIndex = GetIndexOrNegativeOne(Tags.UrlFull);
+                _httpMethodIndex = GetIndexOrNegativeOne(Tags.HttpMethod);
+                _httpRequestMethodIndex = GetIndexOrNegativeOne(Tags.HttpRequestMethod);
+                _httpStatusCodeIndex = GetIndexOrNegativeOne(Tags.HttpStatusCode);
+                _httpResponseStatusCodeIndex = GetIndexOrNegativeOne(Tags.HttpResponseStatusCode);
+                _httpUserAgentIndex = GetIndexOrNegativeOne(Tags.HttpUserAgent);
+                _userAgentOriginalIndex = GetIndexOrNegativeOne(Tags.UserAgentOriginal);
+                _networkClientIpIndex = GetIndexOrNegativeOne(Tags.NetworkClientIp);
+                _networkPeerAddressIndex = GetIndexOrNegativeOne(Tags.NetworkPeerAddress);
+                _httpClientIpIndex = GetIndexOrNegativeOne(Tags.HttpClientIp);
+                _clientAddressIndex = GetIndexOrNegativeOne(Tags.ClientAddress);
+                _awsQueueUrlIndex = GetIndexOrNegativeOne(Tags.AwsQueueUrl);
+                _awsSqsQueueUrlIndex = GetIndexOrNegativeOne(Tags.AwsSqsQueueUrl);
+
+                _hasHttpTagAliases = _outHostIndex >= 0 || _serverAddressIndex >= 0 || _httpUrlIndex >= 0 || _urlFullIndex >= 0
+                                     || _httpMethodIndex >= 0 || _httpRequestMethodIndex >= 0 || _httpStatusCodeIndex >= 0 || _httpResponseStatusCodeIndex >= 0;
+
+                _hasWebTagAliases = _httpUserAgentIndex >= 0 || _userAgentOriginalIndex >= 0 || _httpMethodIndex >= 0 || _httpRequestMethodIndex >= 0
+                                    || _httpStatusCodeIndex >= 0 || _httpResponseStatusCodeIndex >= 0 || _networkClientIpIndex >= 0 || _networkPeerAddressIndex >= 0
+                                    || _httpClientIpIndex >= 0 || _clientAddressIndex >= 0;
+
+                _hasAwsOrProxyAliases = _awsQueueUrlIndex >= 0 || _awsSqsQueueUrlIndex >= 0 || _httpStatusCodeIndex >= 0 || _httpResponseStatusCodeIndex >= 0;
+            }
+
+            public PeerTagKey[] Keys { get; }
+
+            public int Count => Keys.Length;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool TryGetIndex(string key, out int index)
+            {
+                if ((uint)key.Length < 64)
+                {
+                    if ((_lengthMask & (1UL << key.Length)) == 0)
+                    {
+                        index = -1;
+                        return false;
+                    }
+                }
+                else if (!_hasLongKeys)
+                {
+                    index = -1;
+                    return false;
+                }
+
+                return _indexByName.TryGetValue(key, out index);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AddSupplementalPeerTags(Span span, bool otelSemantics, ref MatchedPeerTags peerTags)
+            {
+                var tags = span.Tags;
+                if (_hasHttpTagAliases && tags is HttpTags httpTags)
+                {
+                    AddHttpTagAliases(httpTags, otelSemantics, ref peerTags);
+                }
+                else if (_hasWebTagAliases && tags is WebTags webTags)
+                {
+                    AddWebTagAliases(webTags, otelSemantics, ref peerTags);
+                }
+                else if (_hasAwsOrProxyAliases)
+                {
+                    AddAwsOrProxyTagAliases(tags, otelSemantics, ref peerTags);
+                }
+
+                if (_traceLevelKeyIndices is not null)
+                {
+                    AddTraceLevelPeerTags(span, ref peerTags);
+                }
+            }
+
+            private static void TryAddStringAlias(int index, string value, ref MatchedPeerTags peerTags)
+            {
+                if (index >= 0 && !string.IsNullOrEmpty(value))
+                {
+                    peerTags.TryAdd(index, value);
+                }
+            }
+
+            private static void TryAddIntAlias(int index, int? value, ref MatchedPeerTags peerTags)
+            {
+                if (index >= 0 && value is { } v)
+                {
+                    peerTags.TryAdd(index, IntStringCache.ToInvariantString(v));
+                }
+            }
+
+            private int GetIndexOrNegativeOne(string name)
+                => _indexByName.TryGetValue(name, out var index) ? index : -1;
+
+            private void AddHttpTagAliases(HttpTags httpTags, bool otelSemantics, ref MatchedPeerTags peerTags)
+            {
+                if (otelSemantics)
+                {
+                    TryAddStringAlias(_outHostIndex, httpTags.Host, ref peerTags);
+                    TryAddStringAlias(_httpUrlIndex, httpTags.HttpUrl, ref peerTags);
+                    TryAddStringAlias(_httpMethodIndex, httpTags.HttpMethod, ref peerTags);
+                    TryAddIntAlias(_httpStatusCodeIndex, httpTags.HttpStatusCode, ref peerTags);
+                }
+                else
+                {
+                    TryAddStringAlias(_serverAddressIndex, httpTags.Host, ref peerTags);
+                    TryAddStringAlias(_urlFullIndex, httpTags.HttpUrl, ref peerTags);
+                    TryAddStringAlias(_httpRequestMethodIndex, httpTags.HttpMethod, ref peerTags);
+                    TryAddIntAlias(_httpResponseStatusCodeIndex, httpTags.HttpStatusCode, ref peerTags);
+                }
+            }
+
+            private void AddWebTagAliases(WebTags webTags, bool otelSemantics, ref MatchedPeerTags peerTags)
+            {
+                if (otelSemantics)
+                {
+                    TryAddStringAlias(_httpUserAgentIndex, webTags.HttpUserAgent, ref peerTags);
+                    TryAddStringAlias(_httpMethodIndex, webTags.HttpMethod, ref peerTags);
+                    TryAddIntAlias(_httpStatusCodeIndex, webTags.HttpStatusCode, ref peerTags);
+                    TryAddStringAlias(_networkClientIpIndex, webTags.NetworkClientIp, ref peerTags);
+                    TryAddStringAlias(_httpClientIpIndex, webTags.HttpClientIp, ref peerTags);
+                }
+                else
+                {
+                    TryAddStringAlias(_userAgentOriginalIndex, webTags.HttpUserAgent, ref peerTags);
+                    TryAddStringAlias(_httpRequestMethodIndex, webTags.HttpMethod, ref peerTags);
+                    TryAddIntAlias(_httpResponseStatusCodeIndex, webTags.HttpStatusCode, ref peerTags);
+                    TryAddStringAlias(_networkPeerAddressIndex, webTags.NetworkClientIp, ref peerTags);
+                    TryAddStringAlias(_clientAddressIndex, webTags.HttpClientIp, ref peerTags);
+                }
+            }
+
+            private void AddAwsOrProxyTagAliases(ITags tags, bool otelSemantics, ref MatchedPeerTags peerTags)
+            {
+                if (tags is AwsSqsTags sqsTags)
+                {
+                    TryAddStringAlias(otelSemantics ? _awsQueueUrlIndex : _awsSqsQueueUrlIndex, sqsTags.QueueUrl, ref peerTags);
+                    TryAddIntAlias(otelSemantics ? _httpStatusCodeIndex : _httpResponseStatusCodeIndex, sqsTags.HttpStatusCode, ref peerTags);
+                }
+                else if (tags is AwsSdkTags awsSdkTags)
+                {
+                    TryAddIntAlias(otelSemantics ? _httpStatusCodeIndex : _httpResponseStatusCodeIndex, awsSdkTags.HttpStatusCode, ref peerTags);
+                }
+                else if (tags is InferredProxyTags proxyTags)
+                {
+                    TryAddIntAlias(otelSemantics ? _httpStatusCodeIndex : _httpResponseStatusCodeIndex, proxyTags.HttpStatusCode, ref peerTags);
+                }
+            }
+
+            private void AddTraceLevelPeerTags(Span span, ref MatchedPeerTags peerTags)
+            {
+                foreach (var index in _traceLevelKeyIndices)
+                {
+                    var value = span.GetTag(Keys[index].Name);
+                    if (!string.IsNullOrEmpty(value))
+                    {
+                        peerTags.TryAdd(index, value);
+                    }
+                }
+            }
         }
     }
 }

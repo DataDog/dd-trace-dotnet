@@ -111,6 +111,21 @@ namespace Datadog.Trace.Tests.Agent
         }
 
         [Fact]
+        public void Serialize_NullOkSummary_ProducesZeroedBucketCounts()
+        {
+            var buffer = CreateBufferWithOneHit();
+            buffer.Buckets.Values.Single().OkSummary.Should().BeNull();
+
+            var json = SerializeToJson(buffer);
+            var counts = json.SelectToken("$.resourceMetrics[0].scopeMetrics[0].metrics[0].histogram.dataPoints[0].bucketCounts")!;
+            counts.Should().HaveCount(17);
+            counts.Select(t => t.Value<string>()).Should().OnlyContain(v => v == "0");
+
+            var protobuf = OtlpSpanStatsSerializer.Serialize(buffer, BucketDurationNs);
+            protobuf.Should().NotBeNullOrEmpty();
+        }
+
+        [Fact]
         public void SerializeJson_BucketCountsAreQuotedStrings()
         {
             var json = SerializeToJson(CreateBufferWithOneHit());

@@ -12,11 +12,15 @@ namespace Datadog.Trace.Agent
 {
     internal sealed class StatsBucket
     {
+        // Shared across all sketches; LogarithmicMapping is immutable.
+        private static readonly LogarithmicMapping SharedIndexMapping = new(1.015625, 1.8761281912861705);
+
+        private DDSketch _okSummary;
+        private DDSketch _errorSummary;
+
         public StatsBucket(StatsAggregationKey key, List<byte[]> peerTags, List<byte[]> additionalMetricTags)
         {
             Key = key;
-            OkSummary = CreateSketch();
-            ErrorSummary = CreateSketch();
             PeerTags = peerTags;
             AdditionalMetricTags = additionalMetricTags;
         }
@@ -29,9 +33,9 @@ namespace Datadog.Trace.Agent
 
         public long Duration { get; set; }
 
-        public DDSketch OkSummary { get; }
+        public DDSketch OkSummary => _okSummary;
 
-        public DDSketch ErrorSummary { get; }
+        public DDSketch ErrorSummary => _errorSummary;
 
         public long TopLevelHits { get; set; }
 
@@ -46,6 +50,16 @@ namespace Datadog.Trace.Agent
 
         public List<byte[]> AdditionalMetricTags { get; }
 
+        public void AddOkDuration(double duration)
+        {
+            (_okSummary ??= CreateSketch()).Add(duration);
+        }
+
+        public void AddErrorDuration(double duration)
+        {
+            (_errorSummary ??= CreateSketch()).Add(duration);
+        }
+
         public void Clear()
         {
             Hits = 0;
@@ -54,16 +68,16 @@ namespace Datadog.Trace.Agent
             TopLevelHits = 0;
             MinDuration = long.MaxValue;
             MaxDuration = long.MinValue;
-            OkSummary.Clear();
-            ErrorSummary.Clear();
+            _okSummary?.Clear();
+            _errorSummary?.Clear();
         }
 
         // TODO: For OTLP, we amy want to use the AGENT_RELATIVE_ACCURACY
         // Currently, we only use the BACKEND_GAMMA and BACKEND_INDEX_OFFSET
-        private static DDSketch CreateSketch()
+        internal static DDSketch CreateSketch()
         {
             return new DDSketch(
-                new LogarithmicMapping(1.015625, 1.8761281912861705), // Those are supposedly the values expected by the backend
+                SharedIndexMapping, // Those are supposedly the values expected by the backend
                 new CollapsingLowestDenseStore(2048),
                 new CollapsingLowestDenseStore(2048));
         }

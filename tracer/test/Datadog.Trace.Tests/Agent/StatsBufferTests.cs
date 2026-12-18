@@ -116,6 +116,8 @@ namespace Datadog.Trace.Tests.Agent
             var key2 = CreateKey("resource2", "service2", "operation2", "type2", 2, false);
 
             var statsBucket1 = new StatsBucket(key1, EmptyTags, EmptyTags) { Duration = 1, Errors = 11, Hits = 111, TopLevelHits = 10 };
+            statsBucket1.AddOkDuration(10);
+            statsBucket1.AddErrorDuration(20);
             var statsBucket2 = new StatsBucket(key2, EmptyTags, EmptyTags) { Duration = 2, Errors = 0, Hits = 0, TopLevelHits = 0 };
 
             buffer.Buckets.Add(key1, statsBucket1);
@@ -141,6 +143,63 @@ namespace Datadog.Trace.Tests.Agent
             buffer.Reset();
 
             buffer.Buckets.Should().BeEmpty();
+        }
+
+        [Fact]
+        public void Reset_WithUnallocatedSketches_LeavesSketchesNull()
+        {
+            var buffer = CreateBuffer(new ClientStatsPayload(MutableSettings.CreateForTesting(new(), [])));
+
+            var key = CreateKey("resource1", "service1", "operation1", "type1", 1, false);
+            var statsBucket = new StatsBucket(key, EmptyTags, EmptyTags) { Duration = 10, Errors = 0, Hits = 1, TopLevelHits = 1 };
+            statsBucket.AddOkDuration(10);
+
+            buffer.Buckets.Add(key, statsBucket);
+
+            buffer.Reset();
+
+            var retained = buffer.Buckets.Single().Value;
+            retained.OkSummary.GetCount().Should().Be(0);
+            retained.ErrorSummary.Should().BeNull();
+        }
+
+        [Fact]
+        public void Serialization_EmptyAndClearedSketches_ProduceIdenticalEmptySketchBytes()
+        {
+            var payload = new ClientStatsPayload(MutableSettings.CreateForTesting(new(), []));
+            var buffer = CreateBuffer(payload);
+
+            var nullErrorKey = CreateKey("ok-only", "svc", "op", "web", 200, false);
+            var nullErrorBucket = new StatsBucket(nullErrorKey, EmptyTags, EmptyTags) { Duration = 10, Hits = 1, TopLevelHits = 1 };
+            nullErrorBucket.AddOkDuration(10);
+
+            var clearedErrorKey = CreateKey("cleared-error", "svc", "op", "web", 200, false);
+            var clearedErrorBucket = new StatsBucket(clearedErrorKey, EmptyTags, EmptyTags) { Duration = 10, Hits = 1, TopLevelHits = 1 };
+            clearedErrorBucket.AddErrorDuration(50);
+            clearedErrorBucket.Clear();
+            clearedErrorBucket.Duration = 10;
+            clearedErrorBucket.Hits = 1;
+            clearedErrorBucket.TopLevelHits = 1;
+            clearedErrorBucket.AddOkDuration(10);
+
+            buffer.Buckets.Add(nullErrorKey, nullErrorBucket);
+            buffer.Buckets.Add(clearedErrorKey, clearedErrorBucket);
+
+            using var expectedEmptyStream = new MemoryStream();
+            StatsBucket.CreateSketch().Serialize(expectedEmptyStream);
+            var expectedEmptyBytes = expectedEmptyStream.ToArray();
+
+            using var stream = new MemoryStream();
+            buffer.Serialize(stream, 10_000_000_000);
+            var result = MessagePackSerializer.Deserialize<MockClientStatsPayload>(stream.ToArray());
+
+            var groups = result.Stats.Single().Stats;
+            var nullErrorGroup = groups.Single(g => g.Resource == "ok-only");
+            var clearedErrorGroup = groups.Single(g => g.Resource == "cleared-error");
+
+            nullErrorBucket.ErrorSummary.Should().BeNull();
+            nullErrorGroup.ErrorSummary.Should().Equal(expectedEmptyBytes);
+            clearedErrorGroup.ErrorSummary.Should().Equal(expectedEmptyBytes);
         }
 
         [Fact]
@@ -421,11 +480,11 @@ namespace Datadog.Trace.Tests.Agent
             group.ServiceSource.Should().Be(expectedKey.ServiceSource);
 
             var stream = new MemoryStream();
-            expectedBucket.ErrorSummary.Serialize(stream);
+            (expectedBucket.ErrorSummary ?? StatsBucket.CreateSketch()).Serialize(stream);
             group.ErrorSummary.Should().Equal(stream.ToArray());
 
             stream = new MemoryStream();
-            expectedBucket.OkSummary.Serialize(stream);
+            (expectedBucket.OkSummary ?? StatsBucket.CreateSketch()).Serialize(stream);
             group.OkSummary.Should().Equal(stream.ToArray());
         }
     }
