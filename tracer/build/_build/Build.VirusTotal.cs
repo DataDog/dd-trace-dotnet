@@ -35,8 +35,12 @@ partial class Build
                 throw new Exception($"No files found to scan in {virusTotalScanDirectory}");
             }
 
+            var apiKey = !string.IsNullOrWhiteSpace(VirusTotalApiKey)
+                ? VirusTotalApiKey.Trim()
+                : GetVirusTotalApiKeyFromVault();
+
             var scanner = new VirusTotalScanner(
-                GetVirusTotalApiKey(VirusTotalApiKey),
+                apiKey,
                 VirusTotalMaxRequests,
                 VirusTotalIgnoreFile,
                 expandDirectory: VirusTotalExpand ? TemporaryDirectory / "virustotal-expand" : null);
@@ -46,18 +50,13 @@ partial class Build
                 throw new Exception("VirusTotal scan failed: detections were found or some files could not be scanned. See the JUnit report for details");
             }
 
-            static string GetVirusTotalApiKey(string virusTotalApiKey)
+            static string GetVirusTotalApiKeyFromVault()
             {
                 // The key lives in Vault at kv/ci/datadog/dd-trace-dotnet/trusted-jobs/virustotal (field api_key) and in 1Password.
-                // Only "trusted" CI jobs (pipelines on master) can read it.
+                // Only "trusted" CI jobs (pipelines on master) can read it and depend on client being provided at the path below.
                 const string virusTotalVaultSecretPath = "virustotal";
                 const string virusTotalVaultSecretField = "api_key";
                 const string ciIdentitiesClientPath = "c:/devtools/ci-identities-gitlab-job-client.exe";
-
-                if (!string.IsNullOrWhiteSpace(virusTotalApiKey))
-                {
-                    return virusTotalApiKey.Trim();
-                }
 
                 if (!File.Exists(ciIdentitiesClientPath))
                 {
