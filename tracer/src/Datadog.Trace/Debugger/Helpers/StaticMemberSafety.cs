@@ -12,7 +12,7 @@ namespace Datadog.Trace.Debugger.Helpers
 {
     internal static class StaticMemberSafety
     {
-        // MethodImplAttributes.Async, added in .NET 11. A runtime-async method can resume on another thread.
+        // MethodImplAttributes.Async (.NET 10+). A runtime-async method can resume on another thread.
         private const MethodImplAttributes RuntimeAsyncMethodImpl = (MethodImplAttributes)0x2000;
 
         /// <summary>
@@ -29,8 +29,8 @@ namespace Datadog.Trace.Debugger.Helpers
         /// </summary>
         public static Type? GetInitializedDeclaringType(MethodBase? executingMethod)
         {
-            // Without beforefieldinit (an explicit static constructor in C#), the runtime runs that check before a static method
-            // or a value type's instance method starts. A class's instance method gets no such check.
+            // Without beforefieldinit (an explicit static constructor in C#), the runtime finishes the type initializer before a static
+            // method or a value type's instance method starts, but not before a class's instance method.
             if (executingMethod?.DeclaringType is not { } type
              || (type.Attributes & TypeAttributes.BeforeFieldInit) != 0
              || !(executingMethod.IsStatic || type.IsValueType)
