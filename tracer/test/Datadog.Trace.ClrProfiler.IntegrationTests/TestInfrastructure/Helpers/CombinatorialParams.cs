@@ -68,28 +68,16 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Helpers
         public class PackageVersionDataAttribute : CombinatorialValuesAttribute
         {
             public PackageVersionDataAttribute(string packageName)
-                : this(packageName, allowEmpty: false)
+                : base(GetFilteredVersions(packageName, string.Empty, string.Empty))
             {
             }
 
             public PackageVersionDataAttribute(string packageName, string? minInclusive = null, string? maxInclusive = null)
-                : this(packageName, allowEmpty: false, minInclusive, maxInclusive)
+                : base(GetFilteredVersions(packageName, minInclusive ?? string.Empty, maxInclusive ?? string.Empty))
             {
             }
 
-            /// <summary>
-            /// Initializes a new instance of the <see cref="PackageVersionDataAttribute"/> class with optional version bounds.
-            /// </summary>
-            /// <param name="packageName">The property in <see cref="PackageVersions"/> that contains the versions.</param>
-            /// <param name="allowEmpty">Provide a null version when no versions match so a skippable theory can skip the case.</param>
-            /// <param name="minInclusive">The minimum version to include.</param>
-            /// <param name="maxInclusive">The maximum version to include.</param>
-            public PackageVersionDataAttribute(string packageName, bool allowEmpty, string? minInclusive = null, string? maxInclusive = null)
-                : base(GetFilteredVersions(packageName, minInclusive ?? string.Empty, maxInclusive ?? string.Empty, allowEmpty))
-            {
-            }
-
-            private static object?[] GetFilteredVersions(string packageName, string minVersion, string maxVersion, bool allowEmpty)
+            private static object?[] GetFilteredVersions(string packageName, string minVersion, string maxVersion)
             {
                 var property = typeof(PackageVersions).GetProperty(packageName)
                                ?? throw new ArgumentException($"Package name '{packageName}' not found in PackageVersions.g.cs class.");
@@ -99,8 +87,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Helpers
                     throw new InvalidOperationException($"Package name '{packageName}' did not return a valid IEnumerable<object[]>.");
                 }
 
-                object?[] versions = [.. FilterVersions(packageVersions, minVersion, maxVersion).Select(p => p[0])];
-                return allowEmpty && versions.Length == 0 ? [null] : versions;
+                return [.. FilterVersions(packageVersions, minVersion, maxVersion).Select(p => p[0])];
             }
 
             private static IEnumerable<object[]> FilterVersions(IEnumerable<object[]> packageVersions, string minVersion, string maxVersion)
