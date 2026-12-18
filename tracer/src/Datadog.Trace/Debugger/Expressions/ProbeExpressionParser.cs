@@ -652,9 +652,8 @@ internal partial class ProbeExpressionParser<T>
         var finalExpr = ParseRoot(reader, scopeMembers);
         if (_hasRedaction && (typeof(T) == typeof(string) || typeof(T) == typeof(object)))
         {
-            // A rendered or captured value that uses a redacted value is itself redacted. Otherwise operators would
-            // run on the placeholder text and render made-up values, such as len(password) = 10. The replaced
-            // expression never runs, so its other errors, such as a member looked up on the placeholder, don't apply.
+            // A rendered or captured value that uses a redacted value is redacted, or operators would run on the
+            // placeholder text, such as len(password) = 10. The expression never runs, so its other errors don't apply.
             finalExpr = RedactedValue();
             _errors.RemoveAll(static error => !error.IsRedaction);
         }

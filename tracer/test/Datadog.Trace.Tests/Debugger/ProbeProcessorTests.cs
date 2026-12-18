@@ -277,7 +277,7 @@ public class ProbeProcessorTests
     [Fact]
     public void ConditionalProbeWithRedactedConditionSendsErrorSnapshotWithoutSampler()
     {
-        // A redaction in the condition is still a condition error, so the condition isn't evaluated on the placeholder.
+        // A redaction in the condition is still a condition error, so its result isn't used.
         var probe = CreateConditionalLogProbe("probe-id", @"{""eq"":[{""ref"":""password""},""TOP_SECRET_VALUE""]}", captureSnapshot: false);
         var processor = CreateProbeProcessor(probe);
         var sampler = new TestAdaptiveSampler(true);
