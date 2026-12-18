@@ -128,7 +128,9 @@ internal static class OpenTelemetryConfigurationHelpers
                 bytes.Clear();
                 while (i < value.Length && value[i] == '%')
                 {
-                    if (i + 2 >= value.Length || !TryParseHex(value[i + 1], out var high) || !TryParseHex(value[i + 2], out var low))
+                    var high = i + 2 < value.Length ? HexConverter.FromChar(value[i + 1]) : 0xFF;
+                    var low = i + 2 < value.Length ? HexConverter.FromChar(value[i + 2]) : 0xFF;
+                    if (high == 0xFF || low == 0xFF)
                     {
                         decoded = null;
                         return false;
@@ -156,29 +158,6 @@ internal static class OpenTelemetryConfigurationHelpers
         {
             StringBuilderCache.Release(sb);
         }
-    }
-
-    private static bool TryParseHex(char c, out int value)
-    {
-        if (c is >= '0' and <= '9')
-        {
-            value = c - '0';
-        }
-        else if (c is >= 'a' and <= 'f')
-        {
-            value = c - 'a' + 10;
-        }
-        else if (c is >= 'A' and <= 'F')
-        {
-            value = c - 'A' + 10;
-        }
-        else
-        {
-            value = 0;
-            return false;
-        }
-
-        return true;
     }
 
     // Mirrors Go's %q on a []string: ["a" "b"], with '"' and '\' escaped
