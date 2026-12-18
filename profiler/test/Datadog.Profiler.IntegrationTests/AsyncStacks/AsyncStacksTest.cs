@@ -43,33 +43,47 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
         {
             var expected = ExpectedMarkers(runtimeAsync);
             var cases = expected.Select(item => item.Case).Distinct().ToArray();
-            var cpuCovered = new HashSet<string>();
-            var wallCovered = new HashSet<string>();
-            string[] uncovered = [];
+            var cpuCovered = new HashSet<(string Case, string Marker)>();
+            var wallCovered = new HashSet<(string Case, string Marker)>();
+            var uncovered = new List<string>();
             for (int run = 1; run <= MaxRuns; run++)
             {
-                RunWorkload(app, runtimeAsync, cases, expected, cpuCovered, wallCovered);
-                uncovered = expected.Select(item => item.Marker).Where(marker => !IsCovered(marker)).ToArray();
-                if (uncovered.Length == 0)
+                var outputDirectory = RunWorkload(app, runtimeAsync, cases, expected, cpuCovered, wallCovered);
+                uncovered = expected.Where(item => !IsCovered((item.Case, item.Marker)))
+                                    .Select(item => $"{item.Case}/{item.Marker} (CPU={cpuCovered.Contains((item.Case, item.Marker))}, wall time={wallCovered.Contains((item.Case, item.Marker))})")
+                                    .ToList();
+                if (uncovered.Count == 0)
                 {
                     break;
                 }
 
-                output.WriteLine($"Run {run} of {MaxRuns}: no matching complete walk yet for [{string.Join(", ", uncovered)}] (CPU: [{string.Join(", ", cpuCovered)}], wall time: [{string.Join(", ", wallCovered)}]).");
+                output.WriteLine($"Run {run} of {MaxRuns}: no matching complete walk yet for [{string.Join(", ", uncovered)}].");
+                if (run < MaxRuns)
+                {
+                    // The next runner deletes the test output directory. Keep this run's logs and profiles.
+                    CopyDirectory(outputDirectory, $"{outputDirectory}-run{run}");
+                }
             }
 
-            uncovered.Should().BeEmpty("after {0} runs", MaxRuns);
+            uncovered.Should().BeEmpty("the required samplers should capture a matching complete walk for each marker within {0} runs", MaxRuns);
 
             // On Linux the CPU sampler walks from its own signal handler, so both walkers must match.
             // On Windows both samplers share the same suspend-and-walk path, so either one is enough.
-            bool IsCovered(string marker) =>
+            bool IsCovered((string Case, string Marker) key) =>
                 OperatingSystem.IsWindows()
-                    ? cpuCovered.Contains(marker) || wallCovered.Contains(marker)
-                    : cpuCovered.Contains(marker) && wallCovered.Contains(marker);
+                    ? cpuCovered.Contains(key) || wallCovered.Contains(key)
+                    : cpuCovered.Contains(key) && wallCovered.Contains(key);
         }
 
-        // Adds each marker to the set of every sampler that captured a matching complete walk for it.
-        private void RunWorkload(TestAppContext app, bool runtimeAsync, string[] cases, ExpectedMarker[] expected, HashSet<string> cpuCovered, HashSet<string> wallCovered)
+        // Adds each marker to the set of every sampler that captured a matching complete walk for it,
+        // and returns the run's output directory.
+        private string RunWorkload(
+            TestAppContext app,
+            bool runtimeAsync,
+            string[] cases,
+            ExpectedMarker[] expected,
+            HashSet<(string Case, string Marker)> cpuCovered,
+            HashSet<(string Case, string Marker)> wallCovered)
         {
             var runner = new TestApplicationRunner(app, output, $"--scenario 34 --async-case {string.Join(",", cases)} --dump-async-stacks")
             {
@@ -104,15 +118,32 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             {
                 var managedFrames = ComparableManagedFrames(managedStacks, caseName, marker, runtimeAsync);
                 // Validate every sampler that saw the marker, even when an earlier run already covered it.
-                if (CheckSampledStack(cpuStacks, "CPU", caseName, marker, callers, managedFrames))
+                if (CheckSampledStack(cpuStacks, "CPU", caseName, marker, callers, managedFrames, runtimeAsync))
                 {
-                    cpuCovered.Add(marker);
+                    cpuCovered.Add((caseName, marker));
                 }
 
-                if (CheckSampledStack(wallStacks, "wall time", caseName, marker, callers, managedFrames))
+                if (CheckSampledStack(wallStacks, "wall time", caseName, marker, callers, managedFrames, runtimeAsync))
                 {
-                    wallCovered.Add(marker);
+                    wallCovered.Add((caseName, marker));
                 }
+            }
+
+            return runner.TestOutputDir;
+        }
+
+        private static void CopyDirectory(string source, string destination)
+        {
+            if (Directory.Exists(destination))
+            {
+                Directory.Delete(destination, recursive: true);
+            }
+
+            foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.Combine(destination, Path.GetRelativePath(source, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Copy(file, target);
             }
         }
 
@@ -222,28 +253,38 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 ? AppFrame(name)
                 : new ExpectedFrame($"{name}.MoveNext", frame => frame.Module == AppModule && frame.Function == "MoveNext" && frame.Type.Contains($"<{name}>d__", StringComparison.Ordinal));
 
-        private static bool IsComparisonFrame(ManagedFrame frame, string marker, bool runtimeAsync)
+        // Reflection uses '+' for nested types; the profiler uses '.'.
+        private static bool IsComparisonFrame(ManagedFrame frame, string marker, bool runtimeAsync) =>
+            IsComparisonFrame(frame.Module, frame.Type.Replace('+', '.'), frame.Function, marker, runtimeAsync);
+
+        private static bool IsComparisonFrame(StackFrame frame, string marker, bool runtimeAsync) =>
+            IsComparisonFrame(frame.Module, FullTypeName(frame), frame.Function, marker, runtimeAsync);
+
+        // Compare workload bodies and markers. Helpers, scheduling frames, and wrappers
+        // can vary with platform, inlining, and how the two stack walkers collect frames.
+        private static bool IsComparisonFrame(string module, string type, string function, string marker, bool runtimeAsync)
         {
-            // Compare workload bodies and markers. Helpers, scheduling frames, and wrappers
-            // can vary with platform, inlining, and how the two stack walkers collect frames.
-            if (frame.Module == CoreLib)
+            if (module == CoreLib)
             {
-                return frame.Type == "System.IO.Stream" && frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal);
+                return type == "System.IO.Stream" && function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal);
             }
 
-            return frame.Module == AppModule &&
-                   (frame.Type switch
+            return module == AppModule &&
+                   (type switch
                    {
-                       ScenarioType => frame.Function == marker ||
-                                       frame.Function is "SynchronousLeaf" or "SynchronousCaller" ||
-                                       (runtimeAsync && frame.Function.EndsWith("Async", StringComparison.Ordinal)),
-                       ScenarioType + "+NestedCopySource" => runtimeAsync && frame.Function == "NestedReadBridgeAsync",
-                       _ => !runtimeAsync && frame.Type.StartsWith(ScenarioType + "+", StringComparison.Ordinal) && frame.Function == "MoveNext",
+                       ScenarioType => function == marker ||
+                                       function is "SynchronousLeaf" or "SynchronousCaller" ||
+                                       (runtimeAsync && function.EndsWith("Async", StringComparison.Ordinal)),
+                       ScenarioType + ".NestedCopySource" => runtimeAsync && function == "NestedReadBridgeAsync",
+                       _ => !runtimeAsync && type.StartsWith(ScenarioType + ".", StringComparison.Ordinal) && function == "MoveNext",
                    });
         }
 
-        // True when at least one complete walk containing the marker has the expected callers and the
-        // live frames in order. Fails the test when complete walks contain the marker but none of them match.
+        private static string FullTypeName(StackFrame frame) =>
+            frame.Namespace.Length == 0 ? frame.Type : $"{frame.Namespace}.{frame.Type}";
+
+        // True when at least one complete walk containing the marker has the expected callers and exactly
+        // the live frames. Fails the test when complete walks contain the marker but none of them match.
         // A walk that stops early can't prove or disprove the callers, so it only counts as a sampling miss.
         private static bool CheckSampledStack(
             IReadOnlyList<StackTrace> stacks,
@@ -251,7 +292,8 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             string caseName,
             string marker,
             ExpectedFrame[] callers,
-            ManagedFrame[] managedFrames)
+            ManagedFrame[] managedFrames,
+            bool runtimeAsync)
         {
             var markerFrame = AppFrame(marker);
             foreach (var stack in stacks)
@@ -271,7 +313,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
 
             var observed = string.Join($"{Environment.NewLine}{Environment.NewLine}", complete.Select(stack => stack.ToString()).Distinct().Take(5));
             var failure = $"No {sampleType} stack for {caseName}/{marker} contained [{string.Join(", ", callers.Select(frame => frame.Name))}] "
-                        + $"and matched the selected live StackTrace frames in order:{Environment.NewLine}{string.Join(Environment.NewLine, managedFrames)}"
+                        + $"and exactly the selected live StackTrace frames:{Environment.NewLine}{string.Join(Environment.NewLine, managedFrames)}"
                         + $"{Environment.NewLine}Matched {candidates.Length} of {stacks.Count} samples by marker, {complete.Length} of them complete. Observed complete stacks:{Environment.NewLine}{observed}";
             Execute.Assertion.FailWith("{0}", failure);
             return false;
@@ -302,9 +344,13 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 return false;
             }
 
+            // The comparable frames of the walk must be exactly the live ones, so a stale or phantom
+            // workload frame fails the match. A runtime-async method called from synchronous code appears
+            // twice in a native walk (its Task-returning thunk and its async variant) but once in StackTrace,
+            // so adjacent duplicates are collapsed first. None of the checked workloads recurse.
             bool MatchesManagedFrames(StackTrace stack)
             {
-                int next = 0;
+                var sampled = new List<StackFrame>();
                 foreach (var frame in stack)
                 {
                     if (IsHarness(frame))
@@ -312,14 +358,30 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                         break;
                     }
 
-                    if (managedFrames[next].Matches(frame) && ++next == managedFrames.Length)
+                    if (IsComparisonFrame(frame, marker, runtimeAsync) && (sampled.Count == 0 || !IsSameMethod(sampled[^1], frame)))
                     {
-                        return true;
+                        sampled.Add(frame);
                     }
                 }
 
-                return false;
+                if (sampled.Count != managedFrames.Length)
+                {
+                    return false;
+                }
+
+                for (int i = 0; i < sampled.Count; i++)
+                {
+                    if (!managedFrames[i].Matches(sampled[i]))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
             }
+
+            static bool IsSameMethod(StackFrame left, StackFrame right) =>
+                left.Module == right.Module && FullTypeName(left) == FullTypeName(right) && left.Function == right.Function;
         }
 
         private readonly record struct ExpectedMarker(string Case, string Marker, ExpectedFrame[] Callers);
@@ -332,7 +394,7 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 frame.Module == Module &&
                 frame.Function == Function &&
                 // Reflection uses '+' for nested types; the profiler uses '.'.
-                (frame.Namespace.Length == 0 ? frame.Type : $"{frame.Namespace}.{frame.Type}") == Type.Replace('+', '.');
+                FullTypeName(frame) == Type.Replace('+', '.');
 
             public override string ToString() => $"{Module}!{Type}.{Function}";
         }

@@ -95,6 +95,11 @@ namespace Samples.Computer01
             if (!name.Equals("all", StringComparison.OrdinalIgnoreCase))
             {
                 selected = new HashSet<string>(name.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+                if (selected.Count == 0)
+                {
+                    throw new ArgumentException("No async case selected.", nameof(name));
+                }
+
                 foreach (var caseName in selected)
                 {
                     if (!Cases.ContainsKey(caseName))
