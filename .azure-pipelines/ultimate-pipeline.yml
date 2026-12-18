@@ -357,6 +357,8 @@ stages:
       displayName: Upload Windows tracer home directory
       artifact: windows-tracer-home
 
+    - template: steps/delete-nuget-package-archives.yml
+
     - publish: $(System.DefaultWorkingDirectory)
       displayName: Upload working directory after the managed build
       artifact: build-windows-working-directory
@@ -459,6 +461,8 @@ stages:
       displayName: Uploading linux tracer home artifact
       artifact: linux-tracer-home-$(artifactSuffix)
 
+    - template: steps/delete-nuget-package-archives.yml
+
     - publish: $(System.DefaultWorkingDirectory)
       displayName: Upload working directory after the build
       artifact: build-$(artifactSuffix)-working-directory
@@ -508,6 +512,8 @@ stages:
         - publish: $(monitoringHome)
           displayName: Uploading linux tracer home artifact
           artifact: linux-tracer-home-linux-x64-r2r
+
+        - template: steps/delete-nuget-package-archives.yml
 
         - publish: $(System.DefaultWorkingDirectory)
           displayName: Upload working directory after the build
@@ -757,6 +763,8 @@ stages:
       displayName: Uploading linux tracer home artifact
       artifact: linux-tracer-home-$(artifactSuffix)
 
+    - template: steps/delete-nuget-package-archives.yml
+
     - publish: $(System.DefaultWorkingDirectory)
       displayName: Upload working directory after the build
       artifact: build-$(artifactSuffix)-working-directory
@@ -807,6 +815,8 @@ stages:
     - publish: $(monitoringHome)
       displayName: Uploading linux tracer home artifact
       artifact: linux-tracer-home-linux-arm64-r2r
+
+    - template: steps/delete-nuget-package-archives.yml
 
     - publish: $(System.DefaultWorkingDirectory)
       displayName: Upload working directory after the build
@@ -1061,6 +1071,8 @@ stages:
     - publish: $(monitoringHome)
       displayName: Uploading macos native tracer artifact
       artifact: build-macos-native_loader
+
+    - template: steps/delete-nuget-package-archives.yml
 
     - publish: $(System.DefaultWorkingDirectory)
       displayName: Upload working directory after the build
