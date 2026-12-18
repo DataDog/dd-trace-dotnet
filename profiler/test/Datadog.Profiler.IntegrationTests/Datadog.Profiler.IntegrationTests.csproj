@@ -50,6 +50,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\Demos\Samples.Computer01\ReferenceWorkload*.cs" Link="ReferenceChain\%(Filename)%(Extension)" />
     <Compile Include="..\..\..\tracer\test\Datadog.Trace.TestHelpers\MockSpan.cs">
       <Link>Tracer\MockSpan.cs</Link>
     </Compile>
