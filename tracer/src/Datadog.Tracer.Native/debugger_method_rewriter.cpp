@@ -2417,7 +2417,6 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
 
     // For a runtime-async method, retFuncArg becomes the type its body leaves at `ret`
     // (see TryGetRuntimeAsyncEffectiveReturnType).
-    const bool isRuntimeAsync = trace::IsMiAsync(caller->method_impl_flags);
     const WSTRING* runtimeAsyncDeclineReason =
         GetRuntimeAsyncDeclineReason(*caller, module_metadata.metadata_import, *m_corProfiler, &retFuncArg);
 
@@ -2520,8 +2519,8 @@ HRESULT DebuggerMethodRewriter::Rewrite(RejitHandlerModule* moduleHandler,
     if (trace::Logger::IsDebugEnabled())
     {
         Logger::Debug("*** DebuggerMethodRewriter::Rewrite() Start: ", caller->type.name, ".", caller->name,
-                      "() [IsVoid=", isVoid, ", IsStatic=", isStatic, ", IsRuntimeAsync=", isRuntimeAsync,
-                      ", Arguments=", numArgs, "]");
+                      "() [IsVoid=", isVoid, ", IsStatic=", isStatic, ", IsRuntimeAsync=",
+                      trace::IsMiAsync(caller->method_impl_flags), ", Arguments=", numArgs, "]");
     }
 
     // *** Create the rewriter wrapper helper

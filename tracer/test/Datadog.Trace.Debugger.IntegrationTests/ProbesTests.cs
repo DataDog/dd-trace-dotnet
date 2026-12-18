@@ -73,7 +73,7 @@ public class ProbesTests : ProbesTestsBase
     };
 
     public ProbesTests(ITestOutputHelper output)
-        : base("Probes", nameof(ProbeTests), output)
+        : base(nameof(ProbeTests), output)
     {
     }
 

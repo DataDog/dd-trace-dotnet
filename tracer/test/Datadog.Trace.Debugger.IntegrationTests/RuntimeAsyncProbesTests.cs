@@ -28,7 +28,7 @@ namespace Datadog.Trace.Debugger.IntegrationTests;
 public class RuntimeAsyncProbesTests : ProbesTestsBase
 {
     public RuntimeAsyncProbesTests(ITestOutputHelper output)
-        : base("Probes", "ProbeTests.RuntimeAsync", output)
+        : base("ProbeTests.RuntimeAsync", output)
     {
         // Built with DD_RuntimeAsync=true, see Samples.Probes.csproj
         EnvironmentHelper.ArtifactsPivotSuffix = "_runtime_async";

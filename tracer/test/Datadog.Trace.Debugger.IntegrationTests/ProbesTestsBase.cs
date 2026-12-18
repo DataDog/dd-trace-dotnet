@@ -34,8 +34,8 @@ public abstract class ProbesTestsBase : TestHelper
 
     private readonly string _snapshotPrefix;
 
-    protected ProbesTestsBase(string sampleAppName, string snapshotPrefix, ITestOutputHelper output)
-        : base(sampleAppName, Path.Combine("test", "test-applications", "debugger"), output)
+    protected ProbesTestsBase(string snapshotPrefix, ITestOutputHelper output)
+        : base("Probes", Path.Combine("test", "test-applications", "debugger"), output)
     {
         _snapshotPrefix = snapshotPrefix;
         SetServiceVersion("1.0.0");
@@ -58,7 +58,7 @@ public abstract class ProbesTestsBase : TestHelper
         Directory.CreateDirectory(logDir);
         SetEnvironmentVariable(ConfigurationKeys.LogDirectory, logDir);
 
-        string processName = EnvironmentHelper.IsCoreClr() ? "dotnet" : EnvironmentHelper.FullSampleName;
+        string processName = EnvironmentHelper.IsCoreClr() ? "dotnet" : "Samples.Probes";
         return new LogEntryWatcher($"dotnet-tracer-managed-{processName}*", logDir, Output);
     }
 
