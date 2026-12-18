@@ -3,6 +3,7 @@
 
 #include "gtest/gtest.h"
 
+#include "AdjacentRootReplay.h"
 #include "InlineVTCache.h"
 #include "MockProfilerInfo.h"
 #include "ReferenceChainTraverser.h"
@@ -18,6 +19,7 @@
 #include <cstring>
 #include <map>
 #include <new>
+#include <optional>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -353,9 +355,41 @@ void ReadCounts(const TypeTreeNode& node, RootCategory category, Path path, cons
     node.ForEachChild([&](const TypeTreeNode& child) { ReadCounts(child, category, path, types, counts); });
 }
 
+class ReplayGraphProfiler : public GraphMockProfiler
+{
+public:
+    bool failFirstLayout = false;
+    size_t layoutCalls = 0;
+    size_t failedInspections = 0;
+
+    // Give the runtime self-test an independent, conclusive layout signal.
+    HRESULT STDMETHODCALLTYPE IsArrayClass(ClassID, CorElementType*, ClassID*, ULONG*) override
+    {
+        return S_FALSE;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetClassIDInfo2(ClassID, ModuleID*, mdTypeDef*, ClassID*, ULONG32, ULONG32*, ClassID[]) override
+    {
+        ++failedInspections;
+        return E_FAIL;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetClassLayout(ClassID, COR_FIELD_OFFSET[], ULONG, ULONG* fields, ULONG* size) override
+    {
+        ++layoutCalls;
+        if (failFirstLayout && layoutCalls == 1)
+        {
+            return E_FAIL;
+        }
+        *fields = 1;
+        *size = 64;
+        return S_OK;
+    }
+};
+
 // Every fixture type is scannable. Only the first visit to a non-root object
 // calls GetObjectSize2, even after class resolution switches to raw headers.
-class RecordingGraphProfiler : public GraphMockProfiler
+class RecordingGraphProfiler : public ReplayGraphProfiler
 {
 public:
     RecordingGraphProfiler()
@@ -378,7 +412,8 @@ public:
     std::vector<std::pair<size_t, ObjectID>> firstVisits;
 };
 
-void CheckProjection(const Graph& graph, const std::vector<std::pair<size_t, RootCategory>>& roots, ObjectPaths* lastObserved = nullptr)
+void CheckProjection(const Graph& graph, const std::vector<std::pair<size_t, RootCategory>>& roots,
+                     ObjectPaths* lastObserved = nullptr, std::optional<size_t> expectedHits = std::nullopt)
 {
     // Materialize the same graph independently as fixed-width, null-padded objects.
     size_t slots = 1;
@@ -423,6 +458,15 @@ void CheckProjection(const Graph& graph, const std::vector<std::pair<size_t, Roo
     TypeReferenceTree tree;
     InlineVTCache cache(info, nullptr);
     ReferenceChainTraverser traverser(info, &frames, tree, cache, VisitedAddressBitmap::PageStorageBytes * 16);
+    AdjacentRootReplay replay(traverser);
+    TypeReferenceTree controlTree;
+    InlineVTCache controlCache(info, nullptr);
+    ReferenceChainTraverser control(info, &frames, controlTree, controlCache, VisitedAddressBitmap::PageStorageBytes * 16);
+    for (auto type : classes)
+    {
+        cache.SetNoInlineVTForTests(type);
+        controlCache.SetNoInlineVTForTests(type);
+    }
     TypeCounts expected;
     size_t peak = 0;
     for (const auto& [root, category] : roots)
@@ -438,13 +482,59 @@ void CheckProjection(const Graph& graph, const std::vector<std::pair<size_t, Roo
             ++expected[{category, path}];
         }
 
+        RootInfo input{address(root), category, classes[graph[root].type], bytes};
+        const auto controlBefore = control.Test_GetObjectsTraversed();
+        if (expectedHits)
+        {
+            control.TraverseFromSingleRoot(input);
+            ASSERT_EQ(control.GetStopReason(), ReferenceChainTraverser::TraversalStopReason::None);
+            ASSERT_EQ(control.GetFaultCount(), 0u);
+            ASSERT_TRUE(control.IsGCDescTrusted());
+        }
         profiler.edges.clear();
         profiler.firstVisits.clear();
-        traverser.TraverseFromSingleRoot({address(root), category, classes[graph[root].type], bytes});
+        const auto hitsBefore = replay.hits;
+        const auto expansionsBefore = replay.expansions;
+        if (expectedHits)
+        {
+            replay.Traverse(input);
+        }
+        else
+        {
+            traverser.TraverseFromSingleRoot(input);
+        }
         ASSERT_EQ(traverser.GetStopReason(), ReferenceChainTraverser::TraversalStopReason::None);
         ASSERT_EQ(traverser.GetFaultCount(), 0u);
         ASSERT_TRUE(traverser.IsGCDescTrusted());
         ASSERT_EQ(traverser.GetVisitedPeakEntryCount(), peak);
+
+        TypeCounts actual;
+        for (const auto& [key, entry] : tree._roots)
+        {
+            ReadCounts(entry->node, key.category, {}, types, actual);
+        }
+        ASSERT_EQ(actual, expected);
+
+        if (expectedHits)
+        {
+            TypeCounts baseline;
+            for (const auto& [key, entry] : controlTree._roots)
+            {
+                ReadCounts(entry->node, key.category, {}, types, baseline);
+            }
+            ASSERT_EQ(actual, baseline);
+            const auto controlWork = control.Test_GetObjectsTraversed() - controlBefore;
+            ASSERT_GT(controlWork, 0u);
+            ASSERT_EQ(replay.expansions - expansionsBefore, replay.hits == hitsBefore ? controlWork : 0u);
+        }
+
+        if (replay.hits != hitsBefore)
+        {
+            ASSERT_EQ(replay.expansions, expansionsBefore);
+            ASSERT_TRUE(profiler.edges.empty());
+            ASSERT_TRUE(profiler.firstVisits.empty());
+            continue;
+        }
 
         // Reconstruct paths from observed edges and the exact edge that claimed
         // each target. No fixture adjacency or type names enter this projection.
@@ -472,13 +562,12 @@ void CheckProjection(const Graph& graph, const std::vector<std::pair<size_t, Roo
         {
             *lastObserved = std::move(observed);
         }
-
-        TypeCounts actual;
-        for (const auto& [key, entry] : tree._roots)
-        {
-            ReadCounts(entry->node, key.category, {}, types, actual);
-        }
-        ASSERT_EQ(actual, expected);
+    }
+    if (expectedHits)
+    {
+        ASSERT_EQ(replay.roots, roots.size());
+        ASSERT_EQ(replay.hits, *expectedHits);
+        ASSERT_LE(replay.peakEntries, AdjacentRootReplay::Capacity);
     }
 }
 
@@ -574,6 +663,63 @@ TEST(ReferenceChainOracleTest, MatchesSeededGraphs)
     }
 }
 
+TEST(AdjacentRootReplayTest, MatchesOracleForEveryPrefixOfSeededStreams)
+{
+    for (uint32_t seed = 0; seed < 1000; ++seed)
+    {
+        SCOPED_TRACE(seed);
+        std::mt19937 random(seed);
+        Graph graph(10 + random() % 14);
+        // Eight first visits complete the header self-test. The second root
+        // contributes different descendants to the same merged stack node.
+        graph[0] = {0, {1, 2, 3, 4, 5, 6, 7, 8, 1}};
+        graph[1] = {0, {0, 9}};
+        for (size_t i = 2; i < graph.size(); ++i)
+        {
+            graph[i].type = random() % 7;
+            graph[i].edges.resize(random() % 9);
+            for (auto& target : graph[i].edges)
+            {
+                target = random() % graph.size();
+            }
+        }
+        ASSERT_NO_FATAL_FAILURE(CheckProjection(graph, {{0, RootCategory::Stack}, {1, RootCategory::Stack}, {0, RootCategory::Stack}, {0, RootCategory::Stack}, {0, RootCategory::Handle}, {0, RootCategory::Handle}},
+                                                nullptr, 3));
+    }
+}
+
+TEST(AdjacentRootReplayTest, OnlyAdjacentIdenticalRootsHitNotDistinctWrappersOfTheSameHub)
+{
+    Graph graph(11, {2, {}});
+    graph[0] = graph[1] = {0, {2}};
+    graph[2] = {1, {3, 4, 5, 6, 7, 8, 9, 10}};
+    const std::vector<std::pair<size_t, RootCategory>> sameHub(8, {2, RootCategory::Stack});
+    ASSERT_NO_FATAL_FAILURE(CheckProjection(graph, sameHub));
+    ASSERT_NO_FATAL_FAILURE(CheckProjection(graph, sameHub, nullptr, 7));
+    CheckProjection(graph, {{0, RootCategory::Stack}, {1, RootCategory::Stack}, {0, RootCategory::Stack}}, nullptr, 0);
+}
+
+TEST(AdjacentRootReplayTest, DepthLossAndScratchOverflowWalkEveryOccurrence)
+{
+    const std::vector<std::pair<size_t, RootCategory>> roots{{0, RootCategory::Stack}, {0, RootCategory::Stack}};
+    Graph deep(130, {0, {}});
+    for (size_t i = 1; i < deep.size(); ++i)
+    {
+        deep[i - 1].edges.push_back(i);
+    }
+    ASSERT_NO_FATAL_FAILURE(CheckProjection(deep, roots, nullptr, 0));
+
+    Graph wide(AdjacentRootReplay::Capacity + 1);
+    for (size_t i = 1; i < wide.size(); ++i)
+    {
+        wide[i].type = i;
+        wide[0].edges.push_back(i);
+    }
+    ASSERT_NO_FATAL_FAILURE(CheckProjection(wide, roots, nullptr, 0));
+    wide[0].edges.pop_back();
+    CheckProjection(wide, roots, nullptr, 1);
+}
+
 #ifdef _WINDOWS
 TEST(ReferenceChainTraverserFaultTest, SehGuardCatchesAccessViolation)
 {
@@ -648,7 +794,260 @@ struct TwoObjectGraph
         return RootInfo(reinterpret_cast<uintptr_t>(rootObj), RootCategory::Stack, rootClass, 64);
     }
 };
+
+class AdjacentRootReplayFixture : public testing::Test
+{
+protected:
+    testing::NiceMock<ReplayGraphProfiler> profiler;
+    TwoObjectGraph graph;
+    TypeReferenceTree tree;
+    InlineVTCache cache{&profiler, nullptr};
+    ReferenceChainTraverser traverser{&profiler, nullptr, tree, cache};
+    AdjacentRootReplay replay{traverser};
+
+    void SetUp() override
+    {
+        graph.Build(profiler);
+        cache.SetNoInlineVTForTests(graph.rootClass);
+    }
+
+    void Warm()
+    {
+        for (int i = 0; i < 8; ++i)
+        {
+            traverser.TraverseFromSingleRoot(graph.GetRoot());
+        }
+        ASSERT_EQ(profiler.GetClassFromObjectCallCount, 8u);
+    }
+};
 } // namespace
+
+TEST_F(AdjacentRootReplayFixture, CountsEachRootAndPreservesFirstStaticField)
+{
+    const auto root = graph.GetRoot();
+    for (int i = 0; i < 8; ++i)
+    {
+        replay.Traverse(root);
+    }
+    ASSERT_EQ(replay.hits, 0u); // pending header checks must run
+    replay.Traverse(root);
+    for (auto name : {"_first", "_second"})
+    {
+        const auto fieldName = shared::ToWSTRING(name);
+        replay.Traverse({root.address, RootCategory::StaticVariable, root.classID, root.layoutSize, fieldName.c_str()});
+    }
+    ASSERT_EQ(replay.hits, 3u);
+    EXPECT_EQ(replay.expansions, 8u);
+    EXPECT_EQ(replay.peakEntries, 2u);
+    const auto& stack = tree._roots.at({root.classID, RootCategory::Stack})->node;
+    EXPECT_EQ(stack.instanceCount, 9u);
+    ASSERT_NE(stack.GetChild(graph.childClass), nullptr);
+    EXPECT_EQ(stack.GetChild(graph.childClass)->instanceCount, 9u);
+    const auto& field = *tree._roots.at({root.classID, RootCategory::StaticVariable});
+    EXPECT_EQ(field.fieldName, "_first");
+    EXPECT_EQ(field.node.instanceCount, 2u);
+    ASSERT_NE(field.node.GetChild(graph.childClass), nullptr);
+    EXPECT_EQ(field.node.GetChild(graph.childClass)->instanceCount, 2u);
+}
+
+TEST_F(AdjacentRootReplayFixture, ChangedLayoutOrModuleUnloadBreaksAdjacency)
+{
+    Warm();
+    auto root = graph.GetRoot();
+    replay.Traverse(root);
+    root.layoutSize -= sizeof(void*);
+    replay.Traverse(root);
+    replay.Traverse(graph.GetRoot());
+    cache.OnModuleUnloaded();
+    replay.Traverse(graph.GetRoot());
+    EXPECT_EQ(replay.hits, 0u);
+    const auto& node = tree._roots.at({root.classID, root.category})->node;
+    EXPECT_EQ(node.instanceCount, 12u);
+    ASSERT_NE(node.GetChild(graph.childClass), nullptr);
+    EXPECT_EQ(node.GetChild(graph.childClass)->instanceCount, 11u);
+}
+
+TEST_F(AdjacentRootReplayFixture, ChangedDescriptorAtTheSameAddressForcesANewWalk)
+{
+    Warm();
+    const auto root = graph.GetRoot();
+    auto* slots = reinterpret_cast<uintptr_t*>(graph.rootObj);
+    slots[2] = slots[1];
+    replay.Traverse(root);
+
+    // The object, ClassID and size stay fixed. The second slot now counts too.
+    BuildFakeMethodTableWithRefs(graph.rootMt, sizeof(graph.rootMt), 2, 64);
+    replay.Traverse(root);
+    ASSERT_EQ(replay.hits, 0u);
+    const auto& node = tree._roots.at({root.classID, root.category})->node;
+    ASSERT_NE(node.GetChild(graph.childClass), nullptr);
+    EXPECT_EQ(node.GetChild(graph.childClass)->instanceCount, 11u);
+
+    auto* descriptor = reinterpret_cast<GCDesc::GCDescSeries*>(reinterpret_cast<ptrdiff_t*>(root.classID) - 1) - 1;
+    descriptor->offset += sizeof(void*);
+    replay.Traverse(root);
+    ASSERT_EQ(replay.hits, 0u);
+    EXPECT_EQ(node.GetChild(graph.childClass)->instanceCount, 12u);
+    replay.Traverse(root);
+    EXPECT_EQ(replay.hits, 1u);
+    EXPECT_EQ(node.GetChild(graph.childClass)->instanceCount, 13u);
+
+    reinterpret_cast<ptrdiff_t*>(root.classID)[-1] = 0;
+    replay.Traverse(root);
+    EXPECT_EQ(replay.hits, 1u);
+    EXPECT_EQ(node.GetChild(graph.childClass)->instanceCount, 13u);
+}
+
+TEST_F(AdjacentRootReplayFixture, FailedInspectionCannotCertifyTheNextDump)
+{
+    cache.Clear();
+    ASSERT_EQ(cache.GetInlineVTInfo(graph.rootClass), nullptr);
+    ASSERT_EQ(cache.ResolvePendingTypes(), 1u);
+    ASSERT_EQ(profiler.failedInspections, 1u);
+    // A failed metadata lookup leaves the same cached nullopt as a guarded
+    // inspection fault, with no pending entry to distinguish it.
+    ASSERT_EQ(cache.GetPendingTypeCount(), 0u);
+    ASSERT_EQ(cache.GetCachedTypeCount(), 1u);
+
+    Warm();
+    replay.Traverse(graph.GetRoot());
+    replay.Traverse(graph.GetRoot());
+    EXPECT_EQ(replay.hits, 0u);
+    EXPECT_EQ(replay.expansions, 10u);
+    EXPECT_EQ(profiler.failedInspections, 1u);
+}
+
+TEST_F(AdjacentRootReplayFixture, SuccessfulChildLayoutDoesNotMaskFailedRootLookup)
+{
+    profiler.failFirstLayout = true;
+    uintptr_t objects[9][10]{};
+    const auto type = BuildFakeMethodTableWithRefs(graph.rootMt, sizeof(graph.rootMt), 8, sizeof(objects[0]));
+    objects[0][0] = type;
+    // Eight distinct children complete the independent object-header check.
+    for (size_t i = 1; i <= 8; ++i)
+    {
+        objects[i][0] = type;
+        objects[0][i] = reinterpret_cast<uintptr_t>(objects[i]);
+        profiler.AddObject(objects[0][i], type, sizeof(objects[i]));
+    }
+    const RootInfo root{reinterpret_cast<uintptr_t>(objects[0]), RootCategory::Stack, type, sizeof(objects[0])};
+    replay.Traverse(root);
+    ASSERT_EQ(profiler.layoutCalls, 2u);
+    ASSERT_EQ(profiler.GetClassFromObjectCallCount, 8u);
+    replay.Traverse(root);
+    EXPECT_EQ(replay.hits, 0u);
+    EXPECT_EQ(replay.expansions, 18u);
+    replay.Traverse(root);
+    EXPECT_EQ(replay.hits, 1u);
+    EXPECT_EQ(replay.expansions, 18u);
+}
+
+TEST_F(AdjacentRootReplayFixture, UnresolvedMetadataDoesNotBecomeAHit)
+{
+    cache.Clear();
+    Warm();
+    replay.Traverse(graph.GetRoot());
+    replay.Traverse(graph.GetRoot());
+    EXPECT_EQ(cache.GetPendingTypeCount(), 1u);
+    EXPECT_EQ(replay.hits, 0u);
+}
+
+TEST_F(AdjacentRootReplayFixture, FailedSizeIsNotReplayed)
+{
+    Warm();
+    TwoObjectGraph other;
+    other.Build(profiler);
+    cache.SetNoInlineVTForTests(other.rootClass);
+    const auto address = reinterpret_cast<uintptr_t>(other.rootObj);
+    *reinterpret_cast<uintptr_t*>(graph.rootObj + sizeof(void*)) = address;
+    profiler.AddObject(address, other.rootClass, 0);
+    replay.Traverse(graph.GetRoot());
+    profiler.AddObject(address, other.rootClass, sizeof(other.rootObj));
+    replay.Traverse(graph.GetRoot());
+    EXPECT_EQ(replay.hits, 0u);
+    const auto& root = tree._roots.at({graph.rootClass, RootCategory::Stack})->node;
+    const auto* child = root.GetChild(other.rootClass);
+    ASSERT_NE(child, nullptr);
+    EXPECT_EQ(child->instanceCount, 2u);
+    ASSERT_NE(child->GetChild(other.childClass), nullptr);
+    EXPECT_EQ(child->GetChild(other.childClass)->instanceCount, 1u);
+}
+
+TEST_F(AdjacentRootReplayFixture, MissingClassBeforeLastHeaderCheckInvalidatesTheWholeRoot)
+{
+    for (int i = 0; i < 7; ++i)
+    {
+        traverser.TraverseFromSingleRoot(graph.GetRoot());
+    }
+    BuildFakeMethodTableWithRefs(graph.rootMt, sizeof(graph.rootMt), 2, 64);
+    alignas(8) uintptr_t unknown = graph.childClass;
+    auto* slots = reinterpret_cast<uintptr_t*>(graph.rootObj);
+    slots[2] = slots[1];
+    slots[1] = reinterpret_cast<uintptr_t>(&unknown);
+    replay.Traverse(graph.GetRoot()); // unknown fails, second slot completes the self-test
+    replay.Traverse(graph.GetRoot()); // raw header lookup now succeeds for both slots
+    EXPECT_EQ(replay.hits, 0u);
+    const auto& node = tree._roots.at({graph.rootClass, RootCategory::Stack})->node;
+    ASSERT_NE(node.GetChild(graph.childClass), nullptr);
+    EXPECT_EQ(node.GetChild(graph.childClass)->instanceCount, 10u);
+}
+
+TEST_F(AdjacentRootReplayFixture, VisitedBudgetStillStopsTheDump)
+{
+    ReferenceChainTraverser limited(&profiler, nullptr, tree, cache, VisitedAddressBitmap::PageStorageBytes);
+    AdjacentRootReplay trial(limited);
+    const auto root = graph.GetRoot();
+    // A second page cannot be marked and therefore must never be dereferenced.
+    *reinterpret_cast<uintptr_t*>(graph.rootObj + sizeof(void*)) = root.address + VisitedAddressBitmap::HeapBytesPerPage;
+    trial.Traverse(root);
+    trial.Traverse(root);
+    EXPECT_EQ(limited.GetStopReason(), ReferenceChainTraverser::TraversalStopReason::VisitedMemoryBudgetExhausted);
+    EXPECT_EQ(trial.hits, 0u);
+    EXPECT_EQ(tree._roots.at({root.classID, root.category})->node.instanceCount, 1u);
+}
+
+TEST_F(AdjacentRootReplayFixture, RecoveredFaultDoesNotSuppressTheNextWalk)
+{
+    Warm();
+    auto* badPage = MapInaccessiblePage();
+    ASSERT_NE(badPage, nullptr);
+    *reinterpret_cast<uintptr_t*>(graph.rootObj + sizeof(void*)) = reinterpret_cast<uintptr_t>(badPage);
+    replay.Traverse(graph.GetRoot());
+    replay.Traverse(graph.GetRoot());
+    UnmapPage(badPage);
+    EXPECT_EQ(traverser.GetFaultCount(), 2u);
+    EXPECT_EQ(replay.hits, 0u);
+}
+
+TEST_F(AdjacentRootReplayFixture, InvalidSlotDiscardsEvenTheValidPrefix)
+{
+    Warm();
+    // The first slot is still valid. A second non-null, invalid address
+    // must prevent replay even though the first child was already counted.
+    BuildFakeMethodTableWithRefs(graph.rootMt, sizeof(graph.rootMt), 2, 64);
+    *reinterpret_cast<uintptr_t*>(graph.rootObj + 2 * sizeof(void*)) = 1;
+    replay.Traverse(graph.GetRoot());
+    replay.Traverse(graph.GetRoot());
+    EXPECT_EQ(replay.hits, 0u);
+    const auto& node = tree._roots.at({graph.rootClass, RootCategory::Stack})->node;
+    ASSERT_NE(node.GetChild(graph.childClass), nullptr);
+    EXPECT_EQ(node.GetChild(graph.childClass)->instanceCount, 10u);
+}
+
+TEST_F(AdjacentRootReplayFixture, ANewDumpCannotHitThePreviousAddress)
+{
+    Warm();
+    replay.Traverse(graph.GetRoot());
+    replay.Traverse(graph.GetRoot());
+    ASSERT_EQ(replay.hits, 1u);
+
+    TypeReferenceTree nextTree;
+    ReferenceChainTraverser nextTraverser(&profiler, nullptr, nextTree, cache);
+    AdjacentRootReplay next(nextTraverser);
+    next.Traverse(graph.GetRoot());
+    EXPECT_EQ(next.hits, 0u);
+    EXPECT_EQ(profiler.GetClassFromObjectCallCount, 9u);
+}
 
 // An exception thrown deep inside the guarded traversal must not escape into the EventPipe
 // callback that drives the dump, must not be miscounted as a memory access fault, and must

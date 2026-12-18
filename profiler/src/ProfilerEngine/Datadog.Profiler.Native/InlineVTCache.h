@@ -247,9 +247,21 @@ public:
         _cache.insert_or_assign(classID, std::move(info));
     }
 
+    void SetNoInlineVTForTests(ClassID classID)
+    {
+        // Only synthetic fixtures can certify a negative lookup. Real cache
+        // entries use nullopt for both a negative verdict and a failed inspection.
+        _cache.insert_or_assign(classID, InlineVTInfo{});
+    }
+
     size_t GetLookupCountForTests() const
     {
         return _lookupCountForTests;
+    }
+
+    bool HasStableMetadataForTests() const
+    {
+        return _pendingClassIDs.empty() && !_moduleUnloaded.load(std::memory_order_acquire);
     }
 #endif
 
