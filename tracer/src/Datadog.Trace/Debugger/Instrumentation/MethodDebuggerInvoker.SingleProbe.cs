@@ -246,7 +246,7 @@ namespace Datadog.Trace.Debugger.Instrumentation
             state.MethodPhase = EvaluateAt.Exit;
             state.InvocationTarget = instance;
 
-            var captureInfo = new CaptureInfo<Exception>(state.MethodMetadataIndex, value: exception, invocationTargetType: state.MethodMetadataInfo.DeclaringType, methodState: MethodState.ExitStart, memberKind: ScopeMemberKind.Exception, localsCount: state.MethodMetadataInfo.LocalVariableNames.Length, argumentsCount: state.MethodMetadataInfo.ParameterNames.Length);
+            var captureInfo = new CaptureInfo<Exception>(state.MethodMetadataIndex, value: exception, invocationTargetType: state.MethodMetadataInfo.DeclaringType, method: state.MethodMetadataInfo.Method, methodState: MethodState.ExitStart, memberKind: ScopeMemberKind.Exception, localsCount: state.MethodMetadataInfo.LocalVariableNames.Length, argumentsCount: state.MethodMetadataInfo.ParameterNames.Length);
             var probeData = state.ProbeData;
 
             if (!state.ProbeData.Processor.Process(ref captureInfo, state.SnapshotCreator, in probeData))
@@ -281,7 +281,7 @@ namespace Datadog.Trace.Debugger.Instrumentation
 
             if (exception != null)
             {
-                var captureInfo = new CaptureInfo<Exception>(state.MethodMetadataIndex, value: exception, invocationTargetType: state.MethodMetadataInfo.DeclaringType, methodState: MethodState.ExitStart, memberKind: ScopeMemberKind.Exception, localsCount: state.MethodMetadataInfo.LocalVariableNames.Length, argumentsCount: state.MethodMetadataInfo.ParameterNames.Length);
+                var captureInfo = new CaptureInfo<Exception>(state.MethodMetadataIndex, value: exception, invocationTargetType: state.MethodMetadataInfo.DeclaringType, method: state.MethodMetadataInfo.Method, methodState: MethodState.ExitStart, memberKind: ScopeMemberKind.Exception, localsCount: state.MethodMetadataInfo.LocalVariableNames.Length, argumentsCount: state.MethodMetadataInfo.ParameterNames.Length);
                 if (!state.ProbeData.Processor.Process(ref captureInfo, state.SnapshotCreator, in probeData))
                 {
                     state.IsActive = false;
@@ -289,7 +289,7 @@ namespace Datadog.Trace.Debugger.Instrumentation
             }
             else
             {
-                var captureInfo = new CaptureInfo<TReturn>(state.MethodMetadataIndex, value: returnValue, name: "@return", invocationTargetType: state.MethodMetadataInfo.DeclaringType, methodState: MethodState.ExitStart, memberKind: ScopeMemberKind.Return, localsCount: state.MethodMetadataInfo.LocalVariableNames.Length, argumentsCount: state.MethodMetadataInfo.ParameterNames.Length);
+                var captureInfo = new CaptureInfo<TReturn>(state.MethodMetadataIndex, value: returnValue, name: "@return", invocationTargetType: state.MethodMetadataInfo.DeclaringType, method: state.MethodMetadataInfo.Method, methodState: MethodState.ExitStart, memberKind: ScopeMemberKind.Return, localsCount: state.MethodMetadataInfo.LocalVariableNames.Length, argumentsCount: state.MethodMetadataInfo.ParameterNames.Length);
                 if (!state.ProbeData.Processor.Process(ref captureInfo, state.SnapshotCreator, in probeData))
                 {
                     state.IsActive = false;
