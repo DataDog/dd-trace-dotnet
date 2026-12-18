@@ -151,6 +151,17 @@ public static class Program
             Thread.Sleep(100);
         }
 
+        if (string.Equals(Environment.GetEnvironmentVariable("VERIFY_ACTIVITY_ADOPTION"), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            using var adoptionSpan = _tracer.StartActiveSpan("AdoptionProbe");
+            var activity = Activity.Current;
+            if (activity is not null)
+            {
+                activity.SetStartTime(new DateTime(2000, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+                activity.SetEndTime(new DateTime(2000, 1, 2, 3, 4, 6, DateTimeKind.Utc));
+            }
+        }
+
 #if OTEL_1_2
         // Shutdown with a generous timeout so the single final Collect+Export can complete even
         // when the first gRPC export has to negotiate TCP+HTTP/2+TLS. We avoid ForceFlush-then-
