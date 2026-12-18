@@ -186,7 +186,7 @@ void CorProfilerCallback::InitializeServices()
 #endif
 
     _managedFrames = std::make_unique<ManagedFrameRepository>(_pCorProfilerInfo, _pDebugInfoStore.get());
-    _pFrameStore = std::make_unique<FrameStore>(_pCorProfilerInfo, *_managedFrames, _managedCodeCache.get());
+    _pFrameStore = std::make_unique<FrameStore>(_pCorProfilerInfo, _managedFrames.get(), _managedCodeCache.get());
 
     // must be created before the components that resolve core library types (i.e. exceptions and heap snapshot)
     _pCoreLibModuleProvider = std::make_unique<CoreLibModuleProvider>(_pCorProfilerInfo);

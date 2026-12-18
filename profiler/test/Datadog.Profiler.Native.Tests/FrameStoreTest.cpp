@@ -153,8 +153,8 @@ TEST(FrameStoreTest, ManagedFrameAndTypeViewsSurviveRepeatedLookupsAndMapGrowth)
     ASSERT_TRUE(cache.Initialize());
     cache.AddFunction(1, false);
     ManagedFrameRepository frames(&profiler, &debug);
-    FrameStore direct(&profiler, frames, nullptr);
-    FrameStore cached(&profiler, frames, &cache);
+    FrameStore direct(&profiler, &frames, nullptr);
+    FrameStore cached(&profiler, &frames, &cache);
     const auto initialSize = direct.GetMemorySize();
     const auto initialManagedSize = frames.GetMemorySize();
 
@@ -224,7 +224,7 @@ TEST(FrameStoreTest, FailedFunctionLookupKeepsUnknownManagedFrameWithoutCachingI
     MockProfilerInfo profiler;
     EXPECT_CALL(profiler, GetFunctionFromIP(_, _)).WillOnce(DoAll(SetArgPointee<1>(1), Return(S_OK)));
     ManagedFrameRepository frames(&profiler, nullptr);
-    FrameStore store(&profiler, frames, nullptr);
+    FrameStore store(&profiler, &frames, nullptr);
 
     auto [resolved, frame] = store.GetFrame(0x10001);
     EXPECT_TRUE(resolved);
@@ -329,7 +329,7 @@ TEST(FrameStoreTest, GetFrame_NoCache_NativeIp_ReturnsNotResolvedAndDropped)
         .WillRepeatedly(Return(E_FAIL));
 
     ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
-    FrameStore frameStore(&mockProfiler, managedFrames, nullptr);
+    FrameStore frameStore(&mockProfiler, &managedFrames, nullptr);
 
     // IP must be greater than FrameStore::MaxFakeIP so we don't hit the fake-IP
     // short-circuit at the top of GetFrame.
@@ -360,7 +360,7 @@ TEST(FrameStoreTest, GetFrame_WithCache_NativeIp_ReturnsNotResolvedAndDropped)
     cache->Initialize();
 
     ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
-    FrameStore frameStore(&mockProfiler, managedFrames, cache.get());
+    FrameStore frameStore(&mockProfiler, &managedFrames, cache.get());
 
     // Sanity-check the upstream contract we rely on: the cache must report the IP
     // as "definitely native" (a value equal to InvalidFunctionId), not nullopt.
@@ -408,7 +408,7 @@ TEST(FrameStoreTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolvedAndDropp
     cache->AddFunction(dynamicFuncId, /*isDynamic*/ true);
 
     ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
-    FrameStore frameStore(&mockProfiler, managedFrames, cache.get());
+    FrameStore frameStore(&mockProfiler, &managedFrames, cache.get());
 
     auto [isResolved, frameInfo] = frameStore.GetFrame(codeStart + 0x10);
 
@@ -433,7 +433,7 @@ TEST(FrameStoreTest, GetFrame_FakeIps_ShortCircuitToResolvedPlaceholders)
     EXPECT_CALL(mockProfiler, GetFunctionFromIP(_, _)).Times(0);
 
     ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
-    FrameStore frameStore(&mockProfiler, managedFrames, nullptr);
+    FrameStore frameStore(&mockProfiler, &managedFrames, nullptr);
 
     {
         auto [isResolved, frameInfo] = frameStore.GetFrame(FrameStore::FakeLockContentionIP);
@@ -489,7 +489,7 @@ TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceho
         });
 
     ManagedFrameRepository managedFrames(&mockProfiler, nullptr);
-    FrameStore frameStore(&mockProfiler, managedFrames, cache.get());
+    FrameStore frameStore(&mockProfiler, &managedFrames, cache.get());
 
     // Sanity-check the upstream contract: the cache reports nullopt (SEH path).
     ASSERT_FALSE(cache->GetFunctionInfo(ipInR2R).has_value());

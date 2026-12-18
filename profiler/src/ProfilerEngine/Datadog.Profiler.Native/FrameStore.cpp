@@ -8,10 +8,10 @@
 #include "ManagedFrameRepository.h"
 
 FrameStore::FrameStore(ICorProfilerInfo4* pCorProfilerInfo,
-    ManagedFrameRepository& managedFrames,
+    ManagedFrameRepository* pManagedFrameRepository,
     ManagedCodeCache* pManagedCodeCache) :
     _pCorProfilerInfo{pCorProfilerInfo},
-    _managedFrames{managedFrames},
+    _pManagedFrameRepository{pManagedFrameRepository},
     _pManagedCodeCache{pManagedCodeCache}
 {
     if (_pManagedCodeCache == nullptr)
@@ -88,7 +88,7 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
         }
         else
         {
-            return { true, {FakeModuleName, _managedFrames.UnknownManagedFrame, "", 0} };
+            return { true, {FakeModuleName, _pManagedFrameRepository->UnknownManagedFrame, "", 0} };
         }
     }
 
@@ -145,23 +145,23 @@ std::pair<bool, FrameInfoView> FrameStore::GetFrame(uintptr_t instructionPointer
         functionId = functionInfo->FunctionId;
     }
 
-    auto frameInfo = _managedFrames.GetManagedFrame(functionId.value());
+    auto frameInfo = _pManagedFrameRepository->GetManagedFrame(functionId.value());
     return {true, frameInfo};
 }
 
 bool FrameStore::GetTypeName(ClassID classId, std::string& name)
 {
-    return _managedFrames.GetTypeName(classId, name);
+    return _pManagedFrameRepository->GetTypeName(classId, name);
 }
 
 bool FrameStore::GetTypeName(ClassID classId, std::string_view& name)
 {
-    return _managedFrames.GetTypeName(classId, name);
+    return _pManagedFrameRepository->GetTypeName(classId, name);
 }
 
 size_t FrameStore::GetMemorySize() const
 {
-    size_t totalSize = sizeof(FrameStore) + _managedFrames.GetMemorySize();
+    size_t totalSize = sizeof(FrameStore) + _pManagedFrameRepository->GetMemorySize();
     {
         std::lock_guard<std::mutex> lock(_nativeLock);
         totalSize += _framePerNativeModule.bucket_count() * (sizeof(std::string) * 2 + sizeof(void*));
@@ -171,7 +171,7 @@ size_t FrameStore::GetMemorySize() const
 
 void FrameStore::LogMemoryBreakdown() const
 {
-    auto stats = _managedFrames.ComputeMemoryStats();
+    auto stats = _pManagedFrameRepository->ComputeMemoryStats();
     size_t nativeFramesBuckets;
     size_t nativeFramesCount;
     size_t nativeFramesCacheSize;

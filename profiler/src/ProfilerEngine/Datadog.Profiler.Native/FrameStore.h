@@ -26,7 +26,7 @@ public:
 
     FrameStore(
         ICorProfilerInfo4* pCorProfilerInfo,
-        ManagedFrameRepository& managedFrames,
+        ManagedFrameRepository* pManagedFrameRepository,
         ManagedCodeCache* pManagedCodeCache);
 
     std::pair<bool, FrameInfoView> GetFrame(uintptr_t instructionPointer) override;
@@ -41,7 +41,7 @@ private:
     std::optional<std::pair<HRESULT, FunctionID>> GetFunctionFromIP(uintptr_t instructionPointer);
 
     ICorProfilerInfo4* _pCorProfilerInfo;
-    ManagedFrameRepository& _managedFrames;
+    ManagedFrameRepository* _pManagedFrameRepository; // Required, owned by CorProfilerCallback.
     ManagedCodeCache* _pManagedCodeCache;
     mutable std::mutex _nativeLock;
     std::unordered_map<std::string, std::string> _framePerNativeModule;
