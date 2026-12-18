@@ -7,8 +7,6 @@
 
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.CompilerServices;
-using System.Threading;
 using Datadog.Trace.Debugger;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Snapshots;
@@ -39,35 +37,20 @@ public class DebuggerSnapshotSerializerBudgetTests
         budget.TimedOutNow().Should().BeFalse();
     }
 
-    [Fact]
-    public void Budget_TimeUsedBeforePause_CountsAfterResume()
-    {
-        var budget = SerializationBudget.Create(maxSerializationTimeInMilliseconds: 5, isDebuggerAttached: false);
-        budget.Resume();
-
-        // Time is the input: spend more than the budget holds while it runs.
-        var stopwatch = Stopwatch.StartNew();
-        SpinWait.SpinUntil(() => stopwatch.ElapsedMilliseconds >= 10);
-        budget.Pause();
-
-        budget.Resume();
-
-        budget.TimedOut.Should().BeTrue();
-    }
-
-    [Fact]
-    public void Budget_WhilePaused_DoesNotUseTime()
+    [Theory]
+    [CombinatorialData]
+    public void Budget_CountsOnlyTimeWhileRunning(bool ranUntilNow)
     {
         const int budgetMilliseconds = 60_000;
         var budget = SerializationBudget.Create(budgetMilliseconds, isDebuggerAttached: false);
 
-        // Paused twice the budget ago, so all the time since then was paused.
-        var pausedAt = Stopwatch.GetTimestamp() - (2 * budgetMilliseconds * Stopwatch.Frequency / 1000);
-        budget.ResumeAt(pausedAt);
-        budget.PauseAt(pausedAt);
+        // Resumed twice the budget ago, then paused either now or at once.
+        var resumedAt = Stopwatch.GetTimestamp() - (2 * budgetMilliseconds * Stopwatch.Frequency / 1000);
+        budget.ResumeAt(resumedAt);
+        budget.PauseAt(ranUntilNow ? Stopwatch.GetTimestamp() : resumedAt);
         budget.Resume();
 
-        budget.TimedOutNow().Should().BeFalse();
+        budget.TimedOutNow().Should().Be(ranUntilNow);
     }
 
     [Fact]
@@ -91,6 +74,7 @@ public class DebuggerSnapshotSerializerBudgetTests
         // As if serializing "first" had used up the budget of the method entry.
         snapshotCreator.CurrentSerializationBudget.Expire();
         snapshotCreator.CaptureArgument(2, "second");
+        snapshotCreator.CaptureArgument<string?>(null, "third");
         snapshotCreator.EndEntry();
 
         snapshotCreator.StartReturn();
@@ -100,6 +84,7 @@ public class DebuggerSnapshotSerializerBudgetTests
         var captures = JObject.Parse(snapshotCreator.Complete().GetSnapshotJson())["debugger"]!["snapshot"]!["captures"]!;
         captures["entry"]!["arguments"]!["first"]!["value"]!.Value<string>().Should().Be("1");
         captures["entry"]!["arguments"]!["second"]!.ToString(Formatting.None).Should().Be("""{"type":"Int32","notCapturedReason":"timeout"}""");
+        captures["entry"]!["arguments"]!["third"]!.ToString(Formatting.None).Should().Be("""{"type":"String","isNull":"true"}""");
         captures["return"]!["locals"]!["@return"]!["value"]!.Value<string>().Should().Be("3");
         HasReason(snapshotCreator.IncompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Timeout).Should().BeTrue();
     }
@@ -130,16 +115,6 @@ public class DebuggerSnapshotSerializerBudgetTests
 
         var (json, _) = Serialize(new Outer(), typeof(Outer), Limits, fastPathDisabled: false, budget: budget);
         json.Should().Be("""{"arg":{"type":"Outer","notCapturedReason":"timeout"}}""");
-    }
-
-    [Theory]
-    [InlineData(false, """{"arg":{"type":"Outer","notCapturedReason":"timeout"}}""")]
-    [InlineData(true, """{"arg":{"type":"Outer","isNull":"true"}}""")]
-    public void RootValue_WithDefaultBudget_IsNotCapturedUnlessNull(bool isNull, string expectedJson)
-    {
-        var (json, _) = Serialize(isNull ? null : new Outer(), typeof(Outer), Limits, fastPathDisabled: false, budget: new StrongBox<SerializationBudget>(default));
-
-        json.Should().Be(expectedJson);
     }
 
     [Fact]
