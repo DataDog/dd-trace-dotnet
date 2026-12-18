@@ -1,55 +1,62 @@
 # Integration support inventory
 
 Run `./tracer/build.ps1 GenerateSupportedVersions` (or `./tracer/build.sh GenerateSupportedVersions`)
-from the repository root to generate the ignored root `supported_versions.json`. In CI,
-one-pipeline runs `.gitlab/generate-supported-versions.sh` on every pipeline, validates the
-file, and publishes it nightly from master and for each release tag.
+from the repository root to generate `supported_versions.json` there. The generated file is ignored
+by Git. The generator needs access to NuGet.org to inspect published packages.
 
 Run `dotnet test tracer/build/SupportedVersions.Tests/SupportedVersions.Tests.csproj` to check the
-generator against local fixtures. The CI generation job runs these tests before creating the inventory.
+generator against local fixtures. In CI, `generate-supported-versions` runs those tests and then
+calls `.gitlab/generate-supported-versions.sh`. One Pipeline validates the resulting artifact and
+publishes it to the Integrations Portal's S3 bucket on nightly `master` builds and stable release
+tags. The snapshot is stored under `master` or the release tag.
 
 ## Supported ranges
 
-Support ranges come from the CallTarget inventory (`supported_calltargets.g.json`), mapped to
-published NuGet releases by inspecting the assemblies in each package, plus the explicit Quartz
+The generator maps the CallTarget inventory (`supported_calltargets.g.json`) to published NuGet
+releases by inspecting assemblies in packages and their dependencies. Quartz uses an explicit
 listener range. An attribute cap such as `2.*.*` becomes an upper bound even when no release
 beyond it exists yet, provided the latest release's assembly version tracks its package
 version. Otherwise the range ends at the latest release, the highest bound the packages prove.
 
-Assemblies that the runtime provides, such as `System.Web` or `System.Net.Http`, have no
-package releases. They are reported under their assembly name with the attribute range in
-assembly versions, which on .NET 5+ match the runtime version, and an empty `tested` list.
-`InstrumentationSupport.GetRuntimeProvider` lists them. IAST vulnerability detectors and
-internal SDK hooks are excluded.
+The inventory reports runtime-provided assemblies, such as `System.Web` and `System.Net.Http`,
+under their assembly names. Their ranges use assembly versions and their `tested` package lists
+are empty. Where the runtime's assembly version is known, the generator checks it against the
+range before recording the runtime in `testedRuntimes`. `InstrumentationSupport.GetRuntimeProvider`
+lists these assemblies. IAST vulnerability detectors and internal SDK hooks are excluded.
+
+Each library and integration has at most one `supportedRange` expression per runtime version.
+The generator merges overlapping intervals and intervals that meet at an endpoint included by at
+least one of them. For example, `[1.0.0,4.0.0)` and `[4.0.0,5.0.0)` become `[1.0.0,5.0.0)`.
+Disjoint intervals are joined with `||`. Runtime versions share a JSON row only when both the
+combined range and the full set of tested package versions match. The `testedRuntimes` map uses
+`.NET` and `.NET Framework` as runtime names.
 
 ## Test evidence
 
-Coverage comes from what CI runs, not from what the matrices configure. The generator parses
-`Datadog.Trace.ClrProfiler.IntegrationTests` with each CI job's preprocessor symbols and
-selects tests with each job's trait filter, built from the constants in `Build.Steps.cs`.
-Tests that a job's filter or an `#if` excludes provide no evidence.
+The generator infers coverage from the test sources and the CI jobs listed in
+[`Build.SupportedVersions.cs`](../Build.SupportedVersions.cs). It parses
+`Datadog.Trace.ClrProfiler.IntegrationTests` with each job's preprocessor symbols and applies
+the job's trait filter. Tests excluded by the filter or an `#if` provide no evidence.
 
 - The Linux Test and DockerTest jobs run every version in the checked-in LatestMinors and
   LatestSpecific matrices for the tests that consume them.
-- The other jobs, including every Windows job, build each sample with its default
-  `$(ApiVersion)` (`DEFAULT_SAMPLES`), so they contribute only that version.
+- On frameworks where only default-sample jobs run a matrix, coverage uses the sample's
+  `$(ApiVersion)` (`DEFAULT_SAMPLES`). This includes Windows-only test frameworks.
 
-Each matrix in `PackageVersionsGeneratorDefinitions.json` declares the instrumentation
-integration it tests in `TestedIntegrationName`, so a package shared by two integrations never
-shares coverage between them: the `Protobuf` matrix covers `Google.Protobuf` / `Protobuf`, not
-`Google.Protobuf` / `Grpc`. `InstrumentationSupport.GetMatrixExclusionReason` lists the matrices
-that provide no coverage. Integrations without a matrix, or whose tests don't consume it,
-declare their test classes in `InstrumentationSupport.GetTestClasses`, and count at the version
-that the test class's sample references.
+`TestedIntegrationName` in `PackageVersionsGeneratorDefinitions.json` associates each included
+matrix with the instrumentation it exercises. The `Protobuf` matrix contributes coverage to the
+`Google.Protobuf` package under the `Protobuf` integration. `InstrumentationSupport.GetMatrixExclusionReason`
+lists the excluded matrices. `InstrumentationSupport.GetTestClasses` maps integrations to
+additional test classes. For NuGet packages, those classes contribute the version their sample
+references.
 
-Evidence is per test class, so runtime skips inside a test can't be seen.
+Runtime skips inside test bodies are outside this analysis.
 
-The one-pipeline contract requires non-empty `testedRuntimes` for every range and cannot
-represent unknown coverage (see
-[the pinned validator](https://github.com/DataDog/libdatadog-build/blob/c7d74d1a2efccddfa4b8d8b05d1bedf7c29020cb/scripts/supported-versions/validate.py#L186-L200)).
-So a supported range with no test evidence is omitted, and so is a library/integration pair
-left with no ranges. The generator logs each omission.
+For each package interval, the generator records only the runtime versions that tested a package
+release inside that interval. One Pipeline requires non-empty `testedRuntimes` on every exported
+row. The generator logs and omits intervals with no test evidence, and drops library and
+integration pairs with no remaining intervals.
 
 To validate the output locally, install the validator's dependencies as described in
 [the one-pipeline README](https://github.com/DataDog/libdatadog-build#generate-supported-versions--validate-supported-versions--publish-supported-versions)
-and run `validate.py --language dotnet supported_versions.json`.
+and run `python3 validate.py --language dotnet supported_versions.json`.
