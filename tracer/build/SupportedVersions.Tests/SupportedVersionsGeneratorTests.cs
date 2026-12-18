@@ -53,6 +53,9 @@ public class SupportedVersionsGeneratorTests : IDisposable
               <PropertyGroup Condition="'$(TargetFramework)' == 'net48' And '$(OS)' == 'Windows_NT'">
                 <ApiVersion>3.4.0</ApiVersion>
               </PropertyGroup>
+              <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0' And '$(OS)' == 'Windows_NT'">
+                <ApiVersion>3.6.0</ApiVersion>
+              </PropertyGroup>
             </Project>
             """;
         File.WriteAllText(Path.Combine(samples, "Samples.Quartz.csproj"), sampleProject);
@@ -69,7 +72,7 @@ public class SupportedVersionsGeneratorTests : IDisposable
         CiTestJob[] jobs =
         [
             new("linux", "(Category=Quartz)", [TargetFramework.NET8_0, TargetFramework.NET9_0, TargetFramework.NET10_0], IsWindows: false, AllPackageVersions: true),
-            new("windows", "(Category=Quartz)", [TargetFramework.NET48], IsWindows: true, AllPackageVersions: false),
+            new("windows", "(Category=Quartz)", [TargetFramework.NET48, TargetFramework.NET10_0], IsWindows: true, AllPackageVersions: false),
         ];
         (await SupportedVersionsGenerator.Generate(build, tests, samples, jobs, output)).Should().Be(1);
 
@@ -81,7 +84,7 @@ public class SupportedVersionsGeneratorTests : IDisposable
         library.IntegrationName.Should().Be("Quartz");
         library.Versions.Should().SatisfyRespectively(
             group => AssertGroup(group, "[3.1.0,)", ["3.2.0"], ".NET", ["8.0", "9.0"]),
-            group => AssertGroup(group, "[3.1.0,)", ["3.2.0", "3.3.0"], ".NET", ["10.0"]),
+            group => AssertGroup(group, "[3.1.0,)", ["3.2.0", "3.3.0", "3.6.0"], ".NET", ["10.0"]),
             group => AssertGroup(group, "[3.1.0,)", ["3.4.0"], ".NET Framework", ["4.8"]));
     }
 

@@ -40,8 +40,9 @@ the job's trait filter. Tests excluded by the filter or an `#if` provide no evid
 
 - The Linux Test and DockerTest jobs run every version in the checked-in LatestMinors and
   LatestSpecific matrices for the tests that consume them.
-- On frameworks where only default-sample jobs run a matrix, coverage uses the sample's
-  `$(ApiVersion)` (`DEFAULT_SAMPLES`). This includes Windows-only test frameworks.
+- Windows and other default-sample jobs contribute the sample's `$(ApiVersion)`
+  (`DEFAULT_SAMPLES`) for every framework where they run the tests. When both job types test
+  the same framework, the `tested` list includes the versions from both.
 
 `TestedIntegrationName` in `PackageVersionsGeneratorDefinitions.json` associates each included
 matrix with the instrumentation it exercises. The `Protobuf` matrix contributes coverage to the

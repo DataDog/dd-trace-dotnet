@@ -144,10 +144,9 @@ internal static class SupportedVersionsGenerator
                 if (runs.Any(r => r.Job.AllPackageVersions))
                 {
                     coverage.Tested(key, runs.Key).UnionWith(rows.Where(r => (string)r.Framework == runs.Key).SelectMany(r => r.Versions));
-                    continue;
                 }
 
-                foreach (var windows in runs.Select(r => r.Job.IsWindows).Distinct())
+                foreach (var windows in runs.Where(r => !r.Job.AllPackageVersions).Select(r => r.Job.IsWindows).Distinct())
                 {
                     coverage.AddDefault(key, runs.Key, samples.GetApiVersion(definition.SampleProjectName, runs.Key, windows));
                 }
