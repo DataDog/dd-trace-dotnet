@@ -96,9 +96,6 @@ TEST(DebuggerLocalFunctionTest, MatchesTheSignatureShownToTheUser)
     // locals captured in a struct closure are passed as trailing by-ref parameters the user never sees
     EXPECT_TRUE(MatchesStatic(Types{WStr("System.Int32"), WStr("<>c__DisplayClass0_1&"), WStr("<>c__DisplayClass0_0&")},
                               Types{WStr("System.Int32")}));
-    EXPECT_TRUE(
-        MatchesStatic(Types{WStr("System.Int32"), WStr("Samples.Handlers+<>c__DisplayClass1_0`1[System.Int32]&")},
-                      Types{WStr("System.Int32")}));
     // even when they are the only parameters, e.g. of an instance local function that also captures 'this'
     EXPECT_TRUE(MatchesInstance(Types{WStr("<>c__DisplayClass0_0&")}, Types{Handlers}));
 

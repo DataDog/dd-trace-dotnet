@@ -305,11 +305,7 @@ void DebuggerRejitPreprocessor::ProcessTypeDefAndLocalFunctionsForRejit(
         }
 
         WCHAR typeName[kNameMaxSize]{};
-        ULONG typeNameLength = 0;
-        DWORD typeFlags = 0;
-        mdToken typeExtends = mdTokenNil;
-        if (FAILED(metadataImport->GetTypeDefProps(nestedTypeDef, typeName, kNameMaxSize, &typeNameLength, &typeFlags,
-                                                   &typeExtends)) ||
+        if (FAILED(metadataImport->GetTypeDefProps(nestedTypeDef, typeName, kNameMaxSize, nullptr, nullptr, nullptr)) ||
             typeName[0] != WStr('<'))
         {
             continue;
@@ -339,16 +335,8 @@ void DebuggerRejitPreprocessor::ProcessLocalFunctionsOfType(const std::shared_pt
     for (auto methodDef : enumMethods)
     {
         WCHAR methodName[kNameMaxSize]{};
-        ULONG methodNameLength = 0;
-        mdTypeDef methodTypeDef = mdTypeDefNil;
-        DWORD methodAttributes = 0;
-        PCCOR_SIGNATURE methodSignature = nullptr;
-        ULONG methodSignatureLength = 0;
-        ULONG methodRva = 0;
-        DWORD methodImplFlags = 0;
-        if (FAILED(metadataImport->GetMethodProps(methodDef, &methodTypeDef, methodName, kNameMaxSize,
-                                                  &methodNameLength, &methodAttributes, &methodSignature,
-                                                  &methodSignatureLength, &methodRva, &methodImplFlags)) ||
+        if (FAILED(metadataImport->GetMethodProps(methodDef, nullptr, methodName, kNameMaxSize, nullptr, nullptr,
+                                                  nullptr, nullptr, nullptr, nullptr)) ||
             methodName[0] != WStr('<'))
         {
             continue;
@@ -424,19 +412,12 @@ bool DebuggerRejitPreprocessor::IsLocalFunctionSignatureMatch(const std::vector<
                                                               bool isClosureClassMethod)
 {
     // Roslyn passes the locals a local function captures (and no lambda does) as trailing by-ref closure struct
-    // parameters, e.g. "Samples.Handlers+<>c__DisplayClass0_0`1[System.Int32]&", which the user doesn't see
+    // parameters, e.g. "<>c__DisplayClass0_0&", which the user doesn't see
     auto userParameterCount = parameterTypes.size();
     while (userParameterCount > 0)
     {
         const auto& parameterType = parameterTypes[userParameterCount - 1];
-        if (parameterType.empty() || parameterType.back() != WStr('&'))
-        {
-            break;
-        }
-
-        const auto separator = parameterType.find_last_of(WStr(".+"), parameterType.find(WStr('[')));
-        const auto simpleNameIndex = separator == shared::WSTRING::npos ? 0 : separator + 1;
-        if (parameterType[simpleNameIndex] != WStr('<'))
+        if (parameterType.empty() || parameterType[0] != WStr('<') || parameterType.back() != WStr('&'))
         {
             break;
         }
