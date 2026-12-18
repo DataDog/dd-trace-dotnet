@@ -247,9 +247,19 @@ public:
         _cache.insert_or_assign(classID, std::move(info));
     }
 
+    void SetNoInlineVTForTests(ClassID classID)
+    {
+        _cache.insert_or_assign(classID, std::nullopt);
+    }
+
     size_t GetLookupCountForTests() const
     {
         return _lookupCountForTests;
+    }
+
+    bool HasStableMetadataForTests() const
+    {
+        return _pendingClassIDs.empty() && !_moduleUnloaded.load(std::memory_order_acquire);
     }
 #endif
 

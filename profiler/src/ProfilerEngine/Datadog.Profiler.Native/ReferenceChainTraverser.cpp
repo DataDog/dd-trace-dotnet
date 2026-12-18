@@ -7,6 +7,10 @@
 #include "MemoryFaultGuard.h"
 #include "OpSysTools.h"
 
+#ifdef DD_TEST_REFERENCE_EDGES
+#include "../../../test/Datadog.Profiler.Native.Tests/AdjacentRootReplay.h"
+#endif
+
 #include <cstdint>
 #include <stdexcept>
 #include <utility>
@@ -74,6 +78,20 @@ void ReferenceChainTraverser::TraverseFromSingleRoot(const RootInfo& root)
     {
         OnTraversalAborted();
     }
+
+#ifdef DD_TEST_REFERENCE_EDGES
+    if (auto* replay = AdjacentRootReplay::For(this))
+    {
+        // Never skip a pending runtime check or reuse a partial walk.
+        if (_stopReason != TraversalStopReason::None || _faultCount != 0 || !_gcDescTrusted ||
+            _selfTest != GCDesc::SelfTestResult::Passed || _objectHeaderSelfTest != ObjectHeaderSelfTestResult::Passed ||
+            !_inlineVTCache.HasStableMetadataForTests() || !_traversalStack.empty())
+        {
+            replay->Discard();
+        }
+        replay->Finish(_rootsProcessed, _objectsTraversed);
+    }
+#endif
 
     // Reported from here rather than from inside the guard: see LogPendingSelfTestFailure.
     LogPendingSelfTestFailure();
@@ -198,6 +216,20 @@ void ReferenceChainTraverser::SeedRoot(const RootInfo& root)
             }
         }
     }
+#ifdef DD_TEST_REFERENCE_EDGES
+    if (auto* replay = AdjacentRootReplay::For(this))
+    {
+        if (_traversalStack.empty() || !IsValidObjectAddress(root.address) || _faultCount != 0 ||
+            !_inlineVTCache.HasStableMetadataForTests() || GCDesc::GetClassIDFromObject(root.address) != root.classID)
+        {
+            replay->Discard();
+        }
+        else if (replay->Begin(root, rootNode, _rootsProcessed))
+        {
+            _traversalStack.pop_back();
+        }
+    }
+#endif
 }
 
 void ReferenceChainTraverser::DrainTraversalStackGuarded()
@@ -513,6 +545,9 @@ void ReferenceChainTraverser::DrainTraversalStack()
 
         if (frame.depth > MaxTreeDepth)
         {
+#ifdef DD_TEST_REFERENCE_EDGES
+            AdjacentRootReplay::Reject(this);
+#endif
             continue;
         }
 
@@ -556,6 +591,15 @@ void ReferenceChainTraverser::DrainTraversalStack()
         }
 
         ptrdiff_t seriesCount = GCDesc::GetSeriesCount(classID);
+#ifdef DD_TEST_REFERENCE_EDGES
+        // The first trial records direct references only. Unsupported layouts
+        // still go through the complete legacy walker.
+        if (auto* replay = AdjacentRootReplay::For(this);
+            replay && !AdjacentRootReplay::IsSupportedLayout(classID, layoutSize, seriesCount))
+        {
+            replay->Discard();
+        }
+#endif
         if (seriesCount < 0)
         {
             EnqueueValueTypeArrayChildren(frame.objectAddress, classID, frame.treeNode, frame.depth);
@@ -595,6 +639,12 @@ void ReferenceChainTraverser::DrainTraversalStack()
 #endif
                         ProcessDiscoveredRef(refAddr, frame.treeNode, frame.depth);
                     }
+#ifdef DD_TEST_REFERENCE_EDGES
+                    else
+                    {
+                        AdjacentRootReplay::Reject(this);
+                    }
+#endif
                 });
         }
         else
@@ -602,6 +652,9 @@ void ReferenceChainTraverser::DrainTraversalStack()
             // Rare case: type has inline VTs. Still enumerate refs from the parent
             // object's GCDesc, then use InlineVTCache only to attribute refs to
             // the deepest inline VT range that owns their offset.
+#ifdef DD_TEST_REFERENCE_EDGES
+            AdjacentRootReplay::Reject(this);
+#endif
             AddInlineValueTypeInstances(frame.treeNode, *vtInfo);
             GCDesc::EnumerateObjectRefs(classID, frame.objectAddress, layoutSize,
                 [&](const uintptr_t* /*slot*/, uintptr_t refAddr, ULONG offset)
@@ -884,11 +937,20 @@ bool ReferenceChainTraverser::ProcessDiscoveredRef(uintptr_t refAddress, TypeTre
         ClassID targetClassID = 0;
         if (!TryGetClassIDForFirstVisit(refAddress, targetClassID))
         {
+#ifdef DD_TEST_REFERENCE_EDGES
+            AdjacentRootReplay::Reject(this);
+#endif
             return false;
         }
 
         TypeTreeNode* childNode = parentNode->GetOrCreateChild(targetClassID);
         childNode->AddInstance();
+#ifdef DD_TEST_REFERENCE_EDGES
+        if (auto* replay = AdjacentRootReplay::For(this))
+        {
+            replay->Record(parentNode, childNode);
+        }
+#endif
 
         if (!GCDesc::ContainsGCPointers(targetClassID))
         {
@@ -908,6 +970,9 @@ bool ReferenceChainTraverser::ProcessDiscoveredRef(uintptr_t refAddress, TypeTre
         HRESULT hr = _pCorProfilerInfo->GetObjectSize2(refAddress, &layoutSize);
         if (FAILED(hr) || layoutSize == 0)
         {
+#ifdef DD_TEST_REFERENCE_EDGES
+            AdjacentRootReplay::Reject(this);
+#endif
             if (_benchmarkStats != nullptr)
             {
                 _benchmarkStats->getObjectSizeFailedOrZeroCalls++;
@@ -930,7 +995,19 @@ bool ReferenceChainTraverser::ProcessDiscoveredRef(uintptr_t refAddress, TypeTre
     {
         TypeTreeNode* childNode = parentNode->GetOrCreateChild(targetClassID);
         childNode->AddInstance();
+#ifdef DD_TEST_REFERENCE_EDGES
+        if (auto* replay = AdjacentRootReplay::For(this))
+        {
+            replay->Record(parentNode, childNode);
+        }
+#endif
     }
+#ifdef DD_TEST_REFERENCE_EDGES
+    else
+    {
+        AdjacentRootReplay::Reject(this);
+    }
+#endif
 
     return false;
 }
