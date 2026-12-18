@@ -5,12 +5,16 @@
 
 #nullable enable
 
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
+using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
 
 namespace Datadog.Trace.FeatureFlags.Rcm.Model;
 
 internal sealed class ServerConfiguration
 {
+    private JToken? _evaluatorParams;
+
     [JsonConverter(typeof(StrictBooleanTrueJsonConverter))]
     public bool ObserveFullEvaluationData { get; set; }
 
@@ -20,6 +24,26 @@ internal sealed class ServerConfiguration
 
     public Environment? Environment { get; set; }
 
+    public JToken? EvaluatorParams
+    {
+        get => _evaluatorParams;
+        set
+        {
+            _evaluatorParams = value;
+            EvaluatorParamsSpecified = true;
+        }
+    }
+
+    [JsonIgnore]
+    [TestingAndPrivateOnly]
+    public bool EvaluatorParamsSpecified { get; private set; }
+
     [JsonConverter(typeof(FlagCollectionJsonConverter))]
     public FlagCollection? Flags { get; set; }
+
+    internal bool TryGetEvaluatorParams(out JToken? evaluatorParams)
+    {
+        evaluatorParams = EvaluatorParams;
+        return EvaluatorParamsSpecified;
+    }
 }
