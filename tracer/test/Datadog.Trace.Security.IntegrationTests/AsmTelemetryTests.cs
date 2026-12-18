@@ -63,6 +63,7 @@ namespace Datadog.Trace.Security.IntegrationTests
 
                 Output.WriteLine($"Assigned port {telemetry.Port} for the telemetry port.");
                 EnableAgentlessTelemetry(telemetry.Port);
+                SetEnvironmentVariable(ConfigurationKeys.Telemetry.HeartbeatIntervalSeconds, "1");
 
                 await fixture.TryStartApp(this, enableSecurity: null, sendHealthCheck: false);
                 SetHttpPort(fixture.HttpPort);
@@ -75,12 +76,23 @@ namespace Datadog.Trace.Security.IntegrationTests
                 var request = await agent.SetupRcmAndWait(Output, [(new AsmFeatures { Asm = new AsmFeature { Enabled = true } }, "ASM_FEATURES", "TestSecurityInitializationRC-1")]);
 
                 await telemetry.WaitForLatestTelemetryAsync(x => x.IsRequestType(TelemetryRequestTypes.AppClientConfigurationChanged));
+                (await telemetry.WaitForLatestTelemetryAsync(x => TelemetryHelper.GetAppSecProductEnabled(x) is true)).Should().NotBeNull();
+
+                await agent.SetupRcmAndWait(Output, [(new AsmFeatures { Asm = new AsmFeature { Enabled = false } }, "ASM_FEATURES", "TestSecurityInitializationRC-2")]);
+                (await telemetry.WaitForLatestTelemetryAsync(x => x.IsRequestType(TelemetryRequestTypes.AppProductChanged) && TelemetryHelper.GetAppSecProductEnabled(x) is false)).Should().NotBeNull();
             }
 
             var configValues1 = (await telemetry.GetConfigurationValuesAsync(ConfigurationKeys.AppSec.Enabled)).ToList();
-            configValues1.Should().HaveCount(2);
+            configValues1.Should().HaveCount(3);
             configValues1[1].Value.Should().Be(true);
             configValues1[1].Origin.Should().Be("remote_config");
+            configValues1[2].Value.Should().Be(false);
+            configValues1[2].Origin.Should().Be("remote_config");
+
+            var productValues = (await telemetry.GetAppSecProductEnabledValuesAsync()).ToList();
+            productValues.First().Should().BeFalse();
+            productValues.Should().Contain(true);
+            productValues.Last().Should().BeFalse();
         }
 
         private void EnableAgentlessTelemetry(int standaloneAgentPort)

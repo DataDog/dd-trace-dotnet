@@ -42,6 +42,7 @@ namespace Datadog.Trace.AppSec
         private readonly ConfigurationState _configurationState;
         private readonly IRcmSubscriptionManager _rcmSubscriptionManager;
         private readonly IDownstreamSampler? _downstreamSampler;
+        private readonly ITelemetryController? _telemetryController;
 
         /// <summary>
         /// _waf locker needs to have a longer lifecycle than the Waf object as it's used to dispose it as well
@@ -62,9 +63,10 @@ namespace Datadog.Trace.AppSec
         /// <summary>
         /// Initializes a new instance of the <see cref="Security"/> class with default settings.
         /// </summary>
-        public Security(SecuritySettings? settings = null, IWaf? waf = null, IDownstreamSampler? downstreamSampler = null, IRcmSubscriptionManager? rcmSubscriptionManager = null, ConfigurationState? configurationState = null)
+        public Security(SecuritySettings? settings = null, IWaf? waf = null, IDownstreamSampler? downstreamSampler = null, IRcmSubscriptionManager? rcmSubscriptionManager = null, ConfigurationState? configurationState = null, ITelemetryController? telemetryController = null)
         {
             _rcmSubscriptionManager = rcmSubscriptionManager ?? RcmSubscriptionManager.Instance;
+            _telemetryController = telemetryController;
             _activeAddressesLocker = new Concurrency.ReaderWriterLock();
             var telemetry = TelemetryFactory.Config;
 
@@ -201,6 +203,16 @@ namespace Datadog.Trace.AppSec
             }
         }
 
+        [TestingOnly]
+        internal ApplyDetails[] UpdateFromRcmForTests(Dictionary<string, List<RemoteConfiguration>> configsByProduct, Dictionary<string, List<RemoteConfigurationPath>>? removedConfigs)
+            => UpdateFromRcm(configsByProduct, removedConfigs);
+
+        internal void ReportProductState(ITelemetryController telemetry)
+        {
+            ErrorData? error = StringUtil.IsNullOrEmpty(InitializationError) ? null : new ErrorData(TelemetryErrorCode.AppsecConfigurationError, InitializationError);
+            telemetry.ProductChanged(TelemetryProductType.AppSec, AppsecEnabled, error);
+        }
+
         /// <summary>
         /// This method handles new config files sent from RCM. First we notify configuration state class that a new config is received (files are going to be stored without deserialization first to reduce memory footprint)
         /// Configuration state, given its state and the contents of asm features file (toggling appsec) will take its decision. And we react accordingly, following what it says to do: turning on / off / update the waf
@@ -215,6 +227,8 @@ namespace Datadog.Trace.AppSec
             UpdateResult? updateResult = null;
             using (_configurationState.IncomingUpdateState)
             {
+                var wasEnabled = AppsecEnabled;
+                var previousInitializationError = InitializationError;
                 try
                 {
                     // store the last config state, clearing any previous state, without deserializing any payloads yet.
@@ -256,6 +270,11 @@ namespace Datadog.Trace.AppSec
                 {
                     rcmUpdateError = e.Message;
                     Log.Error(e, "An error happened on the rcm subscription callback in class Security");
+                }
+
+                if (wasEnabled != AppsecEnabled || previousInitializationError != InitializationError)
+                {
+                    ReportProductStateFromRcm();
                 }
 
                 var productsCount = 0;
@@ -625,6 +644,18 @@ namespace Datadog.Trace.AppSec
                 _wafInitResult.Waf?.Dispose();
                 _configurationState.AppsecEnabled = false;
                 InitializationError = "Error initializing waf";
+            }
+        }
+
+        private void ReportProductStateFromRcm()
+        {
+            try
+            {
+                ReportProductState(_telemetryController ?? TracerManager.Instance.Telemetry);
+            }
+            catch (Exception e)
+            {
+                Log.Error(e, "Error reporting the AppSec product state to telemetry");
             }
         }
 
