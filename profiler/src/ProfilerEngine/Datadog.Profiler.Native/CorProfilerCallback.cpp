@@ -37,6 +37,7 @@
 #include "GCThreadsCpuProvider.h"
 #include "Log.h"
 #include "ManagedCodeCache.h"
+#include "ManagedFrameRepository.h"
 #include "ManagedThreadList.h"
 #include "MetadataProvider.h"
 #include "NativeThreadList.h"
@@ -184,8 +185,8 @@ void CorProfilerCallback::InitializeServices()
     RegisterService<LibrariesInfoCache>(_pConfiguration.get(), _memoryResourceManager.GetSynchronizedPool(100, 1024), _metricsRegistry);
 #endif
 
-    _pFrameStore = std::make_unique<FrameStore>(
-        _pCorProfilerInfo, _pConfiguration.get(), _pDebugInfoStore.get(), _managedCodeCache.get());
+    _managedFrames = std::make_unique<ManagedFrameRepository>(_pCorProfilerInfo, _pDebugInfoStore.get());
+    _pFrameStore = std::make_unique<FrameStore>(_pCorProfilerInfo, *_managedFrames, _managedCodeCache.get());
 
     // must be created before the components that resolve core library types (i.e. exceptions and heap snapshot)
     _pCoreLibModuleProvider = std::make_unique<CoreLibModuleProvider>(_pCorProfilerInfo);
