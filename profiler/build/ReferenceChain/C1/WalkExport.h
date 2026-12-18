@@ -15,14 +15,26 @@ namespace ReferenceChainBenchmark {
 // Unknown counters must not be substituted with zero.
 struct WalkLosses
 {
-    uint64_t depthLoss;
-    uint64_t partialReads;
-    uint64_t classLookupFailed;
-    uint64_t sizeLookupFailed;
-    uint64_t bitmapCapHits;
-    uint64_t budgetCuts;
-    uint64_t eligiblePinned;
-    uint64_t excludedWeak;
+    std::optional<uint64_t> depthLoss;
+    std::optional<uint64_t> partialReads;
+    std::optional<uint64_t> classLookupFailed;
+    std::optional<uint64_t> sizeLookupFailed;
+    std::optional<uint64_t> bitmapCapHits;
+    std::optional<uint64_t> budgetCuts;
+    std::optional<uint64_t> eligiblePinned;
+    std::optional<uint64_t> excludedWeak;
+
+    bool AllObserved() const
+    {
+        return depthLoss && partialReads && classLookupFailed && sizeLookupFailed && bitmapCapHits && budgetCuts &&
+               eligiblePinned && excludedWeak;
+    }
+};
+
+enum class SkipReason
+{
+    FaultGuardUnavailable,
+    TraversalDisabled
 };
 
 enum class Completion
@@ -38,23 +50,25 @@ template <typename StopReason>
 struct WalkDecision
 {
     uint64_t dumpId;
-    StopReason stopReason;
-    bool layoutTrusted;
-    uint32_t faults;
-    std::optional<WalkLosses> losses;
+    std::optional<StopReason> stopReason;
+    std::optional<bool> layoutTrusted;
+    std::optional<uint32_t> faults;
+    WalkLosses losses;
+    std::optional<SkipReason> skipReason;
 
     Completion Status() const
     {
-        if (dumpId == 0 || !losses || !layoutTrusted)
+        if (dumpId == 0 || skipReason || !stopReason || !layoutTrusted.value_or(false) || !faults ||
+            !losses.AllObserved())
         {
             return Completion::Failed;
         }
 
-        switch (stopReason)
+        switch (*stopReason)
         {
             case StopReason::None:
-                if (faults || losses->depthLoss || losses->partialReads || losses->classLookupFailed ||
-                    losses->sizeLookupFailed || losses->bitmapCapHits || losses->budgetCuts)
+                if (*faults || *losses.depthLoss || *losses.partialReads || *losses.classLookupFailed ||
+                    *losses.sizeLookupFailed || *losses.bitmapCapHits || *losses.budgetCuts)
                 {
                     return Completion::Partial;
                 }
@@ -85,6 +99,7 @@ public:
         uint64_t treeDumpId;
         uint64_t histogramDumpId;
         std::optional<Decision> decision;
+        std::optional<uint64_t> mismatchedDecisionDumpId;
         bool paired;
         Files v1;
         Files validationOnly;
@@ -97,19 +112,16 @@ public:
     WalkExport(const WalkExport&) = delete;
     WalkExport& operator=(const WalkExport&) = delete;
 
-    // Call before resetting the traverser. A duplicate or regressing dump
-    // cannot re-arm an export, even after the previous tree was consumed.
-    std::optional<Decision> Capture(uint64_t dumpId, const Traverser& walk, std::optional<WalkLosses> losses)
+    // Call before resetting the traverser.
+    std::optional<Decision> Capture(uint64_t dumpId, const Traverser& walk, const WalkLosses& losses)
     {
-        _pending.reset();
-        if (dumpId <= _lastDumpId)
-        {
-            return std::nullopt;
-        }
+        return Record({dumpId, walk.GetStopReason(), walk.IsGCDescTrusted(), walk.GetFaultCount(), losses, std::nullopt});
+    }
 
-        _lastDumpId = dumpId;
-        _pending = Decision{dumpId, walk.GetStopReason(), walk.IsGCDescTrusted(), walk.GetFaultCount(), losses};
-        return _pending;
+    // A histogram can finish without a traverser. Do not invent a clean walk.
+    std::optional<Decision> CaptureSkipped(uint64_t dumpId, SkipReason reason, const WalkLosses& losses = {})
+    {
+        return Record({dumpId, std::nullopt, std::nullopt, std::nullopt, losses, reason});
     }
 
     // Use the existing diagnostic pair, not a second sequence counter.
@@ -117,11 +129,17 @@ public:
     Result Take(uint64_t treeDumpId, uint64_t histogramDumpId, bool paired, Files files)
     {
         auto decision = std::exchange(_pending, std::nullopt);
-        paired = paired && decision && decision->dumpId == treeDumpId && histogramDumpId == treeDumpId &&
+        std::optional<uint64_t> mismatch;
+        if (decision && decision->dumpId != treeDumpId)
+        {
+            mismatch = decision->dumpId;
+            decision.reset();
+        }
+        paired = paired && decision && histogramDumpId == treeDumpId &&
                  !files.empty() && std::all_of(files.begin(), files.end(), [](const auto& file) {
                      return !file.first.empty() && !file.second.empty();
                  });
-        Result result{_label, treeDumpId, histogramDumpId, decision, paired, {}, {}};
+        Result result{_label, treeDumpId, histogramDumpId, decision, mismatch, paired, {}, {}};
         if (paired && decision->Status() == Completion::Complete && HasTrialLabel())
         {
             result.v1 = std::move(files);
@@ -140,6 +158,20 @@ public:
     }
 
 private:
+    // A duplicate or regressing dump cannot re-arm a consumed export.
+    std::optional<Decision> Record(const Decision& decision)
+    {
+        _pending.reset();
+        if (decision.dumpId <= _lastDumpId)
+        {
+            return std::nullopt;
+        }
+
+        _lastDumpId = decision.dumpId;
+        _pending = decision;
+        return _pending;
+    }
+
     bool HasTrialLabel() const
     {
         return _label.size() > 6 && _label.compare(0, 6, "rc-c1-") == 0 &&

@@ -15,25 +15,32 @@ if ($LASTEXITCODE -eq 0) { & ../Invoke-Laptop.ps1 -Executable "$scratch\WalkExpo
 ```
 
 The tests inject outcomes, not real access violations. Binary and JSON
-payloads are opaque byte fixtures. `sizeof` reports fixed storage only:
-the gate includes its pending decision. Do not add the two numbers or infer
-allocation, serialization or runtime overhead from them.
+payloads are opaque byte fixtures. With MSVC 14.51 x64 Release, `sizeof`
+reports 168 bytes for a decision and 224 bytes for the gate **including**
+its pending decision. These are fixed sizes, not allocation, serialization
+or runtime overhead measurements.
 
 ## Integration contract (pending)
 
 - One `WalkExport<ReferenceChainTraverser>` per labeled process, under the
   histogram lock. At `OnEndGCDump`, call `Capture` before traverser reset.
-  Save its return with the dump diagnostics even if no tree is exported.
+  Without a traverser, call `CaptureSkipped` with `FaultGuardUnavailable`
+  or `TraversalDisabled`. Both advance the dump ID and replace any pending
+  decision. Save the decision with the dump diagnostics even when there is
+  no tree. A skipped walk has failed completion and no traversal observations.
   Supply M3's monotonic dump ID, depth, root lookup and bitmap losses plus
   independently observed partial reads, budget cuts and root eligibility.
-  Pass `std::nullopt` if evidence is incomplete. Never treat missing counters
-  as zero. An excluded weak handle is not a budget cut. Only the existing
-  manager policy updates consecutive fault-disable counts.
+  Set each unavailable counter to `std::nullopt`. `WalkLosses{}` means all
+  unknown; set observed zeros explicitly. Missing evidence fails completion
+  without erasing known cuts. An excluded weak handle is not a budget cut.
+  Only the existing manager policy updates consecutive fault-disable counts.
 - Always export the histogram independently. At `GetAndClearReferenceTreeContent`
   move the serialized files into `Take` with M3's tree and histogram IDs.
   `paired` requires M3's valid same-process, same-GC export pair with matching
   positive sequence, not just equal dump IDs. A split or repeated read consumes
-  the pending decision. Only `v1` can leave through the normal channel.
+  the pending decision. If it belongs to another tree, `Take` returns only
+  its ID in `mismatchedDecisionDumpId`, never the unrelated decision.
+  Only `v1` can leave through the normal channel.
   Archive `validationOnly` privately with the label, both IDs, decision and
   pair status. Count suppressed nonempty tree batches, not formats. A skipped
   walk or missing tree cannot establish parity. No artifact writer is wired yet.
