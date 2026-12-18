@@ -3398,6 +3398,32 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
+        public void ProbeExpressionEvaluator_SpanDecorationTags_CollectionDumpDoesNotCorruptLaterTag()
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("HashtableHolderLocal", typeof(HashtableHolder), new HashtableHolder(), ScopeMemberKind.Local));
+
+            var evaluator = CreateEvaluator(
+                templates: null,
+                condition: null,
+                metric: null,
+                spanDecorations:
+                [
+                    new KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]>(
+                        null,
+                        [
+                            new KeyValuePair<string, DebuggerExpression?[]>("first", [new DebuggerExpression(null, null, "one")]),
+                            new KeyValuePair<string, DebuggerExpression?[]>("second", [new DebuggerExpression(null, null, "x="), new DebuggerExpression(string.Empty, @"{""ref"":""HashtableHolderLocal""}", null)])
+                        ])
+                ],
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            result.Decorations.Select(decoration => decoration.Value).Should().Equal("one", "x={[hello, ], }");
+        }
+
+        [Fact]
         public void ProbeExpressionParser_StaticMemberOnTypeWithCctor_IsUndefinedWithoutInitializingType()
         {
             _staticExpressionInitializedCount = 0;
