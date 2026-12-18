@@ -253,6 +253,54 @@ TEST(FrameStoreTest, MissingAssemblyCachesTheMethodWithUnknownType)
     EXPECT_EQ(frames.ComputeMemoryStats().GetTotal(), frames.GetMemorySize());
 }
 
+TEST(FrameStoreTest, LateMissingAssemblyDoesNotReplaceAnAlreadyResolvedFrame)
+{
+    struct BlockingProfiler : MethodProfiler
+    {
+        std::atomic<bool> FailNextAssemblyLookup{false};
+        std::promise<void> Blocked;
+        std::promise<void> Resume;
+
+        STDMETHOD(GetAssemblyInfo)(AssemblyID id, ULONG size, ULONG* length, WCHAR name[], AppDomainID* domain, ModuleID* module) override
+        {
+            if (FailNextAssemblyLookup.exchange(false))
+            {
+                Blocked.set_value();
+                EXPECT_EQ(std::future_status::ready, Resume.get_future().wait_for(std::chrono::seconds(5)));
+                return E_FAIL;
+            }
+            return MethodProfiler::GetAssemblyInfo(id, size, length, name, domain, module);
+        }
+    } profiler;
+    profiler.AddModule(1, WStr("ExampleAssembly"));
+    DebugFiles debug;
+    EXPECT_CALL(debug, Get(1, 42)).WillOnce(Return(SymbolDebugInfo{debug.File, 37}));
+    ManagedFrameRepository frames(&profiler, &debug);
+
+    // Prime the generic argument so the blocked assembly lookup is for the declaring type.
+    std::string argument;
+    ASSERT_TRUE(frames.GetTypeName(20, argument));
+    profiler.FailNextAssemblyLookup = true;
+    auto pending = std::async(std::launch::async, [&] { return frames.GetManagedFrame(1); });
+    ASSERT_EQ(std::future_status::ready, profiler.Blocked.get_future().wait_for(std::chrono::seconds(5)));
+    auto winner = frames.GetManagedFrame(1);
+    auto size = frames.GetMemorySize();
+    profiler.Resume.set_value();
+    auto late = pending.get();
+
+    EXPECT_EQ("ExampleAssembly", late.ModuleName);
+    EXPECT_EQ("|lm:ExampleAssembly |ns:Example |ct:Container |cg: |fn:Apply |fg:<Example.Item> |sg:(Example.Item value)", late.Frame);
+    EXPECT_EQ(winner.ModuleName.data(), late.ModuleName.data());
+    EXPECT_EQ(winner.Frame.data(), late.Frame.data());
+    EXPECT_EQ(debug.File.data(), winner.Filename.data());
+    EXPECT_EQ(winner.Filename.data(), late.Filename.data());
+    EXPECT_EQ(37u, winner.StartLine);
+    EXPECT_EQ(winner.StartLine, late.StartLine);
+    EXPECT_EQ(winner.Frame.data(), frames.GetManagedFrame(1).Frame.data());
+    EXPECT_EQ(size, frames.GetMemorySize());
+    EXPECT_EQ(1u, frames.ComputeMemoryStats().methodsCount);
+}
+
 // These tests guard the contract that FrameStore::GetFrame uses to tell
 // RawSampleTransformer whether a frame is resolved (kept) or not (dropped):
 //   - pair<true, ...>  => keep the frame in the sample
