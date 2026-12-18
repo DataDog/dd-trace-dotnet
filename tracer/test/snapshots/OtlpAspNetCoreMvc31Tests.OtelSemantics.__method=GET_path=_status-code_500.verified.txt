@@ -138,18 +138,6 @@
                   }
                 },
                 {
-                  "key": "aspnet_core.endpoint",
-                  "value": {
-                    "stringValue": "Samples.AspNetCoreMvc.Controllers.HomeController.StatusCodeTest (Samples.AspNetCoreMvc31)"
-                  }
-                },
-                {
-                  "key": "aspnet_core.route",
-                  "value": {
-                    "stringValue": "status-code/{statusCode}"
-                  }
-                },
-                {
                   "key": "error.type",
                   "value": {
                     "stringValue": "500"
@@ -171,6 +159,12 @@
                   "key": "http.route",
                   "value": {
                     "stringValue": "status-code/{statusCode}"
+                  }
+                },
+                {
+                  "key": "network.protocol.version",
+                  "value": {
+                    "stringValue": "1.1"
                   }
                 },
                 {
