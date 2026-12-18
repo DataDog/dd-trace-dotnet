@@ -280,6 +280,9 @@
     <ClInclude Include="CoreLibMockProfilerInfo.h">
       <Filter>Helpers</Filter>
     </ClInclude>
+    <ClInclude Include="FakeMetaDataImport.h">
+      <Filter>Helpers</Filter>
+    </ClInclude>
     <ClInclude Include="MockProfilerInfo.h">
       <Filter>Helpers</Filter>
     </ClInclude>
