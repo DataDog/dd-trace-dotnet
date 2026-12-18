@@ -6,7 +6,6 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System.Threading;
 
 namespace Datadog.Trace.Debugger.Snapshots
 {
@@ -20,7 +19,7 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal override IEnumerable<MemberInfo> GetFieldsAndProps(
             Type type,
             object source,
-            CancellationTokenSource cts)
+            SerializationBudget budget)
         {
             return type.GetProperties();
         }

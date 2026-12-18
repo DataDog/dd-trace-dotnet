@@ -9,7 +9,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Threading;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.Telemetry.Metrics;
@@ -35,7 +36,7 @@ public class DebuggerSnapshotSerializerPrimitiveArrayTests : IDisposable
     {
         Throw,
         ThrowCanceled,
-        Cancel,
+        TimeOut,
     }
 
     public static TheoryData<string, Array> PrimitiveArrays() => new()
@@ -90,8 +91,6 @@ public class DebuggerSnapshotSerializerPrimitiveArrayTests : IDisposable
             {
                 AssertSameAsGenericPath(value, value.GetType(), limits, $"{description}[{value.Length}] with {limits}");
             }
-
-            AssertSameAsGenericPath(value, value.GetType(), Limits(), $"{description}[{value.Length}] timed out", before: static cts => cts.Cancel());
         }
     }
 
@@ -103,7 +102,8 @@ public class DebuggerSnapshotSerializerPrimitiveArrayTests : IDisposable
     }
 
     [Theory]
-    [CombinatorialData]
+    [InlineData(ElementFailure.Throw)]
+    [InlineData(ElementFailure.ThrowCanceled)]
     public void ElementFailure_WritesSameJsonAsGenericPath(ElementFailure failure)
     {
         int[] array = [-1, -2, -3];
@@ -117,13 +117,30 @@ public class DebuggerSnapshotSerializerPrimitiveArrayTests : IDisposable
                     array.GetType(),
                     Limits(maxCollectionSize: maxCollectionSize),
                     $"{failure} at element {failingElement}, max {maxCollectionSize}",
-                    before: cts => CultureInfo.CurrentCulture = new FailingNumberFormatCulture(failingElement, failure, cts));
+                    before: budget => CultureInfo.CurrentCulture = new FailingNumberFormatCulture(failingElement, failure, budget));
 
-                // Proves the failure happened: that element, or the one after a cancellation, isn't written.
-                var missingValue = failure == ElementFailure.Cancel ? failingElement + 1 : failingElement;
-                json.Should().NotContain($"\"value\":\"-{missingValue}\"");
+                // Proves the failure happened: that element isn't written.
+                json.Should().NotContain($"\"value\":\"-{failingElement}\"");
             }
         }
+    }
+
+    [Fact]
+    public void TimeOut_StopsAtSameElementAsGenericPath()
+    {
+        // The fast path reads the clock only every few elements: a budget used up while formatting the last element
+        // before a clock read stops both paths after that element.
+        const int lastWritten = DebuggerSnapshotSerializer.ElementsPerClockRead;
+        var array = Enumerable.Range(1, lastWritten + 4).Select(i => -i).ToArray();
+
+        var json = AssertSameAsGenericPath(
+            array,
+            array.GetType(),
+            Limits(),
+            $"timeout at element {lastWritten}",
+            before: static budget => CultureInfo.CurrentCulture = new FailingNumberFormatCulture(lastWritten, ElementFailure.TimeOut, budget));
+
+        json.Should().EndWith($$$"""{"type":"Int32","value":"-{{{lastWritten}}}"}],"notCapturedReason":"timeout"}}""");
     }
 
     [Theory]
@@ -156,30 +173,19 @@ public class DebuggerSnapshotSerializerPrimitiveArrayTests : IDisposable
         (incompleteReasons & (1u << (int)MetricTags.DebuggerCaptureIncompleteReason.StringLength)).Should().NotBe(0);
     }
 
-    private static string AssertSameAsGenericPath(
-        object value,
-        Type declaredType,
-        CaptureLimitInfo limits,
-        string because,
-        Action<CancellationTokenSource>? before = null)
-    {
-        var generic = Serialize(value, declaredType, limits, fastPathDisabled: true, before);
-        var fast = Serialize(value, declaredType, limits, fastPathDisabled: false, before);
+    // A budget that doesn't run out during a test, so results don't depend on machine speed.
+    internal static StrongBox<SerializationBudget> CreateTestBudget()
+        => new(SerializationBudget.Create(int.MaxValue, isDebuggerAttached: false));
 
-        fast.Json.Should().Be(generic.Json, because);
-        fast.IncompleteReasons.Should().Be(generic.IncompleteReasons, because);
-        return fast.Json;
-    }
-
-    private static (string Json, uint IncompleteReasons) Serialize(
-        object value,
+    internal static (string Json, uint IncompleteReasons) Serialize(
+        object? value,
         Type declaredType,
         CaptureLimitInfo limits,
         bool fastPathDisabled,
-        Action<CancellationTokenSource>? before = null)
+        Action<StrongBox<SerializationBudget>>? before = null,
+        StrongBox<SerializationBudget>? budget = null)
     {
-        // A token that never times out on its own, so the A/B result doesn't depend on machine speed.
-        using var cts = new CancellationTokenSource();
+        budget ??= CreateTestBudget();
         using var stringWriter = new StringWriter(CultureInfo.InvariantCulture);
         using var jsonWriter = new JsonTextWriter(stringWriter);
         uint incompleteReasons = 0;
@@ -189,10 +195,10 @@ public class DebuggerSnapshotSerializerPrimitiveArrayTests : IDisposable
         try
         {
             // Runs per path, so a culture that counts lookups starts from zero on both; finally restores the culture.
-            before?.Invoke(cts);
+            before?.Invoke(budget);
 
             jsonWriter.WriteStartObject();
-            DebuggerSnapshotSerializer.Serialize(value, declaredType, "arg", jsonWriter, limits, cts, ref incompleteReasons);
+            DebuggerSnapshotSerializer.Serialize(value, declaredType, "arg", jsonWriter, limits, ref budget.Value, ref incompleteReasons);
             jsonWriter.WriteEndObject();
         }
         finally
@@ -203,6 +209,21 @@ public class DebuggerSnapshotSerializerPrimitiveArrayTests : IDisposable
 
         jsonWriter.Flush();
         return (stringWriter.ToString(), incompleteReasons);
+    }
+
+    private static string AssertSameAsGenericPath(
+        object value,
+        Type declaredType,
+        CaptureLimitInfo limits,
+        string because,
+        Action<StrongBox<SerializationBudget>>? before = null)
+    {
+        var generic = Serialize(value, declaredType, limits, fastPathDisabled: true, before);
+        var fast = Serialize(value, declaredType, limits, fastPathDisabled: false, before);
+
+        fast.Json.Should().Be(generic.Json, because);
+        fast.IncompleteReasons.Should().Be(generic.IncompleteReasons, because);
+        return fast.Json;
     }
 
     private static IEnumerable<CaptureLimitInfo> LimitVariants(int length)
@@ -230,7 +251,7 @@ public class DebuggerSnapshotSerializerPrimitiveArrayTests : IDisposable
 
     // Formatting a negative int asks a CultureInfo subclass for its NumberFormatInfo once, on every runtime,
     // so failing the Nth lookup fails the Nth element's ToString().
-    private sealed class FailingNumberFormatCulture(int failingLookup, ElementFailure failure, CancellationTokenSource cts) : CultureInfo("en-US")
+    internal sealed class FailingNumberFormatCulture(int failingLookup, ElementFailure failure, StrongBox<SerializationBudget> budget) : CultureInfo("en-US")
     {
         private int _lookups;
 
@@ -245,7 +266,7 @@ public class DebuggerSnapshotSerializerPrimitiveArrayTests : IDisposable
                     case ElementFailure.ThrowCanceled:
                         throw new OperationCanceledException("GetFormat canceled");
                     default:
-                        cts.Cancel();
+                        budget.Value.Expire();
                         break;
                 }
             }

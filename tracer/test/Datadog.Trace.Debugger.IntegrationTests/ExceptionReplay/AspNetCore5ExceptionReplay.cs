@@ -76,7 +76,7 @@ public abstract class AspNetCore5ExceptionReplay : AspNetBase, IClassFixture<Asp
         SetEnvironmentVariable(ConfigurationKeys.Rcm.PollInterval, "100");
         SetEnvironmentVariable(ConfigurationKeys.Debugger.MaxDepthToSerialize, "5");
         SetEnvironmentVariable(ConfigurationKeys.Debugger.DiagnosticsInterval, "1");
-        SetEnvironmentVariable(ConfigurationKeys.Debugger.MaxTimeToSerialize, "1000");
+        SetEnvironmentVariable(ConfigurationKeys.Debugger.MaxTimeToSerialize, "10000");
         SetEnvironmentVariable("DD_CLR_ENABLE_INLINING", "0");
         SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Production");
 
