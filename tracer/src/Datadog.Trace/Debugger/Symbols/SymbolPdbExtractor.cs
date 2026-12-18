@@ -192,17 +192,18 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
         }
     }
 
-    internal static LineRange[]? BuildInjectibleLineRanges(ReadOnlySpan<DatadogMetadataReader.DatadogSequencePoint> sequencePoints)
+    internal static LineRange[]? BuildInjectibleLineRanges(ReadOnlySpan<DatadogMetadataReader.DatadogSequencePoint> sequencePoints, LineRange[]? existingLineRanges = null)
     {
         if (sequencePoints.IsEmpty)
         {
-            return null;
+            return existingLineRanges;
         }
 
-        var lineRanges = ArrayPool<LineRange>.Shared.Rent(sequencePoints.Length);
+        var lineRangeCount = existingLineRanges?.Length ?? 0;
+        var lineRanges = ArrayPool<LineRange>.Shared.Rent(sequencePoints.Length + lineRangeCount);
         try
         {
-            var lineRangeCount = 0;
+            existingLineRanges?.CopyTo(lineRanges, 0);
             ref var firstSequencePoint = ref MemoryMarshal.GetReference(sequencePoints);
             for (var i = 0; i < sequencePoints.Length; i++)
             {
@@ -313,7 +314,8 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
 
         var cdi = DatadogMetadataReader.GetAsyncAndClosureCustomDebugInfo(methodToken);
         string? methodName;
-        if (cdi.StateMachineHoistedLocal && MetadataTokens.GetToken(methodHandle) == cdi.StateMachineKickoffMethodToken)
+        var isStateMachineMoveNext = cdi.StateMachineHoistedLocal && MetadataTokens.GetToken(methodHandle) == cdi.StateMachineKickoffMethodToken;
+        if (isStateMachineMoveNext)
         {
             var kickoffDefHandle = DatadogMetadataReader.GetMethodDefHandle(cdi.StateMachineKickoffMethodToken);
             var kickoffDef = DatadogMetadataReader.GetMethodDef(kickoffDefHandle);
@@ -346,6 +348,10 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
 
         closureMethodScope.Name = methodName;
         closureMethodScope.ScopeType = ScopeType.Closure;
+        if (isStateMachineMoveNext)
+        {
+            AddIteratorFinallyLines(ref closureMethodScope, nestedType);
+        }
 
         // for closure scopes we want 'this' to reflect the user-declared type
         // that owns the original method and not the compiler-generated type.
@@ -368,6 +374,31 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// The compiler moves the finally block of each try that contains a yield into a &lt;&gt;m__Finally method of the iterator,
+    /// which MoveNext and Dispose call. A line probe on a line of that block binds to that method, so its lines are injectible lines of the iterator.
+    /// </summary>
+    private void AddIteratorFinallyLines(ref Model.Scope iteratorScope, TypeDefinition stateMachineType)
+    {
+        foreach (var methodHandle in stateMachineType.GetMethods())
+        {
+            if (!MetadataReader.StringComparer.StartsWith(MetadataReader.GetMethodDefinition(methodHandle).Name, "<>m__Finally"))
+            {
+                continue;
+            }
+
+            using var memory = DatadogMetadataReader.GetMethodSequencePointsAsMemoryOwner(MetadataTokens.GetToken(methodHandle), false, out var count);
+            if (memory is null)
+            {
+                continue;
+            }
+
+            iteratorScope.InjectibleLines = BuildInjectibleLineRanges(memory.Memory.Span.Slice(0, count), iteratorScope.InjectibleLines);
+        }
+
+        iteratorScope.HasInjectibleLines = iteratorScope.InjectibleLines is { Length: > 0 };
     }
 
     private Model.Scope[]? GetLocalSymbols(MethodDefinitionHandle methodHandle, MethodDefinition methodDefinition, ReadOnlySpan<DatadogMetadataReader.DatadogSequencePoint> sequencePoints, Model.Scope methodScope)
