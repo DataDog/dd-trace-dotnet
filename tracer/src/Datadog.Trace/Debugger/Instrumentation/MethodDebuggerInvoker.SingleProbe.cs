@@ -169,7 +169,11 @@ namespace Datadog.Trace.Debugger.Instrumentation
                 return;
             }
 
-            var paramName = state.MethodMetadataInfo.ParameterNames[index];
+            if (!TryGetArgumentName(index, state.MethodMetadataInfo.ParameterNames, out var paramName))
+            {
+                return;
+            }
+
             var captureInfo = new CaptureInfo<TArg>(state.MethodMetadataIndex, value: arg, methodState: MethodState.LogArg, name: paramName, memberKind: ScopeMemberKind.Argument);
             var probeData = state.ProbeData;
 
@@ -329,6 +333,13 @@ namespace Datadog.Trace.Debugger.Instrumentation
             var defaultState = MethodDebuggerState.GetDefault();
             defaultState.IsActive = false;
             return defaultState;
+        }
+
+        internal static bool TryGetArgumentName(int index, string[] parameterNames, out string argumentName)
+        {
+            // An unnamed parameter, e.g. the closure a local function gets by ref, is not part of the user's signature
+            argumentName = parameterNames[index];
+            return !StringUtil.IsNullOrEmpty(argumentName);
         }
 
         internal static bool TryGetLocalName(int index, string[] localNamesFromPdb, out string localName)

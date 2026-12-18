@@ -106,6 +106,7 @@ namespace Datadog.Trace.Debugger.Symbols
         /// <summary>
         /// Roslyn emits a local function declared in source as <c>Name</c> as a method named
         /// <c>&lt;{containing member}&gt;g__Name|{id}</c>, e.g. <c>&lt;&lt;Main&gt;$&gt;g__GetProduct|0_0</c> for a local function declared in top-level statements.
+        /// Keep in sync with DebuggerRejitPreprocessor::IsLocalFunctionNamed, which resolves method probes on that name.
         /// </summary>
         [TestingAndPrivateOnly]
         internal static bool TryGetLocalFunctionName(string? methodName, [NotNullWhen(true)] out string? localFunctionName)
