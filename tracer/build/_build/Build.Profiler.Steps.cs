@@ -616,9 +616,11 @@ partial class Build
                 {
                     await file.WriteLineAsync(line.Text);
                 }
-            }
 
-            CheckClangTidySelection(output.Select(o => o.Text), RootDirectory);
+                // A failed selection must leave the raw log without a completion marker.
+                CheckClangTidySelection(output.Select(o => o.Text), RootDirectory);
+                await file.WriteLineAsync(StaticAnalysisReport.ClangTidyCompleted);
+            }
 
             // A wrong file regex would analyze nothing, or miss a tree, and still give a clean report: fail instead.
             // run-clang-tidy prints one "clang-tidy ... -p=<build dir> <file>" line per translation unit it analyzes.
@@ -641,9 +643,6 @@ partial class Build
                     throw new Exception($"Unexpected clang-tidy selection: {string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}"))}; outside our code: {string.Join(", ", others.Take(5))}");
                 }
             }
-
-            // last: the static analysis report counts the file as a complete run only with this line
-            await file.WriteLineAsync(StaticAnalysisReport.ClangTidyCompleted);
         });
 
     Target RunCppCheckProfilerLinux => _ => _
