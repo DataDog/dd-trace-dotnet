@@ -667,11 +667,10 @@ namespace Datadog.Trace.Debugger.Snapshots
                    (TryGetCompilerGeneratedSourceName(name, out var start, out var length) && NormalizesToRedactedKeyword(name, start, length));
         }
 
-        // A compiler-generated field keeps the source name in angle brackets: <Name>k__BackingField (auto-property),
-        // <name>P (primary constructor parameter), <Name>i__Field (anonymous type) and <name>5__2 (hoisted local). The
-        // copy of an iterator parameter, <>3__name, has it after the prefix instead. The search for the closing bracket
-        // stops once the source name is longer than every keyword, because a name longer than MaxCachedNameLength is
-        // checked on every lookup.
+        // C# compiler-generated fields wrap the source name: <password>k__BackingField (auto-property), <password>5__2
+        // (hoisted local), <>3__password (iterator argument copy), <password>P (primary constructor parameter) and
+        // <password>i__Field (anonymous type property). The search stops once no keyword can match, since a name too long to
+        // cache is checked on every lookup.
         [TestingAndPrivateOnly]
         internal bool TryGetCompilerGeneratedSourceName(string name, out int start, out int length)
         {

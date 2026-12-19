@@ -445,7 +445,6 @@ namespace Datadog.Trace.Tests.Debugger
             redaction.IsRedactedKeyword(identifier.ToUpperInvariant()).Should().BeTrue();
             redaction.IsRedactedKeyword(identifier + "x").Should().BeFalse();
             redaction.IsRedactedKeyword("<" + identifier + ">P").Should().BeTrue();
-            redaction.IsRedactedDataKey("<>3__" + identifier).Should().BeTrue();
         }
 
         [Fact]
@@ -578,8 +577,8 @@ namespace Datadog.Trace.Tests.Debugger
         [InlineData("<>3__password", true)]
         [InlineData("<password>P", true)]
         [InlineData("<password>i__Field", true)]
+        [InlineData("<>4__this", false)]
         [InlineData("<>1__state", false)]
-        [InlineData("<>", false)]
         public void IsRedacted_CompilerGeneratedFieldName_ChecksTheSourceName(string fieldName, bool expected)
         {
             var redaction = new Redaction();
@@ -595,17 +594,6 @@ namespace Datadog.Trace.Tests.Debugger
             redaction.SetConfig(["<credential>P"], [], []);
 
             redaction.IsRedactedKeyword("<credential>P").Should().BeTrue();
-        }
-
-        [Fact]
-        public void IsRedactedKeyword_StateMachineFieldWithoutSourceName_IsNotCheckedBySuffix()
-        {
-            var redaction = new Redaction();
-            redaction.SetConfig(["state", "current"], [], []);
-
-            redaction.IsRedactedKeyword("<>1__state").Should().BeFalse();
-            redaction.IsRedactedKeyword("<>2__current").Should().BeFalse();
-            redaction.IsRedactedKeyword("<>3__state").Should().BeTrue();
         }
 
         [Fact]

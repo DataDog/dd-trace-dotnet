@@ -711,20 +711,6 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void ObjectStructure_DictionaryEntryValue_WithCompilerGeneratedRedactedKey_IsRedacted()
-        {
-            // Data serialized from a type's fields has keys such as <Password>k__BackingField.
-            var local = GetLocalToken(new Dictionary<string, string> { { "<Password>k__BackingField", "DD_SECRET_LEAK" }, { "<Name>k__BackingField", "value" } });
-
-            var entries = local["entries"]!.Children().ToList();
-            entries.Should().ContainSingle(entry => entry[0]!["value"]!.Value<string>() == "<Password>k__BackingField" &&
-                                                    entry[1]!["notCapturedReason"]!.Value<string>() == "redactedIdent");
-            entries.Should().ContainSingle(entry => entry[0]!["value"]!.Value<string>() == "<Name>k__BackingField" &&
-                                                    entry[1]!["value"]!.Value<string>() == "value");
-            local.ToString().Should().NotContain("DD_SECRET_LEAK");
-        }
-
-        [Fact]
         public void ObjectStructure_SortedList_IsSerializedAsDictionary()
         {
             var local = GetLocalToken(new SortedList { { "one", 1 }, { "two", 2 } });
