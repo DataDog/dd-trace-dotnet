@@ -8,10 +8,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using Datadog.Trace.Debugger.Helpers;
 using Datadog.Trace.Debugger.Snapshots;
+using Datadog.Trace.SourceGenerators;
 
 namespace Datadog.Trace.Debugger.Expressions;
 
@@ -28,7 +31,9 @@ internal partial class ProbeExpressionParser<T>
 
     private static readonly MethodInfo IsRedactedRuntimeValueMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]);
     private static readonly MethodInfo MarkRuntimeRedactionMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(EvaluationBudget), nameof(EvaluationBudget.MarkRuntimeRedaction), [typeof(EvaluationBudget).MakeByRefType()]);
-    private static readonly MethodInfo ShouldRedactDictionaryKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(ShouldRedactDictionaryKey), [typeof(object)]);
+    private static readonly MethodInfo IsRedactedStringKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedStringKey), [typeof(string)]);
+    private static readonly MethodInfo IsRedactedObjectKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedObjectKey), [typeof(object)]);
+    private static readonly MethodInfo IsRedactedEntryKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedEntryKey), [typeof(object)]);
 
     private Dictionary<Expression, RedactionGuard>? _redactionGuards;
     private RedactionGuardScope? _rootRedactionGuardScope;
@@ -46,22 +51,210 @@ internal partial class ProbeExpressionParser<T>
         RedactedOperation
     }
 
+    // How a dictionary key that isn't a compile-time constant is checked at runtime, decided from its declared type.
+    private enum IndexKeyCheck : byte
+    {
+        // No value of the type is matched by name.
+        None,
+
+        StringKey,
+
+        // An enum compared with its members whose names are redacted keywords.
+        EnumValue,
+
+        // An enum compared like EnumValue and also matched by the name it prints, which a configured keyword can be,
+        // such as the number of an unnamed value.
+        EnumValueOrName,
+
+        // A type that can hold a string, an enum or another type safe to ToString, matched by its runtime value's name.
+        ObjectKey
+    }
+
     private RedactionGuardScope RootRedactionGuardScope => _rootRedactionGuardScope ??= new RedactionGuardScope(parent: null, _evaluationBudgetParameterExpression);
 
     private RedactionGuardScope CurrentRedactionGuardScope => _predicateRedactionGuardScope ?? RootRedactionGuardScope;
 
+    [TestingAndPrivateOnly]
+    internal static bool IsRedactedStringKey(string? key)
+    {
+        return Redaction.Instance.IsRedactedDataKey(key);
+    }
+
+    // A key whose declared type doesn't decide its check, matched by name. Its runtime type isn't checked: an index key
+    // that can hold a redacted runtime type carries its own guard, and an iterated one is checked by IsRedactedEntryKey.
+    [TestingAndPrivateOnly]
+    internal static bool IsRedactedObjectKey(object? key)
+    {
+        if (key is string name)
+        {
+            return Redaction.Instance.IsRedactedDataKey(name);
+        }
+
+        if (key is null)
+        {
+            return false;
+        }
+
+        var type = key.GetType();
+        return !IsUncheckedKeyType(type) &&
+               Redaction.IsSafeToCallToString(type) &&
+               IsRedactedKeyName(key, type);
+    }
+
+    // The key of an iterated entry whose declared type doesn't decide its check and can hold a redacted runtime type.
+    // Nothing guards the key before the entry's value is read, so a key of a redacted runtime type redacts the value too.
+    [TestingAndPrivateOnly]
+    internal static bool IsRedactedEntryKey(object? key)
+    {
+        // Only an exact object is skipped: the declared key type is checked at compile time.
+        return Redaction.IsRedactedRuntimeValue(key, typeof(object)) || IsRedactedObjectKey(key);
+    }
+
+    // The dump's key rule: a dumped entry has no declared key type, so every key safe to ToString is matched by name, and
+    // every key by its runtime type.
     private static bool ShouldRedactDictionaryKey(object? key)
     {
         var type = key?.GetType() ?? typeof(object);
-        var name = key switch
-        {
-            string stringKey => stringKey,
-            null => null,
-            _ when Redaction.IsSafeToCallToString(type) => key.ToString(),
-            _ => null
-        };
+        return (key is not null && Redaction.IsSafeToCallToString(type) && IsRedactedKeyName(key, type)) || Redaction.Instance.IsRedactedType(type);
+    }
 
-        return Redaction.Instance.ShouldRedactDataKey(name, type);
+    // Whether a key safe to ToString is named like a keyword: by the name the current culture prints or, for a date
+    // or a number, by the one the invariant culture prints, whose calendar prints every date.
+    private static bool IsRedactedKeyName(object key, Type type)
+    {
+        string? currentName = null;
+        try
+        {
+            currentName = key.ToString();
+        }
+        catch (ArgumentOutOfRangeException) when (key is DateTime or DateTimeOffset)
+        {
+            // The current culture's calendar can't print this date, such as UmAlQura before 1900, so no keyword is
+            // written that way.
+        }
+
+        if (Redaction.Instance.IsRedactedDataKey(currentName))
+        {
+            return true;
+        }
+
+        if (key is not IFormattable formattable || (key is not (DateTime or DateTimeOffset or decimal) && !type.IsPrimitive))
+        {
+            return false;
+        }
+
+        var invariantName = formattable.ToString(null, CultureInfo.InvariantCulture);
+        return invariantName != currentName && Redaction.Instance.IsRedactedDataKey(invariantName);
+    }
+
+    // With only the default keywords, keys of these types are not checked: no default keyword is a number, a bool, a
+    // single character, a Guid, a date, a time span or a version. A configured keyword can be, so they are then matched
+    // by name, as dumped keys are.
+    private static bool IsUncheckedKeyType(Type type)
+    {
+        return !Redaction.Instance.HasConfiguredKeywords &&
+               (type.IsPrimitive ||
+                type == typeof(decimal) ||
+                type == typeof(Guid) ||
+                type == typeof(DateTime) ||
+                type == typeof(DateTimeOffset) ||
+                type == typeof(TimeSpan) ||
+                type == typeof(Version));
+    }
+
+    // Whether a value of the declared type can be a key that IsRedactedObjectKey matches by name: a string, an enum, or
+    // a checked type that is safe to ToString.
+    private static bool CanBeNamedKey(Type declaredType)
+    {
+        if (declaredType.IsAssignableFrom(typeof(string)) || declaredType.IsAssignableFrom(typeof(Enum)))
+        {
+            return true;
+        }
+
+        if (Redaction.IsSafeToCallToString(declaredType))
+        {
+            return !IsUncheckedKeyType(declaredType);
+        }
+
+        // An interface can hold a primitive, which a configured keyword can match.
+        if (declaredType.IsInterface && Redaction.Instance.HasConfiguredKeywords)
+        {
+            return true;
+        }
+
+        foreach (var type in Redaction.AllowedTypesSafeToCallToString)
+        {
+            if (!IsUncheckedKeyType(type) && declaredType.IsAssignableFrom(type))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IndexKeyCheck GetIndexKeyCheck(Type keyType, out List<object>? redactedEnumValues)
+    {
+        redactedEnumValues = null;
+        var type = Nullable.GetUnderlyingType(keyType) ?? keyType;
+        if (type == typeof(string))
+        {
+            return IndexKeyCheck.StringKey;
+        }
+
+        if (type.IsEnum)
+        {
+            // ToString yields a single name only for a value equal to a member: a [Flags] combination ("A, B") or a
+            // number never matches a default keyword. A value with several names is redacted when any of them is a
+            // keyword.
+            var names = Enum.GetNames(type);
+            var values = Enum.GetValues(type);
+            for (var i = 0; i < names.Length; i++)
+            {
+                if (!Redaction.Instance.IsRedactedKeyword(names[i]))
+                {
+                    continue;
+                }
+
+                var value = values.GetValue(i)!;
+                if (redactedEnumValues?.Contains(value) != true)
+                {
+                    (redactedEnumValues ??= []).Add(value);
+                }
+            }
+
+            if (Redaction.Instance.HasConfiguredKeywords)
+            {
+                return redactedEnumValues is null ? IndexKeyCheck.ObjectKey : IndexKeyCheck.EnumValueOrName;
+            }
+
+            return redactedEnumValues is null ? IndexKeyCheck.None : IndexKeyCheck.EnumValue;
+        }
+
+        return CanBeNamedKey(type) ? IndexKeyCheck.ObjectKey : IndexKeyCheck.None;
+    }
+
+    // Reads the key once per redacted member.
+    private static Expression RedactedEnumValueCheck(Expression key, List<object> redactedValues)
+    {
+        return redactedValues.Select(value => (Expression)Expression.Equal(key, Expression.Constant(value, key.Type))).Aggregate(Expression.OrElse);
+    }
+
+    private static Expression CheckKey(Expression key, IndexKeyCheck kind, List<object>? redactedEnumValues)
+    {
+        return kind switch
+        {
+            IndexKeyCheck.StringKey => Expression.Call(IsRedactedStringKeyMethod, key),
+            IndexKeyCheck.EnumValue => RedactedEnumValueCheck(key, redactedEnumValues!),
+            IndexKeyCheck.EnumValueOrName => Expression.OrElse(RedactedEnumValueCheck(key, redactedEnumValues!), CheckKey(key, IndexKeyCheck.ObjectKey, null)),
+            IndexKeyCheck.ObjectKey => Expression.Call(IsRedactedObjectKeyMethod, AsObject(key)),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "A key with no check has nothing to check")
+        };
+    }
+
+    private static Expression AsObject(Expression expression)
+    {
+        return expression.Type == typeof(object) ? expression : Expression.Convert(expression, typeof(object));
     }
 
     private static Expression RedactedDefault(Type type)
@@ -80,7 +273,7 @@ internal partial class ProbeExpressionParser<T>
     {
         return Expression.Call(
             IsRedactedRuntimeValueMethod,
-            declaredType == typeof(object) ? read : Expression.Convert(read, typeof(object)),
+            AsObject(read),
             Expression.Constant(declaredType, typeof(Type)));
     }
 
@@ -160,10 +353,16 @@ internal partial class ProbeExpressionParser<T>
     }
 
     // A value read from guarded values without an operation, such as a member or an item, is only evaluated after their
-    // checks, so it carries them on, before its own.
-    private void DeriveRedactionGuard(Expression derived, Expression source, Expression other)
+    // checks, so it carries them on, before its own. An index key check runs after them, so it drops its copies of them.
+    private void DeriveRedactionGuard(Expression derived, Expression source, Expression other, Expression? keyCheck)
     {
-        DeriveRedactionCheck(derived, CombineRedactionChecks(source, other));
+        var sourceCheck = CombineRedactionChecks(source, other);
+        if (keyCheck is not null)
+        {
+            sourceCheck = sourceCheck is null ? keyCheck : Expression.OrElse(sourceCheck, new PassedRedactionCheckRemover(_redactionGuards, sourceCheck).Visit(keyCheck));
+        }
+
+        DeriveRedactionCheck(derived, sourceCheck);
     }
 
     private void DeriveRedactionCheck(Expression derived, Expression? sourceCheck)
@@ -292,22 +491,96 @@ internal partial class ProbeExpressionParser<T>
         return GuardRedactedRuntimeType(memberExpression, CurrentRedactionGuardScope);
     }
 
-    private void GuardByDictionaryKey(Expression expression, Expression keyExpression, RedactionGuardKind kind = RedactionGuardKind.Value)
+    // Redacts the entry's value when its key is sensitive. A key of a redacted declared type is reported at compile time,
+    // inside a predicate too.
+    private void GuardByDictionaryKey(Expression expression, Expression dictionaryEntryExpression, RedactionGuardKind kind)
     {
-        var check = Expression.Call(null, ShouldRedactDictionaryKeyMethod, Expression.Convert(keyExpression, typeof(object)));
-        TrackRedactionGuard(expression, check, kind);
+        var key = Expression.Property(dictionaryEntryExpression, nameof(KeyValuePair<int, int>.Key));
+        if (Redaction.Instance.IsRedactedType(key.Type))
+        {
+            // An entry read from a list is guarded before its Value is, so its redaction is reported already.
+            if (!IsGuardedDictionaryEntry(dictionaryEntryExpression))
+            {
+                // An iterated entry is the unnamed @it parameter.
+                var entry = dictionaryEntryExpression is ParameterExpression { Name: null } ? @It : dictionaryEntryExpression.ToString();
+                AddRedactionError($"{entry}.{nameof(KeyValuePair<int, int>.Key)}");
+            }
+
+            TrackRedactionGuard(expression, Expression.Constant(true), kind);
+            return;
+        }
+
+        var scope = CurrentRedactionGuardScope;
+        var keyKind = GetIndexKeyCheck(key.Type, out var redactedEnumValues);
+        Expression keyCheck;
+        if (keyKind == IndexKeyCheck.None)
+        {
+            if (!Redaction.Instance.CanHaveRedactedRuntimeType(key.Type))
+            {
+                return;
+            }
+
+            keyCheck = RuntimeTypeCheck(key, key.Type);
+        }
+        else
+        {
+            keyCheck = keyKind switch
+            {
+                IndexKeyCheck.ObjectKey when Redaction.Instance.CanHaveRedactedRuntimeType(key.Type) => Expression.Call(IsRedactedEntryKeyMethod, AsObject(key)),
+
+                IndexKeyCheck.EnumValue when redactedEnumValues!.Count > 1 => CheckKeyVariable(scope, key, keyKind, redactedEnumValues, out _),
+                IndexKeyCheck.EnumValueOrName => CheckKeyVariable(scope, key, keyKind, redactedEnumValues, out _),
+                _ => CheckKey(key, keyKind, redactedEnumValues)
+            };
+        }
+
+        TrackRedactionGuard(expression, scope.MemoizeCheck(keyCheck), kind);
+    }
+
+    // The key of an index lookup that isn't a compile-time constant: the check reads it once into the variable that the
+    // lookup reads, so the caller guards the lookup with the check, after the key's own guard. Returns the key for the
+    // lookup, and a null check when no value of the key type can be a redacted key.
+    private Expression CheckIndexKey(Expression key, out Expression? check)
+    {
+        var kind = GetIndexKeyCheck(key.Type, out var redactedEnumValues);
+        if (kind == IndexKeyCheck.None)
+        {
+            check = null;
+            return key;
+        }
+
+        var scope = CurrentRedactionGuardScope;
+        check = scope.MemoizeCheck(CheckKeyVariable(scope, key, kind, redactedEnumValues, out var keyValue));
+        return keyValue;
+    }
+
+    private Expression CheckKeyVariable(RedactionGuardScope scope, Expression key, IndexKeyCheck kind, List<object>? redactedEnumValues, out ParameterExpression keyValue)
+    {
+        if (key is ParameterExpression parameter)
+        {
+            keyValue = parameter;
+            return CheckKey(parameter, kind, redactedEnumValues);
+        }
+
+        keyValue = scope.DeclareVariable(key.Type, "$dd_el_key");
+        return Expression.Block(Expression.Assign(keyValue, key), CheckKey(keyValue, kind, redactedEnumValues));
+    }
+
+    private bool IsGuardedDictionaryEntry(Expression dictionaryEntryExpression)
+    {
+        return TryGetRedactionGuard(dictionaryEntryExpression, out var guard) && guard.Kind == RedactionGuardKind.DictionaryEntry;
     }
 
     private Expression GuardDictionaryEntry(Expression dictionaryEntryExpression)
     {
-        GuardByDictionaryKey(dictionaryEntryExpression, Expression.Property(dictionaryEntryExpression, nameof(KeyValuePair<int, int>.Key)), RedactionGuardKind.DictionaryEntry);
+        GuardByDictionaryKey(dictionaryEntryExpression, dictionaryEntryExpression, RedactionGuardKind.DictionaryEntry);
         return dictionaryEntryExpression;
     }
 
     private MemberExpression GuardDictionaryValue(Expression dictionaryEntryExpression)
     {
         var valueExpression = Expression.Property(dictionaryEntryExpression, nameof(KeyValuePair<int, int>.Value));
-        GuardByDictionaryKey(valueExpression, Expression.Property(dictionaryEntryExpression, nameof(KeyValuePair<int, int>.Key)));
+        GuardByDictionaryKey(valueExpression, dictionaryEntryExpression, RedactionGuardKind.Value);
         return valueExpression;
     }
 
@@ -403,8 +676,8 @@ internal partial class ProbeExpressionParser<T>
     }
 
     // Declares the predicate's guard variables in a block that resets their checks on every item: a block that a loop
-    // re-enters keeps its variables' values. An item whose predicate used a value of a redacted runtime type doesn't
-    // match, even when an operator such as not inverted the redacted default.
+    // re-enters keeps its variables' values. An item whose predicate used a value redacted at runtime doesn't match,
+    // even when an operator such as not inverted the redacted default.
     private Expression? ScopePredicateRedactionGuards(Expression? predicate)
     {
         if (predicate is null || _predicateRedactionGuardScope is not { HasCheckStates: true } scope)

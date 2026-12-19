@@ -145,6 +145,8 @@ namespace Datadog.Trace.Debugger.Snapshots
         // Upper bound on the length of any keyword, so longer normalized names are rejected without allocating.
         private volatile int _maxKeywordLength;
 
+        private volatile bool _hasConfiguredKeywords;
+
         // Replaced, not cleared, by SetConfig so a lookup racing with it cannot store a stale result in the new cache.
         private RedactionCache<Type> _typeCache = new(MaxCachedTypes);
 
@@ -262,6 +264,8 @@ namespace Datadog.Trace.Debugger.Snapshots
         [TestingOnly]
         internal int CachedDataKeysCount => Volatile.Read(ref _dataKeyCache).Count;
 #pragma warning restore DD0002
+
+        internal bool HasConfiguredKeywords => _hasConfiguredKeywords;
 
         private bool HasConfiguredRedactedTypes => _redactedTypes.Count > 0 || !_typeTrie.IsEmpty();
 
@@ -680,9 +684,6 @@ namespace Datadog.Trace.Debugger.Snapshots
             return false;
         }
 
-        internal bool ShouldRedactDataKey(string? key, Type type)
-            => IsRedactedDataKey(key) || IsRedactedType(type);
-
         // C# compiler-generated fields wrap the source name: <password>k__BackingField (auto-property), <password>5__2
         // (async local), <>3__password (iterator argument), <password>P (primary constructor parameter) and
         // <password>i__Field (anonymous type property).
@@ -844,6 +845,11 @@ namespace Datadog.Trace.Debugger.Snapshots
             foreach (var identifier in redactedIdentifiers)
             {
                 _redactKeywords.Add(Normalize(identifier));
+            }
+
+            if (redactedIdentifiers.Count > 0)
+            {
+                _hasConfiguredKeywords = true;
             }
 
             foreach (var excluded in redactedExcludedIdentifiers)

@@ -386,14 +386,14 @@ namespace Datadog.Trace.Tests.Debugger
             for (var i = 0; i < 2; i++)
             {
                 redaction.ShouldRedact("customerName", typeof(Uri), out _);
-                redaction.ShouldRedactDataKey("customerKey", typeof(Uri));
+                redaction.IsRedactedDataKey("customerKey");
             }
 
             var before = GC.GetAllocatedBytesForCurrentThread();
             for (var i = 0; i < Iterations; i++)
             {
                 redaction.ShouldRedact("customerName", typeof(Uri), out _);
-                redaction.ShouldRedactDataKey("customerKey", typeof(Uri));
+                redaction.IsRedactedDataKey("customerKey");
             }
 
             var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -429,7 +429,7 @@ namespace Datadog.Trace.Tests.Debugger
             redaction.CachedDataKeysCount.Should().Be(Redaction.MaxCachedDataKeys);
             redaction.CachedKeywordsCount.Should().Be(1);
 
-            redaction.ShouldRedactDataKey("Pass_Word", typeof(string)).Should().BeTrue();
+            redaction.IsRedactedDataKey("Pass_Word").Should().BeTrue();
             redaction.CachedDataKeysCount.Should().Be(1);
             redaction.CachedKeywordsCount.Should().Be(1);
         }
