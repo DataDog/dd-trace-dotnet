@@ -25,6 +25,10 @@ internal struct EvaluationBudget
     private int _budgetMilliseconds;
     private EvaluationBudgetState _state;
 
+    // Set when a runtime redaction guard of the root block redacts a value. It travels here because every compiled
+    // expression already receives the budget by reference.
+    private bool _hasRuntimeRedaction;
+
     private EvaluationBudget(long deadlineTimestamp, int budgetMilliseconds)
     {
         _deadlineOrRemainingStopwatchTicks = deadlineTimestamp;
@@ -63,6 +67,11 @@ internal struct EvaluationBudget
     internal static void ThrowIfExceededImmediately(ref EvaluationBudget budget)
     {
         budget.ThrowIfExceededImmediately();
+    }
+
+    internal static void MarkRuntimeRedaction(ref EvaluationBudget budget)
+    {
+        budget._hasRuntimeRedaction = true;
     }
 
     // .NET 6+ keys its process-wide Regex cache, shared with customer code, on the match timeout: each distinct
@@ -167,6 +176,22 @@ internal struct EvaluationBudget
     internal void MarkTimedOut()
     {
         _state = EvaluationBudgetState.TimedOut;
+    }
+
+    internal void ClearRuntimeRedaction()
+    {
+        _hasRuntimeRedaction = false;
+    }
+
+    internal bool TakeRuntimeRedaction()
+    {
+        if (!_hasRuntimeRedaction)
+        {
+            return false;
+        }
+
+        _hasRuntimeRedaction = false;
+        return true;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

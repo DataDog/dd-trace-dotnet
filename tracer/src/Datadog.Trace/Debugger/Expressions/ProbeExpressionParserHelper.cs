@@ -13,6 +13,10 @@ namespace Datadog.Trace.Debugger.Expressions;
 
 internal static class ProbeExpressionParserHelper
 {
+    internal const string RedactionCheckStateVariableName = "$dd_el_redacted";
+
+    internal const string RedactedPlaceholder = "{redacted}";
+
     private static readonly ConcurrentDictionary<ReflectionMethodIdentifier, MethodInfo> Methods = new();
 
     internal static readonly Type UndefinedValueType = typeof(UndefinedValue);

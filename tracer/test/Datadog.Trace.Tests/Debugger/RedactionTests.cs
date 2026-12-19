@@ -230,6 +230,27 @@ namespace Datadog.Trace.Tests.Debugger
             Assert.Equal(expected, Redaction.Instance.IsRedactedType(type));
         }
 
+        [Theory]
+        [InlineData(null, typeof(object), true)]
+        [InlineData(null, typeof(IDisposable), true)]
+        [InlineData(null, typeof(Exception), false)]
+        [InlineData(null, typeof(object[]), false)]
+        [InlineData("Namespace.Sensitive", typeof(Exception), true)]
+        [InlineData("Namespace.Sensitive*", typeof(Exception), true)]
+        [InlineData("Namespace.Sensitive*", typeof(Exception[]), true)]
+        [InlineData("Namespace.Sensitive*", typeof(object[][]), true)]
+        [InlineData("Namespace.Sensitive*", typeof(string[]), false)]
+        [InlineData("Namespace.Sensitive*", typeof(string), false)]
+        public void CanHaveRedactedRuntimeType_Test(string redactedType, Type declaredType, bool expected)
+        {
+            if (redactedType is not null)
+            {
+                Redaction.Instance.SetConfig([], [], [redactedType]);
+            }
+
+            Redaction.Instance.CanHaveRedactedRuntimeType(declaredType).Should().Be(expected);
+        }
+
         [Fact]
         public void IsRedactedType_WithConfiguredTypes_Test()
         {
