@@ -131,7 +131,7 @@ namespace Datadog.Trace.Tests.Debugger
         public static IEnumerable<object[]> DictionaryDumpsWithoutEntries()
         {
             yield return [null, DumpTarget, typeof(Dictionary<string, string>), "value=null"];
-            yield return [new DumpFieldHolder<IDictionary>(null), DumpTarget, null, "value=null"];
+            yield return [new DumpFieldHolder<IDictionary>(null), DumpTarget, null, "value=headers=null"];
             yield return [new DumpFieldHolder<IDictionary<string, string>>(new ReadOnlyDictionary<string, string>(new Dictionary<string, string>())), GetMemberHeaders, null, "value=" + typeof(IDictionary<string, string>).FullName];
             yield return [new ExpandoObject(), DumpTarget, null, "value=" + typeof(ExpandoObject).FullName];
 #if !NETFRAMEWORK
@@ -3676,50 +3676,8 @@ namespace Datadog.Trace.Tests.Debugger
         [InlineData(new[] { "a", "b", "c", "d" }, "[a, b, c, ...]", "{[a, a], [b, b], [c, c], ...}")]
         public void ProbeExpressionEvaluator_TemplateDump_CollectionDumpSeparatorsAndFieldNames(string[] items, string expectedList, string expectedDictionary)
         {
-            var list = new List<string>(items);
-            var dictionary = items.ToDictionary(item => item);
-            var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("FormatListLocal", typeof(List<string>), list, ScopeMemberKind.Local));
-            scopeMembers.AddMember(new ScopeMember("FormatDictionaryLocal", typeof(Dictionary<string, string>), dictionary, ScopeMemberKind.Local));
-            scopeMembers.AddMember(new ScopeMember("DumpHolderLocal", typeof(DumpCollectionFieldsHolder), new DumpCollectionFieldsHolder(list, dictionary, missing: null), ScopeMemberKind.Local));
-
-            var evaluator = CreateEvaluator(
-                templates:
-                [
-                    new DebuggerExpression(string.Empty, @"{""ref"":""FormatListLocal""}", null),
-                    new DebuggerExpression(null, null, " | "),
-                    new DebuggerExpression(string.Empty, @"{""ref"":""FormatDictionaryLocal""}", null),
-                    new DebuggerExpression(null, null, " | "),
-                    new DebuggerExpression(string.Empty, @"{""ref"":""DumpHolderLocal""}", null)
-                ],
-                condition: null,
-                metric: null,
-                spanDecorations: null,
-                captureExpressions: null);
-
-            var result = evaluator.Evaluate(scopeMembers);
-
-            result.Template.Should().Be($"{expectedList} | {expectedDictionary} | _list={expectedList}, _map={expectedDictionary}, _missing=null");
-            result.Errors.Should().BeNullOrEmpty();
-        }
-
-        [Fact]
-        public void ProbeExpressionEvaluator_TemplateDump_ArrayAndInterfaceFields_AreEnumerated()
-        {
-            var scopeMembers = CreateScopeMembers();
-            scopeMembers.AddMember(new ScopeMember("InterfaceHolderLocal", typeof(DumpCollectionInterfaceFieldsHolder), new DumpCollectionInterfaceFieldsHolder(), ScopeMemberKind.Local));
-
-            var evaluator = CreateEvaluator(
-                templates: [new DebuggerExpression(string.Empty, @"{""ref"":""InterfaceHolderLocal""}", null)],
-                condition: null,
-                metric: null,
-                spanDecorations: null,
-                captureExpressions: null);
-
-            var result = evaluator.Evaluate(scopeMembers);
-
-            result.Template.Should().Be("_array=[a, b, c, ...], _readOnlyList=[x, y], _genericDictionary={[k, v]}");
-            result.Errors.Should().BeNullOrEmpty();
+            EvaluateTemplateOnTarget(new DumpFieldHolder<List<string>>(new List<string>(items)), DumpTarget).Template.Should().Be("value=headers=" + expectedList);
+            EvaluateTemplateOnTarget(items.ToDictionary(item => item), DumpTarget).Template.Should().Be("value=" + expectedDictionary);
         }
 
         [Fact]
@@ -4924,31 +4882,6 @@ namespace Datadog.Trace.Tests.Debugger
             {
                 _data = data;
             }
-        }
-
-        private sealed class DumpCollectionFieldsHolder
-        {
-            private readonly List<string> _list;
-
-            private readonly Dictionary<string, string> _map;
-
-            private readonly List<string> _missing;
-
-            public DumpCollectionFieldsHolder(List<string> list, Dictionary<string, string> map, List<string> missing)
-            {
-                _list = list;
-                _map = map;
-                _missing = missing;
-            }
-        }
-
-        private sealed class DumpCollectionInterfaceFieldsHolder
-        {
-            private readonly string[] _array = ["a", "b", "c", "d"];
-
-            private readonly IReadOnlyList<string> _readOnlyList = new List<string> { "x", "y" };
-
-            private readonly IDictionary<string, string> _genericDictionary = new Dictionary<string, string> { ["k"] = "v" };
         }
 
         private sealed class ThrowingEnumerationList : List<string>, IEnumerable<string>

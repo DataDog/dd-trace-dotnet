@@ -441,7 +441,6 @@ internal partial class ProbeExpressionParser<T>
             using var disposable = enumerator as IDisposable;
             sb.Append(dictionaryEnumerator is null ? '[' : '{');
 
-            // The fourth MoveNext only tells whether there are more than three items, so Current isn't read for it.
             for (var count = 0; enumerator.MoveNext(); count++)
             {
                 if (count == 3)
@@ -462,7 +461,6 @@ internal partial class ProbeExpressionParser<T>
                 }
                 else
                 {
-                    // Entry doesn't box the entry the way IEnumerator.Current does.
                     var entry = dictionaryEnumerator.Entry;
                     sb.Append('[');
                     sb.Append(DumpObject(entry.Key, entry.Key?.GetType(), null, 1));
