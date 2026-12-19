@@ -608,7 +608,6 @@ internal partial class ProbeExpressionParser<T>
         return RedactedValue();
     }
 
-    // Redacts a value of a redacted declared type, and guards one whose declared type can hold a redacted runtime type.
     private Expression RedactByType(Expression value, Expression? source, string name)
     {
         return GuardRedactedRuntimeType(RedactIfRedactedType(value, source, name));
@@ -619,9 +618,8 @@ internal partial class ProbeExpressionParser<T>
         return GuardRedactedRuntimeType(RedactIfRedactedType(value, source, indexOrKey));
     }
 
-    // A value read through a member, an index, an iterator, @exception or @return has only its declared type at compile
-    // time. When that type can hold a redacted runtime type, the value is read once into a variable of its scope's block
-    // and its runtime type is checked once per entry of that block.
+    // A value whose declared type can hold a redacted runtime type is read once into a variable of its scope's block and
+    // checked once per entry of that block.
     private Expression GuardRedactedRuntimeType(Expression value)
     {
         if (!Redaction.Instance.CanHaveRedactedRuntimeType(value.Type))
@@ -826,7 +824,7 @@ internal partial class ProbeExpressionParser<T>
         // this block. Every value this block binds per item is one of those.
         internal bool IsReadFromItem(HashSet<ParameterExpression> parameters)
         {
-            return parameters.Contains(_item) || parameters.Overlaps(_variables);
+            return (_item is not null && parameters.Contains(_item)) || parameters.Overlaps(_variables);
         }
     }
 
