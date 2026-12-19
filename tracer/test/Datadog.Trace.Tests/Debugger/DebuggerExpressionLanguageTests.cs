@@ -131,7 +131,7 @@ namespace Datadog.Trace.Tests.Debugger
         public static IEnumerable<object[]> DictionaryDumpsWithoutEntries()
         {
             yield return [null, DumpTarget, typeof(Dictionary<string, string>), "value=null"];
-            yield return [new DumpFieldHolder<IDictionary>(null), DumpTarget, null, "value=null"];
+            yield return [new DumpFieldHolder<IDictionary>(null), DumpTarget, null, "value=headers=null"];
             yield return [new DumpFieldHolder<IDictionary<string, string>>(new ReadOnlyDictionary<string, string>(new Dictionary<string, string>())), GetMemberHeaders, null, "value=" + typeof(IDictionary<string, string>).FullName];
             yield return [new ExpandoObject(), DumpTarget, null, "value=" + typeof(ExpandoObject).FullName];
 #if !NETFRAMEWORK
@@ -3077,8 +3077,8 @@ namespace Datadog.Trace.Tests.Debugger
             var compiled = ProbeExpressionParser<string>.ParseExpression(json, scopeMembers);
             var result = EvaluateCompiled(compiled, scopeMembers);
 
-            Assert.Equal("{[hello, ], }", result);
-            Assert.True(compiled.Errors == null || compiled.Errors.Length == 0);
+            result.Should().Be("dictionary={[hello, ]}");
+            compiled.Errors.Should().BeNullOrEmpty();
         }
 
         [Theory]
@@ -3668,6 +3668,16 @@ namespace Datadog.Trace.Tests.Debugger
 
             result.Template.Should().Be(expected);
             result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(new[] { "a", "b" }, "[a, b]", "{[a, a], [b, b]}")]
+        [InlineData(new[] { "a", "b", "c" }, "[a, b, c]", "{[a, a], [b, b], [c, c]}")]
+        [InlineData(new[] { "a", "b", "c", "d" }, "[a, b, c, ...]", "{[a, a], [b, b], [c, c], ...}")]
+        public void ProbeExpressionEvaluator_TemplateDump_CollectionDumpSeparatorsAndFieldNames(string[] items, string expectedList, string expectedDictionary)
+        {
+            EvaluateTemplateOnTarget(new DumpFieldHolder<List<string>>(new List<string>(items)), DumpTarget).Template.Should().Be("value=headers=" + expectedList);
+            EvaluateTemplateOnTarget(items.ToDictionary(item => item), DumpTarget).Template.Should().Be("value=" + expectedDictionary);
         }
 
         [Fact]
