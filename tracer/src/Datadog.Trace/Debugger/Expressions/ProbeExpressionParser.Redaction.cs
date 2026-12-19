@@ -31,6 +31,7 @@ internal partial class ProbeExpressionParser<T>
 
     private static readonly MethodInfo IsRedactedRuntimeValueMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsRedactedRuntimeValue), [typeof(object), typeof(Type)]);
     private static readonly MethodInfo MarkRuntimeRedactionMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(EvaluationBudget), nameof(EvaluationBudget.MarkRuntimeRedaction), [typeof(EvaluationBudget).MakeByRefType()]);
+    private static readonly MethodInfo MarkSkippedItemMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(EvaluationBudget), nameof(EvaluationBudget.MarkSkippedItem), [typeof(EvaluationBudget).MakeByRefType()]);
     private static readonly MethodInfo IsRedactedStringKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedStringKey), [typeof(string)]);
     private static readonly MethodInfo IsRedactedObjectKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedObjectKey), [typeof(object)]);
     private static readonly MethodInfo IsRedactedEntryKeyMethod = ProbeExpressionParserHelper.GetMethodByReflection(typeof(ProbeExpressionParser<T>), nameof(IsRedactedEntryKey), [typeof(object)]);
@@ -702,7 +703,8 @@ internal partial class ProbeExpressionParser<T>
 
     // Declares the predicate's guard variables in a block that resets their checks on every item: a block that a loop
     // re-enters keeps its variables' values. An item for which a check of this block found a redacted value doesn't
-    // match, even when an operator such as not inverted the redacted default.
+    // match, even when an operator such as not inverted the redacted default. The block marks the evaluation budget for
+    // that item after the predicate returns, so a predicate that throws marks nothing.
     private Expression? ScopePredicateRedactionGuards(Expression? predicate)
     {
         if (predicate is null || _predicateRedactionGuardScope is not { HasCheckStates: true } scope)
@@ -712,8 +714,20 @@ internal partial class ProbeExpressionParser<T>
 
         List<Expression> expressions = [];
         scope.AddResets(expressions);
-        expressions.Add(predicate.Type == typeof(bool) ? Expression.AndAlso(predicate, Expression.Not(scope.AnyCheckRedacted())) : predicate);
-        return Expression.Block(scope.Variables, expressions);
+        if (predicate.Type != typeof(bool))
+        {
+            expressions.Add(predicate);
+            return Expression.Block(scope.Variables, expressions);
+        }
+
+        var matches = Expression.Variable(typeof(bool), "$dd_el_matches");
+        expressions.Add(Expression.Assign(matches, predicate));
+        expressions.Add(
+            Expression.Condition(
+                scope.AnyCheckRedacted(),
+                Expression.Block(Expression.Call(MarkSkippedItemMethod, _evaluationBudgetParameterExpression), Expression.Constant(false)),
+                matches));
+        return Expression.Block([.. scope.Variables, matches], expressions);
     }
 
     private void ExitPredicateRedactionGuardScope(RedactionGuardScope? outerScope)
