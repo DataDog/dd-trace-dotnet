@@ -393,7 +393,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             }
 
             var runtimeType = value.GetType();
-            return runtimeType != declaredType && Instance.IsRedactedTypeOrInherited(runtimeType);
+            return runtimeType != declaredType && (Instance.HasConfiguredRedactedTypes ? Instance.IsRedactedTypeOrInherited(runtimeType) : IsDeniedRuntimeType(runtimeType));
         }
 
         internal static bool IsSupportedDictionary(object? o)
@@ -502,7 +502,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             return max;
         }
 
-        // A runtime type is closed, and no denied type is a generic definition, so a reference compare is enough.
+        // No denied type is a generic definition, an interface or unsealed, so a reference compare is enough.
         private static bool IsDeniedRuntimeType(Type runtimeType)
         {
             foreach (var deniedType in DeniedTypes)
@@ -543,23 +543,10 @@ namespace Datadog.Trace.Debugger.Snapshots
             return redacted;
         }
 
-        // A runtime type, from GetType(), is never Nullable. Without configured redacted types only a denied type is
-        // redacted, so the cache lookup is skipped.
-        [TestingAndPrivateOnly]
-        internal bool IsRedactedRuntimeType(Type runtimeType)
-        {
-            return HasConfiguredRedactedTypes ? IsRedactedType(runtimeType) : IsDeniedRuntimeType(runtimeType);
-        }
-
         // Whether a value of this declared type can have a redacted runtime type that the declared type doesn't show.
         // Without configured redacted types only a denied type is redacted, so only its base types can hide one.
         internal bool CanHaveRedactedRuntimeType(Type declaredType)
         {
-            if (declaredType.IsValueType)
-            {
-                return false;
-            }
-
             if (declaredType.IsArray)
             {
                 // Arrays are sealed but covariant: a Base[] or object[] can hold a Secret[].
@@ -569,7 +556,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                     elementType = elementType.GetElementType();
                 }
 
-                return HasConfiguredRedactedTypes && elementType is { IsValueType: false, IsSealed: false };
+                return HasConfiguredRedactedTypes && elementType is { IsSealed: false };
             }
 
             if (declaredType.IsSealed)

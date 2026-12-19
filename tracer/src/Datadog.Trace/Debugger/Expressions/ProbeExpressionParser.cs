@@ -666,7 +666,7 @@ internal partial class ProbeExpressionParser<T>
         SetReaderAtExpressionStart(reader);
 
         var finalExpr = ParseRoot(reader, scopeMembers);
-        AddRootRedactionGuards(scopeMembers, expressions);
+        AddRootRedactionGuards(scopeMembers);
 
         if (_hasRedaction && (typeof(T) == typeof(string) || typeof(T) == typeof(object)))
         {

@@ -397,13 +397,8 @@ internal sealed class ProbeExpressionEvaluator
             // Like a compile-time redaction, a value of a redacted runtime type makes the condition false, even when an
             // operator such as not inverted the redacted default.
             result.Condition = condition && !isRedacted;
-            if (compiledExpression.Errors != null)
-            {
-                AddCompiledErrors(ref result.Errors, compiledExpression);
-                result.HasConditionError = true;
-            }
-
-            if (isRedacted)
+            AddCompiledErrors(ref result.Errors, compiledExpression);
+            if (compiledExpression.Errors != null || isRedacted)
             {
                 result.HasConditionError = true;
             }
@@ -432,18 +427,13 @@ internal sealed class ProbeExpressionEvaluator
             }
 
             compiledExpression = cached.Value;
-            if (compiledExpression.BudgetedDelegate is not { } budgetedDelegate)
+            if (compiledExpression.BudgetedDelegate is { } budgetedDelegate)
             {
-                // See CompiledExpression<T>.WithoutDelegate: report the errors and no value.
-                AddCompiledErrors(ref result.Errors, compiledExpression);
-                return;
-            }
-
-            var metric = InvokeAndReport(budgetedDelegate, compiledExpression.RawExpression, scopeMembers, ref result.EvaluationBudget, ref result.Errors, out var isRedacted);
-            if (!isRedacted)
-            {
-                // Like a redaction known at compile time, a metric computed from a redacted value has no value.
-                result.Metric = metric;
+                var metric = InvokeAndReport(budgetedDelegate, compiledExpression.RawExpression, scopeMembers, ref result.EvaluationBudget, ref result.Errors, out var isRedacted);
+                if (!isRedacted)
+                {
+                    result.Metric = metric;
+                }
             }
 
             AddCompiledErrors(ref result.Errors, compiledExpression);
@@ -652,7 +642,6 @@ internal sealed class ProbeExpressionEvaluator
                 var value = InvokeAndReport(budgetedDelegate, compiledExpression.RawExpression, scopeMembers, ref result.EvaluationBudget, ref result.Errors, out var isRedacted);
                 if (isRedacted)
                 {
-                    // Captured as a whole, like a rendered segment (see CollapseRedactedSegment).
                     value = ProbeExpressionParserHelper.RedactedPlaceholder;
                 }
                 else if (value is UndefinedValue)
@@ -860,7 +849,6 @@ internal sealed class ProbeExpressionEvaluator
         AddExceptionErrors(ref result.Errors, compiledExpression, e, result.EvaluationBudget.TakeRuntimeRedaction());
     }
 
-    // A guard that redacted a value before the exception is still reported.
     private void AddExceptionErrors<T>([NotNull] ref List<EvaluationError>? errors, CompiledExpression<T> compiledExpression, Exception e, bool afterRedaction)
     {
         if (afterRedaction)

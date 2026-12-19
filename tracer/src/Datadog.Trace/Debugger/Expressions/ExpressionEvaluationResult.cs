@@ -16,7 +16,6 @@ internal ref struct ExpressionEvaluationResult
     // This must be a field so compiled expressions can mutate the authoritative budget by reference.
     internal EvaluationBudget EvaluationBudget;
 
-    // A field so a runtime redaction can be reported into it by reference.
     internal List<EvaluationError>? Errors;
 
     internal string? Template { get; set; }
