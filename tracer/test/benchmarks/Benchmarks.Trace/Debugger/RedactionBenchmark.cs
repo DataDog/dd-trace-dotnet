@@ -69,14 +69,14 @@ public class RedactionBenchmark
     }
 
     [Benchmark(OperationsPerInvoke = ChurnKeysCount)]
-    public int ShouldRedactDataKeyMiss()
+    public int IsRedactedDataKeyMiss()
     {
         var redaction = Redaction.Instance;
         var keys = _churnKeys;
         var redacted = 0;
         for (var i = 0; i < keys.Length; i++)
         {
-            if (redaction.ShouldRedactDataKey(keys[i], typeof(string)))
+            if (redaction.IsRedactedDataKey(keys[i]))
             {
                 redacted++;
             }

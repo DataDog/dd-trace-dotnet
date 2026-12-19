@@ -477,7 +477,6 @@ internal partial class ProbeExpressionParser<T>
                 }
             }
 
-            // A key known only at runtime is checked before the lookup. Constant keys and list indexes add no check.
             var lookupKey = indexOrKey;
             Expression keyCheck = null;
             if (assignableFrom == typeof(IDictionary) && indexOrKey is not (ConstantExpression or GotoExpression))

@@ -145,7 +145,6 @@ namespace Datadog.Trace.Debugger.Snapshots
         // Upper bound on the length of any keyword, so longer normalized names are rejected without allocating.
         private volatile int _maxKeywordLength;
 
-        // Whether SetConfig added any identifier to the default keywords.
         private volatile bool _hasConfiguredKeywords;
 
         // Replaced, not cleared, by SetConfig so a lookup racing with it cannot store a stale result in the new cache.
@@ -684,9 +683,6 @@ namespace Datadog.Trace.Debugger.Snapshots
             redactionReason = RedactionReason.None;
             return false;
         }
-
-        internal bool ShouldRedactDataKey(string? key, Type type)
-            => IsRedactedDataKey(key) || IsRedactedType(type);
 
         // C# compiler-generated fields wrap the source name: <password>k__BackingField (auto-property), <password>5__2
         // (async local), <>3__password (iterator argument), <password>P (primary constructor parameter) and

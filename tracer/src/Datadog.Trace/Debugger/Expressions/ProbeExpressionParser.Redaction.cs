@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using Datadog.Trace.Debugger.Helpers;
@@ -20,9 +21,7 @@ namespace Datadog.Trace.Debugger.Expressions;
 // Runtime redaction guards. A guard is a bool check attached to an expression that is true when a value the
 // expression depends on is redacted at runtime: a value under a sensitive dictionary key, or a value whose runtime type
 // is redacted. An operation over a guarded expression yields the redacted default when the check is true, and a member
-// or item read from it carries the check on. Every check runs once per entry of its block. A check of the root block that
-// redacts sets a flag on the evaluation budget that the evaluator reports, and one of a predicate's block only makes that
-// item not match. Compile-time redaction (RedactedValue) is handled separately.
+// or item read from it carries the check on. Compile-time redaction (RedactedValue) is handled separately.
 internal partial class ProbeExpressionParser<T>
 {
     // States of a memoized check: the first guard to run stores the result, the others read it.
@@ -58,7 +57,6 @@ internal partial class ProbeExpressionParser<T>
         // No value of the type is matched by name.
         None,
 
-        // A string, looked up in the redacted keywords.
         StringKey,
 
         // An enum compared with its members whose names are redacted keywords.
@@ -76,9 +74,8 @@ internal partial class ProbeExpressionParser<T>
 
     private RedactionGuardScope CurrentRedactionGuardScope => _predicateRedactionGuardScope ?? RootRedactionGuardScope;
 
-    // The string type itself is checked at compile time.
     [TestingAndPrivateOnly]
-    internal static bool IsRedactedStringKey(string key)
+    internal static bool IsRedactedStringKey(string? key)
     {
         return Redaction.Instance.IsRedactedDataKey(key);
     }
@@ -125,7 +122,7 @@ internal partial class ProbeExpressionParser<T>
     // or a number, by the one the invariant culture prints, whose calendar prints every date.
     private static bool IsRedactedKeyName(object key, Type type)
     {
-        string currentName = null;
+        string? currentName = null;
         try
         {
             currentName = key.ToString();
@@ -174,7 +171,6 @@ internal partial class ProbeExpressionParser<T>
             return true;
         }
 
-        // A primitive, a decimal or an allowed type itself.
         if (Redaction.IsSafeToCallToString(declaredType))
         {
             return !IsUncheckedKeyType(declaredType);
@@ -197,9 +193,7 @@ internal partial class ProbeExpressionParser<T>
         return false;
     }
 
-    // A key that can't be matched by name, such as a customer class, is redacted only by its type: the declared type is
-    // checked at compile time, and the runtime type by the key's own guard or, for an iterated key, by the entry's guard.
-    private static IndexKeyCheck GetIndexKeyCheck(Type keyType, out List<object> redactedEnumValues)
+    private static IndexKeyCheck GetIndexKeyCheck(Type keyType, out List<object>? redactedEnumValues)
     {
         redactedEnumValues = null;
         var type = Nullable.GetUnderlyingType(keyType) ?? keyType;
@@ -222,7 +216,7 @@ internal partial class ProbeExpressionParser<T>
                     continue;
                 }
 
-                var value = values.GetValue(i);
+                var value = values.GetValue(i)!;
                 if (redactedEnumValues?.Contains(value) != true)
                 {
                     (redactedEnumValues ??= []).Add(value);
@@ -243,23 +237,16 @@ internal partial class ProbeExpressionParser<T>
     // Reads the key once per redacted member.
     private static Expression RedactedEnumValueCheck(Expression key, List<object> redactedValues)
     {
-        Expression check = null;
-        foreach (var value in redactedValues)
-        {
-            var isValue = Expression.Equal(key, Expression.Constant(value, key.Type));
-            check = check is null ? isValue : Expression.OrElse(check, isValue);
-        }
-
-        return check;
+        return redactedValues.Select(value => (Expression)Expression.Equal(key, Expression.Constant(value, key.Type))).Aggregate(Expression.OrElse);
     }
 
-    private static Expression CheckKey(Expression key, IndexKeyCheck kind, List<object> redactedEnumValues)
+    private static Expression CheckKey(Expression key, IndexKeyCheck kind, List<object>? redactedEnumValues)
     {
         return kind switch
         {
             IndexKeyCheck.StringKey => Expression.Call(IsRedactedStringKeyMethod, key),
-            IndexKeyCheck.EnumValue => RedactedEnumValueCheck(key, redactedEnumValues),
-            IndexKeyCheck.EnumValueOrName => Expression.OrElse(RedactedEnumValueCheck(key, redactedEnumValues), CheckKey(key, IndexKeyCheck.ObjectKey, null)),
+            IndexKeyCheck.EnumValue => RedactedEnumValueCheck(key, redactedEnumValues!),
+            IndexKeyCheck.EnumValueOrName => Expression.OrElse(RedactedEnumValueCheck(key, redactedEnumValues!), CheckKey(key, IndexKeyCheck.ObjectKey, null)),
             IndexKeyCheck.ObjectKey => Expression.Call(IsRedactedObjectKeyMethod, AsObject(key)),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "A key with no check has nothing to check")
         };
@@ -367,7 +354,7 @@ internal partial class ProbeExpressionParser<T>
 
     // A value read from guarded values without an operation, such as a member or an item, is only evaluated after their
     // checks, so it carries them on, before its own. An index key check runs after them, so it drops its copies of them.
-    private void DeriveRedactionGuard(Expression derived, Expression source, Expression other, Expression keyCheck)
+    private void DeriveRedactionGuard(Expression derived, Expression source, Expression other, Expression? keyCheck)
     {
         var sourceCheck = CombineRedactionChecks(source, other);
         if (keyCheck is not null)
@@ -504,10 +491,8 @@ internal partial class ProbeExpressionParser<T>
         return GuardRedactedRuntimeType(memberExpression, CurrentRedactionGuardScope);
     }
 
-    // The value of a dictionary entry is redacted when its key is sensitive. The key is checked as an index key of its
-    // declared type, and also by its runtime type when the declared type can hold a redacted one, since nothing guards an
-    // iterated key before the value is read. A key of a redacted declared type redacts every value, which is known at
-    // compile time, so it is reported like other compile-time redactions, inside a predicate too.
+    // Redacts the entry's value when its key is sensitive. A key of a redacted declared type is reported at compile time,
+    // inside a predicate too.
     private void GuardByDictionaryKey(Expression expression, Expression dictionaryEntryExpression, RedactionGuardKind kind)
     {
         var key = Expression.Property(dictionaryEntryExpression, nameof(KeyValuePair<int, int>.Key));
@@ -517,7 +502,7 @@ internal partial class ProbeExpressionParser<T>
             if (!IsGuardedDictionaryEntry(dictionaryEntryExpression))
             {
                 // An iterated entry is the unnamed @it parameter.
-                var entry = dictionaryEntryExpression is ParameterExpression { Name: null } ? "@it" : dictionaryEntryExpression.ToString();
+                var entry = dictionaryEntryExpression is ParameterExpression { Name: null } ? @It : dictionaryEntryExpression.ToString();
                 AddRedactionError($"{entry}.{nameof(KeyValuePair<int, int>.Key)}");
             }
 
@@ -543,8 +528,7 @@ internal partial class ProbeExpressionParser<T>
             {
                 IndexKeyCheck.ObjectKey when Redaction.Instance.CanHaveRedactedRuntimeType(key.Type) => Expression.Call(IsRedactedEntryKeyMethod, AsObject(key)),
 
-                // An enum key checked more than once is read once.
-                IndexKeyCheck.EnumValue when redactedEnumValues.Count > 1 => CheckKeyVariable(scope, key, keyKind, redactedEnumValues, out _),
+                IndexKeyCheck.EnumValue when redactedEnumValues!.Count > 1 => CheckKeyVariable(scope, key, keyKind, redactedEnumValues, out _),
                 IndexKeyCheck.EnumValueOrName => CheckKeyVariable(scope, key, keyKind, redactedEnumValues, out _),
                 _ => CheckKey(key, keyKind, redactedEnumValues)
             };
@@ -556,7 +540,7 @@ internal partial class ProbeExpressionParser<T>
     // The key of an index lookup that isn't a compile-time constant: the check reads it once into the variable that the
     // lookup reads, so the caller guards the lookup with the check, after the key's own guard. Returns the key for the
     // lookup, and a null check when no value of the key type can be a redacted key.
-    private Expression CheckIndexKey(Expression key, out Expression check)
+    private Expression CheckIndexKey(Expression key, out Expression? check)
     {
         var kind = GetIndexKeyCheck(key.Type, out var redactedEnumValues);
         if (kind == IndexKeyCheck.None)
@@ -570,8 +554,7 @@ internal partial class ProbeExpressionParser<T>
         return keyValue;
     }
 
-    // Checks a key read once into a variable, unless it's a parameter already.
-    private Expression CheckKeyVariable(RedactionGuardScope scope, Expression key, IndexKeyCheck kind, List<object> redactedEnumValues, out ParameterExpression keyValue)
+    private Expression CheckKeyVariable(RedactionGuardScope scope, Expression key, IndexKeyCheck kind, List<object>? redactedEnumValues, out ParameterExpression keyValue)
     {
         if (key is ParameterExpression parameter)
         {
