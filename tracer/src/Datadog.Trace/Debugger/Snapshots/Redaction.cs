@@ -653,17 +653,60 @@ namespace Datadog.Trace.Debugger.Snapshots
         /// <summary>
         /// Checks an identifier from probed code, such as a variable, field or property name.
         /// </summary>
-        internal bool IsRedactedKeyword(string name) => IsRedactedName(name, ref _keywordCache, isIdentifier: true);
+        internal bool IsRedactedKeyword(string name) => IsRedactedName(name, ref _keywordCache);
 
         /// <summary>
         /// Checks a key taken from customer data, such as a dictionary key. Data keys have their own cache
         /// so that unique keys cannot keep resetting the identifier cache.
         /// </summary>
-        internal bool IsRedactedDataKey(string? key) => IsRedactedName(key, ref _dataKeyCache, isIdentifier: false);
+        internal bool IsRedactedDataKey(string? key) => IsRedactedName(key, ref _dataKeyCache);
 
-        internal bool CheckForRedactedKeyword(string keyword)
+        internal bool CheckForRedactedKeyword(string name)
         {
-            return TryNormalize(keyword, _maxKeywordLength, out var result) && _redactKeywords.Contains(result);
+            return NormalizesToRedactedKeyword(name, 0, name.Length) ||
+                   (TryGetCompilerGeneratedSourceName(name, out var start, out var length) && NormalizesToRedactedKeyword(name, start, length));
+        }
+
+        // C# compiler-generated fields wrap the source name: <password>k__BackingField (auto-property), <password>5__2
+        // (hoisted local), <>3__password (iterator argument copy), <password>P (primary constructor parameter) and
+        // <password>i__Field (anonymous type property). The search stops once no keyword can match, since a name too long to
+        // cache is checked on every lookup.
+        [TestingAndPrivateOnly]
+        internal bool TryGetCompilerGeneratedSourceName(string name, out int start, out int length)
+        {
+            const string IteratorParameterCopyPrefix = "<>3__";
+            if (name.StartsWithOrdinal(IteratorParameterCopyPrefix))
+            {
+                start = IteratorParameterCopyPrefix.Length;
+                length = name.Length - start;
+                return length > 0;
+            }
+
+            start = 1;
+            length = 0;
+            if (name.Length < 3 || name[0] != '<')
+            {
+                return false;
+            }
+
+            var maxLength = _maxKeywordLength;
+            var normalizedLength = 0;
+            for (var i = start; i < name.Length; i++)
+            {
+                var c = name[i];
+                if (c == '>')
+                {
+                    length = i - start;
+                    return length > 0;
+                }
+
+                if (!IsRemovableChar(c) && ++normalizedLength > maxLength)
+                {
+                    return false;
+                }
+            }
+
+            return false;
         }
 
         internal bool ShouldRedact(string name, Type type, out RedactionReason redactionReason)
@@ -684,42 +727,23 @@ namespace Datadog.Trace.Debugger.Snapshots
             return false;
         }
 
-        // C# compiler-generated fields wrap the source name: <password>k__BackingField (auto-property), <password>5__2
-        // (async local), <>3__password (iterator argument), <password>P (primary constructor parameter) and
-        // <password>i__Field (anonymous type property).
-        private static string GetSourceName(string name)
-        {
-            if (name.Length < 3 || name[0] != '<')
-            {
-                return name;
-            }
-
-            var end = name.IndexOf('>');
-            if (end > 1)
-            {
-                return name.Substring(1, end - 1);
-            }
-
-            var start = end == 1 ? name.IndexOf("__", 2, StringComparison.Ordinal) : -1;
-            return start > 0 ? name.Substring(start + 2) : name;
-        }
-
         private static string Normalize(string identifier)
         {
-            TryNormalize(identifier, int.MaxValue, out var result);
+            TryNormalize(identifier, 0, identifier.Length, int.MaxValue, out var result);
             return result;
         }
 
         /// <summary>
-        /// Lowercases <paramref name="identifier"/> and removes separator characters. Returns false, without
-        /// allocating, when the result would be longer than <paramref name="maxLength"/>.
+        /// Lowercases the <paramref name="length"/> chars of <paramref name="identifier"/> from <paramref name="start"/> and removes
+        /// separator characters. Returns false, without allocating, when the result would be longer than <paramref name="maxLength"/>.
         /// </summary>
-        private static bool TryNormalize(string identifier, int maxLength, out string result)
+        private static bool TryNormalize(string identifier, int start, int length, int maxLength, out string result)
         {
             result = identifier;
+            var end = start + length;
             var normalizedLength = 0;
             var needsNormalization = false;
-            for (var i = 0; i < identifier.Length; i++)
+            for (var i = start; i < end; i++)
             {
                 var c = identifier[i];
                 if (IsRemovableChar(c))
@@ -738,20 +762,25 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             if (!needsNormalization)
             {
+                if (length != identifier.Length)
+                {
+                    result = identifier.Substring(start, length);
+                }
+
                 return true;
             }
 
             if (normalizedLength <= MaxStackAllocChars)
             {
                 Span<char> buffer = stackalloc char[normalizedLength];
-                result = WriteNormalized(identifier, buffer);
+                result = WriteNormalized(identifier, start, length, buffer);
             }
             else
             {
                 var rented = ArrayPool<char>.Shared.Rent(normalizedLength);
                 try
                 {
-                    result = WriteNormalized(identifier, rented.AsSpan(0, normalizedLength));
+                    result = WriteNormalized(identifier, start, length, rented.AsSpan(0, normalizedLength));
                 }
                 finally
                 {
@@ -766,10 +795,11 @@ namespace Datadog.Trace.Debugger.Snapshots
         /// Writes the chars that <see cref="TryNormalize"/> counted, with the same predicate, into <paramref name="buffer"/>,
         /// which must be exactly that long.
         /// </summary>
-        private static string WriteNormalized(string identifier, Span<char> buffer)
+        private static string WriteNormalized(string identifier, int start, int length, Span<char> buffer)
         {
             var written = 0;
-            for (var i = 0; i < identifier.Length; i++)
+            var end = start + length;
+            for (var i = start; i < end; i++)
             {
                 var c = identifier[i];
                 if (!IsRemovableChar(c))
@@ -791,7 +821,12 @@ namespace Datadog.Trace.Debugger.Snapshots
             return c is '_' or '-' or '$' or '@';
         }
 
-        private bool IsRedactedName(string? name, ref RedactionCache<string> cacheField, bool isIdentifier)
+        private bool NormalizesToRedactedKeyword(string identifier, int start, int length)
+        {
+            return TryNormalize(identifier, start, length, _maxKeywordLength, out var result) && _redactKeywords.Contains(result);
+        }
+
+        private bool IsRedactedName(string? name, ref RedactionCache<string> cacheField)
         {
             if (StringUtil.IsNullOrEmpty(name))
             {
@@ -805,7 +840,7 @@ namespace Datadog.Trace.Debugger.Snapshots
                     Log.Debug("Name length {Length} exceeds {MaxLength} characters, so its redaction result is not cached. Further occurrences are not logged.", name.Length, property1: MaxCachedNameLength);
                 }
 
-                return CheckName(name, isIdentifier);
+                return CheckForRedactedKeyword(name);
             }
 
             var cache = Volatile.Read(ref cacheField);
@@ -814,27 +849,9 @@ namespace Datadog.Trace.Debugger.Snapshots
                 return redacted;
             }
 
-            redacted = CheckName(name, isIdentifier);
+            redacted = CheckForRedactedKeyword(name);
             cache.AddOrReplace(ref cacheField, name, redacted);
             return redacted;
-        }
-
-        // Data keys come from customer data, so only an identifier is checked by the source name it may wrap.
-        private bool CheckName(string name, bool isIdentifier)
-        {
-            // The full name first, so that a configured generated name such as <password>P still matches.
-            if (CheckForRedactedKeyword(name))
-            {
-                return true;
-            }
-
-            if (!isIdentifier)
-            {
-                return false;
-            }
-
-            var sourceName = GetSourceName(name);
-            return sourceName != name && CheckForRedactedKeyword(sourceName);
         }
 
         internal void SetConfig(HashSet<string> redactedIdentifiers, HashSet<string> redactedExcludedIdentifiers, HashSet<string> redactedTypes)
