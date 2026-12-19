@@ -357,13 +357,28 @@ internal static class StaticAnalysisReport
                                 entry.Column > 0 && entry.Column == finding.Column descending,
                                 finding.Line, finding.Column, entry.Line, entry.Column
                         select (finding, entry);
-            foreach (var (finding, entry) in pairs.ToList())
+            var ranked = pairs.ToList();
+            var owners = new Dictionary<BaselineEntry, Finding>();
+            foreach (var (finding, entry) in ranked)
             {
-                if (!matched.ContainsKey(finding) && pool.Remove(entry))
+                if (!matched.ContainsKey(finding) && owners.TryAdd(entry, finding))
                 {
                     matched[finding] = entry;
                 }
             }
+
+            // A shared entry may be the only choice for a finding on one platform.
+            // Keep the ranked matches unless rearranging them makes another match possible.
+            if (owners.Count < pool.Count && owners.Count < occurrences.Count())
+            {
+                var candidates = ranked.ToLookup(pair => pair.finding, pair => pair.entry);
+                foreach (var group in candidates.Where(g => !matched.ContainsKey(g.Key)))
+                {
+                    TryRematch(group.Key, candidates, owners, matched);
+                }
+            }
+
+            pool.RemoveAll(owners.ContainsKey);
         }
 
         foreach (var finding in all)
@@ -457,6 +472,43 @@ internal static class StaticAnalysisReport
 
             WriteBaseline(baselineFile, entries);
             Logger.Information("Baseline {File} updated: {Count} entries", baselineFile, entries.Count);
+        }
+    }
+
+    // Search in rank order, moving as few existing matches as possible. Only change
+    // assignments once a path to a free entry is found, then follow that path backwards.
+    static void TryRematch(Finding unmatched, ILookup<Finding, BaselineEntry> candidates, Dictionary<BaselineEntry, Finding> owners, Dictionary<Finding, BaselineEntry> matched)
+    {
+        var pending = new Queue<Finding>();
+        pending.Enqueue(unmatched);
+        var reachedFrom = new Dictionary<BaselineEntry, Finding>();
+        while (pending.TryDequeue(out var finding))
+        {
+            foreach (var entry in candidates[finding])
+            {
+                if (!reachedFrom.TryAdd(entry, finding))
+                {
+                    continue;
+                }
+
+                if (owners.TryGetValue(entry, out var owner))
+                {
+                    pending.Enqueue(owner);
+                    continue;
+                }
+
+                var free = entry;
+                while (free is not null)
+                {
+                    var next = reachedFrom[free];
+                    matched.TryGetValue(next, out var previous);
+                    owners[free] = next;
+                    matched[next] = free;
+                    free = previous;
+                }
+
+                return;
+            }
         }
     }
 
