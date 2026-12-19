@@ -625,6 +625,7 @@ namespace Datadog.Trace.Tests.Debugger
             };
             scopeMembers.AddMember(new ScopeMember("holder", holder.GetType(), holder, ScopeMemberKind.Local));
             var evaluator = new ProbeExpressionEvaluator(
+                "test-probe",
                 [new DebuggerExpression(string.Empty, @"{""ref"":""holder""}", null)],
                 condition: null,
                 metric: null,

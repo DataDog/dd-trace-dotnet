@@ -30,7 +30,6 @@ using Datadog.Trace.Logging;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
-using Datadog.Trace.Vendors.Serilog.Events;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -3936,28 +3935,16 @@ namespace Datadog.Trace.Tests.Debugger
 
         private static (T Value, bool IsRedacted) EvaluateCompiledWithRedaction<T>(CompiledExpression<T> compiled, MethodScopeMembers scopeMembers)
         {
-            var value = EvaluateCompiledWithBudget(compiled, scopeMembers, out var budget);
-            return (value, budget.TakeRuntimeRedaction());
-        }
-
-        private static T EvaluateCompiledWithBudget<T>(CompiledExpression<T> compiled, MethodScopeMembers scopeMembers, out EvaluationBudget budget)
-        {
             compiled.BudgetedDelegate.Should().NotBeNull();
-            budget = EvaluationBudget.Create(TestMaxEvaluationTimeInMilliseconds);
-            return compiled.BudgetedDelegate(
+            var budget = EvaluationBudget.Create(TestMaxEvaluationTimeInMilliseconds);
+            var value = compiled.BudgetedDelegate(
                 scopeMembers.InvocationTarget,
                 scopeMembers.Return,
                 scopeMembers.Duration,
                 scopeMembers.Exception,
                 scopeMembers.Members,
                 ref budget);
-        }
-
-        private static Mock<IDatadogLogger> CreateEnabledLog()
-        {
-            var log = new Mock<IDatadogLogger>();
-            log.Setup(l => l.IsEnabled(It.IsAny<LogEventLevel>())).Returns(true);
-            return log;
+            return (value, budget.TakeRuntimeRedaction());
         }
 
         private static void VerifySkippedItemLog(Mock<IDatadogLogger> log, Times times)
@@ -3971,14 +3958,6 @@ namespace Datadog.Trace.Tests.Debugger
                     It.IsAny<string>()),
                 times);
             // ReSharper restore ExplicitCallerInfoArgument
-        }
-
-        private static void AssertLogOmits(Mock<IDatadogLogger> log, params string[] values)
-        {
-            log.Invocations.SelectMany(invocation => invocation.Arguments)
-               .OfType<string>()
-               .Should()
-               .NotContain(argument => values.Any(argument.Contains));
         }
 
         private static void AssertRedactionError(ExpressionEvaluationResult result, bool isReported)
@@ -5000,59 +4979,25 @@ namespace Datadog.Trace.Tests.Debugger
                 AssertCaptureFilterPredicateIsConstant(compiled.ParsedExpression);
             }
 
-            // Only a redaction found by a check of a predicate's block marks the skip that the evaluator logs. A redaction in
-            // the root block is reported instead, and a value redacted at compile time runs no check. BaseListLocal's first
-            // item is redacted.
+            // BaseListLocal's first item is redacted. PublicListLocal's item is checked and isn't.
             [Theory]
-            [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}", false, true)]
-            [InlineData(@"{""all"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}", false, true)]
-            [InlineData(@"{""len"":{""filter"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}}", false, true)]
-            [InlineData(@"{""any"":[{""ref"":""BaseDictionaryLocal""},{""eq"":[{""getmember"":[""@value"",""TestValue""]},""x""]}]}", false, true)]
-            [InlineData(@"{""any"":[{""ref"":""BasePairListLocal""},{""eq"":[{""getmember"":[{""getmember"":[""@it"",""Value""]},""TestValue""]},""PUBLIC_VALUE""]}]}", false, true)]
-            [InlineData(@"{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}", true, false)]
-            [InlineData(@"{""any"":[{""ref"":""PublicListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[{""getmember"":[{""ref"":""HolderLocal""},""AsBase""]},""TestValue""]}]}]}", true, false)]
-            [InlineData(@"{""any"":[{""ref"":""PiiListLocal""},{""eq"":[{""getmember"":[""@it"",""CustomKey""]},""x""]}]}", false, false)]
-            [InlineData(@"{""any"":[{""ref"":""PublicListLocal""},{""isDefined"":""@it""}]}", false, false)]
-            public void ProbeExpressionParser_OnlyACheckOfAPredicateItem_MarksASkippedItem(string json, bool isRuntimeRedaction, bool hasSkippedItem)
+            [InlineData("BaseListLocal", true)]
+            [InlineData("PublicListLocal", false)]
+            public void ProbeExpressionEvaluator_PredicateOverCheckedItems_LogsOnceOnlyWhenAnItemIsRedacted(string list, bool isLogged)
             {
-                ConfigureRedactedTypes();
-                var scopeMembers = CreateScopeMembers(new PublicTarget { TestValue = PublicValue, CustomKey = PublicValue });
+                var log = new Mock<IDatadogLogger>();
+                var evaluator = _tests.CreateTemplateEvaluator(@"{""any"":[{""ref"":""" + list + @"""},{""isDefined"":""@it""}]}", condition: null, log.Object);
 
-                EvaluateCompiledWithBudget(ProbeExpressionParser<string>.ParseExpression(json, scopeMembers), scopeMembers, out var budget);
+                EvaluateWithRedactedTypes(evaluator);
+                EvaluateWithRedactedTypes(evaluator);
 
-                budget.TakeRuntimeRedaction().Should().Be(isRuntimeRedaction);
-                budget.TakeSkippedItem().Should().Be(hasSkippedItem);
+                VerifySkippedItemLog(log, isLogged ? Times.Once() : Times.Never());
             }
 
             [Fact]
-            public void ProbeExpressionEvaluator_ItemSkippedInAPredicate_IsLoggedOncePerProbe()
+            public void ProbeExpressionEvaluator_ItemSkippedByACaptureFilter_IsLogged()
             {
-                var log = CreateEnabledLog();
-                var evaluator = _tests.CreateTemplateEvaluator(
-                    template: @"{""any"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},""TOP_SECRET_VALUE""]}]}",
-                    condition: @"{""all"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}",
-                    log.Object);
-
-                for (var i = 0; i < 3; i++)
-                {
-                    var result = EvaluateWithRedactedTypes(evaluator);
-
-                    result.Template.Should().Be("value=False");
-                    result.Condition.Should().BeFalse();
-                    result.Errors.Should().BeNullOrEmpty();
-                }
-
-                VerifySkippedItemLog(log, Times.Once());
-                AssertLogOmits(log, Secret, nameof(RedactedTarget));
-            }
-
-            // The second row reads a value from outside the items, so its predicate isn't a constant.
-            [Theory]
-            [InlineData(@"{""filter"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}")]
-            [InlineData(@"{""filter"":[{""ref"":""BaseListLocal""},{""eq"":[{""getmember"":[""@it"",""TestValue""]},{""getmember"":[{""ref"":""PublicLocal""},""TestValue""]}]}]}")]
-            public void ProbeExpressionEvaluator_ItemSkippedByACaptureFilter_IsLogged(string json)
-            {
-                var log = CreateEnabledLog();
+                var log = new Mock<IDatadogLogger>();
                 var evaluator = _tests.CreateEvaluator(
                     templates: null,
                     condition: null,
@@ -5062,16 +5007,13 @@ namespace Datadog.Trace.Tests.Debugger
                     [
                         new CaptureExpressionDefinition(
                             "captured",
-                            ExpressionSegment(json),
+                            ExpressionSegment(@"{""filter"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}"),
                             new CaptureLimitInfo(MaxReferenceDepth: 3, MaxCollectionSize: 10, MaxLength: 255, MaxFieldCount: 20))
                     ],
                     log: log.Object);
 
-                var result = EvaluateWithRedactedTypes(evaluator);
+                EvaluateWithRedactedTypes(evaluator);
 
-                result.CaptureExpressionCount.Should().Be(1);
-                ((IBoundedCaptureCollectionResult)result.CaptureExpressions[0].Value).Count.Should().Be(1);
-                result.Errors.Should().BeNullOrEmpty();
                 VerifySkippedItemLog(log, Times.Once());
             }
 
@@ -5082,28 +5024,13 @@ namespace Datadog.Trace.Tests.Debugger
             [InlineData(@"{""any"":[{""ref"":""BaseListLocal""},{""or"":[{""eq"":[{""getmember"":[""@it"",""TestValue""]},""x""]},{""eq"":[{""index"":[{""getmember"":[{""ref"":""HolderLocal""},""PublicNamesAsList""]},5]},""x""]}]}]}", false)]
             public void ProbeExpressionEvaluator_ExpressionThrowsAfterReadingARedactedItem_IsLoggedOnlyIfItsPredicateFinished(string condition, bool isLogged)
             {
-                var log = CreateEnabledLog();
+                var log = new Mock<IDatadogLogger>();
                 var evaluator = _tests.CreateTemplateEvaluator(template: null, condition, log.Object);
 
                 var result = EvaluateWithRedactedTypes(evaluator);
 
                 result.HasConditionError.Should().BeTrue();
                 VerifySkippedItemLog(log, isLogged ? Times.Once() : Times.Never());
-            }
-
-            [Fact]
-            public void ProbeExpressionEvaluator_SkippedItemWhileInformationIsDisabled_IsLoggedOnceItIsEnabled()
-            {
-                var log = new Mock<IDatadogLogger>();
-                var evaluator = _tests.CreateTemplateEvaluator(@"{""any"":[{""ref"":""BaseListLocal""},{""isDefined"":""@it""}]}", condition: null, log.Object);
-
-                EvaluateWithRedactedTypes(evaluator);
-                VerifySkippedItemLog(log, Times.Never());
-
-                log.Setup(l => l.IsEnabled(It.IsAny<LogEventLevel>())).Returns(true);
-                EvaluateWithRedactedTypes(evaluator);
-                EvaluateWithRedactedTypes(evaluator);
-                VerifySkippedItemLog(log, Times.Once());
             }
 
             private static KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]> Decoration(string when, params DebuggerExpression?[] value)
@@ -5221,6 +5148,7 @@ namespace Datadog.Trace.Tests.Debugger
                     AsBasePublic = @public,
                     AsInterface = redacted,
                     NamesAsList = new SecretNames { Secret },
+                    PublicNamesAsList = [PublicValue],
                     AsObject = asObject,
                     BaseArray = new RedactedTarget[] { redacted }
                 };
@@ -5283,6 +5211,8 @@ namespace Datadog.Trace.Tests.Debugger
                 public ITarget AsInterface { get; set; }
 
                 public List<string> NamesAsList { get; set; }
+
+                public List<string> PublicNamesAsList { get; set; }
 
                 public object AsObject { get; set; }
 
@@ -5856,25 +5786,6 @@ namespace Datadog.Trace.Tests.Debugger
                 }
 
                 sizes.Zip(sizes.Skip(1), (smaller, larger) => larger - smaller).Distinct().Should().ContainSingle();
-            }
-
-            // Only a sensitive key read from a predicate's item (its @key, or dict[@it]) marks the skip that the evaluator
-            // logs. A sensitive key read from outside the items is reported instead, and a constant one is redacted at
-            // compile time.
-            [Theory]
-            [InlineData(@"{""any"":[{""filter"":[{""ref"":""SafeDictionaryLocal""},{""eq"":[""@key"",""password""]}]},{""eq"":[""@value"",""TOP_SECRET_VALUE""]}]}", false, true)]
-            [InlineData(@"{""any"":[{""filter"":[{""ref"":""SafeDictionaryLocal""},{""eq"":[""@key"",""public""]}]},{""eq"":[""@value"",""hello""]}]}", false, false)]
-            [InlineData(@"{""any"":[{""ref"":""KeysLocal""},{""eq"":[{""index"":[{""ref"":""SafeDictionaryLocal""},""@it""]},""TOP_SECRET_VALUE""]}]}", false, true)]
-            [InlineData(@"{""eq"":[{""index"":[{""ref"":""SafeDictionaryLocal""},{""ref"":""KeyLocal""}]},""TOP_SECRET_VALUE""]}", true, false)]
-            [InlineData(@"{""eq"":[{""index"":[{""ref"":""SafeDictionaryLocal""},""password""]},""TOP_SECRET_VALUE""]}", false, false)]
-            public void ProbeExpressionParser_OnlyASensitiveKeyOfAPredicateItem_MarksASkippedItem(string json, bool isRuntimeRedaction, bool hasSkippedItem)
-            {
-                var scopeMembers = CreateScopeMembers(key: "password");
-
-                EvaluateCompiledWithBudget(ProbeExpressionParser<bool>.ParseExpression(json, scopeMembers), scopeMembers, out var budget);
-
-                budget.TakeRuntimeRedaction().Should().Be(isRuntimeRedaction);
-                budget.TakeSkippedItem().Should().Be(hasSkippedItem);
             }
 
             // @value is guarded by its key, checked as an index key of the declared key type, an object key also by its

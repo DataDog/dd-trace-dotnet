@@ -259,7 +259,7 @@ internal sealed class ProbeExpressionEvaluator
             result.EvaluationBudget.Pause();
         }
 
-        LogSkippedItem(ref result.EvaluationBudget);
+        LogSkippedItem(in result.EvaluationBudget);
         return result;
     }
 
@@ -289,7 +289,7 @@ internal sealed class ProbeExpressionEvaluator
 
         result.EvaluationBudget.Resume();
         EvaluateCaptureExpressionsCore(ref result, scopeMembers, compiledExpressions, CaptureExpressions);
-        LogSkippedItem(ref result.EvaluationBudget);
+        LogSkippedItem(in result.EvaluationBudget);
     }
 
     private ProbeExpressionsCacheEntry GetCacheEntry(MethodScopeMembers scopeMembers)
@@ -878,14 +878,11 @@ internal sealed class ProbeExpressionEvaluator
     }
 
     // A predicate skips a redacted item without reporting it, so a condition over the collection can quietly never match.
-    // The flag is read after the expressions and again after the capture expressions, which also covers an expression
-    // that threw after the skip. The line must name only the probe, never the item's value, key or type. It is marked as
-    // logged only while Information is enabled, so it still shows up after the log level is raised, as a tracer flare
-    // does. A log rate limit (DD_TRACE_LOGGING_RATE, off by default) applies to this call site for every probe, so it can
-    // drop one probe's line for good.
-    private void LogSkippedItem(ref EvaluationBudget budget)
+    // The line must name only the probe, never the item's value, key or type. A log rate limit (DD_TRACE_LOGGING_RATE,
+    // off by default) applies to this call site for every probe, so it can drop one probe's line for good.
+    private void LogSkippedItem(in EvaluationBudget budget)
     {
-        if (!budget.TakeSkippedItem() || _skippedItemLogged != 0 || !_log.IsEnabled(LogEventLevel.Information))
+        if (!budget.HasSkippedItem || _skippedItemLogged != 0)
         {
             return;
         }

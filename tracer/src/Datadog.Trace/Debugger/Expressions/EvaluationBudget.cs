@@ -29,8 +29,7 @@ internal struct EvaluationBudget
     // expression already receives the budget by reference.
     private bool _hasRuntimeRedaction;
 
-    // Set only when a predicate rejects an item because a check of its block redacted a value, so a probe that redacts
-    // nothing pays no store.
+    // Set when a predicate skips an item because a check of its block redacted a value.
     private bool _hasSkippedItem;
 
     private EvaluationBudget(long deadlineTimestamp, int budgetMilliseconds)
@@ -54,6 +53,8 @@ internal struct EvaluationBudget
     internal readonly bool IsPaused => _state == EvaluationBudgetState.Paused;
 
     internal readonly bool TimedOut => _state == EvaluationBudgetState.TimedOut;
+
+    internal readonly bool HasSkippedItem => _hasSkippedItem;
 
     internal static EvaluationBudget Create(int maxEvaluationTimeInMilliseconds)
     {
@@ -200,17 +201,6 @@ internal struct EvaluationBudget
         }
 
         _hasRuntimeRedaction = false;
-        return true;
-    }
-
-    internal bool TakeSkippedItem()
-    {
-        if (!_hasSkippedItem)
-        {
-            return false;
-        }
-
-        _hasSkippedItem = false;
         return true;
     }
 
