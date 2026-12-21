@@ -1,3 +1,4 @@
+#requires -Version 7.5
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory = $true)]
@@ -20,13 +21,32 @@ param(
     [ValidateRange(1, 3600)]
     [int] $SnapshotIntervalSeconds = 10,
 
+    [ValidateRange(1, 39)] [int] $Param = 7,
+    [ValidateRange(1, [int]::MaxValue)] [int] $Scale,
+    [ValidateRange(0, [int]::MaxValue)] [int] $Seed = 0,
+    [ValidatePattern('^[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*$')] [string] $Shape,
+    [ValidateSet('Forced', 'Live')] [string] $Policy = 'Forced',
+    [ValidateSet('Disabled', 'Histogram', 'Walk')] [string] $Mode = 'Walk',
+    [string] $Profile = 'Default',
+    [ValidateSet('Workstation', 'Server')] [string] $Gc = 'Server',
+    [ValidateSet('On', 'Off')] [string] $Background = 'On',
+    [ValidateSet(0, 2, 4)] [int] $HeapCount = 0,
+    [ValidateSet(0, 256, 512, 1024, 2048)] [int] $ManagedLimitMiB = 0,
+    [ValidateRange(0, 3600)] [int] $WarmupSeconds = 0,
+    [ValidateSet('B0', 'B0m', 'P', 'C')] [string] $Variant,
+    [ValidatePattern('^W([0-9]|1[0-5])$')] [string] $Workload,
+    [ValidatePattern('^[a-f0-9]{32}$')] [string] $BlockId,
+
     [string] $OutputRoot,
 
+    [Alias('BinaryPath')]
     [string] $ProfilerPath,
 
     [string] $ApplicationPath,
 
     [switch] $OpenDashboard,
+
+    [switch] $Prepare,
 
     [switch] $RemoveLabel,
 
@@ -36,6 +56,9 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot/Workload.ps1"
+. "$PSScriptRoot/Producers.ps1"
+. "$PSScriptRoot/Pairing.ps1"
 
 foreach ($argument in @($RemainingArguments | Where-Object { $null -ne $_ }))
 {
@@ -63,7 +86,7 @@ function Get-ManagedMetrics
     {
         foreach ($property in $entry.PSObject.Properties)
         {
-            $result[$property.Name] = [double]$property.Value
+            if ($null -ne $property.Value) { $result[$property.Name] = [double]$property.Value }
         }
     }
 
@@ -72,7 +95,7 @@ function Get-ManagedMetrics
 
 function Get-NativeDumpRecords
 {
-    param([string] $LogDirectory)
+    param([string] $LogDirectory, [string] $Mode)
 
     $heapPattern = 'Reference chain benchmark heap: duration_ms=(?<duration>\d+), objects=(?<objects>\d+), bytes=(?<bytes>\d+)'
     $traversalPattern = 'Reference chain benchmark traversal: duration_ms=(?<duration>\d+), roots=(?<roots>\d+), objects=(?<objects>\d+), stack_capacity=(?<stack>\d+), faults=(?<faults>\d+), stop_reason=(?<stop>[^,]+), visited_peak_entries=(?<peak>\d+), visited_bytes=(?<visited>\d+), visited_buckets=(?<buckets>\d+), visited_grows=(?<grows>\d+), edges=(?<edges>\d+), first_visit_refs=(?<firstVisitRefs>\d+), revisit_refs=(?<revisitRefs>\d+), get_class_first_visit=(?<getClassFirst>\d+), get_class_revisit=(?<getClassRevisit>\d+), raw_class_reads=(?<rawClassReads>\d+), tree_nodes=(?<treeNodes>\d+), visited_kind=(?<visitedKind>[^,]+), visited_pages=(?<visitedPages>\d+), visited_capacity_exceeded=(?<visitedCapacityExceeded>\d+)'
@@ -275,6 +298,34 @@ function Get-NativeDumpRecords
 
     $rootCategoryCount = 9
     $recordCounts = @($heap.Count, $traversal.Count, $lookupStats.Count, $treeFanout.Count, $sizeCalls.Count, $roots.Count, $observedRoots.Count, $rootDecisions.Count)
+    if (($recordCounts | Measure-Object -Sum).Sum -eq 0 -and !$rootWork.Count)
+    {
+        if ($lines -match 'Reference chain benchmark ') { throw 'Malformed benchmark records.' }
+        return
+    }
+    if ($Mode -eq 'Histogram' -and $heap.Count)
+    {
+        if ($traversal.Count -ne @($lines -match 'Reference chain benchmark traversal:').Count -or
+            $rootDecisions.Count -ne @($lines -match 'Reference chain benchmark root decisions:').Count -or
+            @($recordCounts | Where-Object { $_ -ne 0 -and $_ -ne $heap.Count }).Count -or
+            ($rootWork.Count -and $rootWork.Count -ne $heap.Count * $rootCategoryCount) -or
+            @($traversal | Where-Object { $_.Roots -or $_.Objects -or $_.Edges -or $_.Faults -or $_.StopReason -ne 'none' }).Count -or
+            @($rootDecisions | Where-Object TraversalCalls -ne 0).Count -or
+            @($rootWork | Where-Object { $_.Roots -or $_.Objects -or $_.Edges }).Count -or
+            @($roots | Where-Object { $_.PSObject.Properties.Value -gt 0 }).Count)
+        {
+            throw 'Incomplete or nonzero traversal in histogram-only control.'
+        }
+        for ($index = 0; $index -lt $heap.Count; $index++)
+        {
+            [pscustomobject]@{
+                Dump = $index + 1; Phase = $(if (!$index) { 'cold' } else { 'warm' })
+                HeapDumpDurationMs = $heap[$index].DurationMs
+                HeapObjects = $heap[$index].Objects; HeapBytes = $heap[$index].Bytes
+            }
+        }
+        return
+    }
     if (@($recordCounts | Select-Object -Unique).Count -ne 1 -or $heap.Count -eq 0)
     {
         throw "Incomplete benchmark records: heap=$($heap.Count), traversal=$($traversal.Count), lookupStats=$($lookupStats.Count), treeFanout=$($treeFanout.Count), sizeCalls=$($sizeCalls.Count), roots=$($roots.Count), observedRoots=$($observedRoots.Count), rootDecisions=$($rootDecisions.Count)."
@@ -433,15 +484,15 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,t
 <script>
 const data=__DATA__;
 const colors=['#65a7ff','#ba8cff','#57d39b','#ffb454','#ff6b76'];
-const median=v=>{const a=[...v].filter(Number.isFinite).sort((x,y)=>x-y);if(!a.length)return 0;const m=Math.floor(a.length/2);return a.length%2?a[m]:(a[m-1]+a[m])/2};
-const integer=new Intl.NumberFormat();const decimal=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
+const median=v=>{const a=[...v].filter(Number.isFinite).sort((x,y)=>x-y);if(!a.length)return NaN;const m=Math.floor(a.length/2);return a.length%2?a[m]:(a[m-1]+a[m])/2};
+const integer={format:v=>fmt(v)};const decimal={format:v=>fmt(v,2)};
 const runs=data.Runs.map(r=>({run:r.Run,wallTimeMs:r.WallTimeMs,cpuTimeMs:r.CpuTimeMs,averageCpuPercent:r.AverageCpuPercent,privateBytes:r.PrivateBytes,gcPauseTimeMs:r.GcPauseTimeMs,dumps:r.Dumps.map(d=>({dump:d.Dump,phase:d.Phase,heapDumpDurationMs:d.HeapDumpDurationMs,heapObjects:d.HeapObjects,heapBytes:d.HeapBytes,traversalDurationMs:d.TraversalDurationMs,traversalRoots:d.TraversalRoots,observedRoots:d.ObservedRoots,traversalObjects:d.TraversalObjects,traversalEdges:d.TraversalEdges,traversalAmplification:d.TraversalAmplification,treeNodes:d.TreeNodes,objectsPerMs:d.ObjectsPerMs,stackCapacity:d.StackCapacity,faults:d.Faults,stopReason:d.StopReason,visitedPeakEntries:d.VisitedPeakEntries,visitedBytes:d.VisitedBytes,visitedBuckets:d.VisitedBuckets,visitedGrows:d.VisitedGrows,totalSizeCalls:d.TotalSizeCalls,getClassCalls:d.GetClassFromObjectFirstVisitCalls+d.GetClassFromObjectRevisitCalls,duplicateRoots:d.DuplicateRootAddresses}))}));
 const dumps=runs.flatMap(r=>r.dumps.map(d=>({...d,run:r.run,label:`R${r.run}/D${d.dump}`})));
-const fmt=(v,d=0)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:d}).format(v);
+const fmt=(v,d=0)=>Number.isFinite(v)?new Intl.NumberFormat(undefined,{maximumFractionDigits:d}).format(v):'n/a';
 document.getElementById('title').textContent=`Reference-chain benchmark: ${data.Label}`;
-document.getElementById('subtitle').textContent=`${data.Configuration.Configuration}-${data.Configuration.Architecture}, ${data.Configuration.Framework}, Server GC • ${runs.length} process run(s), ${dumps.length} heap dump(s)`;
+document.getElementById('subtitle').textContent=`${data.Validity} • ${data.Configuration.Policy}/${data.Configuration.Mode} • requested ${data.Configuration.Gc} GC • ${runs.length} process run(s), ${dumps.length} heap dump(s)`;
 const cards=[
- ['Median wall time',`${fmt(median(runs.map(x=>x.wallTimeMs))/1000,2)} s`],
+ ['Fixed-work wall time',`${fmt(median(runs.map(x=>x.wallTimeMs))/1000,2)} s`],
  ['Median CPU time',`${fmt(median(runs.map(x=>x.cpuTimeMs))/1000,2)} s`],
  ['Average CPU usage',`${fmt(median(runs.map(x=>x.averageCpuPercent)),1)}%`],
  ['Private memory',`${fmt(median(runs.map(x=>x.privateBytes))/1048576,1)} MiB`],
@@ -460,6 +511,8 @@ const cards=[
 ];
 document.getElementById('cards').innerHTML=cards.map(x=>`<div class="card"><div class="label">${x[0]}</div><div class="value">${x[1]}</div></div>`).join('');
 function chart(id,labels,series,valueFormat){
+ series=series.filter(s=>s.values.length&&s.values.every(Number.isFinite));
+ if(!series.length){document.getElementById(id).textContent='n/a';return;}
  const w=900,h=270,p={l:62,r:18,t:18,b:42};const values=series.flatMap(s=>s.values);const max=Math.max(...values,1)*1.08;const x=i=>p.l+(labels.length===1?(w-p.l-p.r)/2:i*(w-p.l-p.r)/(labels.length-1));const y=v=>h-p.b-v*(h-p.t-p.b)/max;
  let svg=`<svg viewBox="0 0 ${w} ${h}" role="img">`;
  for(let i=0;i<=4;i++){const yy=p.t+i*(h-p.t-p.b)/4;const value=max*(1-i/4);svg+=`<line x1="${p.l}" y1="${yy}" x2="${w-p.r}" y2="${yy}" stroke="#2b3547"/><text x="${p.l-8}" y="${yy+4}" text-anchor="end" fill="#9aa8bc" font-size="11">${valueFormat(value)}</text>`}
@@ -468,7 +521,7 @@ function chart(id,labels,series,valueFormat){
  svg+=`<div class="legend">${series.map((s,i)=>`<span><i class="dot" style="background:${colors[i]}"></i>${s.name}</span>`).join('')}</div>`;document.getElementById(id).innerHTML=svg;
 }
 chart('processChart',runs.map(x=>`Run ${x.run}`),[
- {name:'Wall time (s)',values:runs.map(x=>x.wallTimeMs/1000)},
+ {name:'Fixed work (s)',values:runs.map(x=>x.wallTimeMs===null?null:x.wallTimeMs/1000)},
  {name:'CPU time (s)',values:runs.map(x=>x.cpuTimeMs/1000)}
 ],v=>fmt(v,1));
 chart('durationChart',dumps.map(x=>x.label),[
@@ -486,9 +539,9 @@ chart('rootsChart',dumps.map(x=>x.label),[
 const columns=[
  ['Dump',x=>x.label],['Phase',x=>x.phase],['Heap ms',x=>integer.format(x.heapDumpDurationMs)],['Traversal ms',x=>integer.format(x.traversalDurationMs)],
  ['Survivors',x=>integer.format(x.heapObjects)],['Observed roots',x=>integer.format(x.observedRoots)],['Traversed roots',x=>integer.format(x.traversalRoots)],['Traversed',x=>integer.format(x.traversalObjects)],['Edges',x=>integer.format(x.traversalEdges)],
- ['Visited MiB',x=>fmt(x.visitedBytes/1048576,1)],['Size calls',x=>integer.format(x.totalSizeCalls)],['Class calls',x=>integer.format(x.getClassCalls)],['Faults',x=>integer.format(x.faults)],['Stop',x=>x.stopReason]
+ ['Visited MiB',x=>fmt(x.visitedBytes/1048576,1)],['Size calls',x=>integer.format(x.totalSizeCalls)],['Class calls',x=>integer.format(x.getClassCalls)],['Faults',x=>integer.format(x.faults)],['Stop',x=>x.stopReason??'']
 ];
-document.getElementById('details').innerHTML=`<thead><tr>${columns.map(c=>`<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${dumps.map(x=>`<tr>${columns.map((c,i)=>`<td class="${i>8&&(x.faults||x.stopReason!=='none')?'bad':''}">${c[1](x)}</td>`).join('')}</tr>`).join('')}</tbody>`;
+document.getElementById('details').innerHTML=`<thead><tr>${columns.map(c=>`<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${dumps.map(x=>`<tr>${columns.map((c,i)=>`<td class="${i>8&&(x.faults||(x.stopReason&&x.stopReason!=='none'))?'bad':''}">${c[1](x)}</td>`).join('')}</tr>`).join('')}</tbody>`;
 document.getElementById('footer').textContent=`Commit ${data.Commit} • Profiler ${data.ProfilerSha256.substring(0,12)} • Generated ${data.CreatedUtc}`;
 </script></body></html>
 '@
@@ -511,8 +564,10 @@ if ([string]::IsNullOrWhiteSpace($Label) -or
 }
 
 $labelDirectory = Join-Path $OutputRoot $Label
+if ($Prepare -and ($BlockId -or $RemoveLabel -or $Param -lt 25)) { throw 'Prepare new workloads separately, before reservation.' }
 if ($RemoveLabel)
 {
+    if ($BlockId -or $Label -like 'rc-m1-*') { throw 'Cannot remove trial labels.' }
     if (-not (Test-Path -LiteralPath $labelDirectory -PathType Container))
     {
         throw "Label '$Label' does not exist at '$labelDirectory'."
@@ -521,6 +576,112 @@ if ($RemoveLabel)
     Remove-Item -LiteralPath $labelDirectory -Recurse -Force
     Write-Host "Removed label '$Label': $labelDirectory"
     return
+}
+
+$gateLabel = $null
+$controls = $false
+if ($BlockId)
+{
+    if (!$Variant -or !$Workload -or !$Scale -or
+        $Label -cne "rc-m0-$Variant-$Workload-$Scale-$Profile-$Seed-$BlockId")
+    {
+        throw 'Expected a matching laptop driver invocation.'
+    }
+    Assert-Reservation @(Read-Reservation $BlockId -PhasesOnly) $BlockId $Label $Seed -Launching
+    $gateLabel = $Label
+    $Label = $Label -creplace '^rc-m0-', 'rc-m1-'
+    $labelDirectory = Join-Path $OutputRoot $Label
+    if ($Profile -cin 'PinnedA_Server_On_0_0_250_Forced_Walk', 'PinnedB_Server_On_0_0_250_Forced_Walk')
+    {
+        # The pre-migration series must use the original script, sample and
+        # profiler from the same clean, separately prepared B0 worktree.
+        if ($Workload -cne 'W0' -or $Scale -ne 1 -or $DurationSeconds -ne 250 -or $WarmupSeconds -ne 1)
+        {
+            throw 'Pinned controls require untouched W0 and five 50-second processes.'
+        }
+        $b0 = (& git -C (Split-Path -Parent $ProfilerPath) rev-parse --show-toplevel).Trim()
+        $revision = (& git -C $b0 rev-parse HEAD).Trim()
+        $pinned = Join-Path $b0 'profiler/build/ReferenceChain/run.ps1'
+        $bin = Join-Path $b0 'artifacts/profiler-build/bin/Release-x64/profiler/src'
+        $app = Join-Path $bin 'Demos/Samples.Computer01/net10.0/Samples.Computer01'
+        if ($revision -cne 'd89223ca76cb0e83f0e6f5d7dc04b1a330fd6c36' -or
+            [IO.Path]::GetFullPath($ProfilerPath) -ne [IO.Path]::GetFullPath((Join-Path $bin 'ProfilerEngine/Datadog.Profiler.Native.Windows/Datadog.Profiler.Native.dll')))
+        {
+            throw 'Expected the pinned B0 build.'
+        }
+        & git -C $b0 diff --quiet HEAD --
+        if ($LASTEXITCODE) { throw 'Expected a clean B0 checkout.' }
+        $manifest = @{
+            GateLabel = $gateLabel; ReservationId = $BlockId; Commit = $revision
+            RunnerSha256 = (Get-FileHash -LiteralPath $pinned).Hash
+            ProcessSha256 = (Get-FileHash -LiteralPath "$app.exe").Hash
+            ApplicationSha256 = (Get-FileHash -LiteralPath "$app.dll").Hash
+            RuntimeConfigSha256 = (Get-FileHash -LiteralPath "$app.runtimeconfig.json").Hash
+            ProfilerSha256 = (Get-FileHash -LiteralPath $ProfilerPath).Hash
+        }
+        Assert-PinnedConfig "$app.runtimeconfig.json"
+        Invoke-PinnedRunner $pinned $Label $OutputRoot
+        $manifest.EffectiveSettings = @(Get-PinnedSettings $labelDirectory "$app.runtimeconfig.json")
+        $manifest.Validity = 'descriptive-only'
+        $manifest.Reason = 'Original sample cannot attest heap count or managed limit. Check complete gate trace separately.'
+        $manifest | ConvertTo-Json | Out-File -LiteralPath "$labelDirectory/pinned.json" -NoClobber
+        $record = Get-Content -LiteralPath "$labelDirectory/results.json" -Raw | ConvertFrom-Json
+        if ($record.SchemaVersion -ne 4 -or $record.Runs.Count -ne 5 -or $record.Commit -cne $revision -or
+            $record.ProfilerSha256 -cne $manifest.ProfilerSha256 -or $record.ApplicationSha256 -cne $manifest.ProcessSha256 -or
+            @($record.Runs | Where-Object { $_.WallTimeMs -lt 50000 -or $_.Dumps.Count -lt 3 }).Count)
+        {
+            throw 'Incomplete W0 recording.'
+        }
+        return
+    }
+    $RunCount = 1
+    $Param = if ($Workload -eq 'W0') { 7 } else { 24 + [int]$Workload.Substring(1) }
+    if ($Profile.Length -gt 48 -or
+        $Profile -cnotmatch '^(Default|D|G1|L1|S1)_(Server|Workstation|S|W)_(On|Off)_(0|2|4)_(0|256|512|1024|2048)_(\d+)_(Forced|Live)_(Disabled|Histogram|Walk|Controls)(?:_([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*))?$' -or
+        [int]$Matches[6] -ne $DurationSeconds)
+    {
+        throw 'Invalid or mismatched reservation profile.'
+    }
+    $Profile = if ($Matches[1] -eq 'D') { 'Default' } else { $Matches[1] }
+    $Gc = if ($Matches[2].StartsWith('S')) { 'Server' } else { 'Workstation' }
+    $Background, $HeapCount, $ManagedLimitMiB, $Policy = $Matches[3,4,5,7]
+    if ($Matches[9]) { $Shape = $Matches[9].Replace('_', '-') }
+    $controls = $Matches[8] -eq 'Controls'
+    if ($controls -and $Variant -eq 'B0m') { throw 'Cost controls need exactly B0, P and C.' }
+    $Mode = if ($controls) { @{ B0 = 'Disabled'; P = 'Histogram'; C = 'Walk' }[$Variant] } else { $Matches[8] }
+}
+elseif ($Workload -or $Variant) { throw 'Workload and Variant are reserved for the laptop driver.' }
+if ($Profile -cnotin 'Default', 'G1', 'L1', 'S1' -or ($HeapCount -and $Gc -ne 'Server') -or
+    ($Profile -ne 'G1' -and $HeapCount) -or ($Profile -ne 'L1' -and $ManagedLimitMiB) -or
+    ($Profile -eq 'G1' -and !(($Param -eq 36 -and $Scale -eq 100000) -or ($Param -eq 32 -and $Scale -eq 1000000))) -or
+    ($Profile -eq 'L1' -and (!$Scale -or $Param -notin 33, 34, 36 -or ($Param -eq 36 -and $Scale -ne 100000))) -or
+    ($Profile -eq 'S1' -and ($Param -notin 33, 34 -or $DurationSeconds -ne $(if ($BlockId) { 14400 } else { 900 }))))
+{
+    throw 'Unsupported GC, limit, duration or workload/profile pairing.'
+}
+if ($Param -lt 25 -and ($Shape -or (!$BlockId -and $Scale))) { throw 'Legacy shapes cannot be scaled.' }
+if ($Param -ge 25)
+{
+    # Match the sample defaults explicitly so missing flags never mean
+    # "accept any effective shape" in a marker or comparison.
+    if (!$Shape)
+    {
+        $Shape = @(
+            'same-1', 'equal-1', 'closed-32-2', 'first-32-2', 'owners', 'middle', 'single', 'ordered-64',
+            'low', 'leak', 'disjoint', 'cache', 'buffers-1024', 'sparse', 'packed'
+        )[$Param - 25]
+    }
+    if (!$Scale) { $Scale = if ($Param -eq 37) { 1 } else { 128 } }
+}
+if ($Profile -eq 'S1') { $RunCount = 1 }
+$settings = [ordered]@{
+    Configuration = $Configuration; Architecture = $Architecture; Framework = $Framework
+    Param = $Param; Scale = $Scale; Seed = $Seed; Shape = $Shape; Profile = $Profile
+    Gc = $Gc; Background = $Background; HeapCount = $HeapCount; ManagedLimitBytes = [long]$ManagedLimitMiB * 1MB
+    Policy = $Policy; Mode = $Mode; Controls = $controls
+    SnapshotIntervalSeconds = $(if ($Policy -eq 'Forced') { $SnapshotIntervalSeconds })
+    WalkLimitMs = $null; NativeLimitBytes = $null; WorkLimit = $null
+    RunCount = $RunCount; DurationSeconds = $DurationSeconds; WarmupSeconds = $WarmupSeconds
 }
 
 $configurationPlatform = "$Configuration-$Architecture"
@@ -545,7 +706,11 @@ if (Test-Path -LiteralPath $labelDirectory)
 {
     throw "Label '$Label' already exists at '$labelDirectory'. Choose a new label."
 }
-New-Item -ItemType Directory -Path $labelDirectory -Force | Out-Null
+$ProfilerPath = (Resolve-Path -LiteralPath $ProfilerPath).ProviderPath
+$ApplicationPath = (Resolve-Path -LiteralPath $ApplicationPath).ProviderPath
+$managedPath = [IO.Path]::ChangeExtension($ApplicationPath, '.dll')
+$runtimeConfig = [IO.Path]::ChangeExtension($ApplicationPath, '.runtimeconfig.json')
+if (!$Prepare) { New-Item -ItemType Directory -Path $labelDirectory | Out-Null }
 
 $environment = [ordered]@{
     "CORECLR_ENABLE_PROFILING" = "1"
@@ -559,14 +724,8 @@ $environment = [ordered]@{
     "COR_PROFILER_PATH_64" = $ProfilerPath
     "COR_PROFILER_PATH_32" = $ProfilerPath
     "COMPlus_EnableDiagnostics" = "1"
-    "DOTNET_gcServer" = "1"
-    "DOTNET_gcConcurrent" = "1"
     "DD_PROFILING_ENABLED" = "1"
     "DD_PROFILING_MANAGED_ACTIVATION_ENABLED" = "0"
-    "DD_PROFILING_HEAPSNAPSHOT_ENABLED" = "1"
-    "DD_INTERNAL_PROFILING_HEAPSNAPSHOT_SKIP_TRAVERSAL" = "0"
-    "DD_INTERNAL_PROFILING_HEAPSNAPSHOT_MEMORY_PRESSURE_THRESHOLD" = "0"
-    "DD_INTERNAL_PROFILING_TEST_HEAPSNAPSHOT_INTERVAL" = $SnapshotIntervalSeconds.ToString()
     "DD_INTERNAL_PROFILING_HEAPSNAPSHOT_REFERENCE_TREE_FORMAT" = "5"
     "DD_PROFILING_CPU_ENABLED" = "0"
     "DD_PROFILING_WALLTIME_ENABLED" = "0"
@@ -579,30 +738,30 @@ $environment = [ordered]@{
     "DD_THREAD_LIFETIME_ENABLED" = "0"
     "DD_TRACE_ENABLED" = "0"
     "DD_TRACE_DEBUG" = "1"
-    "DD_INTERNAL_USE_DEVELOPMENT_CONFIGURATION" = "true"
     "DD_PROFILING_UPLOAD_PERIOD" = "5"
     "DD_SERVICE" = "dd-dotnet-reference-chain-benchmark"
 }
 
-$dynamicEnvironmentNames = @("DD_TRACE_LOG_DIRECTORY", "DD_INTERNAL_PROFILING_OUTPUT_DIR", "DD_PROFILING_METRICS_FILEPATH")
-$previousEnvironment = @{}
-foreach ($name in @($environment.Keys) + $dynamicEnvironmentNames)
-{
-    $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
-}
-
 $commit = (& git -C $repoRoot rev-parse HEAD).Trim()
-$profilerHash = (Get-FileHash -LiteralPath $ProfilerPath -Algorithm SHA256).Hash
-$applicationHash = (Get-FileHash -LiteralPath $ApplicationPath -Algorithm SHA256).Hash
-$runs = @()
-
+$resultsPath = Join-Path $labelDirectory "results.json"
+$results = [ordered]@{
+    SchemaVersion = 5; Label = $Label; CreatedUtc = [DateTime]::UtcNow.ToString("O")
+    Commit = $commit; Configuration = $settings; Runs = @()
+    ReservationId = $BlockId; GateLabel = $gateLabel; Validity = 'interrupted'
+    Reason = 'Incomplete process'; TimerFrequencyHz = [Diagnostics.Stopwatch]::Frequency
+    MemorySampling = 'Private bytes sampled at 1 s; process peak working set at last poll'
+}
 try
 {
-    foreach ($name in $environment.Keys)
-    {
-        [Environment]::SetEnvironmentVariable($name, $environment[$name], "Process")
-    }
-
+    $results.ProfilerSha256 = (Get-FileHash -LiteralPath $ProfilerPath).Hash
+    $results.ProcessSha256 = (Get-FileHash -LiteralPath $ApplicationPath).Hash
+    $results.ApplicationSha256 = (Get-FileHash -LiteralPath $managedPath).Hash
+    $results.RuntimeConfigSha256 = (Get-FileHash -LiteralPath $runtimeConfig).Hash
+    $results.DriverSha256 = (Get-FileHash -LiteralPath $PSCommandPath).Hash
+    $results.WorkloadDriverSha256 = (Get-FileHash -LiteralPath "$PSScriptRoot/Workload.ps1").Hash
+    $results.ProducerCheckSha256 = (Get-FileHash -LiteralPath "$PSScriptRoot/Producers.ps1").Hash
+    $results.ProducerId = Assert-Producers $ApplicationPath $ProfilerPath $settings $results $OutputRoot -Prepare:$Prepare -Reserved:([bool]$BlockId)
+    if ($Prepare) { Write-Host "Producer preflight: $($results.ProducerId)"; return }
     for ($run = 1; $run -le $RunCount; $run++)
     {
         $runDirectory = Join-Path $labelDirectory ("run-{0:D2}" -f $run)
@@ -610,144 +769,85 @@ try
         $profileDirectory = Join-Path $runDirectory "pprof"
         New-Item -ItemType Directory -Path $logDirectory, $profileDirectory -Force | Out-Null
 
-        $metricsPath = Join-Path $runDirectory "metrics.json"
-        [Environment]::SetEnvironmentVariable("DD_TRACE_LOG_DIRECTORY", $logDirectory, "Process")
-        [Environment]::SetEnvironmentVariable("DD_INTERNAL_PROFILING_OUTPUT_DIR", $profileDirectory, "Process")
-        [Environment]::SetEnvironmentVariable("DD_PROFILING_METRICS_FILEPATH", $metricsPath, "Process")
-
-        Write-Host "[$run/$RunCount] Running Computer01 reference-chain scenario 7..."
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        $process = Start-Process `
-            -FilePath $ApplicationPath `
-            -ArgumentList @("--scenario", "31", "--param", "7", "--timeout", $DurationSeconds.ToString()) `
-            -WorkingDirectory (Split-Path -Parent $ApplicationPath) `
-            -NoNewWindow `
-            -Wait `
-            -PassThru `
-            -RedirectStandardOutput (Join-Path $runDirectory "stdout.log") `
-            -RedirectStandardError (Join-Path $runDirectory "stderr.log")
-        $timer.Stop()
-
-        if ($process.ExitCode -ne 0)
+        Write-Host "[$run/$RunCount] Computer01 reference-chain $Param, $Policy/$Mode..."
+        $start = New-WorkloadStartInfo $ApplicationPath $settings $environment $runDirectory
+        $row = Invoke-Workload $start $settings $runDirectory
+        $results.Runs += $row
+        $row.Run = $run
+        if ($row.ExitCode) { throw "Computer01 exited with $($row.ExitCode)." }
+        $metrics = Get-ManagedMetrics (Join-Path $runDirectory "Managed_metrics.json")
+        $row.PrivateBytes = $metrics['metric.runtime.process.private_bytes']
+        $row.GcPauseTimeMs = $metrics['metric.runtime.dotnet.gc.pause_time']
+        $evidence = Get-WorkEvidence $runDirectory $settings $row.ProcessElapsedMs
+        foreach ($key in $evidence.Keys) { $row[$key] = $evidence[$key] }
+        $row.CpuMsPerWorkUnit = if ($row.WallTimeMs -and $row.WorkUnits) { $row.CpuTimeMs / $row.WorkUnits }
+        if ($row.WindowElapsedMs -gt $row.ProcessElapsedMs) { $row.Issues += 'impossible-stream-duration' }
+        $row.Dumps = @(Get-NativeDumpRecords $logDirectory $Mode)
+        if ($Mode -eq 'Disabled' -and $row.Dumps.Count) { throw 'Unexpected disabled-mode dump.' }
+        $row.CompletedDumps = if (Test-SnapshotWindow $row $settings) { $row.Dumps.Count }
+        if ($null -eq $row.CompletedDumps) { $row.Issues += 'snapshot-monitoring-unverified' }
+        if ($Policy -eq 'Forced' -and $Mode -ne 'Disabled' -and $row.CompletedDumps -lt 3) { $row.Issues += 'forced-target-missed' }
+        if ($Mode -eq 'Walk' -and @($row.Dumps | Where-Object { $_.Faults -or $_.StopReason -ne 'none' }).Count)
         {
-            throw "Samples.Computer01 run $run failed with exit code $($process.ExitCode)."
+            $row.Issues += 'incomplete-walk'
         }
-
-        $managedMetricsPath = Join-Path $runDirectory "Managed_metrics.json"
-        $metrics = Get-ManagedMetrics -Path $managedMetricsPath
-        $cpuTimeMs = if ($metrics.ContainsKey("metric.runtime.process.processor_time"))
-        {
-            $metrics["metric.runtime.process.processor_time"]
-        }
-        else
-        {
-            try { $process.TotalProcessorTime.TotalMilliseconds } catch { 0 }
-        }
-
-        $wallTimeMs = $timer.Elapsed.TotalMilliseconds
-        $averageCpuPercent = if ($wallTimeMs -eq 0) { 0 } else { ($cpuTimeMs / $wallTimeMs) * 100 }
-        $dumps = @(Get-NativeDumpRecords -LogDirectory $logDirectory)
-
-        $runs += [pscustomobject][ordered]@{
-            Run = $run
-            WallTimeMs = [Math]::Round($wallTimeMs, 2)
-            CpuTimeMs = [Math]::Round($cpuTimeMs, 2)
-            AverageCpuPercent = [Math]::Round($averageCpuPercent, 2)
-            PrivateBytes = $(if ($metrics.ContainsKey("metric.runtime.process.private_bytes")) { $metrics["metric.runtime.process.private_bytes"] } else { 0 })
-            GcPauseTimeMs = $(if ($metrics.ContainsKey("metric.runtime.dotnet.gc.pause_time")) { $metrics["metric.runtime.dotnet.gc.pause_time"] } else { 0 })
-            Dumps = $dumps
-        }
+        if ($row.ProcessElapsedMs -lt 1000 * ($WarmupSeconds + $DurationSeconds)) { $row.Issues += 'short-window' }
+        if ($Profile -eq 'S1' -and $BlockId -and $row.Checkpoints.Count -ne 4) { $row.Issues += 'missing-hour' }
+        if ($BlockId -and $row.Issues.Count) { throw "Unverified workload: $($row.Issues -join ', ')." }
     }
+    $results.Validity = if ($BlockId) { 'pending-release' } else { 'exploratory' }
+    $results.Reason = if ($BlockId) { 'Requires final reservation trace and all peers' } else { 'No reservation' }
+}
+catch
+{
+    $results.Reason = $_.Exception.Message
+    throw
 }
 finally
 {
-    foreach ($name in @($environment.Keys) + $dynamicEnvironmentNames)
-    {
-        [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name], "Process")
-    }
+    if (!$Prepare) { $results | ConvertTo-Json -Depth 16 | Set-Content -LiteralPath $resultsPath -Encoding UTF8 }
 }
 
-$results = [pscustomobject][ordered]@{
-    SchemaVersion = 4
-    Label = $Label
-    CreatedUtc = [DateTime]::UtcNow.ToString("O")
-    Commit = $commit
-    ProfilerSha256 = $profilerHash
-    ApplicationSha256 = $applicationHash
-    Configuration = [pscustomobject][ordered]@{
-        Configuration = $Configuration
-        Architecture = $Architecture
-        Framework = $Framework
-        Gc = "Server"
-        RunCount = $RunCount
-        DurationSeconds = $DurationSeconds
-        SnapshotIntervalSeconds = $SnapshotIntervalSeconds
-    }
-    Runs = $runs
-}
-
-$resultsPath = Join-Path $labelDirectory "results.json"
-$results | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $resultsPath -Encoding UTF8
-
-$flatRows = foreach ($run in $runs)
+$flatRows = foreach ($run in $results.Runs)
 {
-    foreach ($dump in $run.Dumps)
+    $records = $run.Dumps
+    if (!$records.Count) { $records = @(@{}) }
+    foreach ($record in $records)
     {
-        [pscustomobject][ordered]@{
+        # The histogram-only and no-dump rows have no traversal counters.
+        $dump = @{}
+        if ($record -is [pscustomobject])
+        {
+            foreach ($field in $record.PSObject.Properties) { $dump[$field.Name] = $field.Value }
+        }
+        $flat = [ordered]@{
             Run = $run.Run
+            ProcessElapsedMs = $run.ProcessElapsedMs
+            WorkUnits = $run.WorkUnits
+            WindowElapsedMs = $run.WindowElapsedMs
+            CompletedEpisodes = $run.CompletedEpisodes
+            InterruptedEpisodes = $run.InterruptedEpisodes
+            CompletedDumps = $run.CompletedDumps
             WallTimeMs = $run.WallTimeMs
             CpuTimeMs = $run.CpuTimeMs
             AverageCpuPercent = $run.AverageCpuPercent
             PrivateBytes = $run.PrivateBytes
             GcPauseTimeMs = $run.GcPauseTimeMs
-            Dump = $dump.Dump
-            Phase = $dump.Phase
-            HeapDumpDurationMs = $dump.HeapDumpDurationMs
-            TraversalDurationMs = $dump.TraversalDurationMs
-            HeapObjects = $dump.HeapObjects
-            HeapBytes = $dump.HeapBytes
-            TraversalRoots = $dump.TraversalRoots
-            ObservedRoots = $dump.ObservedRoots
-            TraversalObjects = $dump.TraversalObjects
-            TraversalEdges = $dump.TraversalEdges
-            TraversalAmplification = $dump.TraversalAmplification
-            TreeNodes = $dump.TreeNodes
-            VisitedKind = $dump.VisitedKind
-            VisitedBytes = $dump.VisitedBytes
-            VisitedPages = $dump.VisitedPages
-            VisitedCapacityExceeded = $dump.VisitedCapacityExceeded
-            TotalSizeCalls = $dump.TotalSizeCalls
-            FirstVisitScannableSizeCalls = $dump.FirstVisitScannableSizeCalls
-            FirstVisitLeafSizeCalls = $dump.FirstVisitLeafSizeCalls
-            RevisitSizeCalls = $dump.RevisitSizeCalls
-            GetClassFromObjectFirstVisitCalls = $dump.GetClassFromObjectFirstVisitCalls
-            GetClassFromObjectRevisitCalls = $dump.GetClassFromObjectRevisitCalls
-            RawMethodTableClassReads = $dump.RawMethodTableClassReads
-            ObjectHeaderChecks = $dump.ObjectHeaderChecks
-            InlineVtLookups = $dump.InlineVtLookups
-            InlineVtFound = $dump.InlineVtFound
-            InlineVtFoundPercent = $dump.InlineVtFoundPercent
-            InlineVtCacheHits = $dump.InlineVtCacheHits
-            InlineVtCacheMisses = $dump.InlineVtCacheMisses
-            InlineVtCacheHitPercent = $dump.InlineVtCacheHitPercent
-            TerminalStopEdgeSkips = $dump.TerminalStopEdgeSkips
-            VisitedLastPageHits = $dump.VisitedLastPageHits
-            VisitedPageIndexLookups = $dump.VisitedPageIndexLookups
-            VisitedPageIndexProbes = $dump.VisitedPageIndexProbes
-            VisitedLastPageHitPercent = $dump.VisitedLastPageHitPercent
-            VisitedPageIndexProbesPerLookup = $dump.VisitedPageIndexProbesPerLookup
-            TreeLeaves = $dump.TreeLeaves
-            TreeChildren1To4 = $dump.TreeChildren1To4
-            TreeChildren5To8 = $dump.TreeChildren5To8
-            TreeChildren9To16 = $dump.TreeChildren9To16
-            TreeChildren17Plus = $dump.TreeChildren17Plus
-            TreeMaxChildren = $dump.TreeMaxChildren
-            DuplicateRootAddresses = $dump.DuplicateRootAddresses
-            InteriorRootsSkipped = $dump.InteriorRootsSkipped
-            WeakRootsObserved = $dump.WeakRootsObserved
-            Faults = $dump.Faults
-            StopReason = $dump.StopReason
         }
+        foreach ($name in @(
+            'Dump', 'Phase', 'HeapDumpDurationMs', 'TraversalDurationMs', 'HeapObjects', 'HeapBytes',
+            'TraversalRoots', 'ObservedRoots', 'TraversalObjects', 'TraversalEdges', 'TraversalAmplification',
+            'TreeNodes', 'VisitedKind', 'VisitedBytes', 'VisitedPages', 'VisitedCapacityExceeded', 'TotalSizeCalls',
+            'FirstVisitScannableSizeCalls', 'FirstVisitLeafSizeCalls', 'RevisitSizeCalls',
+            'GetClassFromObjectFirstVisitCalls', 'GetClassFromObjectRevisitCalls', 'RawMethodTableClassReads',
+            'ObjectHeaderChecks', 'InlineVtLookups', 'InlineVtFound', 'InlineVtFoundPercent', 'InlineVtCacheHits',
+            'InlineVtCacheMisses', 'InlineVtCacheHitPercent', 'TerminalStopEdgeSkips', 'VisitedLastPageHits',
+            'VisitedPageIndexLookups', 'VisitedPageIndexProbes', 'VisitedLastPageHitPercent',
+            'VisitedPageIndexProbesPerLookup', 'TreeLeaves', 'TreeChildren1To4', 'TreeChildren5To8',
+            'TreeChildren9To16', 'TreeChildren17Plus', 'TreeMaxChildren', 'DuplicateRootAddresses',
+            'InteriorRootsSkipped', 'WeakRootsObserved', 'Faults', 'StopReason'
+        )) { $flat[$name] = $dump[$name] }
+        [pscustomobject]$flat
     }
 }
 $flatRows | Export-Csv -LiteralPath (Join-Path $labelDirectory "results.csv") -NoTypeInformation

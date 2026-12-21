@@ -116,6 +116,12 @@ $env:DD_ENV = "CI"
 $env:DD_DOTNET_TRACER_HOME = $monitoringHome
 $env:DD_TRACER_HOME = $monitoringHome
 
+# The tracer built from the branch under test reports the same version as the upcoming
+# release, so don't send its instrumentation telemetry: configuration keys that only exist
+# on the branch would look like they came from a released tracer. CI Visibility results
+# are still uploaded.
+$env:DD_INSTRUMENTATION_TELEMETRY_ENABLED = "false"
+
 # CI Visibility ships benchmark results to Datadog via the in-process tracer.
 # The ephemeral benchmarking VM does not run a Datadog Agent, so route directly
 # to intake via agentless mode. DD_API_KEY is forwarded from the GitLab job.
@@ -134,12 +140,11 @@ $arguments = @("-r") + $runtimes + @(
     "-m",
     "-f", $Filter,
     "--allCategories", $Category,
-    # We change this manually on benchmark methods from 200 ms to 500 ms on 
-    # less stable benchmarks with "[IterationTime(500)]"
-    "--iterationTime", "200",
-    "--launchCount", "5",
-    "--warmupCount", "10",
-    "--iterationCount", "10",
+    # One process draw is too noisy run-to-run; average over 3 launches.
+    "--launchCount", "3",
+    # The adaptive stop hits the 15-iteration floor on 97% of benchmarks;
+    # the cap only trims rare 100-iteration stragglers.
+    "--maxIterationCount", "20",
     "--buildTimeout", "3600",
     "--keepFiles",
     "--artifacts", $localArtifactsDir

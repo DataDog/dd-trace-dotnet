@@ -794,6 +794,8 @@ namespace Datadog.Trace.DuckTyping
                             continue;
                         }
 
+                        targetProperty = ResolveAccessorsOnDeclaringType(targetProperty, needsGetter: proxyProperty.CanRead, needsSetter: proxyProperty.CanWrite);
+
                         propertyBuilder = proxyTypeBuilder?.DefineProperty(proxyProperty.Name, PropertyAttributes.None, proxyProperty.PropertyType, null);
 
                         if (proxyProperty.CanRead)
@@ -1124,6 +1126,8 @@ namespace Datadog.Trace.DuckTyping
                             return DuckTypePropertyOrFieldNotFoundException.Create(proxyFieldInfo.Name, duckAttribute.Name, targetType);
                         }
 
+                        targetProperty = ResolveAccessorsOnDeclaringType(targetProperty, needsGetter: true, needsSetter: false);
+
                         // Check if the target property can be read
                         if (!targetProperty.CanRead)
                         {
@@ -1189,7 +1193,7 @@ namespace Datadog.Trace.DuckTyping
             // populated. Checked here so that it fails on the dry run too
             if (!containsFields && proxyDefinitionType.GetProperties().Length != 0)
             {
-                return DuckTypeDuckCopyStructDoesNotContainsAnyField.Create(proxyDefinitionType);
+                return DuckTypeDuckCopyStructDoesNotContainsAnyFieldException.Create(proxyDefinitionType);
             }
 
             return null;
@@ -1231,7 +1235,7 @@ namespace Datadog.Trace.DuckTyping
             return createProxyMethod.CreateDelegate(delegateType);
         }
 
-        private static DuckTypeDuckCopyStructDoesNotContainsAnyField? CreateStructCopyMethod(ModuleBuilder? moduleBuilder, Type proxyDefinitionType, Type proxyType, Type targetType, out Delegate? activator)
+        private static DuckTypeDuckCopyStructDoesNotContainsAnyFieldException? CreateStructCopyMethod(ModuleBuilder? moduleBuilder, Type proxyDefinitionType, Type proxyType, Type targetType, out Delegate? activator)
         {
             activator = null;
             ConstructorInfo ctor = proxyType.GetConstructors()[0];
@@ -1296,12 +1300,46 @@ namespace Datadog.Trace.DuckTyping
             // only runs after that succeeded. Kept as a defensive guard.
             if (!containsFields && proxyDefinitionType.GetProperties().Length != 0)
             {
-                return DuckTypeDuckCopyStructDoesNotContainsAnyField.Create(proxyDefinitionType);
+                return DuckTypeDuckCopyStructDoesNotContainsAnyFieldException.Create(proxyDefinitionType);
             }
 
             Type delegateType = typeof(CreateProxyInstance<>).MakeGenericType(proxyDefinitionType);
             activator = createStructMethod.CreateDelegate(delegateType);
             return null;
+        }
+
+        /// <summary>
+        /// A <see cref="PropertyInfo"/> reflected through a derived type omits the private accessors
+        /// of a property declared on a base type, so <c>public int Value { get; private set; }</c>
+        /// looks read-only. When an accessor we need is missing, re-resolve the property on its
+        /// declaring type, where those accessors are visible.
+        /// </summary>
+        private static PropertyInfo ResolveAccessorsOnDeclaringType(PropertyInfo targetProperty, bool needsGetter, bool needsSetter)
+        {
+            if ((!needsGetter || targetProperty.GetMethod is not null)
+             && (!needsSetter || targetProperty.SetMethod is not null))
+            {
+                return targetProperty;
+            }
+
+            var declaringType = targetProperty.DeclaringType;
+            if (declaringType is null || declaringType == targetProperty.ReflectedType)
+            {
+                return targetProperty;
+            }
+
+            // The metadata token identifies the same property definition regardless of the reflected type.
+            // Tokens are only unique per module, so DeclaredOnly keeps every candidate in declaringType's module.
+            const BindingFlags declaredOnly = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            foreach (var candidate in declaringType.GetProperties(declaredOnly))
+            {
+                if (candidate.MetadataToken == targetProperty.MetadataToken)
+                {
+                    return candidate;
+                }
+            }
+
+            return targetProperty;
         }
 
         private static PropertyInfo? GetTargetPropertyOrIndex(Type targetType, string propertyName, BindingFlags bindingFlags, PropertyInfo proxyPropertyInfo)

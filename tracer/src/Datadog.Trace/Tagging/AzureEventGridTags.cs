@@ -33,6 +33,9 @@ namespace Datadog.Trace.Tagging
         [Tag(Trace.Tags.MessagingOperation)]
         public string? MessagingOperation { get; set; }
 
+        [Tag(Trace.Tags.SamplingPrioritySource)]
+        public string? SamplingPrioritySource { get; set; }
+
         [Tag(Trace.Tags.MessagingDestinationName)]
         public string? MessagingDestinationName { get; set; }
 

@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Util;
 using Datadog.Trace.Util.Json;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -19,7 +20,11 @@ namespace Datadog.Trace.Iast.SensitiveData;
 
 internal sealed class JsonTokenizer : ITokenizer
 {
-    private const string SourceValueRegexString = @"(?i)bearer\s+[a-z0-9\._\-]+|token:[a-z0-9]{13}|gh[opsu]_[0-9a-zA-Z]{36}|ey[I-L][\w=-]+\.ey[I-L][\w=-]+(\.[\w.+\/=-]+)?|[\-]{5}BEGIN[a-z\s]+PRIVATE\sKEY[\-]{5}[^\-]+[\-]{5}END[a-z\s]+PRIVATE\sKEY|ssh-rsa\s*[a-z0-9\/\.+]{100,}";
+    [TestingAndPrivateOnly]
+    internal const string SourceValueRegexString =
+        @"(?i)bearer\s+[a-z0-9\._\-]+|token:[a-z0-9]{13}|gh[opsu]_[0-9a-zA-Z]{36}|"
+        + EvidenceRedactor.JwtRedactionRegex
+        + @"|[\-]{5}BEGIN[a-z\s]+PRIVATE\sKEY[\-]{5}[^\-]+[\-]{5}END[a-z\s]+PRIVATE\sKEY|ssh-rsa\s*[a-z0-9\/\.+]{100,}";
 
     private Regex _sourceValueRegex;
 
@@ -78,7 +83,8 @@ internal sealed class JsonTokenizer : ITokenizer
     private void RedactKey(string value, JsonTextReader reader, List<Range> ranges)
     {
         var readerValue = reader.Value?.ToString();
-        if (readerValue is null || !_sourceValueRegex.IsMatch(readerValue))
+        if (readerValue is null ||
+            (readerValue.Length <= EvidenceRedactor.MaxRedactionValueLength && !_sourceValueRegex.IsMatch(readerValue)))
         {
             return;
         }

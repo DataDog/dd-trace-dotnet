@@ -10,17 +10,6 @@
 #include <memory>
 
 
-IpcServer::IpcServer()
-{
-    _showMessages = false;
-    _pHandler = nullptr;
-    _stopRequested.store(false);
-    _pLogger = nullptr;
-    _hNamedPipe = nullptr;
-
-    _hInitializedEvent = ::CreateEvent(nullptr, true, false, nullptr);
-}
-
 IpcServer::~IpcServer()
 {
     Stop();

@@ -20,6 +20,7 @@ using Logger = Serilog.Log;
 
 partial class Build
 {
+    // Windows only: on Linux, the checks are read from profiler/.clang-tidy.
     const string ClangTidyChecks = "clang-analyzer-*,-clang-analyzer-osx*,-clang-analyzer-optin.osx*,-cppcoreguidelines-avoid-magic-numbers,-cppcoreguidelines-pro-type-vararg,-readability-braces-around-statements";
 
     AbsolutePath ProfilerDeployDirectory => ProfilerOutputDirectory / "DDProf-Deploy";
@@ -88,14 +89,14 @@ partial class Build
             EnsureExistingDirectory(NativeBuildDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target profiler-native-tests");
 
             if (IsAlpine)
             {
-                // On Alpine, we do not have permission to access the file libunwind-prefix/src/libunwind/config/config.guess
+                // On Alpine, we do not have permission to access the file libunwind-<short sha>/src/libunwind/config/config.guess
                 // Make the whole folder and its content accessible by everyone to make sure the upload process does not fail
                 Chmod.Value.Invoke(" -R 777 " + NativeBuildDirectory);
             }
@@ -110,14 +111,14 @@ partial class Build
             EnsureExistingDirectory(NativeBuildDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target profiler");
 
             if (IsAlpine)
             {
-                // On Alpine, we do not have permission to access the file libunwind-prefix/src/libunwind/config/config.guess
+                // On Alpine, we do not have permission to access the file libunwind-<short sha>/src/libunwind/config/config.guess
                 // Make the whole folder and its content accessible by everyone to make sure the upload process does not fail
                 Chmod.Value.Invoke(" -R 777 " + NativeBuildDirectory);
             }
@@ -136,6 +137,11 @@ partial class Build
             if (AsUniversal)
             {
                 additionalArgs += $" -DCMAKE_TOOLCHAIN_FILE=./build/cmake/Universal.cmake.{(IsArm64 ? "aarch64" : "x86_64")}";
+            }
+            else
+            {
+                // Must match the toolchain passed by CompileNativeLoaderLinux (shared build dir).
+                additionalArgs += SysrootCMakeArgs;
             }
 
             CMake.Value(
@@ -167,8 +173,9 @@ partial class Build
         {
             EnsureExistingDirectory(NativeBuildDirectory);
 
+            // Must match the toolchain passed by CompileNativeLoaderLinux (shared build dir).
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target wrapper-native-tests");
@@ -571,13 +578,45 @@ partial class Build
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
 
-            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -checks=\"{ClangTidyChecks}\" -p {NativeBuildDirectory}", logOutput: false);
+            // The checks are defined in profiler/.clang-tidy. -config-file applies it to shared/src/native-src/
+            // too, without a .clang-tidy there (it would also change the Windows checks).
+            // One regex selects our translation units (file regex) and our headers (-header-filter, it replaces
+            // the profiler/.clang-tidy value). It is anchored to the checkout root, so a parent folder cannot match.
+            var root = Regex.Escape(RootDirectory.ToString());
+            var ourCode = $"^{root}/(profiler/src|shared/src/native-src)/";
+            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -config-file={ProfilerDirectory / ".clang-tidy"} -header-filter=\"{ourCode}\" -p {NativeBuildDirectory} \"{ourCode}\"", logOutput: false);
 
-            await using var file = new StreamWriter(outputFile);
-
-            foreach (var line in output)
+            // Write the report first: it is the artifact to investigate a wrong selection.
+            await using (var file = new StreamWriter(outputFile))
             {
-                await file.WriteLineAsync(line.Text);
+                foreach (var line in output)
+                {
+                    await file.WriteLineAsync(line.Text);
+                }
+            }
+
+            CheckClangTidySelection(output.Select(o => o.Text), RootDirectory);
+
+            // A wrong file regex would analyze nothing, or miss a tree, and still give a clean report: fail instead.
+            // run-clang-tidy prints one "clang-tidy ... -p=<build dir> <file>" line per translation unit it analyzes.
+            // Newer versions (LLVM 20) put "[ 1/117][0.2s] " before it, and the binary can be a full path.
+            static void CheckClangTidySelection(IEnumerable<string> output, AbsolutePath rootDirectory)
+            {
+                var clangTidyInvocation = new Regex(@"^(?:\[\s*\d+/\d+\](?:\[[\d.]+s\])?\s+)?(?:\S*/)?clang-tidy(?:-\d+)?\s.*\s-p=\S+\s.*?(?<file>\S+)$");
+                var root = rootDirectory.ToString().TrimEnd('/') + "/";
+                var analyzed = output.Select(l => clangTidyInvocation.Match(l))
+                                     .Where(m => m.Success)
+                                     .Select(m => m.Groups["file"].Value)
+                                     .Distinct()
+                                     .ToList();
+                var trees = new[] { "profiler/src/", "shared/src/native-src/" };
+                var counts = trees.ToDictionary(t => t, t => analyzed.Count(f => f.StartsWith(root + t, StringComparison.Ordinal)));
+                var others = analyzed.Where(f => !trees.Any(t => f.StartsWith(root + t, StringComparison.Ordinal))).ToList();
+                Logger.Information("clang-tidy analyzed {Count} translation units: {Counts}", analyzed.Count, string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}")));
+                if (counts.Values.Any(c => c == 0) || others.Count > 0)
+                {
+                    throw new Exception($"Unexpected clang-tidy selection: {string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}"))}; outside our code: {string.Join(", ", others.Take(5))}");
+                }
             }
         });
 
@@ -624,7 +663,7 @@ partial class Build
             EnsureExistingDirectory(ProfilerBuildDataDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_ASAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_ASAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
@@ -770,7 +809,7 @@ partial class Build
             EnsureExistingDirectory(ProfilerBuildDataDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_UBSAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_UBSAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
@@ -808,7 +847,7 @@ partial class Build
             EnsureExistingDirectory(ProfilerBuildDataDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_TSAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_TSAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
@@ -823,12 +862,10 @@ partial class Build
             // Filtering tests is temporary.
             // For now, false negatives are reported by the tool because dependencies are not built
             // against thread sanitizer lib (ex: libdatadog).
-            // For now we focus on the ring buffer unit tests, plus the StackSamplerLoop/
-            // StackSamplerLoopManager lifecycle tests added for the shutdown-crash fix - they stub
-            // out the stack-walking/collector path entirely (see StubOutSamplingConfig() in
-            // StackSamplerLoopManagerTest.cpp), so they shouldn't hit the same libdatadog-related
-            // noise the rest of the unfiltered suite can.
-            RunProfilerUnitTests("Datadog.Profiler.Native.Tests", Configuration.Release, MSBuildTargetPlatform.x64, SanitizerKind.Tsan, testsFilter: "*RingBuffer*:*StackSamplerLoop*");
+            // For now we focus on the ring buffer, StackSamplerLoop/StackSamplerLoopManager
+            // lifecycle, and ManagedCodeCache unit tests — they do not call into uninstrumented
+            // libdatadog, so they run cleanly under TSAN without false-positive noise.
+            RunProfilerUnitTests("Datadog.Profiler.Native.Tests", Configuration.Release, MSBuildTargetPlatform.x64, SanitizerKind.Tsan, testsFilter: "*RingBuffer*:*StackSamplerLoop*:*ManagedCodeCache*");
         });
 
     Target BuildProfilerSampleForSanitiserTests => _ => _
@@ -883,12 +920,9 @@ partial class Build
         {
             var (arch, extension) = GetUnixArchitectureAndExtension();
 
-            // If we need to increase this version on arm64 later, that is ok as long
-            // as it doesn't go above 2.23. Just update the version below. We must
-            // NOT increase it beyond 2.23, or increase the version on x64.
-            //
-            // See also the ValidateNativeTracerGlibcCompatibility Nuke task and the checks
-            // in shared/src/Datadog.Trace.ClrProfiler.Native/cor_profiler.cpp#L1279
+            // These are compatibility ceilings, not expected exact values. Requiring an
+            // older version is fine; requiring anything newer than the ceiling is not.
+            // See also ValidateNativeTracerGlibcCompatibility.
 
             // On Alpine/aarch64, libdatadog requires those two symbols (they are defined as weak with no implementation).
             // Since the CLR requires them too, it seems safe to accept them.
@@ -896,16 +930,22 @@ partial class Build
             var libdatadogAllowedSymbols = IsArm64 && IsAlpine ? new[] { "__register_frame_info@GLIBC_2.0", "__deregister_frame_info@GLIBC_2.0" } : null;
             var filesAndVersion = new []
             {
-                (FileNames.NativeProfiler, IsArm64 ? new Version(2, 18) : new Version(2, 17), null, $"native-profiler-symbols-alpine-{UnixArchitectureIdentifier}"),
+                (FileNames.NativeProfiler, new Version(2, 17), null, $"native-profiler-symbols-alpine-{UnixArchitectureIdentifier}"),
                 ("libdatadog_profiling", IsArm64 ? new Version(2, 17) : new Version(2, 15), libdatadogAllowedSymbols, $"native-libdatadog-symbols-alpine-{UnixArchitectureIdentifier}")
             };
 
             var helper = new NativeValidationHelper(Nm, IsAlpine, BuildProjectDirectory);
-            foreach (var (file, expectedGlibcVersion, allowedSymbols, snapshotPrefix) in filesAndVersion)
+            foreach (var (file, maximumAllowedGlibcVersion, allowedSymbols, snapshotPrefix) in filesAndVersion)
             {
                 var dest = ProfilerDeployDirectory / arch / $"{file}.{extension}";
-                helper.ValidateNativeLibraryCompatibility(dest, expectedGlibcVersion, snapshotPrefix, allowedSymbols);
+                helper.ValidateNativeLibraryCompatibility(dest, maximumAllowedGlibcVersion, snapshotPrefix, allowedSymbols);
             }
+
+            var profilerPath = ProfilerDeployDirectory / arch / $"{FileNames.NativeProfiler}.{extension}";
+            var dynamicSection = ReadElf.Value($"--wide --dynamic {profilerPath}", logOutput: false)
+                                        .Where(x => x.Type == OutputType.Std)
+                                        .Select(x => x.Text);
+            ElfRuntimeSearchPathChecker.Validate(dynamicSection, "$ORIGIN", FileNames.NativeProfiler);
         });
 
     enum SanitizerKind
@@ -944,12 +984,12 @@ partial class Build
         {
             if (sanitizer is SanitizerKind.Asan)
             {
-                // libasan SONAME differs between the two ASAN CI images:
-                //   - arm64: older Ubuntu/Debian base shipping gcc 9 -> libasan.so.5.
-                //   - x64:   newer image shipping gcc 10+ -> libasan.so.6.
-                // If/when the arm64 image is upgraded to gcc 10+, this can be
-                // collapsed to libasan.so.6 unconditionally.
-                envVars["LD_PRELOAD"] = IsArm64 ? "libasan.so.5" : "libasan.so.6";
+                // Both x64 and arm64 ASAN images now build on ubuntu.dockerfile (Ubuntu 22.04,
+                // gcc 11), which ships libasan.so.6 on both architectures - confirmed present
+                // at /usr/lib/<triple>/libasan.so.6 in the actual container. Previously arm64
+                // ran on an older Ubuntu/Debian base shipping gcc 9 (libasan.so.5); that's no
+                // longer the case now that arm64 ASAN also uses ubuntu.dockerfile.
+                envVars["LD_PRELOAD"] = "libasan.so.6";
                 // detect_leaks set to 0 to avoid false positive since not all libs are compiled against ASAN (ex. CLR binaries)
                 envVars["ASAN_OPTIONS"] = "detect_leaks=0";
             }

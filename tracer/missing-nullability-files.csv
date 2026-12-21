@@ -339,7 +339,6 @@ src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/AsyncCommandIntegrat
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/HasKey.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/HasKeys.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/HasStatement.cs
-src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/Key.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/Statement.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/SyncCommandIntegration.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/AspNet/ApiController_ExecuteAsync_Integration.cs
@@ -440,7 +439,6 @@ src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Msmq/MessageQueueTransactionTy
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Msmq/MsmqConstants.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/OpenTelemetry/StartRootSpanIntegration.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/OpenTelemetry/StartSpanIntegration.cs
-src/Datadog.Trace/ClrProfiler/AutoInstrumentation/OpenTelemetry/TracerProviderBuilderIntegration.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Process/EnvironmentVariablesScrubber.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Process/ProcessStartIntegration.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Process/ProcessStartTags.cs

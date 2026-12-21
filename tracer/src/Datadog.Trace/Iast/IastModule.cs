@@ -421,7 +421,7 @@ internal static partial class IastModule
         var vulnerability = new Vulnerability(
             VulnerabilityTypeUtils.DirectoryListingLeak,
             VulnerabilityTypeUtils.DirectoryListingLeak.GetStaticHashCode(),
-            GetLocation(),
+            GetLocation(needSourceInfo: true),
             new Evidence($"Directory listing is configured with: {methodName}"),
             IntegrationId.DirectoryListingLeak);
 
@@ -438,7 +438,7 @@ internal static partial class IastModule
         var vulnerability = new Vulnerability(
             VulnerabilityTypeUtils.SessionTimeout,
             (VulnerabilityTypeUtils.SessionTimeout + ':' + methodName + ':' + value.TotalMinutes.ToStringInvariant()).GetStaticHashCode(),
-            GetLocation(),
+            GetLocation(needSourceInfo: true),
             new Evidence(StringUtil.Invariant($"Session idle timeout is configured with: {methodName}, with a value of {value.TotalMinutes} minutes")),
             IntegrationId.SessionTimeout);
 
@@ -709,18 +709,28 @@ internal static partial class IastModule
             return IastModuleResponse.Empty;
         }
 
-        var location = addLocation ? GetLocation(externalStack, currentSpan) : null;
+        // Defer PDB lookup until deduplication accepts the vulnerability.
+        var deferSourceInfo = IastSettings.DeduplicationEnabled && externalStack is null;
+
+        var location = addLocation ? GetLocation(needSourceInfo: !deferSourceInfo, externalStack, currentSpan) : null;
         if (addLocation && location is null)
         {
             return IastModuleResponse.Empty;
         }
 
-        var vulnerability = (hash is null) ?
-            new Vulnerability(vulnerabilityType, location, new Evidence(evidenceValue, ranges), integrationId) :
-            new Vulnerability(vulnerabilityType, (int)hash, location, new Evidence(evidenceValue, ranges), integrationId);
+        var evidence = new Evidence(evidenceValue, ranges);
+        var vulnerability = hash is null ?
+                                new Vulnerability(vulnerabilityType, location, evidence, integrationId) :
+                                new Vulnerability(vulnerabilityType, hash.Value, location, evidence, integrationId);
 
         if (!IastSettings.DeduplicationEnabled || HashBasedDeduplication.Instance.Add(vulnerability))
         {
+            if (deferSourceInfo && location is not null)
+            {
+                location = ResolveSourceInfo(location.Value);
+                vulnerability = new Vulnerability(vulnerabilityType, vulnerability.Hash, location, evidence, integrationId);
+            }
+
             if (isRequest)
             {
                 traceContext?.SetSamplingPriority(SamplingPriorityValues.UserKeep, SamplingMechanism.Asm);
@@ -740,9 +750,13 @@ internal static partial class IastModule
         return IastModuleResponse.Empty;
     }
 
-    private static Location? GetLocation(StackTrace? stack = null, Span? currentSpan = null)
+    // Not inlined: StackWalker's skip count includes this method
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Location ResolveSourceInfo(Location location) => location.WithSourceInfo(StackWalker.GetStackTrace(true));
+
+    private static Location? GetLocation(bool needSourceInfo, StackTrace? stack = null, Span? currentSpan = null)
     {
-        stack ??= StackWalker.GetStackTrace();
+        stack ??= StackWalker.GetStackTrace(needSourceInfo);
         if (stack is null)
         {
             return null;

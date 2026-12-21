@@ -11,6 +11,9 @@ using System.Threading.Tasks;
 using Amazon.SQS.Model;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Shared;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.SQS;
+using Datadog.Trace.Configuration;
+using Datadog.Trace.DataStreamsMonitoring;
+using Datadog.Trace.DataStreamsMonitoring.Hashes;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -133,5 +136,37 @@ public class SqsContextPropagationTests
         var parsed = JsonConvert.DeserializeObject<Dictionary<string, string>>(datadogAttr.StringValue);
         parsed.Should().NotBeNull();
         parsed["x-datadog-origin"].Should().Be(maliciousOrigin);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    internal async Task WithDsmEnabled_HonorsLegacyEncodingBehaviorSetting(bool legacyEncodingBehaviorEnabled)
+    {
+        var settings = TracerSettings.Create(new()
+        {
+            { ConfigurationKeys.DataStreamsMonitoring.Enabled, true },
+            { ConfigurationKeys.DataStreamsMonitoring.LegacyEncodingBehaviorEnabled, legacyEncodingBehaviorEnabled },
+        });
+        var pathwayContext = new PathwayContext(new PathwayHash(1234567890UL), 1_700_000_000_000_000_000, 1_700_000_001_000_000_000);
+        var spanContext = new SpanContext(new TraceId(1234567890123456789UL, 9876543210987654321UL), 6766950223540265769UL, 1, "test-sqs", "serverless");
+        spanContext.ManuallySetPathwayContextToPairMessages(pathwayContext);
+
+        var request = new SendMessageRequest { MessageBody = "msg" };
+        var proxy = request.DuckCast<IContainsMessageAttributes>();
+
+        await using var tracer = TracerHelper.CreateWithFakeAgent(settings);
+        ContextPropagation.InjectHeadersIntoMessage(tracer, proxy, spanContext, tracer.TracerManager.DataStreamsManager, CachedMessageHeadersHelper<SendMessageRequest>.Instance);
+
+        var messageAttributes = (Dictionary<string, MessageAttributeValue>)proxy.MessageAttributes;
+        var extractedTraceContext = JsonConvert.DeserializeObject<Dictionary<string, string>>(messageAttributes[DatadogKey].StringValue);
+
+        var pathwayBytes = Convert.FromBase64String(extractedTraceContext[DataStreamsPropagationHeaders.PropagationKeyBase64]);
+        if (legacyEncodingBehaviorEnabled)
+        {
+            pathwayBytes = Convert.FromBase64String(Encoding.ASCII.GetString(pathwayBytes));
+        }
+
+        PathwayContextEncoder.Decode(pathwayBytes).Should().Be(pathwayContext);
     }
 }

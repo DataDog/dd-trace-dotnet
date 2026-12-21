@@ -40,7 +40,7 @@ internal static class CoverageBackfillDataStore
     // Coverlet XML fallback is produced after direct Coverlet coverage, so give that higher-priority
     // result a separate bounded window without extending unrelated file-read retries.
     private static readonly TimeSpan CoverletXmlFallbackResultTimeout = TimeSpan.FromSeconds(5);
-    private static readonly StringComparison PathComparison = FrameworkDescription.Instance.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    private static readonly StringComparison PathComparison = FilePathComparison.Comparison;
 
     private enum CoverageBackfillLoadResult
     {
@@ -695,7 +695,7 @@ internal static class CoverageBackfillDataStore
         var recoveredResultIds = new HashSet<string>(StringComparer.Ordinal);
         try
         {
-            var readTimer = waitForResultFolder ? new CoverageReadTimer() : null;
+            var readTimer = waitForResultFolder ? new CoverageTimer() : null;
             var lastRecoveredResultTime = TimeSpan.Zero;
             while (true)
             {
@@ -1411,9 +1411,9 @@ internal static class CoverageBackfillDataStore
         bool waitForResultFiles,
         bool waitForCoverletXmlFallback,
         TimeSpan readTimeout,
-        ICoverageReadTimer? readTimer = null)
+        ICoverageTimer? readTimer = null)
     {
-        readTimer ??= new CoverageReadTimer();
+        readTimer ??= new CoverageTimer();
         var sawTemporaryFile = false;
         string? previousSnapshot = null;
         var previousSnapshotTime = TimeSpan.Zero;

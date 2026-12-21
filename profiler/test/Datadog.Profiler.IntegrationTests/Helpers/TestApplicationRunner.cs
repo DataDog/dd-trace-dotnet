@@ -7,8 +7,9 @@ using System;
 using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-using Xunit;
+using FluentAssertions.Execution;
 using Xunit.Abstractions;
 using Xunit.Sdk;
 
@@ -30,6 +31,23 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
         private string _appListenerPort;
 
         public TestApplicationRunner(
+            TestAppContext context,
+            ITestOutputHelper output,
+            string commandLine = null,
+            bool enableTracer = false,
+            bool enableProfiler = true)
+            : this(
+                context.Application.FolderName,
+                TestFrameworkInfo.ToMoniker(context.Framework),
+                context.Application.AssemblyName,
+                output,
+                commandLine,
+                enableTracer,
+                enableProfiler)
+        {
+        }
+
+        private TestApplicationRunner(
             string appName,
             string framework,
             string appAssembly,
@@ -51,30 +69,19 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
             ServiceName = $"IntegrationTest-{_appName}";
         }
 
-        public TestApplicationRunner(
-            TestAppContext context,
-            ITestOutputHelper output,
-            string commandLine = null,
-            bool enableTracer = false,
-            bool enableProfiler = true)
-            : this(
-                context.Application.FolderName,
-                TestFrameworkInfo.ToMoniker(context.Framework),
-                context.Application.AssemblyName,
-                output,
-                commandLine,
-                enableTracer,
-                enableProfiler)
-        {
-        }
-
         public string TestOutputDir => _testBaseOutputDir;
 
         public EnvironmentHelper Environment { get; }
 
         public string ServiceName { get; set; }
 
+        // Host a framework-dependent sample on the exact runtime running the test,
+        // without changing which target-framework artifact we launch.
+        public bool UseTestRuntime { get; set; }
+
         public int TestDurationInSeconds { get; set; } = 10;
+
+        public int? Iterations { get; init; }
 
         public double TotalTestDurationInMilliseconds { get; set; } = 0;
 
@@ -181,6 +188,11 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
         private string GetApplicationAssemblyFileName()
         {
+            if (UseTestRuntime)
+            {
+                return $"{_appAssembly}.dll";
+            }
+
             var extension = string.Empty;
             if (EnvironmentHelper.IsRunningOnWindows())
             {
@@ -204,10 +216,25 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
                 throw new Exception($"Unable to find executing assembly at {applicationPath}");
             }
 
-            var arguments = $"--timeout {TestDurationInSeconds} --urls http://127.0.0.1:0";
+            var limit = Iterations is int count ? $"--iterations {count}" : $"--timeout {TestDurationInSeconds}";
+            var arguments = $"{limit} --urls http://127.0.0.1:0";
             if (!string.IsNullOrEmpty(_commandLine))
             {
                 arguments += $" {_commandLine}";
+            }
+
+            if (UseTestRuntime)
+            {
+                var runtimeDirectory = Path.TrimEndingDirectorySeparator(RuntimeEnvironment.GetRuntimeDirectory());
+                var runtimeVersion = Path.GetFileName(runtimeDirectory);
+                var muxerName = EnvironmentHelper.IsRunningOnWindows() ? "dotnet.exe" : "dotnet";
+                var muxer = Path.GetFullPath(Path.Combine(runtimeDirectory, "..", "..", "..", muxerName));
+                if (!File.Exists(muxer))
+                {
+                    throw new FileNotFoundException("Unable to find the dotnet host for the test runtime.", muxer);
+                }
+
+                return (muxer, $"exec --fx-version {runtimeVersion} \"{applicationPath}\" {arguments}");
             }
 
             return (applicationPath, arguments);
@@ -292,9 +319,10 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
                 _output.WriteLine($"[TestRunner] Standard output:\n{standardOutput}");
                 _output.WriteLine($"[TestRunner] Error output:\n{errorOutput}");
 
-                Assert.True(
-                    false,
-                    $"Exit code of \"{Path.GetFileName(process.StartInfo?.FileName ?? string.Empty)}\" should be 0 instead of {process.ExitCode} (= 0x{process.ExitCode:X})");
+                Execute.Assertion.FailWith(
+                    $"Exit code of {{0}} should be 0 instead of {{1}} (= 0x{process.ExitCode:X})",
+                    Path.GetFileName(process.StartInfo?.FileName ?? string.Empty),
+                    process.ExitCode);
             }
         }
 

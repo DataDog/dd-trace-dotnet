@@ -1743,6 +1743,10 @@ public class DynamicInstrumentationTests
             return [];
         }
 
+        public void ScheduleNextPollInOneSecond()
+        {
+        }
+
         public void Dispose()
         {
         }
@@ -1759,6 +1763,10 @@ public class DynamicInstrumentationTests
         internal int SetRateCallCount { get; private set; }
 
         public bool ShouldSampleSnapshot(string probeId) => true;
+
+        public void CountSnapshot()
+        {
+        }
 
         public void Initialize()
         {
