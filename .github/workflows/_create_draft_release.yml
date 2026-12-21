@@ -30,6 +30,20 @@ on:
         required: true
       NUGET_TRUSTED_PUBLISHING_USERNAME:
         required: true
+      DATADOG_ORG_UUID_PREPROD:
+        required: true
+      DATADOG_ORG_UUID_US1:
+        required: true
+      DATADOG_ORG_UUID_US3:
+        required: true
+      DATADOG_ORG_UUID_US5:
+        required: true
+      DATADOG_ORG_UUID_EU1:
+        required: true
+      DATADOG_ORG_UUID_AP1:
+        required: true
+      DATADOG_ORG_UUID_AP2:
+        required: true
 
 jobs:
   create_draft_release:
@@ -39,7 +53,7 @@ jobs:
     # .github/chainguard/self.github.create-draft-release.sts.yaml
     permissions:
       contents: read # actions/checkout uses the workflow token to clone
-      id-token: write # required for dd-octo-sts OIDC and NuGet trusted publishing
+      id-token: write # required for dd-octo-sts OIDC, Datadog WIF and NuGet trusted publishing
     env:
       NUGET_AUTH_HELP: |
         This workflow uses Trusted Publishing: https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing
@@ -274,3 +288,10 @@ jobs:
         uses: ./.github/actions/publish-debug-symbols
         with:
           artifacts_path: ${{steps.assets.outputs.artifacts_path}}
+          org_uuid_preprod: ${{ secrets.DATADOG_ORG_UUID_PREPROD }}
+          org_uuid_us1: ${{ secrets.DATADOG_ORG_UUID_US1 }}
+          org_uuid_us3: ${{ secrets.DATADOG_ORG_UUID_US3 }}
+          org_uuid_us5: ${{ secrets.DATADOG_ORG_UUID_US5 }}
+          org_uuid_eu1: ${{ secrets.DATADOG_ORG_UUID_EU1 }}
+          org_uuid_ap1: ${{ secrets.DATADOG_ORG_UUID_AP1 }}
+          org_uuid_ap2: ${{ secrets.DATADOG_ORG_UUID_AP2 }}

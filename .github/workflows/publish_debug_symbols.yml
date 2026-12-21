@@ -15,7 +15,7 @@ jobs:
       ARTIFACTS_PATH: ${{ github.workspace }}/artifacts
     permissions:
       contents: read # actions/checkout uses the workflow token to clone
-      id-token: write # required for dd-sts OIDC token exchange (used by publish-debug-symbols)
+      id-token: write # required for Datadog WIF OIDC token exchange (used by publish-debug-symbols)
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,3 +36,10 @@ jobs:
         uses: ./.github/actions/publish-debug-symbols
         with:
           artifacts_path: ${{ env.ARTIFACTS_PATH }}
+          org_uuid_preprod: ${{ secrets.DATADOG_ORG_UUID_PREPROD }}
+          org_uuid_us1: ${{ secrets.DATADOG_ORG_UUID_US1 }}
+          org_uuid_us3: ${{ secrets.DATADOG_ORG_UUID_US3 }}
+          org_uuid_us5: ${{ secrets.DATADOG_ORG_UUID_US5 }}
+          org_uuid_eu1: ${{ secrets.DATADOG_ORG_UUID_EU1 }}
+          org_uuid_ap1: ${{ secrets.DATADOG_ORG_UUID_AP1 }}
+          org_uuid_ap2: ${{ secrets.DATADOG_ORG_UUID_AP2 }}

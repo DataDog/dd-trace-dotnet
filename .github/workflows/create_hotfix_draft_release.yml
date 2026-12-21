@@ -48,6 +48,13 @@ jobs:
         secrets:
             AZURE_DEVOPS_TOKEN: ${{ secrets.AZURE_DEVOPS_TOKEN }}
             NUGET_TRUSTED_PUBLISHING_USERNAME: ${{ secrets.NUGET_TRUSTED_PUBLISHING_USERNAME }}
+            DATADOG_ORG_UUID_PREPROD: ${{ secrets.DATADOG_ORG_UUID_PREPROD }}
+            DATADOG_ORG_UUID_US1: ${{ secrets.DATADOG_ORG_UUID_US1 }}
+            DATADOG_ORG_UUID_US3: ${{ secrets.DATADOG_ORG_UUID_US3 }}
+            DATADOG_ORG_UUID_US5: ${{ secrets.DATADOG_ORG_UUID_US5 }}
+            DATADOG_ORG_UUID_EU1: ${{ secrets.DATADOG_ORG_UUID_EU1 }}
+            DATADOG_ORG_UUID_AP1: ${{ secrets.DATADOG_ORG_UUID_AP1 }}
+            DATADOG_ORG_UUID_AP2: ${{ secrets.DATADOG_ORG_UUID_AP2 }}
         with:
             forced_commit_id: ${{ inputs.forced_commit_id }}
             ignore_gitlab_failures: ${{ inputs.ignore_gitlab_failures }}
