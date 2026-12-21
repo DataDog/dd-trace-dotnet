@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
@@ -314,13 +314,13 @@ public class DockerService
             {
                 using var client = CreateDockerClient();
                 var inspection = await client.Containers.InspectContainerAsync(containerId, ct);
-                var ipAddress = inspection.NetworkSettings.Networks[networkName].IPAddress;
-                if (string.IsNullOrEmpty(ipAddress))
+                if (!inspection.NetworkSettings.Networks.TryGetValue(networkName, out var endpoint)
+                    || string.IsNullOrEmpty(endpoint?.IPAddress))
                 {
                     throw new InvalidOperationException($"Container {containerId[..12]} has no IP address on network {networkName}");
                 }
 
-                return ipAddress;
+                return endpoint.IPAddress;
             },
             RetryDelays,
             ct);
