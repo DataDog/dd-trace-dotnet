@@ -552,11 +552,16 @@ namespace Datadog.Trace.Agent
             return stream.ToArray();
         }
 
-        private static ulong[] ProjectSketch(DDSketch sketch)
+        private static ulong[] ProjectSketch(DDSketch? sketch)
         {
             // 17 buckets: index 0 = underflow (<BoundsNs[0]), indices 1-15 = between consecutive bounds,
             // index 16 = overflow (≥BoundsNs[15]).
             var counts = new ulong[BoundsNs.Length + 1];
+
+            if (sketch is null)
+            {
+                return counts;
+            }
 
             // Zeros are durations that fell below the sketch's minimum indexed value.
             if (sketch.ZeroCount > 0)
