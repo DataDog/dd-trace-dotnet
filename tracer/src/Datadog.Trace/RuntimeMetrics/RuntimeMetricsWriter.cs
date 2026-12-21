@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using Datadog.Trace.DogStatsd;
 using Datadog.Trace.Logging;
 using Datadog.Trace.SourceGenerators;
+using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.StatsdClient;
 
 namespace Datadog.Trace.RuntimeMetrics
@@ -60,8 +61,8 @@ namespace Datadog.Trace.RuntimeMetrics
         private readonly IStatsdManager _statsd;
         private int _outOfMemoryCount;
 
-        // The time when the runtime metrics were last pushed
-        private DateTime _lastUpdate;
+        // The timestamp when the runtime metrics were last pushed
+        private long _lastUpdate;
 
         private TimeSpan _previousUserCpu;
         private TimeSpan _previousSystemCpu;
@@ -78,7 +79,7 @@ namespace Datadog.Trace.RuntimeMetrics
             _delay = delay;
             _statsd = statsd;
             _statsd.SetRequired(StatsdConsumer.RuntimeMetricsWriter, enabled: true);
-            _lastUpdate = DateTime.UtcNow;
+            _lastUpdate = System.Diagnostics.Stopwatch.GetTimestamp();
 
             try
             {
@@ -189,8 +190,6 @@ namespace Datadog.Trace.RuntimeMetrics
 #if NETFRAMEWORK
         internal void PushEventsLoop()
         {
-            Sleep(_delay);
-
             while (PushEvents())
             {
             }
@@ -205,11 +204,11 @@ namespace Datadog.Trace.RuntimeMetrics
                 return false;
             }
 
-            var now = DateTime.UtcNow;
+            var now = System.Diagnostics.Stopwatch.GetTimestamp();
 
             try
             {
-                var elapsedSinceLastUpdate = now - _lastUpdate;
+                var elapsedSinceLastUpdate = StopwatchHelpers.GetElapsed(now - _lastUpdate);
                 _lastUpdate = now;
 
                 _listener?.Refresh();
@@ -304,18 +303,25 @@ namespace Datadog.Trace.RuntimeMetrics
             }
             finally
             {
-                var callbackExecutionDuration = DateTime.UtcNow - now;
+                var callbackExecutionDuration = StopwatchHelpers.GetElapsed(System.Diagnostics.Stopwatch.GetTimestamp() - now);
 
 #if NETFRAMEWORK
-                var newDelay = _delay - callbackExecutionDuration;
+                // Ideally we'd wait for the full time, but we need to make sure we shutdown in a relatively timely fashion
+                const int loopDurationMs = 200;
+                var newDelay = (int)(_delay - callbackExecutionDuration).TotalMilliseconds;
 
                 // Missed it, so just reset
-                if (newDelay <= TimeSpan.Zero)
+                if (newDelay <= 0)
                 {
-                    newDelay = _delay;
+                    newDelay = (int)_delay.TotalMilliseconds;
                 }
 
-                Sleep(newDelay);
+                while (newDelay > 0 && Volatile.Read(ref _disposed) == 0)
+                {
+                    var sleepDuration = Math.Min(newDelay, loopDurationMs);
+                    Thread.Sleep(sleepDuration);
+                    newDelay -= sleepDuration;
+                }
 #else
                 var newDelay = _delay - callbackExecutionDuration;
 
@@ -445,21 +451,5 @@ namespace Datadog.Trace.RuntimeMetrics
             threadCount = _process.Threads.Count;
             privateMemorySize = _process.PrivateMemorySize64;
         }
-
-#if NETFRAMEWORK
-        private void Sleep(TimeSpan delay)
-        {
-            // Ideally we'd wait for the full time, but we need to make sure we shutdown in a relatively timely fashion
-            const int loopDurationMs = 200;
-            var remainingMs = (long)delay.TotalMilliseconds;
-
-            while (remainingMs > 0 && Volatile.Read(ref _disposed) == 0)
-            {
-                var sleepDuration = (int)Math.Min(remainingMs, loopDurationMs);
-                Thread.Sleep(sleepDuration);
-                remainingMs -= sleepDuration;
-            }
-        }
-#endif
     }
 }

@@ -7,7 +7,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
-using System.Threading.Tasks;
 using Datadog.Trace.RuntimeMetrics;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.Stats;
@@ -106,7 +105,7 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
         }
 
         [SkippableFact]
-        public async Task ShouldCaptureProcessMetrics()
+        public void ShouldCaptureProcessMetrics()
         {
             // This test is specifically targeting process metrics collected with PSS
             SkipOn.Platform(SkipOn.PlatformValue.Linux);
@@ -114,8 +113,6 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
 
             var statsd = new Mock<IDogStatsd>();
             var listener = new Mock<IRuntimeMetricsListener>();
-
-            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             double? actualNumberOfThreads = null;
             double? userCpuTime = null;
@@ -135,15 +132,10 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
             statsd.Setup(s => s.Gauge(MetricsNames.CpuSystemTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
                   .Callback<string, double, double, string[]>((_, value, _, _) => kernelCpuTime = value);
 
-            // CPU percentage is the last pushed event
             statsd.Setup(s => s.Gauge(MetricsNames.CpuPercentage, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                  .Callback<string, double, double, string[]>((_, value, _, _) =>
-                  {
-                      cpuPercentage = value;
-                      tcs.TrySetResult(true);
-                  });
+                  .Callback<string, double, double, string[]>((_, value, _, _) => cpuPercentage = value);
 
-            using (new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), TimeSpan.FromSeconds(1), false, false, (_, _, _, _) => listener.Object))
+            using (var writer = new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), Timeout.InfiniteTimeSpan, false, false, (_, _, _, _) => listener.Object))
             {
                 var expectedNumberOfThreads = Process.GetCurrentProcess().Threads.Count;
 
@@ -155,13 +147,7 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
                     Thread.SpinWait(10);
                 }
 
-                var timeout = Task.Delay(TimeSpan.FromSeconds(30));
-
-                await Task.WhenAny(tcs.Task, timeout);
-
-                tcs.Task.IsCompleted.Should().BeTrue();
-
-                actualNumberOfThreads.Should().NotBeNull();
+                writer.PushEvents();
 
                 actualNumberOfThreads.Should().NotBeNull().And.BeGreaterThan(0).And.BeInRange(expectedNumberOfThreads - 100, expectedNumberOfThreads + 100);
 
@@ -181,26 +167,6 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
         }
 
         [Fact]
-        public void ShouldNotPushEventsBeforeInitialDelay()
-        {
-            var statsd = new Mock<IDogStatsd>();
-            var listener = new Mock<IRuntimeMetricsListener>();
-            using var refreshCalled = new ManualResetEventSlim();
-
-            listener.Setup(l => l.Refresh())
-                    .Callback(refreshCalled.Set);
-
-            using (new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), TimeSpan.FromMinutes(10), false, false, (_, _, _, _) => listener.Object))
-            {
-                // No event is emitted while the writer stays blocked waiting for the initial delay,
-                // so use a bounded wait to verify Refresh() is not called immediately on startup.
-                refreshCalled.Wait(TimeSpan.FromMilliseconds(500)).Should().BeFalse();
-            }
-
-            listener.Verify(l => l.Refresh(), Times.Never);
-        }
-
-        [Fact]
         public void ShouldNotEmitNonFiniteCpuMetricsWhenPushEventsCalledRapidly()
         {
             var statsd = new Mock<IDogStatsd>();
@@ -214,7 +180,7 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
             statsd.Setup(s => s.Gauge(MetricsNames.CpuPercentage, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
                   .Callback<string, double, double, string[]>((_, value, _, _) => cpuValues.Add(value));
 
-            using (var writer = new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), TimeSpan.FromMilliseconds(Timeout.Infinite), false, false, (_, _, _, _) => listener.Object))
+            using (var writer = new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), Timeout.InfiniteTimeSpan, false, false, (_, _, _, _) => listener.Object))
             {
                 for (var i = 0; i < 10; i++)
                 {
