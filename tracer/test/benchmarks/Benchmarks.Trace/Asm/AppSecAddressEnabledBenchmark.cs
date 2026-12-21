@@ -20,7 +20,7 @@ using Datadog.Trace.RemoteConfigurationManagement;
 namespace Benchmarks.Trace.Asm;
 
 [MemoryDiagnoser]
-[BenchmarkCategory(Constants.AppSecCategory, Constants.RunOnPrs, Constants.RunOnMaster)]
+[BenchmarkCategory(Constants.AppSecCategory)]
 public class AppSecAddressEnabledBenchmark
 {
     private Security _security;
