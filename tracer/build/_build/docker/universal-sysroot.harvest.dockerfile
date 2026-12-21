@@ -1,5 +1,8 @@
 # syntax=docker/dockerfile:1
 # Run on the target CPU. Export the flat harvest stage with -o type=local,dest=<empty directory>.
+# Archive: universal-<llvm-version>-r<N>-<arch>.tar.gz (e.g. universal-16.0.6-r1-x86_64.tar.gz).
+# Use x86_64 or aarch64. Start at r1 for each LLVM release and increment the sysroot revision
+# when inputs or flags change. Record each new SHA-512; never overwrite a published archive.
 # Reference: DataDog/libddwaf@961551e780e2fa0879991aa76378a36d6b66d56d docker/libddwaf/sysroot.
 FROM --platform=$BUILDPLATFORM alpine:3.18.3@sha256:7144f7bab3d4c2648d7e59409f15ec52a18006a128c733fcff20d3a4a54ba44a AS build
 ARG BUILDPLATFORM

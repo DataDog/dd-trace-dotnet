@@ -434,6 +434,18 @@ sysroot. As for the glibc sysroot, a refresh uploads under a new name (for
 example `musl-sysroot-x86_64-<yyyymmdd>.tar.gz`) and never overwrites an
 existing archive: older commits pin the hash of the archive at their URL.
 
+## Universal sysroot archive names
+
+Use `universal-<llvm-version>-r<N>-<arch>.tar.gz`, for example
+`universal-16.0.6-r1-x86_64.tar.gz`. The architecture is `x86_64` or `aarch64`.
+The LLVM version is the release used to build libc++, libc++abi and libunwind.
+See the `source` URL in `sysroot-manifest.txt`.
+
+`r1` is our first sysroot revision for each LLVM release, independent of Alpine's
+APK revisions. If inputs or build flags change under the same LLVM release,
+publish `r2`, then `r3`, and so on. Start again at `r1` for a new LLVM release.
+Record each new archive name and its SHA-512. Never overwrite a published archive.
+
 ## Validation
 
 Compatibility is established in layers. No single check proves all of them.
