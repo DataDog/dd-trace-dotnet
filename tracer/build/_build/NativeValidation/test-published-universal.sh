@@ -35,7 +35,10 @@ validate # Neither published library has a NEEDED entry.
 
 file="$home/$rid/$loader"
 printf 'not an ELF' > "$file"
-reject "$loader" "readelf"
+reject "$loader" "ELF magic"
+ar rcs "$home/loader.a" "$source_dir/$loader"
+cp "$home/loader.a" "$file"
+reject "$loader" "ELF magic"
 gcc -c -x c -o "$file" - <<< 'int probe;'
 reject "$loader" "ELF Type"
 cp "$source_dir/$loader" "$file"
@@ -43,11 +46,38 @@ printf '%b' "$other_machine" | dd of="$file" bs=1 seek=18 conv=notrunc status=no
 reject "$loader" "Machine"
 cp "$source_dir/$loader" "$file"
 
+# Corrupt only the runtime pointer. The section table used by nm stays intact.
+python3 - "$file" <<'PY'
+import struct
+import subprocess
+import sys
+
+headers = subprocess.check_output(["readelf", "-lW", sys.argv[1]], text=True)
+dynamic = next(line.split() for line in headers.splitlines() if line.strip().startswith("DYNAMIC "))
+with open(sys.argv[1], "r+b") as library:
+    library.seek(int(dynamic[1], 16))
+    for _ in range(int(dynamic[4], 16) // 16):
+        tag, _ = struct.unpack("<QQ", library.read(16))
+        if tag == 6:  # DT_SYMTAB
+            library.seek(-8, 1)
+            library.write(struct.pack("<Q", 0xffffffffffffffff))
+            break
+    else:
+        raise RuntimeError("Fixture has no DT_SYMTAB")
+PY
+reject "$loader" "DT_SYMTAB"
+cp "$source_dir/$loader" "$file"
+
 file="$home/$rid/$wrapper"
 for dependency in libc.so.6 "libc.musl-$(uname -m).so.1" libstdc++.so.6 libc++.so.1 libunexpected.so; do
     cp "$source_dir/$wrapper" "$file"
     patchelf --add-needed "$dependency" "$file"
     reject "$wrapper" "$dependency"
+done
+
+for tag in filter auxiliary; do
+    gcc -nostdlib -shared -Wl,--"$tag"=libstdc++.so.6 -x c -o "$file" - <<< 'int probe;'
+    reject "$wrapper" "(${tag^^})"
 done
 
 cp "$source_dir/$wrapper" "$file"
