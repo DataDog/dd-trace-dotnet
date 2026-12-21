@@ -30,11 +30,33 @@ Linux artifacts do not all use the same libc build path.
   executables (see [NativeAOT `dd-dotnet`](#nativeaot-dd-dotnet)).
   The non-musl `tool_artifacts_tests_linux` jobs also use this image. They
   execute the already-built artifacts and do not link them again.
-- **Alpine** builds the musl tracer and profiler artifacts.
+- **Alpine with the musl sysroot** builds the musl tracer and profiler
+  artifacts. [`alpine.dockerfile`](../../tracer/build/_build/docker/alpine.dockerfile)
+  is based on `alpine:3.24` with Alpine's `clang16` package and GNU `ld`. It
+  extracts a musl sysroot harvested from `alpine:3.17` (x86_64, musl 1.2.3) or
+  `alpine:3.18` (aarch64, musl 1.2.4) to `/sysroot/<arch>-musl`, and sets
+  `UseHarvestedSysroot=true`. On Alpine, the Nuke build then passes
+  [`Musl.cmake.x86_64`](../../build/cmake/Musl.cmake.x86_64) or
+  [`Musl.cmake.aarch64`](../../build/cmake/Musl.cmake.aarch64) as
+  `CMAKE_TOOLCHAIN_FILE`. Both include
+  [`Musl.cmake.common`](../../build/cmake/Musl.cmake.common). C headers, musl, the C++ headers, `libstdc++.a` and
+  `libgcc.a` come from the sysroot; `libstdc++` and `libgcc` are linked
+  statically. The toolchain adds `-U_FORTIFY_SOURCE`: the packaged `clang16`
+  enables fortify by default, and our code does not build with it. Native
+  unit tests use the same build directory and toolchain. Executables link with
+  `--allow-shlib-undefined`: the prebuilt `libdatadog_profiling.so` needs
+  `libgcc_s.so.1`, which the sysroot does not contain. The Alpine 3.14
+  allowlist and the `*-alpine-*` snapshots check the undefined symbols (see
+  [Validation](#validation)).
 - **Universal** builds the shipped native loader and Linux API wrapper as
   musl-based binaries. These artifacts are merged into the glibc package later
-  in the pipeline; they do not use the glibc 2.17 sysroot.
+  in the pipeline; they use neither the glibc 2.17 nor the musl sysroot.
+  `universal.dockerfile` also sets `IsAlpine=true`, but not
+  `UseHarvestedSysroot`, so it gets no sysroot toolchain.
 - **Alpine** also builds the musl `dd-dotnet` executables, without a sysroot.
+  [`alpine_debug.dockerfile`](../../tracer/build/_build/docker/alpine_debug.dockerfile),
+  used by `tools/dumps/start_alpine-arm64.*`, has the same base as
+  `alpine.dockerfile`, without the sysroot.
 - **Ubuntu in the generated test matrices** (unit, integration, debugger
   integration, and exploration tests) uses the same image, but those jobs run
   tests and do not produce the shipped native artifacts. Do not assume those
@@ -56,9 +78,9 @@ The glibc build follows this path:
 3. [`ubuntu.dockerfile`](../../tracer/build/_build/docker/ubuntu.dockerfile)
    downloads the archive, verifies its SHA-512 digest, and extracts it below
    `/sysroot`.
-4. The Ubuntu image sets `UseGlibc217Sysroot=true`.
-5. The Nuke build converts that setting into the appropriate
-   `CMAKE_TOOLCHAIN_FILE` argument.
+4. The Ubuntu image sets `UseHarvestedSysroot=true`.
+5. Outside Alpine, the Nuke build converts that setting into the appropriate
+   `Glibc217.cmake.*` `CMAKE_TOOLCHAIN_FILE` argument.
 6. CMake configures the shared native build directory with
    [`Glibc217.cmake.x86_64`](../../build/cmake/Glibc217.cmake.x86_64) or
    [`Glibc217.cmake.aarch64`](../../build/cmake/Glibc217.cmake.aarch64).
@@ -74,7 +96,9 @@ The architecture-specific settings are:
   Developer Toolset 11 was not released for CentOS 7 arm64.
 
 Selecting the toolchain file is the CMake opt-in. The toolchain sets
-`USE_GLIBC217_SYSROOT`; callers must not also enable the Universal/musl mode.
+`USE_GLIBC217_SYSROOT` (`Musl.cmake.*` sets `USE_MUSL_SYSROOT`). The root
+`CMakeLists.txt` sets `USE_HARVESTED_SYSROOT` for either one, and rejects any two
+of `UNIVERSAL`, `USE_GLIBC217_SYSROOT` and `USE_MUSL_SYSROOT` together.
 
 ## What is in the sysroot
 
@@ -102,7 +126,7 @@ reference indicates that host C headers leaked into the target build.
 
 The re2 and libunwind dependencies use CMake `ExternalProject` builds, which
 do not inherit the parent toolchain automatically. When
-`USE_GLIBC217_SYSROOT` is enabled, their build commands explicitly receive the
+`USE_HARVESTED_SYSROOT` is enabled, their build commands explicitly receive the
 selected compiler target, compiler-level sysroot, C/C++ flags, and executable
 linker flags. This keeps re2 compilation and libunwind configure probes on the
 harvested C and C++ headers as well as the glibc 2.17 libraries.
@@ -110,7 +134,8 @@ harvested C and C++ headers as well as the glibc 2.17 libraries.
 Libunwind links its shared libraries through libtool. Libtool does not forward
 `-B` from `LDFLAGS`, so Clang looks up `crtbeginS.o` without the Developer
 Toolset directory and passes the bare filename to lld. `CC` and `CXX` for that
-build therefore include `-B` pointing at `GLIBC217_TOOLCHAIN_LIB`.
+build therefore include `-B` pointing at `SYSROOT_TOOLCHAIN_LIB`, which each
+toolchain file sets.
 
 Developer Toolset 10 and 11 include C++17 filesystem support directly in
 `libstdc++.a`. Sysroot builds therefore do not link the legacy
@@ -128,7 +153,7 @@ imported `libdatadog_profiling.so`.
 ## NativeAOT `dd-dotnet`
 
 `dotnet publish` does not read the CMake toolchain files. When
-`UseGlibc217Sysroot` is set and the RID is `linux-x64` or `linux-arm64`,
+`UseHarvestedSysroot` is set outside Alpine and the RID is `linux-x64` or `linux-arm64`,
 `BuildDdDotnet` passes two MSBuild properties instead:
 
 - `SysRoot`, which NativeAOT forwards to clang as `--sysroot`;
@@ -204,13 +229,17 @@ Upload both archives to:
 https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/
 ```
 
-Keep the names expected by `ubuntu.dockerfile`:
+The current archives are:
 
 - `glibc217-sysroot-x86_64.tar.gz`
 - `glibc217-sysroot-aarch64.tar.gz`
 
-Update the architecture-specific `SYSROOT_SHA512` values in
-`ubuntu.dockerfile`. A sysroot change is incomplete until the uploaded
+Upload a new archive under a new name (for example with the date,
+`glibc217-sysroot-x86_64-<yyyymmdd>.tar.gz`), never over an existing one:
+older commits pin the SHA-512 of the archive they download, and a build of
+such a commit (a release branch, a bisect) fails the check if the bytes behind
+its URL change. Update the file names and the architecture-specific
+`SYSROOT_SHA512` values in `ubuntu.dockerfile`. A sysroot change is incomplete until the uploaded
 archives, hashes, Docker image build, native validation, and old-distribution
 runtime smoke test all agree.
 
@@ -278,6 +307,102 @@ Always use a clean CMake build directory after adding, removing, or changing a
 toolchain file. CMake reads a toolchain only during the first configuration;
 reusing an existing cache can silently retain the host linker settings. The
 root `CMakeLists.txt` contains a guard for the common stale-cache case.
+
+## musl sysroot
+
+The musl artifacts will keep their musl floor with a frozen musl sysroot, the same
+way the glibc artifacts use the glibc 2.17 sysroot. `alpine.dockerfile` fetches it and `Musl.cmake.<arch>` uses it.
+
+The sysroot comes from the previous musl build bases. It is not always the
+supported floor (`tracer/build/artifacts/requirements.json`):
+
+| Architecture | Supported floor | Sysroot |
+|---|---|---|
+| x86_64 | Alpine 3.14 (musl 1.2.2) | Alpine 3.17 (musl 1.2.3) |
+| aarch64 | Alpine 3.18 (musl 1.2.4) | Alpine 3.18 (musl 1.2.4) |
+
+Both architectures are checked with the same undefined-symbol allowlist, the
+Alpine 3.14 list in `Symbols.cs` (see [Validation](#validation)). On x86_64
+the sysroot declares a few functions that musl 1.2.2 does not have (for example
+`qsort_r` and `pthread_getname_np`): code or a configure probe that uses them
+compiles and links, and only the allowlist check fails.
+
+### Inputs
+
+[`musl-sysroot.harvest.dockerfile`](../../tracer/build/_build/docker/musl-sysroot.harvest.dockerfile)
+uses one base image per architecture, pinned by digest:
+
+- x86_64: `alpine:3.17` (musl 1.2.3, gcc 12.2);
+- aarch64: `alpine:3.18` (musl 1.2.4, gcc 12.2).
+
+Other platforms are not supported. The harvest installs `musl-dev`,
+`linux-headers`, `g++` and `libstdc++-dev`, and contains:
+
+- `/usr/include`: musl, Linux and C++ (`/usr/include/c++/<gcc version>`) headers;
+- `/lib/ld-musl-<arch>.so.1`, `/usr/lib/libc.so`, the musl start files and the
+  other `musl-dev` archives;
+- `libstdc++.a` and `libsupc++.a` in `/usr/lib`;
+- `crtbegin*.o`, `crtend*.o`, `libgcc.a` and `libgcc_eh.a` in
+  `/usr/lib/gcc/<arch>-alpine-linux-musl/<gcc version>/`, the path Alpine uses;
+- `sysroot-packages.txt` (`apk info -v`) and `sysroot-info.txt` (base image,
+  musl version, gcc triple and version).
+
+Toolchain files that consume this sysroot should use a fixed gcc path, `usr/lib/gcc/<arch>-alpine-linux-musl/12.2.1`.
+`sysroot-info.txt` records the triple and version to check it after a refresh.
+`libgcc_s.so` is not harvested: the musl libraries link with `-static-libgcc`.
+
+### Harvest
+
+x86_64, from the repository root:
+
+```bash
+docker build \
+  --platform linux/amd64 \
+  --target harvest \
+  --output type=local,dest=./musl-sysroot-out \
+  --file tracer/build/_build/docker/musl-sysroot.harvest.dockerfile \
+  tracer/build/_build/docker
+
+chmod 0755 ./musl-sysroot-out
+tar --owner=0 --group=0 --numeric-owner -czf musl-sysroot-x86_64.tar.gz -C ./musl-sysroot-out .
+sha512sum musl-sysroot-x86_64.tar.gz
+```
+
+aarch64, on an arm64 host:
+
+```bash
+docker build \
+  --platform linux/arm64 \
+  --target harvest \
+  --output type=local,dest=./musl-sysroot-out-aarch64 \
+  --file tracer/build/_build/docker/musl-sysroot.harvest.dockerfile \
+  tracer/build/_build/docker
+
+chmod 0755 ./musl-sysroot-out-aarch64
+tar --owner=0 --group=0 --numeric-owner -czf musl-sysroot-aarch64.tar.gz -C ./musl-sysroot-out-aarch64 .
+sha512sum musl-sysroot-aarch64.tar.gz
+```
+
+Check `sysroot-packages.txt` for the expected `musl-<version>` line.
+
+`docker build --output type=local` writes the files with the current user as
+owner and a 0700 top folder: the `chmod` and the `tar` options store a
+root-owned, readable archive without the harvesting user's IDs. The
+current archives were created without them, so `alpine.dockerfile` extracts
+with `--no-same-owner` and runs `chmod 0755` on the sysroot folder.
+
+### Publish and pin
+
+Upload `musl-sysroot-x86_64.tar.gz` and `musl-sysroot-aarch64.tar.gz` to:
+
+```text
+https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/
+```
+
+Record each archive's SHA-512 and pin it in the build image that extracts the
+sysroot. As for the glibc sysroot, a refresh uploads under a new name (for
+example `musl-sysroot-x86_64-<yyyymmdd>.tar.gz`) and never overwrites an
+existing archive: older commits pin the hash of the archive at their URL.
 
 ## Validation
 
@@ -371,6 +496,39 @@ Repeat for `Datadog.Profiler.Native.so`. Check for:
 Use `-Wl,-verbose`, `-Wl,--trace`, or the equivalent lld options when the
 problem is which archive or shared object the linker selected.
 
+## Test images and old .NET runtimes
+
+The `tester` images of `ubuntu.dockerfile` and `alpine.dockerfile` run
+netcoreapp3.x and net5.0 tests on recent distributions. These runtimes need
+libraries and names that the distributions dropped:
+
+- **OpenSSL 1.1.** netcoreapp3.x and net5.0 only load OpenSSL 1.1.
+  - Ubuntu 22.04 ships OpenSSL 3 only: `ubuntu.dockerfile` installs
+    `libssl1.1_1.1.1f-1ubuntu2.24` from the Ubuntu security (amd64) or ports
+    (arm64) pool, pinned by SHA-256.
+  - Alpine 3.24 ships OpenSSL 3 only: `alpine.dockerfile` installs
+    `libcrypto1.1`, `libssl1.1` and `openssl1.1-compat` (`1.1.1u-r1`) from the
+    Alpine 3.18 community repository for the image architecture, pinned by
+    SHA-256. Alpine's `ca-certificates-bundle` links `/etc/ssl1.1/cert.pem` and
+    `/etc/ssl1.1/certs` to the system CA store; the image checks they exist.
+- **`openssl.cnf`.** Ubuntu's `/etc/ssl/openssl.cnf` is OpenSSL 3 style. Its
+  `providers = provider_sect` line makes OpenSSL 1.1 fail with `unknown module
+  name`, so `ubuntu.dockerfile` removes it and fails the build if the line
+  changes. On Alpine, OpenSSL 1.1 reads its own `/etc/ssl1.1/openssl.cnf`:
+  `alpine.dockerfile` fails the build if that file mentions `providers`.
+- **`libldap-2.4.so.2`.** System.DirectoryServices.Protocols 6.x and 7.x
+  load `libldap-2.4.so.2` by name. Both distributions ship OpenLDAP 2.5 or 2.6
+  under another name, with a compatible client API: both images add a
+  `libldap-2.4.so.2` link.
+- **`libdl.so`.** Grpc.Core 2.29 and 2.30 load the unversioned `libdl.so`.
+  glibc 2.34 merged libdl into libc, and Ubuntu 22.04 only ships `libdl.a`:
+  `ubuntu.dockerfile` links `libdl.so` to `libdl.so.2`. `alpine.dockerfile`
+  does not add it.
+- **RID graph.** The hosts of netcoreapp3.1, net5.0 and net6.0 don't know
+  Alpine 3.24 and fall back to the glibc `linux-<arch>` RID, so they skip the
+  `linux-musl` native assets. The Alpine `tester` image sets
+  `DOTNET_RUNTIME_ID=linux-musl-<arch>` (one stage per `TARGETARCH`).
+
 ## Known risks and follow-ups
 
 The items below should be reviewed before treating the sysroot as a hermetic
@@ -400,6 +558,33 @@ unless the Docker base image and CentOS vault inputs are pinned by digest.
 For a refresh, record the base image digest and installed package versions
 alongside the new archive hashes. Consider pinning those inputs if sysroot
 refreshes become frequent.
+
+### Tests do not run on the libc floor
+
+The sysroot and the symbol checks guarantee which libc symbols the binaries
+need. The native, unit, and integration tests run on the libc of the build or
+test image, not on the floor:
+
+- glibc: glibc 2.35 (Ubuntu 22.04), floor 2.17;
+- musl: musl 1.2.6 (Alpine 3.24), floor 1.2.2 (Alpine 3.14) on x86_64 and
+  1.2.4 (Alpine 3.18) on aarch64 (see [musl sysroot](#musl-sysroot)).
+
+A behavior that differs only on the floor libc is not caught by these tests.
+Only the smoke tests on old distributions (CentOS 7, old Alpine images) and the
+load checks run the binaries on the floor.
+
+### Linkers and `libgcc_s.so.1`
+
+The prebuilt `libdatadog_profiling.so` needs `libgcc_s.so.1`, which neither
+sysroot contains. The glibc path links with `lld-16`, which skips checking a
+shared library whose dependencies it cannot load, so no flag is needed there.
+The musl path links with GNU `ld` (Alpine 3.22 and later do not package
+`lld16`), which needs `--allow-shlib-undefined` on executables for the same
+result.
+
+When the Alpine build moves to a newer clang/LLVM, switch the musl toolchain
+from GNU `ld` to the matching `lld`, as the glibc path does, and check whether
+`--allow-shlib-undefined` is still needed.
 
 ### Mixed package provenance
 
@@ -462,6 +647,15 @@ The OpenLDAP compatibility symlink and sanitizer runtime settings in
 from the glibc 2.17 contract. Diagnose them as build-image runtime issues unless
 the final ELF inspection shows that they changed a shipped dependency.
 
+### CMake reports that `fortify-headers.h` is visible
+
+The musl build compiles against the host's Alpine 3.24 headers instead of the
+musl sysroot. `build-base` installs `fortify-headers` on the host, and Alpine's
+clang adds `<sysroot>/usr/include/fortify` to its include path; the harvested
+sysroot has no fortify headers. Confirm that the musl toolchain was selected,
+that `CMAKE_SYSROOT` is `/sysroot/<arch>-musl`, and that the native CMake build
+directory was recreated.
+
 ## Review checklist
 
 For changes to the Ubuntu image, sysroot, toolchains, native dependencies, or
@@ -473,6 +667,8 @@ Linux package assembly:
 - [ ] Confirm C and kernel headers resolve from the harvested sysroot, not the
       Ubuntu host.
 - [ ] Confirm `<sys/single_threaded.h>` is not visible.
+- [ ] For musl changes (`alpine.dockerfile`, `Musl.cmake.*`), build the Alpine
+      image and confirm `<fortify-headers.h>` is not visible.
 - [ ] Run tracer/profiler native unit tests.
 - [ ] Run `ValidateNativeTracerGlibcCompatibility`.
 - [ ] Run `ValidateNativeProfilerGlibcCompatibility`.
