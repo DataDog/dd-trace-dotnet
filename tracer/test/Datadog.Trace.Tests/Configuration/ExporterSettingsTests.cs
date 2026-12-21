@@ -398,6 +398,41 @@ namespace Datadog.Trace.Tests.Configuration
         }
 
         [Theory]
+        [InlineData("::1")]
+        [InlineData("fd00::1")]
+        [InlineData("127.0.0.1:8126")]
+        public void OtlpSignalEndpoints_InvalidAgentHost_UseDefaults(string agentHost)
+        {
+            var source = new NameValueConfigurationSource(new() { { ConfigurationKeys.AgentHost, agentHost } });
+            var telemetry = new ConfigurationTelemetry();
+
+            var settings = new ExporterSettings(source, NoFile(), telemetry);
+
+            settings.OtlpTracesEndpoint.ToString().Should().Be("http://localhost:4318/v1/traces");
+            settings.OtlpMetricsEndpoint.ToString().Should().Be("http://localhost:4318/v1/metrics");
+            settings.OtlpLogsEndpoint.ToString().Should().Be("http://localhost:4318/v1/logs");
+            settings.ValidationWarnings.Should().ContainMatch($"*'{agentHost}'*default OTLP host*");
+            LastEntry(telemetry, ConfigurationKeys.OpenTelemetry.ExporterOtlpEndpoint).StringValue.Should().Be("http://localhost:4318/");
+        }
+
+        [Theory]
+        [InlineData("my-agent", "my-agent")]
+        [InlineData("127.0.0.1", "127.0.0.1")]
+        [InlineData("[::1]", "[::1]")]
+        [InlineData("127.0.0.1 ", "127.0.0.1")]
+        public void OtlpSignalEndpoints_ValidAgentHost_PreserveHost(string agentHost, string expectedHost)
+        {
+            var source = new NameValueConfigurationSource(new() { { ConfigurationKeys.AgentHost, agentHost } });
+
+            var settings = new ExporterSettings(source, NoFile(), NullConfigurationTelemetry.Instance);
+
+            settings.OtlpTracesEndpoint.ToString().Should().Be($"http://{expectedHost}:4318/v1/traces");
+            settings.OtlpMetricsEndpoint.ToString().Should().Be($"http://{expectedHost}:4318/v1/metrics");
+            settings.OtlpLogsEndpoint.ToString().Should().Be($"http://{expectedHost}:4318/v1/logs");
+            settings.ValidationWarnings.Should().NotContainMatch("*default OTLP host*");
+        }
+
+        [Theory]
         [InlineData("http/json", null, "HttpProtobuf", "OTLP protocol 'http/json' is not supported for logs*")]
         [InlineData(null, "http/json", "HttpProtobuf", "OTLP protocol 'http/json' is not supported for logs*")]
         [InlineData("HTTP/JSON", "grpc", "HttpProtobuf", "OTLP protocol 'http/json' is not supported for logs*")]

@@ -77,13 +77,6 @@ namespace Datadog.Trace.Configuration
                 _ => null,
             };
 
-        private static string GetDefaultOtlpBaseUri(OtlpProtocol protocol, string? agentHost)
-        {
-            var defaultHost = string.IsNullOrEmpty(agentHost) ? DefaultOtlpHost : agentHost;
-            var defaultPort = protocol == OtlpProtocol.Grpc ? DefaultOtlpGrpcPort : DefaultOtlpHttpPort;
-            return StringUtil.Invariant($"http://{defaultHost}:{defaultPort}");
-        }
-
         private static string AppendOtlpSignalPath(string endpoint, string signal)
         {
             var baseEndpoint = endpoint.TrimEnd('/');
@@ -91,6 +84,20 @@ namespace Datadog.Trace.Configuration
 
             // Like the OpenTelemetry .NET SDK, don't append the signal path if the endpoint already ends with it
             return baseEndpoint.EndsWith(signalPath, StringComparison.OrdinalIgnoreCase) ? baseEndpoint : baseEndpoint + signalPath;
+        }
+
+        private string GetDefaultOtlpBaseUri(OtlpProtocol protocol, string? agentHost)
+        {
+            var defaultHost = StringUtil.IsNullOrEmpty(agentHost) ? DefaultOtlpHost : agentHost;
+            var defaultPort = protocol == OtlpProtocol.Grpc ? DefaultOtlpGrpcPort : DefaultOtlpHttpPort;
+            var baseUri = StringUtil.Invariant($"http://{defaultHost}:{defaultPort}");
+            if (Uri.TryCreate(baseUri, UriKind.Absolute, out _))
+            {
+                return baseUri;
+            }
+
+            ValidationWarnings.Add($"The provided agent host '{agentHost}' is not valid for OTLP. Using the default OTLP host '{DefaultOtlpHost}' instead.");
+            return StringUtil.Invariant($"http://{DefaultOtlpHost}:{defaultPort}");
         }
 
         private TraceTransportSettings GetTraceTransport(string? agentUri, string? tracesPipeName, string? agentHost, int? agentPort, string? tracesUnixDomainSocketPath)
