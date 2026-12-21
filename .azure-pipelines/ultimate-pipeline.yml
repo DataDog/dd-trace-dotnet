@@ -5417,6 +5417,11 @@ stages:
       - script: |
           mkdir -p all_logs
           cp -r ./logs* ./all_logs
+          cp_exit_code=$?
+          # cp -r recreates Unix domain sockets (e.g. logs_uds/interfaces/test_agent_socket/apm.socket), which the
+          # artifact publish step can't hash. Remove them from the copy only, and keep cp's exit code as the result.
+          find ./all_logs -type s -delete
+          exit $cp_exit_code
         workingDirectory: system-tests
         condition: always()
         displayName: Group logs
