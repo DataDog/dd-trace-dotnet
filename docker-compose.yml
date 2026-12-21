@@ -1007,6 +1007,6 @@ services:
       - ACCEPT_EULA=Y
       - SA_PASSWORD=Strong!Passw0rd
 
-  # keep syncronized image version with tracer\test\Datadog.Trace.TestHelpers.AutoInstrumentation\Containers\AerospikeFixture.cs
+  # keep image tag AND digest synchronized with tracer\test\Datadog.Trace.TestHelpers.AutoInstrumentation\Containers\AerospikeFixture.cs
   aerospike:
     image: aerospike/aerospike-server:6.2.0.6@sha256:ec8959a17598dd1e2a254489c127f9cba2172a51272f0ba4cb26194028e28324
