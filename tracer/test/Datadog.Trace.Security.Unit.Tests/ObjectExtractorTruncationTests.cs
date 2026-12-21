@@ -9,9 +9,10 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-#if NETFRAMEWORK
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+#if NETFRAMEWORK
 using System.Runtime.Serialization;
 #endif
 #if NETCOREAPP
@@ -36,8 +37,7 @@ using Xunit;
 
 namespace Datadog.Trace.Security.Unit.Tests;
 
-// ObjectExtractor cuts the containers and the depth of a body before the encoder sees it, so the encoder has to
-// learn what it cut to report the truncation. Sequential, as it replaces the global metrics collector
+// Sequential, as it replaces the global metrics collector
 [Collection(nameof(SecuritySequentialTests))]
 public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
 {
@@ -89,6 +89,45 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
 
         truncation.Truncated.Should().BeFalse();
     }
+
+    [SkippableTheory]
+    [CombinatorialData]
+    public void GivenAMapLargerThanTheLimitWhoseKeysCollapseUnderIt_WhenExtractedAndEncoded_ThenNothingIsRecorded(bool useUnsafeEncoder, bool generic)
+    {
+        // 300 source entries, but only 150 distinct string keys: the non-generic map merges 1 and "1", the generic one drops the null keys
+        object body = generic
+                          ? Enumerable.Range(0, 300).ToDictionary(i => new NullNamedKey(i % 2 == 0 ? $"key{i}" : null), i => (object)$"value{i}")
+                          : new Hashtable(Enumerable.Range(0, 150).SelectMany(i => new object[] { i, i.ToString() }).ToDictionary(k => k, k => (object)"value"));
+
+        var truncation = ExtractAndEncode(useUnsafeEncoder, body);
+
+        truncation.Truncated.Should().BeFalse();
+    }
+
+    [Fact]
+    public void GivenACollectionWithGenericViewsOfDifferentCounts_WhenExtracted_ThenItsCountIsTreatedAsUnknown()
+    {
+        var extracted = ObjectExtractor.Extract(new TwoViewCollection());
+
+        extracted.Should().BeAssignableTo<ICollection<object?>>().Which.Should().HaveCount(WafConstants.MaxContainerSize);
+        extracted.Should().BeAssignableTo<ITruncatedContainer>().Which.OriginalCount.Should().Be(WafConstants.MaxContainerSize + 1);
+    }
+
+#if NETCOREAPP3_1_OR_GREATER
+    [Fact]
+    public void GivenACollectionOfACollectibleType_WhenExtracted_ThenTheTypeCanBeUnloaded()
+    {
+        var collectibleType = ExtractEmptySetOfACollectibleType();
+
+        for (var i = 0; i < 10 && collectibleType.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        collectibleType.IsAlive.Should().BeFalse();
+    }
+#endif
 
     [Fact]
     public void GivenASetThatOnlyExposesAGenericCount_WhenExtracted_ThenItsExactSizeIsKept()
@@ -206,6 +245,19 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
         return root;
     }
 
+#if NETCOREAPP3_1_OR_GREATER
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ExtractEmptySetOfACollectibleType()
+    {
+        var type = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("ObjectExtractorTruncationTests.Collectible"), AssemblyBuilderAccess.RunAndCollect)
+                                  .DefineDynamicModule("Collectible")
+                                  .DefineType("PluginType", TypeAttributes.Public | TypeAttributes.Class)
+                                  .CreateType()!;
+        ObjectExtractor.Extract(Activator.CreateInstance(typeof(HashSet<>).MakeGenericType(type)));
+        return new WeakReference(type);
+    }
+#endif
+
     private static TruncationInfo ExtractAndEncode(bool useUnsafeEncoder, object body)
     {
         IEncoder encoder = useUnsafeEncoder ? new Encoder() : new EncoderLegacy(WafLibraryInvoker!);
@@ -229,9 +281,7 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
         httpContext.Setup(x => x.Features[typeof(IRoutingFeature)]).Returns(routing.Object);
         var traceContext = new TraceContext(new EmptyDatadogTracer());
         var span = new Span(new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200), DateTimeOffset.Now);
-        var waf = CreateWaf().Waf;
-        waf.Should().NotBeNull();
-        using var security = new AppSec.Security(waf: waf);
+        using var security = new AppSec.Security(waf: CreateWaf().Waf);
         var previousMetrics = TelemetryFactory.SetMetricsForTesting(metrics);
 
         try
@@ -279,5 +329,24 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
     private sealed class ThrowingPastTheLimitCollection : ThrowingPastTheLimitEnumerable, IReadOnlyCollection<string>
     {
         public int Count => Size;
+    }
+
+    // Its non-generic enumeration walks the 300 ints, but it also exposes a one-item view of strings
+    private sealed class TwoViewCollection : IReadOnlyCollection<string>, IReadOnlyCollection<int>
+    {
+        int IReadOnlyCollection<string>.Count => 1;
+
+        int IReadOnlyCollection<int>.Count => 300;
+
+        IEnumerator<string> IEnumerable<string>.GetEnumerator() => new List<string> { "value" }.GetEnumerator();
+
+        IEnumerator<int> IEnumerable<int>.GetEnumerator() => Enumerable.Range(0, 300).GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable<int>)this).GetEnumerator();
+    }
+
+    private sealed class NullNamedKey(string? name)
+    {
+        public override string? ToString() => name;
     }
 }

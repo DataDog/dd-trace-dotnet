@@ -620,8 +620,10 @@ namespace Datadog.Trace.AppSec
                 var enumerator = sourceDict.GetEnumerator();
                 try
                 {
+                    var read = 0;
                     while (items.Count < WafConstants.MaxContainerSize && enumerator.MoveNext())
                     {
+                        read++;
                         var item = enumerator.Current;
                         var dictKey = keyProp.GetValue(item)?.ToString();
                         var dictValue = valueProp.GetValue(item);
@@ -640,10 +642,7 @@ namespace Datadog.Trace.AppSec
                         }
                     }
 
-                    if (HasUncountedOverflow(enumerator, count, items.Count))
-                    {
-                        return new TruncatedDictionary(items, WafConstants.MaxContainerSize + 1);
-                    }
+                    return CompleteDictionary(items, enumerator, count, read);
                 }
                 finally
                 {
@@ -707,10 +706,7 @@ namespace Datadog.Trace.AppSec
                         items.Add(pair);
                     }
 
-                    if (HasUncountedOverflow(enumerator, count, items.Count))
-                    {
-                        return new TruncatedList(items, WafConstants.MaxContainerSize + 1);
-                    }
+                    return CompleteList(items, enumerator, count, items.Count);
                 }
                 finally
                 {
@@ -748,8 +744,10 @@ namespace Datadog.Trace.AppSec
 
                 var map = CreateDictionary(count);
                 var mapEnumerator = source.GetEnumerator();
+                var read = 0;
                 while (map.Count < WafConstants.MaxContainerSize && mapEnumerator.MoveNext())
                 {
+                    read++;
                     var entry = mapEnumerator.Entry;
                     var key = entry.Key?.ToString();
                     if (key is null)
@@ -760,7 +758,7 @@ namespace Datadog.Trace.AppSec
                     map[key] = entry.Value is null ? null : ExtractType(entry.Value.GetType(), entry.Value, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat);
                 }
 
-                return map;
+                return CompleteDictionary(map, mapEnumerator, count, read);
             }
 
             if (!visited.Add(source) || depthExceeded)
@@ -780,7 +778,7 @@ namespace Datadog.Trace.AppSec
                 });
             }
 
-            return items;
+            return CompleteList(items, enumerator, count, items.Count);
         }
 
         private static List<object?> ExtractListOrArray(
@@ -829,7 +827,7 @@ namespace Datadog.Trace.AppSec
                     }
                 }
 
-                return HasUncountedOverflow(enumerator, count, items.Count) ? new TruncatedList(items, WafConstants.MaxContainerSize + 1) : items;
+                return CompleteList(items, enumerator, count, items.Count);
             }
             finally
             {
@@ -838,53 +836,127 @@ namespace Datadog.Trace.AppSec
         }
 
         private static int? GetCount(object value)
-            => value is ICollection collection ? collection.Count : GenericCountAccessors.GetOrAdd(value.GetType(), GenericCountAccessorFactory)?.Invoke(value);
-
-        private static Func<object, int>? CreateGenericCountAccessor(Type type)
         {
-            foreach (var definition in new[] { typeof(ICollection<>), typeof(IReadOnlyCollection<>) })
+            if (value is ICollection collection)
             {
-                var collectionType = type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == definition);
-                if (collectionType?.GetProperty(nameof(ICollection.Count)) is { } countProperty)
-                {
-                    return obj => (int)countProperty.GetValue(obj)!;
-                }
+                return collection.Count;
             }
 
-            return null;
+            var type = value.GetType();
+#if NETCOREAPP3_1_OR_GREATER
+            // Caching a collectible type would keep its AssemblyLoadContext from unloading
+            if (type.IsCollectible)
+            {
+                return CreateGenericCountAccessor(type)?.Invoke(value);
+            }
+#endif
+            return GenericCountAccessors.GetOrAdd(type, GenericCountAccessorFactory)?.Invoke(value);
         }
 
-        // A source whose count is known over the limit is filled directly into its truncated container
+        // A type with generic views of different element types, which can have different counts, has no count known to
+        // match its non-generic enumeration
+        private static Func<object, int>? CreateGenericCountAccessor(Type type)
+        {
+            Type? elementType = null;
+            PropertyInfo? countProperty = null;
+            foreach (var collectionType in type.GetInterfaces())
+            {
+                if (!collectionType.IsGenericType)
+                {
+                    continue;
+                }
+
+                var definition = collectionType.GetGenericTypeDefinition();
+                if (definition != typeof(ICollection<>) && definition != typeof(IReadOnlyCollection<>))
+                {
+                    continue;
+                }
+
+                var viewElementType = collectionType.GetGenericArguments()[0];
+                if (elementType is not null && elementType != viewElementType)
+                {
+                    return null;
+                }
+
+                elementType = viewElementType;
+                countProperty ??= collectionType.GetProperty(nameof(ICollection.Count));
+            }
+
+            return countProperty is null ? null : obj => (int)countProperty.GetValue(obj)!;
+        }
+
+        // A source whose count is known over the limit fills a container that can be marked as truncated without copying it
         private static List<object?> CreateList(int? count)
-            => count > WafConstants.MaxContainerSize ? new TruncatedList(count.Value) : new List<object?>(Math.Min(WafConstants.MaxContainerSize, count ?? 0));
+            => count > WafConstants.MaxContainerSize ? new TruncatedList() : new List<object?>(Math.Min(WafConstants.MaxContainerSize, count ?? 0));
 
         private static Dictionary<string, object?> CreateDictionary(int? count)
-            => count > WafConstants.MaxContainerSize ? new TruncatedDictionary(count.Value) : new Dictionary<string, object?>(Math.Min(WafConstants.MaxContainerSize, count ?? 0));
+            => count > WafConstants.MaxContainerSize ? new TruncatedDictionary() : new Dictionary<string, object?>(Math.Min(WafConstants.MaxContainerSize, count ?? 0));
 
-        // Without a count, the source overflowed only if it has another element, which isn't read
-        private static bool HasUncountedOverflow(IEnumerator enumerator, int? count, int extracted)
-            => count is null && extracted >= WafConstants.MaxContainerSize && enumerator.MoveNext();
+        private static List<object?> CompleteList(List<object?> items, IEnumerator enumerator, int? count, int read)
+        {
+            if (!HasUnreadEntries(enumerator, count, read, items.Count))
+            {
+                return items;
+            }
+
+            // only a source whose count is over the limit can have entries left, and it was given a TruncatedList
+            if (items is TruncatedList truncated)
+            {
+                truncated.OriginalCount = count!.Value;
+                return truncated;
+            }
+
+            return new TruncatedList(items, WafConstants.MaxContainerSize + 1);
+        }
+
+        private static Dictionary<string, object?> CompleteDictionary(Dictionary<string, object?> items, IEnumerator enumerator, int? count, int read)
+        {
+            if (!HasUnreadEntries(enumerator, count, read, items.Count))
+            {
+                return items;
+            }
+
+            if (items is TruncatedDictionary truncated)
+            {
+                truncated.OriginalCount = count!.Value;
+                return truncated;
+            }
+
+            return new TruncatedDictionary(items, WafConstants.MaxContainerSize + 1);
+        }
+
+        // Whether the extraction stopped at the limit with source entries left. Keys can collapse when they're converted to
+        // strings, so a source over the limit isn't truncated if all its entries fit. Without a count, the source has
+        // entries left if it has another one, which isn't read.
+        private static bool HasUnreadEntries(IEnumerator enumerator, int? count, int read, int extracted)
+            => extracted >= WafConstants.MaxContainerSize && (count is { } sourceCount ? read < sourceCount : enumerator.MoveNext());
 
         private sealed class TruncatedList : List<object?>, ITruncatedContainer
         {
-            public TruncatedList(int originalCount)
-                : base(WafConstants.MaxContainerSize) => OriginalCount = originalCount;
+            public TruncatedList()
+                : base(WafConstants.MaxContainerSize)
+            {
+            }
 
             public TruncatedList(List<object?> items, int originalCount)
                 : base(items) => OriginalCount = originalCount;
 
-            public int OriginalCount { get; }
+            public int OriginalCount { get; set; }
         }
 
+        // Created for a source over the limit before its keys are converted, so it stays unmarked, with OriginalCount 0,
+        // when they collapse under the limit
         private sealed class TruncatedDictionary : Dictionary<string, object?>, ITruncatedContainer
         {
-            public TruncatedDictionary(int originalCount)
-                : base(WafConstants.MaxContainerSize) => OriginalCount = originalCount;
+            public TruncatedDictionary()
+                : base(WafConstants.MaxContainerSize)
+            {
+            }
 
             public TruncatedDictionary(Dictionary<string, object?> items, int originalCount)
                 : base(items) => OriginalCount = originalCount;
 
-            public int OriginalCount { get; }
+            public int OriginalCount { get; set; }
         }
 
         private sealed class MemberExtractor

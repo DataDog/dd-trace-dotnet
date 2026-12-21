@@ -15,7 +15,7 @@ internal interface ITruncatedContainer
 {
     /// <summary>
     /// Gets the element count of the container before it was cut. It's exact when the source exposes its count;
-    /// otherwise, only the overflow is known and it's the size limit plus one.
+    /// otherwise, only the overflow is known and it's the size limit plus one. It's 0 when nothing was cut.
     /// </summary>
     int OriginalCount { get; }
 }
