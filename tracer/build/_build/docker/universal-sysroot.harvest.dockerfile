@@ -117,13 +117,27 @@ from pathlib import Path
 
 root = Path.cwd()
 paths = sorted(Path(".").rglob("*"))
+links = {}
+for path in paths:
+    if not path.is_symlink():
+        continue
+    target = path.readlink()
+    if target.is_absolute():
+        raise ValueError(f"Absolute link: {path} -> {target}")
+
+    # Check each step, not just the destination: ../rootfs could re-enter this
+    # root by name. Require real directories so a link cannot change what .. means.
+    current = root / path.parent
+    for part in target.parts:
+        if current.is_symlink() or (part == ".." and current == root):
+            raise ValueError(f"Non-relocatable link: {path} -> {target}")
+        current = current.parent if part == ".." else current / part
+    links[path] = target
+
 with open("sysroot-manifest.txt", "a") as manifest:
-    for path in paths:
-        if path.is_symlink():
-            target = path.readlink()
-            if target.is_absolute() or not path.resolve(strict=True).is_relative_to(root):
-                raise ValueError(f"Link escapes the sysroot: {path} -> {target}")
-            print(f"{path} -> {target}", file=manifest)
+    for path, target in links.items():
+        path.stat()  # Follow the checked links and fail on missing targets or cycles.
+        print(f"{path} -> {target}", file=manifest)
 with open("SHA256SUMS", "w") as sums:
     for path in paths:
         if not path.is_symlink() and path.is_file():

@@ -106,7 +106,8 @@ RUN wget https://apt.llvm.org/llvm.sh \
 # See glibc217-sysroot.harvest.dockerfile (single file, both arches).
 #
 # For local work, set SkipSysrootFetch=true and mount the glibc 2.17 harvest at runtime:
-#   docker build --platform linux/arm64 --build-arg DOTNETSDK_VERSION="$(dotnet --version)" \
+#   sdk=$(python3 -c 'import json; print(json.load(open("global.json"))["sdk"]["version"].strip())')
+#   docker build --platform linux/arm64 --build-arg DOTNETSDK_VERSION="${sdk:?Missing sdk.version}" \
 #       --build-arg SkipSysrootFetch=true \
 #       --target base -t ubuntu217-local -f tracer/build/_build/docker/ubuntu.dockerfile \
 #       tracer/build/_build

@@ -258,12 +258,12 @@ For local work on the glibc harvest, build the Ubuntu `base` stage with
 `SkipSysrootFetch=true`, then mount the local output at the expected architecture path:
 
 ```bash
-DOTNETSDK_VERSION="$(python3 -c \
-  'import json; print(json.load(open("global.json"))["sdk"]["version"])')"
+set -euo pipefail
+sdk=$(python3 -c 'import json; print(json.load(open("global.json"))["sdk"]["version"].strip())')
 
 docker build \
   --platform linux/arm64 \
-  --build-arg DOTNETSDK_VERSION="${DOTNETSDK_VERSION}" \
+  --build-arg DOTNETSDK_VERSION="${sdk:?Missing sdk.version}" \
   --build-arg SkipSysrootFetch=true \
   --target base \
   --tag ubuntu217-local \
@@ -404,8 +404,10 @@ with `--no-same-owner` and runs `chmod 0755` on the sysroot folder.
 For example, on x86_64, mount the musl harvest from the previous step:
 
 ```bash
+set -euo pipefail
+sdk=$(python3 -c 'import json; print(json.load(open("global.json"))["sdk"]["version"].strip())')
 docker build \
-  --build-arg DOTNETSDK_VERSION="$(dotnet --version)" \
+  --build-arg DOTNETSDK_VERSION="${sdk:?Missing sdk.version}" \
   --build-arg SkipSysrootFetch=true \
   --target builder \
   --tag alpine-musl-local \
@@ -438,8 +440,8 @@ existing archive: older commits pin the hash of the archive at their URL.
 
 The [harvest recipe](../../tracer/build/_build/docker/universal-sysroot.harvest.dockerfile)
 packages musl and builds the LLVM runtimes for the loader and API wrapper.
-Run these commands from the repository root in one Bash session per native
-Linux host, using the same recipe and revision on both.
+Run the harvest and validation from the root of a clean checkout in one Bash
+session per native Linux host, using the same commit and revision on both.
 
 ### Universal sysroot archive names
 
@@ -457,6 +459,8 @@ Increment the sysroot revision when inputs or build flags change. Both
 
 ```bash
 set -euo pipefail
+sdk=$(python3 -c 'import json; print(json.load(open("global.json"))["sdk"]["version"].strip())')
+: "${sdk:?Missing sdk.version}"
 arch=$(uname -m)
 case "$arch" in
   x86_64) platform=linux/amd64 ;;
@@ -468,7 +472,10 @@ llvm=16.0.6
 revision=r2
 name="universal-$llvm-$revision-$arch.tar.gz"
 out=$(mktemp -d)
-echo "Output: $out"
+checksum="$out/$name.sha512"
+echo "Keep this checksum file: $checksum"
+git rev-parse HEAD > "$out/commit"
+printf '%s\n' "$sdk" > "$out/sdk-version"
 docker buildx build --platform "$platform" --target harvest \
   --output "type=local,dest=$out/harvest" \
   --file tracer/build/_build/docker/universal-sysroot.harvest.dockerfile \
@@ -476,74 +483,104 @@ docker buildx build --platform "$platform" --target harvest \
 
 chmod 0755 "$out/harvest"
 tar --owner=0 --group=0 --numeric-owner -czf "$out/$name" -C "$out/harvest" .
+extracted=$(mktemp -d "$out/extracted.XXXXXXXX")
 (
   cd "$out"
-  sha512sum "$name" | tee "$name.sha512"
-  mkdir extracted
-  tar -xzf "$name" -C extracted
-  cd extracted
+  sha512sum "$name" | tee "$checksum"
+  tar -xzf "$name" -C "$extracted"
+  cd "$extracted"
   sha256sum --check --quiet SHA256SUMS
   cmp sysroot-manifest.txt ../harvest/sysroot-manifest.txt
   grep -Fx "platform=$platform" sysroot-manifest.txt
   grep -F "llvmorg-$llvm/" sysroot-manifest.txt
   diff -r --no-dereference ../harvest .
+  find . -type l -print0 | while IFS= read -r -d '' link; do
+    target=$(readlink "$link")
+    resolved=$(realpath -e "$link")
+    [[ $target != /* && $resolved == "$PWD/"* ]] || { echo "Invalid link: $link" >&2; exit 1; }
+  done
 )
 ```
 
 The archive root must contain `lib`, `usr`, `sysroot-manifest.txt` and
 `SHA256SUMS` directly. Review the target, package versions, flags and relative
-links in the manifest. The recipe rejects broken links and links outside the root.
+links in the manifest. The recipe rejects paths that climb above the root or
+traverse a directory symlink. The extraction check verifies that links still
+resolve inside the root under a different directory name.
 
 ### Validate both architectures
 
 Use the [current Universal builder](../../tracer/build/_build/docker/universal.dockerfile)
 first with its own root, then with the extracted root mounted read-only. Each
 run cleans the build directory, so save the control before the second run.
+The base tag and package upgrades can change. Record the loaded image's ID
+and save the image for replay with `docker image load`. The local ID is not
+a registry digest you can pull.
 
 ```bash
+tag="universal-local:${out##*/}"
 docker buildx build --platform "$platform" --target builder --load \
-  --build-arg DOTNETSDK_VERSION="$(dotnet --version)" \
-  --tag universal-local --file tracer/build/_build/docker/universal.dockerfile \
+  --build-arg DOTNETSDK_VERSION="${sdk:?Missing sdk.version}" \
+  --tag "$tag" --file tracer/build/_build/docker/universal.dockerfile \
   tracer/build/_build
+image=$(docker image inspect --format '{{.Id}}' "$tag")
+printf '%s\n' "$image" > "$out/builder.id"
+docker image save --output "$out/builder.tar" "$image"
 
 validate() {
-  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD:/project" -w /project "$@" universal-local \
+  docker run --rm --pull=never --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD:/project" -w /project "$@" "$image" \
     dotnet /build/bin/Debug/_build.dll Clean BuildNativeLoader BuildNativeWrapper \
     ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal
 }
-validate
+validate 2>&1 | tee "$out/control.log"
 cp -a artifacts/monitoring-home "$out/control"
-validate -v "$out/extracted:/sysroot/$arch-none-linux-musl:ro"
+validate -v "$extracted:/sysroot/$arch-none-linux-musl:ro" 2>&1 | tee "$out/candidate.log"
 ```
 
 Require the snapshots and final ELF checks to pass on both hosts. Compare the
 published loader and wrapper in `artifacts/monitoring-home` with `$out/control`.
 Check exports and dependencies and explain any size changes before publishing.
 
-### Publish and verify the downloads
+### Publish once
 
 Only after **both architectures pass**, use an authorized Azure CLI session on
-each host. Recheck the archive before upload and verify the downloaded bytes
-against the same local SHA-512, not a checksum generated from the download.
+each host. Keep the original `.sha512` file for each archive. In a fresh shell,
+set `checksum` to the absolute path printed during the harvest.
 
 ```bash
 (
-  cd "$out"
-  sha512sum --check "$name.sha512"
+  set -euo pipefail
+  name=$(basename "${checksum:?Set checksum to the original .sha512 path}" .sha512)
+  cd "$(dirname "$checksum")"
+  sha512sum --check "$checksum"
   az storage blob upload --auth-mode login --account-name apmdotnetbuildstorage \
     --container-name build-dependencies --name "$name" --file "$name" \
     --overwrite false --if-none-match '*'
+)
+```
+
+### Verify a published archive
+
+Retry this step independently, without repeating the upload. In a fresh Bash
+session, set `checksum` to the absolute path of the **pre-upload** `.sha512`
+file. Each attempt downloads into a new directory.
+
+```bash
+(
+  set -euo pipefail
+  name=$(basename "${checksum:?Set checksum to the original .sha512 path}" .sha512)
   url="https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/$name"
-  mkdir download
-  cd download
+  download=$(mktemp -d)
+  cd "$download"
   curl -fsSL "$url" --output "$name"
-  sha512sum --check "../$name.sha512"
+  sha512sum --check "$checksum"
   echo "$url"
 )
 ```
 
-Record both verified URLs, SHA-512 values, manifests and validation results.
+For each architecture, record the verified URL, SHA-512, manifest, git commit,
+SDK version, builder image ID and validation results.
 
 ## Validation
 
@@ -701,14 +738,20 @@ When newer native code is introduced:
 
 ### Harvest reproducibility
 
-The consumed archives are pinned by SHA-512, so CI detects an archive changing
-under an existing hash. Each complete archive also records the installed RPM
-versions in `sysroot-packages.txt`. Recreating it is still not fully hermetic
-unless the Docker base image and CentOS vault inputs are pinned by digest.
+A pinned SHA-512 verifies a retained archive, not a rebuild. The glibc harvest
+records RPM versions but depends on the CentOS image and vault. The musl and
+Universal recipes use live Alpine indexes. Even pinned APKs can disappear,
+and an installed-package manifest does not freeze transitive dependencies.
 
-For a refresh, record the base image digest and installed package versions
-alongside the new archive hashes. Consider pinning those inputs if sysroot
-refreshes become frequent.
+For example, the Alpine 3.18 indexes no longer listed `musl-dev-1.2.4-r2`
+for either CPU. We approved and tested `musl` and `musl-dev` `1.2.4-r3` on
+both CPUs for Universal. These APK revisions are unrelated to archive `r1`.
+
+If an input disappears, stop. Recover the trusted input or review any
+substitution, then revalidate both CPUs before publishing a new immutable
+revision. A future option is to retain checksum-verified APK snapshots per
+architecture, including transitive dependencies, and install them offline
+with signature checks enabled.
 
 ### Tests do not run on the libc floor
 

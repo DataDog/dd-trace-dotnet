@@ -86,7 +86,8 @@ RUN apk update \
 # release that sets the musl floor. See musl-sysroot.harvest.dockerfile.
 #
 # For local work, set SkipSysrootFetch=true and mount the musl harvest at runtime:
-#   docker build --build-arg DOTNETSDK_VERSION="$(dotnet --version)" --build-arg SkipSysrootFetch=true \
+#   sdk=$(python3 -c 'import json; print(json.load(open("global.json"))["sdk"]["version"].strip())')
+#   docker build --build-arg DOTNETSDK_VERSION="${sdk:?Missing sdk.version}" --build-arg SkipSysrootFetch=true \
 #       --target builder -t alpine-musl-local -f tracer/build/_build/docker/alpine.dockerfile \
 #       tracer/build/_build
 #   docker run --rm -it -v $(pwd)/musl-sysroot-out:/sysroot/x86_64-musl:ro \
