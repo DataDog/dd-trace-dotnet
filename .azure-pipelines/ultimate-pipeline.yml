@@ -550,7 +550,7 @@ stages:
         build: true
         target: builder
         baseImage: "universal"
-        command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux"
+        command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal"
         retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
 
@@ -905,7 +905,7 @@ stages:
         build: true
         target: builder
         baseImage: "universal"
-        command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux"
+        command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal"
         retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
 

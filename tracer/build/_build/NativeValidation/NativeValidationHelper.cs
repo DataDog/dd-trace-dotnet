@@ -71,6 +71,72 @@ public class NativeValidationHelper
         ValidateNativeSymbolsCore(symbols, libraryPath, snapshotNamePrefix);
     }
 
+    public void ValidatePublishedUniversal(AbsolutePath libraryPath, Tool readElf, bool isArm64)
+    {
+        if (!File.Exists(libraryPath))
+        {
+            throw new FileNotFoundException($"Missing published Universal library: {libraryPath}");
+        }
+
+        var output = readElf($"--wide --file-header --program-headers --dynamic \"{libraryPath}\"",
+                             environmentVariables: new Dictionary<string, string> { ["LC_ALL"] = "C" },
+                             logOutput: false);
+        var lines = new List<string>();
+        foreach (var entry in output)
+        {
+            // readelf can report a corrupt section on stderr and still exit successfully.
+            if (entry.Type != OutputType.Std)
+            {
+                throw new InvalidOperationException($"{libraryPath}: {entry.Text}");
+            }
+
+            // Both libraries resolve imports from the host process, not named dependencies.
+            var line = entry.Text.Trim();
+            if (line.Contains("(NEEDED)") || line.Contains("(RPATH)") || line.Contains("(RUNPATH)"))
+            {
+                throw new InvalidOperationException($"{libraryPath}: unexpected dynamic entry: {line}");
+            }
+
+            lines.Add(line);
+        }
+
+        RequireHeader("Class", "ELF64");
+        RequireHeader("Data", "2's complement, little endian");
+        RequireHeader("Type", "DYN (Shared object file)");
+        RequireHeader("Machine", isArm64 ? "AArch64" : "Advanced Micro Devices X86-64");
+        if (!lines.Any(x => x.StartsWith("LOAD ", StringComparison.Ordinal))
+         || !lines.Any(x => x.StartsWith("DYNAMIC ", StringComparison.Ordinal))
+         || !lines.Any(x => x.Contains("(SYMTAB)"))
+         || !lines.Any(x => x.Contains("(NULL)")))
+        {
+            throw new InvalidOperationException($"{libraryPath}: missing ELF load segment or incomplete dynamic section.");
+        }
+
+        var symbols = ReadDynamicSymbols(libraryPath, includeSymbolVersions: true);
+        if (symbols.Count == 0)
+        {
+            throw new InvalidOperationException($"{libraryPath}: no dynamic symbols found.");
+        }
+
+        ValidateNoForbiddenDynamicSymbols(symbols, libraryPath);
+        var versionedImport = symbols.FirstOrDefault(x => x.IsUndefined && x.VersionName is not null);
+        if (versionedImport is not null)
+        {
+            throw new InvalidOperationException($"{libraryPath}: unexpected versioned import: {versionedImport.VersionedName}");
+        }
+
+        void RequireHeader(string field, string expected)
+        {
+            var prefix = field + ":";
+            var header = lines.FirstOrDefault(x => x.StartsWith(prefix, StringComparison.Ordinal));
+            var actual = header?[prefix.Length..].Trim() ?? "<missing>";
+            if (actual != expected)
+            {
+                throw new InvalidOperationException($"{libraryPath}: expected ELF {field} '{expected}', found '{actual}'.");
+            }
+        }
+    }
+
     IReadOnlyList<NmSymbol> ReadDynamicSymbols(AbsolutePath libraryPath, bool includeSymbolVersions)
     {
         var symbolVersionArgument = includeSymbolVersions ? "--with-symbol-versions " : string.Empty;
