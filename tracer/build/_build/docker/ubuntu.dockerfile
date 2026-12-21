@@ -179,7 +179,7 @@ FROM common AS universal-builder
 
 ENV IsAlpine=true \
     AsUniversal=true \
-    UseHarvestedSysroot=false \
+    UseHarvestedSysroot=true \
     USE_NATIVE_SDK_VERSION=true
 
 RUN set -eu; \

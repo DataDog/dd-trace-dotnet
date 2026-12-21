@@ -91,10 +91,17 @@ The architecture-specific settings are:
 - arm64: `/sysroot/aarch64-glibc217` and Developer Toolset 10, because
   Developer Toolset 11 was not released for CentOS 7 arm64.
 
-Selecting the toolchain file is the CMake opt-in. The toolchain sets
-`USE_GLIBC217_SYSROOT` (`Musl.cmake.*` sets `USE_MUSL_SYSROOT`). The root
-`CMakeLists.txt` sets `USE_HARVESTED_SYSROOT` for either one, and rejects any two
-of `UNIVERSAL`, `USE_GLIBC217_SYSROOT` and `USE_MUSL_SYSROOT` together.
+NUKE uses `UseHarvestedSysroot=true` for all three Linux sysroots. For the
+loader and wrapper, `AsUniversal=true` takes precedence over `IsAlpine=true`.
+Otherwise `IsAlpine` selects `Musl` instead of `Glibc217`. With neither
+`UseHarvestedSysroot` nor `AsUniversal`, NUKE passes no toolchain file.
+
+All three use Clang. CMake derives `USE_GCC_SYSROOT` only from
+`GLIBC217_TOOLCHAIN_LOADED` or `MUSL_TOOLCHAIN_LOADED`: those toolchains use
+GCC's runtime layout, while Universal uses libc++ and compiler-rt. The three
+`*_TOOLCHAIN_LOADED` markers are internal, not command-line switches.
+`BUILD_UNIVERSAL_BINARIES` defaults to `ON` only when the Universal toolchain
+loads. CMake rejects mismatches in either direction and multiple toolchains.
 
 ## What is in the sysroot
 
@@ -122,7 +129,7 @@ reference indicates that host C headers leaked into the target build.
 
 The re2 and libunwind dependencies use CMake `ExternalProject` builds, which
 do not inherit the parent toolchain automatically. When
-`USE_HARVESTED_SYSROOT` is enabled, their build commands explicitly receive the
+`USE_GCC_SYSROOT` is enabled, their build commands explicitly receive the
 selected compiler target, compiler-level sysroot, C/C++ flags, and executable
 linker flags. This keeps re2 compilation and libunwind configure probes on the
 harvested C and C++ headers as well as the glibc 2.17 libraries.
@@ -148,7 +155,9 @@ imported `libdatadog_profiling.so`.
 
 ## NativeAOT `dd-dotnet`
 
-`dotnet publish` does not read the CMake toolchain files. When
+`dotnet publish` does not read the CMake toolchain files. Only the ordinary
+glibc and Alpine builds use the NativeAOT sysroot settings and compatibility
+checks. Universal does not enable either path. When
 `UseHarvestedSysroot` is set outside Alpine and the RID is `linux-x64` or `linux-arm64`,
 `BuildDdDotnet` passes two MSBuild properties instead (the musl build only
 uses `SysRoot`, see below):
@@ -440,10 +449,11 @@ existing archive: older commits pin the hash of the archive at their URL.
 The `universal-builder` stage of
 [`ubuntu.dockerfile`](../../tracer/build/_build/docker/ubuntu.dockerfile)
 shares Ubuntu 22.04, Clang 16.0.6 and the .NET SDK with `builder` and
-`tester`, but does not fetch the glibc sysroot. `AsUniversal=true` selects
-the Universal toolchain. `IsAlpine=true` selects the musl target and output
-paths, not the build host. Keep `UseHarvestedSysroot=false`: that switch
-selects the ordinary glibc or Alpine toolchain.
+`tester`, but does not fetch the glibc sysroot. It sets `UseHarvestedSysroot=true`
+and `AsUniversal=true` to select `Universal.cmake.<arch>`. `IsAlpine=true`
+is required for the musl target and output paths, not the build host.
+The legacy builder sets `AsUniversal` and `IsAlpine` without
+`UseHarvestedSysroot` and still selects the Universal toolchain.
 
 Run in Bash at the repository root on native x86_64 and aarch64 hosts.
 By default the stage verifies the architecture-specific `16.0.6-r1`
@@ -485,6 +495,8 @@ path of the [verified extraction](#harvest-and-verify) for this CPU.
 mount=(-v "${extracted:?Set the extracted root}:/sysroot/$arch-none-linux-musl:ro")
 "${build[@]}" --build-arg SkipSysrootFetch=true -t universal-mounted tracer/build/_build
 capture mounted "${mount[@]}" universal-mounted
+grep -Fx 'BUILD_UNIVERSAL_BINARIES:BOOL=ON' artifacts/native-obj/CMakeCache.txt
+grep -E "^CMAKE_TOOLCHAIN_FILE:[^=]+=/project/build/cmake/Universal[.]cmake[.]$arch$" artifacts/native-obj/CMakeCache.txt
 ```
 
 ### Compare Universal outputs
@@ -578,21 +590,31 @@ static C++ runtime members and target `libc.so`, not Ubuntu libraries.
 
 ### Check Universal failures
 
-Keep the same shell. These cases must fail for the stated reason. Use a
-private copy for partial mounts; never edit the verified root.
+Keep the same shell. First check that NUKE accepts all three flags together
+and skips both ordinary NativeAOT checks. The remaining cases must fail for
+the stated reason. Use a private copy for partial mounts; never edit the
+verified root.
 
 ```bash
+"${run[@]}" -e AsUniversal=true -e IsAlpine=true -e UseHarvestedSysroot=true \
+  universal-mounted dotnet /build/bin/Debug/_build.dll Info \
+  ValidateDdDotnetGlibcCompatibility ValidateDdDotnetMuslCompatibility
 expect_failure() {
   local diagnostic=$1
   shift
   if "$@" >"$results/error.log" 2>&1; then echo "Unexpected success: $diagnostic"; exit 1; fi
   grep -F "$diagnostic" "$results/error.log" || { cat "$results/error.log"; exit 1; }
 }
-expect_failure 'AsUniversal and UseHarvestedSysroot are mutually exclusive' \
-  "${run[@]}" -e UseHarvestedSysroot=true universal-mounted dotnet /build/bin/Debug/_build.dll Info
+expect_failure 'AsUniversal requires IsAlpine=true' \
+  "${run[@]}" -e AsUniversal=true -e IsAlpine=false universal-mounted dotnet /build/bin/Debug/_build.dll Info
 root="/sysroot/$arch-none-linux-musl"
-configure=(universal-mounted cmake -S /project -B /tmp/build
-           -DCMAKE_TOOLCHAIN_FILE="/project/build/cmake/Universal.cmake.$arch" -DUNIVERSAL=ON)
+configure=(universal-mounted cmake -S /project -B /tmp/build)
+expect_failure 'BUILD_UNIVERSAL_BINARIES=ON requires the Universal toolchain' \
+  "${run[@]}" "${configure[@]}" -DBUILD_UNIVERSAL_BINARIES=ON
+configure+=(-DCMAKE_TOOLCHAIN_FILE="/project/build/cmake/Universal.cmake.$arch")
+expect_failure 'The Universal toolchain requires BUILD_UNIVERSAL_BINARIES=ON' \
+  "${run[@]}" "${mount[@]}" "${configure[@]}" -DBUILD_UNIVERSAL_BINARIES=OFF
+configure+=(-DBUILD_UNIVERSAL_BINARIES=ON)
 expect_failure 'Missing Universal input:' "${run[@]}" "${configure[@]}"
 partial=$(mktemp -d "$results/partial.XXXXXXXX")
 cp -a "$extracted/." "$partial/"

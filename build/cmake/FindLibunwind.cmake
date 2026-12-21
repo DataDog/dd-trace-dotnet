@@ -15,7 +15,7 @@ set(LIBUNWIND_TOOLCHAIN_CONFIGURE_ARGS)
 set(LIBUNWIND_CC "${CMAKE_C_COMPILER}")
 set(LIBUNWIND_CXX "${CMAKE_CXX_COMPILER}")
 
-if (USE_HARVESTED_SYSROOT)
+if (USE_GCC_SYSROOT)
     # Autoconf probes and the subsequent make do not inherit CMake's toolchain
     # settings. Keep compilation and feature detection on the same compiler target,
     # C++ headers, and link sysroot (glibc 2.17 or musl) as the parent native build.
@@ -25,7 +25,7 @@ if (USE_HARVESTED_SYSROOT)
     # the bare filename to the linker. Ubuntu 22.04 happened to have that file next to
     # the host GCC; Ubuntu 26.04 does not. -B has to be part of CC/CXX.
     if (NOT SYSROOT_TOOLCHAIN_LIB)
-        message(FATAL_ERROR "USE_HARVESTED_SYSROOT is set but SYSROOT_TOOLCHAIN_LIB is empty. "
+        message(FATAL_ERROR "USE_GCC_SYSROOT is set but SYSROOT_TOOLCHAIN_LIB is empty. "
                             "The toolchain file should point it at the directory containing crtbeginS.o and libgcc.")
     endif()
     set(LIBUNWIND_SYSROOT_FLAG "--sysroot=${CMAKE_SYSROOT}")
@@ -35,7 +35,7 @@ if (USE_HARVESTED_SYSROOT)
     set(LIBUNWIND_CXXFLAGS "${CMAKE_CXX_FLAGS} ${LIBUNWIND_SYSROOT_FLAG} --target=${CMAKE_CXX_COMPILER_TARGET} ${LIBUNWIND_CXXFLAGS}")
     string(STRIP "${LIBUNWIND_CFLAGS}" LIBUNWIND_CFLAGS)
     string(STRIP "${LIBUNWIND_CXXFLAGS}" LIBUNWIND_CXXFLAGS)
-    if (USE_GLIBC217_SYSROOT)
+    if (GLIBC217_TOOLCHAIN_LOADED)
         # CentOS 7 headers predate NT_ARM_PAC_MASK. 0x406 is that Linux note type.
         # Defining it here compiles PAC stripping into libunwind. The musl headers define it.
         set(LIBUNWIND_CFLAGS "${LIBUNWIND_CFLAGS} -DNT_ARM_PAC_MASK=0x406")

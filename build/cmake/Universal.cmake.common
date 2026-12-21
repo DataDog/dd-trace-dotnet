@@ -1,5 +1,5 @@
 # Universal.cmake.<arch> selects a native CPU, but the target libc is always musl.
-set(USE_UNIVERSAL_SYSROOT ON)
+set(UNIVERSAL_TOOLCHAIN_LOADED ON)
 set(triple ${arch}-none-linux-musl)
 set(sysroot /sysroot/${triple})
 set(interpreter ld-musl-${arch}.so.1)

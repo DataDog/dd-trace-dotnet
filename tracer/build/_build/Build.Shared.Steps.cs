@@ -88,27 +88,20 @@ partial class Build
             }
         });
 
+    void ConfigureNativeLoaderAndWrapper()
+    {
+        EnsureExistingDirectory(NativeBuildDirectory);
+        var universal = AsUniversal ? "ON" : "OFF";
+        CMake.Value(
+            arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DBUILD_UNIVERSAL_BINARIES={universal}{ToolchainCMakeArgs}");
+    }
+
     Target CompileNativeLoaderLinux => _ => _
         .Unlisted()
         .OnlyWhenStatic(() => IsLinux)
         .Executes(() =>
         {
-            EnsureExistingDirectory(NativeBuildDirectory);
-
-            var additionalArgs = $"-DUNIVERSAL={(AsUniversal ? "ON" : "OFF")}";
-
-            if (AsUniversal)
-            {
-                additionalArgs += $" -DCMAKE_TOOLCHAIN_FILE=./build/cmake/Universal.cmake.{(IsArm64 ? "aarch64" : "x86_64")}";
-            }
-            else
-            {
-                // Must match the toolchain passed everywhere else (shared build dir).
-                additionalArgs += SysrootCMakeArgs;
-            }
-
-            CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} {additionalArgs}");
+            ConfigureNativeLoaderAndWrapper();
             CMake.Value(
                 arguments: $"--build . --parallel {Environment.ProcessorCount} --target native-loader",
                 workingDirectory: NativeBuildDirectory);
@@ -123,7 +116,7 @@ partial class Build
 
             // Must match the toolchain passed everywhere else (shared build dir).
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DUNIVERSAL=OFF{SysrootCMakeArgs}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DBUILD_UNIVERSAL_BINARIES=OFF{SysrootCMakeArgs}");
             CMake.Value(
                 arguments: $"--build . --parallel {Environment.ProcessorCount} --target {FileNames.NativeLoaderTests}",
                 workingDirectory: NativeBuildDirectory);
@@ -208,7 +201,7 @@ partial class Build
 
             // Build native
             CMake.Value(
-                arguments: $"-B {buildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DUNIVERSAL=OFF -DCMAKE_OSX_SYSROOT={sdkPath}",
+                arguments: $"-B {buildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DBUILD_UNIVERSAL_BINARIES=OFF -DCMAKE_OSX_SYSROOT={sdkPath}",
                 environmentVariables: envVariables);
             CMake.Value(
                 arguments: $"--build {buildDirectory} --parallel {Environment.ProcessorCount} --target {FileNames.NativeLoader}",
@@ -338,7 +331,7 @@ partial class Build
     Target ValidateDdDotnetGlibcCompatibility => _ => _
         .Unlisted()
         .Description("Validates the glibc requirements of the uncompressed dd-dotnet NativeAOT executable")
-        .OnlyWhenStatic(() => UseHarvestedSysroot && IsLinux && !IsAlpine)
+        .OnlyWhenStatic(() => UseGccSysroot && IsLinux && !IsAlpine)
         .After(BuildDdDotnet)
         .Executes(() =>
         {
@@ -379,7 +372,7 @@ partial class Build
     Target ValidateDdDotnetMuslCompatibility => _ => _
         .Unlisted()
         .Description("Validates the musl requirements of the uncompressed dd-dotnet NativeAOT executable")
-        .OnlyWhenStatic(() => UseHarvestedSysroot && IsAlpine)
+        .OnlyWhenStatic(() => UseGccSysroot && IsAlpine)
         .After(BuildDdDotnet)
         .Executes(() =>
         {

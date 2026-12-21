@@ -118,18 +118,30 @@ partial class Build : NukeBuild
     [Parameter("Should we build native binaries as Universal. Default to false, so we can still build native libs outside of docker.")]
     readonly bool AsUniversal = false;
 
-    [Parameter("Link against the harvested sysroot: musl on Alpine, glibc 2.17 elsewhere. Set by the ENV var of alpine.dockerfile and ubuntu.dockerfile.")]
+    [Parameter("Use the harvested Linux sysroot: Universal, Alpine musl or glibc 2.17.")]
     readonly bool UseHarvestedSysroot = false;
 
-    // Mirrors how CompileNativeWrapper threads -DCMAKE_TOOLCHAIN_FILE= for AsUniversal.
-    // Uses an absolute path (CMake resolves relative paths against its own cwd, not RootDirectory).
-    // No -DUSE_GLIBC217_SYSROOT / -DUSE_MUSL_SYSROOT needed — the toolchain file defines it itself.
-    // Alpine uses Musl.cmake.<arch>, others Glibc217.cmake.<arch> (aarch64: devtoolset-10, x86_64: devtoolset-11).
-    // Universal has its own musl toolchain and does not use this switch.
-    string SysrootCMakeArgs =>
-        UseHarvestedSysroot
-            ? $" -DCMAKE_TOOLCHAIN_FILE={RootDirectory / "build" / "cmake" / $"{(IsAlpine ? "Musl" : "Glibc217")}.cmake.{(IsArm64 ? "aarch64" : "x86_64")}"}"
-            : "";
+    // Only the loader and wrapper use the Universal LLVM runtimes. Other native targets
+    // and NativeAOT use the GCC runtime layout of the ordinary glibc and musl sysroots.
+    bool UseGccSysroot => UseHarvestedSysroot && !AsUniversal;
+
+    string SysrootCMakeArgs => UseGccSysroot ? ToolchainCMakeArgs : "";
+
+    string ToolchainCMakeArgs
+    {
+        get
+        {
+            // The legacy Universal image sets AsUniversal without UseHarvestedSysroot.
+            if (!UseHarvestedSysroot && !AsUniversal)
+            {
+                return "";
+            }
+
+            var toolchain = AsUniversal ? "Universal" : IsAlpine ? "Musl" : "Glibc217";
+            var arch = IsArm64 ? "aarch64" : "x86_64";
+            return $" -DCMAKE_TOOLCHAIN_FILE={RootDirectory / "build" / "cmake" / $"{toolchain}.cmake.{arch}"}";
+        }
+    }
 
     AbsolutePath GetUncompressedDdDotnetPath(string rid) => ArtifactsDirectory / "dd-dotnet-uncompressed" / rid / "dd-dotnet";
 
@@ -165,7 +177,6 @@ partial class Build : NukeBuild
     protected override void OnBuildInitialized()
     {
         base.OnBuildInitialized();
-        Assert.True(!AsUniversal || !UseHarvestedSysroot, "AsUniversal and UseHarvestedSysroot are mutually exclusive.");
         Assert.True(!AsUniversal || IsAlpine, "AsUniversal requires IsAlpine=true for the musl target.");
     }
 
@@ -482,8 +493,8 @@ partial class Build : NukeBuild
             // So we publish to a different folder than copy only the executable
             var publishFolder = ArtifactsDirectory / "dd-dotnet" / rid;
 
-            var useGlibc217Sysroot = UseHarvestedSysroot && IsLinux && !IsAlpine;
-            var useMuslSysroot = UseHarvestedSysroot && IsAlpine;
+            var useGlibc217Sysroot = UseGccSysroot && IsLinux && !IsAlpine;
+            var useMuslSysroot = UseGccSysroot && IsAlpine;
             var useSysroot = useGlibc217Sysroot || useMuslSysroot;
 
             // Must match the defaults in build/cmake/Glibc217.cmake.* and Musl.cmake.*, which NativeAOT publishing doesn't read.
