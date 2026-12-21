@@ -166,7 +166,13 @@ public class JsonDocumentTests : InstrumentationTestsBase
     {
         JsonElement[] elements = [JsonDocument.Parse(_taintedJson).RootElement.GetProperty("key")];
         ref var element = ref elements[0];
-        var raw = element.GetRawText();
+        string raw = null;
+
+        // The loop forces Release builds to keep the ref local (ldloc) instead of inlining ldelema
+        for (var i = 0; i < 1; i++)
+        {
+            raw = element.GetRawText();
+        }
 
         Assert.Equal("\"value\"", raw);
         AssertTainted(raw);
