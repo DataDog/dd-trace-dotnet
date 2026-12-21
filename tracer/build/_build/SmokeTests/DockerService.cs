@@ -306,11 +306,24 @@ public class DockerService
     /// <summary>
     /// Returns the IP address of a container on the given network.
     /// </summary>
-    public static async Task<string> GetContainerIpAddressAsync(string containerId, string networkName, CancellationToken ct = default)
+    public static Task<string> GetContainerIpAddressAsync(string containerId, string networkName, CancellationToken ct = default)
     {
-        using var client = CreateDockerClient();
-        var inspection = await client.Containers.InspectContainerAsync(containerId, ct);
-        return inspection.NetworkSettings.Networks[networkName].IPAddress;
+        return RetryAsync(
+            $"Get container IP address for {containerId} on {networkName}",
+            async () =>
+            {
+                using var client = CreateDockerClient();
+                var inspection = await client.Containers.InspectContainerAsync(containerId, ct);
+                var ipAddress = inspection.NetworkSettings.Networks[networkName].IPAddress;
+                if (string.IsNullOrEmpty(ipAddress))
+                {
+                    throw new InvalidOperationException($"Container {containerId[..12]} has no IP address on network {networkName}");
+                }
+
+                return ipAddress;
+            },
+            RetryDelays,
+            ct);
     }
 
     /// <summary>

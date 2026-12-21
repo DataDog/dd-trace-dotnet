@@ -128,9 +128,11 @@ public static partial class SmokeTestRunner
 
             // 7. Start the smoke test app container, wait for exit
             LogSection("Running smoke test app");
-            // Map the test-agent alias to its IP so the app does not resolve it through Docker DNS. A DNS
-            // stall longer than the profiler's export timeout would drop the profile at shutdown.
-            var testAgentIp = await DockerService.GetContainerIpAddressAsync(testAgentContainerId, networkName);
+            // Map the test-agent alias to its IP on Linux so the app does not resolve it through Docker DNS.
+            // A DNS stall longer than the profiler's export timeout would drop the profile at shutdown.
+            var testAgentIp = scenario.IsWindows
+                ? null
+                : await DockerService.GetContainerIpAddressAsync(testAgentContainerId, networkName);
             smokeTestContainerId = await DockerService.CreateAndStartContainerWithRetryAsync(
                 "smoke-test", BuildSmokeTestAppContainerParams(
                     imageTag: imageTag,

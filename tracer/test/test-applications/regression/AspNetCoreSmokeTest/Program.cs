@@ -71,6 +71,18 @@ namespace AspNetCoreSmokeTest
         [DllImport("libc", EntryPoint = "gnu_get_libc_version")]
         private static extern IntPtr GetGlibcVersion();
 
+        [DllImport("libdl.so.2", EntryPoint = "dladdr")]
+        private static extern int DlAddr(IntPtr address, out DlInfo info);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DlInfo
+        {
+            public IntPtr FileName;
+            public IntPtr FileBase;
+            public IntPtr SymbolName;
+            public IntPtr SymbolAddress;
+        }
+
         private delegate int Open64(string path, int flags);
 
         private static void CheckArm64Glibc217()
@@ -82,31 +94,30 @@ namespace AspNetCoreSmokeTest
                 throw new PlatformNotSupportedException("Expected ARM64 with glibc 2.17.");
             }
 
-            // Resolve the process symbol first: opening the wrapper explicitly must not
-            // turn a missing preload into a passing test.
+            const string wrapperFileName = "Datadog.Linux.ApiWrapper.x64.so";
             var open = NativeLibrary.GetExport(NativeLibrary.GetMainProgramHandle(), "open64");
-            const string wrapper = "/opt/datadog/continuousprofiler/Datadog.Linux.ApiWrapper.x64.so";
-            var library = NativeLibrary.Load(wrapper);
-            try
+            if (DlAddr(open, out var info) == 0)
             {
-                if (open != NativeLibrary.GetExport(library, "open64"))
-                {
-                    throw new InvalidOperationException($"open64 was not resolved to {wrapper}.");
-                }
-
-                var fd = Marshal.GetDelegateForFunctionPointer<Open64>(open)("/proc/self/exe", 0); // O_RDONLY
-                using var file = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
-                if (file.IsInvalid || RandomAccess.GetLength(file) == 0)
-                {
-                    throw new IOException("The packaged wrapper could not open /proc/self/exe.");
-                }
-
-                Console.WriteLine($"Verified open64 via {wrapper}");
+                throw new InvalidOperationException("dladdr failed for open64.");
             }
-            finally
+
+            var owner = Marshal.PtrToStringAnsi(info.FileName);
+            var fullOwner = string.IsNullOrEmpty(owner) ? null : Path.GetFullPath(owner);
+            if (fullOwner is null
+                || !fullOwner.StartsWith("/opt/datadog/", StringComparison.Ordinal)
+                || !string.Equals(Path.GetFileName(fullOwner), wrapperFileName, StringComparison.Ordinal))
             {
-                NativeLibrary.Free(library);
+                throw new InvalidOperationException($"open64 was resolved to {owner ?? "(unknown)"}, expected /opt/datadog/**/{wrapperFileName}.");
             }
+
+            var fd = Marshal.GetDelegateForFunctionPointer<Open64>(open)("/proc/self/exe", 0); // O_RDONLY
+            using var file = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+            if (file.IsInvalid || RandomAccess.GetLength(file) == 0)
+            {
+                throw new IOException("The packaged wrapper could not open /proc/self/exe.");
+            }
+
+            Console.WriteLine($"Verified open64 via {owner}");
         }
 #endif
 
