@@ -125,7 +125,7 @@ partial class Build : NukeBuild
     // Uses an absolute path (CMake resolves relative paths against its own cwd, not RootDirectory).
     // No -DUSE_GLIBC217_SYSROOT / -DUSE_MUSL_SYSROOT needed — the toolchain file defines it itself.
     // Alpine uses Musl.cmake.<arch>, others Glibc217.cmake.<arch> (aarch64: devtoolset-10, x86_64: devtoolset-11).
-    // universal.dockerfile sets IsAlpine but not UseHarvestedSysroot, so the Universal build gets no toolchain here.
+    // Universal has its own musl toolchain and does not use this switch.
     string SysrootCMakeArgs =>
         UseHarvestedSysroot
             ? $" -DCMAKE_TOOLCHAIN_FILE={RootDirectory / "build" / "cmake" / $"{(IsAlpine ? "Musl" : "Glibc217")}.cmake.{(IsArm64 ? "aarch64" : "x86_64")}"}"
@@ -160,6 +160,13 @@ partial class Build : NukeBuild
     public Build()
     {
         RuntimeIdentifier = GetDefaultRuntimeIdentifier(IsAlpine);
+    }
+
+    protected override void OnBuildInitialized()
+    {
+        base.OnBuildInitialized();
+        Assert.True(!AsUniversal || !UseHarvestedSysroot, "AsUniversal and UseHarvestedSysroot are mutually exclusive.");
+        Assert.True(!AsUniversal || IsAlpine, "AsUniversal requires IsAlpine=true for the musl target.");
     }
 
     Target Info => _ => _

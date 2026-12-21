@@ -1,4 +1,4 @@
-FROM ubuntu:22.04 AS base
+FROM ubuntu:22.04 AS common
 
 ENV \
     # Unset ASPNETCORE_URLS from aspnet base image
@@ -102,6 +102,37 @@ RUN wget https://apt.llvm.org/llvm.sh \
     && ln -s `which clang-tidy-16` /usr/bin/clang-tidy \
     && ln -s `which run-clang-tidy-16` /usr/bin/run-clang-tidy
 
+ARG DOTNETSDK_VERSION
+
+# Install the .NET SDK
+RUN curl -sSL https://github.com/dotnet/install-scripts/raw/2bdc7f2c6e00d60be57f552b8a8aab71512dbcb2/src/dotnet-install.sh --output dotnet-install.sh \
+    && chmod +x ./dotnet-install.sh \
+    && ./dotnet-install.sh --version $DOTNETSDK_VERSION --install-dir /usr/share/dotnet \
+    && rm ./dotnet-install.sh \
+    && ln -s /usr/share/dotnet/dotnet /usr/bin/dotnet \
+# Trigger first run experience by running arbitrary cmd
+    && dotnet help
+
+# The .NET SDK ships its own NuGet signing trust bundles (sdk/*/trustedroots/*.pem) that still contain the
+# distrusted eMudhra / AAA Certificate Services roots (IR-62343): strip those certificates from them.
+RUN for f in /usr/share/dotnet/sdk/*/trustedroots/*.pem; do \
+        d=$(mktemp -d) \
+        && awk -v d="$d" '/-----BEGIN CERTIFICATE-----/ { n++; out = sprintf("%s/%05d.pem", d, n); incert = 1 } incert { print > out } /-----END CERTIFICATE-----/ { incert = 0; close(out) }' "$f" \
+        && : > "$f" \
+        && for c in "$d"/*.pem; do \
+            openssl x509 -noout -subject -in "$c" | grep -qE 'CN ?= ?(emSign ECC Root CA - G3|emSign Root CS CA - G3|AAA Certificate Services)' || cat "$c" >> "$f"; \
+        done \
+        && rm -rf "$d" || exit 1; \
+    done
+
+ENV \
+    DOTNET_ROOT=/usr/share/dotnet \
+    DOTNET_ROLL_FORWARD_TO_PRERELEASE=1 \
+    CXX=clang++ \
+    CC=clang
+
+FROM common AS base
+
 # Fetch and verify the frozen glibc-2.17 sysroot (architecture-specific).
 # See glibc217-sysroot.harvest.dockerfile (single file, both arches).
 #
@@ -133,37 +164,57 @@ RUN set -eux; \
         rm glibc217-sysroot.tar.gz; \
     fi
 
-ARG DOTNETSDK_VERSION
-
-# Install the .NET SDK
-RUN curl -sSL https://github.com/dotnet/install-scripts/raw/2bdc7f2c6e00d60be57f552b8a8aab71512dbcb2/src/dotnet-install.sh --output dotnet-install.sh \
-    && chmod +x ./dotnet-install.sh \
-    && ./dotnet-install.sh --version $DOTNETSDK_VERSION --install-dir /usr/share/dotnet \
-    && rm ./dotnet-install.sh \
-    && ln -s /usr/share/dotnet/dotnet /usr/bin/dotnet \
-# Trigger first run experience by running arbitrary cmd
-    && dotnet help
-
-# The .NET SDK ships its own NuGet signing trust bundles (sdk/*/trustedroots/*.pem) that still contain the
-# distrusted eMudhra / AAA Certificate Services roots (IR-62343): strip those certificates from them.
-RUN for f in /usr/share/dotnet/sdk/*/trustedroots/*.pem; do \
-        d=$(mktemp -d) \
-        && awk -v d="$d" '/-----BEGIN CERTIFICATE-----/ { n++; out = sprintf("%s/%05d.pem", d, n); incert = 1 } incert { print > out } /-----END CERTIFICATE-----/ { incert = 0; close(out) }' "$f" \
-        && : > "$f" \
-        && for c in "$d"/*.pem; do \
-            openssl x509 -noout -subject -in "$c" | grep -qE 'CN ?= ?(emSign ECC Root CA - G3|emSign Root CS CA - G3|AAA Certificate Services)' || cat "$c" >> "$f"; \
-        done \
-        && rm -rf "$d" || exit 1; \
-    done
-
-ENV \
-    DOTNET_ROOT=/usr/share/dotnet \
-    DOTNET_ROLL_FORWARD_TO_PRERELEASE=1 \
-    CXX=clang++ \
-    CC=clang \
-    UseHarvestedSysroot=true
+ENV UseHarvestedSysroot=true
 
 FROM base AS builder
+
+# Copy the build project in and build it
+COPY *.csproj *.props *.targets /build/
+RUN dotnet restore /build
+COPY . /build
+RUN dotnet build /build --no-restore
+WORKDIR /project
+
+FROM common AS universal-builder
+
+ENV IsAlpine=true \
+    AsUniversal=true \
+    UseHarvestedSysroot=false \
+    USE_NATIVE_SDK_VERSION=true
+
+RUN set -eu; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends patchelf; \
+    rm -rf /var/lib/apt/lists/*; \
+    for tool in clang clang++ ld.lld-16 llvm-ar-16 llvm-nm-16 llvm-ranlib-16; do \
+        version=$("$tool" --version); \
+        echo "$version" | grep -E ' 16\.0\.6( |$)'; \
+    done; \
+    for tool in "$(uname -m)-linux-gnu-strip" strip objcopy readelf nm patchelf; do \
+        "$tool" --version; \
+    done
+
+# Universal uses its own musl and static LLVM runtimes, not the Alpine builder's GCC sysroot.
+# The r1 archives have a 0700 top directory. Allow non-root builds to read the extracted files.
+ARG SkipSysrootFetch=false
+RUN set -eu; \
+    ARCH="$(uname -m)"; \
+    case "$ARCH" in \
+        x86_64) SYSROOT_SHA512='13cdd8ef935f79fa8d742021969d349efbd0754ac681d2f0805c64e8fd5d10be67c27cc2c1d57ee4da637507e6d280d077d3552990920814805b83aed66fcc7f' ;; \
+        aarch64) SYSROOT_SHA512='e89da031565c9eeed1b0d9cce12feffd06a0e602871a34864b54c40072da9269d69bcc4b3cdaac4d06da7c13ac8a1bbf1365ff93b6c6f7fd8f52ecc3ebc09eed' ;; \
+        *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;; \
+    esac; \
+    SYSROOT="/sysroot/${ARCH}-none-linux-musl"; \
+    mkdir -p "$SYSROOT"; \
+    if [ "$SkipSysrootFetch" = "true" ]; then \
+        echo "SkipSysrootFetch=true: mount the Universal sysroot read-only at $SYSROOT when running this image."; \
+    else \
+        curl -fsSL --retry 5 --retry-delay 2 --retry-connrefused "https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/universal-16.0.6-r1-${ARCH}.tar.gz" --output universal.tar.gz; \
+        echo "$SYSROOT_SHA512  universal.tar.gz" | sha512sum --check; \
+        tar -xzf universal.tar.gz --no-same-owner -C "$SYSROOT"; \
+        chmod 0755 "$SYSROOT"; \
+        rm universal.tar.gz; \
+    fi
 
 # Copy the build project in and build it
 COPY *.csproj *.props *.targets /build/

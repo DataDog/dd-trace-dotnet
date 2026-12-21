@@ -43,17 +43,21 @@ if ((USE_GLIBC217_SYSROOT AND USE_MUSL_SYSROOT) OR (UNIVERSAL AND USE_HARVESTED_
                         "or use a single -DCMAKE_TOOLCHAIN_FILE.")
 endif()
 
+if (USE_UNIVERSAL_SYSROOT AND NOT UNIVERSAL)
+    message(FATAL_ERROR "The Universal toolchain requires UNIVERSAL=ON.")
+endif()
+
 # libdatadog, the profiler and the Linux API wrapper choose musl or glibc from the IsAlpine
-# environment variable (set by alpine.dockerfile and universal.dockerfile): it must match the
+# environment variable (set by the Alpine and Universal builders): it must match the
 # sysroot toolchain, or a musl build would link the glibc libdatadog (and the reverse).
 if (DEFINED ENV{IsAlpine} AND "$ENV{IsAlpine}" MATCHES "true")
     set(_dd_is_alpine_env ON)
 else()
     set(_dd_is_alpine_env OFF)
 endif()
-if ((USE_MUSL_SYSROOT AND NOT _dd_is_alpine_env) OR (USE_GLIBC217_SYSROOT AND _dd_is_alpine_env))
+if (((USE_MUSL_SYSROOT OR USE_UNIVERSAL_SYSROOT) AND NOT _dd_is_alpine_env) OR (USE_GLIBC217_SYSROOT AND _dd_is_alpine_env))
     message(FATAL_ERROR "The sysroot toolchain does not match the IsAlpine environment variable "
-                        "(IsAlpine='$ENV{IsAlpine}'): set IsAlpine=true with Musl.cmake.*, and "
+                        "(IsAlpine='$ENV{IsAlpine}'): set IsAlpine=true with Musl.cmake.* or Universal.cmake.*, and "
                         "unset it with Glibc217.cmake.*.")
 endif()
 
@@ -78,7 +82,8 @@ endif()
 
 # Detect stale build directory: CMake only sources a toolchain file on first configure.
 # Re-running with -DCMAKE_TOOLCHAIN_FILE on an existing cache silently ignores it.
-if ((CMAKE_TOOLCHAIN_FILE MATCHES "Glibc217" AND NOT USE_GLIBC217_SYSROOT)
+if ((CMAKE_TOOLCHAIN_FILE MATCHES "Universal[.]cmake" AND NOT USE_UNIVERSAL_SYSROOT)
+    OR (CMAKE_TOOLCHAIN_FILE MATCHES "Glibc217" AND NOT USE_GLIBC217_SYSROOT)
     OR (CMAKE_TOOLCHAIN_FILE MATCHES "Musl[.]cmake" AND NOT USE_MUSL_SYSROOT))
     message(FATAL_ERROR
         "CMAKE_TOOLCHAIN_FILE is set to '${CMAKE_TOOLCHAIN_FILE}' but that file was never "
