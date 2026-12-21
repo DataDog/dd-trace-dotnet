@@ -38,9 +38,9 @@ elseif(ISLINUX)
     set(RE2_CXXFLAGS "-O3 -g -fPIC -D_GLIBCXX_USE_CXX11_ABI=0")
     set(RE2_TOOLCHAIN_ENV)
 
-    if (USE_GLIBC217_SYSROOT)
+    if (USE_HARVESTED_SYSROOT)
         # ExternalProject does not automatically inherit CMake's toolchain flags.
-        # Preserve the glibc217 C/C++ headers, C++ include paths, compiler target,
+        # Preserve the sysroot's C/C++ headers, C++ include paths, compiler target,
         # and linker root.
         set(RE2_SYSROOT_FLAG "--sysroot=${CMAKE_SYSROOT}")
         set(RE2_CFLAGS "${CMAKE_C_FLAGS} ${RE2_SYSROOT_FLAG} --target=${CMAKE_C_COMPILER_TARGET} -O3 -g -fPIC")
