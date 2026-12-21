@@ -695,7 +695,7 @@ internal static class CoverageBackfillDataStore
         var recoveredResultIds = new HashSet<string>(StringComparer.Ordinal);
         try
         {
-            var readTimer = waitForResultFolder ? new CoverageReadTimer() : null;
+            var readTimer = waitForResultFolder ? new CoverageTimer() : null;
             var lastRecoveredResultTime = TimeSpan.Zero;
             while (true)
             {
@@ -1411,9 +1411,9 @@ internal static class CoverageBackfillDataStore
         bool waitForResultFiles,
         bool waitForCoverletXmlFallback,
         TimeSpan readTimeout,
-        ICoverageReadTimer? readTimer = null)
+        ICoverageTimer? readTimer = null)
     {
-        readTimer ??= new CoverageReadTimer();
+        readTimer ??= new CoverageTimer();
         var sawTemporaryFile = false;
         string? previousSnapshot = null;
         var previousSnapshotTime = TimeSpan.Zero;

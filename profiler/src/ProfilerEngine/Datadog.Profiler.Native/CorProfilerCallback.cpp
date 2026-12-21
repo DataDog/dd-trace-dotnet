@@ -997,7 +997,7 @@ void CorProfilerCallback::StartEtwSession()
     auto success = _pEtwEventsManager->Start();
     if (!success)
     {
-        Log::Error("Failed to contact the Datadog Agent named pipe dedicated to profiling. Try to install the latest version.");
+        Log::Error("Failed to start the ETW communication with the Datadog Agent (see the previous log lines for the reason).");
 
         _pEtwEventsManager->Stop();
         _pEtwEventsManager = nullptr;
