@@ -892,44 +892,57 @@ namespace Datadog.Trace.AppSec
         private static Dictionary<string, object?> CreateDictionary(int? count)
             => count > WafConstants.MaxContainerSize ? new TruncatedDictionary() : new Dictionary<string, object?>(Math.Min(WafConstants.MaxContainerSize, count ?? 0));
 
+        // A source with a known count over the limit was given a Truncated container, which is marked in place; one without a
+        // count is copied. Same for CompleteDictionary.
         private static List<object?> CompleteList(List<object?> items, IEnumerator enumerator, int? count, int read)
         {
-            if (!HasUnreadEntries(enumerator, count, read, items.Count))
+            if (GetCutCount(enumerator, count, read, items.Count) is not { } originalCount)
             {
                 return items;
             }
 
-            // only a source whose count is over the limit can have entries left, and it was given a TruncatedList
             if (items is TruncatedList truncated)
             {
-                truncated.OriginalCount = count!.Value;
+                truncated.OriginalCount = originalCount;
                 return truncated;
             }
 
-            return new TruncatedList(items, WafConstants.MaxContainerSize + 1);
+            return new TruncatedList(items, originalCount);
         }
 
         private static Dictionary<string, object?> CompleteDictionary(Dictionary<string, object?> items, IEnumerator enumerator, int? count, int read)
         {
-            if (!HasUnreadEntries(enumerator, count, read, items.Count))
+            if (GetCutCount(enumerator, count, read, items.Count) is not { } originalCount)
             {
                 return items;
             }
 
             if (items is TruncatedDictionary truncated)
             {
-                truncated.OriginalCount = count!.Value;
+                truncated.OriginalCount = originalCount;
                 return truncated;
             }
 
-            return new TruncatedDictionary(items, WafConstants.MaxContainerSize + 1);
+            return new TruncatedDictionary(items, originalCount);
         }
 
-        // Whether the extraction stopped at the limit with source entries left. Keys can collapse when they're converted to
-        // strings, so a source over the limit isn't truncated if all its entries fit. Without a count, the source has
-        // entries left if it has another one, which isn't read.
-        private static bool HasUnreadEntries(IEnumerator enumerator, int? count, int read, int extracted)
-            => extracted >= WafConstants.MaxContainerSize && (count is { } sourceCount ? read < sourceCount : enumerator.MoveNext());
+        // The original count of a source the extraction cut, null when it stopped with no source entries left. Keys can
+        // collapse when they're converted to strings, so a source over the limit isn't cut if all its entries fit. Without
+        // a count, the source has entries left if it has another one, which isn't read.
+        private static int? GetCutCount(IEnumerator enumerator, int? count, int read, int extracted)
+        {
+            if (extracted < WafConstants.MaxContainerSize)
+            {
+                return null;
+            }
+
+            if (count is { } sourceCount)
+            {
+                return read < sourceCount ? sourceCount : null;
+            }
+
+            return enumerator.MoveNext() ? WafConstants.MaxContainerSize + 1 : null;
+        }
 
         private sealed class TruncatedList : List<object?>, ITruncatedContainer
         {

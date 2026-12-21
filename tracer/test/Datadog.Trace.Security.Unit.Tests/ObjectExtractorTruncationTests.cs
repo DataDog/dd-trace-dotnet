@@ -94,7 +94,7 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
     [CombinatorialData]
     public void GivenAMapLargerThanTheLimitWhoseKeysCollapseUnderIt_WhenExtractedAndEncoded_ThenNothingIsRecorded(bool useUnsafeEncoder, bool generic)
     {
-        // 300 source entries, but only 150 distinct string keys: the non-generic map merges 1 and "1", the generic one drops the null keys
+        // over the limit, but half the keys go when converted to strings: the non-generic map merges 1 and "1", the generic one drops the null keys
         object body = generic
                           ? Enumerable.Range(0, 300).ToDictionary(i => new NullNamedKey(i % 2 == 0 ? $"key{i}" : null), i => (object)$"value{i}")
                           : new Hashtable(Enumerable.Range(0, 150).SelectMany(i => new object[] { i, i.ToString() }).ToDictionary(k => k, k => (object)"value"));
@@ -331,7 +331,7 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
         public int Count => Size;
     }
 
-    // Its non-generic enumeration walks the 300 ints, but it also exposes a one-item view of strings
+    // Its non-generic enumeration walks the int view, over the limit, while its string view has a single item
     private sealed class TwoViewCollection : IReadOnlyCollection<string>, IReadOnlyCollection<int>
     {
         int IReadOnlyCollection<string>.Count => 1;
