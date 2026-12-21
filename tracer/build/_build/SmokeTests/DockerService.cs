@@ -304,6 +304,16 @@ public class DockerService
     }
 
     /// <summary>
+    /// Returns the IP address of a container on the given network.
+    /// </summary>
+    public static async Task<string> GetContainerIpAddressAsync(string containerId, string networkName, CancellationToken ct = default)
+    {
+        using var client = CreateDockerClient();
+        var inspection = await client.Containers.InspectContainerAsync(containerId, ct);
+        return inspection.NetworkSettings.Networks[networkName].IPAddress;
+    }
+
+    /// <summary>
     /// Waits for the given <paramref name="containerId" /> to exit, and returns the status code
     /// </summary>
     /// <param name="description"></param>

@@ -128,10 +128,14 @@ public static partial class SmokeTestRunner
 
             // 7. Start the smoke test app container, wait for exit
             LogSection("Running smoke test app");
+            // Map the test-agent alias to its IP so the app does not resolve it through Docker DNS. A DNS
+            // stall longer than the profiler's export timeout would drop the profile at shutdown.
+            var testAgentIp = await DockerService.GetContainerIpAddressAsync(testAgentContainerId, networkName);
             smokeTestContainerId = await DockerService.CreateAndStartContainerWithRetryAsync(
                 "smoke-test", BuildSmokeTestAppContainerParams(
                     imageTag: imageTag,
                     networkName: networkName,
+                    testAgentIp: testAgentIp,
                     logsDir: environment.ToHostPath(logsDir),
                     dumpsDir: environment.ToHostPath(dumpsDir),
                     isWindowsScenario: scenario.IsWindows,
@@ -237,6 +241,7 @@ public static partial class SmokeTestRunner
     static CreateContainerParameters BuildSmokeTestAppContainerParams(
         string imageTag,
         string networkName,
+        string testAgentIp,
         string logsDir,
         string dumpsDir,
         bool isWindowsScenario,
@@ -266,6 +271,7 @@ public static partial class SmokeTestRunner
                 // No Init or SYS_PTRACE on Windows (Linux-only features)
                 Init = !isWindowsScenario,
                 CapAdd = isWindowsScenario ? null : new List<string> { "SYS_PTRACE" },
+                ExtraHosts = isWindowsScenario || testAgentIp is null ? null : new List<string> { $"{TestAgentAlias}:{testAgentIp}" },
                 Binds = isWindowsScenario
                     ? new List<string>
                     {
@@ -512,6 +518,7 @@ public static partial class SmokeTestRunner
         var containerParams = BuildSmokeTestAppContainerParams(
             imageTag: imageTag,
             networkName: networkName,
+            testAgentIp: null,
             logsDir: logsDir,
             dumpsDir: dumpsDir,
             isWindowsScenario: false, // We don't yet support windows crash-tests
