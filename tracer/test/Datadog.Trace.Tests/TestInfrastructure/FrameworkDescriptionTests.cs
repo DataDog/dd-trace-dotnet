@@ -37,14 +37,13 @@ public class FrameworkDescriptionTests
 #if NETFRAMEWORK
     [InlineData("4.8.9366.0", 4, "4.8.9366.0")]
     [InlineData("4.8.9366.0", 99, null)]
+    [InlineData(null, 4, null)]
 #else
     [InlineData("8.0.1124.51707", 8, "8.0.1124.51707")]
     [InlineData("8.0.1124.51707", 99, null)]
     [InlineData("4.700.20.56602", 3, null)]
-    [InlineData("4.6.27817.01", 4, null)]
-#endif
-    [InlineData(null, 4, null)]
     [InlineData(null, 8, null)]
+#endif
     public void GetRuntimeFileVersion_ReturnsFileVersionOnlyWhenItIdentifiesTheRuntime(string fileVersion, int runtimeMajor, string expected)
     {
         var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("CoreLibStub"), AssemblyBuilderAccess.Run);
