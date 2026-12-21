@@ -14,7 +14,8 @@ namespace Datadog.Trace.AppSec.WafEncoding;
 internal interface ITruncatedContainer
 {
     /// <summary>
-    /// Gets the element count of the container before it was cut
+    /// Gets the element count of the container before it was cut. It's exact when the source exposes its count;
+    /// otherwise, only the overflow is known and it's the size limit plus one.
     /// </summary>
     int OriginalCount { get; }
 }

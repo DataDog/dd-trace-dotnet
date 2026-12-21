@@ -6,6 +6,7 @@
 #nullable enable
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 #if NETFRAMEWORK
@@ -13,11 +14,16 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.Serialization;
 #endif
+#if NETCOREAPP
+using System.Threading;
+using System.Threading.Tasks;
+#endif
 using Datadog.Trace.AppSec;
 using Datadog.Trace.AppSec.Coordinator;
 using Datadog.Trace.AppSec.Waf;
 using Datadog.Trace.AppSec.WafEncoding;
 using Datadog.Trace.Security.Unit.Tests.Utils;
+using Datadog.Trace.Telemetry;
 using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.TestHelpers.TestTracer;
 using FluentAssertions;
@@ -31,7 +37,8 @@ using Xunit;
 namespace Datadog.Trace.Security.Unit.Tests;
 
 // ObjectExtractor cuts the containers and the depth of a body before the encoder sees it, so the encoder has to
-// learn what it cut to report the truncation
+// learn what it cut to report the truncation. Sequential, as it replaces the global metrics collector
+[Collection(nameof(SecuritySequentialTests))]
 public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
 {
     [SkippableTheory]
@@ -83,10 +90,31 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
         truncation.Truncated.Should().BeFalse();
     }
 
+    [Fact]
+    public void GivenASetThatOnlyExposesAGenericCount_WhenExtracted_ThenItsExactSizeIsKept()
+    {
+        var extracted = ObjectExtractor.Extract(new HashSet<int>(Enumerable.Range(0, 300)));
+
+        extracted.Should().BeAssignableTo<ICollection<object?>>().Which.Should().HaveCount(WafConstants.MaxContainerSize);
+        extracted.Should().BeAssignableTo<ITruncatedContainer>().Which.OriginalCount.Should().Be(300);
+    }
+
+    [Theory]
+    [CombinatorialData]
+    public void GivenASourceWhoseDiscardedElementsThrowWhenRead_WhenExtracted_ThenTheyAreNotRead(bool exposesCount)
+    {
+        var source = exposesCount ? new ThrowingPastTheLimitCollection() : new ThrowingPastTheLimitEnumerable();
+
+        var extracted = ObjectExtractor.Extract(source);
+
+        extracted.Should().BeAssignableTo<ICollection<object?>>().Which.Should().HaveCount(WafConstants.MaxContainerSize);
+        extracted.Should().BeAssignableTo<ITruncatedContainer>()
+                 .Which.OriginalCount.Should().Be(exposesCount ? ThrowingPastTheLimitEnumerable.Size : WafConstants.MaxContainerSize + 1);
+    }
+
 #if NETFRAMEWORK
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [CombinatorialData]
     public void GivenADataContractWithMoreMembersThanTheLimit_WhenExtracted_ThenOnlyTheEmittedMembersCount(bool lastMemberEmitted)
     {
         // the last member is [DataMember(EmitDefaultValue = false)], so the serializer omits it when it's null
@@ -138,29 +166,32 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
     [SkippableFact]
     public void GivenARequestBodyLargerThanTheLimits_WhenChecked_ThenTheTruncationIsSetOnTheWebSpan()
     {
-        var httpContext = new Mock<HttpContext>();
-        var httpResponse = new Mock<HttpResponse>();
-        httpResponse.Setup(x => x.StatusCode).Returns(200);
-        httpContext.Setup(x => x.Response).Returns(httpResponse.Object);
-        var routing = new Mock<IRoutingFeature>();
-        routing.Setup(x => x.RouteData).Returns(new RouteData());
-        httpContext.Setup(x => x.Features[typeof(IRoutingFeature)]).Returns(routing.Object);
-        var traceContext = new TraceContext(new EmptyDatadogTracer());
-        var span = new Span(new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200), DateTimeOffset.Now);
-        var waf = CreateWaf().Waf;
-        waf.Should().NotBeNull();
-        var security = new AppSec.Security(waf: waf);
         var body = new
         {
             LargeObject = Enumerable.Range(0, 300).ToDictionary(i => $"key{i}", i => (object)$"value{i}"),
             DeepObject = MakeNestedMap(25),
         };
 
-        security.CheckBody(httpContext.Object, span, body, response: false);
-        traceContext.AppSecRequestContext.CloseWebSpan(span);
+        var span = CheckBodyAndCloseWebSpan(body, NullMetricsTelemetryCollector.Instance);
 
         span.GetMetric(Metrics.AppSecTruncatedContainerSize).Should().Be(300);
         span.GetMetric(Metrics.AppSecTruncatedContainerDepth).Should().BeGreaterThan(0);
+    }
+
+    [SkippableFact]
+    public async Task GivenARequestBodyOnlyLargerThanTheSizeLimit_WhenTheRequestEnds_ThenTheTruncationIsReportedInTheTelemetry()
+    {
+        var body = new { LargeObject = Enumerable.Range(0, 300).ToDictionary(i => $"key{i}", i => (object)$"value{i}") };
+        var collector = new MetricsTelemetryCollector(Timeout.InfiniteTimeSpan);
+
+        CheckBodyAndCloseWebSpan(body, collector);
+
+        await collector.DisposeAsync();
+        var metrics = collector.GetMetrics().Metrics ?? [];
+        metrics.Should().ContainSingle(m => m.Metric == "waf.input_truncated")
+               .Which.Tags.Should().Contain("truncation_reason:2");
+        metrics.Should().ContainSingle(m => m.Metric == "waf.requests")
+               .Which.Tags.Should().Contain("input_truncated:true");
     }
 #endif
 
@@ -183,5 +214,70 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
 
         using var result = encoder.Encode(new Dictionary<string, object> { { AddressesConstants.RequestBody, extracted! } }, applySafetyLimits: true);
         return result.Truncation;
+    }
+
+#if NETCOREAPP
+    // the WAF run records waf.input_truncated in the global collector and closing the web span records waf.requests
+    private Span CheckBodyAndCloseWebSpan(object body, IMetricsTelemetryCollector metrics)
+    {
+        var httpContext = new Mock<HttpContext>();
+        var httpResponse = new Mock<HttpResponse>();
+        httpResponse.Setup(x => x.StatusCode).Returns(200);
+        httpContext.Setup(x => x.Response).Returns(httpResponse.Object);
+        var routing = new Mock<IRoutingFeature>();
+        routing.Setup(x => x.RouteData).Returns(new RouteData());
+        httpContext.Setup(x => x.Features[typeof(IRoutingFeature)]).Returns(routing.Object);
+        var traceContext = new TraceContext(new EmptyDatadogTracer());
+        var span = new Span(new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200), DateTimeOffset.Now);
+        var waf = CreateWaf().Waf;
+        waf.Should().NotBeNull();
+        using var security = new AppSec.Security(waf: waf);
+        var previousMetrics = TelemetryFactory.SetMetricsForTesting(metrics);
+
+        try
+        {
+            security.CheckBody(httpContext.Object, span, body, response: false);
+            traceContext.AppSecRequestContext.CloseWebSpan(span, metrics);
+        }
+        finally
+        {
+            TelemetryFactory.SetMetricsForTesting(previousMetrics);
+            traceContext.AppSecRequestContext.DisposeAdditiveContext();
+        }
+
+        return span;
+    }
+#endif
+
+    // A source larger than the limit whose elements past the limit throw when read
+    private class ThrowingPastTheLimitEnumerable : IEnumerable<string>
+    {
+        public const int Size = 300;
+
+        public IEnumerator<string> GetEnumerator() => new Enumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        private sealed class Enumerator : IEnumerator<string>
+        {
+            private int _index = -1;
+
+            public string Current => _index < WafConstants.MaxContainerSize ? $"value{_index}" : throw new InvalidOperationException("Read past the limit");
+
+            object IEnumerator.Current => Current;
+
+            public bool MoveNext() => ++_index < Size;
+
+            public void Reset() => _index = -1;
+
+            public void Dispose()
+            {
+            }
+        }
+    }
+
+    private sealed class ThrowingPastTheLimitCollection : ThrowingPastTheLimitEnumerable, IReadOnlyCollection<string>
+    {
+        public int Count => Size;
     }
 }
