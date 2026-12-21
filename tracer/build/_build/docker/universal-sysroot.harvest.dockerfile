@@ -64,15 +64,16 @@ SH
 
 WORKDIR /llvm
 RUN <<'SH'
-set -eu
+set -euo pipefail
 url=https://github.com/llvm/llvm-project/releases/download/llvmorg-16.0.6/llvm-project-16.0.6.src.tar.xz
 sha512=89a67ebfbbc764cc456e8825ecfa90707741f8835b1b2adffae0b227ab1fe5ca9cce75b0efaffc9ca8431cae528dc54fd838867a56a2b645344d9e82d19ab1b7
 curl -fL --retry 3 "$url" -o llvm.tar.xz
 echo "$sha512  llvm.tar.xz" | sha512sum -c -
 tar -xJf llvm.tar.xz --strip-components=1
+target=$(clang -dumpmachine)
 {
     echo "platform=$TARGETPLATFORM"
-    echo "target=$(clang -dumpmachine)"
+    echo "target=$target"
     echo "base=alpine:3.18.3@sha256:7144f7bab3d4c2648d7e59409f15ec52a18006a128c733fcff20d3a4a54ba44a"
     echo "source=$url"
     echo "sha512=$sha512"
