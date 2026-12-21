@@ -4,6 +4,7 @@
 // </copyright>
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -114,32 +115,37 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
             var statsd = new Mock<IDogStatsd>();
             var listener = new Mock<IRuntimeMetricsListener>();
 
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            double? actualNumberOfThreads = null;
+            double? userCpuTime = null;
+            double? kernelCpuTime = null;
+            double? memoryUsage = null;
+            double? cpuPercentage = null;
+
+            statsd.Setup(s => s.Gauge(MetricsNames.ThreadsCount, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                .Callback<string, double, double, string[]>((_, value, _, _) => actualNumberOfThreads = value);
+
+            statsd.Setup(s => s.Gauge(MetricsNames.CommittedMemory, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => memoryUsage = value);
+
+            statsd.Setup(s => s.Gauge(MetricsNames.CpuUserTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => userCpuTime = value);
+
+            statsd.Setup(s => s.Gauge(MetricsNames.CpuSystemTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => kernelCpuTime = value);
+
+            // CPU percentage is the last pushed event
+            statsd.Setup(s => s.Gauge(MetricsNames.CpuPercentage, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) =>
+                  {
+                      cpuPercentage = value;
+                      tcs.TrySetResult(true);
+                  });
+
             using (new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), TimeSpan.FromSeconds(1), false, false, (_, _, _, _) => listener.Object))
             {
                 var expectedNumberOfThreads = Process.GetCurrentProcess().Threads.Count;
-
-                var tcs = new TaskCompletionSource<bool>();
-
-                double? actualNumberOfThreads = null;
-                double? userCpuTime = null;
-                double? kernelCpuTime = null;
-                double? memoryUsage = null;
-
-                statsd.Setup(s => s.Gauge(MetricsNames.ThreadsCount, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                    .Callback<string, double, double, string[]>((_, value, _, _) => actualNumberOfThreads = value);
-
-                statsd.Setup(s => s.Gauge(MetricsNames.CommittedMemory, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                      .Callback<string, double, double, string[]>((_, value, _, _) => memoryUsage = value);
-
-                statsd.Setup(s => s.Gauge(MetricsNames.CpuUserTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                      .Callback<string, double, double, string[]>((_, value, _, _) => userCpuTime = value);
-
-                statsd.Setup(s => s.Gauge(MetricsNames.CpuSystemTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                      .Callback<string, double, double, string[]>((_, value, _, _) => kernelCpuTime = value);
-
-                // CPU percentage is the last pushed event
-                statsd.Setup(s => s.Gauge(MetricsNames.CpuPercentage, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                      .Callback<string, double, double, string[]>((_, _, _, _) => tcs.TrySetResult(true));
 
                 // Spin a bit to eat CPU
                 var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -160,16 +166,63 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
                 actualNumberOfThreads.Should().NotBeNull().And.BeGreaterThan(0).And.BeInRange(expectedNumberOfThreads - 100, expectedNumberOfThreads + 100);
 
                 // CPU time and memory usage can vary wildly, so don't try too hard to validate
-                userCpuTime.Should().NotBeNull().And.BeGreaterThan(0);
+                userCpuTime.Should().NotBeNull().And.BeGreaterThan(0).And.NotBe(double.PositiveInfinity);
 
                 // Unfortunately we can't guarantee that the process will be eating kernel time, so greater or equal
-                kernelCpuTime.Should().NotBeNull().And.BeGreaterThanOrEqualTo(0);
+                kernelCpuTime.Should().NotBeNull().And.BeGreaterThanOrEqualTo(0).And.NotBe(double.PositiveInfinity);
+
+                cpuPercentage.Should().NotBeNull().And.BeGreaterThanOrEqualTo(0).And.NotBe(double.PositiveInfinity);
 
                 // Between 10MB and 100GB seems realistic.
                 // If in the future the tests runner really get below 10MB, congratulations!
                 // If it gets above 100GB, God save us all.
                 memoryUsage.Should().NotBeNull().And.BeInRange(10.0 * 1024 * 1024, 100.0 * 1024 * 1024 * 1024);
             }
+        }
+
+        [Fact]
+        public void ShouldNotPushEventsBeforeInitialDelay()
+        {
+            var statsd = new Mock<IDogStatsd>();
+            var listener = new Mock<IRuntimeMetricsListener>();
+            using var refreshCalled = new ManualResetEventSlim();
+
+            listener.Setup(l => l.Refresh())
+                    .Callback(refreshCalled.Set);
+
+            using (new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), TimeSpan.FromMinutes(10), false, false, (_, _, _, _) => listener.Object))
+            {
+                // No event is emitted while the writer stays blocked waiting for the initial delay,
+                // so use a bounded wait to verify Refresh() is not called immediately on startup.
+                refreshCalled.Wait(TimeSpan.FromMilliseconds(500)).Should().BeFalse();
+            }
+
+            listener.Verify(l => l.Refresh(), Times.Never);
+        }
+
+        [Fact]
+        public void ShouldNotEmitNonFiniteCpuMetricsWhenPushEventsCalledRapidly()
+        {
+            var statsd = new Mock<IDogStatsd>();
+            var listener = new Mock<IRuntimeMetricsListener>();
+            var cpuValues = new List<double>();
+
+            statsd.Setup(s => s.Gauge(MetricsNames.CpuUserTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => cpuValues.Add(value));
+            statsd.Setup(s => s.Gauge(MetricsNames.CpuSystemTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => cpuValues.Add(value));
+            statsd.Setup(s => s.Gauge(MetricsNames.CpuPercentage, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => cpuValues.Add(value));
+
+            using (var writer = new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), TimeSpan.FromMilliseconds(Timeout.Infinite), false, false, (_, _, _, _) => listener.Object))
+            {
+                for (var i = 0; i < 10; i++)
+                {
+                    writer.PushEvents();
+                }
+            }
+
+            cpuValues.Should().OnlyContain(v => !double.IsNaN(v) && !double.IsInfinity(v) && v >= 0);
         }
 
         [Fact]

@@ -189,6 +189,8 @@ namespace Datadog.Trace.RuntimeMetrics
 #if NETFRAMEWORK
         internal void PushEventsLoop()
         {
+            Sleep(_delay);
+
             while (PushEvents())
             {
             }
@@ -226,11 +228,6 @@ namespace Datadog.Trace.RuntimeMetrics
                     _previousUserCpu = newUserCpu;
                     _previousSystemCpu = newSystemCpu;
 
-                    // Note: the behavior of Environment.ProcessorCount has changed a lot accross version: https://github.com/dotnet/runtime/issues/622
-                    // What we want is the number of cores attributed to the container, which is the behavior in 3.1.2+ (and, I believe, in 2.x)
-                    var maximumCpu = Environment.ProcessorCount * elapsedSinceLastUpdate.TotalMilliseconds;
-                    var totalCpu = userCpu + systemCpu;
-
                     statsd.Gauge(MetricsNames.ThreadsCount, threadCount);
 
 #if NETSTANDARD
@@ -243,15 +240,30 @@ namespace Datadog.Trace.RuntimeMetrics
                     statsd.Gauge(MetricsNames.CommittedMemory, memoryUsage);
 #endif
 
-                    // Get CPU time in milliseconds per second
-                    statsd.Gauge(MetricsNames.CpuUserTime, userCpu.TotalMilliseconds / elapsedSinceLastUpdate.TotalSeconds);
-                    statsd.Gauge(MetricsNames.CpuSystemTime, systemCpu.TotalMilliseconds / elapsedSinceLastUpdate.TotalSeconds);
+                    if (elapsedSinceLastUpdate > TimeSpan.Zero)
+                    {
+                        // Note: the behavior of Environment.ProcessorCount has changed a lot accross version: https://github.com/dotnet/runtime/issues/622
+                        // What we want is the number of cores attributed to the container, which is the behavior in 3.1.2+ (and, I believe, in 2.x)
+                        var maximumCpu = Environment.ProcessorCount * elapsedSinceLastUpdate.TotalMilliseconds;
+                        var totalCpu = userCpu + systemCpu;
 
-                    statsd.Gauge(MetricsNames.CpuPercentage, Math.Round(totalCpu.TotalMilliseconds * 100 / maximumCpu, 1, MidpointRounding.AwayFromZero));
+                        // Get CPU time in milliseconds per second
+                        statsd.Gauge(MetricsNames.CpuUserTime, userCpu.TotalMilliseconds / elapsedSinceLastUpdate.TotalSeconds);
+                        statsd.Gauge(MetricsNames.CpuSystemTime, systemCpu.TotalMilliseconds / elapsedSinceLastUpdate.TotalSeconds);
+
+                        statsd.Gauge(MetricsNames.CpuPercentage, Math.Round(totalCpu.TotalMilliseconds * 100 / maximumCpu, 1, MidpointRounding.AwayFromZero));
+                    }
 
                     if (statsd is not NoOpStatsd)
                     {
-                        Log.Debug("Sent the following metrics to the DD agent: {Metrics}", ProcessMetrics);
+                        if (elapsedSinceLastUpdate > TimeSpan.Zero)
+                        {
+                            Log.Debug("Sent the following metrics to the DD agent: {Metrics}", ProcessMetrics);
+                        }
+                        else
+                        {
+                            Log.Debug<TimeSpan>("Skipped CPU metrics because elapsed time since last update was {Elapsed}", elapsedSinceLastUpdate);
+                        }
                     }
                 }
 
@@ -295,22 +307,15 @@ namespace Datadog.Trace.RuntimeMetrics
                 var callbackExecutionDuration = DateTime.UtcNow - now;
 
 #if NETFRAMEWORK
-                // Ideally we'd wait for the full time, but we need to make sure we shutdown in a relatively timely fashion
-                const int loopDurationMs = 200;
-                var newDelay = (int)(_delay - callbackExecutionDuration).TotalMilliseconds;
+                var newDelay = _delay - callbackExecutionDuration;
 
                 // Missed it, so just reset
-                if (newDelay <= 0)
+                if (newDelay <= TimeSpan.Zero)
                 {
-                    newDelay = (int)_delay.TotalMilliseconds;
+                    newDelay = _delay;
                 }
 
-                while (newDelay > 0 && Volatile.Read(ref _disposed) == 0)
-                {
-                    var sleepDuration = Math.Min(newDelay, loopDurationMs);
-                    Thread.Sleep(sleepDuration);
-                    newDelay -= sleepDuration;
-                }
+                Sleep(newDelay);
 #else
                 var newDelay = _delay - callbackExecutionDuration;
 
@@ -440,5 +445,21 @@ namespace Datadog.Trace.RuntimeMetrics
             threadCount = _process.Threads.Count;
             privateMemorySize = _process.PrivateMemorySize64;
         }
+
+#if NETFRAMEWORK
+        private void Sleep(TimeSpan delay)
+        {
+            // Ideally we'd wait for the full time, but we need to make sure we shutdown in a relatively timely fashion
+            const int loopDurationMs = 200;
+            var remainingMs = (long)delay.TotalMilliseconds;
+
+            while (remainingMs > 0 && Volatile.Read(ref _disposed) == 0)
+            {
+                var sleepDuration = (int)Math.Min(remainingMs, loopDurationMs);
+                Thread.Sleep(sleepDuration);
+                remainingMs -= sleepDuration;
+            }
+        }
+#endif
     }
 }
