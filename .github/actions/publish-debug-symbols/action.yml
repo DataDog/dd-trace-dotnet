@@ -4,6 +4,7 @@ description: 'Publish native debug symbols'
 # Datadog symbol-upload API keys are minted at runtime via Datadog Workload Identity Federation (intake mapping).
 # The calling JOB must grant `permissions: id-token: write` — that cannot be set here — and pass the
 # per-region org UUIDs from the `publish-debug-symbols-env` environment secrets.
+# The intake mappings live in ddoghq/terraform-config: datadog-governance/shared_resources/github_workload_identity_federation.tf
 
 inputs:
   artifacts_path:
@@ -154,6 +155,7 @@ runs:
       env:
         BOLD_GREEN: "\e[1;32m"
         RESET: "\e[0m"
+      # Sites must match the `site:` of each wif-* step above
       run: |
         for i in "datad0g.com ${{ steps.wif-preprod.outputs.api_key }}" "datadoghq.com ${{ steps.wif-us1.outputs.api_key }}" "us3.datadoghq.com ${{ steps.wif-us3.outputs.api_key }}" "us5.datadoghq.com ${{ steps.wif-us5.outputs.api_key }}" "datadoghq.eu ${{ steps.wif-eu1.outputs.api_key }}" "ap1.datadoghq.com ${{ steps.wif-ap1.outputs.api_key }}" "ap2.datadoghq.com ${{ steps.wif-ap2.outputs.api_key }}"; do
           site=$(echo $i | cut -d' ' -f1)

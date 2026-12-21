@@ -40,7 +40,7 @@ jobs:
         # .github/chainguard/self.github.create-draft-release.sts.yaml
         permissions:
           contents: read # actions/checkout uses the workflow token to clone
-          id-token: write # required for dd-octo-sts OIDC and NuGet trusted publishing
+          id-token: write # required for dd-octo-sts OIDC, Datadog WIF and NuGet trusted publishing
         # Must be declared here (even though the real values come from the reusable
         # workflow's `environment: publish-debug-symbols-env` secrets) - the environment
         # secret only overrides a name already known to the called workflow's secrets
