@@ -189,8 +189,26 @@ namespace Datadog.Trace.RuntimeMetrics
 #if NETFRAMEWORK
         internal void PushEventsLoop()
         {
+            // Wait before the first push, to match the Timer's initial delay on .NET Core.
+            // Otherwise the first push runs immediately after the constructor took the CPU
+            // baseline, and the near-zero elapsed time produces garbage (NaN/Infinity) CPU metrics
+            SleepUnlessDisposed((int)_delay.TotalMilliseconds);
+
             while (PushEvents())
             {
+            }
+        }
+
+        private void SleepUnlessDisposed(int delayMs)
+        {
+            // Ideally we'd wait for the full time, but we need to make sure we shutdown in a relatively timely fashion
+            const int loopDurationMs = 200;
+
+            while (delayMs > 0 && Volatile.Read(ref _disposed) == 0)
+            {
+                var sleepDuration = Math.Min(delayMs, loopDurationMs);
+                Thread.Sleep(sleepDuration);
+                delayMs -= sleepDuration;
             }
         }
 #endif
@@ -295,8 +313,6 @@ namespace Datadog.Trace.RuntimeMetrics
                 var callbackExecutionDuration = DateTime.UtcNow - now;
 
 #if NETFRAMEWORK
-                // Ideally we'd wait for the full time, but we need to make sure we shutdown in a relatively timely fashion
-                const int loopDurationMs = 200;
                 var newDelay = (int)(_delay - callbackExecutionDuration).TotalMilliseconds;
 
                 // Missed it, so just reset
@@ -305,12 +321,7 @@ namespace Datadog.Trace.RuntimeMetrics
                     newDelay = (int)_delay.TotalMilliseconds;
                 }
 
-                while (newDelay > 0 && Volatile.Read(ref _disposed) == 0)
-                {
-                    var sleepDuration = Math.Min(newDelay, loopDurationMs);
-                    Thread.Sleep(sleepDuration);
-                    newDelay -= sleepDuration;
-                }
+                SleepUnlessDisposed(newDelay);
 #else
                 var newDelay = _delay - callbackExecutionDuration;
 
