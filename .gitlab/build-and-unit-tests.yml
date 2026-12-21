@@ -120,7 +120,7 @@ build-windows:
         Clean CompileManagedLoader BuildNativeTracerHome \
         CompileTracerNativeTests RunTracerNativeTests \
         BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility \
-        BuildManagedUnitTests BuildDdDotnet ValidateDdDotnetGlibcCompatibility
+        BuildManagedUnitTests BuildDdDotnet ValidateDdDotnetGlibcCompatibility ValidateDdDotnetMuslCompatibility
   artifacts:
     when: always
     expire_in: 2 weeks
@@ -260,7 +260,7 @@ build-linux-profiler-arm64-musl:
 
       . .gitlab/run-nuke-linux.sh
       run_nuke "$universal_image" \
-        Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux
+        Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal
   artifacts:
     when: always
     expire_in: 2 weeks

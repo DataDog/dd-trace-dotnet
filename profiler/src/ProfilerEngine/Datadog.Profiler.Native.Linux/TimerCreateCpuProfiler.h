@@ -9,6 +9,7 @@
 #include "ServiceBase.h"
 
 #include <signal.h>
+#include <time.h>
 
 #include <atomic>
 #include <chrono>
@@ -43,6 +44,8 @@ public:
     void UnregisterThread(std::shared_ptr<ManagedThreadInfo> threadInfo);
 
     const char* GetName() override;
+
+    static struct itimerspec ToTimerSpec(std::chrono::nanoseconds interval);
 
 private:
     static bool CollectStackSampleSignalHandler(int sig, siginfo_t* info, void* ucontext);

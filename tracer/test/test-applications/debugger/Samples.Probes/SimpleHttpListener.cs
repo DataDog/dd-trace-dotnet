@@ -20,6 +20,9 @@ public class SimpleHttpListener : IDisposable
     {
         _listener.Start();
 
+        // DebuggerTestHelper.StartSample waits for this line before a test calls the sample
+        Console.WriteLine("Sample is listening");
+
         var run = true;
 
         while (run)

@@ -20,6 +20,7 @@ using Logger = Serilog.Log;
 
 partial class Build
 {
+    // Windows only: on Linux, the checks are read from profiler/.clang-tidy.
     const string ClangTidyChecks = "clang-analyzer-*,-clang-analyzer-osx*,-clang-analyzer-optin.osx*,-cppcoreguidelines-avoid-magic-numbers,-cppcoreguidelines-pro-type-vararg,-readability-braces-around-statements";
 
     AbsolutePath ProfilerDeployDirectory => ProfilerOutputDirectory / "DDProf-Deploy";
@@ -89,7 +90,7 @@ partial class Build
             EnsureExistingDirectory(NativeBuildDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{Glibc217SysrootCMakeArgs}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target profiler-native-tests");
@@ -111,7 +112,7 @@ partial class Build
             EnsureExistingDirectory(NativeBuildDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{Glibc217SysrootCMakeArgs}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target profiler");
@@ -141,7 +142,7 @@ partial class Build
             else
             {
                 // Must match the toolchain passed by CompileNativeLoaderLinux (shared build dir).
-                additionalArgs += Glibc217SysrootCMakeArgs;
+                additionalArgs += SysrootCMakeArgs;
             }
 
             CMake.Value(
@@ -175,7 +176,7 @@ partial class Build
 
             // Must match the toolchain passed by CompileNativeLoaderLinux (shared build dir).
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{Glibc217SysrootCMakeArgs}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target wrapper-native-tests");
@@ -578,13 +579,45 @@ partial class Build
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
 
-            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -checks=\"{ClangTidyChecks}\" -p {NativeBuildDirectory}", logOutput: false);
+            // The checks are defined in profiler/.clang-tidy. -config-file applies it to shared/src/native-src/
+            // too, without a .clang-tidy there (it would also change the Windows checks).
+            // One regex selects our translation units (file regex) and our headers (-header-filter, it replaces
+            // the profiler/.clang-tidy value). It is anchored to the checkout root, so a parent folder cannot match.
+            var root = Regex.Escape(RootDirectory.ToString());
+            var ourCode = $"^{root}/(profiler/src|shared/src/native-src)/";
+            var output = RunClangTidy.Value($"-j {Environment.ProcessorCount} -config-file={ProfilerDirectory / ".clang-tidy"} -header-filter=\"{ourCode}\" -p {NativeBuildDirectory} \"{ourCode}\"", logOutput: false);
 
-            await using var file = new StreamWriter(outputFile);
-
-            foreach (var line in output)
+            // Write the report first: it is the artifact to investigate a wrong selection.
+            await using (var file = new StreamWriter(outputFile))
             {
-                await file.WriteLineAsync(line.Text);
+                foreach (var line in output)
+                {
+                    await file.WriteLineAsync(line.Text);
+                }
+            }
+
+            CheckClangTidySelection(output.Select(o => o.Text), RootDirectory);
+
+            // A wrong file regex would analyze nothing, or miss a tree, and still give a clean report: fail instead.
+            // run-clang-tidy prints one "clang-tidy ... -p=<build dir> <file>" line per translation unit it analyzes.
+            // Newer versions (LLVM 20) put "[ 1/117][0.2s] " before it, and the binary can be a full path.
+            static void CheckClangTidySelection(IEnumerable<string> output, AbsolutePath rootDirectory)
+            {
+                var clangTidyInvocation = new Regex(@"^(?:\[\s*\d+/\d+\](?:\[[\d.]+s\])?\s+)?(?:\S*/)?clang-tidy(?:-\d+)?\s.*\s-p=\S+\s.*?(?<file>\S+)$");
+                var root = rootDirectory.ToString().TrimEnd('/') + "/";
+                var analyzed = output.Select(l => clangTidyInvocation.Match(l))
+                                     .Where(m => m.Success)
+                                     .Select(m => m.Groups["file"].Value)
+                                     .Distinct()
+                                     .ToList();
+                var trees = new[] { "profiler/src/", "shared/src/native-src/" };
+                var counts = trees.ToDictionary(t => t, t => analyzed.Count(f => f.StartsWith(root + t, StringComparison.Ordinal)));
+                var others = analyzed.Where(f => !trees.Any(t => f.StartsWith(root + t, StringComparison.Ordinal))).ToList();
+                Logger.Information("clang-tidy analyzed {Count} translation units: {Counts}", analyzed.Count, string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}")));
+                if (counts.Values.Any(c => c == 0) || others.Count > 0)
+                {
+                    throw new Exception($"Unexpected clang-tidy selection: {string.Join(", ", counts.Select(c => $"{c.Key} {c.Value}"))}; outside our code: {string.Join(", ", others.Take(5))}");
+                }
             }
         });
 
@@ -631,7 +664,7 @@ partial class Build
             EnsureExistingDirectory(ProfilerBuildDataDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_ASAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{Glibc217SysrootCMakeArgs}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_ASAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
@@ -777,7 +810,7 @@ partial class Build
             EnsureExistingDirectory(ProfilerBuildDataDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_UBSAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{Glibc217SysrootCMakeArgs}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_UBSAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
@@ -815,7 +848,7 @@ partial class Build
             EnsureExistingDirectory(ProfilerBuildDataDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_TSAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{Glibc217SysrootCMakeArgs}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DRUN_TSAN=1 -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
 
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target all-profiler");
