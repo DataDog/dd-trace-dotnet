@@ -22,23 +22,24 @@ namespace Datadog.Trace.ClrProfiler
     {
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ScopeFactory));
 
-        public static Scope GetActiveHttpScope(Tracer tracer)
+        private static bool IsHttpCallAlreadyRepresented(Tracer tracer)
         {
-            if (tracer.InternalActiveScope is { Span: { Type: SpanTypes.Http } parent } scope && HasInstrumentationNameTag(parent))
+            if (tracer.InternalActiveScope?.Span is not { } parent)
             {
-                return scope;
+                return false;
             }
 
-            return null;
+            return (parent.Type == SpanTypes.Http && HasInstrumentationNameTag(parent))
+                || parent.Tags is AwsSdkTags;
 
             static bool HasInstrumentationNameTag(Span span)
             {
                 if (span.Tags is HttpTags httpTags)
                 {
-                    return httpTags.InstrumentationName != null;
+                    return httpTags.InstrumentationName is not null;
                 }
 
-                return span.GetTag(Tags.InstrumentationName) != null;
+                return span.GetTag(Tags.InstrumentationName) is not null;
             }
         }
 
@@ -102,17 +103,12 @@ namespace Datadog.Trace.ClrProfiler
 
             try
             {
-                if (GetActiveHttpScope(tracer) != null)
+                if (IsHttpCallAlreadyRepresented(tracer))
                 {
                     // we are already instrumenting this,
                     // don't instrument nested methods that belong to the same stacktrace
                     // e.g. HttpClientHandler.SendAsync() -> SocketsHttpHandler.SendAsync()
-                    return null;
-                }
-
-                if (tracer.InternalActiveScope?.Span.Tags is AwsSdkTags)
-                {
-                    // the AWS SDK span already represents this request
+                    // or an AWS SDK span that already represents this request
                     return null;
                 }
 
