@@ -6,7 +6,6 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
-using System.Threading.Tasks;
 using Datadog.Trace.RuntimeMetrics;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.Stats;
@@ -105,7 +104,7 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
         }
 
         [SkippableFact]
-        public async Task ShouldCaptureProcessMetrics()
+        public void ShouldCaptureProcessMetrics()
         {
             // This test is specifically targeting process metrics collected with PSS
             SkipOn.Platform(SkipOn.PlatformValue.Linux);
@@ -114,32 +113,32 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
             var statsd = new Mock<IDogStatsd>();
             var listener = new Mock<IRuntimeMetricsListener>();
 
-            using (new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), TimeSpan.FromSeconds(1), false, false, (_, _, _, _) => listener.Object))
+            double? actualNumberOfThreads = null;
+            double? userCpuTime = null;
+            double? kernelCpuTime = null;
+            double? cpuPercentage = null;
+            double? memoryUsage = null;
+
+            statsd.Setup(s => s.Gauge(MetricsNames.ThreadsCount, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => actualNumberOfThreads = value);
+
+            statsd.Setup(s => s.Gauge(MetricsNames.CommittedMemory, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => memoryUsage = value);
+
+            statsd.Setup(s => s.Gauge(MetricsNames.CpuUserTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => userCpuTime = value);
+
+            statsd.Setup(s => s.Gauge(MetricsNames.CpuSystemTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => kernelCpuTime = value);
+
+            statsd.Setup(s => s.Gauge(MetricsNames.CpuPercentage, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => cpuPercentage = value);
+
+            // An infinite delay means the writer never pushes in the background, so we can push
+            // deterministically after a known amount of elapsed time and CPU usage
+            using (var writer = new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), Timeout.InfiniteTimeSpan, false, false, (_, _, _, _) => listener.Object))
             {
                 var expectedNumberOfThreads = Process.GetCurrentProcess().Threads.Count;
-
-                var tcs = new TaskCompletionSource<bool>();
-
-                double? actualNumberOfThreads = null;
-                double? userCpuTime = null;
-                double? kernelCpuTime = null;
-                double? memoryUsage = null;
-
-                statsd.Setup(s => s.Gauge(MetricsNames.ThreadsCount, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                    .Callback<string, double, double, string[]>((_, value, _, _) => actualNumberOfThreads = value);
-
-                statsd.Setup(s => s.Gauge(MetricsNames.CommittedMemory, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                      .Callback<string, double, double, string[]>((_, value, _, _) => memoryUsage = value);
-
-                statsd.Setup(s => s.Gauge(MetricsNames.CpuUserTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                      .Callback<string, double, double, string[]>((_, value, _, _) => userCpuTime = value);
-
-                statsd.Setup(s => s.Gauge(MetricsNames.CpuSystemTime, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                      .Callback<string, double, double, string[]>((_, value, _, _) => kernelCpuTime = value);
-
-                // CPU percentage is the last pushed event
-                statsd.Setup(s => s.Gauge(MetricsNames.CpuPercentage, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
-                      .Callback<string, double, double, string[]>((_, _, _, _) => tcs.TrySetResult(true));
 
                 // Spin a bit to eat CPU
                 var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -149,13 +148,7 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
                     Thread.SpinWait(10);
                 }
 
-                var timeout = Task.Delay(TimeSpan.FromSeconds(30));
-
-                await Task.WhenAny(tcs.Task, timeout);
-
-                tcs.Task.IsCompleted.Should().BeTrue();
-
-                actualNumberOfThreads.Should().NotBeNull();
+                writer.PushEvents();
 
                 actualNumberOfThreads.Should().NotBeNull().And.BeGreaterThan(0).And.BeInRange(expectedNumberOfThreads - 100, expectedNumberOfThreads + 100);
 
@@ -164,6 +157,8 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
 
                 // Unfortunately we can't guarantee that the process will be eating kernel time, so greater or equal
                 kernelCpuTime.Should().NotBeNull().And.BeGreaterThanOrEqualTo(0);
+
+                cpuPercentage.Should().NotBeNull().And.BeGreaterThanOrEqualTo(0);
 
                 // Between 10MB and 100GB seems realistic.
                 // If in the future the tests runner really get below 10MB, congratulations!
