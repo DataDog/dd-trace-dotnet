@@ -240,14 +240,14 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
              && ((Environment.Version.Major == 3 && Environment.Version.Minor == 1)
               || Environment.Version.Major >= 5))
             {
-                var workersCountMetrics = metrics.Where(r => r.StartsWith("runtime.dotnet.threads.workers_count")).ToList();
+                var workersCountMetrics = metrics.Where(r => r.StartsWith($"{MetricsNames.ThreadPoolWorkersCount}:")).ToList();
 
                 workersCountMetrics
                    .Should()
                    .NotBeEmpty("thread-pool worker-count metrics should be received. Metrics received: {0}", string.Join("\n", requests))
                    .And.OnlyContain(m => m.Contains("|g|"));
 
-                var queueLengthMetrics = metrics.Where(r => r.StartsWith("runtime.dotnet.threads.queue_length:")).ToList();
+                var queueLengthMetrics = metrics.Where(r => r.StartsWith($"{MetricsNames.ThreadPoolQueueLength}:")).ToList();
 
                 queueLengthMetrics
                    .Should()
