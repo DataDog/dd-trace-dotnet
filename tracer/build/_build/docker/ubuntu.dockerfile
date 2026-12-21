@@ -105,22 +105,21 @@ RUN wget https://apt.llvm.org/llvm.sh \
 # Fetch and verify the frozen glibc-2.17 sysroot (architecture-specific).
 # See glibc217-sysroot.harvest.dockerfile (single file, both arches).
 #
-# For local iteration on the harvest itself, skip the fetch (SkipGlibc217SysrootFetch=true)
-# and bind-mount your local harvest output at /sysroot/<arch>-glibc217 instead - avoids the
-# harvest/tar/sha512sum/upload cycle entirely while you're still debugging the sysroot. e.g.:
-#   docker build --platform linux/arm64 --build-arg SkipGlibc217SysrootFetch=true \
+# For local work, set SkipSysrootFetch=true and mount the glibc 2.17 harvest at runtime:
+#   docker build --platform linux/arm64 --build-arg DOTNETSDK_VERSION="$(dotnet --version)" \
+#       --build-arg SkipSysrootFetch=true \
 #       --target base -t ubuntu217-local -f tracer/build/_build/docker/ubuntu.dockerfile \
-#       tracer/build/_build/docker
-#   docker run --rm -it -v $(pwd)/glibc217-sysroot-out-aarch64:/sysroot/aarch64-glibc217 \
+#       tracer/build/_build
+#   docker run --rm -it -v $(pwd)/glibc217-sysroot-out-aarch64:/sysroot/aarch64-glibc217:ro \
 #       -v $(pwd):/project -w /project ubuntu217-local bash
 # (targeting `base`, not `builder` - no need to build the Nuke project itself for this)
-ARG SkipGlibc217SysrootFetch=false
+ARG SkipSysrootFetch=false
 
 RUN set -eux; \
     ARCH="$(uname -m)"; \
     mkdir -p /sysroot/${ARCH}-glibc217; \
-    if [ "$SkipGlibc217SysrootFetch" = "true" ]; then \
-        echo "Skipping glibc217 sysroot fetch - mount your local harvest output at /sysroot/${ARCH}-glibc217 when running this image."; \
+    if [ "$SkipSysrootFetch" = "true" ]; then \
+        echo "SkipSysrootFetch=true: mount the glibc 2.17 sysroot at /sysroot/${ARCH}-glibc217 when running this image."; \
     else \
         case "$ARCH" in \
             x86_64) SYSROOT_SHA512='1a2f92f172d325e17294fcda8a5b76b3ae84e5412702b5dd2492d99413d031a0f6d86416f34863bac2225dc2bccdb9a22cfd8a0bda9dd8cb44f5d0c06e72940d' ;; \

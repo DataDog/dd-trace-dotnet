@@ -85,22 +85,21 @@ RUN apk update \
 # Fetch and verify the musl sysroot (architecture-specific), harvested from the Alpine
 # release that sets the musl floor. See musl-sysroot.harvest.dockerfile.
 #
-# For local work on the sysroot, skip the fetch (SkipMuslSysrootFetch=true) and bind-mount
-# the extracted sysroot at /sysroot/<arch>-musl instead, e.g.:
-#   docker build --build-arg DOTNETSDK_VERSION=<version> --build-arg SkipMuslSysrootFetch=true \
+# For local work, set SkipSysrootFetch=true and mount the musl harvest at runtime:
+#   docker build --build-arg DOTNETSDK_VERSION="$(dotnet --version)" --build-arg SkipSysrootFetch=true \
 #       --target builder -t alpine-musl-local -f tracer/build/_build/docker/alpine.dockerfile \
 #       tracer/build/_build
 #   docker run --rm -it -v $(pwd)/musl-sysroot-out:/sysroot/x86_64-musl:ro \
 #       -v $(pwd):/project -w /project alpine-musl-local bash
-ARG SkipMuslSysrootFetch=false
+ARG SkipSysrootFetch=false
 
 # The archives keep the harvest's file owner and a 0700 top folder: extract them as root-owned,
 # readable by any user (for example docker run -u).
 RUN set -eux; \
     ARCH="$(uname -m)"; \
     mkdir -p /sysroot/${ARCH}-musl; \
-    if [ "$SkipMuslSysrootFetch" = "true" ]; then \
-        echo "Skipping musl sysroot fetch - mount your local sysroot at /sysroot/${ARCH}-musl when running this image."; \
+    if [ "$SkipSysrootFetch" = "true" ]; then \
+        echo "SkipSysrootFetch=true: mount the musl sysroot at /sysroot/${ARCH}-musl when running this image."; \
     else \
         case "$ARCH" in \
             x86_64) SYSROOT_SHA512='2a8105f30a2eb2273476b88605b527c377ae10bbd0146e08e19f32dcfe3f29a7b3b389be8fbf0d2272cab9e4f54d9b77433490fa7910751314949f02e2e1b763' ;; \

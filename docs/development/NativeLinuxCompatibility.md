@@ -1,23 +1,12 @@
-# Native Linux glibc compatibility builds
+# Native Linux compatibility builds
 
 ## Purpose
 
-The non-musl native libraries are built on modern Ubuntu with Clang 16 (or newer), but
-must still load on distributions whose system C library is glibc 2.17, such
-as CentOS 7.
-
-Building on a recent distribution gives the build access to maintained tools
-and current .NET SDKs. Linking against a frozen glibc 2.17 sysroot prevents
-the resulting libraries from accidentally requiring newer versioned glibc
-symbols.
-
-This document describes:
-
-- which artifacts use this build path;
-- how the sysroot is produced and consumed;
-- what the automated validation proves;
-- known gaps and how to investigate them;
-- how to refresh and test the sysroot.
+Linux builds use modern tools but must still run on older distributions.
+Ubuntu targets glibc 2.17 and Alpine targets musl for the tracer, profiler
+and `dd-dotnet`. Universal builds one loader and API wrapper per architecture
+for both libc families. This guide explains which sysroot each build uses
+and how to test compatibility.
 
 ## Build modes
 
@@ -48,11 +37,13 @@ Linux artifacts do not all use the same libc build path.
   `libgcc_s.so.1`, which the sysroot does not contain. The Alpine 3.14
   allowlist and the `*-alpine-*` snapshots check the undefined symbols (see
   [Validation](#validation)).
-- **Universal** builds the shipped native loader and Linux API wrapper as
-  musl-based binaries. These artifacts are merged into the glibc package later
-  in the pipeline; they use neither the glibc 2.17 nor the musl sysroot.
-  `universal.dockerfile` also sets `IsAlpine=true`, but not
-  `UseHarvestedSysroot`, so it gets no sysroot toolchain.
+- **Universal** builds the native loader and Linux API wrapper with
+  `Universal.cmake.<arch>` and the separate `/sysroot/<arch>-none-linux-musl`
+  root supplied by the toolchain image in
+  [`universal.dockerfile`](../../tracer/build/_build/docker/universal.dockerfile).
+  It sets `AsUniversal=true` and `IsAlpine=true`, not `UseHarvestedSysroot`.
+  The [Universal harvest recipe](../../tracer/build/_build/docker/universal-sysroot.harvest.dockerfile)
+  produces replacement roots for local testing; the builder does not fetch them.
 - **Alpine** also links the musl `dd-dotnet` NativeAOT executables with the
   musl sysroot (see [NativeAOT `dd-dotnet`](#nativeaot-dd-dotnet)).
   [`alpine_debug.dockerfile`](../../tracer/build/_build/docker/alpine_debug.dockerfile),
@@ -67,6 +58,11 @@ Linux artifacts do not all use the same libc build path.
 
 When reviewing a compatibility result, first identify which of these paths
 produced the artifact.
+
+Ubuntu and Alpine download their sysroots by default. Building with
+`--build-arg SkipSysrootFetch=true` skips only the download and extraction.
+`UseHarvestedSysroot` stays enabled, so mount the matching local root when
+running the image. The Universal builder does not use this build argument.
 
 ## Build flow
 
@@ -258,9 +254,8 @@ runtime smoke test all agree.
 
 ### 4. Iterate without uploading
 
-For local work on the harvest itself, build the Ubuntu `base` stage with
-`SkipGlibc217SysrootFetch=true`, then mount the local output at the expected
-architecture path:
+For local work on the glibc harvest, build the Ubuntu `base` stage with
+`SkipSysrootFetch=true`, then mount the local output at the expected architecture path:
 
 ```bash
 DOTNETSDK_VERSION="$(python3 -c \
@@ -269,14 +264,14 @@ DOTNETSDK_VERSION="$(python3 -c \
 docker build \
   --platform linux/arm64 \
   --build-arg DOTNETSDK_VERSION="${DOTNETSDK_VERSION}" \
-  --build-arg SkipGlibc217SysrootFetch=true \
+  --build-arg SkipSysrootFetch=true \
   --target base \
   --tag ubuntu217-local \
   --file tracer/build/_build/docker/ubuntu.dockerfile \
   tracer/build/_build
 
 docker run --rm -it \
-  --volume "$(pwd)/glibc217-sysroot-out-aarch64:/sysroot/aarch64-glibc217" \
+  --volume "$(pwd)/glibc217-sysroot-out-aarch64:/sysroot/aarch64-glibc217:ro" \
   --volume "$(pwd):/project" \
   --workdir /project \
   ubuntu217-local \
@@ -403,6 +398,28 @@ owner and a 0700 top folder: the `chmod` and the `tar` options store a
 root-owned, readable archive without the harvesting user's IDs. The
 current archives were created without them, so `alpine.dockerfile` extracts
 with `--no-same-owner` and runs `chmod 0755` on the sysroot folder.
+
+### Iterate without uploading
+
+For example, on x86_64, mount the musl harvest from the previous step:
+
+```bash
+docker build \
+  --build-arg DOTNETSDK_VERSION="$(dotnet --version)" \
+  --build-arg SkipSysrootFetch=true \
+  --target builder \
+  --tag alpine-musl-local \
+  --file tracer/build/_build/docker/alpine.dockerfile \
+  tracer/build/_build
+
+docker run --rm -it \
+  --volume "$(pwd)/musl-sysroot-out:/sysroot/x86_64-musl:ro" \
+  --volume "$(pwd):/project" \
+  --workdir /project \
+  alpine-musl-local bash
+```
+
+On arm64, mount `musl-sysroot-out-aarch64` at `/sysroot/aarch64-musl` instead.
 
 ### Publish and pin
 
