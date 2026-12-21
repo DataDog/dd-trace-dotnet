@@ -82,7 +82,10 @@ internal sealed class ApplicationTelemetryCollector
             runtimeVersion: frameworkDescription.ProductVersion,
             commitSha: gitMetadata?.CommitSha,
             repositoryUrl: gitMetadata?.RepositoryUrl,
-            processTags: processTags);
+            processTags: processTags)
+        {
+            RuntimePatches = frameworkDescription.RuntimeFileVersion,
+        };
 
         Interlocked.Exchange(ref _applicationData, application);
     }
@@ -115,7 +118,10 @@ internal sealed class ApplicationTelemetryCollector
                 runtimeVersion: original.RuntimeVersion,
                 commitSha: gitMetadata.CommitSha,
                 repositoryUrl: gitMetadata.RepositoryUrl,
-                processTags: original.ProcessTags);
+                processTags: original.ProcessTags)
+            {
+                RuntimePatches = original.RuntimePatches,
+            };
 
             var updated = Interlocked.Exchange(ref _applicationData, application);
             if (updated == original)
