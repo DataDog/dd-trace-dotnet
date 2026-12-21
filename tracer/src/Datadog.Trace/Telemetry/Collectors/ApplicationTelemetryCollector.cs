@@ -123,10 +123,9 @@ internal sealed class ApplicationTelemetryCollector
                 RuntimePatches = original.RuntimePatches,
             };
 
-            var updated = Interlocked.Exchange(ref _applicationData, application);
-            if (updated == original)
+            // only swap if nothing changed in the background, otherwise retry against the newer value
+            if (Interlocked.CompareExchange(ref _applicationData, application, original) == original)
             {
-                // nothing changed in the background, so jump out
                 break;
             }
         }
