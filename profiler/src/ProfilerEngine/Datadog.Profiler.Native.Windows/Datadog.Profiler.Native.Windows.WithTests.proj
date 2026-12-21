@@ -51,8 +51,10 @@
     <Exec Command="cppcheck.exe --enable=all --project-configuration=&quot;$(Configuration)|$(Platform)&quot; --project=%(CppProject.FullPath) --output-file=$(CI_ANALYSIS_RESULTS_FOLDER)\cppcheck-results-%(CppProject.Filename).txt" />
   </Target>
 
+  <!-- Local only: CI uses the Nuke RunClangTidyProfilerWindows target. profiler/.clang-tidy disables the checks
+       excluded in CI; ClangTidyChecks (appended to the file checks) keeps the full set here. -->
   <Target Name="RunClangTidy">
-    <MSBuild Targets="Build" Projects="@(CppProject)" Properties="RunCodeAnalysis=true;EnableClangTidyCodeAnalysis=true">
+    <MSBuild Targets="Build" Projects="@(CppProject)" Properties="RunCodeAnalysis=true;EnableClangTidyCodeAnalysis=true;ClangTidyChecks=-*,readability-*,clang-analyzer-*,cppcoreguidelines-*">
       <Output TaskParameter="TargetOutputs" ItemName="CollectedBuildOutput"/>
     </MSBuild>
   </Target>

@@ -18,7 +18,7 @@ list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
 set(devtoolset11_dir ${glibc217_sysroot}/devtoolset11)
 # Libtool drops -B from LDFLAGS. Consumers that link through libtool (libunwind)
 # put this directory on the compiler command instead.
-set(GLIBC217_TOOLCHAIN_LIB "${devtoolset11_dir}/lib" CACHE INTERNAL
+set(SYSROOT_TOOLCHAIN_LIB "${devtoolset11_dir}/lib" CACHE INTERNAL
     "Developer Toolset directory containing crtbeginS.o and libgcc")
 
 if (NOT EXISTS ${glibc217_sysroot})

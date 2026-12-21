@@ -119,7 +119,7 @@ std::vector<uint8_t> CreateClrEventsMessage(uint16_t declaredPayloadSize, size_t
 
     memcpy(message->Magic, &DD_Ipc_Magic_V1, sizeof(DD_Ipc_Magic_V1));
     message->Size = static_cast<uint16_t>(buffer.size());
-    message->CommandId = Commands::ClrEvents;
+    message->CommandIdOrResponseCode = Commands::ClrEvents;
     message->EtwHeader.EventDescriptor.Keyword = KEYWORD_GC;
     message->EtwHeader.EventDescriptor.Id = EVENT_ALLOCATION_TICK;
     message->Payload.EtwUserDataLength = declaredPayloadSize;

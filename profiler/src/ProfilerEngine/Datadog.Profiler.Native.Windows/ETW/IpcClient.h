@@ -28,7 +28,8 @@ public:
     IpcClient(std::shared_ptr<IIpcLogger> pLogger, HANDLE hPipe);
 
     uint32_t Send(PVOID pBuffer, uint32_t bufferSize);
-    uint32_t Read(PVOID pBuffer, uint32_t bufferSize);
+    // pReadSize (optional) receives the number of bytes read
+    uint32_t Read(PVOID pBuffer, uint32_t bufferSize, uint32_t* pReadSize = nullptr);
     bool Disconnect();
     ~IpcClient();
 

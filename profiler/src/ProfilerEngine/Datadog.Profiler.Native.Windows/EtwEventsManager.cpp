@@ -421,7 +421,7 @@ bool EtwEventsManager::Start()
     _IpcClient = IpcClient::Connect(_logger, pipeName, TimeoutMS);
     if (_IpcClient == nullptr)
     {
-        Log::Error("Impossible to connect to the Datadog Agent named pipe...");
+        Log::Error("Impossible to connect to the Datadog Agent named pipe dedicated to profiling. Try to install the latest version of the Agent.");
         return false;
     }
 
@@ -497,23 +497,59 @@ bool EtwEventsManager::SendRegistrationCommand(bool add)
     }
     Log::Info("Command sent to the Datadog Agent");
 
-    IpcHeader response;
-    code = pClient->Read(&response, sizeof(response));
-    if (code == NamedPipesCode::Success)
+    const char* operation = add ? "registration" : "unregistration";
+
+    IpcHeader response = {};
+    uint32_t readSize = 0;
+    code = pClient->Read(&response, sizeof(response), &readSize);
+
+    // incomplete and oversized replies are detected by GetAgentReplyStatus
+    bool hasMoreData = (code == NamedPipesCode::MoreData);
+    if ((code == NamedPipesCode::Success) || (code == NamedPipesCode::MissingData) || hasMoreData)
     {
-        if (add)
+        auto status = GetAgentReplyStatus(response, readSize, hasMoreData);
+        if (status == AgentReplyStatus::Accepted)
         {
-            Log::Info("Registered with the Agent");
+            if (add)
+            {
+                Log::Info("Registered with the Agent");
+            }
+            else
+            {
+                Log::Info("Unregistered from the Agent");
+            }
+
+            return true;
+        }
+
+        auto responseCode = (uint32_t)response.CommandIdOrResponseCode;
+        if (status == AgentReplyStatus::Rejected)
+        {
+            Log::Warn("The Datadog Agent rejected the ", operation, " (response code = ", responseCode, ")");
         }
         else
         {
-            Log::Info("Unregistered from the Agent");
+            Log::Warn("Invalid reply from the Datadog Agent to the ", operation, " command (", readSize, " bytes read",
+                      (hasMoreData ? " and more data available" : ""), ", response code = ", responseCode, ")");
         }
 
-        return true;
-    }
+        if (add)
+        {
+            if (status == AgentReplyStatus::Invalid)
+            {
+                // an invalid reply does not prove that the Agent rolled back the registration: send a best effort
+                // unregister command but don't wait for its reply because the peer might never answer
+                SetupUnregisterCommand(message, pid);
+                pClient->Send(&message, sizeof(message));
+            }
 
-    if (code == NamedPipesCode::NotConnected)
+            // disconnect now so that Stop() does not send an unregister command and wait for its reply:
+            // the Agent has rolled back a rejected registration, and any unread data of an invalid reply is dropped
+            _IpcClient->Disconnect();
+            _IpcClient.reset();
+        }
+    }
+    else if (code == NamedPipesCode::NotConnected)
     {
         // expected after unregistration (i.e. !add) because the pipe will be closed by the Agent
         if (add)
