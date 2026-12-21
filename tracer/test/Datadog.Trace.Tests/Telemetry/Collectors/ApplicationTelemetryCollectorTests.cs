@@ -127,6 +127,9 @@ public class ApplicationTelemetryCollectorTests
         data.RepositoryUrl.Should().Be("https://github.com/gitOrg/gitRepo");
         data.RuntimeVersion.Should().Be(FrameworkDescription.Instance.ProductVersion);
         data.RuntimePatches.Should().Be(FrameworkDescription.Instance.RuntimeFileVersion);
+#if NETFRAMEWORK || NET5_0_OR_GREATER
+        data.RuntimePatches.Should().NotBeNull();
+#endif
     }
 
     [Fact]
