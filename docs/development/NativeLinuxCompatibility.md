@@ -42,8 +42,8 @@ Linux artifacts do not all use the same libc build path.
   root supplied by the toolchain image in
   [`universal.dockerfile`](../../tracer/build/_build/docker/universal.dockerfile).
   It sets `AsUniversal=true` and `IsAlpine=true`, not `UseHarvestedSysroot`.
-  The [Universal harvest recipe](../../tracer/build/_build/docker/universal-sysroot.harvest.dockerfile)
-  produces replacement roots for local testing; the builder does not fetch them.
+  The builder does not fetch the [Universal sysroot](#universal-sysroot)
+  archives; mount them for local testing.
 - **Alpine** also links the musl `dd-dotnet` NativeAOT executables with the
   musl sysroot (see [NativeAOT `dd-dotnet`](#nativeaot-dd-dotnet)).
   [`alpine_debug.dockerfile`](../../tracer/build/_build/docker/alpine_debug.dockerfile),
@@ -434,17 +434,116 @@ sysroot. As for the glibc sysroot, a refresh uploads under a new name (for
 example `musl-sysroot-x86_64-<yyyymmdd>.tar.gz`) and never overwrites an
 existing archive: older commits pin the hash of the archive at their URL.
 
-## Universal sysroot archive names
+## Universal sysroot
+
+The [harvest recipe](../../tracer/build/_build/docker/universal-sysroot.harvest.dockerfile)
+packages musl and builds the LLVM runtimes for the loader and API wrapper.
+Run these commands from the repository root in one Bash session per native
+Linux host, using the same recipe and revision on both.
+
+### Universal sysroot archive names
 
 Use `universal-<llvm-version>-r<N>-<arch>.tar.gz`, for example
 `universal-16.0.6-r1-x86_64.tar.gz`. The architecture is `x86_64` or `aarch64`.
 The LLVM version is the release used to build libc++, libc++abi and libunwind.
 See the `source` URL in `sysroot-manifest.txt`.
 
-`r1` is our first sysroot revision for each LLVM release, independent of Alpine's
-APK revisions. If inputs or build flags change under the same LLVM release,
-publish `r2`, then `r3`, and so on. Start again at `r1` for a new LLVM release.
-Record each new archive name and its SHA-512. Never overwrite a published archive.
+Start at `r1` for each LLVM release, independent of Alpine's APK revisions.
+Increment the sysroot revision when inputs or build flags change. Both
+`16.0.6-r1` archives already exist. Choose an unused revision for the pair
+(`r2` below is an example). Never overwrite a published archive.
+
+### Harvest and verify
+
+```bash
+set -euo pipefail
+arch=$(uname -m)
+case "$arch" in
+  x86_64) platform=linux/amd64 ;;
+  aarch64) platform=linux/arm64 ;;
+  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+esac
+
+llvm=16.0.6
+revision=r2
+name="universal-$llvm-$revision-$arch.tar.gz"
+out=$(mktemp -d)
+echo "Output: $out"
+docker buildx build --platform "$platform" --target harvest \
+  --output "type=local,dest=$out/harvest" \
+  --file tracer/build/_build/docker/universal-sysroot.harvest.dockerfile \
+  tracer/build/_build/docker
+
+chmod 0755 "$out/harvest"
+tar --owner=0 --group=0 --numeric-owner -czf "$out/$name" -C "$out/harvest" .
+(
+  cd "$out"
+  sha512sum "$name" | tee "$name.sha512"
+  mkdir extracted
+  tar -xzf "$name" -C extracted
+  cd extracted
+  sha256sum --check --quiet SHA256SUMS
+  cmp sysroot-manifest.txt ../harvest/sysroot-manifest.txt
+  grep -Fx "platform=$platform" sysroot-manifest.txt
+  grep -F "llvmorg-$llvm/" sysroot-manifest.txt
+  diff -r --no-dereference ../harvest .
+)
+```
+
+The archive root must contain `lib`, `usr`, `sysroot-manifest.txt` and
+`SHA256SUMS` directly. Review the target, package versions, flags and relative
+links in the manifest. The recipe rejects broken links and links outside the root.
+
+### Validate both architectures
+
+Use the [current Universal builder](../../tracer/build/_build/docker/universal.dockerfile)
+first with its own root, then with the extracted root mounted read-only. Each
+run cleans the build directory, so save the control before the second run.
+
+```bash
+docker buildx build --platform "$platform" --target builder --load \
+  --build-arg DOTNETSDK_VERSION="$(dotnet --version)" \
+  --tag universal-local --file tracer/build/_build/docker/universal.dockerfile \
+  tracer/build/_build
+
+validate() {
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD:/project" -w /project "$@" universal-local \
+    dotnet /build/bin/Debug/_build.dll Clean BuildNativeLoader BuildNativeWrapper \
+    ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal
+}
+validate
+cp -a artifacts/monitoring-home "$out/control"
+validate -v "$out/extracted:/sysroot/$arch-none-linux-musl:ro"
+```
+
+Require the snapshots and final ELF checks to pass on both hosts. Compare the
+published loader and wrapper in `artifacts/monitoring-home` with `$out/control`.
+Check exports and dependencies and explain any size changes before publishing.
+
+### Publish and verify the downloads
+
+Only after **both architectures pass**, use an authorized Azure CLI session on
+each host. Recheck the archive before upload and verify the downloaded bytes
+against the same local SHA-512, not a checksum generated from the download.
+
+```bash
+(
+  cd "$out"
+  sha512sum --check "$name.sha512"
+  az storage blob upload --auth-mode login --account-name apmdotnetbuildstorage \
+    --container-name build-dependencies --name "$name" --file "$name" \
+    --overwrite false --if-none-match '*'
+  url="https://apmdotnetbuildstorage.blob.core.windows.net/build-dependencies/$name"
+  mkdir download
+  cd download
+  curl -fsSL "$url" --output "$name"
+  sha512sum --check "../$name.sha512"
+  echo "$url"
+)
+```
+
+Record both verified URLs, SHA-512 values, manifests and validation results.
 
 ## Validation
 
