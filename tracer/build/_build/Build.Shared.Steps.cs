@@ -161,6 +161,18 @@ partial class Build
             nativeLibHelper.ValidateNativeSymbols(libraryPath, snapshotName);
         });
 
+    Target ValidatePublishedUniversal => _ => _
+        .Unlisted()
+        .Description("Checks the published Universal loader and API wrapper after patching and stripping")
+        .After(PublishNativeLoaderUnix, PublishNativeWrapper, ExtractDebugInfoLinux)
+        .Executes(() =>
+        {
+            var directory = MonitoringHomeDirectory / $"linux-musl-{UnixArchitectureIdentifier}";
+            var helper = new NativeValidationHelper(Nm, IsAlpine, BuildProjectDirectory);
+            helper.ValidatePublishedUniversal(directory / $"{FileNames.NativeLoader}.so", ReadElf.Value, IsArm64);
+            helper.ValidatePublishedUniversal(directory / FileNames.ProfilerLinuxApiWrapper, ReadElf.Value, IsArm64);
+        });
+
     Target CompileNativeLoaderOsx => _ => _
         .Unlisted()
         .OnlyWhenStatic(() => IsOsx)
