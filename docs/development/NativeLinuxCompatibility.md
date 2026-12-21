@@ -4,9 +4,10 @@
 
 Linux builds use modern tools but must still run on older distributions.
 Ubuntu targets glibc 2.17 and Alpine targets musl for the tracer, profiler
-and `dd-dotnet`. Universal builds one loader and API wrapper per architecture
-for both libc families. This guide explains which sysroot each build uses
-and how to test compatibility.
+and `dd-dotnet`. A separate Ubuntu stage builds one Universal loader and API
+wrapper per architecture for both libc families. This guide explains how to
+refresh each sysroot, test the packages and [upgrade Clang and LLVM](#upgrading-clang-and-llvm)
+without changing the supported libc versions.
 
 ## Build modes
 
@@ -37,12 +38,10 @@ Linux artifacts do not all use the same libc build path.
   `libgcc_s.so.1`, which the sysroot does not contain. The Alpine 3.14
   allowlist and the `*-alpine-*` snapshots check the undefined symbols (see
   [Validation](#validation)).
-- **Universal** builds the native loader and Linux API wrapper with
-  `Universal.cmake.<arch>` and a separate `/sysroot/<arch>-none-linux-musl`
-  root. CI still uses the external toolchain image in
-  [`universal.dockerfile`](../../tracer/build/_build/docker/universal.dockerfile).
-  The [Ubuntu Universal builder](#ubuntu-universal-builder) downloads the
-  verified [Universal sysroot](#universal-sysroot) instead.
+- **Universal** builds the native loader and Linux API wrapper in the
+  [Ubuntu Universal builder](#ubuntu-universal-builder). Both CI jobs use
+  `Universal.cmake.<arch>` and a separate, verified
+  [Universal sysroot](#universal-sysroot) at `/sysroot/<arch>-none-linux-musl`.
 - **Alpine** also links the musl `dd-dotnet` NativeAOT executables with the
   musl sysroot (see [NativeAOT `dd-dotnet`](#nativeaot-dd-dotnet)).
   [`alpine_debug.dockerfile`](../../tracer/build/_build/docker/alpine_debug.dockerfile),
@@ -58,10 +57,10 @@ Linux artifacts do not all use the same libc build path.
 When reviewing a compatibility result, first identify which of these paths
 produced the artifact.
 
-The Ubuntu and Alpine stages download their sysroots by default. Building with
+All three modes download their own sysroot by default. Building with
 `--build-arg SkipSysrootFetch=true` skips only the download and extraction.
-Mount the matching local root when running the image. The build argument
-does not change toolchain selection or apply to the legacy Universal image.
+Mount the matching local root read-only when running the image. The build
+argument does not change toolchain selection.
 
 ## Build flow
 
@@ -452,36 +451,41 @@ shares Ubuntu 22.04, Clang 16.0.6 and the .NET SDK with `builder` and
 `tester`, but does not fetch the glibc sysroot. It sets `UseHarvestedSysroot=true`
 and `AsUniversal=true` to select `Universal.cmake.<arch>`. `IsAlpine=true`
 is required for the musl target and output paths, not the build host.
-The legacy builder sets `AsUniversal` and `IsAlpine` without
+The retained pre-switch image sets `AsUniversal` and `IsAlpine` without
 `UseHarvestedSysroot` and still selects the Universal toolchain.
 
 Run in Bash at the repository root on native x86_64 and aarch64 hosts.
 By default the stage verifies the architecture-specific `16.0.6-r1`
-archive against the pinned SHA-512 before extraction.
+archive against the pinned SHA-512 before extraction. Save each build's
+results outside the checkout because the next `Clean` removes them.
 
 ```bash
 set -euo pipefail
 arch=$(uname -m)
+case "$arch" in
+  x86_64) cpu=x64; platform=linux/amd64 ;;
+  aarch64) cpu=arm64; platform=linux/arm64 ;;
+  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+esac
 sdk=$(python3 -c 'import json; print(json.load(open("global.json"))["sdk"]["version"].strip())')
-build=(docker buildx build --load --target universal-builder
+build=(docker buildx build --platform "$platform" --load --target universal-builder
        --build-arg DOTNETSDK_VERSION="${sdk:?Missing sdk.version}"
        --file tracer/build/_build/docker/ubuntu.dockerfile)
 run=(docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/project" -w /project)
 check=(dotnet /build/bin/Debug/_build.dll Clean BuildNativeLoader BuildNativeWrapper
        ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal)
-case "$arch" in
-  x86_64) rid=linux-musl-x64 ;;
-  aarch64) rid=linux-musl-arm64 ;;
-  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
-esac
+rid=linux-musl-$cpu
 results=$(mktemp -d)
 echo "Universal results: $results"
 capture() {
-  local dest="$results/$1"
-  shift
-  "${run[@]}" "$@" "${check[@]}"
+  local dest="$results/$1" image
+  image=$(docker image inspect --format '{{.Id}}' "$2")
+  shift 2
   mkdir "$dest"
-  cp artifacts/monitoring-home/"$rid"/*.so artifacts/native-symbols/"$rid"/*.debug "$dest/"
+  printf '%s\n' "$image" > "$dest/builder.id"
+  "${run[@]}" --pull=never "$@" "$image" "${check[@]}" 2>&1 | tee "$dest/build.log"
+  cp -a "artifacts/monitoring-home/$rid" "$dest/home"
+  cp -a "artifacts/native-symbols/$rid" "$dest/symbols"
 }
 "${build[@]}" -t universal-ubuntu tracer/build/_build
 capture fetched universal-ubuntu
@@ -494,30 +498,41 @@ path of the [verified extraction](#harvest-and-verify) for this CPU.
 ```bash
 mount=(-v "${extracted:?Set the extracted root}:/sysroot/$arch-none-linux-musl:ro")
 "${build[@]}" --build-arg SkipSysrootFetch=true -t universal-mounted tracer/build/_build
-capture mounted "${mount[@]}" universal-mounted
+capture mounted universal-mounted "${mount[@]}"
 grep -Fx 'BUILD_UNIVERSAL_BINARIES:BOOL=ON' artifacts/native-obj/CMakeCache.txt
 grep -E "^CMAKE_TOOLCHAIN_FILE:[^=]+=/project/build/cmake/Universal[.]cmake[.]$arch$" artifacts/native-obj/CMakeCache.txt
 ```
 
 ### Compare Universal outputs
 
-Run on each CPU with the same checkout. Set `legacy` to the local ID of a
-[saved legacy builder](#validate-both-architectures) with the matching SDK.
+Run on each CPU with the same checkout. For the Ubuntu cutover, set `control`
+to the local image ID of the retained pre-switch builder with the matching
+SDK. If archived, restore it with `docker image load --input "$archive"`.
+For later upgrades, use the retained builder from the previous verified
+release. Do not rebuild a control from a moving external image tag.
+Use the same NUKE binaries for all three builds. The pre-switch image's
+embedded NUKE passes the old CMake option, so mount the current build
+from the fetched image read-only in the control.
+
 Use GNU binutils and Python 3 on the native host. Compare symbol names and
 types (including undefined imports), not addresses. Explain size differences;
 the compiler and runtime archives can change the bytes without changing the ABI.
 
 ```bash
-capture legacy --pull=never "${legacy:?Set the retained legacy image ID}"
+mkdir "$results/nuke"
+"${run[@]}" --pull=never "$(<"$results/fetched/builder.id")" \
+  tar -C /build/bin/Debug -cf - . | tar -C "$results/nuke" -xf -
+capture control "${control:?Set the retained builder image ID}" -v "$results/nuke:/build/bin/Debug:ro"
 LC_ALL=C python3 - "$results" <<'PY'
 from pathlib import Path
 from subprocess import check_output
 import struct, sys, zlib
 
 for name in ("Datadog.Trace.ClrProfiler.Native", "Datadog.Linux.ApiWrapper.x64"):
-    for mode in ("legacy", "fetched", "mounted"):
-        so = Path(sys.argv[1]) / mode / (name + ".so")
-        debug = so.with_suffix(".debug")
+    for mode in ("control", "fetched", "mounted"):
+        build = Path(sys.argv[1]) / mode
+        so = build / "home" / (name + ".so")
+        debug = build / "symbols" / (name + ".debug")
         symbols = check_output(["nm", "-DP", "--with-symbol-versions", so], text=True)
         interface = sorted(line.split()[:2] for line in symbols.splitlines())
         dynamic = check_output(["readelf", "-dW", so], text=True)
@@ -528,10 +543,10 @@ for name in ("Datadog.Trace.ClrProfiler.Native", "Datadog.Linux.ApiWrapper.x64")
         expected = filename.ljust((len(filename) + 3) & ~3, b"\0") + struct.pack("<I", zlib.crc32(debug.read_bytes()))
         if link != expected:
             sys.exit(f"{so}: wrong debug filename or CRC")
-        if mode == "legacy":
+        if mode == "control":
             control, size = interface, so.stat().st_size
         if not interface or interface != control:
-            sys.exit(f"{so}: imports or exports differ from legacy")
+            sys.exit(f"{so}: imports or exports differ from control")
         print(so, so.stat().st_size, "bytes, delta", so.stat().st_size - size)
 PY
 ```
@@ -633,11 +648,11 @@ fetch=$(sed -n '/^FROM common AS universal-builder$/,$p' tracer/build/_build/doc
         sed -n '/^ARG SkipSysrootFetch=false$/,/^$/p' |
         sed '1d; s/^RUN //; s|/sysroot/|./sysroot/|g')
 test -n "$fetch"
-for cpu in unsupported "$arch"; do
-  diagnostic="Unsupported architecture: $cpu"
-  if [[ $cpu == "$arch" ]]; then diagnostic='universal.tar.gz: FAILED'; fi
+for test_arch in unsupported "$arch"; do
+  diagnostic="Unsupported architecture: $test_arch"
+  if [[ $test_arch == "$arch" ]]; then diagnostic='universal.tar.gz: FAILED'; fi
   expect_failure "$diagnostic" "${run[@]}" --network none -w /tmp \
-    -e CPU="$cpu" -e SkipSysrootFetch=false -e LC_ALL=C universal-mounted sh -c '
+    -e CPU="$test_arch" -e SkipSysrootFetch=false -e LC_ALL=C universal-mounted sh -c '
       uname() { echo "$CPU"; }
       curl() { echo corrupt > universal.tar.gz; }
       tar() { echo "Unexpected extraction"; exit 1; }
@@ -650,6 +665,21 @@ done
 
 The [harvest recipe](../../tracer/build/_build/docker/universal-sysroot.harvest.dockerfile)
 packages musl and builds the LLVM runtimes for the loader and API wrapper.
+The previous `datadog/libddwaf:toolchain` image supplied both the compiler
+and target files. The Ubuntu stage instead verifies an architecture-specific
+archive from this recipe. It does not use Alpine's ordinary GCC-based sysroot.
+
+The `*-none-linux-musl` toolchains use `-nodefaultlibs` and `-Wl,-Bstatic`
+to link libc++, libc++abi, LLVM libunwind and compiler-rt builtins from the
+sysroot. `-Wl,-Bdynamic -lc` switches back to dynamic linking for libc.
+The loader also links [compatibility shims](../../shared/src/glibc-compat/glibc-compat.c)
+for differences such as `strerror_r` and the versioned `stat` entry points.
+At publication, `patchelf` removes `libc.musl-<arch>.so.1` from `DT_NEEDED`
+and removes the build-time sysroot search path from both libraries. A glibc
+process must not load musl alongside its own libc. The imports still have to
+resolve in the host process. A clean dependency list cannot prove that the
+host exports the right functions or that they behave as expected.
+
 Run the harvest and validation from the root of a clean checkout in one Bash
 session per native Linux host, using the same commit and revision on both.
 
@@ -720,37 +750,22 @@ resolve inside the root under a different directory name.
 
 ### Validate both architectures
 
-Use the [current Universal builder](../../tracer/build/_build/docker/universal.dockerfile)
-first with its own root, then with the extracted root mounted read-only. Each
-run cleans the build directory, so save the control before the second run.
-The base tag and package upgrades can change. Record the loaded image's ID
-and save the image for replay with `docker image load`. The local ID is not
-a registry digest you can pull.
+Follow [Ubuntu Universal builder](#ubuntu-universal-builder) with the pinned
+root and the local harvest. [Compare Universal outputs](#compare-universal-outputs)
+against the retained control. Run the header and runtime probe on both paths.
+Keep the builder images for replay with `docker image load`: a local image
+ID is not a registry digest.
 
 ```bash
-tag="universal-local:${out##*/}"
-docker buildx build --platform "$platform" --target builder --load \
-  --build-arg DOTNETSDK_VERSION="${sdk:?Missing sdk.version}" \
-  --tag "$tag" --file tracer/build/_build/docker/universal.dockerfile \
-  tracer/build/_build
-image=$(docker image inspect --format '{{.Id}}' "$tag")
-printf '%s\n' "$image" > "$out/builder.id"
-docker image save --output "$out/builder.tar" "$image"
-
-validate() {
-  docker run --rm --pull=never --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD:/project" -w /project "$@" "$image" \
-    dotnet /build/bin/Debug/_build.dll Clean BuildNativeLoader BuildNativeWrapper \
-    ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal
-}
-validate 2>&1 | tee "$out/control.log"
-cp -a artifacts/monitoring-home "$out/control"
-validate -v "$extracted:/sysroot/$arch-none-linux-musl:ro" 2>&1 | tee "$out/candidate.log"
+docker image save --output "$results/builders.tar" \
+  "$(<"$results/control/builder.id")" "$(<"$results/fetched/builder.id")" \
+  "$(<"$results/mounted/builder.id")"
 ```
 
-Require the snapshots and final ELF checks to pass on both hosts. Compare the
-published loader and wrapper in `artifacts/monitoring-home` with `$out/control`.
-Check exports and dependencies and explain any size changes before publishing.
+Require the loader and wrapper symbol snapshots and `ValidatePublishedUniversal`
+to pass on both hosts. Inspect `control`, `fetched` and `mounted` using the
+[final-file checks](#check-the-universal-packages) below. Explain any change
+in imports, exports, dependencies or size before publishing.
 
 ### Publish once
 
@@ -790,7 +805,76 @@ file. Each attempt downloads into a new directory.
 ```
 
 For each architecture, record the verified URL, SHA-512, manifest, git commit,
-SDK version, builder image ID and validation results.
+SDK version, builder image ID and validation results. In `ubuntu.dockerfile`,
+update the `universal-16.0.6-r1-${ARCH}.tar.gz` URL and **both** architecture
+cases for `SYSROOT_SHA512` in `universal-builder` using the pre-upload hashes.
+In the original session on each host, rebuild with the new pins and no mount:
+
+```bash
+"${build[@]}" -t universal-published tracer/build/_build
+capture published universal-published
+diff -r "$results/mounted/home" "$results/published/home"
+diff -r "$results/mounted/symbols" "$results/published/symbols"
+```
+
+For the same inputs and build paths expect no differences. Investigate any
+change before accepting the new pins.
+
+## Upgrading Clang and LLVM
+
+The current compiler and Universal runtimes are **16.0.6**. A patch release
+does not automatically require rebuilding the whole runtime. For a new major
+version, prefer matching libc++ headers and archives, libc++abi, LLVM
+libunwind and compiler-rt builtins. Old headers can trigger new diagnostics;
+old builtins can lack helpers emitted by a new compiler. Conversely, new
+runtimes can introduce libc imports, allocation behavior or thread-local
+storage (TLS) relocations that the supported hosts cannot handle. Keep musl,
+Linux headers, the glibc floor and the GCC startup and runtime roots fixed
+unless a separate compatibility change is justified.
+
+1. Audit `llvm.sh 16 all`, the compiler and clang-tidy links and version checks
+   in `ubuntu.dockerfile`. Check `clang --version`, `clang++ --version`,
+   `clang -print-resource-dir` and `ld.lld-16 --version` in the loaded image.
+   The installer selects a major version, not an exact patch. Align Clang's
+   resource headers, LLD and LLVM tools. Both `Universal.cmake.<arch>` files
+   include `Universal.cmake.common`. Check its `llvm-ar-16`, `llvm-nm-16`
+   and `llvm-ranlib-16` paths and its `-fuse-ld=lld-16` flag. Check the same
+   linker flag in both `Glibc217.cmake.*` files. Review the
+   `-stdlib=libc++`, `-rtlib=compiler-rt`, `-unwindlib=libunwind` and
+   `-resource-dir` flags. Check native `strip`, `objcopy`, `readelf`, `nm`
+   and `patchelf` separately.
+2. In the harvest recipe, verify the new LLVM source URL and SHA-512, the
+   `clang16` and `compiler-rt` packages, both builtins hashes and the
+   `usr/lib/clang/16/lib/linux` paths. Check the `libclang_rt.builtins.a`
+   link. The sysroot's `usr/lib/resource_dir` points to GCC startup objects,
+   **not** Clang's resource headers. Trace `crtbeginS.o` and `crtendS.o`.
+3. Review the recipe's `LLVM_ENABLE_RUNTIMES`, `LIBCXX*` and `LIBUNWIND*`
+   options and generated `__config_site`. Check that
+   `_LIBCPP_HAS_NO_C11_ALIGNED_ALLOC` still prevents an unsupported
+   `aligned_alloc` import. Exercise aligned allocation, exceptions and stack
+   unwinding. Keep libc++abi on the LLVM unwinder, not the profiler's
+   separate libunwind build. Link the static archives into the shared libraries with
+   position-independent code. Test thread-local destructors: local-exec TLS
+   relocations such as `R_X86_64_TPOFF32` and `R_AARCH64_TLSLE_*` cannot be
+   used there. Check the loader's `-flto` link with matching bitcode tools.
+4. On **each** native CPU, start three clean builds from the same product
+   sources: current tools/current root (control), new tools/current root
+   (diagnosis only), then new tools/new matching root (release candidate).
+   Keep the first root pinned while testing new tools; mount the new harvest
+   for the third build. Save separate results. Replay actual compile commands
+   with `-E -v` and link commands with `-Wl,-t`. Compare include order, startup
+   objects, archive paths, snapshots, imports, exports, dynamic dependencies,
+   search paths, sizes, debug links and all old/current runtime results.
+5. If shared tools change, audit `ubuntu_debug.dockerfile`, `alpine.dockerfile`,
+   `alpine_debug.dockerfile`, `Musl.cmake.common` and the profiler static
+   analysis job. Alpine uses GNU `ld`, not Ubuntu's LLD. Rebuild the normal
+   builders and testers; rerun tracer and profiler native tests and both
+   libc compatibility checks, including the separate NativeAOT `dd-dotnet`
+   checks, on both CPUs.
+
+Publish matching roots under unused immutable names only after validation.
+Keep the previous pair. Update or revert the tool pins, flags, paths and both
+archive names and hashes together. Never release the diagnostic combination.
 
 ## Validation
 
@@ -859,6 +943,84 @@ On the uncompressed copy it:
 - allows only `libc.musl-<arch>.so.1` as `DT_NEEDED` entry;
 - requires the program interpreter `/lib/ld-musl-<arch>.so.1`.
 
+### Check the Universal packages
+
+Before approval, require successful `build_linux_universal`,
+`build_arm64_universal`, `package_linux` and `package_arm64` stages, including
+both package jobs per CPU, for the same PR commit. Record the build and job
+links, source and merge commits, artifact names and checksums. A skipped job
+or a local build is not evidence that the packages passed.
+
+Set `cpu` to `x64` or `arm64`. Set `home` and `symbols` to the extracted
+`linux-universal-home-linux-$cpu` and `linux-universal-symbols-linux-$cpu`
+directories (or the saved `home` and `symbols` for a local build). For CI,
+unpack the default and musl-only tarballs from `linux-packages-linux-$cpu`
+and `linux-packages-linux-musl-$cpu` into separate empty directories named
+by `combined` and `musl`. Do not compare only the two hard links in one tar.
+
+```bash
+set -euo pipefail
+loader=Datadog.Trace.ClrProfiler.Native.so
+wrapper=Datadog.Linux.ApiWrapper.x64.so  # also on arm64
+for file in "$loader" "$wrapper"; do
+  so="$home/$file"
+  debug="${file%.so}.debug"
+  test -s "$symbols/$debug"
+  readelf -h -d -V -lW "$so"
+  nm -D --with-symbol-versions "$so"
+  readelf -p .gnu_debuglink "$so" | grep -F "$debug"
+  crc=$(LC_ALL=C readelf -wN -wk "$so" | awk '/CRC value:/ {print $NF}')
+  python3 -c 'import sys, zlib
+sys.exit(int(sys.argv[1], 16) != zlib.crc32(open(sys.argv[2], "rb").read()))' "$crc" "$symbols/$debug"
+  stat -c '%n %s bytes' "$so" "$symbols/$debug"
+done
+test -s "$home/loader.conf"
+```
+
+Expect little-endian ELF64 shared objects for the right CPU. Reject versioned
+imports, `__libc_single_threaded`, `NEEDED`, `FILTER`, `AUXILIARY`, `RPATH`
+and `RUNPATH`. The debug link's name and CRC must match the `.debug` file.
+`ExtractDebugInfoLinux` saves the debug data before
+stripping and adds the link afterwards. For CI, compare the final files:
+
+```bash
+for file in "$loader" "$wrapper" loader.conf; do
+  cmp "$home/$file" "$combined/linux-$cpu/$file"
+  cmp "$combined/linux-$cpu/$file" "$combined/linux-musl-$cpu/$file"
+  cmp "$combined/linux-$cpu/$file" "$musl/linux-musl-$cpu/$file"
+done
+for package in "$combined" "$musl"; do
+  cmp "$home/$loader" "$package/$loader"
+  cmp "$home/$wrapper" "$package/continuousprofiler/$wrapper"
+done
+
+python3 - "$home" "$combined" "$musl" "$cpu" <<'PY'
+from pathlib import Path
+import re, sys
+
+home, combined, musl = map(Path, sys.argv[1:4])
+cpu = sys.argv[4]
+source = (home / "loader.conf").read_bytes()
+expected = re.sub(rb";(linux-.*?);\./Datadog\.", rb";\1;./\1/Datadog.", source)
+rows = [line.split(";") for line in source.decode().splitlines()]
+glibc_rid, musl_rid = f"linux-{cpu}", f"linux-musl-{cpu}"
+for package, rids in ((combined, [glibc_rid, musl_rid]), (musl, [musl_rid])):
+    if (package / "loader.conf").read_bytes() != expected:
+        sys.exit(f"Incorrect root loader.conf in {package}")
+    for rid in rids:
+        for component in ("Tracer", "Profiler"):
+            lib = f"Datadog.{component}.Native.so"
+            entries = [r for r in rows if len(r) >= 3 and r[0] == component.upper() and r[2] == rid]
+            if len(entries) != 1 or entries[0][3:] != [f"./{lib}"] or not (package / rid / lib).is_file():
+                sys.exit(f"Missing or incorrect {component} entry or file: {package}/{rid}/{lib}")
+PY
+```
+
+All comparisons must be silent. `PrepareMonitoringHomeLinuxForPackaging`
+rewrites every Linux path in the root `loader.conf`, even for platforms not
+shipped in that package. Check the complete rewrite in both packages, then
+verify the relative entries and files for each platform actually shipped.
+
 ### Old-distribution runtime smoke tests
 
 [`SmokeTestScenarios.cs`](../../tracer/build/_build/SmokeTests/SmokeTestScenarios.cs)
@@ -870,6 +1032,71 @@ These scenarios are not a substitute for the ELF checks, and they may not run
 on every pull request. A sysroot, toolchain, or native dependency change should
 explicitly run at least one relevant CentOS 7 scenario. See
 [Run smoke tests locally](CI/RunSmokeTestsLocally.md).
+
+For Universal, run these installer scenarios on the native CPU. Set `packages`
+to the directory containing just that job's installers, not the unpacked home.
+Run each scenario separately and retain `artifacts/build_data` before the next
+one replaces its logs and snapshots.
+
+```bash
+./tracer/build.sh RunArtifactSmokeTests CheckSmokeTestsForErrors \
+  -SmokeTestCategory "$category" -SmokeTestScenario "$scenario" --Artifacts "$packages"
+```
+
+- `LinuxX64Installer`: `centos_7-6_0`, `ubuntu_10_0-noble`,
+  `alpine_6_0-alpine3_14`, `alpine_11_0-alpine3_24`.
+- `LinuxArm64Installer`: `ubuntu_6_0-bullseye-slim`, `ubuntu_10_0-noble`,
+  `alpine_6_0-alpine3_18`, `alpine_11_0-alpine3_24`. These Alpine scenarios
+  use the combined arm64 tar.
+- `LinuxMuslInstaller`: `alpine_musl_6_0-alpine3_14` and
+  `alpine_musl_11_0-alpine3_24` use the separate x64 musl tar.
+
+Record the image digest, `uname -m`, `/etc/os-release`, `dotnet --info` and
+`getconf GNU_LIBC_VERSION` (glibc) or `ldd --version` (musl) inside each
+fixture. Require the application attachment check, trace snapshots and
+profile receipt. Neither an exit code nor the image tag proves compatibility.
+
+The older arm64 glibc scenario uses Debian Bullseye despite the `ubuntu_`
+prefix. Require loader activation and the wrapper tests below on Bullseye
+and Noble. Only the arm64 glibc 2.17 runtime fixture is deferred
+([PROF-17357](https://datadoghq.atlassian.net/browse/PROF-17357)). Keep the
+static glibc checks; neither distribution proves arm64 floor coverage.
+
+To test a separate native fixture, first verify its CPU, libc and compatible
+ASP.NET Core runtime. Publish `tracer/test/test-applications/regression/AspNetCoreSmokeTest` for
+that runtime, for example with `dotnet publish -c Release -f net6.0` inside
+the project directory. Install the same candidate package in `/opt/datadog`.
+From the published application directory in the fixture, run:
+
+```bash
+export CORECLR_ENABLE_PROFILING=1 CORECLR_PROFILER='{846F5F1C-F9AE-4B07-969E-05C26BC060D8}'
+export DD_DOTNET_TRACER_HOME=/opt/datadog DD_TRACE_DEBUG=1
+export CORECLR_PROFILER_PATH=/opt/datadog/Datadog.Trace.ClrProfiler.Native.so
+export DD_PROFILING_ENABLED=1 DD_INTERNAL_PROFILING_ENABLED_ARM64=1
+export DD_TRACE_AGENT_URL=http://test-agent:8126  # use the fixture's agent address
+LD_PRELOAD=/opt/datadog/continuousprofiler/Datadog.Linux.ApiWrapper.x64.so \
+  dotnet AspNetCoreSmokeTest.dll
+```
+
+Check the loader and tracer logs, `Request sent successfully` and the
+resulting trace and profile at the agent.
+
+On **each** runtime, also exercise the packaged wrapper directly. Build the
+test executable with `Clean CompileNativeWrapper CompileNativeWrapperNativeTests`
+in the matching ordinary Ubuntu or Alpine builder. Copy
+`artifacts/profiler-build/bin/Datadog.Linux.ApiWrapper.Tests/Datadog.Linux.ApiWrapper.Tests`
+into the fixture. Preload the **installed** wrapper, not the one compiled
+alongside the tests:
+
+```bash
+LD_PRELOAD=/opt/datadog/continuousprofiler/Datadog.Linux.ApiWrapper.x64.so \
+  ./Datadog.Linux.ApiWrapper.Tests \
+  --gtest_filter='*CheckIfFirstResolvedByDynamicLoader*:*CallLargeFileFunctions'
+```
+
+Require both tests to run and pass. They verify symbol ownership and exercise
+`open64` and `__xstat64` on `/proc/self/exe`. On Alpine 3.24, musl no longer
+exports those names; the wrapper must fall back to the base functions.
 
 ### Manual ELF inspection
 
@@ -992,16 +1219,35 @@ from GNU `ld` to the matching `lld`, as the glibc path does, and check whether
 
 ### Mixed package provenance
 
-The glibc package combines Ubuntu/sysroot-built tracer and profiler libraries
-with Universal/musl loader and wrapper artifacts. Validate both build paths
-when changing package assembly, CMake target selection, or native dependency
-layout.
+Ubuntu and Alpine supply their own tracer and profiler. Both package jobs
+restore the same Universal home for their CPU into `linux-<cpu>` or
+`linux-musl-<cpu>`. `ZipMonitoringHomeLinux` hard-links the loader, wrapper
+and platform `loader.conf` into both directories in the combined tarball.
+The musl-only tarball comes from the other job. The symbols archive repeats
+each CPU's Universal debug files under both platform directories.
 
 `dd-dotnet` is built in its own jobs. It uses the same sysroots but a
 separate NativeAOT link path, so changes to the CMake toolchain files do not
 apply to it, and the reverse is also true.
 
 ## Troubleshooting
+
+### Universal fails to link or load
+
+Check the archive digest and target triple, then rebuild from a clean CMake
+directory. The include trace must use the sysroot's `usr/include/c++/v1`,
+not Ubuntu's libc++ headers. Inspect the final packaged files after
+`patchelf` and stripping. If a symbol is missing only at run time, check the
+actual host libc, loader shims and preloaded wrapper before changing flags.
+Do not suppress an import or refresh a snapshot to hide the failure.
+
+To roll back the Ubuntu cutover, revert the complete cutover change, including
+the old Dockerfile, in one change. For a squash commit, run
+`git revert "$cutover_sha"` on a rollback branch. Check that both Universal
+jobs again select `baseImage: universal` and `target: builder`, and that
+`tracer/build/_build/docker/universal.dockerfile` is restored. Rebuild and
+repeat package, symbols and runtime checks on both CPUs. For a subsequent
+LLVM upgrade, roll back the matching tool and archive pins instead.
 
 ### A library requires a newer `GLIBC_*` version
 
@@ -1086,6 +1332,12 @@ Linux package assembly:
 - [ ] Run at least one CentOS 7 package smoke scenario.
 - [ ] Re-run the Universal loader/wrapper validation if package composition or
       shared native build logic changed.
+- [ ] For Universal changes, verify local and fetched roots on both CPUs.
+      Compare both packages with the Universal home and check debug links.
+      Record loader activation and wrapper file operations on old and current
+      glibc and musl on each CPU.
+- [ ] For a compiler upgrade, compare all three clean builds per CPU and keep
+      the previous tools and immutable archives available for rollback.
 - [ ] Re-run Alpine validation if common native code or dependencies changed.
 - [ ] Record new archive hashes and source package versions for a sysroot
       refresh.

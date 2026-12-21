@@ -548,8 +548,8 @@ stages:
     - template: steps/run-in-docker.yml
       parameters:
         build: true
-        target: builder
-        baseImage: "universal"
+        target: universal-builder
+        baseImage: ubuntu
         command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal"
         retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
@@ -903,8 +903,8 @@ stages:
     - template: steps/run-in-docker.yml
       parameters:
         build: true
-        target: builder
-        baseImage: "universal"
+        target: universal-builder
+        baseImage: ubuntu
         command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal"
         retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
