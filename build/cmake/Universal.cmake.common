@@ -6,8 +6,8 @@ set(interpreter ld-musl-${arch}.so.1)
 
 # Clang can otherwise pick up the host's startup objects or runtime archives.
 foreach(input IN ITEMS
-        usr/include/stdio.h usr/include/c++/v1/__config_site
-        lib/${interpreter} usr/lib/libc.so usr/lib/libc.a
+        usr/include/stdio.h usr/include/dlfcn.h usr/include/pthread.h usr/include/c++/v1/__config_site
+        lib/${interpreter} usr/lib/libc.so usr/lib/libc.a usr/lib/libdl.a usr/lib/libpthread.a
         usr/lib/crti.o usr/lib/crtn.o usr/lib/Scrt1.o
         usr/lib/resource_dir/crtbeginS.o usr/lib/resource_dir/crtendS.o
         usr/lib/libc++.a usr/lib/libc++abi.a usr/lib/libunwind.a usr/lib/libclang_rt.builtins.a)
@@ -20,6 +20,8 @@ endforeach()
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR ${arch})
 set(CMAKE_SYSROOT ${sysroot})
+# The loader probes for dl and pthread with find_library. Never search Ubuntu.
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_ASM_COMPILER_TARGET ${triple})
 set(CMAKE_C_COMPILER_TARGET ${triple})
 set(CMAKE_CXX_COMPILER_TARGET ${triple})

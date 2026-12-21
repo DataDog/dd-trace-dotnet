@@ -459,18 +459,69 @@ build=(docker buildx build --load --target universal-builder
 run=(docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/project" -w /project)
 check=(dotnet /build/bin/Debug/_build.dll Clean BuildNativeLoader BuildNativeWrapper
        ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal)
+case "$arch" in
+  x86_64) rid=linux-musl-x64 ;;
+  aarch64) rid=linux-musl-arm64 ;;
+  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+esac
+results=$(mktemp -d)
+echo "Universal results: $results"
+capture() {
+  local dest="$results/$1"
+  shift
+  "${run[@]}" "$@" "${check[@]}"
+  mkdir "$dest"
+  cp artifacts/monitoring-home/"$rid"/*.so artifacts/native-symbols/"$rid"/*.debug "$dest/"
+}
 "${build[@]}" -t universal-ubuntu tracer/build/_build
-"${run[@]}" universal-ubuntu "${check[@]}"
+capture fetched universal-ubuntu
 ```
 
 For a local root, keep the same shell and set `extracted` to the absolute
 path of the [verified extraction](#harvest-and-verify) for this CPU.
-Save any outputs you want to compare before running `Clean` again.
+`capture` saves both binaries and their debug files before the next `Clean`.
 
 ```bash
 mount=(-v "${extracted:?Set the extracted root}:/sysroot/$arch-none-linux-musl:ro")
 "${build[@]}" --build-arg SkipSysrootFetch=true -t universal-mounted tracer/build/_build
-"${run[@]}" "${mount[@]}" universal-mounted "${check[@]}"
+capture mounted "${mount[@]}" universal-mounted
+```
+
+### Compare Universal outputs
+
+Run on each CPU with the same checkout. Set `legacy` to the local ID of a
+[saved legacy builder](#validate-both-architectures) with the matching SDK.
+Use GNU binutils and Python 3 on the native host. Compare symbol names and
+types (including undefined imports), not addresses. Explain size differences;
+the compiler and runtime archives can change the bytes without changing the ABI.
+
+```bash
+capture legacy --pull=never "${legacy:?Set the retained legacy image ID}"
+LC_ALL=C python3 - "$results" <<'PY'
+from pathlib import Path
+from subprocess import check_output
+import struct, sys, zlib
+
+for name in ("Datadog.Trace.ClrProfiler.Native", "Datadog.Linux.ApiWrapper.x64"):
+    for mode in ("legacy", "fetched", "mounted"):
+        so = Path(sys.argv[1]) / mode / (name + ".so")
+        debug = so.with_suffix(".debug")
+        symbols = check_output(["nm", "-DP", "--with-symbol-versions", so], text=True)
+        interface = sorted(line.split()[:2] for line in symbols.splitlines())
+        dynamic = check_output(["readelf", "-dW", so], text=True)
+        if any(tag in dynamic for tag in ("(NEEDED)", "(RPATH)", "(RUNPATH)")):
+            sys.exit(f"{so}: unexpected dependency or search path")
+        link = check_output(["objcopy", "--dump-section", ".gnu_debuglink=/dev/stdout", so, "/dev/null"])
+        filename = debug.name.encode() + b"\0"
+        expected = filename.ljust((len(filename) + 3) & ~3, b"\0") + struct.pack("<I", zlib.crc32(debug.read_bytes()))
+        if link != expected:
+            sys.exit(f"{so}: wrong debug filename or CRC")
+        if mode == "legacy":
+            control, size = interface, so.stat().st_size
+        if not interface or interface != control:
+            sys.exit(f"{so}: imports or exports differ from legacy")
+        print(so, so.stat().st_size, "bytes, delta", so.stat().st_size - size)
+PY
 ```
 
 ### Check Universal headers and runtimes
@@ -524,6 +575,54 @@ BASH
 
 Expect exit code zero. The link trace must show target startup objects,
 static C++ runtime members and target `libc.so`, not Ubuntu libraries.
+
+### Check Universal failures
+
+Keep the same shell. These cases must fail for the stated reason. Use a
+private copy for partial mounts; never edit the verified root.
+
+```bash
+expect_failure() {
+  local diagnostic=$1
+  shift
+  if "$@" >"$results/error.log" 2>&1; then echo "Unexpected success: $diagnostic"; exit 1; fi
+  grep -F "$diagnostic" "$results/error.log" || { cat "$results/error.log"; exit 1; }
+}
+expect_failure 'AsUniversal and UseHarvestedSysroot are mutually exclusive' \
+  "${run[@]}" -e UseHarvestedSysroot=true universal-mounted dotnet /build/bin/Debug/_build.dll Info
+root="/sysroot/$arch-none-linux-musl"
+configure=(universal-mounted cmake -S /project -B /tmp/build
+           -DCMAKE_TOOLCHAIN_FILE="/project/build/cmake/Universal.cmake.$arch" -DUNIVERSAL=ON)
+expect_failure 'Missing Universal input:' "${run[@]}" "${configure[@]}"
+partial=$(mktemp -d "$results/partial.XXXXXXXX")
+cp -a "$extracted/." "$partial/"
+for input in usr/lib/libdl.a usr/lib/libpthread.a usr/include/dlfcn.h usr/include/pthread.h; do
+  mv "$partial/$input" "$partial/omitted"
+  expect_failure "$root/$input" "${run[@]}" -v "$partial:$root:ro" "${configure[@]}"
+  mv "$partial/omitted" "$partial/$input"
+done
+```
+
+Exercise the Dockerfile's actual fetch command offline. Substitute a bad
+download and make any call to `tar` visible, even if extraction would fail.
+
+```bash
+fetch=$(sed -n '/^FROM common AS universal-builder$/,$p' tracer/build/_build/docker/ubuntu.dockerfile |
+        sed -n '/^ARG SkipSysrootFetch=false$/,/^$/p' |
+        sed '1d; s/^RUN //; s|/sysroot/|./sysroot/|g')
+test -n "$fetch"
+for cpu in unsupported "$arch"; do
+  diagnostic="Unsupported architecture: $cpu"
+  if [[ $cpu == "$arch" ]]; then diagnostic='universal.tar.gz: FAILED'; fi
+  expect_failure "$diagnostic" "${run[@]}" --network none -w /tmp \
+    -e CPU="$cpu" -e SkipSysrootFetch=false -e LC_ALL=C universal-mounted sh -c '
+      uname() { echo "$CPU"; }
+      curl() { echo corrupt > universal.tar.gz; }
+      tar() { echo "Unexpected extraction"; exit 1; }
+    '"$fetch"
+  if grep -F 'Unexpected extraction' "$results/error.log"; then exit 1; fi
+done
+```
 
 ## Universal sysroot
 
