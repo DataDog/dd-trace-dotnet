@@ -9,7 +9,7 @@
 #
 # Three experiments run in parallel:
 #   - trace-0: Benchmarks.Trace (9 benchmarks) on NUMA node 0, cores 0-17
-#   - trace-1: Benchmarks.Trace (11 benchmarks) on NUMA node 1, cores 0-21
+#   - trace-1: Benchmarks.Trace (12 benchmarks) on NUMA node 1, cores 0-23
 #   - otel:    OpenTelemetry benchmarks on NUMA node 0, cores 18-23
 #     - This experiment has two experiment steps that run sequentially (because we don't have enough CPUs): 
 #         - Step 1: InstrumentedApi (always);
@@ -171,11 +171,12 @@ experiments:
         repo: DataDog/dd-trace-dotnet
         baseline_branch: ""
 
-        cpus: "1,0x3FFFFF"
+        cpus: "1,0xFFFFFF"
         parallelize:
-          # 11 Benchmarks.Trace benchmarks on NUMA node 1, cores 0-21 (11 × 2 = 22 CPUs)
+          # 12 Benchmarks.Trace benchmarks on NUMA node 1, cores 0-23 (12 × 2 = 24 CPUs)
           items: >-
             *AgentWriterBenchmark*
+            *AppSecAddressEnabledBenchmark*
             *AppSecEncoderBenchmark*
             *AspNetCoreBenchmark*
             *CharSliceBenchmark*
