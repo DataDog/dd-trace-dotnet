@@ -5,6 +5,9 @@
 
 #nullable enable
 
+#if NET6_0_OR_GREATER
+using System;
+#endif
 using System.Net;
 using System.Runtime.CompilerServices;
 
@@ -28,4 +31,38 @@ internal static class HeadersInjectedCache
     {
         return Cache.TryGetValue(headers, out _);
     }
+
+#if NET6_0_OR_GREATER
+    public static void SetUnbufferedRequest(WebHeaderCollection headers, DateTimeOffset startTime)
+    {
+        Cache.AddOrUpdate(headers, new UnbufferedRequestState(startTime));
+    }
+
+    public static bool IsUnbufferedRequest(WebHeaderCollection headers)
+    {
+        return Cache.TryGetValue(headers, out var value) && value is UnbufferedRequestState;
+    }
+
+    public static bool TryGetUnbufferedRequestStartTime(WebHeaderCollection headers, out DateTimeOffset startTime)
+    {
+        if (Cache.TryGetValue(headers, out var value) && value is UnbufferedRequestState state)
+        {
+            startTime = state.StartTime;
+            return true;
+        }
+
+        startTime = default;
+        return false;
+    }
+
+    private sealed class UnbufferedRequestState
+    {
+        public UnbufferedRequestState(DateTimeOffset startTime)
+        {
+            StartTime = startTime;
+        }
+
+        public DateTimeOffset StartTime { get; }
+    }
+#endif
 }

@@ -34,6 +34,32 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
             return CallTargetState.GetDefault();
         }
 
+#if NET6_0_OR_GREATER
+        public static CallTargetState GetRequestStreamV9_OnMethodBegin<TTarget>(TTarget instance)
+        {
+            if (instance is HttpWebRequest request)
+            {
+                var isUnbuffered = !request.AllowWriteStreamBuffering;
+                if (TryInjectHeaders(request, isUnbuffered) && isUnbuffered)
+                {
+                    // In .NET 9+, if GetRequestStream or BeginGetRequestStream is called and write stream buffering
+                    // is not enabled, it _immediately_ initiates a request using the underlying
+                    // HttpClient. Without additional work, we would end up creating two spans:
+                    // - 1 for the WebRequest, which covers the "full" request duration
+                    // - 1 for the HttpClient request, which covers the "initial" request
+                    // We avoid starting the second span by disabling tracing on the headers copied
+                    // to the underlying HttpClient. HeadersInjectedCache records this unbuffered state
+                    // (including start time) so WebRequest.GetResponse/GetResponseAsync/EndGetResponse
+                    // still recognize tracing as enabled without mutating WebHeaderCollection in OnMethodEnd
+                    // (which would race with BeginGetRequestStream's async callback on another thread).
+                    request.Headers[HttpHeaderNames.TracingEnabled] = "false";
+                }
+            }
+
+            return CallTargetState.GetDefault();
+        }
+#endif
+
         /// <summary>
         /// Try to inject distributed headers. If successfully injected, returns <c>true</c>.
         /// </summary>
@@ -41,7 +67,20 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
         /// <returns>Returns <c>true</c> if injection was performed, and <c>/false</c> otherwise</returns>
         public static bool TryInjectHeaders<TTarget>(TTarget instance)
         {
-            if (instance is HttpWebRequest request && IsTracingEnabled(request))
+#if NET6_0_OR_GREATER
+            return instance is HttpWebRequest request && TryInjectHeaders(request, isUnbuffered: false);
+#else
+            return instance is HttpWebRequest request && TryInjectHeaders(request);
+#endif
+        }
+
+#if NET6_0_OR_GREATER
+        private static bool TryInjectHeaders(HttpWebRequest request, bool isUnbuffered)
+#else
+        private static bool TryInjectHeaders(HttpWebRequest request)
+#endif
+        {
+            if (IsTracingEnabled(request))
             {
                 var tracer = Tracer.Instance;
 
@@ -68,7 +107,17 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                         // added by us, not the application
                         var context = new PropagationContext(span.Context, Baggage.Current);
                         tracer.TracerManager.SpanContextPropagator.Inject(context, request.Headers.Wrap());
-                        HeadersInjectedCache.SetInjectedHeaders(request.Headers);
+#if NET6_0_OR_GREATER
+                        if (isUnbuffered)
+                        {
+                            HeadersInjectedCache.SetUnbufferedRequest(request.Headers, span.StartTime);
+                        }
+                        else
+#endif
+                        {
+                            HeadersInjectedCache.SetInjectedHeaders(request.Headers);
+                        }
+
                         return true;
                     }
                 }
@@ -151,6 +200,13 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
 
         internal static bool IsTracingEnabled(System.Net.WebRequest request)
         {
+#if NET6_0_OR_GREATER
+            if (HeadersInjectedCache.IsUnbufferedRequest(request.Headers))
+            {
+                return true;
+            }
+#endif
+
             // check if tracing is disabled for this request via http header
             string value = request.Headers[HttpHeaderNames.TracingEnabled];
             return !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);

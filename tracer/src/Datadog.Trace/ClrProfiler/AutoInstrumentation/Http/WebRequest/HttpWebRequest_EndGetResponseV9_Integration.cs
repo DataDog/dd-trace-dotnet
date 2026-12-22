@@ -8,13 +8,9 @@
 
 using System;
 using System.ComponentModel;
-using System.IO;
 using System.Net;
-using System.Threading;
 using Datadog.Trace.ClrProfiler.CallTarget;
-using Datadog.Trace.Configuration;
 using Datadog.Trace.OpenTelemetry;
-using Datadog.Trace.Propagators;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest;
 
@@ -36,36 +32,18 @@ public sealed class HttpWebRequest_EndGetResponseV9_Integration
 {
     internal static CallTargetReturn<TReturn?> OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn? returnValue, Exception? exception, in CallTargetState state)
     {
-        // Assumes that AllowWriteStreamBuffering doesn't change _between_ calling BeginGetRequest and EndGetResponse
-        // That _might_ not be a valid assumption - a better option woudl be to
-        if (instance is HttpWebRequest { AllowWriteStreamBuffering: false } request
-         && WebRequestCommon.IsTracingEnabled(request))
+        // Only create a span here when GetRequestStream/BeginGetRequestStream suppressed the
+        // underlying HttpClient span for an unbuffered request (AllowWriteStreamBuffering == false).
+        if (instance is HttpWebRequest request
+         && HeadersInjectedCache.TryGetUnbufferedRequestStartTime(request.Headers, out var startTime))
         {
-            // Get the time the HttpWebRequest was created
-            // We save the start time here because we have no other way of getting it later
-            // We've also already copied the headers to the underlying HttpClient, so adding it shouldn't
-            // mean it gets sent either, it's just a storage area
-            var unixTimespanMs = request.Headers.Get(HttpHeaderNames.InternalStartTime);
+            var headers = request.Headers.Wrap();
 
-            var startTime = unixTimespanMs is not null && long.TryParseInvariant(unixTimespanMs, out var ms)
-                                ? DateTimeOffset.FromUnixTimeMilliseconds(ms)
-                                : DateTimeOffset.UtcNow;
-
-            // Check if any headers were injected by a previous call
-            // Since it is possible for users to manually propagate headers (which we should
-            // overwrite), check our cache which will be populated with header objects
-            // that we have injected context into
-            PropagationContext existingContext = default;
-            if (HeadersInjectedCache.TryGetInjectedHeaders(request.Headers))
-            {
-                var headers = request.Headers.Wrap();
-
-                // We are intentionally not merging any extracted baggage here into Baggage.Current:
-                // We've already propagated baggage through the HTTP headers at this point,
-                // and when this method is called this is presumably the "bottom" of the call chain,
-                // and it may have been called on an entirely different thread.
-                existingContext = Tracer.Instance.TracerManager.SpanContextPropagator.Extract(headers);
-            }
+            // We are intentionally not merging any extracted baggage here into Baggage.Current:
+            // We've already propagated baggage through the HTTP headers at this point,
+            // and when this method is called this is presumably the "bottom" of the call chain,
+            // and it may have been called on an entirely different thread.
+            var existingContext = Tracer.Instance.TracerManager.SpanContextPropagator.Extract(headers);
 
             var existingSpanContext = existingContext.SpanContext;
 
