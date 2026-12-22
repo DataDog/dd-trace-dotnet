@@ -5,6 +5,8 @@
 
 #if NETFRAMEWORK
 
+#nullable enable
+
 using System;
 using Datadog.Trace.Vendors.StatsdClient;
 
