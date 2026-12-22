@@ -81,6 +81,7 @@ public class HttpTransportTests
         var read = () => transport.RouteData;
 
         read.Should().NotThrow().Which.Should().BeNull();
+        transport.IsHttpContextDisposed.Should().BeTrue();
     }
 #endif
 
