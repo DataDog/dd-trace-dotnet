@@ -24,15 +24,21 @@ namespace Datadog.Trace.RuntimeMetrics
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<AzureAppServicePerformanceCounters>();
         private readonly IStatsdManager _statsd;
 
-        private int? _previousGen0Count;
-        private int? _previousGen1Count;
-        private int? _previousGen2Count;
+        // Baselines for the differential metrics, initialized in the constructor so that
+        // the first Refresh() reports everything that happened since the listener was created
+        private int _previousGen0Count;
+        private int _previousGen1Count;
+        private int _previousGen2Count;
 
         public AzureAppServicePerformanceCounters(IStatsdManager statsd)
         {
             // We assume this is always used by RuntimeMetricsWriter, and therefore we hae already called SetRequired()
             // If it's every used outside that context, we need to update to use SetRequired instead
             _statsd = statsd;
+
+            _previousGen0Count = GC.CollectionCount(0);
+            _previousGen1Count = GC.CollectionCount(1);
+            _previousGen2Count = GC.CollectionCount(2);
         }
 
         public void Dispose()
@@ -60,20 +66,9 @@ namespace Datadog.Trace.RuntimeMetrics
             var gen1 = GC.CollectionCount(1);
             var gen2 = GC.CollectionCount(2);
 
-            if (_previousGen0Count != null)
-            {
-                statsd.Increment(MetricsNames.Gen0CollectionsCount, gen0 - _previousGen0Count.Value);
-            }
-
-            if (_previousGen1Count != null)
-            {
-                statsd.Increment(MetricsNames.Gen1CollectionsCount, gen1 - _previousGen1Count.Value);
-            }
-
-            if (_previousGen2Count != null)
-            {
-                statsd.Increment(MetricsNames.Gen2CollectionsCount, gen2 - _previousGen2Count.Value);
-            }
+            statsd.Increment(MetricsNames.Gen0CollectionsCount, gen0 - _previousGen0Count);
+            statsd.Increment(MetricsNames.Gen1CollectionsCount, gen1 - _previousGen1Count);
+            statsd.Increment(MetricsNames.Gen2CollectionsCount, gen2 - _previousGen2Count);
 
             _previousGen0Count = gen0;
             _previousGen1Count = gen1;

@@ -26,11 +26,13 @@ namespace Datadog.Trace.RuntimeMetrics
 
         private readonly IStatsdManager _statsd;
 
-        private int? _previousGen0Count;
-        private int? _previousGen1Count;
-        private int? _previousGen2Count;
+        // Baselines for the differential metrics, initialized in the constructor so that
+        // the first Refresh() reports everything that happened since the listener was created
+        private int _previousGen0Count;
+        private int _previousGen1Count;
+        private int _previousGen2Count;
 
-        private double? _lastContentionCount;
+        private double _lastContentionCount;
         private MemoryMappedFile _file;
         private MemoryMappedViewAccessor _view;
 
@@ -69,6 +71,11 @@ namespace Datadog.Trace.RuntimeMetrics
                 {
                     throw new InvalidOperationException(StringUtil.Invariant($"The PID in the IPC control block does not match (expected {_processId}, found {controlBlock.Perf.GC.ProcessID}"));
                 }
+
+                _lastContentionCount = controlBlock.Perf.LocksAndThreads.Contention;
+                _previousGen0Count = GC.CollectionCount(0);
+                _previousGen1Count = GC.CollectionCount(1);
+                _previousGen2Count = GC.CollectionCount(2);
             }
             catch
             {
@@ -145,35 +152,16 @@ namespace Datadog.Trace.RuntimeMetrics
             statsd.Gauge(MetricsNames.LohSize, perf.GC.LargeObjSize);
 
             var contentionCount = perf.LocksAndThreads.Contention;
-
-            if (_lastContentionCount == null)
-            {
-                _lastContentionCount = contentionCount;
-            }
-            else
-            {
-                statsd.Counter(MetricsNames.ContentionCount, contentionCount - _lastContentionCount.Value);
-                _lastContentionCount = contentionCount;
-            }
+            statsd.Counter(MetricsNames.ContentionCount, contentionCount - _lastContentionCount);
+            _lastContentionCount = contentionCount;
 
             var gen0 = GC.CollectionCount(0);
             var gen1 = GC.CollectionCount(1);
             var gen2 = GC.CollectionCount(2);
 
-            if (_previousGen0Count != null)
-            {
-                statsd.Increment(MetricsNames.Gen0CollectionsCount, gen0 - _previousGen0Count.Value);
-            }
-
-            if (_previousGen1Count != null)
-            {
-                statsd.Increment(MetricsNames.Gen1CollectionsCount, gen1 - _previousGen1Count.Value);
-            }
-
-            if (_previousGen2Count != null)
-            {
-                statsd.Increment(MetricsNames.Gen2CollectionsCount, gen2 - _previousGen2Count.Value);
-            }
+            statsd.Increment(MetricsNames.Gen0CollectionsCount, gen0 - _previousGen0Count);
+            statsd.Increment(MetricsNames.Gen1CollectionsCount, gen1 - _previousGen1Count);
+            statsd.Increment(MetricsNames.Gen2CollectionsCount, gen2 - _previousGen2Count);
 
             _previousGen0Count = gen0;
             _previousGen1Count = gen1;

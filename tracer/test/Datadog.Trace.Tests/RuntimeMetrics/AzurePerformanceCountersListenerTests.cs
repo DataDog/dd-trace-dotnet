@@ -35,12 +35,20 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
 
             using var listener = new AzureAppServicePerformanceCounters(new TestStatsdManager(statsd.Object));
 
+            // The baselines are captured at construction, so collections that happen
+            // before the first refresh must be included in the first report
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
             listener.Refresh();
 
             statsd.Verify(s => s.Gauge(MetricsNames.Gen0HeapSize, expectedGen0HeapSize, 1, null), Times.Once);
             statsd.Verify(s => s.Gauge(MetricsNames.Gen1HeapSize, expectedGen1HeapSize, 1, null), Times.Once);
             statsd.Verify(s => s.Gauge(MetricsNames.Gen2HeapSize, expectedGen2HeapSize, 1, null), Times.Once);
             statsd.Verify(s => s.Gauge(MetricsNames.LohSize, expectedLohHeapSize, 1, null), Times.Once);
+
+            statsd.Verify(s => s.Increment(MetricsNames.Gen0CollectionsCount, It.Is<int>(v => v >= 1), 1, null), Times.Once);
+            statsd.Verify(s => s.Increment(MetricsNames.Gen1CollectionsCount, It.Is<int>(v => v >= 1), 1, null), Times.Once);
+            statsd.Verify(s => s.Increment(MetricsNames.Gen2CollectionsCount, It.Is<int>(v => v >= 1), 1, null), Times.Once);
 
             statsd.VerifyNoOtherCalls();
             statsd.Invocations.Clear();
@@ -52,7 +60,6 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
             statsd.Verify(s => s.Gauge(MetricsNames.Gen2HeapSize, expectedGen2HeapSize, 1, null), Times.Once);
             statsd.Verify(s => s.Gauge(MetricsNames.LohSize, expectedLohHeapSize, 1, null), Times.Once);
 
-            // Those metrics aren't pushed the first time (differential count)
             statsd.Verify(s => s.Increment(MetricsNames.Gen0CollectionsCount, It.IsAny<int>(), 1, null), Times.Once);
             statsd.Verify(s => s.Increment(MetricsNames.Gen1CollectionsCount, It.IsAny<int>(), 1, null), Times.Once);
             statsd.Verify(s => s.Increment(MetricsNames.Gen2CollectionsCount, It.IsAny<int>(), 1, null), Times.Once);
