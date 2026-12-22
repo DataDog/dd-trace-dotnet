@@ -15,6 +15,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -128,8 +129,9 @@ public class WebRequestV9IntegrationTests
             InvokeGetRequestStreamEnd(request, useBeginGetRequestStream, exception: null, in beginState);
         }
 
-        // HttpMessageHandler tracing on the caller thread must be restored after OnMethodEnd.
-        using (var postCallMessage = new HttpRequestMessage(HttpMethod.Get, RequestUri))
+        // HttpMessageHandler tracing on the caller thread must be restored after OnMethodEnd
+        // (probe with a message matching the former scope's URI, method, and headers).
+        using (var postCallMessage = CreateCopiedHttpRequestMessage(request))
         using (var postCallHandler = new SocketsHttpHandler())
         {
             var postCallState = HttpMessageHandlerCommon.OnMethodBegin(
@@ -372,8 +374,9 @@ public class WebRequestV9IntegrationTests
                     in beginState);
             }
 
-            // Suppression on the caller thread must be restored even after an exception.
-            using (var postErrorMessage = new HttpRequestMessage(HttpMethod.Get, RequestUri))
+            // Suppression on the caller thread must be restored even after an exception
+            // (probe with a request matching the former scope's URI, method, and headers).
+            using (var postErrorMessage = CreateCopiedHttpRequestMessage(request))
             using (var postErrorHandler = new SocketsHttpHandler())
             {
                 var postErrorState = HttpMessageHandlerCommon.OnMethodBegin(
@@ -504,12 +507,95 @@ public class WebRequestV9IntegrationTests
             .HaveCount(2);
     }
 
-    [Fact]
-    public async Task UnbufferedRequestStream_W3COnlyPropagation_ScopesSuppressionToMatchingRequest()
+    [Theory]
+    [CombinatorialData]
+    public async Task UnbufferedRequestStream_RejectedSecondStreamCall_PreservesFirstDispatchState(
+        bool firstUseBeginGetRequestStream,
+        bool secondUseBeginGetRequestStream)
+    {
+        var writer = new CapturingAgentWriter();
+        await using var tracer = TracerHelper.Create(agentWriter: writer);
+        TracerRestorerAttribute.SetTracer(tracer);
+
+        var request = CreateHttpWebRequest(allowWriteStreamBuffering: false);
+        var beforeFirst = TraceClock.Instance.UtcNow;
+        DateTimeOffset afterFirst;
+        SpanContext firstContext;
+
+        using (tracer.StartActiveInternal("parent"))
+        {
+            var firstState = InvokeGetRequestStreamBegin(request, firstUseBeginGetRequestStream);
+            afterFirst = TraceClock.Instance.UtcNow;
+            try
+            {
+                firstContext = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext
+                    .Should()
+                    .BeOfType<SpanContext>()
+                    .Subject;
+
+                using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
+                using var handler = new SocketsHttpHandler();
+                var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
+                    handler,
+                    httpRequestMessage,
+                    CancellationToken.None,
+                    IntegrationId.HttpMessageHandler,
+                    IntegrationId.HttpSocketsHandler);
+                httpClientState.Scope.Should().BeNull();
+            }
+            finally
+            {
+                InvokeGetRequestStreamEnd(request, firstUseBeginGetRequestStream, exception: null, in firstState);
+            }
+
+            WaitForClockAdvance(afterFirst);
+
+            // A second stream call on the same HttpWebRequest is rejected by the runtime before dispatching
+            // and must not overwrite the first call's injected headers or clear its cached unbuffered state.
+            var secondState = InvokeGetRequestStreamBegin(request, secondUseBeginGetRequestStream);
+            InvokeGetRequestStreamEnd(
+                request,
+                secondUseBeginGetRequestStream,
+                exception: new InvalidOperationException("Cannot re-call BeginGetRequestStream/GetRequestStream."),
+                in secondState);
+
+            var headersAfterSecond = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext
+                .Should()
+                .BeOfType<SpanContext>()
+                .Subject;
+            headersAfterSecond.TraceId128.Should().Be(firstContext.TraceId128);
+            headersAfterSecond.SpanId.Should().Be(firstContext.SpanId);
+
+            // The original request's EndGetResponse must still emit the WebRequest span with the first start time.
+            HttpWebRequest_EndGetResponseV9_Integration.OnMethodEnd<HttpWebRequest, WebResponse>(
+                request,
+                returnValue: null,
+                exception: null,
+                CallTargetState.GetDefault());
+        }
+
+        var webRequestSpan = writer.Spans
+            .Where(s => s.GetTag(Tags.InstrumentationName) == nameof(IntegrationId.WebRequest))
+            .Should()
+            .ContainSingle()
+            .Subject;
+        webRequestSpan.TraceId128.Should().Be(firstContext.TraceId128);
+        webRequestSpan.SpanId.Should().Be(firstContext.SpanId);
+        webRequestSpan.StartTime.Should().BeOnOrAfter(beforeFirst).And.BeOnOrBefore(afterFirst);
+    }
+
+    [Theory]
+    [InlineData(ContextPropagationHeaderStyle.Datadog, HttpHeaderNames.ParentId)]
+    [InlineData(ContextPropagationHeaderStyle.W3CTraceContext, W3CTraceContextPropagator.TraceParentHeaderName)]
+    [InlineData(ContextPropagationHeaderStyle.B3MultipleHeaders, B3MultipleHeaderContextPropagator.SpanId)]
+    [InlineData(ContextPropagationHeaderStyle.B3SingleHeader, B3SingleHeaderContextPropagator.B3)]
+    public async Task UnbufferedRequestStream_TracePropagationStyles_ScopeSuppressionToMatchingRequest(
+        string propagationStyle,
+        string expectedHeaderName)
     {
         var settings = new TracerSettings(new NameValueConfigurationSource(new NameValueCollection
         {
-            { ConfigurationKeys.PropagationStyleInject, ContextPropagationHeaderStyle.W3CTraceContext },
+            { ConfigurationKeys.PropagationStyleInject, propagationStyle },
         }));
 
         var writer = new CapturingAgentWriter();
@@ -523,10 +609,9 @@ public class WebRequestV9IntegrationTests
             var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream: true);
             try
             {
-                request.Headers[HttpHeaderNames.ParentId].Should().BeNull();
-                request.Headers[W3CTraceContextPropagator.TraceParentHeaderName].Should().NotBeNullOrEmpty();
+                request.Headers[expectedHeaderName].Should().NotBeNullOrEmpty();
 
-                // Same-URI unrelated HttpClient request without matching traceparent must NOT be suppressed.
+                // Same-URI unrelated HttpClient POST without matching propagation header must NOT be suppressed.
                 using (var unrelatedMessage = new HttpRequestMessage(HttpMethod.Post, RequestUri))
                 using (var handler = new SocketsHttpHandler())
                 {
@@ -541,7 +626,7 @@ public class WebRequestV9IntegrationTests
                     }
                 }
 
-                // Matching copied HttpRequestMessage with traceparent MUST be suppressed.
+                // Matching copied HttpRequestMessage MUST be suppressed.
                 using (var matchingMessage = CreateCopiedHttpRequestMessage(request))
                 using (var handler = new SocketsHttpHandler())
                 {
@@ -563,6 +648,88 @@ public class WebRequestV9IntegrationTests
         writer.Spans.Where(s => s.GetTag(Tags.InstrumentationName) == nameof(IntegrationId.HttpMessageHandler))
             .Should()
             .ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(ContextPropagationHeaderStyle.W3CBaggage)]
+    [InlineData("none")]
+    public async Task UnbufferedRequestStream_NoTraceHeaderPropagation_NeverFallsBackToUriAndMethodAlone(string propagationStyle)
+    {
+        var settings = new TracerSettings(new NameValueConfigurationSource(new NameValueCollection
+        {
+            { ConfigurationKeys.PropagationStyleInject, propagationStyle },
+        }));
+
+        var writer = new CapturingAgentWriter();
+        await using var tracer = TracerHelper.Create(settings, agentWriter: writer);
+        TracerRestorerAttribute.SetTracer(tracer);
+
+        var request = CreateHttpWebRequest(allowWriteStreamBuffering: false);
+
+        using (tracer.StartActiveInternal("parent"))
+        {
+            var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream: true);
+            try
+            {
+                request.Headers[HttpHeaderNames.ParentId].Should().BeNull();
+                request.Headers[W3CTraceContextPropagator.TraceParentHeaderName].Should().BeNull();
+
+                // Same-URI, same-method unrelated HttpClient POST must NOT be suppressed even when no trace
+                // propagation header was injected.
+                using (var unrelatedMessage = new HttpRequestMessage(HttpMethod.Post, RequestUri))
+                using (var handler = new SocketsHttpHandler())
+                {
+                    var unrelatedState = HttpMessageHandlerCommon.OnMethodBegin(
+                        handler,
+                        unrelatedMessage,
+                        CancellationToken.None,
+                        IntegrationId.HttpMessageHandler,
+                        IntegrationId.HttpSocketsHandler);
+                    using var scope = unrelatedState.Scope.Should().BeOfType<Scope>().Subject;
+                    scope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.HttpMessageHandler));
+                }
+
+                // When HttpWebRequest has assigned _sendRequestMessage, that exact HttpRequestMessage is
+                // suppressed by identity while a second HttpRequestMessage with identical URI/method/headers is not.
+                var sendRequestMessageField = typeof(HttpWebRequest)
+                    .GetField("_sendRequestMessage", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Should()
+                    .BeAssignableTo<FieldInfo>()
+                    .Subject;
+
+                using var actualSendMessage = CreateCopiedHttpRequestMessage(request);
+                using var clonedMessage = CreateCopiedHttpRequestMessage(request);
+                sendRequestMessageField.SetValue(request, actualSendMessage);
+
+                using (var handler = new SocketsHttpHandler())
+                {
+                    var actualState = HttpMessageHandlerCommon.OnMethodBegin(
+                        handler,
+                        actualSendMessage,
+                        CancellationToken.None,
+                        IntegrationId.HttpMessageHandler,
+                        IntegrationId.HttpSocketsHandler);
+                    actualState.Scope.Should().BeNull();
+
+                    var clonedState = HttpMessageHandlerCommon.OnMethodBegin(
+                        handler,
+                        clonedMessage,
+                        CancellationToken.None,
+                        IntegrationId.HttpMessageHandler,
+                        IntegrationId.HttpSocketsHandler);
+                    using var clonedScope = clonedState.Scope.Should().BeOfType<Scope>().Subject;
+                    clonedScope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.HttpMessageHandler));
+                }
+            }
+            finally
+            {
+                InvokeGetRequestStreamEnd(request, useBeginGetRequestStream: true, exception: null, in beginState);
+            }
+        }
+
+        writer.Spans.Where(s => s.GetTag(Tags.InstrumentationName) == nameof(IntegrationId.HttpMessageHandler))
+            .Should()
+            .HaveCount(2);
     }
 
     [Theory]

@@ -5,6 +5,15 @@
 
 using System;
 using System.Linq;
+#if NET6_0_OR_GREATER
+using System.Net;
+#endif
+#if NETCOREAPP
+using System.Net.Http;
+#endif
+#if NET6_0_OR_GREATER
+using System.Reflection;
+#endif
 using System.Threading;
 using Datadog.Trace.AppSec.Rasp;
 using Datadog.Trace.ClrProfiler.CallTarget;
@@ -20,20 +29,28 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
     internal static class HttpMessageHandlerCommon
     {
 #if NET6_0_OR_GREATER
+        private static readonly FieldInfo SendRequestMessageField =
+            typeof(HttpWebRequest).GetField("_sendRequestMessage", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private static readonly Type RequestStreamContentType =
+            typeof(HttpWebRequest).Assembly.GetType("System.Net.RequestStreamContent", throwOnError: false);
+
         [ThreadStatic]
         private static SuppressionScope _currentSuppressionScope;
 
         internal static SuppressionScope PushSuppressionScope(
-            Uri requestUri,
-            string httpMethod,
+            HttpWebRequest request,
             string propagationHeaderName,
-            string propagationHeaderValue)
+            string propagationHeaderValue,
+            object ownerState)
         {
             var scope = new SuppressionScope(
-                requestUri,
-                httpMethod,
+                request,
+                request.RequestUri,
+                request.Method,
                 propagationHeaderName,
                 propagationHeaderValue,
+                ownerState,
                 previous: _currentSuppressionScope);
             _currentSuppressionScope = scope;
             return scope;
@@ -76,7 +93,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
 #endif
         {
 #if NETCOREAPP
-            if (request is not System.Net.Http.HttpRequestMessage requestMessage)
+            if (request is not HttpRequestMessage requestMessage)
 #else
             if (requestMessage.Instance is null)
 #endif
@@ -171,7 +188,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
             try
             {
 #if NETCOREAPP
-                if (responseMessage is System.Net.Http.HttpResponseMessage response)
+                if (responseMessage is HttpResponseMessage response)
                 {
                     var statusCode = (int)response.StatusCode;
                     var protocolVersion = response.Version;
@@ -211,7 +228,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
         }
 
 #if NETCOREAPP
-        private static bool IsTracingEnabled(Tracer tracer, System.Net.Http.HttpRequestMessage requestMessage, IntegrationId? implementationIntegrationId)
+        private static bool IsTracingEnabled(Tracer tracer, HttpRequestMessage requestMessage, IntegrationId? implementationIntegrationId)
 #else
         private static bool IsTracingEnabled(Tracer tracer, IRequestHeaders headers, IntegrationId? implementationIntegrationId)
 #endif
@@ -258,7 +275,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
         }
 
 #if NET6_0_OR_GREATER
-        private static bool TrySuppressCurrentRequest(System.Net.Http.HttpRequestMessage requestMessage)
+        private static bool TrySuppressCurrentRequest(HttpRequestMessage requestMessage)
         {
             var scope = _currentSuppressionScope;
             while (scope is not null)
@@ -277,31 +294,47 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
 
         internal sealed class SuppressionScope
         {
+            private readonly HttpWebRequest _request;
             private readonly Uri _requestUri;
             private readonly string _httpMethod;
             private readonly string _propagationHeaderName;
             private readonly string _propagationHeaderValue;
 
             public SuppressionScope(
+                HttpWebRequest request,
                 Uri requestUri,
                 string httpMethod,
                 string propagationHeaderName,
                 string propagationHeaderValue,
+                object ownerState,
                 SuppressionScope previous)
             {
+                _request = request;
                 _requestUri = requestUri;
                 _httpMethod = httpMethod;
                 _propagationHeaderName = propagationHeaderName;
                 _propagationHeaderValue = propagationHeaderValue;
+                OwnerState = ownerState;
                 Previous = previous;
             }
+
+            public object OwnerState { get; }
 
             public SuppressionScope Previous { get; set; }
 
             public bool WasSuppressed { get; set; }
 
-            public bool Matches(System.Net.Http.HttpRequestMessage requestMessage)
+            public bool Matches(HttpRequestMessage requestMessage)
             {
+                // Prefer exact object identity with HttpWebRequest._sendRequestMessage when available
+                // on .NET 9+, which distinguishes this send from any unrelated same-thread HttpClient call
+                // regardless of propagation header configuration or copied headers.
+                if (_request is not null
+                 && SendRequestMessageField?.GetValue(_request) is HttpRequestMessage sendRequestMessage)
+                {
+                    return ReferenceEquals(requestMessage, sendRequestMessage);
+                }
+
                 if (!Equals(requestMessage.RequestUri, _requestUri)
                  || !string.Equals(requestMessage.Method?.Method, _httpMethod, StringComparison.OrdinalIgnoreCase))
                 {
@@ -339,7 +372,10 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
                     return false;
                 }
 
-                return true;
+                // Never fall back to URI + method alone (e.g. under baggage-only or disabled trace propagation):
+                // require HttpWebRequest's internal RequestStreamContent type as a discriminator.
+                return RequestStreamContentType is not null
+                    && requestMessage.Content?.GetType() == RequestStreamContentType;
             }
         }
 #endif

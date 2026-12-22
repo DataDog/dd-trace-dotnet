@@ -34,9 +34,23 @@ internal static class HeadersInjectedCache
     }
 
 #if NET6_0_OR_GREATER
-    public static void SetUnbufferedRequest(WebHeaderCollection headers, DateTimeOffset startTime)
+    public static bool HasUnbufferedRequest(WebHeaderCollection headers)
     {
-        Cache.AddOrUpdate(headers, new UnbufferedRequestState(startTime));
+        return Cache.TryGetValue(headers, out var value) && value is UnbufferedRequestState;
+    }
+
+    public static bool TrySetUnbufferedRequest(WebHeaderCollection headers, DateTimeOffset startTime, out UnbufferedRequestState? createdState)
+    {
+        if (Cache.TryGetValue(headers, out var existing) && existing is UnbufferedRequestState)
+        {
+            createdState = null;
+            return false;
+        }
+
+        var state = new UnbufferedRequestState(startTime);
+        Cache.AddOrUpdate(headers, state);
+        createdState = state;
+        return true;
     }
 
     public static bool TryTakeUnbufferedRequestStartTime(WebHeaderCollection headers, out DateTimeOffset startTime)
@@ -52,16 +66,16 @@ internal static class HeadersInjectedCache
         return false;
     }
 
-    public static void ClearUnbufferedRequest(WebHeaderCollection headers)
+    public static void ClearUnbufferedRequest(WebHeaderCollection headers, UnbufferedRequestState expectedState)
     {
-        if (Cache.TryGetValue(headers, out var value) && value is UnbufferedRequestState state)
+        if (Cache.TryGetValue(headers, out var value) && ReferenceEquals(value, expectedState))
         {
-            state.TryConsume(out _);
+            expectedState.TryConsume(out _);
             Cache.AddOrUpdate(headers, InjectedValue);
         }
     }
 
-    private sealed class UnbufferedRequestState
+    internal sealed class UnbufferedRequestState
     {
         private int _consumed;
 

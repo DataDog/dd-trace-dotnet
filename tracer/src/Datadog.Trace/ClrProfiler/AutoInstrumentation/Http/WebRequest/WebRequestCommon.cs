@@ -46,7 +46,18 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
             if (instance is HttpWebRequest request)
             {
                 var isUnbuffered = !request.AllowWriteStreamBuffering;
-                if (TryInjectHeaders(request, isUnbuffered, out var injectedSpanId) && isUnbuffered)
+
+                // If an earlier unbuffered GetRequestStream/BeginGetRequestStream call already recorded state
+                // for this request, do not overwrite its injected headers or cached state — the runtime will
+                // reject the duplicate stream call and must not erase the first dispatch's state.
+                if (isUnbuffered && HeadersInjectedCache.HasUnbufferedRequest(request.Headers))
+                {
+                    return CallTargetState.GetDefault();
+                }
+
+                if (TryInjectHeaders(request, isUnbuffered, out var injectedSpanId, out var ownedUnbufferedState)
+                 && isUnbuffered
+                 && ownedUnbufferedState is not null)
                 {
                     TryGetInjectedPropagationHeader(request.Headers, injectedSpanId, out var headerName, out var headerValue);
 
@@ -60,10 +71,10 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                     // would either leak on header reuse or pre-send exceptions, or race with BeginGetRequestStream's
                     // async callback if removed in OnMethodEnd).
                     var suppressionScope = HttpMessageHandlerCommon.PushSuppressionScope(
-                        request.RequestUri,
-                        request.Method,
+                        request,
                         headerName,
-                        headerValue);
+                        headerValue,
+                        ownedUnbufferedState);
                     return new CallTargetState(scope: null, state: suppressionScope);
                 }
             }
@@ -77,14 +88,17 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
             {
                 HttpMessageHandlerCommon.PopSuppressionScope(suppressionScope);
 
-                // Only clear the unbuffered request state when the call threw before dispatching the
-                // underlying HttpClient send (e.g. ProtocolViolationException for GET). If a send was
+                // Only clear the unbuffered request state created by this call when it threw before dispatching
+                // the underlying HttpClient send (e.g. ProtocolViolationException for GET). If a send was
                 // already suppressed and then faulted before returning the stream, retain the cached
                 // unbuffered state so a subsequent BeginGetResponse/EndGetResponse still emits the
                 // WebRequest span with the recorded start time.
-                if (exception is not null && !suppressionScope.WasSuppressed && instance is HttpWebRequest request)
+                if (exception is not null
+                 && !suppressionScope.WasSuppressed
+                 && suppressionScope.OwnerState is HeadersInjectedCache.UnbufferedRequestState ownedState
+                 && instance is HttpWebRequest request)
                 {
-                    HeadersInjectedCache.ClearUnbufferedRequest(request.Headers);
+                    HeadersInjectedCache.ClearUnbufferedRequest(request.Headers, ownedState);
                 }
             }
 
@@ -100,20 +114,21 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
         public static bool TryInjectHeaders<TTarget>(TTarget instance)
         {
 #if NET6_0_OR_GREATER
-            return instance is HttpWebRequest request && TryInjectHeaders(request, isUnbuffered: false, out _);
+            return instance is HttpWebRequest request && TryInjectHeaders(request, isUnbuffered: false, out _, out _);
 #else
             return instance is HttpWebRequest request && TryInjectHeaders(request);
 #endif
         }
 
 #if NET6_0_OR_GREATER
-        private static bool TryInjectHeaders(HttpWebRequest request, bool isUnbuffered, out ulong injectedSpanId)
+        private static bool TryInjectHeaders(HttpWebRequest request, bool isUnbuffered, out ulong injectedSpanId, out HeadersInjectedCache.UnbufferedRequestState ownedUnbufferedState)
 #else
         private static bool TryInjectHeaders(HttpWebRequest request)
 #endif
         {
 #if NET6_0_OR_GREATER
             injectedSpanId = 0;
+            ownedUnbufferedState = null;
 #endif
             if (IsTracingEnabled(request))
             {
@@ -146,7 +161,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                         injectedSpanId = span.SpanId;
                         if (isUnbuffered)
                         {
-                            HeadersInjectedCache.SetUnbufferedRequest(request.Headers, span.StartTime);
+                            HeadersInjectedCache.TrySetUnbufferedRequest(request.Headers, span.StartTime, out ownedUnbufferedState);
                         }
                         else
 #endif
