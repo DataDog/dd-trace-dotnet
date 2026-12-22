@@ -1,0 +1,13 @@
+<Project>
+  <!-- When built for a specific Linux runtime identifier, we know at compile time whether we're
+       running on glibc or musl, as a build for one libc can't run on the other. See Utils.IsAlpine()
+       in dd-trace (Datadog.Trace.Tools.Runner) and dd-dotnet (Datadog.Trace.Tools.dd_dotnet).
+       Datadog.Trace.Tools.Shared itself is built without a runtime identifier, so the tool projects
+       import this file directly. -->
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux-musl-'))">
+    <DefineConstants>$(DefineConstants);DD_RID_LINUX_MUSL</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux-')) and !$(RuntimeIdentifier.StartsWith('linux-musl-'))">
+    <DefineConstants>$(DefineConstants);DD_RID_LINUX_GLIBC</DefineConstants>
+  </PropertyGroup>
+</Project>
