@@ -28,8 +28,7 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
 
             await listener.WaitForInitialization();
 
-            // The GC baselines are captured at construction, so collections that happen
-            // before the first refresh must be included in the first report
+            // Collections after construction must be included in the first report
             GC.Collect(2, GCCollectionMode.Forced, blocking: true);
 
             listener.Refresh();

@@ -23,8 +23,7 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
 
             using var listener = new MemoryMappedCounters(new TestStatsdManager(statsd.Object));
 
-            // The baselines are captured at construction, so collections that happen
-            // before the first refresh must be included in the first report
+            // Collections after construction must be included in the first report
             GC.Collect(2, GCCollectionMode.Forced, blocking: true);
 
             listener.Refresh();

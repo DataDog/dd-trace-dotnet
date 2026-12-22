@@ -44,9 +44,7 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
     private long _queuedConnections;
     private long _totalClosedConnections;
 
-    // Baselines for the differential metrics, initialized in the constructor so that
-    // the first Refresh() reports everything that happened since the listener was created.
-    // The GC pause time is null if it's not available on this runtime
+    // null if the GC pause time isn't available on this runtime
     private double? _previousGcPauseTime;
 
     private long _previousContentionCount;

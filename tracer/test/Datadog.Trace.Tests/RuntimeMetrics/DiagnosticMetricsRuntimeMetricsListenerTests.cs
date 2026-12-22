@@ -52,8 +52,7 @@ public class DiagnosticMetricsRuntimeMetricsListenerTests
         var statsd = new Mock<IDogStatsd>();
         using var listener = new DiagnosticsMetricsRuntimeMetricsListener(new TestStatsdManager(statsd.Object));
 
-        // The baselines are captured at construction, so collections that happen
-        // before the first refresh must be included in the first report
+        // Collections after construction must be included in the first report
         GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
 
         listener.Refresh();

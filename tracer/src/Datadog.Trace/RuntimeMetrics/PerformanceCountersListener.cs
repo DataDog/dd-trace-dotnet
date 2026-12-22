@@ -32,6 +32,7 @@ namespace Datadog.Trace.RuntimeMetrics
         private readonly int _processId;
 
         private readonly IStatsdManager _statsd;
+        private readonly GcCollectionCountTracker _gcCollectionCounts;
 
         private string _instanceName;
         private PerformanceCounterCategory _memoryCategory;
@@ -42,12 +43,6 @@ namespace Datadog.Trace.RuntimeMetrics
         private PerformanceCounterWrapper _gen2Size;
         private PerformanceCounterWrapper _lohSize;
         private PerformanceCounterWrapper _contentionCount;
-
-        // Baselines for the differential GC metrics, initialized in the constructor so that
-        // the first Refresh() reports everything that happened since the listener was created
-        private int _previousGen0Count;
-        private int _previousGen1Count;
-        private int _previousGen2Count;
 
         // The contention counter is only available once the asynchronous initialization completes,
         // so its baseline is set by the first Refresh() after that
@@ -63,9 +58,7 @@ namespace Datadog.Trace.RuntimeMetrics
 
             ProcessHelpers.GetCurrentProcessInformation(out _processName, out _, out _processId);
 
-            _previousGen0Count = GC.CollectionCount(0);
-            _previousGen1Count = GC.CollectionCount(1);
-            _previousGen2Count = GC.CollectionCount(2);
+            _gcCollectionCounts = new GcCollectionCountTracker();
 
             // To prevent a potential deadlock when hosted in a service, performance counter initialization must be asynchronous
             // That's because performance counters may rely on wmiApSrv being started,
@@ -109,17 +102,7 @@ namespace Datadog.Trace.RuntimeMetrics
 
             TryUpdateCounter(statsd, MetricsNames.ContentionCount, _contentionCount, ref _lastContentionCount);
 
-            var gen0 = GC.CollectionCount(0);
-            var gen1 = GC.CollectionCount(1);
-            var gen2 = GC.CollectionCount(2);
-
-            statsd.Increment(MetricsNames.Gen0CollectionsCount, gen0 - _previousGen0Count);
-            statsd.Increment(MetricsNames.Gen1CollectionsCount, gen1 - _previousGen1Count);
-            statsd.Increment(MetricsNames.Gen2CollectionsCount, gen2 - _previousGen2Count);
-
-            _previousGen0Count = gen0;
-            _previousGen1Count = gen1;
-            _previousGen2Count = gen2;
+            _gcCollectionCounts.Report(statsd);
 
             if (statsd is not NoOpStatsd)
             {

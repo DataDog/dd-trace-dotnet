@@ -25,12 +25,7 @@ namespace Datadog.Trace.RuntimeMetrics
         private readonly int _processId;
 
         private readonly IStatsdManager _statsd;
-
-        // Baselines for the differential metrics, initialized in the constructor so that
-        // the first Refresh() reports everything that happened since the listener was created
-        private int _previousGen0Count;
-        private int _previousGen1Count;
-        private int _previousGen2Count;
+        private readonly GcCollectionCountTracker _gcCollectionCounts;
 
         private double _lastContentionCount;
         private MemoryMappedFile _file;
@@ -73,9 +68,7 @@ namespace Datadog.Trace.RuntimeMetrics
                 }
 
                 _lastContentionCount = controlBlock.Perf.LocksAndThreads.Contention;
-                _previousGen0Count = GC.CollectionCount(0);
-                _previousGen1Count = GC.CollectionCount(1);
-                _previousGen2Count = GC.CollectionCount(2);
+                _gcCollectionCounts = new GcCollectionCountTracker();
             }
             catch
             {
@@ -155,17 +148,7 @@ namespace Datadog.Trace.RuntimeMetrics
             statsd.Counter(MetricsNames.ContentionCount, contentionCount - _lastContentionCount);
             _lastContentionCount = contentionCount;
 
-            var gen0 = GC.CollectionCount(0);
-            var gen1 = GC.CollectionCount(1);
-            var gen2 = GC.CollectionCount(2);
-
-            statsd.Increment(MetricsNames.Gen0CollectionsCount, gen0 - _previousGen0Count);
-            statsd.Increment(MetricsNames.Gen1CollectionsCount, gen1 - _previousGen1Count);
-            statsd.Increment(MetricsNames.Gen2CollectionsCount, gen2 - _previousGen2Count);
-
-            _previousGen0Count = gen0;
-            _previousGen1Count = gen1;
-            _previousGen2Count = gen2;
+            _gcCollectionCounts.Report(statsd);
 
             if (statsd is not NoOpStatsd)
             {
