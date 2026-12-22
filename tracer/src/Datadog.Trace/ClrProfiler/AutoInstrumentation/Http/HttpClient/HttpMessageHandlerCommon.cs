@@ -11,15 +11,15 @@ using System.Net;
 #if NETCOREAPP
 using System.Net.Http;
 #endif
-#if NET6_0_OR_GREATER
-using System.Reflection;
-#endif
 using System.Threading;
 using Datadog.Trace.AppSec.Rasp;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DataStreamsMonitoring;
 using Datadog.Trace.DataStreamsMonitoring.TransactionTracking;
+#if NET6_0_OR_GREATER
+using Datadog.Trace.DuckTyping;
+#endif
 using Datadog.Trace.OpenTelemetry;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Vendors.dnlib.DotNet;
@@ -29,11 +29,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
     internal static class HttpMessageHandlerCommon
     {
 #if NET6_0_OR_GREATER
-        private static readonly FieldInfo SendRequestMessageField =
-            typeof(HttpWebRequest).GetField("_sendRequestMessage", BindingFlags.Instance | BindingFlags.NonPublic);
-
-        private static readonly Type RequestStreamContentType =
-            typeof(HttpWebRequest).Assembly.GetType("System.Net.RequestStreamContent", throwOnError: false);
+        private const string RequestStreamContentTypeName = "System.Net.RequestStreamContent";
 
         [ThreadStatic]
         private static SuppressionScope _currentSuppressionScope;
@@ -292,6 +288,13 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
             return false;
         }
 
+        [DuckCopy]
+        internal struct HttpWebRequestSendMessageStruct
+        {
+            [DuckField(Name = "_sendRequestMessage")]
+            public HttpRequestMessage SendRequestMessage;
+        }
+
         internal sealed class SuppressionScope
         {
             private readonly HttpWebRequest _request;
@@ -330,9 +333,10 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
                 // on .NET 9+, which distinguishes this send from any unrelated same-thread HttpClient call
                 // regardless of propagation header configuration or copied headers.
                 if (_request is not null
-                 && SendRequestMessageField?.GetValue(_request) is HttpRequestMessage sendRequestMessage)
+                 && _request.TryDuckCast<HttpWebRequestSendMessageStruct>(out var sendMessage)
+                 && sendMessage.SendRequestMessage is not null)
                 {
-                    return ReferenceEquals(requestMessage, sendRequestMessage);
+                    return ReferenceEquals(requestMessage, sendMessage.SendRequestMessage);
                 }
 
                 if (!Equals(requestMessage.RequestUri, _requestUri)
@@ -374,10 +378,12 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
 
                 // Never fall back to URI + method alone (e.g. under baggage-only or disabled trace propagation):
                 // require HttpWebRequest's internal RequestStreamContent type as a discriminator.
-                return RequestStreamContentType is not null
-                    && requestMessage.Content?.GetType() == RequestStreamContentType;
+                return requestMessage.Content?.GetType() is { } contentType
+                    && contentType.Assembly == typeof(HttpWebRequest).Assembly
+                    && string.Equals(contentType.FullName, RequestStreamContentTypeName, StringComparison.Ordinal);
             }
         }
+
 #endif
     }
 }

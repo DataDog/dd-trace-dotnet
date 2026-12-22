@@ -48,9 +48,10 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                 var isUnbuffered = !request.AllowWriteStreamBuffering;
 
                 // If an earlier unbuffered GetRequestStream/BeginGetRequestStream call already recorded state
-                // for this request, do not overwrite its injected headers or cached state — the runtime will
-                // reject the duplicate stream call and must not erase the first dispatch's state.
-                if (isUnbuffered && HeadersInjectedCache.HasUnbufferedRequest(request.Headers))
+                // for this request, do not overwrite its injected headers or cached state (even if
+                // AllowWriteStreamBuffering was toggled) — the runtime will reject the duplicate stream call
+                // and must not erase the first dispatch's state.
+                if (HeadersInjectedCache.HasUnbufferedRequest(request.Headers))
                 {
                     return CallTargetState.GetDefault();
                 }
