@@ -9,6 +9,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Datadog.Trace.AppSec.Waf;
@@ -174,9 +175,9 @@ internal readonly partial struct SecurityCoordinator
             get => GetItems()?.TryGetValue(BlockingAction.BlockDefaultActionName, out var value) == true && value is true;
         }
 
-        internal override int? StatusCode => SafeContextAccessValue(static context => context.Response.StatusCode);
+        internal override int? StatusCode => TryReadContext(static context => context.Response.StatusCode, out var statusCode) ? statusCode : null;
 
-        internal override IDictionary<string, object>? RouteData => SafeContextAccess(static context => context.GetRouteData()?.Values);
+        internal override IDictionary<string, object>? RouteData => TryReadContext(static context => context.GetRouteData()?.Values, out var values) ? values : null;
 
         internal override bool ReportedExternalWafsRequestHeaders
         {
@@ -192,7 +193,7 @@ internal readonly partial struct SecurityCoordinator
             }
         }
 
-        private IDictionary<object, object>? GetItems() => SafeContextAccess(static context => context.Items);
+        private IDictionary<object, object>? GetItems() => TryReadContext(static context => context.Items, out var items) ? items : null;
 
         internal override void MarkBlocked()
         {
@@ -203,52 +204,30 @@ internal readonly partial struct SecurityCoordinator
             }
         }
 
-        internal override IHeadersCollection? GetRequestHeaders() => SafeContextAccess<IHeadersCollection>(static context => new HeadersCollectionAdapter(context.Request.Headers));
+        internal override IHeadersCollection? GetRequestHeaders() => TryReadContext(static context => context.Request.Headers, out var headers) ? new HeadersCollectionAdapter(headers) : null;
 
         internal override IHeadersCollection GetResponseHeaders() => new HeadersCollectionAdapter(Context.Response.Headers);
 
-        private T? SafeContextAccessValue<T>(Func<HttpContext, T> read, [CallerMemberName] string member = "")
-            where T : struct
+        private bool TryReadContext<T>(Func<HttpContext, T> read, [MaybeNullWhen(false)] out T value, [CallerMemberName] string member = "")
         {
             if (IsHttpContextDisposed)
             {
-                return null;
+                value = default;
+                return false;
             }
 
             try
             {
-                return read(Context);
+                value = read(Context);
+                return true;
             }
             catch (Exception e) when (e is ObjectDisposedException or NullReferenceException)
             {
-                MarkContextUnusable(e, member);
-                return null;
+                Log.Debug(e, "The HttpContext is no longer usable, {Member} could not be read", member);
+                IsHttpContextDisposed = true;
+                value = default;
+                return false;
             }
-        }
-
-        private T? SafeContextAccess<T>(Func<HttpContext, T?> read, [CallerMemberName] string member = "")
-            where T : class
-        {
-            if (IsHttpContextDisposed)
-            {
-                return null;
-            }
-
-            try
-            {
-                return read(Context);
-            }
-            catch (Exception e) when (e is ObjectDisposedException or NullReferenceException)
-            {
-                MarkContextUnusable(e, member);
-                return null;
-            }
-        }
-
-        private void MarkContextUnusable(Exception e, string member)
-        {
-            Log.Debug(e, "The HttpContext is no longer usable, {Member} could not be read", member);
-            IsHttpContextDisposed = true;
         }
     }
 }
