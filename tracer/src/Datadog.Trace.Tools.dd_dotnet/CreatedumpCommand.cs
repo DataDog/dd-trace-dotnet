@@ -53,6 +53,9 @@ internal class CreatedumpCommand : Command
         this.SetHandler(Execute);
     }
 
+    internal static string GetReportedManagedExceptionType(string? typeName)
+        => typeName is { Length: > 0 } ? typeName : "<unknown>";
+
     internal static bool ParseArguments(string[] arguments, out int pid, out int? signal, out int? signalCode, out ulong? signalAddress, out int? crashThread, out uint? nativeExceptionCode)
     {
         pid = default;
@@ -828,12 +831,7 @@ internal class CreatedumpCommand : Command
         }
 
         // Exception messages can contain application data. Only pass the type to the report.
-        string? reportedExceptionType = null;
-        if (exception is not null)
-        {
-            reportedExceptionType = exception.Type.Name is { Length: > 0 } name ? name : "<unknown>";
-        }
-
+        var reportedExceptionType = exception is null ? null : GetReportedManagedExceptionType(exception.Type.Name);
         var crashMessage = GetCrashMessage(reportedExceptionType, nativeExceptionCode, signal, signalCode);
         SetCrashMessage(crashReport, crashMessage);
 

@@ -334,6 +334,8 @@ public class CreatedumpTests : ConsoleTestHelper
         File.Exists(reportFile.Path).Should().BeTrue();
         assertionScope.AddReportable("Report", reportFile.GetContent());
         var report = JObject.Parse(reportFile.GetContent());
+        report["metadata"]["tags"].Values<string>().Should().NotContain(tag => tag.StartsWith("exception:"));
+
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
             report["error"]!["message"].Value<string>().Should().Be("Process was terminated with SEGV_MAPERR (SIGSEGV)");
