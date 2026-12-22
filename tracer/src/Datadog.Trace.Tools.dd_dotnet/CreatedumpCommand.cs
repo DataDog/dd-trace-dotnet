@@ -540,14 +540,11 @@ internal class CreatedumpCommand : Command
         return (name, codeName);
     }
 
-    private static string GetCrashMessage(ClrException? exception, uint? nativeExceptionCode, int? signal, int? signalCode)
+    private static string GetCrashMessage(string? exceptionType, uint? nativeExceptionCode, int? signal, int? signalCode)
     {
-        if (exception != null)
+        if (exceptionType is not null)
         {
-            var msgPart = string.IsNullOrEmpty(exception.Message)
-                ? string.Empty
-                : $" Message: {exception.Message}.";
-            return $"Process was terminated due to an unhandled exception of type '{exception.Type.Name}'.{msgPart}";
+            return $"Process was terminated due to an unhandled exception of type '{exceptionType}'.";
         }
 
         if (nativeExceptionCode != null)
@@ -830,7 +827,14 @@ internal class CreatedumpCommand : Command
             exception = _runtime.Threads.FirstOrDefault(t => t.OSThreadId == crashThread.Value)?.CurrentException;
         }
 
-        var crashMessage = GetCrashMessage(exception, nativeExceptionCode, signal, signalCode);
+        // Exception messages can contain application data. Only pass the type to the report.
+        string? reportedExceptionType = null;
+        if (exception is not null)
+        {
+            reportedExceptionType = exception.Type.Name is { Length: > 0 } name ? name : "<unknown>";
+        }
+
+        var crashMessage = GetCrashMessage(reportedExceptionType, nativeExceptionCode, signal, signalCode);
         SetCrashMessage(crashReport, crashMessage);
 
         bool isSuspicious;
@@ -926,7 +930,7 @@ internal class CreatedumpCommand : Command
         }
 
         DebugPrint("Setting crash report metadata");
-        _ = SetMetadata(crashReport, _runtime, exception, isSuspicious);
+        _ = SetMetadata(crashReport, _runtime, reportedExceptionType, isSuspicious);
 
         try
         {
@@ -1050,7 +1054,7 @@ internal class CreatedumpCommand : Command
         return false;
     }
 
-    private unsafe bool SetMetadata(ICrashReport crashReport, ClrRuntime runtime, ClrException? exception, bool isSuspicious)
+    private unsafe bool SetMetadata(ICrashReport crashReport, ClrRuntime runtime, string? exceptionType, bool isSuspicious)
     {
         var flavor = runtime.ClrInfo.Flavor switch
         {
@@ -1091,9 +1095,9 @@ internal class CreatedumpCommand : Command
 
         var tags = new (string Key, string Value)[] { ("language", "dotnet"), ("runtime_version", $"{flavor} {version}"), ("library_version", ProjectInfo.SemanticVersion) };
 
-        if (exception != null)
+        if (exceptionType is not null)
         {
-            tags = [.. tags, ("exception", exception.ToString())];
+            tags = [.. tags, ("exception", $"Type: {exceptionType}")];
         }
 
         if (isSuspicious)
