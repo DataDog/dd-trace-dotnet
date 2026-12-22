@@ -59,7 +59,17 @@ function Clone-DotNetBuildArtifacts {
         $artifactsUri = "https://dev.azure.com/datadoghq/dd-trace-dotnet/_apis/build/builds/$env:buildId/artifacts?artifactName=$artifactName&api-version=4.1"
         $artifactData = Invoke-RestMethod -Uri $artifactsUri -Headers @{Authorization = "Basic "+[Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(":$personalAccessToken"))}
         $downloadUrl = $artifactData.resource.downloadUrl
-        Invoke-WebRequest -Uri $downloadUrl -OutFile "$buildArtifactsDir/$artifactName.zip"
+        $maxAttempts = 3
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                Invoke-WebRequest -Uri $downloadUrl -OutFile "$buildArtifactsDir/$artifactName.zip"
+                break
+            } catch {
+                if ($attempt -ge $maxAttempts) { throw }
+                Write-Output "Downloading '$artifactName' failed (attempt $attempt/$maxAttempts): $_. Retrying..."
+                Start-Sleep -Seconds (5 * $attempt)
+            }
+        }
         Expand-Archive -Path "$buildArtifactsDir/$artifactName.zip" -DestinationPath "$buildArtifactsDir/$artifactName" -Force
     }
 
