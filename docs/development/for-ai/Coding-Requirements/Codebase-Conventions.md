@@ -145,6 +145,9 @@ Repo-specific idioms: configuration, logging, shared helpers, test patterns, and
 ### CONV-5.2: Use the repo PR template headings in workflow-generated PR bodies
 - Flag: a workflow/tool that opens PRs with a `body:` not using the `.github/pull_request_template.md` sections (Summary of changes, Reason for change, Implementation details, Test coverage, Other details).
 
+### CONV-5.6: Declare version `ARG`/`ENV` lines in Dockerfiles directly before the step that uses them
+- Flag: a frequently bumped version `ARG` or `ENV`, such as `DOTNETSDK_VERSION`, declared at the top of a stage. Move it directly before the step that uses it, so an update keeps the earlier layers cached.
+
 ## 6. Duck typing
 
 ### CONV-6.1: Use duck typing instead of reflection to read members of third-party types
