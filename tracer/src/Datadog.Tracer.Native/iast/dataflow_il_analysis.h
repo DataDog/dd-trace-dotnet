@@ -93,7 +93,7 @@ namespace iast
         bool IsLocal();
         bool IsArgument();
 
-        void ConvertToNonAddressLoad();
+        bool ConvertToNonAddressLoad();
 
         mdToken InferTypeToken();
         SignatureInfo* GetArgumentSignature();
