@@ -37,10 +37,7 @@ public class WebRequestV9IntegrationTests
     private static readonly Uri RequestUri = new("http://localhost:8080/api/test?BeginGetRequestStream_NoBuffering");
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
+    [CombinatorialData]
     public async Task UnbufferedRequestStream_GetResponseOnCallbackThread_CreatesWebRequestSpanAndSuppressesHttpClient(
         bool useBeginGetRequestStream,
         bool useGetResponseAsync)
@@ -54,7 +51,7 @@ public class WebRequestV9IntegrationTests
 
         if (useBeginGetRequestStream)
         {
-            HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: null!, state: null!);
+            HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
         }
         else
         {
@@ -80,8 +77,10 @@ public class WebRequestV9IntegrationTests
             IntegrationId.HttpSocketsHandler);
         httpClientState.Scope.Should().BeNull();
 
-        var injectedContext = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext;
-        injectedContext.Should().NotBeNull();
+        var injectedContext = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext
+            .Should()
+            .BeOfType<SpanContext>()
+            .Subject;
 
         // Simulate BeginGetRequestStream's async callback immediately invoking GetResponse/GetResponseAsync
         // on a thread-pool thread (no OnMethodEnd cleanup required).
@@ -90,22 +89,16 @@ public class WebRequestV9IntegrationTests
             var getResponseState = useGetResponseAsync
                 ? WebRequest_GetResponseAsync_Integration.OnMethodBegin(request)
                 : HttpWebRequest_GetResponse_Integration.OnMethodBegin(request);
-            getResponseState.Scope.Should().NotBeNull();
-
-            var span = getResponseState.Scope!.Span;
-            var result = (span.TraceId128, span.SpanId);
-            getResponseState.Scope.Dispose();
-            return result;
+            using var scope = getResponseState.Scope.Should().BeOfType<Scope>().Subject;
+            return (scope.Span.TraceId128, scope.Span.SpanId);
         });
 
-        getResponseTraceId.Should().Be(injectedContext!.TraceId128);
+        getResponseTraceId.Should().Be(injectedContext.TraceId128);
         getResponseSpanId.Should().Be(injectedContext.SpanId);
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
+    [CombinatorialData]
     public async Task UnbufferedRequestStream_EndGetResponse_CreatesWebRequestSpanWithRecordedStartTime(
         bool useBeginGetRequestStream,
         bool flipAllowWriteStreamBufferingBeforeEndGetResponse)
@@ -121,7 +114,7 @@ public class WebRequestV9IntegrationTests
         {
             if (useBeginGetRequestStream)
             {
-                HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: null!, state: null!);
+                HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
             }
             else
             {
@@ -138,8 +131,7 @@ public class WebRequestV9IntegrationTests
                 request.AllowWriteStreamBuffering = true;
             }
 
-            var injectedContext = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext;
-            injectedContext.Should().NotBeNull();
+            tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext.Should().NotBeNull();
 
             // Simulate EndGetResponse running on a thread-pool callback thread.
             await Task.Run(() =>
@@ -158,14 +150,16 @@ public class WebRequestV9IntegrationTests
         HeadersInjectedCache.TryGetUnbufferedRequestStartTime(request.Headers, out var expectedStartTime).Should().BeTrue();
         span.StartTime.Should().Be(expectedStartTime);
 
-        var extracted = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext!;
+        var extracted = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext
+            .Should()
+            .BeOfType<SpanContext>()
+            .Subject;
         span.TraceId128.Should().Be(extracted.TraceId128);
         span.SpanId.Should().Be(extracted.SpanId);
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [CombinatorialData]
     public async Task BufferedRequestStream_DoesNotSuppressHttpClientAndEndGetResponseDoesNotEmitDuplicateSpan(bool useBeginGetRequestStream)
     {
         var writer = new CapturingAgentWriter();
@@ -178,7 +172,7 @@ public class WebRequestV9IntegrationTests
         {
             if (useBeginGetRequestStream)
             {
-                HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: null!, state: null!);
+                HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
             }
             else
             {
@@ -221,10 +215,7 @@ public class WebRequestV9IntegrationTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
+    [CombinatorialData]
     public async Task UserSuppliedTracingDisabledHeader_SuppressesAllSpansAndHeaderInjection(
         bool useBeginGetRequestStream,
         bool allowWriteStreamBuffering)
@@ -240,7 +231,7 @@ public class WebRequestV9IntegrationTests
         {
             if (useBeginGetRequestStream)
             {
-                HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: null!, state: null!);
+                HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
             }
             else
             {
@@ -290,7 +281,7 @@ public class WebRequestV9IntegrationTests
 
         var request = CreateHttpWebRequest(allowWriteStreamBuffering: false);
 
-        HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: null!, state: null!);
+        HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
 
         request.Headers[HttpHeaderNames.TracingEnabled].Should().BeNull();
         request.Headers[HttpHeaderNames.TraceId].Should().BeNull();
