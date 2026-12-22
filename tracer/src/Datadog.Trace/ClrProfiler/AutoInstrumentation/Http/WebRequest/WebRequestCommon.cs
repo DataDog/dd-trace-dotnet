@@ -4,9 +4,6 @@
 // </copyright>
 
 using System;
-#if NET6_0_OR_GREATER
-using System.Globalization;
-#endif
 using System.Net;
 #if NET6_0_OR_GREATER
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient;
@@ -56,12 +53,10 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                     return CallTargetState.GetDefault();
                 }
 
-                if (TryInjectHeaders(request, isUnbuffered, out var injectedSpanId, out var ownedUnbufferedState)
+                if (TryInjectHeaders(request, isUnbuffered, out var ownedUnbufferedState)
                  && isUnbuffered
                  && ownedUnbufferedState is not null)
                 {
-                    TryGetInjectedPropagationHeader(request.Headers, injectedSpanId, out var headerName, out var headerValue);
-
                     // In .NET 9+, if GetRequestStream or BeginGetRequestStream is called and write stream buffering
                     // is not enabled, it _immediately_ (synchronously on the calling thread) initiates a request
                     // using the underlying HttpClient. Without additional work, we would end up creating two spans:
@@ -71,11 +66,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                     // this call rather than mutating request.Headers with x-datadog-tracing-enabled=false (which
                     // would either leak on header reuse or pre-send exceptions, or race with BeginGetRequestStream's
                     // async callback if removed in OnMethodEnd).
-                    var suppressionScope = HttpMessageHandlerCommon.PushSuppressionScope(
-                        request,
-                        headerName,
-                        headerValue,
-                        ownedUnbufferedState);
+                    var suppressionScope = HttpMessageHandlerCommon.PushSuppressionScope(request, ownedUnbufferedState);
                     return new CallTargetState(scope: null, state: suppressionScope);
                 }
             }
@@ -115,20 +106,19 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
         public static bool TryInjectHeaders<TTarget>(TTarget instance)
         {
 #if NET6_0_OR_GREATER
-            return instance is HttpWebRequest request && TryInjectHeaders(request, isUnbuffered: false, out _, out _);
+            return instance is HttpWebRequest request && TryInjectHeaders(request, isUnbuffered: false, out _);
 #else
             return instance is HttpWebRequest request && TryInjectHeaders(request);
 #endif
         }
 
 #if NET6_0_OR_GREATER
-        private static bool TryInjectHeaders(HttpWebRequest request, bool isUnbuffered, out ulong injectedSpanId, out HeadersInjectedCache.UnbufferedRequestState ownedUnbufferedState)
+        private static bool TryInjectHeaders(HttpWebRequest request, bool isUnbuffered, out HeadersInjectedCache.UnbufferedRequestState ownedUnbufferedState)
 #else
         private static bool TryInjectHeaders(HttpWebRequest request)
 #endif
         {
 #if NET6_0_OR_GREATER
-            injectedSpanId = 0;
             ownedUnbufferedState = null;
 #endif
             if (IsTracingEnabled(request))
@@ -159,7 +149,6 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                         var context = new PropagationContext(span.Context, Baggage.Current);
                         tracer.TracerManager.SpanContextPropagator.Inject(context, request.Headers.Wrap());
 #if NET6_0_OR_GREATER
-                        injectedSpanId = span.SpanId;
                         if (isUnbuffered)
                         {
                             HeadersInjectedCache.TrySetUnbufferedRequest(request.Headers, span.StartTime, out ownedUnbufferedState);
@@ -265,56 +254,5 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
             string value = request.Headers[HttpHeaderNames.TracingEnabled];
             return !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
         }
-
-#if NET6_0_OR_GREATER
-        private static bool TryGetInjectedPropagationHeader(WebHeaderCollection headers, ulong spanId, out string headerName, out string headerValue)
-        {
-            if (headers[HttpHeaderNames.ParentId] is { Length: > 0 } parentId
-             && ulong.TryParse(parentId, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedParentId)
-             && parsedParentId == spanId)
-            {
-                headerName = HttpHeaderNames.ParentId;
-                headerValue = parentId;
-                return true;
-            }
-
-            if (headers[W3CTraceContextPropagator.TraceParentHeaderName] is { Length: >= 52 } traceParent
-             && traceParent[35] == '-'
-             && ulong.TryParse(traceParent.AsSpan(36, 16), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var parsedW3CSpanId)
-             && parsedW3CSpanId == spanId)
-            {
-                headerName = W3CTraceContextPropagator.TraceParentHeaderName;
-                headerValue = traceParent;
-                return true;
-            }
-
-            if (headers[B3MultipleHeaderContextPropagator.SpanId] is { Length: > 0 } b3SpanId
-             && ulong.TryParse(b3SpanId, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var parsedB3SpanId)
-             && parsedB3SpanId == spanId)
-            {
-                headerName = B3MultipleHeaderContextPropagator.SpanId;
-                headerValue = b3SpanId;
-                return true;
-            }
-
-            if (headers[B3SingleHeaderContextPropagator.B3] is { Length: >= 33 } b3)
-            {
-                var dashIndex = b3.IndexOf('-');
-                if ((dashIndex == 32 || dashIndex == 16)
-                 && b3.Length >= dashIndex + 17
-                 && ulong.TryParse(b3.AsSpan(dashIndex + 1, 16), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var parsedB3SingleSpanId)
-                 && parsedB3SingleSpanId == spanId)
-                {
-                    headerName = B3SingleHeaderContextPropagator.B3;
-                    headerValue = b3;
-                    return true;
-                }
-            }
-
-            headerName = null;
-            headerValue = null;
-            return false;
-        }
-#endif
     }
 }

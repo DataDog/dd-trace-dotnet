@@ -56,6 +56,7 @@ public class WebRequestV9IntegrationTests
         var beforeBegin = TraceClock.Instance.UtcNow;
         var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream);
         var afterBegin = TraceClock.Instance.UtcNow;
+        using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
 
         try
         {
@@ -64,17 +65,21 @@ public class WebRequestV9IntegrationTests
             request.Headers[HttpHeaderNames.ParentId].Should().NotBeNullOrEmpty();
             request.Headers[HttpHeaderNames.TracingEnabled].Should().BeNull();
 
-            // Simulate the underlying HttpClient.SendAsync running synchronously on the caller thread.
-            // Its span must be suppressed so no duplicate HttpMessageHandler span is emitted.
-            using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
-            using var handler = new SocketsHttpHandler();
-            var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
-                handler,
-                httpRequestMessage,
-                CancellationToken.None,
-                IntegrationId.HttpMessageHandler,
-                IntegrationId.HttpSocketsHandler);
-            httpClientState.Scope.Should().BeNull();
+#if NET9_0_OR_GREATER
+            // Simulate HttpWebRequest.SendRequest assigning _sendRequestMessage and synchronously invoking
+            // SocketsHttpHandler.SendAsync on the caller thread. That exact instance must be suppressed.
+            SetSendRequestMessage(request, httpRequestMessage);
+            using (var handler = new SocketsHttpHandler())
+            {
+                var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
+                    handler,
+                    httpRequestMessage,
+                    CancellationToken.None,
+                    IntegrationId.HttpMessageHandler,
+                    IntegrationId.HttpSocketsHandler);
+                httpClientState.Scope.Should().BeNull();
+            }
+#endif
 
             var injectedContext = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext
                 .Should()
@@ -131,14 +136,12 @@ public class WebRequestV9IntegrationTests
             InvokeGetRequestStreamEnd(request, useBeginGetRequestStream, exception: null, in beginState);
         }
 
-        // HttpMessageHandler tracing on the caller thread must be restored after OnMethodEnd
-        // (probe with a message matching the former scope's URI, method, and headers).
-        using (var postCallMessage = CreateCopiedHttpRequestMessage(request))
+        // After OnMethodEnd pops the scope, the exact same HttpRequestMessage must be traceable again.
         using (var postCallHandler = new SocketsHttpHandler())
         {
             var postCallState = HttpMessageHandlerCommon.OnMethodBegin(
                 postCallHandler,
-                postCallMessage,
+                httpRequestMessage,
                 CancellationToken.None,
                 IntegrationId.HttpMessageHandler,
                 IntegrationId.HttpSocketsHandler);
@@ -336,6 +339,7 @@ public class WebRequestV9IntegrationTests
         httpSpan.GetTag(Tags.InstrumentationName).Should().Be(expectedIntegration);
     }
 
+#if NET9_0_OR_GREATER
     [Theory]
     [CombinatorialData]
     public async Task UnbufferedRequestStream_PostDispatchException_RetainsUnbufferedStateSoEndGetResponseEmitsSpan(bool useBeginGetRequestStream)
@@ -352,12 +356,13 @@ public class WebRequestV9IntegrationTests
         {
             var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream);
             afterBegin = TraceClock.Instance.UtcNow;
+            using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
 
             try
             {
-                // Simulate the matching underlying HttpClient send being dispatched and suppressed
+                // Simulate HttpWebRequest.SendRequest dispatching its _sendRequestMessage and getting suppressed
                 // before GetRequestStream/BeginGetRequestStream throws.
-                using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
+                SetSendRequestMessage(request, httpRequestMessage);
                 using var handler = new SocketsHttpHandler();
                 var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
                     handler,
@@ -376,14 +381,13 @@ public class WebRequestV9IntegrationTests
                     in beginState);
             }
 
-            // Suppression on the caller thread must be restored even after an exception
-            // (probe with a request matching the former scope's URI, method, and headers).
-            using (var postErrorMessage = CreateCopiedHttpRequestMessage(request))
+            // Suppression on the caller thread must be restored after OnMethodEnd even on exception
+            // (probe with the exact same HttpRequestMessage instance that was previously suppressed).
             using (var postErrorHandler = new SocketsHttpHandler())
             {
                 var postErrorState = HttpMessageHandlerCommon.OnMethodBegin(
                     postErrorHandler,
-                    postErrorMessage,
+                    httpRequestMessage,
                     CancellationToken.None,
                     IntegrationId.HttpMessageHandler,
                     IntegrationId.HttpSocketsHandler);
@@ -432,16 +436,17 @@ public class WebRequestV9IntegrationTests
         using (tracer.StartActiveInternal("parent"))
         {
             var outerState = InvokeGetRequestStreamBegin(outerRequest, useBeginGetRequestStream);
+            using var outerHttpMessage = CreateCopiedHttpRequestMessage(outerRequest);
             try
             {
-                // 1. Same-thread unrelated HttpClient request to a different URI (e.g. from an EventListener)
-                //    must NOT be suppressed.
-                using (var differentUriMessage = new HttpRequestMessage(HttpMethod.Post, new Uri("http://localhost:8080/api/unrelated")))
+                // 1. Before _sendRequestMessage is set (null), even a separate HttpRequestMessage with
+                //    identical URI, method, and copied propagation headers must NOT be suppressed.
+                using (var beforeSendCopiedMessage = CreateCopiedHttpRequestMessage(outerRequest))
                 using (var handler = new SocketsHttpHandler())
                 {
                     var state = HttpMessageHandlerCommon.OnMethodBegin(
                         handler,
-                        differentUriMessage,
+                        beforeSendCopiedMessage,
                         CancellationToken.None,
                         IntegrationId.HttpMessageHandler,
                         IntegrationId.HttpSocketsHandler);
@@ -449,14 +454,17 @@ public class WebRequestV9IntegrationTests
                     scope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.HttpMessageHandler));
                 }
 
-                // 2. Same-thread unrelated HttpClient request to the EXACT same URI and method, without
-                //    the matching injected propagation header, must NOT be suppressed.
-                using (var sameUriUnrelatedMessage = new HttpRequestMessage(HttpMethod.Post, RequestUri))
+                // Assign _sendRequestMessage for the outer request.
+                SetSendRequestMessage(outerRequest, outerHttpMessage);
+
+                // 2. While _sendRequestMessage is set, a separate HttpRequestMessage with identical URI,
+                //    method, and copied propagation headers must STILL NOT be suppressed.
+                using (var afterSendCopiedMessage = CreateCopiedHttpRequestMessage(outerRequest))
                 using (var handler = new SocketsHttpHandler())
                 {
                     var state = HttpMessageHandlerCommon.OnMethodBegin(
                         handler,
-                        sameUriUnrelatedMessage,
+                        afterSendCopiedMessage,
                         CancellationToken.None,
                         IntegrationId.HttpMessageHandler,
                         IntegrationId.HttpSocketsHandler);
@@ -465,11 +473,12 @@ public class WebRequestV9IntegrationTests
                 }
 
                 // 3. Nested/reentrant unbuffered HttpWebRequest on the same thread suppresses its own
-                //    matching send without interfering with the outer request's suppression scope.
+                //    exact _sendRequestMessage without interfering with the outer request's suppression scope.
                 var innerState = InvokeGetRequestStreamBegin(innerRequest, useBeginGetRequestStream);
+                using var innerHttpMessage = CreateCopiedHttpRequestMessage(innerRequest);
                 try
                 {
-                    using var innerHttpMessage = CreateCopiedHttpRequestMessage(innerRequest);
+                    SetSendRequestMessage(innerRequest, innerHttpMessage);
                     using var innerHandler = new SocketsHttpHandler();
                     var innerHttpState = HttpMessageHandlerCommon.OnMethodBegin(
                         innerHandler,
@@ -484,8 +493,7 @@ public class WebRequestV9IntegrationTests
                     InvokeGetRequestStreamEnd(innerRequest, useBeginGetRequestStream, exception: null, in innerState);
                 }
 
-                // 4. The outer request's own underlying HttpClient send MUST still be suppressed.
-                using (var outerHttpMessage = CreateCopiedHttpRequestMessage(outerRequest))
+                // 4. The outer request's own _sendRequestMessage MUST still be suppressed.
                 using (var outerHandler = new SocketsHttpHandler())
                 {
                     var outerHttpState = HttpMessageHandlerCommon.OnMethodBegin(
@@ -501,13 +509,27 @@ public class WebRequestV9IntegrationTests
             {
                 InvokeGetRequestStreamEnd(outerRequest, useBeginGetRequestStream, exception: null, in outerState);
             }
+
+            // 5. After the outer scope pops, outerHttpMessage must be traceable again.
+            using (var postPopHandler = new SocketsHttpHandler())
+            {
+                var postPopState = HttpMessageHandlerCommon.OnMethodBegin(
+                    postPopHandler,
+                    outerHttpMessage,
+                    CancellationToken.None,
+                    IntegrationId.HttpMessageHandler,
+                    IntegrationId.HttpSocketsHandler);
+                using var scope = postPopState.Scope.Should().BeOfType<Scope>().Subject;
+                scope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.HttpMessageHandler));
+            }
         }
 
-        // Only the two unrelated same-thread HttpClient requests should have emitted HttpMessageHandler spans.
+        // The two separate copied-header requests and the post-pop probe should emit HttpMessageHandler spans.
         writer.Spans.Where(s => s.GetTag(Tags.InstrumentationName) == nameof(IntegrationId.HttpMessageHandler))
             .Should()
-            .HaveCount(2);
+            .HaveCount(3);
     }
+#endif
 
     [Theory]
     [CombinatorialData]
@@ -536,7 +558,9 @@ public class WebRequestV9IntegrationTests
                     .BeOfType<SpanContext>()
                     .Subject;
 
+#if NET9_0_OR_GREATER
                 using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
+                SetSendRequestMessage(request, httpRequestMessage);
                 using var handler = new SocketsHttpHandler();
                 var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
                     handler,
@@ -545,6 +569,7 @@ public class WebRequestV9IntegrationTests
                     IntegrationId.HttpMessageHandler,
                     IntegrationId.HttpSocketsHandler);
                 httpClientState.Scope.Should().BeNull();
+#endif
             }
             finally
             {
@@ -593,75 +618,13 @@ public class WebRequestV9IntegrationTests
     }
 
     [Theory]
-    [InlineData(ContextPropagationHeaderStyle.Datadog, HttpHeaderNames.ParentId)]
-    [InlineData(ContextPropagationHeaderStyle.W3CTraceContext, W3CTraceContextPropagator.TraceParentHeaderName)]
-    [InlineData(ContextPropagationHeaderStyle.B3MultipleHeaders, B3MultipleHeaderContextPropagator.SpanId)]
-    [InlineData(ContextPropagationHeaderStyle.B3SingleHeader, B3SingleHeaderContextPropagator.B3)]
-    public async Task UnbufferedRequestStream_TracePropagationStyles_ScopeSuppressionToMatchingRequest(
-        string propagationStyle,
-        string expectedHeaderName)
-    {
-        var settings = new TracerSettings(new NameValueConfigurationSource(new NameValueCollection
-        {
-            { ConfigurationKeys.PropagationStyleInject, propagationStyle },
-        }));
-
-        var writer = new CapturingAgentWriter();
-        await using var tracer = TracerHelper.Create(settings, agentWriter: writer);
-        TracerRestorerAttribute.SetTracer(tracer);
-
-        var request = CreateHttpWebRequest(allowWriteStreamBuffering: false);
-
-        using (tracer.StartActiveInternal("parent"))
-        {
-            var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream: true);
-            try
-            {
-                request.Headers[expectedHeaderName].Should().NotBeNullOrEmpty();
-
-                // Same-URI unrelated HttpClient POST without matching propagation header must NOT be suppressed.
-                using (var unrelatedMessage = new HttpRequestMessage(HttpMethod.Post, RequestUri))
-                using (var handler = new SocketsHttpHandler())
-                {
-                    var unrelatedState = HttpMessageHandlerCommon.OnMethodBegin(
-                        handler,
-                        unrelatedMessage,
-                        CancellationToken.None,
-                        IntegrationId.HttpMessageHandler,
-                        IntegrationId.HttpSocketsHandler);
-                    using (unrelatedState.Scope.Should().BeOfType<Scope>().Subject)
-                    {
-                    }
-                }
-
-                // Matching copied HttpRequestMessage MUST be suppressed.
-                using (var matchingMessage = CreateCopiedHttpRequestMessage(request))
-                using (var handler = new SocketsHttpHandler())
-                {
-                    var matchingState = HttpMessageHandlerCommon.OnMethodBegin(
-                        handler,
-                        matchingMessage,
-                        CancellationToken.None,
-                        IntegrationId.HttpMessageHandler,
-                        IntegrationId.HttpSocketsHandler);
-                    matchingState.Scope.Should().BeNull();
-                }
-            }
-            finally
-            {
-                InvokeGetRequestStreamEnd(request, useBeginGetRequestStream: true, exception: null, in beginState);
-            }
-        }
-
-        writer.Spans.Where(s => s.GetTag(Tags.InstrumentationName) == nameof(IntegrationId.HttpMessageHandler))
-            .Should()
-            .ContainSingle();
-    }
-
-    [Theory]
+    [InlineData(ContextPropagationHeaderStyle.Datadog)]
+    [InlineData(ContextPropagationHeaderStyle.W3CTraceContext)]
+    [InlineData(ContextPropagationHeaderStyle.B3MultipleHeaders)]
+    [InlineData(ContextPropagationHeaderStyle.B3SingleHeader)]
     [InlineData(ContextPropagationHeaderStyle.W3CBaggage)]
     [InlineData("none")]
-    public async Task UnbufferedRequestStream_NoTraceHeaderPropagation_NeverFallsBackToUriAndMethodAlone(string propagationStyle)
+    public async Task UnbufferedRequestStream_WhenSendRequestMessageUnset_SeparateMessageWithCopiedHeadersRemainsTraceable(string propagationStyle)
     {
         var settings = new TracerSettings(new NameValueConfigurationSource(new NameValueCollection
         {
@@ -679,23 +642,18 @@ public class WebRequestV9IntegrationTests
             var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream: true);
             try
             {
-                request.Headers[HttpHeaderNames.ParentId].Should().BeNull();
-                request.Headers[W3CTraceContextPropagator.TraceParentHeaderName].Should().BeNull();
-
-                // Same-URI, same-method unrelated HttpClient POST must NOT be suppressed even when no trace
-                // propagation header was injected.
-                using (var unrelatedMessage = new HttpRequestMessage(HttpMethod.Post, RequestUri))
-                using (var handler = new SocketsHttpHandler())
-                {
-                    var unrelatedState = HttpMessageHandlerCommon.OnMethodBegin(
-                        handler,
-                        unrelatedMessage,
-                        CancellationToken.None,
-                        IntegrationId.HttpMessageHandler,
-                        IntegrationId.HttpSocketsHandler);
-                    using var scope = unrelatedState.Scope.Should().BeOfType<Scope>().Subject;
-                    scope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.HttpMessageHandler));
-                }
+                // When _sendRequestMessage is null (or absent pre-.NET 9), suppression must be declined
+                // even for a separate HttpRequestMessage carrying identical URI, method, and copied headers.
+                using var separateCopiedMessage = CreateCopiedHttpRequestMessage(request);
+                using var handler = new SocketsHttpHandler();
+                var state = HttpMessageHandlerCommon.OnMethodBegin(
+                    handler,
+                    separateCopiedMessage,
+                    CancellationToken.None,
+                    IntegrationId.HttpMessageHandler,
+                    IntegrationId.HttpSocketsHandler);
+                using var scope = state.Scope.Should().BeOfType<Scope>().Subject;
+                scope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.HttpMessageHandler));
             }
             finally
             {
@@ -710,9 +668,13 @@ public class WebRequestV9IntegrationTests
 
 #if NET9_0_OR_GREATER
     [Theory]
+    [InlineData(ContextPropagationHeaderStyle.Datadog)]
+    [InlineData(ContextPropagationHeaderStyle.W3CTraceContext)]
+    [InlineData(ContextPropagationHeaderStyle.B3MultipleHeaders)]
+    [InlineData(ContextPropagationHeaderStyle.B3SingleHeader)]
     [InlineData(ContextPropagationHeaderStyle.W3CBaggage)]
     [InlineData("none")]
-    public async Task UnbufferedRequestStream_NoTraceHeaderPropagation_MatchesSendRequestMessageByIdentity(string propagationStyle)
+    public async Task UnbufferedRequestStream_AllPropagationStyles_SuppressOnlyExactSendRequestMessageInstance(string propagationStyle)
     {
         var settings = new TracerSettings(new NameValueConfigurationSource(new NameValueCollection
         {
@@ -727,23 +689,16 @@ public class WebRequestV9IntegrationTests
 
         using (tracer.StartActiveInternal("parent"))
         {
-            var sendRequestMessageField = typeof(HttpWebRequest)
-                .GetField("_sendRequestMessage", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Should()
-                .BeAssignableTo<FieldInfo>()
-                .Subject;
-
+            var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream: true);
             using var actualSendMessage = CreateCopiedHttpRequestMessage(request);
             using var clonedMessage = CreateCopiedHttpRequestMessage(request);
-
-            var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream: true);
             try
             {
-                // When HttpWebRequest has assigned _sendRequestMessage on .NET 9+, that exact HttpRequestMessage
-                // is suppressed by identity while a second HttpRequestMessage with identical URI/method/headers is not.
-                sendRequestMessageField.SetValue(request, actualSendMessage);
+                SetSendRequestMessage(request, actualSendMessage);
 
                 using var handler = new SocketsHttpHandler();
+
+                // Exact _sendRequestMessage instance IS suppressed while the scope is active.
                 var actualState = HttpMessageHandlerCommon.OnMethodBegin(
                     handler,
                     actualSendMessage,
@@ -752,6 +707,7 @@ public class WebRequestV9IntegrationTests
                     IntegrationId.HttpSocketsHandler);
                 actualState.Scope.Should().BeNull();
 
+                // Separate HttpRequestMessage with identical URI, method, and copied headers remains traceable.
                 var clonedState = HttpMessageHandlerCommon.OnMethodBegin(
                     handler,
                     clonedMessage,
@@ -766,7 +722,7 @@ public class WebRequestV9IntegrationTests
                 InvokeGetRequestStreamEnd(request, useBeginGetRequestStream: true, exception: null, in beginState);
             }
 
-            // After OnMethodEnd pops the scope, the exact same HttpRequestMessage must no longer be suppressed.
+            // After OnMethodEnd pops the scope, the exact same HttpRequestMessage is traceable again.
             using (var postPopHandler = new SocketsHttpHandler())
             {
                 var postPopState = HttpMessageHandlerCommon.OnMethodBegin(
@@ -923,6 +879,9 @@ public class WebRequestV9IntegrationTests
             HeadersInjectedCache.TryGetInjectedHeaders(request.Headers).Should().BeFalse();
 
             using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
+#if NET9_0_OR_GREATER
+            SetSendRequestMessage(request, httpRequestMessage);
+#endif
             using var handler = new SocketsHttpHandler();
             var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
                 handler,
@@ -938,6 +897,18 @@ public class WebRequestV9IntegrationTests
             HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodEnd(request, returnValue: null, exception: null, in beginState);
         }
     }
+
+#if NET9_0_OR_GREATER
+    private static void SetSendRequestMessage(HttpWebRequest request, HttpRequestMessage message)
+    {
+        var sendRequestMessageField = typeof(HttpWebRequest)
+            .GetField("_sendRequestMessage", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Should()
+            .BeAssignableTo<FieldInfo>()
+            .Subject;
+        sendRequestMessageField.SetValue(request, message);
+    }
+#endif
 
     private static CallTargetState InvokeGetRequestStreamBegin(HttpWebRequest request, bool useBeginGetRequestStream)
         => useBeginGetRequestStream

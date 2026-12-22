@@ -29,25 +29,12 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
     internal static class HttpMessageHandlerCommon
     {
 #if NET6_0_OR_GREATER
-        private const string RequestStreamContentTypeName = "System.Net.RequestStreamContent";
-
         [ThreadStatic]
         private static SuppressionScope _currentSuppressionScope;
 
-        internal static SuppressionScope PushSuppressionScope(
-            HttpWebRequest request,
-            string propagationHeaderName,
-            string propagationHeaderValue,
-            object ownerState)
+        internal static SuppressionScope PushSuppressionScope(HttpWebRequest request, object ownerState)
         {
-            var scope = new SuppressionScope(
-                request,
-                request.RequestUri,
-                request.Method,
-                propagationHeaderName,
-                propagationHeaderValue,
-                ownerState,
-                previous: _currentSuppressionScope);
+            var scope = new SuppressionScope(request, ownerState, previous: _currentSuppressionScope);
             _currentSuppressionScope = scope;
             return scope;
         }
@@ -298,25 +285,10 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
         internal sealed class SuppressionScope
         {
             private readonly HttpWebRequest _request;
-            private readonly Uri _requestUri;
-            private readonly string _httpMethod;
-            private readonly string _propagationHeaderName;
-            private readonly string _propagationHeaderValue;
 
-            public SuppressionScope(
-                HttpWebRequest request,
-                Uri requestUri,
-                string httpMethod,
-                string propagationHeaderName,
-                string propagationHeaderValue,
-                object ownerState,
-                SuppressionScope previous)
+            public SuppressionScope(HttpWebRequest request, object ownerState, SuppressionScope previous)
             {
                 _request = request;
-                _requestUri = requestUri;
-                _httpMethod = httpMethod;
-                _propagationHeaderName = propagationHeaderName;
-                _propagationHeaderValue = propagationHeaderValue;
                 OwnerState = ownerState;
                 Previous = previous;
             }
@@ -329,58 +301,13 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
 
             public bool Matches(HttpRequestMessage requestMessage)
             {
-                // Prefer exact object identity with HttpWebRequest._sendRequestMessage when available
-                // on .NET 9+, which distinguishes this send from any unrelated same-thread HttpClient call
-                // regardless of propagation header configuration or copied headers.
-                if (_request is not null
-                 && _request.TryDuckCast<HttpWebRequestSendMessageStruct>(out var sendMessage)
-                 && sendMessage.SendRequestMessage is not null)
-                {
-                    return ReferenceEquals(requestMessage, sendMessage.SendRequestMessage);
-                }
-
-                if (!Equals(requestMessage.RequestUri, _requestUri)
-                 || !string.Equals(requestMessage.Method?.Method, _httpMethod, StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
-
-                if (_propagationHeaderName is not null)
-                {
-                    if (!requestMessage.Headers.TryGetValues(_propagationHeaderName, out var values))
-                    {
-                        return false;
-                    }
-
-                    if (values is string[] arrayValues)
-                    {
-                        for (var i = 0; i < arrayValues.Length; i++)
-                        {
-                            if (string.Equals(arrayValues[i], _propagationHeaderValue, StringComparison.Ordinal))
-                            {
-                                return true;
-                            }
-                        }
-
-                        return false;
-                    }
-
-                    foreach (var value in values)
-                    {
-                        if (string.Equals(value, _propagationHeaderValue, StringComparison.Ordinal))
-                        {
-                            return true;
-                        }
-                    }
-
-                    return false;
-                }
-
-                // Never fall back to URI + method alone (e.g. under baggage-only or disabled trace propagation):
-                // require HttpWebRequest's internal RequestStreamContent type as a discriminator.
-                return requestMessage.Content?.GetType() is { } contentType
-                    && contentType.Assembly == typeof(HttpWebRequest).Assembly
-                    && string.Equals(contentType.FullName, RequestStreamContentTypeName, StringComparison.Ordinal);
+                // Require exact object identity with HttpWebRequest._sendRequestMessage on .NET 9+,
+                // distinguishing this send from any unrelated same-thread HttpClient call regardless
+                // of propagation header configuration or copied headers.
+                return _request is not null
+                    && _request.TryDuckCast<HttpWebRequestSendMessageStruct>(out var sendMessage)
+                    && sendMessage.SendRequestMessage is not null
+                    && ReferenceEquals(requestMessage, sendMessage.SendRequestMessage);
             }
         }
 
