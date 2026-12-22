@@ -4,7 +4,7 @@
 
     <RunAnalyzersDuringBuild>true</RunAnalyzersDuringBuild>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <NoWarn>NU1608;NU1510</NoWarn>
+    <NoWarn>$(NoWarn);NU1608;NU1510</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

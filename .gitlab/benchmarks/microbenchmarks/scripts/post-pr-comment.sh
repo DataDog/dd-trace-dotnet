@@ -89,7 +89,10 @@ fi
 export SIGNIFICANT_IMPACT_THRESHOLD
 
 echo "Comparing benchmark results..."
+# Improvement/regression PR comments cover allocated_mem only.
+# execution_time and throughput are covered by "Execution-Time Benchmarks Report" comments.
 benchmark_analyzer compare pairwise \
+    --metrics='["allocated_mem"]' \
     --baseline='{"baseline_or_candidate":"baseline"}' \
     --candidate='{"baseline_or_candidate":"candidate"}' \
     --format='md-nodejs' \

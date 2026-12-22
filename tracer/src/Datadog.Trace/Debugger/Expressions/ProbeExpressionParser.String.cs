@@ -21,7 +21,7 @@ internal partial class ProbeExpressionParser<T>
         budget.ThrowIfExceeded();
         try
         {
-            return Regex.IsMatch(source, pattern, RegexOptions.None, budget.GetRemainingTimeout());
+            return Regex.IsMatch(source, pattern, RegexOptions.None, budget.GetRegexMatchTimeout());
         }
         catch (RegexMatchTimeoutException ex)
         {

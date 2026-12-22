@@ -20,7 +20,6 @@
 #include "IDebugInfoStore.h"
 #include "IExporter.h"
 #include "IFrameStore.h"
-#include "IMetricsSender.h"
 #include "ISamplesProvider.h"
 #include "ISsiManager.h"
 #include "WallTimeProvider.h"
@@ -242,6 +241,15 @@ public:
     // Not interchangeable with !IsProfilerStarted() - see ISsiManager::IsProfilingPermanentlyDisabled().
     bool IsProfilingPermanentlyDisabled() const { return _pSsiManager->IsProfilingPermanentlyDisabled(); }
 
+    static bool ShouldDisableSignalProfiling(
+        const IConfiguration* configuration,
+        const IRuntimeInfo* runtimeInfo,
+        const shared::WSTRING& nativeThreadName,
+        bool isLinuxArm64)
+    {
+        return isLinuxArm64 && configuration != nullptr && (configuration->IsCpuProfilingEnabled() || configuration->IsWallTimeProfilingEnabled()) && runtimeInfo != nullptr && !runtimeInfo->IsDotnetFramework() && runtimeInfo->GetMajorVersion() == 8 && nativeThreadName == WStr(".NET Finalizer");
+    }
+
 private :
     static CorProfilerCallback* _this;
     std::string _runtimeDescription;
@@ -257,7 +265,6 @@ private :
     EVENTPIPE_SESSION _session{0};
     std::mutex _eventPipeLifetimeMutex; // serializes EventPipe session stop (delayed start failure vs. shutdown)
     inline static bool _isNet46OrGreater = false;
-    std::shared_ptr<IMetricsSender> _metricsSender;
     std::atomic<bool> _isInitialized{false}; // pay attention to keeping ProfilerEngineStatus::IsProfilerEngiveActive in sync with this!
 
     // Synchronizes access to the services below, and the engine lifetime flag.

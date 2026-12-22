@@ -94,6 +94,17 @@ public:
     int StartCount = 0;
 };
 
+class CountingGCSuspensionsListener : public IGCSuspensionsListener
+{
+public:
+    void OnSuspension(std::chrono::nanoseconds, int32_t, uint32_t, std::chrono::nanoseconds) override
+    {
+        SuspensionCount++;
+    }
+
+    int SuspensionCount = 0;
+};
+
 TEST(ClrEventsParserTest, ContentionStopV1)
 {
     testing::NiceMock<MockConfiguration> mockConfiguration;
@@ -246,4 +257,19 @@ TEST(ClrEventsParserTest, GcLifecycleEventIsNotProcessedWhenConfigured)
     parser.ParseEvent(42ns, 2, KEYWORD_GC, EVENT_GC_START, sizeof(payload), reinterpret_cast<LPCBYTE>(&payload));
 
     ASSERT_EQ(listener.StartCount, 0);
+}
+
+TEST(ClrEventsParserTest, NoSuspensionWhenGCSuspendEEBeginIsMissed)
+{
+    testing::NiceMock<MockConfiguration> mockConfiguration;
+    auto suspensionsListener = CountingGCSuspensionsListener{};
+    auto parser = ClrEventsParser(nullptr, nullptr, &suspensionsListener, &mockConfiguration, nullptr);
+
+    GCStartPayload payload{1, 0, GCReason::AllocSmall, GCType::NonConcurrentGC};
+    parser.ParseEvent(42ns, 2, KEYWORD_GC, EVENT_GC_START, sizeof(payload), reinterpret_cast<LPCBYTE>(&payload));
+
+    // no GCSuspendEEBegin event before GCRestartEEEnd
+    parser.ParseEvent(84ns, 2, KEYWORD_GC, EVENT_GC_RESTART_EE_END, 0, nullptr);
+
+    ASSERT_EQ(suspensionsListener.SuspensionCount, 0);
 }

@@ -57,4 +57,6 @@ public static class RootCategoryHelper
 
         return string.Join(", ", ordered);
     }
+
+    internal static bool IsValidCategory(string categoryCode) => CategoryNames.ContainsKey(categoryCode);
 }

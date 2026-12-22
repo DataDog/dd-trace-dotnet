@@ -4,8 +4,11 @@
 #include "gtest/gtest.h"
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
-#include <unordered_map>
+#include <sstream>
+#include <string>
+#include <variant>
 #include <vector>
 
 #include "AppDomainStoreHelper.h"
@@ -22,75 +25,144 @@
 #include "RawWallTimeSample.h"
 #include "RuntimeIdStoreHelper.h"
 #include "SampleValueTypeProvider.h"
-#include "ThreadsCpuManagerHelper.h"
+#include "ScopedSampleValuesCount.h"
 #include "WallTimeProvider.h"
 
 #include "shared/src/native-src/dd_memory_resource.hpp"
 
 using namespace std::chrono_literals;
 
-CallstackProvider callstackProvider(MemoryResourceManager::GetDefault());
-
-RawWallTimeSample GetWallTimeRawSample(
-    std::chrono::nanoseconds timeStamp,
-    std::chrono::nanoseconds duration,
-    AppDomainID appDomainId,
-    std::uint64_t traceId,
-    std::uint64_t spanId,
-    size_t frameCount)
+namespace {
+class ProviderTest : public ::testing::Test
 {
-    RawWallTimeSample raw;
-    raw.Timestamp = timeStamp;
-    raw.Duration = duration;
-    raw.AppDomainId = appDomainId;
-    raw.LocalRootSpanId = traceId;
-    raw.SpanId = spanId;
-
-    raw.Stack = callstackProvider.Get();
-    for (size_t i = 0; i < frameCount; i++)
+protected:
+    RawWallTimeSample GetWallTimeRawSample(
+        std::chrono::nanoseconds timeStamp,
+        std::chrono::nanoseconds duration,
+        AppDomainID appDomainId,
+        std::uint64_t traceId,
+        std::uint64_t spanId,
+        size_t frameCount)
     {
-        raw.Stack.Add(i + 1); // instruction pointers start at 1 (convention in this test)
+        RawWallTimeSample raw;
+        raw.Timestamp = timeStamp;
+        raw.Duration = duration;
+        raw.AppDomainId = appDomainId;
+        raw.LocalRootSpanId = traceId;
+        raw.SpanId = spanId;
+        raw.Stack = CreateCallstack(frameCount);
+        raw.ThreadInfo = nullptr;
+
+        return raw;
     }
 
-    // skip thread info resolution
-    raw.ThreadInfo = nullptr;
-
-    return raw;
-}
-
-RawCpuSample GetRawCpuSample(
-    std::chrono::nanoseconds timeStamp,
-    std::chrono::nanoseconds duration,
-    AppDomainID appDomainId,
-    std::uint64_t traceId,
-    std::uint64_t spanId,
-    size_t frameCount)
-{
-    RawCpuSample raw;
-    raw.Timestamp = timeStamp;
-    raw.Duration = duration; // in milliseconds
-    raw.AppDomainId = appDomainId;
-    raw.LocalRootSpanId = traceId;
-    raw.SpanId = spanId;
-
-    raw.Stack = callstackProvider.Get();
-    for (size_t i = 0; i < frameCount; i++)
+    RawCpuSample GetRawCpuSample(
+        std::chrono::nanoseconds timeStamp,
+        std::chrono::nanoseconds duration,
+        AppDomainID appDomainId,
+        std::uint64_t traceId,
+        std::uint64_t spanId,
+        size_t frameCount)
     {
-        raw.Stack.Add(i + 1); // instruction pointers start at 1 (convention in this test)
+        RawCpuSample raw;
+        raw.Timestamp = timeStamp;
+        raw.Duration = duration;
+        raw.AppDomainId = appDomainId;
+        raw.LocalRootSpanId = traceId;
+        raw.SpanId = spanId;
+        raw.Stack = CreateCallstack(frameCount);
+        raw.ThreadInfo = nullptr;
+
+        return raw;
     }
 
-    // skip thread info resolution
-    raw.ThreadInfo = nullptr;
+    static void AssertSampleLabels(
+        Sample const& sample,
+        std::int64_t expectedPid,
+        std::string const& expectedAppDomainName)
+    {
+        for (auto const& label : sample.GetLabels())
+        {
+            std::visit(
+                LabelsVisitor{
+                    [expectedPid](NumericLabel const& numericLabel) {
+                        auto const& [name, value] = numericLabel;
+                        if (name == Sample::ProcessIdLabel)
+                        {
+                            ASSERT_EQ(expectedPid, value);
+                        }
+                        else
+                        {
+                            FAIL() << name;
+                        }
+                    },
+                    [&expectedAppDomainName](StringLabel const& stringLabel) {
+                        auto const& [name, value] = stringLabel;
+                        if (name == Sample::AppDomainNameLabel)
+                        {
+                            ASSERT_EQ(expectedAppDomainName, value);
+                        }
+                        else if ((name == Sample::ThreadIdLabel) || (name == Sample::ThreadNameLabel))
+                        {
+                            // can't test thread info
+                        }
+                        else
+                        {
+                            FAIL() << name;
+                        }
+                    },
+                },
+                label);
+        }
+    }
 
-    return raw;
-}
+    static void AssertSampleFrames(
+        Sample const& sample,
+        std::vector<std::string> const& expectedModules,
+        std::vector<std::string> const& expectedFrames)
+    {
+        auto const& frames = sample.GetCallstack();
+        ASSERT_LE(frames.size(), expectedModules.size());
+        ASSERT_LE(frames.size(), expectedFrames.size());
 
-TEST(WallTimeProviderTest, CheckNoMissingSample)
+        for (size_t currentFrame = 0; currentFrame < frames.size(); currentFrame++)
+        {
+            ASSERT_EQ(expectedModules[currentFrame], frames[currentFrame].ModuleName);
+            ASSERT_EQ(expectedFrames[currentFrame], frames[currentFrame].Frame);
+        }
+    }
+
+private:
+    Callstack CreateCallstack(size_t frameCount)
+    {
+        auto stack = _callstackProvider.Get();
+        for (size_t i = 0; i < frameCount; i++)
+        {
+            stack.Add(i + 1); // instruction pointers start at 1 (convention in this test)
+        }
+
+        return stack;
+    }
+
+    CallstackProvider _callstackProvider{MemoryResourceManager::GetDefault()};
+};
+
+class WallTimeProviderTest : public ProviderTest
 {
+};
+
+class CpuTimeProviderTest : public ProviderTest
+{
+};
+} // namespace
+
+TEST_F(WallTimeProviderTest, CheckNoMissingSample)
+{
+    ScopedSampleValuesCount valuesCount(1);
+
     // collect samples and check none are missing on the provider side (just count)
     auto frameStore = FrameStoreHelper(true, "Frame", 1);
     auto appDomainStore = AppDomainStoreHelper(2);
-    auto threadscpuManager = ThreadsCpuManagerHelper();
     auto valueTypeProvider = SampleValueTypeProvider();
     testing::NiceMock<MockRuntimeIdStore> runtimeIdStore;
 
@@ -99,7 +171,6 @@ TEST(WallTimeProviderTest, CheckNoMissingSample)
 
     RawSampleTransformer rawSampleTransformer{&frameStore, &appDomainStore, &runtimeIdStore};
     WallTimeProvider provider(valueTypeProvider, &rawSampleTransformer, shared::pmr::get_default_resource());
-    Sample::ValuesCount = 1;
     provider.Start();
 
     // check the number of samples: 3 here
@@ -113,13 +184,14 @@ TEST(WallTimeProviderTest, CheckNoMissingSample)
     provider.Stop();
 }
 
-TEST(WallTimeProviderTest, CheckAppDomainInfoAndRuntimeId)
+TEST_F(WallTimeProviderTest, CheckAppDomainInfoAndRuntimeId)
 {
+    ScopedSampleValuesCount valuesCount(1);
+
     // add samples and check their appdomain, and pid labels
     // Note: thread labels cannot be checked because ThreadInfo is nullptr
     auto frameStore = FrameStoreHelper(true, "Frame", 1);
     auto appDomainStore = AppDomainStoreHelper(2);
-    auto threadscpuManager = ThreadsCpuManagerHelper();
     auto valueTypeProvider = SampleValueTypeProvider();
     testing::NiceMock<MockRuntimeIdStore> runtimeIdStore;
 
@@ -131,7 +203,6 @@ TEST(WallTimeProviderTest, CheckAppDomainInfoAndRuntimeId)
 
     RawSampleTransformer rawSampleTransformer{&frameStore, &appDomainStore, &runtimeIdStore};
     WallTimeProvider provider(valueTypeProvider, &rawSampleTransformer, shared::pmr::get_default_resource());
-    Sample::ValuesCount = 1;
     provider.Start();
 
     std::vector<size_t> expectedAppDomainId{1, 2, 2, 1};
@@ -141,16 +212,13 @@ TEST(WallTimeProviderTest, CheckAppDomainInfoAndRuntimeId)
     provider.Add(GetWallTimeRawSample(0ns, 0ns, static_cast<AppDomainID>(expectedAppDomainId[2]), 0, 0, 3));
     provider.Add(GetWallTimeRawSample(0ns, 0ns, static_cast<AppDomainID>(expectedAppDomainId[3]), 0, 0, 4));
 
-    // wait for the provider to collect raw samples
-    std::this_thread::sleep_for(200ms);
-
     auto samples = provider.GetSamples();
     provider.Stop();
 
     size_t currentSample = 0;
     auto sample = std::make_shared<Sample>(0ns, std::string_view{}, 10);
 
-    auto expectedPid = OpSysTools::GetProcId();
+    std::int64_t expectedPid = OpSysTools::GetProcId();
     while (samples->MoveNext(sample))
     {
         const auto& currentRuntimeId = sample->GetRuntimeId();
@@ -167,52 +235,21 @@ TEST(WallTimeProviderTest, CheckAppDomainInfoAndRuntimeId)
         builder << "AD_" << expectedAppDomainId[currentSample];
         std::string expectedAppDomainName(builder.str());
 
-        auto labels = sample->GetLabels();
-        for (auto const& label : labels)
-        {
-            std::visit(LabelsVisitor{
-                [expectedPid](NumericLabel const& label){
-                    auto const& [name, value] = label;
-                    if(name == Sample::ProcessIdLabel)
-                    {
-                        ASSERT_EQ(expectedPid, value);
-                    }
-                    else
-                    {
-                        ASSERT_TRUE(false) << label.first;
-                    }
-                },
-                [expectedAppDomainName](StringLabel const& label) {
-                    auto const& [name, value] = label;
-                    if (name == Sample::AppDomainNameLabel)
-                    {
-                        ASSERT_EQ(expectedAppDomainName, value);
-                    }
-                    else if (
-                        (name == Sample::ThreadIdLabel) ||
-                        (name == Sample::ThreadNameLabel))
-                    {
-                        // can't test thread info
-                    }
-                    else
-                    {
-                        // unknown label
-                        ASSERT_TRUE(false);
-                    }
-                }, 
-            }, label);
-        }
+        ASSERT_NO_FATAL_FAILURE(AssertSampleLabels(*sample, expectedPid, expectedAppDomainName));
 
         currentSample++;
     }
+
+    ASSERT_EQ(expectedAppDomainId.size(), currentSample);
 }
 
-TEST(WallTimeProviderTest, CheckFrames)
+TEST_F(WallTimeProviderTest, CheckFrames)
 {
+    ScopedSampleValuesCount valuesCount(1);
+
     // add samples and check their frames
     auto frameStore = FrameStoreHelper(true, "Frame", 4);
     auto appDomainStore = AppDomainStoreHelper(1);
-    auto threadscpuManager = ThreadsCpuManagerHelper();
     auto valueTypeProvider = SampleValueTypeProvider();
     testing::NiceMock<MockRuntimeIdStore> runtimeIdStore;
 
@@ -221,7 +258,6 @@ TEST(WallTimeProviderTest, CheckFrames)
 
     RawSampleTransformer rawSampleTransformer{&frameStore, &appDomainStore, &runtimeIdStore};
     WallTimeProvider provider(valueTypeProvider, &rawSampleTransformer, shared::pmr::get_default_resource());
-    Sample::ValuesCount = 1;
     provider.Start();
 
     //                                                                 V-- check the frames are correct
@@ -229,9 +265,6 @@ TEST(WallTimeProviderTest, CheckFrames)
     provider.Add(GetWallTimeRawSample(0ns, 0ns, static_cast<AppDomainID>(1), 0, 0, 2));
     provider.Add(GetWallTimeRawSample(0ns, 0ns, static_cast<AppDomainID>(1), 0, 0, 3));
     provider.Add(GetWallTimeRawSample(0ns, 0ns, static_cast<AppDomainID>(1), 0, 0, 4));
-
-    // wait for the provider to collect raw samples
-    std::this_thread::sleep_for(200ms);
 
     auto samples = provider.GetSamples();
     provider.Stop();
@@ -254,26 +287,24 @@ TEST(WallTimeProviderTest, CheckFrames)
 
     auto sample = std::make_shared<Sample>(0ns, std::string_view{}, 10);
 
+    size_t currentSample = 0;
     while (samples->MoveNext(sample))
     {
-        size_t currentFrame = 0;
-        auto frames = sample->GetCallstack();
-        for (auto frame : frames)
-        {
-            ASSERT_EQ(expectedModules[currentFrame], frame.ModuleName);
-            ASSERT_EQ(expectedFrames[currentFrame], frame.Frame);
-
-            currentFrame++;
-        }
+        ASSERT_EQ(sample->GetCallstack().size(), currentSample + 1);
+        ASSERT_NO_FATAL_FAILURE(AssertSampleFrames(*sample, expectedModules, expectedFrames));
+        currentSample++;
     }
+
+    ASSERT_EQ(4u, currentSample);
 }
 
-TEST(WallTimeProviderTest, CheckValuesAndTimestamp)
+TEST_F(WallTimeProviderTest, CheckValuesAndTimestamp)
 {
-    // add samples and check their frames
+    ScopedSampleValuesCount valuesCount(1);
+
+    // add samples and check their values and timestamps
     auto frameStore = FrameStoreHelper(true, "Frame", 1);
     auto appDomainStore = AppDomainStoreHelper(1);
-    auto threadscpuManager = ThreadsCpuManagerHelper();
     auto valueTypeProvider = SampleValueTypeProvider();
     testing::NiceMock<MockRuntimeIdStore> runtimeIdStore;
 
@@ -282,7 +313,6 @@ TEST(WallTimeProviderTest, CheckValuesAndTimestamp)
 
     RawSampleTransformer rawSampleTransformer{&frameStore, &appDomainStore, &runtimeIdStore};
     WallTimeProvider provider(valueTypeProvider, &rawSampleTransformer, shared::pmr::get_default_resource());
-    Sample::ValuesCount = 1;
     provider.Start();
 
     //                                V-----V-- check these values are correct
@@ -290,9 +320,6 @@ TEST(WallTimeProviderTest, CheckValuesAndTimestamp)
     provider.Add(GetWallTimeRawSample(2000ns, 20ns, static_cast<AppDomainID>(1), 0, 0, 1));
     provider.Add(GetWallTimeRawSample(3000ns, 30ns, static_cast<AppDomainID>(1), 0, 0, 1));
     provider.Add(GetWallTimeRawSample(4000ns, 40ns, static_cast<AppDomainID>(1), 0, 0, 1));
-
-    // wait for the provider to collect raw samples
-    std::this_thread::sleep_for(200ms);
 
     auto samples = provider.GetSamples();
     provider.Stop();
@@ -313,20 +340,22 @@ TEST(WallTimeProviderTest, CheckValuesAndTimestamp)
 
         currentSample++;
     }
+
+    ASSERT_EQ(5ns, currentSample);
 }
 
-TEST(CpuTimeProviderTest, CheckValuesAndTimestamp)
+TEST_F(CpuTimeProviderTest, CheckValuesAndTimestamp)
 {
-    // add samples and check their frames
+    ScopedSampleValuesCount valuesCount(2);
+
+    // add samples and check their values and timestamps
     auto frameStore = FrameStoreHelper(true, "Frame", 1);
     auto appDomainStore = AppDomainStoreHelper(1);
-    auto threadscpuManager = ThreadsCpuManagerHelper();
     auto valueTypeProvider = SampleValueTypeProvider();
     RuntimeIdStoreHelper runtimeIdStore;
 
     RawSampleTransformer rawSampleTransformer{&frameStore, &appDomainStore, &runtimeIdStore};
     CpuTimeProvider provider(valueTypeProvider, &rawSampleTransformer, shared::pmr::get_default_resource());
-    Sample::ValuesCount = 2;
     provider.Start();
 
     //                           V-----V-- check these values are correct
@@ -334,9 +363,6 @@ TEST(CpuTimeProviderTest, CheckValuesAndTimestamp)
     provider.Add(GetRawCpuSample(2000ns, 20ns, static_cast<AppDomainID>(1), 0, 0, 1));
     provider.Add(GetRawCpuSample(3000ns, 30ns, static_cast<AppDomainID>(1), 0, 0, 1));
     provider.Add(GetRawCpuSample(4000ns, 40ns, static_cast<AppDomainID>(1), 0, 0, 1));
-
-    // wait for the provider to collect raw samples
-    std::this_thread::sleep_for(200ms);
 
     auto samples = provider.GetSamples();
     ASSERT_EQ(4, samples->size());

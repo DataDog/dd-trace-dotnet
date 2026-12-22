@@ -27,5 +27,7 @@ namespace Datadog.Trace.Debugger.ProbeStatuses
         void MarkEmitting(string probeId, int probeVersion);
 
         string[] GetBoundedProbes();
+
+        void ScheduleNextPollInOneSecond();
     }
 }

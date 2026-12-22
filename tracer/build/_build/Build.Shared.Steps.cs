@@ -104,7 +104,7 @@ partial class Build
             else
             {
                 // Must match the toolchain passed everywhere else (shared build dir).
-                additionalArgs += Glibc217SysrootCMakeArgs;
+                additionalArgs += SysrootCMakeArgs;
             }
 
             CMake.Value(
@@ -123,7 +123,7 @@ partial class Build
 
             // Must match the toolchain passed everywhere else (shared build dir).
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DUNIVERSAL=OFF{Glibc217SysrootCMakeArgs}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DUNIVERSAL=OFF{SysrootCMakeArgs}");
             CMake.Value(
                 arguments: $"--build . --parallel {Environment.ProcessorCount} --target {FileNames.NativeLoaderTests}",
                 workingDirectory: NativeBuildDirectory);
@@ -159,6 +159,18 @@ partial class Build
             var snapshotName = $"native-loader-symbols-{UnixArchitectureIdentifier}";
             var nativeLibHelper = new NativeValidationHelper(Nm, IsAlpine, BuildProjectDirectory);
             nativeLibHelper.ValidateNativeSymbols(libraryPath, snapshotName);
+        });
+
+    Target ValidatePublishedUniversal => _ => _
+        .Unlisted()
+        .Description("Checks the published Universal loader and API wrapper after patching and stripping")
+        .After(PublishNativeLoaderUnix, PublishNativeWrapper, ExtractDebugInfoLinux)
+        .Executes(() =>
+        {
+            var directory = MonitoringHomeDirectory / $"linux-musl-{UnixArchitectureIdentifier}";
+            var helper = new NativeValidationHelper(Nm, IsAlpine, BuildProjectDirectory);
+            helper.ValidatePublishedUniversal(directory / $"{FileNames.NativeLoader}.so", ReadElf.Value, IsArm64);
+            helper.ValidatePublishedUniversal(directory / FileNames.ProfilerLinuxApiWrapper, ReadElf.Value, IsArm64);
         });
 
     Target CompileNativeLoaderOsx => _ => _
@@ -326,7 +338,7 @@ partial class Build
     Target ValidateDdDotnetGlibcCompatibility => _ => _
         .Unlisted()
         .Description("Validates the glibc requirements of the uncompressed dd-dotnet NativeAOT executable")
-        .OnlyWhenStatic(() => UseGlibc217Sysroot && IsLinux && !IsAlpine)
+        .OnlyWhenStatic(() => UseHarvestedSysroot && IsLinux && !IsAlpine)
         .After(BuildDdDotnet)
         .Executes(() =>
         {
@@ -362,6 +374,34 @@ partial class Build
                                         .Where(x => x.Type == OutputType.Std)
                                         .Select(x => x.Text);
             ElfDynamicLinkingChecker.ValidateInterpreter(programHeaders, interpreter, "dd-dotnet");
+        });
+
+    Target ValidateDdDotnetMuslCompatibility => _ => _
+        .Unlisted()
+        .Description("Validates the musl requirements of the uncompressed dd-dotnet NativeAOT executable")
+        .OnlyWhenStatic(() => UseHarvestedSysroot && IsAlpine)
+        .After(BuildDdDotnet)
+        .Executes(() =>
+        {
+            var binary = GetUncompressedDdDotnetPath(DdDotnetRuntimeIdentifier);
+            Assert.FileExists(binary, "BuildDdDotnet writes the uncompressed copy of dd-dotnet that is validated here.");
+
+            // Undefined symbols must be in the Alpine 3.14 musl list: dd-dotnet only needs libc (checked below), so
+            // libgcc and libdatadog symbols are not allowed. No snapshot (null prefix): the symbols come from the
+            // NativeAOT runtime and change with the .NET SDK.
+            var helper = new NativeValidationHelper(Nm, IsAlpine, BuildProjectDirectory);
+            helper.ValidateNativeLibraryCompatibility(binary, new Version(2, 17), snapshotPrefix: null, muslOnly: true);
+
+            var arch = IsArm64 ? "aarch64" : "x86_64";
+            var dynamicSection = ReadElf.Value($"--wide --dynamic \"{binary}\"", logOutput: false)
+                                        .Where(x => x.Type == OutputType.Std)
+                                        .Select(x => x.Text);
+            ElfDynamicLinkingChecker.ValidateNeededLibraries(dynamicSection, [$"libc.musl-{arch}.so.1"], "dd-dotnet");
+
+            var programHeaders = ReadElf.Value($"--wide --program-headers \"{binary}\"", logOutput: false)
+                                        .Where(x => x.Type == OutputType.Std)
+                                        .Select(x => x.Text);
+            ElfDynamicLinkingChecker.ValidateInterpreter(programHeaders, $"/lib/ld-musl-{arch}.so.1", "dd-dotnet");
         });
 
     Target ValidateNativeConfigurations => _ => _

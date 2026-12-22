@@ -22,7 +22,7 @@ namespace Datadog.Trace.RuntimeMetrics
         private const string AspNetCoreKestrelEventSourceName = "Microsoft-AspNetCore-Server-Kestrel";
         private const string GcHeapStatsMetrics = $"{MetricsNames.Gen0HeapSize}, {MetricsNames.Gen1HeapSize}, {MetricsNames.Gen2HeapSize}, {MetricsNames.LohSize}";
         private const string GcGlobalHeapMetrics = $"{MetricsNames.GcMemoryLoad}, runtime.dotnet.gc.count.gen#";
-        private const string ThreadStatsMetrics = $"{MetricsNames.ContentionTime}, {MetricsNames.ContentionCount}, {MetricsNames.ThreadPoolWorkersCount}";
+        private const string ThreadStatsMetrics = $"{MetricsNames.ContentionTime}, {MetricsNames.ContentionCount}, {MetricsNames.ThreadPoolWorkersCount}, {MetricsNames.ThreadPoolQueueLength}";
 
         private const int EventGcSuspendBegin = 9;
         private const int EventGcRestartEnd = 3;
@@ -83,6 +83,7 @@ namespace Datadog.Trace.RuntimeMetrics
             statsd?.Counter(MetricsNames.ContentionCount, Interlocked.Exchange(ref _contentionCount, 0));
 
             statsd?.Gauge(MetricsNames.ThreadPoolWorkersCount, ThreadPool.ThreadCount);
+            statsd?.Gauge(MetricsNames.ThreadPoolQueueLength, ThreadPool.PendingWorkItemCount);
 
             if (statsd is not NoOpStatsd)
             {

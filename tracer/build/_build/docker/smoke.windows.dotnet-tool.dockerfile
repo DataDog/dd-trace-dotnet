@@ -37,8 +37,7 @@ RUN mkdir /logs; \
     rm /install -r -fo
 
 # Set the additional env vars
-ENV DD_PROFILING_ENABLED=1 \
-    DD_TRACE_DEBUG=1 \
+ENV DD_TRACE_DEBUG=1 \
     DD_APPSEC_ENABLED=1 \
     DD_REMOTE_CONFIGURATION_ENABLED=0 \
     DD_TRACE_LOG_DIRECTORY="C:\logs" \

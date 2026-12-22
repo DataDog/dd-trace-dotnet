@@ -7,6 +7,9 @@
 
 using System;
 using Datadog.Trace.Activity.DuckTypes;
+using Datadog.Trace.SourceGenerators;
+using Datadog.Trace.Telemetry;
+using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Util;
 
 namespace Datadog.Trace.Activity.Handlers
@@ -39,6 +42,20 @@ namespace Datadog.Trace.Activity.Handlers
             "Experimental.System.Net.Sockets",
         };
 
+        private readonly Tracer? _tracer;
+        private readonly IMetricsTelemetryCollector? _metrics;
+
+        public IgnoreActivityHandler()
+        {
+        }
+
+        [TestingOnly]
+        public IgnoreActivityHandler(Tracer tracer, IMetricsTelemetryCollector metrics)
+        {
+            _tracer = tracer;
+            _metrics = metrics;
+        }
+
         public static bool ShouldIgnoreByOperationName(string? operationName)
         {
             // We only have two ignored operation names for now, if we get more, we can be more
@@ -56,28 +73,16 @@ namespace Datadog.Trace.Activity.Handlers
                 return;
             }
 
-#pragma warning disable DDDUCK001 // Checking IDuckType for null
-            if ((activity.Parent is null || activity.Parent.StartTimeUtc < span.StartTime.UtcDateTime)
-             && activity.SpanId is not null
-             && activity.TraceId is not null)
+            if (activity.SpanId is not null && activity.TraceId is not null)
             {
                 // If we ignore the activity and there's an existing active span
-                // We modify the activity spanId with the one in the span
+                // We modify the activity's parent to be the span
                 // The reason for that is in case this ignored activity is used
                 // for propagation then the current active span will appear as parentId
                 // in the context propagation, and we will keep the entire trace.
-
-                // TraceId (always 32 chars long even when using 64-bit ids)
-                activity.TraceId = span.Context.RawTraceId;
-
-                // SpanId (always 16 chars long)
-                activity.RawParentSpanId = span.Context.RawSpanId;
-
-                // We clear internal Ids to force recalculation.
-                activity.RawId = null;
-                activity.RawParentId = null;
+                // Unlike handled activities, this applies even if the activity has a remote parent.
+                ActivityHandlerCommon.TryReparentToSpan(activity, span);
             }
-#pragma warning restore DDDUCK001 // Checking IDuckType for null
         }
 
         public bool ShouldListenTo(string sourceName, string? version)
@@ -94,16 +99,32 @@ namespace Datadog.Trace.Activity.Handlers
         }
 
         public void ActivityStarted<T>(string sourceName, T activity)
+            where T : IActivity5
+            => StartIgnoredActivity(activity);
+
+        public void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity
+            => StartIgnoredActivity(activity);
+
+        public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
+            where T : IActivity5
         {
-            // Propagate Trace and Parent Span ids
-            IgnoreActivity(activity, (Span?)Tracer.Instance.ActiveScope?.Span);
+            // Do nothing
         }
 
-        public void ActivityStopped<T>(string sourceName, T activity)
+        public void LegacyActivityStopped<T>(string sourceName, T activity)
             where T : IActivity
         {
             // Do nothing
+        }
+
+        private void StartIgnoredActivity<T>(T activity)
+            where T : IActivity
+        {
+            ActivityHandlerCommon.RecordActivityCreated(_metrics ?? TelemetryFactory.Metrics, activity, MetricTags.ActivityHandling.IgnoredSource);
+
+            // Propagate Trace and Parent Span ids
+            IgnoreActivity(activity, (Span?)(_tracer ?? Tracer.Instance).ActiveScope?.Span);
         }
     }
 }
