@@ -3,7 +3,7 @@
 These files are copied from the canonical FFE fixture repository.
 
 Canonical source: https://github.com/DataDog/ffe-system-test-data
-Source commit: fe24ed2c4872bf109b0c71ffb2229152d76b8963
+Source commit: 2238a223dfade25c97e8ace9a7de1e5f1c37eb78
 
 Do not edit these fixtures directly in dd-trace-dotnet. Add or update shared FFE behavior in ffe-system-test-data first, then refresh this snapshot.
 
