@@ -5,6 +5,9 @@
 
 using System;
 using System.Net;
+#if NET6_0_OR_GREATER
+using Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient;
+#endif
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Propagators;
@@ -27,6 +30,10 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
         internal const string IntegrationName = nameof(Configuration.IntegrationId.WebRequest);
         internal const IntegrationId IntegrationId = Configuration.IntegrationId.WebRequest;
 
+#if NET6_0_OR_GREATER
+        private static readonly object SuppressHttpClientMarker = new();
+#endif
+
         public static CallTargetState GetRequestStream_OnMethodBegin<TTarget>(TTarget instance)
         {
             TryInjectHeaders(instance);
@@ -43,20 +50,35 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                 if (TryInjectHeaders(request, isUnbuffered) && isUnbuffered)
                 {
                     // In .NET 9+, if GetRequestStream or BeginGetRequestStream is called and write stream buffering
-                    // is not enabled, it _immediately_ initiates a request using the underlying
-                    // HttpClient. Without additional work, we would end up creating two spans:
+                    // is not enabled, it _immediately_ (synchronously on the calling thread) initiates a request
+                    // using the underlying HttpClient. Without additional work, we would end up creating two spans:
                     // - 1 for the WebRequest, which covers the "full" request duration
                     // - 1 for the HttpClient request, which covers the "initial" request
-                    // We avoid starting the second span by disabling tracing on the headers copied
-                    // to the underlying HttpClient. HeadersInjectedCache records this unbuffered state
-                    // (including start time) so WebRequest.GetResponse/GetResponseAsync/EndGetResponse
-                    // still recognize tracing as enabled without mutating WebHeaderCollection in OnMethodEnd
-                    // (which would race with BeginGetRequestStream's async callback on another thread).
-                    request.Headers[HttpHeaderNames.TracingEnabled] = "false";
+                    // Suppress the underlying HttpClient span on this thread for the duration of this call rather
+                    // than mutating request.Headers with x-datadog-tracing-enabled=false (which would either leak
+                    // on header reuse or pre-send exceptions, or race with BeginGetRequestStream's async callback
+                    // if removed in OnMethodEnd).
+                    HttpMessageHandlerCommon.SuppressTracing();
+                    return new CallTargetState(scope: null, state: SuppressHttpClientMarker);
                 }
             }
 
             return CallTargetState.GetDefault();
+        }
+
+        public static CallTargetReturn<TReturn> GetRequestStreamV9_OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn returnValue, Exception exception, in CallTargetState state)
+        {
+            if (ReferenceEquals(state.State, SuppressHttpClientMarker))
+            {
+                HttpMessageHandlerCommon.RestoreTracing();
+
+                if (exception is not null && instance is HttpWebRequest request)
+                {
+                    HeadersInjectedCache.ClearUnbufferedRequest(request.Headers);
+                }
+            }
+
+            return new CallTargetReturn<TReturn>(returnValue);
         }
 #endif
 
@@ -159,6 +181,14 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                     cachedSamplingPriority = cachedSpanContext?.SamplingPriority;
                 }
 
+                DateTimeOffset? cachedStartTime = null;
+#if NET6_0_OR_GREATER
+                if (HeadersInjectedCache.TryTakeUnbufferedRequestStartTime(request.Headers, out var unbufferedStartTime))
+                {
+                    cachedStartTime = unbufferedStartTime;
+                }
+#endif
+
                 Scope scope = null;
 
                 try
@@ -170,7 +200,8 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                         IntegrationId,
                         out _,
                         cachedSpanContext?.TraceId128 ?? TraceId.Zero,
-                        cachedSpanContext?.SpanId ?? 0);
+                        cachedSpanContext?.SpanId ?? 0,
+                        cachedStartTime);
 
                     if (scope != null)
                     {
@@ -200,13 +231,6 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
 
         internal static bool IsTracingEnabled(System.Net.WebRequest request)
         {
-#if NET6_0_OR_GREATER
-            if (HeadersInjectedCache.IsUnbufferedRequest(request.Headers))
-            {
-                return true;
-            }
-#endif
-
             // check if tracing is disabled for this request via http header
             string value = request.Headers[HttpHeaderNames.TracingEnabled];
             return !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);

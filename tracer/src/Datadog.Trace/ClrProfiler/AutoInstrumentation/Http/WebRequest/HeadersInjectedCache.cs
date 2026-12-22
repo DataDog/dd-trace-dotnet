@@ -7,6 +7,7 @@
 
 #if NET6_0_OR_GREATER
 using System;
+using System.Threading;
 #endif
 using System.Net;
 using System.Runtime.CompilerServices;
@@ -38,16 +39,12 @@ internal static class HeadersInjectedCache
         Cache.AddOrUpdate(headers, new UnbufferedRequestState(startTime));
     }
 
-    public static bool IsUnbufferedRequest(WebHeaderCollection headers)
+    public static bool TryTakeUnbufferedRequestStartTime(WebHeaderCollection headers, out DateTimeOffset startTime)
     {
-        return Cache.TryGetValue(headers, out var value) && value is UnbufferedRequestState;
-    }
-
-    public static bool TryGetUnbufferedRequestStartTime(WebHeaderCollection headers, out DateTimeOffset startTime)
-    {
-        if (Cache.TryGetValue(headers, out var value) && value is UnbufferedRequestState state)
+        if (Cache.TryGetValue(headers, out var value)
+         && value is UnbufferedRequestState state
+         && state.TryConsume(out startTime))
         {
-            startTime = state.StartTime;
             return true;
         }
 
@@ -55,14 +52,37 @@ internal static class HeadersInjectedCache
         return false;
     }
 
+    public static void ClearUnbufferedRequest(WebHeaderCollection headers)
+    {
+        if (Cache.TryGetValue(headers, out var value) && value is UnbufferedRequestState state)
+        {
+            state.TryConsume(out _);
+            Cache.AddOrUpdate(headers, InjectedValue);
+        }
+    }
+
     private sealed class UnbufferedRequestState
     {
+        private int _consumed;
+
         public UnbufferedRequestState(DateTimeOffset startTime)
         {
             StartTime = startTime;
         }
 
-        public DateTimeOffset StartTime { get; }
+        private DateTimeOffset StartTime { get; }
+
+        public bool TryConsume(out DateTimeOffset startTime)
+        {
+            if (Interlocked.Exchange(ref _consumed, 1) == 0)
+            {
+                startTime = StartTime;
+                return true;
+            }
+
+            startTime = default;
+            return false;
+        }
     }
 #endif
 }

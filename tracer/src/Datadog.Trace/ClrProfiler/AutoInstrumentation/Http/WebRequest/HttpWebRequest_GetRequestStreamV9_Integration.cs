@@ -6,7 +6,9 @@
 #if NET6_0_OR_GREATER
 #nullable enable
 
+using System;
 using System.ComponentModel;
+using System.IO;
 using Datadog.Trace.ClrProfiler.CallTarget;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest;
@@ -28,5 +30,8 @@ public sealed class HttpWebRequest_GetRequestStreamV9_Integration
 {
     internal static CallTargetState OnMethodBegin<TTarget>(TTarget instance)
         => WebRequestCommon.GetRequestStreamV9_OnMethodBegin(instance);
+
+    internal static CallTargetReturn<Stream?> OnMethodEnd<TTarget>(TTarget instance, Stream? returnValue, Exception? exception, in CallTargetState state)
+        => WebRequestCommon.GetRequestStreamV9_OnMethodEnd(instance, returnValue, exception, in state);
 }
 #endif

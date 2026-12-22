@@ -35,7 +35,7 @@ public sealed class HttpWebRequest_EndGetResponseV9_Integration
         // Only create a span here when GetRequestStream/BeginGetRequestStream suppressed the
         // underlying HttpClient span for an unbuffered request (AllowWriteStreamBuffering == false).
         if (instance is HttpWebRequest request
-         && HeadersInjectedCache.TryGetUnbufferedRequestStartTime(request.Headers, out var startTime))
+         && HeadersInjectedCache.TryTakeUnbufferedRequestStartTime(request.Headers, out var startTime))
         {
             var headers = request.Headers.Wrap();
 

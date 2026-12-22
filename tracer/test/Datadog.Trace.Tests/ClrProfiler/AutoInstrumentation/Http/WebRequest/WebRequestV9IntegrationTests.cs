@@ -11,9 +11,11 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
@@ -38,7 +40,7 @@ public class WebRequestV9IntegrationTests
 
     [Theory]
     [CombinatorialData]
-    public async Task UnbufferedRequestStream_GetResponseOnCallbackThread_CreatesWebRequestSpanAndSuppressesHttpClient(
+    public async Task UnbufferedRequestStream_GetResponseOnCallbackThread_CreatesWebRequestSpanWithStartTimeAndSuppressesHttpClient(
         bool useBeginGetRequestStream,
         bool useGetResponseAsync)
     {
@@ -48,53 +50,102 @@ public class WebRequestV9IntegrationTests
         using var parent = tracer.StartActiveInternal("parent");
 
         var request = CreateHttpWebRequest(allowWriteStreamBuffering: false);
+        var beforeBegin = TraceClock.Instance.UtcNow;
+        var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream);
+        var afterBegin = TraceClock.Instance.UtcNow;
 
-        if (useBeginGetRequestStream)
+        try
         {
-            HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
+            // Propagation headers must be present, and x-datadog-tracing-enabled must never be added to request.Headers.
+            request.Headers[HttpHeaderNames.TraceId].Should().NotBeNullOrEmpty();
+            request.Headers[HttpHeaderNames.ParentId].Should().NotBeNullOrEmpty();
+            request.Headers[HttpHeaderNames.TracingEnabled].Should().BeNull();
+
+            // Simulate the underlying HttpClient.SendAsync running synchronously on the caller thread.
+            // Its span must be suppressed so no duplicate HttpMessageHandler span is emitted.
+            using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
+            using var handler = new SocketsHttpHandler();
+            var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
+                handler,
+                httpRequestMessage,
+                CancellationToken.None,
+                IntegrationId.HttpMessageHandler,
+                IntegrationId.HttpSocketsHandler);
+            httpClientState.Scope.Should().BeNull();
+
+            var injectedContext = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext
+                .Should()
+                .BeOfType<SpanContext>()
+                .Subject;
+
+            WaitForClockAdvance(afterBegin);
+            var beforeGetResponse = TraceClock.Instance.UtcNow;
+
+            // Simulate BeginGetRequestStream's async callback immediately invoking GetResponse/GetResponseAsync
+            // on another thread BEFORE OnMethodEnd runs on the caller thread.
+            // Run synchronously on a separate thread without awaiting so InvokeGetRequestStreamBegin and
+            // InvokeGetRequestStreamEnd execute on the same caller thread, matching the synchronous CLR call.
+            var callerThreadId = Environment.CurrentManagedThreadId;
+            var (getResponseTraceId, getResponseSpanId, getResponseStartTime) = RunOnSeparateThread(() =>
+            {
+                Environment.CurrentManagedThreadId.Should().NotBe(callerThreadId);
+
+                // Unrelated HttpClient calls on the callback thread must not be suppressed.
+                using var unrelatedMessage = new HttpRequestMessage(HttpMethod.Get, RequestUri);
+                using var unrelatedHandler = new SocketsHttpHandler();
+                var unrelatedState = HttpMessageHandlerCommon.OnMethodBegin(
+                    unrelatedHandler,
+                    unrelatedMessage,
+                    CancellationToken.None,
+                    IntegrationId.HttpMessageHandler,
+                    IntegrationId.HttpSocketsHandler);
+                using (unrelatedState.Scope.Should().BeOfType<Scope>().Subject)
+                {
+                }
+
+                var getResponseState = useGetResponseAsync
+                    ? WebRequest_GetResponseAsync_Integration.OnMethodBegin(request)
+                    : HttpWebRequest_GetResponse_Integration.OnMethodBegin(request);
+                using var scope = getResponseState.Scope.Should().BeOfType<Scope>().Subject;
+                return (scope.Span.TraceId128, scope.Span.SpanId, scope.Span.StartTime);
+            });
+
+            getResponseTraceId.Should().Be(injectedContext.TraceId128);
+            getResponseSpanId.Should().Be(injectedContext.SpanId);
+            getResponseStartTime.Should().BeOnOrAfter(beforeBegin).And.BeOnOrBefore(afterBegin);
+            getResponseStartTime.Should().BeBefore(beforeGetResponse);
+
+            // EndGetResponse after GetResponse/GetResponseAsync must not emit a duplicate span
+            // (even when called without an active HTTP scope, e.g. under ExecutionContext.SuppressFlow).
+            HttpWebRequest_EndGetResponseV9_Integration.OnMethodEnd<HttpWebRequest, WebResponse>(
+                request,
+                returnValue: null,
+                exception: null,
+                CallTargetState.GetDefault());
         }
-        else
+        finally
         {
-            HttpWebRequest_GetRequestStreamV9_Integration.OnMethodBegin(request);
+            InvokeGetRequestStreamEnd(request, useBeginGetRequestStream, exception: null, in beginState);
         }
 
-        // Propagation headers and HttpClient suppression header must be present on request.Headers
-        // before BeginGetRequestStream/GetRequestStream copies them into HttpRequestMessage.
-        request.Headers[HttpHeaderNames.TraceId].Should().NotBeNullOrEmpty();
-        request.Headers[HttpHeaderNames.ParentId].Should().NotBeNullOrEmpty();
-        request.Headers[HttpHeaderNames.TracingEnabled].Should().Be("false");
-        HeadersInjectedCache.IsUnbufferedRequest(request.Headers).Should().BeTrue();
+        // HttpMessageHandler tracing on the caller thread must be restored after OnMethodEnd.
+        using (var postCallMessage = new HttpRequestMessage(HttpMethod.Get, RequestUri))
+        using (var postCallHandler = new SocketsHttpHandler())
+        {
+            var postCallState = HttpMessageHandlerCommon.OnMethodBegin(
+                postCallHandler,
+                postCallMessage,
+                CancellationToken.None,
+                IntegrationId.HttpMessageHandler,
+                IntegrationId.HttpSocketsHandler);
+            using var postCallScope = postCallState.Scope.Should().BeOfType<Scope>().Subject;
+            postCallScope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.HttpMessageHandler));
+        }
 
-        // Simulate the underlying HttpClient receiving a copy of request.Headers.
-        // Its span must be suppressed so no duplicate HttpMessageHandler span is emitted.
-        using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
-        using var handler = new SocketsHttpHandler();
-        var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
-            handler,
-            httpRequestMessage,
-            CancellationToken.None,
-            IntegrationId.HttpMessageHandler,
-            IntegrationId.HttpSocketsHandler);
-        httpClientState.Scope.Should().BeNull();
-
-        var injectedContext = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext
+        parent.Dispose();
+        writer.Spans.Where(s => s.GetTag(Tags.InstrumentationName) == nameof(IntegrationId.WebRequest))
             .Should()
-            .BeOfType<SpanContext>()
-            .Subject;
-
-        // Simulate BeginGetRequestStream's async callback immediately invoking GetResponse/GetResponseAsync
-        // on a thread-pool thread (no OnMethodEnd cleanup required).
-        var (getResponseTraceId, getResponseSpanId) = await Task.Run(() =>
-        {
-            var getResponseState = useGetResponseAsync
-                ? WebRequest_GetResponseAsync_Integration.OnMethodBegin(request)
-                : HttpWebRequest_GetResponse_Integration.OnMethodBegin(request);
-            using var scope = getResponseState.Scope.Should().BeOfType<Scope>().Subject;
-            return (scope.Span.TraceId128, scope.Span.SpanId);
-        });
-
-        getResponseTraceId.Should().Be(injectedContext.TraceId128);
-        getResponseSpanId.Should().Be(injectedContext.SpanId);
+            .ContainSingle();
     }
 
     [Theory]
@@ -108,23 +159,14 @@ public class WebRequestV9IntegrationTests
         TracerRestorerAttribute.SetTracer(tracer);
 
         var request = CreateHttpWebRequest(allowWriteStreamBuffering: false);
-        var beforeStart = TraceClock.Instance.UtcNow;
+        var beforeBegin = TraceClock.Instance.UtcNow;
+        DateTimeOffset afterBegin;
 
         using (tracer.StartActiveInternal("parent"))
         {
-            if (useBeginGetRequestStream)
-            {
-                HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
-            }
-            else
-            {
-                HttpWebRequest_GetRequestStreamV9_Integration.OnMethodBegin(request);
-            }
-
-            HeadersInjectedCache.TryGetUnbufferedRequestStartTime(request.Headers, out var recordedStartTime)
-                .Should()
-                .BeTrue();
-            recordedStartTime.Should().BeOnOrAfter(beforeStart);
+            var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream);
+            afterBegin = TraceClock.Instance.UtcNow;
+            InvokeGetRequestStreamEnd(request, useBeginGetRequestStream, exception: null, in beginState);
 
             if (flipAllowWriteStreamBufferingBeforeEndGetResponse)
             {
@@ -132,6 +174,9 @@ public class WebRequestV9IntegrationTests
             }
 
             tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext.Should().NotBeNull();
+
+            WaitForClockAdvance(afterBegin);
+            var beforeEndGetResponse = TraceClock.Instance.UtcNow;
 
             // Simulate EndGetResponse running on a thread-pool callback thread.
             await Task.Run(() =>
@@ -142,13 +187,23 @@ public class WebRequestV9IntegrationTests
                     exception: null,
                     CallTargetState.GetDefault());
             });
+
+            // A second EndGetResponse call on the same request must not emit a duplicate span.
+            HttpWebRequest_EndGetResponseV9_Integration.OnMethodEnd<HttpWebRequest, WebResponse>(
+                request,
+                returnValue: null,
+                exception: null,
+                CallTargetState.GetDefault());
+
+            var httpSpans = writer.Spans.Where(s => s.Type == SpanTypes.Http).ToList();
+            httpSpans.Should().BeEmpty();
+            beforeEndGetResponse.Should().BeAfter(afterBegin);
         }
 
-        var httpSpans = writer.Spans.Where(s => s.Type == SpanTypes.Http).ToList();
-        var span = httpSpans.Should().ContainSingle().Subject;
+        var finishedHttpSpans = writer.Spans.Where(s => s.Type == SpanTypes.Http).ToList();
+        var span = finishedHttpSpans.Should().ContainSingle().Subject;
         span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.WebRequest));
-        HeadersInjectedCache.TryGetUnbufferedRequestStartTime(request.Headers, out var expectedStartTime).Should().BeTrue();
-        span.StartTime.Should().Be(expectedStartTime);
+        span.StartTime.Should().BeOnOrAfter(beforeBegin).And.BeOnOrBefore(afterBegin);
 
         var extracted = tracer.TracerManager.SpanContextPropagator.Extract(request.Headers.Wrap()).SpanContext
             .Should()
@@ -156,6 +211,125 @@ public class WebRequestV9IntegrationTests
             .Subject;
         span.TraceId128.Should().Be(extracted.TraceId128);
         span.SpanId.Should().Be(extracted.SpanId);
+    }
+
+    [Theory]
+    [CombinatorialData]
+    public async Task UnbufferedRequestStream_CopiedHeadersToSecondRequest_StillTracesWebRequestAndHttpClient(bool useBeginGetRequestStream)
+    {
+        var writer = new CapturingAgentWriter();
+        await using var tracer = TracerHelper.Create(agentWriter: writer);
+        TracerRestorerAttribute.SetTracer(tracer);
+        using var parent = tracer.StartActiveInternal("parent");
+
+        var firstRequest = CreateHttpWebRequest(allowWriteStreamBuffering: false);
+        var beginState = InvokeGetRequestStreamBegin(firstRequest, useBeginGetRequestStream);
+        InvokeGetRequestStreamEnd(firstRequest, useBeginGetRequestStream, exception: null, in beginState);
+
+        firstRequest.Headers[HttpHeaderNames.TracingEnabled].Should().BeNull();
+
+        // Application code copying headers from firstRequest to a fresh HttpWebRequest must not inherit
+        // a disabled tracing header.
+        var secondWebRequest = CreateHttpWebRequest(allowWriteStreamBuffering: true);
+        foreach (string key in firstRequest.Headers.Keys)
+        {
+            var value = firstRequest.Headers[key];
+            if (value is not null)
+            {
+                secondWebRequest.Headers[key] = value;
+            }
+        }
+
+        WebRequestCommon.IsTracingEnabled(secondWebRequest).Should().BeTrue();
+        var webRequestState = HttpWebRequest_GetResponse_Integration.OnMethodBegin(secondWebRequest);
+        using (var scope = webRequestState.Scope.Should().BeOfType<Scope>().Subject)
+        {
+            scope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.WebRequest));
+        }
+
+        // Copying headers to a fresh HttpRequestMessage must also keep HttpClient tracing enabled.
+        using var secondHttpMessage = CreateCopiedHttpRequestMessage(firstRequest);
+        using var handler = new SocketsHttpHandler();
+        var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
+            handler,
+            secondHttpMessage,
+            CancellationToken.None,
+            IntegrationId.HttpMessageHandler,
+            IntegrationId.HttpSocketsHandler);
+        using (var scope = httpClientState.Scope.Should().BeOfType<Scope>().Subject)
+        {
+            scope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.HttpMessageHandler));
+        }
+    }
+
+    [Theory]
+    [CombinatorialData]
+    public async Task UnbufferedRequestStream_PreSendException_RestoresTracingAndClearsUnbufferedState(
+        bool useBeginGetRequestStream,
+        bool useBeginGetResponseAfterException)
+    {
+        var writer = new CapturingAgentWriter();
+        await using var tracer = TracerHelper.Create(agentWriter: writer);
+        TracerRestorerAttribute.SetTracer(tracer);
+
+        var request = CreateHttpWebRequest(allowWriteStreamBuffering: false);
+        request.Method = "GET";
+
+        using (tracer.StartActiveInternal("parent"))
+        {
+            var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream);
+            var afterFailedBegin = TraceClock.Instance.UtcNow;
+
+            InvokeGetRequestStreamEnd(
+                request,
+                useBeginGetRequestStream,
+                exception: new ProtocolViolationException("Cannot send a content-body with this verb-type."),
+                in beginState);
+
+            request.Headers[HttpHeaderNames.TracingEnabled].Should().BeNull();
+            WebRequestCommon.IsTracingEnabled(request).Should().BeTrue();
+
+            WaitForClockAdvance(afterFailedBegin);
+            var beforeRetry = TraceClock.Instance.UtcNow;
+
+            if (useBeginGetResponseAfterException)
+            {
+                // Subsequent BeginGetResponse delegates tracing to the underlying HttpClient.
+                using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
+                using var handler = new SocketsHttpHandler();
+                var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
+                    handler,
+                    httpRequestMessage,
+                    CancellationToken.None,
+                    IntegrationId.HttpMessageHandler,
+                    IntegrationId.HttpSocketsHandler);
+                using (var scope = httpClientState.Scope.Should().BeOfType<Scope>().Subject)
+                {
+                    scope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.HttpMessageHandler));
+                }
+
+                // EndGetResponseV9 must not emit a duplicate WebRequest span because unbuffered state was cleared.
+                HttpWebRequest_EndGetResponseV9_Integration.OnMethodEnd<HttpWebRequest, WebResponse>(
+                    request,
+                    returnValue: null,
+                    exception: null,
+                    CallTargetState.GetDefault());
+            }
+            else
+            {
+                // Subsequent GetResponse creates a fresh WebRequest span (not using the failed GetRequestStream start time).
+                var getResponseState = HttpWebRequest_GetResponse_Integration.OnMethodBegin(request);
+                using var scope = getResponseState.Scope.Should().BeOfType<Scope>().Subject;
+                scope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.WebRequest));
+                scope.Span.StartTime.Should().BeOnOrAfter(beforeRetry);
+            }
+        }
+
+        var expectedIntegration = useBeginGetResponseAfterException
+            ? nameof(IntegrationId.HttpMessageHandler)
+            : nameof(IntegrationId.WebRequest);
+        var httpSpan = writer.Spans.Where(s => s.Type == SpanTypes.Http).Should().ContainSingle().Subject;
+        httpSpan.GetTag(Tags.InstrumentationName).Should().Be(expectedIntegration);
     }
 
     [Theory]
@@ -170,18 +344,28 @@ public class WebRequestV9IntegrationTests
 
         using (tracer.StartActiveInternal("parent"))
         {
-            if (useBeginGetRequestStream)
+            var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream);
+            try
             {
-                HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
-            }
-            else
-            {
-                HttpWebRequest_GetRequestStreamV9_Integration.OnMethodBegin(request);
-            }
+                request.Headers[HttpHeaderNames.TracingEnabled].Should().BeNull();
+                HeadersInjectedCache.TryGetInjectedHeaders(request.Headers).Should().BeTrue();
 
-            request.Headers[HttpHeaderNames.TracingEnabled].Should().BeNull();
-            HeadersInjectedCache.TryGetInjectedHeaders(request.Headers).Should().BeTrue();
-            HeadersInjectedCache.IsUnbufferedRequest(request.Headers).Should().BeFalse();
+                using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
+                using var handler = new SocketsHttpHandler();
+                var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
+                    handler,
+                    httpRequestMessage,
+                    CancellationToken.None,
+                    IntegrationId.HttpMessageHandler,
+                    IntegrationId.HttpSocketsHandler);
+                using (httpClientState.Scope.Should().BeOfType<Scope>().Subject)
+                {
+                }
+            }
+            finally
+            {
+                InvokeGetRequestStreamEnd(request, useBeginGetRequestStream, exception: null, in beginState);
+            }
 
             HttpWebRequest_EndGetResponseV9_Integration.OnMethodEnd<HttpWebRequest, WebResponse>(
                 request,
@@ -190,7 +374,9 @@ public class WebRequestV9IntegrationTests
                 CallTargetState.GetDefault());
         }
 
-        writer.Spans.Where(s => s.Type == SpanTypes.Http).Should().BeEmpty();
+        writer.Spans.Where(s => s.GetTag(Tags.InstrumentationName) == nameof(IntegrationId.WebRequest))
+            .Should()
+            .BeEmpty();
     }
 
     [Fact]
@@ -229,19 +415,13 @@ public class WebRequestV9IntegrationTests
 
         using (tracer.StartActiveInternal("parent"))
         {
-            if (useBeginGetRequestStream)
-            {
-                HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
-            }
-            else
-            {
-                HttpWebRequest_GetRequestStreamV9_Integration.OnMethodBegin(request);
-            }
+            var beginState = InvokeGetRequestStreamBegin(request, useBeginGetRequestStream);
+            InvokeGetRequestStreamEnd(request, useBeginGetRequestStream, exception: null, in beginState);
 
             request.Headers[HttpHeaderNames.TraceId].Should().BeNull();
             request.Headers[HttpHeaderNames.ParentId].Should().BeNull();
+            request.Headers[HttpHeaderNames.TracingEnabled].Should().Be("false");
             HeadersInjectedCache.TryGetInjectedHeaders(request.Headers).Should().BeFalse();
-            HeadersInjectedCache.IsUnbufferedRequest(request.Headers).Should().BeFalse();
             WebRequestCommon.IsTracingEnabled(request).Should().BeFalse();
 
             var getResponseState = HttpWebRequest_GetResponse_Integration.OnMethodBegin(request);
@@ -281,12 +461,81 @@ public class WebRequestV9IntegrationTests
 
         var request = CreateHttpWebRequest(allowWriteStreamBuffering: false);
 
-        HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
+        var beginState = HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request);
+        try
+        {
+            request.Headers[HttpHeaderNames.TracingEnabled].Should().BeNull();
+            request.Headers[HttpHeaderNames.TraceId].Should().BeNull();
+            HeadersInjectedCache.TryGetInjectedHeaders(request.Headers).Should().BeFalse();
 
-        request.Headers[HttpHeaderNames.TracingEnabled].Should().BeNull();
-        request.Headers[HttpHeaderNames.TraceId].Should().BeNull();
-        HeadersInjectedCache.TryGetInjectedHeaders(request.Headers).Should().BeFalse();
-        HeadersInjectedCache.IsUnbufferedRequest(request.Headers).Should().BeFalse();
+            using var httpRequestMessage = CreateCopiedHttpRequestMessage(request);
+            using var handler = new SocketsHttpHandler();
+            var httpClientState = HttpMessageHandlerCommon.OnMethodBegin(
+                handler,
+                httpRequestMessage,
+                CancellationToken.None,
+                IntegrationId.HttpMessageHandler,
+                IntegrationId.HttpSocketsHandler);
+            using var scope = httpClientState.Scope.Should().BeOfType<Scope>().Subject;
+            scope.Span.GetTag(Tags.InstrumentationName).Should().Be(nameof(IntegrationId.HttpMessageHandler));
+        }
+        finally
+        {
+            HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodEnd(request, returnValue: null, exception: null, in beginState);
+        }
+    }
+
+    private static CallTargetState InvokeGetRequestStreamBegin(HttpWebRequest request, bool useBeginGetRequestStream)
+        => useBeginGetRequestStream
+            ? HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodBegin(request, callback: _ => { }, state: request)
+            : HttpWebRequest_GetRequestStreamV9_Integration.OnMethodBegin(request);
+
+    private static void InvokeGetRequestStreamEnd(HttpWebRequest request, bool useBeginGetRequestStream, Exception? exception, in CallTargetState state)
+    {
+        if (useBeginGetRequestStream)
+        {
+            HttpWebRequest_BeginGetRequestStreamV9_Integration.OnMethodEnd(request, returnValue: null, exception, in state);
+        }
+        else
+        {
+            HttpWebRequest_GetRequestStreamV9_Integration.OnMethodEnd(request, returnValue: (Stream?)null, exception, in state);
+        }
+    }
+
+    private static T RunOnSeparateThread<T>(Func<T> action)
+        where T : struct
+    {
+        T result = default;
+        ExceptionDispatchInfo? exceptionInfo = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                result = action();
+            }
+            catch (Exception ex)
+            {
+                exceptionInfo = ExceptionDispatchInfo.Capture(ex);
+            }
+        })
+        {
+            IsBackground = true,
+        };
+
+        thread.Start();
+        thread.Join();
+        exceptionInfo?.Throw();
+        return result;
+    }
+
+    private static void WaitForClockAdvance(DateTimeOffset previous)
+    {
+        var spin = default(SpinWait);
+        while (TraceClock.Instance.UtcNow <= previous)
+        {
+            spin.SpinOnce();
+        }
     }
 
     private static HttpWebRequest CreateHttpWebRequest(bool allowWriteStreamBuffering)

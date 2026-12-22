@@ -19,6 +19,24 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
 {
     internal static class HttpMessageHandlerCommon
     {
+#if NET6_0_OR_GREATER
+        [ThreadStatic]
+        private static int _suppressTracingDepth;
+
+        internal static void SuppressTracing()
+        {
+            _suppressTracingDepth++;
+        }
+
+        internal static void RestoreTracing()
+        {
+            if (_suppressTracingDepth > 0)
+            {
+                _suppressTracingDepth--;
+            }
+        }
+#endif
+
 #if NETCOREAPP
         public static CallTargetState OnMethodBegin<TTarget, TRequest>(TTarget instance, TRequest request, CancellationToken cancellationToken, IntegrationId integrationId, IntegrationId? implementationIntegrationId)
 #else
@@ -163,6 +181,13 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
         private static bool IsTracingEnabled(Tracer tracer, IRequestHeaders headers, IntegrationId? implementationIntegrationId)
 #endif
         {
+#if NET6_0_OR_GREATER
+            if (_suppressTracingDepth > 0)
+            {
+                return false;
+            }
+#endif
+
             if (implementationIntegrationId != null && !tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(implementationIntegrationId.Value))
             {
                 return false;

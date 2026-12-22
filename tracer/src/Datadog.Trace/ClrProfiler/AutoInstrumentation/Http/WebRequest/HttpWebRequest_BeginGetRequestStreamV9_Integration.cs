@@ -31,5 +31,8 @@ public sealed class HttpWebRequest_BeginGetRequestStreamV9_Integration
 {
     internal static CallTargetState OnMethodBegin<TTarget>(TTarget instance, AsyncCallback callback, object state)
         => WebRequestCommon.GetRequestStreamV9_OnMethodBegin(instance);
+
+    internal static CallTargetReturn<IAsyncResult?> OnMethodEnd<TTarget>(TTarget instance, IAsyncResult? returnValue, Exception? exception, in CallTargetState state)
+        => WebRequestCommon.GetRequestStreamV9_OnMethodEnd(instance, returnValue, exception, in state);
 }
 #endif
