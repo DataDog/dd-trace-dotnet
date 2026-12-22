@@ -306,6 +306,38 @@ namespace shared
                    .first == std::cend(shorter);
     }
 
+#if LINUX
+    bool IsRunningOnGlibc()
+    {
+        // glibc always exports gnu_get_libc_version, and libc is always in the global scope of the process because
+        // the dotnet host links against it. musl doesn't export this function.
+        // We can't rely on the __GLIBC__ macro because the native loader is built once (against musl) and runs on both.
+        return dlsym(RTLD_DEFAULT, "gnu_get_libc_version") != nullptr;
+    }
+#endif
+
+    bool IsRunningOnMusl()
+    {
+#if LINUX
+        static const bool result = []() {
+            // Standard Alpine images ship this marker file
+            std::error_code ec; // fs::exists might throw if no error_code parameter is provided
+            if (fs::exists("/etc/alpine-release", ec))
+            {
+                return true;
+            }
+
+            // Some musl-based images don't ship /etc/alpine-release (e.g. the Alpine variants of Docker Hardened
+            // Images, which also report ID=dhi in /etc/os-release), so check the libc loaded in the process instead.
+            // .NET only supports glibc and musl on Linux, so if glibc isn't loaded, we're running on musl.
+            return !IsRunningOnGlibc();
+        }();
+
+        return result;
+#else
+        return false;
+#endif
+    }
 
 #if LINUX
     std::tuple<bool, WSTRING> HasBuggyDlclose()
@@ -339,16 +371,16 @@ namespace shared
         // Cache the value statically to avoid repeated checks
         static std::tuple<bool, WSTRING> result = []() {
             // Need to check whether we can close libraries or not
-            // But we compile for both musl and glibc, so need to manually
-            // try to load the glibc function gnu_get_libc_version
-            if (::shared::IsRunningOnAlpine()) {
-                // definitely running on alpine
+            // musl isn't affected by this bug
+            if (::shared::IsRunningOnMusl()) {
                 return std::make_tuple(false, EmptyWStr);
             }
 
+            // We compile for both musl and glibc, so need to manually
+            // load the glibc function gnu_get_libc_version
             void* handle = dlopen("libc.so.6", RTLD_LAZY);
             if (!handle) {
-                // Likely not glibc (e.g. non-alpine musl or other libc)
+                // Shouldn't happen, as we've already established that we're running on glibc
                 return std::make_tuple(false, EmptyWStr);
             }
 
