@@ -67,12 +67,9 @@ namespace Datadog.Trace.Security.Unit.Tests
 #if NETCOREAPP
 
         [Fact]
-        public void GivenSecurityCoordinatorInstanceWithDisposedContext_WheRunWaf_ThenResultIsNull()
+        public void GivenAnEndedRequest_WhenRunWaf_ThenResultIsNull()
         {
-            var contextMoq = new Mock<HttpContext>();
-            contextMoq.Setup(x => x.Features).Throws(new ObjectDisposedException("Test exception"));
-            var context = contextMoq.Object;
-            CoreHttpContextStore.Instance.Set(context);
+            CoreHttpContextStore.Instance.Set(new Mock<HttpContext>().Object);
             var traceContext = new TraceContext(new EmptyDatadogTracer());
             traceContext.AppSecRequestContext.DisposeAdditiveContext();
             var spanContext = new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200);
