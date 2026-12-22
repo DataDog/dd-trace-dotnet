@@ -37,12 +37,10 @@ TEST(pal, EnvironmentVariables)
 TEST(pal, IsRunningOnMuslMatchesLibc)
 {
     // The tests are built against the libc of the machine running them, so the
-    // compile-time libc tells us what the runtime checks should find
+    // compile-time libc tells us what the runtime check should find
 #if defined(__GLIBC__)
-    EXPECT_TRUE(IsRunningOnGlibc());
     EXPECT_FALSE(IsRunningOnMusl());
 #else
-    EXPECT_FALSE(IsRunningOnGlibc());
     EXPECT_TRUE(IsRunningOnMusl());
 #endif
 }

@@ -306,16 +306,6 @@ namespace shared
                    .first == std::cend(shorter);
     }
 
-#if LINUX
-    bool IsRunningOnGlibc()
-    {
-        // glibc always exports gnu_get_libc_version, and libc is always in the global scope of the process because
-        // the dotnet host links against it. musl doesn't export this function.
-        // We can't rely on the __GLIBC__ macro because the native loader is built once (against musl) and runs on both.
-        return dlsym(RTLD_DEFAULT, "gnu_get_libc_version") != nullptr;
-    }
-#endif
-
     bool IsRunningOnMusl()
     {
 #if LINUX
@@ -329,8 +319,13 @@ namespace shared
 
             // Some musl-based images don't ship /etc/alpine-release (e.g. the Alpine variants of Docker Hardened
             // Images, which also report ID=dhi in /etc/os-release), so check the libc loaded in the process instead.
-            // .NET only supports glibc and musl on Linux, so if glibc isn't loaded, we're running on musl.
-            return !IsRunningOnGlibc();
+            // glibc always exports gnu_get_libc_version, and libc is always in the global scope of the process
+            // because the dotnet host links against it. musl doesn't export this function. .NET only supports glibc
+            // and musl on Linux, so if glibc isn't loaded, we're running on musl.
+            // We can't rely on the __GLIBC__ macro because the native loader is built once (against musl) and runs
+            // on both.
+            // Keep in sync with isMusl() in profiler/src/ProfilerEngine/Datadog.Linux.ApiWrapper/functions_to_wrap.c
+            return dlsym(RTLD_DEFAULT, "gnu_get_libc_version") == nullptr;
         }();
 
         return result;

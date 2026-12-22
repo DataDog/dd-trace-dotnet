@@ -312,11 +312,6 @@ namespace shared
         }
     };
 
-#if LINUX
-    // Returns true if glibc is the C library loaded in the current process.
-    bool IsRunningOnGlibc();
-#endif
-
     // Returns true if the current process runs on musl libc (e.g. Alpine), which means the linux-musl-* native
     // binaries must be used instead of the glibc linux-* ones. The result is cached.
     bool IsRunningOnMusl();
