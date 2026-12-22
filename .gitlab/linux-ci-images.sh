@@ -25,8 +25,8 @@ resolve_linux_ci_images() {
     esac
     : "${LINUX_DOTNET_SDK_VERSION:?Set LINUX_DOTNET_SDK_VERSION in .gitlab/linux-build-common.yml}"
 
-    # NUKE source and restore inputs are excluded: jobs restore/build the current
-    # checkout, using the image's package cache only as an optimization.
+    # NUKE source and restore inputs are excluded: consumers refresh those layers
+    # from the checkout using the published image's BuildKit cache.
     inputs='global.json
 .gitlab/linux-ci-images.sh
 tracer/build/_build/.dockerignore
@@ -80,16 +80,25 @@ check_linux_ci_images() {
     fi
 }
 
-pull_linux_ci_image() {
-    pull_arch=$(linux_ci_architecture) || return 1
-    pull_image=$(linux_ci_image "$1" "$2" "$pull_arch") || return 1
-    if ! docker pull "$pull_image" >&2; then
-        echo "Cannot pull Linux CI image: $pull_image" >&2
-        echo "If it is missing, review the image changes and manually run 'build-linux-ci-images-$pull_arch: [$1]' in the root pipeline, then retry this job." >&2
-        echo 'This job never builds or publishes images. For authentication/network errors, resolve those before retrying; rebuilding may not be needed.' >&2
+prepare_linux_ci_image() {
+    prepare_arch=$(linux_ci_architecture) || return 1
+    prepare_image=$(linux_ci_image "$1" "$2" "$prepare_arch") || return 1
+    if ! docker pull "$prepare_image" >&2; then
+        echo "Cannot pull Linux CI image: $prepare_image" >&2
+        echo "If it is missing, review the image changes and manually run 'build-linux-ci-images-$prepare_arch: [$1]' in the root pipeline, then retry this job." >&2
+        echo 'This job never publishes images. For authentication/network errors, resolve those before retrying; rebuilding may not be needed.' >&2
         return 1
     fi
-    printf '%s\n' "$pull_image"
+    prepare_target=$2
+    [ "$prepare_target" != tester ] || prepare_target=gitlab-tester
+    docker build \
+        --cache-from "$prepare_image" \
+        --build-arg "DOTNETSDK_VERSION=$LINUX_DOTNET_SDK_VERSION" \
+        --tag "${prepare_image}-local" \
+        --target "$prepare_target" \
+        --file "tracer/build/_build/docker/$1.dockerfile" \
+        tracer/build/_build >&2 || return 1
+    printf '%s\n' "${prepare_image}-local"
 }
 
 publish_linux_ci_images() {
@@ -126,6 +135,7 @@ publish_linux_ci_images() {
         [ "$publish_role" != tester ] || publish_target=gitlab-tester
         docker build \
             --build-arg "DOTNETSDK_VERSION=$LINUX_DOTNET_SDK_VERSION" \
+            --build-arg BUILDKIT_INLINE_CACHE=1 \
             --tag "$publish_image" \
             --target "$publish_target" \
             --file "tracer/build/_build/docker/$publish_base.dockerfile" \

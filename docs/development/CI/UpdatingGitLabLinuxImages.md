@@ -1,6 +1,6 @@
 # Updating the Linux build/unit-test images
 
-Linux shadow jobs pull prepared environments; they never build or publish them. The root pipeline exposes two optional, manual publication matrices:
+Linux shadow jobs pull prepared images, use their BuildKit cache to rebuild the candidate's final NUKE layers locally, and never publish images. The root pipeline exposes two optional, manual publication matrices:
 
 - `build-linux-ci-images-x64`, on `docker-in-docker:amd64`: Ubuntu, Alpine and universal.
 - `build-linux-ci-images-arm64`, on `docker-in-docker:arm64`: Ubuntu, Alpine and universal.
@@ -17,11 +17,13 @@ Publication runs candidate-controlled Dockerfiles and writes shared registry tag
 | Alpine builder/tester | x64, ARM64 | `LINUX_DOTNET_SDK_VERSION` in `linux-build-common.yml` |
 | Universal native builder | x64, ARM64 | `LINUX_DOTNET_SDK_VERSION` in `linux-build-common.yml` |
 
-[`linux-ci-images.sh`](../../../.gitlab/linux-ci-images.sh) owns the image references and publication flow. Tags in `registry.ddbuild.io/ci/dd-trace-dotnet/dd-trace-dotnet-linux-ci` contain a recipe hash, environment, role and architecture. The hash includes the toolchain Dockerfiles, SDK version, image-layer definitions and publication helpers. It excludes NUKE source and restore inputs, which are restored/built at job startup, and this guide. Existing tags are skipped rather than overwritten.
+[`linux-ci-images.sh`](../../../.gitlab/linux-ci-images.sh) owns the image references and publication flow. Tags in `registry.ddbuild.io/ci/dd-trace-dotnet/dd-trace-dotnet-linux-ci` contain a recipe hash, environment, role and architecture. The hash includes the toolchain Dockerfiles, SDK version, image-layer definitions and publication helpers. It excludes NUKE source and restore inputs, which the consumer's local Docker build refreshes, and this guide. Existing tags are skipped rather than overwritten.
 
 Publication builds the shared Dockerfiles' `builder` stages directly. Ubuntu/Alpine testers use `gitlab-tester`, which extends the existing `tester` with the pinned Datadog CA layer. Azure/local `builder` and `tester` targets do not require that private-registry image; the devcontainer, Compose services and local scripts explicitly select `tester`. Keep the CA digest aligned in both Dockerfiles. Runtime channels resolve during manual publication, not ordinary test jobs.
 
-The shared stages already restore/build NUKE, retaining its package cache without a separate cache-warming Dockerfile or intermediate image build. At job startup, [`run-nuke-linux-container.sh`](../../../.gitlab/run-nuke-linux-container.sh) builds the candidate's NUKE sources in a fresh temporary directory using the checkout's `global.json`, excluding checkout `bin`/`obj` and never executing the image's baked `/build` copy. Only NUKE is rebuilt; managed-test consumers execute producer test DLLs without restoring or compiling product/test projects.
+Publication embeds inline BuildKit cache metadata. Consumers import it with `--cache-from` and build the same Dockerfile target against the checkout, tagging the result with a local-only `-local` suffix. Unchanged NUKE layers are reused; source changes rebuild compilation, while project/props/targets changes also rerun restore. The context's `.dockerignore` excludes checkout `bin`/`obj`. Jobs execute `/build/bin/Debug/_build.dll` from that refreshed image, without a separate startup bootstrap. Managed-test consumers still execute producer test DLLs without restoring or compiling product/test projects.
+
+A cold runner needs the published cache metadata; pulling an old image alone does not provide it. Helper changes produce new image hashes, so publish the new tags before retrying consumers. Floating upstream base tags can invalidate toolchain layers too; inspect the Docker build's cache hits and duration rather than assuming only NUKE will rebuild.
 
 ## Update and validate
 
@@ -30,6 +32,6 @@ The shared stages already restore/build NUKE, retaining its package cache withou
 3. `check-linux-ci-images-x64` and `check-linux-ci-images-arm64` inspect every expected image manifest for their architecture before its producers start. They are read-only, use the same inventory as publication, and have no dependency on the other architecture's check. Windows jobs do not depend on them.
 4. If a check reports missing images, review the changes and run the matching toolchain-family entries in the root pipeline. On the first publication or when shared inputs change, all publication entries may be needed. Publication requires CI Identity registry access; do not pass registry credentials into image layers.
 5. Wait for publication to succeed, retry the failed architecture check, then retry any skipped consumers. Retrying a check never builds or publishes images. Authentication or connectivity errors may not require rebuilding. A partial publication can be retried: images already pushed are skipped.
-6. Validate managed and native unit-test suites on x64/ARM64 across both libc variants, and universal builds on both architectures. Inspect image pull time, NUKE bootstrap time, runtime coverage, diagnostics and CI Visibility. Publishing images alone does not establish test parity.
+6. Validate managed and native unit-test suites on x64/ARM64 across both libc variants, and universal builds on both architectures. Inspect image pull/local-build time and cache hits, runtime coverage, diagnostics and CI Visibility. Publishing images alone does not establish test parity.
 
 If publication runs out of Docker disk space, inspect the storage diagnostics. Retry only the failed toolchain entry; completed registry tags are reused. If a single toolchain still cannot fit in a fresh job, raise the job's storage requirement with CI Infrastructure rather than pruning a shared runner or changing the compiler baseline.

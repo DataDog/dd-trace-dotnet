@@ -112,7 +112,7 @@ build-windows:
 
       . .gitlab/linux-ci-images.sh
       resolve_linux_ci_images
-      build_image=$(pull_linux_ci_image "$BASE_IMAGE" builder)
+      build_image=$(prepare_linux_ci_image "$BASE_IMAGE" builder)
 
       . .gitlab/run-nuke-linux.sh
 
@@ -185,7 +185,7 @@ build-linux-tracer-arm64-musl:
 
       . .gitlab/linux-ci-images.sh
       resolve_linux_ci_images
-      build_image=$(pull_linux_ci_image "$BASE_IMAGE" builder)
+      build_image=$(prepare_linux_ci_image "$BASE_IMAGE" builder)
 
       . .gitlab/run-nuke-linux.sh
 
@@ -256,7 +256,7 @@ build-linux-profiler-arm64-musl:
 
       . .gitlab/linux-ci-images.sh
       resolve_linux_ci_images
-      universal_image=$(pull_linux_ci_image universal builder)
+      universal_image=$(prepare_linux_ci_image universal builder)
 
       . .gitlab/run-nuke-linux.sh
       run_nuke "$universal_image" \

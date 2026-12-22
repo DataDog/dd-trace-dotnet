@@ -15,7 +15,7 @@ workflow:
 
       . .gitlab/linux-ci-images.sh
       resolve_linux_ci_images
-      tester_image=$(pull_linux_ci_image "$BASE_IMAGE" tester)
+      tester_image=$(prepare_linux_ci_image "$BASE_IMAGE" tester)
       mkdir -p artifacts/build_data/infra_logs
 
       echo "Running managed unit tests for ${FRAMEWORK}"
@@ -31,7 +31,7 @@ workflow:
         --env "CI_REPOSITORY_URL=${CI_PROJECT_URL}.git" \
         --env DD_STS_OIDC_TOKEN \
         "$tester_image" \
-        sh .gitlab/run-nuke-linux-container.sh \
+        dotnet /build/bin/Debug/_build.dll \
           ConfigureGitlabCiVisibility RunManagedUnitTests \
           --framework "$FRAMEWORK" \
           --RunManagedUnitTestsFromArtifacts true \

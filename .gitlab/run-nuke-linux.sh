@@ -8,5 +8,5 @@ run_nuke() {
         --cap-add=SYS_PTRACE \
         --env NugetPackageDirectory=/project/packages \
         "$image" \
-        sh .gitlab/run-nuke-linux-container.sh "$@"
+        dotnet /build/bin/Debug/_build.dll "$@"
 }
