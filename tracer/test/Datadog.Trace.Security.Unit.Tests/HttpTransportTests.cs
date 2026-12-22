@@ -9,6 +9,7 @@ using System.IO;
 using System.Web;
 using FluentAssertions;
 #if NETCOREAPP
+using Datadog.Trace.Security.Unit.Tests.Utils;
 using Microsoft.AspNetCore.Http;
 #endif
 using Moq;
@@ -69,6 +70,19 @@ public class HttpTransportTests
         context.VerifyGet(c => c.Response, Times.Never());
         context.VerifyGet(c => c.Request, Times.Never());
         context.VerifyGet(c => c.Features, Times.Never());
+    }
+
+    [Theory]
+    [InlineData(RouteDataFailure.ContextDisposed)]
+    [InlineData(RouteDataFailure.FeatureLookupDisposed)]
+    [InlineData(RouteDataFailure.FeatureLookupUninitialized)]
+    public void GivenARecycledContext_WhenTheRouteDataIsRead_ThenNoExceptionEscapes(RouteDataFailure failure)
+    {
+        var transport = new HttpTransport(RecycledHttpContext.Create(failure));
+
+        var read = () => transport.RouteData;
+
+        read.Should().NotThrow().Which.Should().BeNull();
     }
 #endif
 

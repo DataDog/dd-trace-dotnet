@@ -174,9 +174,9 @@ internal readonly partial struct SecurityCoordinator
             get => GetItems()?.TryGetValue(BlockingAction.BlockDefaultActionName, out var value) == true && value is true;
         }
 
-        internal override int? StatusCode => SafeContextAccess<int?>(static c => c.Response.StatusCode);
+        internal override int? StatusCode => SafeContextAccess<int?>(static context => context.Response.StatusCode);
 
-        internal override IDictionary<string, object>? RouteData => SafeContextAccess(static c => c.GetRouteData()?.Values);
+        internal override IDictionary<string, object>? RouteData => SafeContextAccess(static context => context.GetRouteData()?.Values);
 
         internal override bool ReportedExternalWafsRequestHeaders
         {
@@ -192,7 +192,7 @@ internal readonly partial struct SecurityCoordinator
             }
         }
 
-        private IDictionary<object, object>? GetItems() => SafeContextAccess(static c => c.Items);
+        private IDictionary<object, object>? GetItems() => SafeContextAccess(static context => context.Items);
 
         internal override void MarkBlocked()
         {
@@ -203,7 +203,7 @@ internal readonly partial struct SecurityCoordinator
             }
         }
 
-        internal override IHeadersCollection? GetRequestHeaders() => SafeContextAccess<IHeadersCollection>(static c => new HeadersCollectionAdapter(c.Request.Headers));
+        internal override IHeadersCollection? GetRequestHeaders() => SafeContextAccess<IHeadersCollection>(static context => new HeadersCollectionAdapter(context.Request.Headers));
 
         internal override IHeadersCollection GetResponseHeaders() => new HeadersCollectionAdapter(Context.Response.Headers);
 

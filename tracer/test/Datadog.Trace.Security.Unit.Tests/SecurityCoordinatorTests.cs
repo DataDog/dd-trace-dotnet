@@ -7,6 +7,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Web;
 using Datadog.Trace.AppSec;
@@ -106,6 +107,24 @@ namespace Datadog.Trace.Security.Unit.Tests
             result.Should().BeNull();
             var metrics = await WafRequestsTelemetryTests.CloseAsync(traceContext.AppSecRequestContext);
             metrics.Should().ContainSingle(m => m.Name == "waf.requests").Which.Tags.Should().Contain("waf_error:true");
+        }
+
+        [Theory]
+        [InlineData(RouteDataFailure.ContextDisposed)]
+        [InlineData(RouteDataFailure.FeatureLookupDisposed)]
+        [InlineData(RouteDataFailure.FeatureLookupUninitialized)]
+        public async Task GivenARecycledContext_WhenTheWafRuns_ThenNoWafErrorIsReported(RouteDataFailure failure)
+        {
+            var traceContext = new TraceContext(new EmptyDatadogTracer());
+            var spanContext = new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200);
+            var span = new Span(spanContext, DateTimeOffset.Now);
+            using var security = new AppSec.Security(waf: CreateWaf().Waf!);
+            var securityCoordinator = Get(security, span, new HttpTransport(RecycledHttpContext.Create(failure)));
+
+            securityCoordinator.RunWaf(new Dictionary<string, object> { { AddressesConstants.RequestMethod, "GET" } });
+
+            var metrics = await WafRequestsTelemetryTests.CloseAsync(traceContext.AppSecRequestContext);
+            metrics.Should().NotContain(m => m.Name == "waf.requests" && m.Tags.Contains("waf_error:true"));
         }
 
         [Fact]
