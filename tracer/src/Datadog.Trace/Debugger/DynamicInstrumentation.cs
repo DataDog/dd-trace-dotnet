@@ -522,6 +522,9 @@ namespace Datadog.Trace.Debugger
                            .Select(probeId => new NativeRemoveProbeRequest(probeId));
 
                         _instrumentProbes([], [], [], revertProbes.ToArray());
+
+                        // Removing a span probe can lift the error of another span probe on the same method
+                        _probeStatusPoller.ScheduleNextPollInOneSecond();
                     }
                 }
                 finally
@@ -956,13 +959,7 @@ namespace Datadog.Trace.Debugger
                 return;
             }
 
-            if (!probe.IsEmitted)
-            {
-                var probeStatus = new ProbeStatus(probe.ProbeId, Sink.Models.Status.EMITTING);
-                var fetchProbeStatus = new FetchProbeStatus(probe.ProbeId, probe.ProbeVersion, probeStatus);
-                _probeStatusPoller.UpdateProbe(probe.ProbeId, fetchProbeStatus);
-                probe.IsEmitted = true;
-            }
+            _probeStatusPoller.MarkEmitting(probe.ProbeId, probe.ProbeVersion);
         }
 
         internal void SendMetrics(ProbeInfo probe, MetricKind metricKind, string metricName, double value, string probeId)

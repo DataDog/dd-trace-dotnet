@@ -104,6 +104,7 @@ public class ReconciliationSweepTests
             result.Iterated.Should().Be(1);
             mappings.Should().BeEmpty();
             span.IsFinished.Should().BeTrue();
+            span.GetTag("closed_reason").Should().Be("missed_stop");
         }
         finally
         {
@@ -144,6 +145,7 @@ public class ReconciliationSweepTests
             ActivityHandlerCommon.ReconcileSweepCore(mappings, missedStopCutoff: DateTime.MaxValue);
 
             span.IsFinished.Should().BeTrue();
+            span.GetTag("closed_reason").Should().Be("missed_stop");
             var tags = (OpenTelemetryTags)span.Tags;
             if (otelSemanticsEnabled)
             {
@@ -270,7 +272,9 @@ public class ReconciliationSweepTests
             gcSpan.IsFinished.Should().BeTrue();
             gcSpan.GetTag("closed_reason").Should().Be("garbage_collected");
             stoppedSpan.IsFinished.Should().BeTrue();
+            stoppedSpan.GetTag("closed_reason").Should().Be("missed_stop");
             liveSpan.IsFinished.Should().BeFalse();
+            liveSpan.GetTag("closed_reason").Should().BeNull();
         }
         finally
         {

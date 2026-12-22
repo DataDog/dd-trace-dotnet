@@ -1039,19 +1039,19 @@ namespace Datadog.Trace.FeatureFlags
             {
                 if (list.Count > 0)
                 {
-                    var selectedConfig = MergeConfigs(list);
+                    var selectedConfig = list[0].Value;
 
                     // Logged only once applied: "applied" must not be reported for a configuration
                     // the evaluator rejected, which ApplyConfiguration already warns about.
                     if (ApplyConfiguration(selectedConfig) && _log.IsEnabled(LogEventLevel.Debug))
                     {
                         _log.Debug<int, int, string, string, string>(
-                            "FeatureFlagsModule::ApplyRemoteConfigurations -> remote_config configuration applied successfully ({UsableFlagCount} usable flag(s), {RejectedFlagCount} rejected, configuration env={Environment}, createdAt={CreatedAt}, files={Files})",
+                            "FeatureFlagsModule::ApplyRemoteConfigurations -> remote_config configuration applied successfully ({UsableFlagCount} usable flag(s), {RejectedFlagCount} rejected, configuration env={Environment}, createdAt={CreatedAt}, file={File})",
                             selectedConfig.Flags?.ValidFlags.Count() ?? 0,
                             selectedConfig.Flags?.InvalidFlagKeys.Count() ?? 0,
                             selectedConfig.Environment?.Name ?? "unset",
                             selectedConfig.CreatedAt ?? "unset",
-                            string.Join(", ", list.Select(p => p.Key)));
+                            list[0].Key);
                         FeatureFlagsDiagnostics.LogRejectedFlags(_log, "remote_config", selectedConfig);
                     }
                 }
@@ -1068,24 +1068,6 @@ namespace Datadog.Trace.FeatureFlags
             catch (Exception ex)
             {
                 _log.Warning(ex, "FeatureFlagsModule::ApplyRemoteConfigurations -> Error processing new config");
-            }
-
-            static ServerConfiguration MergeConfigs(List<KeyValuePair<string, ServerConfiguration>> list)
-            {
-                if (list.Count == 1)
-                {
-                    return list[0].Value;
-                }
-
-                // Recompute from the active files, not the previous merged result. Seeding
-                // from the first file keeps the configuration's default consent false.
-                var res = new ServerConfiguration { ObserveFullEvaluationData = list[0].Value.ObserveFullEvaluationData };
-                foreach (var conf in list)
-                {
-                    res.Merge(conf.Value);
-                }
-
-                return res;
             }
         }
 

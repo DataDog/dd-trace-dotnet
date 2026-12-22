@@ -24,14 +24,21 @@
 StopTheWorldGCProvider::StopTheWorldGCProvider(
     SampleValueTypeProvider& valueTypeProvider,
     RawSampleTransformer* rawSampleTransformer,
+    bool shouldQueueSamples,
     shared::pmr::memory_resource* memoryResource)
     :
-    CollectorBase<RawStopTheWorldSample>("StopTheWorldGCProvider", valueTypeProvider.GetOrRegister(TimelineSampleType::Definitions), rawSampleTransformer, memoryResource)
+    CollectorBase<RawStopTheWorldSample>("StopTheWorldGCProvider", valueTypeProvider.GetOrRegister(TimelineSampleType::Definitions), rawSampleTransformer, memoryResource),
+    _shouldQueueSamples(shouldQueueSamples)
 {
 }
 
 void StopTheWorldGCProvider::OnSuspension(std::chrono::nanoseconds timestamp, int32_t number, uint32_t generation, std::chrono::nanoseconds pauseDuration)
 {
+    if (!_shouldQueueSamples)
+    {
+        return;
+    }
+
     RawStopTheWorldSample rawSample;
     rawSample.Timestamp = timestamp;
     rawSample.LocalRootSpanId = 0;

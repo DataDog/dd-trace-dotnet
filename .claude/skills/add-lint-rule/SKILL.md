@@ -115,10 +115,12 @@ new native rule and existing noise is acceptable.
   `CppCheckNativeSrc` / `CppCheckNativeLoader` Nuke targets.
 - Profiler CppCheck: `profiler/cppcheck-suppressions.txt` (`--inline-suppr`
   is enabled).
-- Profiler Clang-Tidy: base set is `profiler/.clang-tidy`. CI `-checks`
-  (`ClangTidyChecks` in `Build.Profiler.Steps.cs`) is **appended**, not a
-  replacement. Do not add style checks by default; a new check is opt-in and
-  fails the profiler analysis stage on ` error:`.
+- Profiler Clang-Tidy: on Linux, the checks are only in `profiler/.clang-tidy`
+  (also used for `shared/src/native-src/` with `-config-file`). On Windows, CI
+  `-checks` (`ClangTidyChecks` in `Build.Profiler.Steps.cs`) is **appended** to
+  the `.clang-tidy` checks, not a replacement. See `reference.md`. Do not add
+  style checks by default; a new check is opt-in and fails the profiler
+  analysis stage on ` error:`.
 - `.clang-format` is local style only; CI does not verify it.
 
 ## 4. Severity (managed)

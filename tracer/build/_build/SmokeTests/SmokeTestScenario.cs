@@ -37,6 +37,9 @@ public abstract record SmokeTestScenario
     public string RuntimeImage => $"{DockerImageRepo}:{RuntimeTag}";
     public bool IsWindows => Os == "windows";
 
+    // When true, the smoke test app runs with the Continuous Profiler, and the test agent must receive a profile
+    public virtual bool IsProfilingEnabled => true;
+
     public virtual Dictionary<string, string> GetEnvironment(bool isCrashTest)
     {
         if (isCrashTest)
@@ -50,7 +53,7 @@ public abstract record SmokeTestScenario
             };
         }
 
-        var env = new Dictionary<string, string> {{"DD_PROFILING_ENABLED", "1"}};
+        var env = new Dictionary<string, string> {{"DD_PROFILING_ENABLED", IsProfilingEnabled ? "1" : "0"}};
 
         if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
         {
@@ -87,13 +90,14 @@ public record NuGetScenario : SmokeTestScenario
         _ => base.SnapshotFile,
     };
 
+    // profiler, libdatadog, libddwaf, Datadog.Linux.ApiWrapper.x64.so aren't available in the package
+    public override bool IsProfilingEnabled => NuGetPackageName != Projects.DatadogAzureFunctions;
+
     public override Dictionary<string, string> GetEnvironment(bool isCrashTest)
     {
         var env = base.GetEnvironment(isCrashTest);
-        // profiler, libdatadog, libddwaf, Datadog.Linux.ApiWrapper.x64.so aren't available in the package
         if (NuGetPackageName == Projects.DatadogAzureFunctions)
         {
-            env["DD_PROFILING_ENABLED"] = "0";
             env["DD_APPSEC_ENABLED"] = "0";
             env["LD_PRELOAD"] = "";
             // Pretend to be in AAS, to avoid trying to use libdatadog for config.
@@ -163,13 +167,14 @@ public record WindowsNuGetScenario : SmokeTestScenario
         _ => base.SnapshotFile,
     };
 
+    // profiler, libdatadog, libddwaf, Datadog.Linux.ApiWrapper.x64.so aren't available in the package
+    public override bool IsProfilingEnabled => NuGetPackageName != Projects.DatadogAzureFunctions;
+
     public override Dictionary<string, string> GetEnvironment(bool isCrashTest)
     {
         var env = base.GetEnvironment(isCrashTest);
-        // profiler, libdatadog, libddwaf, Datadog.Linux.ApiWrapper.x64.so aren't available in the package
         if (NuGetPackageName == Projects.DatadogAzureFunctions)
         {
-            env["DD_PROFILING_ENABLED"] = "0";
             env["DD_APPSEC_ENABLED"] = "0";
             env["LD_PRELOAD"] = "";
             // Pretend to be in AAS, to avoid trying to use libdatadog for config.

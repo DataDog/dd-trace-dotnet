@@ -18,6 +18,7 @@ using Datadog.Trace.Debugger.Sink.Models;
 using Datadog.Trace.Debugger.Symbols;
 using Datadog.Trace.ExtensionMethods;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Serilog.Events;
 
@@ -380,130 +381,27 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
                     rootSpan.Tags.SetTag($"{debugErrorPrefix}.exception_hash", trackedExceptionCase.ErrorHash);
                     rootSpan.Tags.SetTag($"{debugErrorPrefix}.exception_id", exceptionCaptureId);
 
-                    var @case = trackedExceptionCase.ExceptionCase;
                     var capturedFrames = resultCallStackTree.Frames;
+                    var capturedMethods = new MethodBase[capturedFrames.Count];
+                    for (var i = 0; i < capturedFrames.Count; i++)
+                    {
+                        capturedMethods[i] = capturedFrames[i].MethodInfo.Method;
+                    }
+
                     var allFrames = StackTraceProcessor.ParseFrames(exception.ToString());
-                    var frameIndex = allFrames.Count - 1;
-                    var uploadedHeadFrame = false;
+                    var frameAssignments = AssignFramesToProbes(trackedExceptionCase.ExceptionCase.Probes, capturedMethods, allFrames, _maxFramesToCapture, exception);
 
-                    // Upload head frame
-                    if (capturedFrames[0].MethodInfo.Method.Equals(@case.Probes[0].Method.Method))
+                    foreach (var assignment in frameAssignments)
                     {
-                        while (frameIndex >= 0 && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], capturedFrames[0].MethodInfo.Method))
+                        var tagPrefix = StringUtil.Invariant($"{debugErrorPrefix}.{assignment.FrameIndex}.");
+                        if (assignment.CapturedFrameIndex >= 0)
                         {
-                            // Just processing the frames until a match is found
-                            frameIndex -= 1;
+                            TagAndUpload(rootSpan, tagPrefix, capturedFrames[assignment.CapturedFrameIndex], exceptionId: exceptionCaptureId, exceptionHash: trackedExceptionCase.ErrorHash, frameIndex: assignment.FrameIndex);
                         }
-
-                        TagAndUpload(rootSpan, StringUtil.Invariant($"{debugErrorPrefix}.{frameIndex}."), capturedFrames[0], exceptionId: exceptionCaptureId, exceptionHash: trackedExceptionCase.ErrorHash, frameIndex: frameIndex);
-                        uploadedHeadFrame = true;
-                    }
-                    else
-                    {
-                        // Missing head
-                        var probe = @case.Probes[0];
-                        var noCaptureReason = GetNoCaptureReason(probe.Method.Method.Name, probe);
-
-                        if (!string.IsNullOrEmpty(noCaptureReason))
+                        else
                         {
-                            while (frameIndex >= 0 && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], @case.Probes[0].Method.Method))
-                            {
-                                // Just processing the frames until a match is found
-                                frameIndex -= 1;
-                            }
-
-                            TagMissingFrame(rootSpan, StringUtil.Invariant($"{debugErrorPrefix}.{frameIndex}."), probe.Method.Method.Name, noCaptureReason);
+                            TagMissingFrame(rootSpan, tagPrefix, assignment.Probe.Method.Method.Name, assignment.NoCaptureReason);
                         }
-                    }
-
-                    frameIndex = 0;
-                    var capturedFrameIndex = capturedFrames.Count - 1;
-                    var probeIndex = @case.Probes.Length - 1;
-                    var capturedFrameIndexBound = uploadedHeadFrame ? 0 : -1;
-                    var uploadFramesBound = _maxFramesToCapture;
-                    var uploadedFrames = 0;
-                    while (frameIndex < allFrames.Count && uploadedFrames < uploadFramesBound && probeIndex >= 0)
-                    {
-                        if (capturedFrameIndex <= capturedFrameIndexBound)
-                        {
-                            // No 'captured frames' left for matching
-                            while (probeIndex >= 0)
-                            {
-                                var noCaptureReason = GetNoCaptureReason(@case.Probes[probeIndex].Method.Method.Name, @case.Probes[probeIndex]);
-
-                                if (!string.IsNullOrEmpty(noCaptureReason))
-                                {
-                                    while (frameIndex < allFrames.Count && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], @case.Probes[probeIndex].Method.Method))
-                                    {
-                                        // Just processing the frames until a match is found
-                                        frameIndex += 1;
-                                    }
-
-                                    if (frameIndex >= allFrames.Count)
-                                    {
-                                        // Nothing left to match
-                                        break;
-                                    }
-
-                                    TagMissingFrame(rootSpan, StringUtil.Invariant($"{debugErrorPrefix}.{frameIndex}."), @case.Probes[probeIndex].Method.Method.Name, noCaptureReason);
-                                }
-
-                                probeIndex -= 1;
-                            }
-
-                            break;
-                        }
-
-                        while (probeIndex >= 0 && !capturedFrames[capturedFrameIndex].MethodInfo.Method.Equals(@case.Probes[probeIndex].Method.Method))
-                        {
-                            // Determine if the frame is misleading (e.g duplicated on the stack thanks for ExceptionCaptureInfo.Throw)
-                            var prevIndex = probeIndex + 1;
-                            if (prevIndex < @case.Probes.Length && capturedFrames[capturedFrameIndex].MethodInfo.Method.Equals(@case.Probes[prevIndex].Method.Method) && @case.Probes[prevIndex].Method.IsMisleadMethod())
-                            {
-                                // The current captured frame is marked as misleading. Consider the previous probe as the 'current' probe for a proper matching in this extremely rare case
-                                Log.Warning("Encountered misleading frame that is also recursive with exception: {Exception}, Method: {MethodName}", exception.ToString(), capturedFrames[capturedFrameIndex].MethodInfo.Method.GetFullName());
-                                probeIndex += 1;
-                                break;
-                            }
-
-                            var noCaptureReason = GetNoCaptureReason(@case.Probes[probeIndex].Method.Method.Name, @case.Probes[probeIndex]);
-
-                            if (!string.IsNullOrEmpty(noCaptureReason))
-                            {
-                                while (frameIndex < allFrames.Count && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], @case.Probes[probeIndex].Method.Method))
-                                {
-                                    // Just processing the frames until a match is found
-                                    frameIndex += 1;
-                                }
-
-                                TagMissingFrame(rootSpan, StringUtil.Invariant($"{debugErrorPrefix}.{frameIndex}."), @case.Probes[probeIndex].Method.Method.Name, noCaptureReason);
-                            }
-
-                            probeIndex -= 1;
-                        }
-
-                        if (probeIndex < 0)
-                        {
-                            // We exhausted the probes array, nothing left to match
-                            break;
-                        }
-
-                        while (frameIndex < allFrames.Count && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], capturedFrames[capturedFrameIndex].MethodInfo.Method))
-                        {
-                            frameIndex += 1;
-                        }
-
-                        if (frameIndex >= allFrames.Count)
-                        {
-                            // We exhausted the whole frames array, nothing left to match
-                            break;
-                        }
-
-                        TagAndUpload(rootSpan, StringUtil.Invariant($"{debugErrorPrefix}.{frameIndex}."), capturedFrames[capturedFrameIndex], exceptionId: exceptionCaptureId, exceptionHash: trackedExceptionCase.ErrorHash, frameIndex: frameIndex);
-                        capturedFrameIndex -= 1;
-                        probeIndex -= 1;
-                        frameIndex += 1;
-                        uploadedFrames += 1;
                     }
 
                     Log.Information("Reverting an exception case for exception: {Name}, Message: {Message}, StackTrace: {StackTrace}", exception.GetType().Name, exception.Message, exception.StackTrace);
@@ -528,7 +426,151 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             }
         }
 
-        private string GetNoCaptureReason(string methodName, ExceptionReplayProbe? probe)
+        /// <summary>
+        /// Matches the probes (outermost frame first) with the captured methods (same order) and the stack trace frames (throwing frame first).
+        /// Each assignment is either a captured frame to upload, or the reason a probe's frame was not captured.
+        /// </summary>
+        [TestingAndPrivateOnly]
+        internal static List<FrameAssignment> AssignFramesToProbes(ExceptionReplayProbe[] probes, MethodBase[] capturedMethods, List<string> allFrames, int maxFramesToCapture, Exception exception)
+        {
+            var assignments = new List<FrameAssignment>(probes.Length);
+            var frameIndex = allFrames.Count - 1;
+            var uploadedHeadFrame = false;
+
+            // The frame the head probe (the outermost frame) was uploaded or tagged at. The walk below never tags that frame again
+            var headFrameIndex = int.MinValue;
+
+            // Upload head frame
+            if (capturedMethods[0].Equals(probes[0].Method.Method))
+            {
+                while (frameIndex >= 0 && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], capturedMethods[0]))
+                {
+                    // Just processing the frames until a match is found
+                    frameIndex -= 1;
+                }
+
+                assignments.Add(FrameAssignment.Upload(frameIndex, capturedFrameIndex: 0, probes[0]));
+                headFrameIndex = frameIndex;
+                uploadedHeadFrame = true;
+            }
+            else
+            {
+                // Missing head
+                var probe = probes[0];
+                var noCaptureReason = GetNoCaptureReason(probe.Method.Method.Name, probe);
+
+                if (!string.IsNullOrEmpty(noCaptureReason))
+                {
+                    while (frameIndex >= 0 && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], probe.Method.Method))
+                    {
+                        // Just processing the frames until a match is found
+                        frameIndex -= 1;
+                    }
+
+                    assignments.Add(FrameAssignment.Missing(frameIndex, probe, noCaptureReason));
+                    headFrameIndex = frameIndex;
+                }
+            }
+
+            frameIndex = 0;
+            var capturedFrameIndex = capturedMethods.Length - 1;
+            var probeIndex = probes.Length - 1;
+            var capturedFrameIndexBound = uploadedHeadFrame ? 0 : -1;
+            var uploadedFrames = 0;
+            while (frameIndex < allFrames.Count && uploadedFrames < maxFramesToCapture && probeIndex >= 0)
+            {
+                if (capturedFrameIndex <= capturedFrameIndexBound)
+                {
+                    // No 'captured frames' left for matching
+                    while (probeIndex >= 0)
+                    {
+                        var noCaptureReason = GetNoCaptureReason(probes[probeIndex].Method.Method.Name, probes[probeIndex]);
+
+                        if (!string.IsNullOrEmpty(noCaptureReason))
+                        {
+                            while (frameIndex < allFrames.Count && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], probes[probeIndex].Method.Method))
+                            {
+                                // Just processing the frames until a match is found
+                                frameIndex += 1;
+                            }
+
+                            if (frameIndex >= allFrames.Count)
+                            {
+                                // Nothing left to match
+                                break;
+                            }
+
+                            if (frameIndex != headFrameIndex)
+                            {
+                                assignments.Add(FrameAssignment.Missing(frameIndex, probes[probeIndex], noCaptureReason));
+                            }
+                        }
+
+                        probeIndex -= 1;
+                    }
+
+                    break;
+                }
+
+                while (probeIndex >= 0 && !capturedMethods[capturedFrameIndex].Equals(probes[probeIndex].Method.Method))
+                {
+                    // Determine if the frame is misleading (e.g duplicated on the stack thanks for ExceptionCaptureInfo.Throw)
+                    var prevIndex = probeIndex + 1;
+                    if (prevIndex < probes.Length && capturedMethods[capturedFrameIndex].Equals(probes[prevIndex].Method.Method) && probes[prevIndex].Method.IsMisleadMethod())
+                    {
+                        // The current captured frame is marked as misleading. Consider the previous probe as the 'current' probe for a proper matching in this extremely rare case
+                        Log.Warning("Encountered misleading frame that is also recursive with exception: {Exception}, Method: {MethodName}", exception.ToString(), capturedMethods[capturedFrameIndex].GetFullName());
+                        probeIndex += 1;
+                        break;
+                    }
+
+                    var noCaptureReason = GetNoCaptureReason(probes[probeIndex].Method.Method.Name, probes[probeIndex]);
+
+                    if (!string.IsNullOrEmpty(noCaptureReason))
+                    {
+                        while (frameIndex < allFrames.Count && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], probes[probeIndex].Method.Method))
+                        {
+                            // Just processing the frames until a match is found
+                            frameIndex += 1;
+                        }
+
+                        if (frameIndex != headFrameIndex)
+                        {
+                            assignments.Add(FrameAssignment.Missing(frameIndex, probes[probeIndex], noCaptureReason));
+                        }
+                    }
+
+                    probeIndex -= 1;
+                }
+
+                if (probeIndex < 0)
+                {
+                    // We exhausted the probes array, nothing left to match
+                    break;
+                }
+
+                while (frameIndex < allFrames.Count && !MethodMatcher.IsMethodMatch(allFrames[frameIndex], capturedMethods[capturedFrameIndex]))
+                {
+                    frameIndex += 1;
+                }
+
+                if (frameIndex >= allFrames.Count)
+                {
+                    // We exhausted the whole frames array, nothing left to match
+                    break;
+                }
+
+                assignments.Add(FrameAssignment.Upload(frameIndex, capturedFrameIndex, probes[probeIndex]));
+                capturedFrameIndex -= 1;
+                probeIndex -= 1;
+                frameIndex += 1;
+                uploadedFrames += 1;
+            }
+
+            return assignments;
+        }
+
+        private static string GetNoCaptureReason(string methodName, ExceptionReplayProbe? probe)
         {
             var noCaptureReason = string.Empty;
 
@@ -831,5 +873,15 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
         }
 
         private readonly record struct TrackedExceptionCaseArgs(Exception Exception, int MaxFramesToCapture);
+
+        /// <summary>
+        /// A frame of the exception's stack trace matched with a probe: uploaded when <see cref="CapturedFrameIndex"/> is not negative, otherwise tagged with <see cref="NoCaptureReason"/>.
+        /// </summary>
+        internal readonly record struct FrameAssignment(int FrameIndex, int CapturedFrameIndex, ExceptionReplayProbe Probe, string NoCaptureReason)
+        {
+            internal static FrameAssignment Upload(int frameIndex, int capturedFrameIndex, ExceptionReplayProbe probe) => new(frameIndex, capturedFrameIndex, probe, string.Empty);
+
+            internal static FrameAssignment Missing(int frameIndex, ExceptionReplayProbe probe, string noCaptureReason) => new(frameIndex, CapturedFrameIndex: -1, probe, noCaptureReason);
+        }
     }
 }

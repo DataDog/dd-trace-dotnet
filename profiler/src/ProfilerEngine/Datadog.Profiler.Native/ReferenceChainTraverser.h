@@ -97,6 +97,14 @@ public:
     }
 
 #ifdef DD_TEST
+    // Direct references in the synthetic GCDesc fixtures, including revisits.
+    struct TestEdge
+    {
+        uintptr_t parent;
+        uintptr_t target;
+    };
+    static thread_local std::vector<TestEdge>* Test_DirectEdges;
+
     // Unit tests only: perform a guarded read of one byte from ptr using the same
     // SIGSEGV/SIGBUS (Linux) or SEH (Windows) machinery as TraverseFromSingleRoot.
     void Test_FaultReadUnderGuard(const volatile void* ptr);

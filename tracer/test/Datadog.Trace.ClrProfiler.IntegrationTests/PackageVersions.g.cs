@@ -82,6 +82,8 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
 
         public static IEnumerable<object[]> MicrosoftDataSqlite => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.MicrosoftDataSqlite : PackageVersionsLatestSpecific.MicrosoftDataSqlite;
 
+        public static IEnumerable<object[]> SystemDataSqlite => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.SystemDataSqlite : PackageVersionsLatestSpecific.SystemDataSqlite;
+
         public static IEnumerable<object[]> XUnit => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.XUnit : PackageVersionsLatestSpecific.XUnit;
 
         public static IEnumerable<object[]> XUnitRetries => IsAllMinorPackageVersions ? PackageVersionsLatestMinors.XUnitRetries : PackageVersionsLatestSpecific.XUnitRetries;

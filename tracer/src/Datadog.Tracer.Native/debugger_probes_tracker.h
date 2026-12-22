@@ -44,6 +44,10 @@ namespace debugger
                                               const mdMethodDef methodId, int& probeIndex);
         bool SetProbeStatus(const shared::WSTRING& probeId, ProbeStatus newStatus);
         bool SetErrorProbeStatus(const shared::WSTRING& probeId, const shared::WSTRING& errorMessage);
+        // Lifts ERROR, otherwise final, back to INSTALLED if its message is `errorMessage`.
+        bool ClearErrorProbeStatus(const shared::WSTRING& probeId, const shared::WSTRING& errorMessage);
+        // Reads the status under the lock: ClearErrorProbeStatus can change it from another thread.
+        bool TryGetProbeStatus(const shared::WSTRING& probeId, DebuggerProbeStatus& probeStatus);
         int RemoveProbes(const std::vector<shared::WSTRING>& probes);
         int GetInstrumentedMethodIndex(const ModuleID moduleId, const mdMethodDef methodId);
         static int GetNextInstrumentationVersion();

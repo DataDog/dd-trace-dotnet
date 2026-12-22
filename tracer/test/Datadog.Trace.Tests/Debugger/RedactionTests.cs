@@ -9,8 +9,11 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Security;
 using System.Text;
+using Datadog.Trace.Debugger.Configurations.Models;
+using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Snapshots;
 using FluentAssertions;
+using Newtonsoft.Json.Linq;
 using VerifyXunit;
 using Xunit;
 
@@ -24,6 +27,10 @@ namespace Datadog.Trace.Tests.Debugger
         public RedactionTests()
         {
             Redaction.Instance.ResetInstance();
+        }
+
+        private interface IRedactedMarker
+        {
         }
 
         public static IEnumerable<object[]> GetLongStringTestData()
@@ -72,6 +79,25 @@ namespace Datadog.Trace.Tests.Debugger
             yield return new string('x', 350) + "-api-key";
             yield return "short-key";
             yield return new string('y', 256) + "-token";
+        }
+
+        public static IEnumerable<object[]> RedactedValues()
+        {
+            yield return [new Uri("https://example.com/secret"), nameof(Uri)];
+            yield return [new RedactedSecret(), nameof(RedactedSecret)];
+            // A subclass of a redacted type, and an implementation of a redacted interface.
+            yield return [new RedactedUri(), nameof(RedactedUri)];
+            yield return [new MarkedSecret(), nameof(MarkedSecret)];
+        }
+
+        public static IEnumerable<object[]> ObjectTypedValuesHoldingRedactedTypes()
+        {
+            yield return [new ObjectFieldHolder(new Uri("https://example.com/secret")), "_value={redacted}"];
+            yield return [new ObjectFieldHolder(new RedactedSecret()), "_value={redacted}"];
+            // A subclass of a redacted type, and a string, which implements the redacted IComparable.
+            yield return [new ObjectFieldHolder(new RedactedUri()), "_value={redacted}"];
+            yield return [new ObjectFieldHolder("secret"), "_value={redacted}"];
+            yield return [new List<object> { new Uri("https://example.com/secret") }, "[{redacted}]"];
         }
 
         public void Dispose()
@@ -460,6 +486,86 @@ namespace Datadog.Trace.Tests.Debugger
             reason.Should().Be(RedactionReason.Type);
         }
 
+        [Fact]
+        public void Snapshot_UriTypedMemberHoldingRedactedSubclass_IsRedacted()
+        {
+            Redaction.Instance.SetConfig([], [], [typeof(RedactedUri).FullName]);
+            var subclass = new RedactedUri();
+
+            var member = GetCapturedValue(new ValueHolder<Uri>(subclass));
+
+            subclass.ToStringCallCount.Should().Be(0);
+            AssertRedactedType(member, nameof(RedactedUri));
+        }
+
+        [Theory]
+        [MemberData(nameof(RedactedValues))]
+        public void Snapshot_ObjectTypedMemberHoldingRedactedType_IsRedacted(object value, string expectedTypeName)
+        {
+            Redaction.Instance.SetConfig([], [], [typeof(Uri).FullName, typeof(RedactedSecret).FullName, typeof(IRedactedMarker).FullName]);
+
+            var member = GetCapturedValue(new ValueHolder<object>(value));
+
+            AssertRedactedType(member, expectedTypeName);
+        }
+
+        [Theory]
+        [MemberData(nameof(ObjectTypedValuesHoldingRedactedTypes))]
+        public void Dump_ObjectTypedValueHoldingRedactedType_IsRedacted(object holder, string expectedTemplate)
+        {
+            Redaction.Instance.SetConfig([], [], [typeof(Uri).FullName, typeof(RedactedSecret).FullName, typeof(IComparable).FullName]);
+
+            DumpTemplate(holder).Should().Be(expectedTemplate);
+        }
+
+        [Theory]
+        [InlineData("<password>k__BackingField", true)]
+        [InlineData("<password>5__2", true)]
+        [InlineData("<>3__password", true)]
+        [InlineData("<password>P", true)]
+        [InlineData("<password>i__Field", true)]
+        [InlineData("<>4__this", false)]
+        [InlineData("<>1__state", false)]
+        public void IsRedactedKeyword_CompilerGeneratedFieldName_ChecksTheSourceName(string fieldName, bool expected)
+        {
+            new Redaction().IsRedactedKeyword(fieldName).Should().Be(expected);
+        }
+
+        [Fact]
+        public void IsRedactedKeyword_ConfiguredCompilerGeneratedName_MatchesTheFullName()
+        {
+            var redaction = new Redaction();
+            redaction.SetConfig(["<credential>P"], [], []);
+
+            redaction.IsRedactedKeyword("<credential>P").Should().BeTrue();
+        }
+
+        [Fact]
+        public void IsRedactedDataKey_CompilerGeneratedShape_ChecksTheWholeKey()
+        {
+            new Redaction().IsRedactedDataKey("<password>5__2").Should().BeFalse();
+        }
+
+        [Fact]
+        public void IsRedactedTypeOrInherited_AfterSetConfig_UsesTheNewConfig()
+        {
+            var redaction = new Redaction();
+            redaction.IsRedactedTypeOrInherited(typeof(MarkedSecret)).Should().BeFalse();
+
+            redaction.SetConfig([], [], [typeof(IRedactedMarker).FullName]);
+
+            redaction.IsRedactedTypeOrInherited(typeof(MarkedSecret)).Should().BeTrue();
+            redaction.IsRedactedType(typeof(MarkedSecret)).Should().BeFalse();
+        }
+
+        [Fact]
+        public void IsRedactedRuntimeValue_RuntimeTypeIsTheDeclaredType_ReturnsFalse()
+        {
+            Redaction.Instance.SetConfig([], [], [typeof(RedactedSecret).FullName]);
+
+            Redaction.IsRedactedRuntimeValue(new RedactedSecret(), typeof(RedactedSecret)).Should().BeFalse();
+        }
+
         [Theory]
         [InlineData("password", typeof(System.Security.SecureString), RedactionReason.Identifier)]
         [InlineData("no-password", typeof(System.Security.SecureString), RedactionReason.Type)]
@@ -480,6 +586,73 @@ namespace Datadog.Trace.Tests.Debugger
             // Assert
             Assert.Equal(expectedReason, reason);
             Assert.Equal(expectedReason != RedactionReason.None, result);
+        }
+
+        private static JToken GetCapturedValue(object holder)
+        {
+            var snapshot = SnapshotHelper.GenerateSnapshot(holder, prettify: false);
+            return JObject.Parse(snapshot).SelectToken("debugger.snapshot.captures.return.locals.local0.fields.Value");
+        }
+
+        private static string DumpTemplate(object holder)
+        {
+            var scopeMembers = new MethodScopeMembers(new MethodScopeMembersParameters(1, 0))
+            {
+                InvocationTarget = new ScopeMember("this", typeof(object), null, ScopeMemberKind.This),
+                Return = new ScopeMember("return", typeof(object), null, ScopeMemberKind.Return),
+                Duration = new ScopeMember("@duration", typeof(TimeSpan), TimeSpan.Zero, ScopeMemberKind.Duration)
+            };
+            scopeMembers.AddMember(new ScopeMember("holder", holder.GetType(), holder, ScopeMemberKind.Local));
+            var evaluator = new ProbeExpressionEvaluator(
+                [new DebuggerExpression(string.Empty, @"{""ref"":""holder""}", null)],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null,
+                maxEvaluationTimeInMilliseconds: 30_000);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            result.Errors.Should().BeNullOrEmpty();
+            return result.Template;
+        }
+
+        private static void AssertRedactedType(JToken member, string typeName)
+        {
+            member.Should().NotBeNull();
+            member.Value<string>("type").Should().Be(typeName);
+            member.Value<string>("notCapturedReason").Should().Be("redactedType");
+            member["value"].Should().BeNull();
+            member["fields"].Should().BeNull();
+        }
+
+        private sealed class ValueHolder<T>(T value)
+        {
+            public T Value { get; } = value;
+        }
+
+        private sealed class ObjectFieldHolder(object value)
+        {
+            private readonly object _value = value;
+        }
+
+        private sealed class RedactedUri() : Uri("https://example.com/secret")
+        {
+            public int ToStringCallCount { get; private set; }
+
+            public override string ToString()
+            {
+                ToStringCallCount++;
+                return "customer-tostring";
+            }
+        }
+
+        private sealed class RedactedSecret
+        {
+        }
+
+        private sealed class MarkedSecret : IRedactedMarker
+        {
         }
     }
 }

@@ -6,10 +6,7 @@
 #nullable enable
 
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using System.Globalization;
 
 namespace Datadog.Trace.Tagging
 {
@@ -20,7 +17,7 @@ namespace Datadog.Trace.Tagging
     {
         public static TraceSources GetTraceSources(this TraceTagCollection? tags)
         {
-            if (tags == null)
+            if (tags is null)
             {
                 return TraceSources.None;
             }
@@ -30,7 +27,7 @@ namespace Datadog.Trace.Tagging
 
         public static TraceTagCollection? EnableTraceSources(this TraceTagCollection? tags, TraceSources sources)
         {
-            if (tags != null)
+            if (tags is not null)
             {
                 var value = GetTraceSources(tags.GetTag(Tags.Propagated.TraceSource)) | sources;
                 if (value != TraceSources.None)
@@ -54,26 +51,14 @@ namespace Datadog.Trace.Tagging
 
         private static TraceSources GetTraceSources(string? traceSources)
         {
-            var result = TraceSources.None;
-
-            if (string.IsNullOrEmpty(traceSources) ||
-                !int.TryParse(traceSources, System.Globalization.NumberStyles.HexNumber, null, out var hexValue))
+            if (StringUtil.IsNullOrEmpty(traceSources) ||
+                !int.TryParse(traceSources, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hexValue))
             {
-                return result;
+                return TraceSources.None;
             }
 
-            // Skip None value
-            var values = TraceSourcesExtensions.GetValues();
-            for (int x = 1; x < values.Length; x++)
-            {
-                var value = (int)values[x];
-                if ((hexValue | value) == value)
-                {
-                    result |= (TraceSources)value;
-                }
-            }
-
-            return result;
+            // _dd.p.ts is a bitfield; keep unknown product bits in the low byte (as dd-trace-go does) so they survive re-propagation
+            return (TraceSources)(byte)hexValue;
         }
 
         private static string ToTag(TraceSources sources)

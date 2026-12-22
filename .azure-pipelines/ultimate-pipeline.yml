@@ -81,7 +81,7 @@ variables:
   linuxX64SmokePool: azure-managed-linux-smoke-2
   linuxX64Pool: azure-managed-linux-x64-2
   linuxArm64Pool: azure-managed-linux-arm64-2
-  windowsX64Pool: azure-managed-windows-x64-2
+  windowsX64Pool: azure-managed-windows-x64-1
 
   relativeArtifacts: /artifacts/output
   monitoringHome: $(System.DefaultWorkingDirectory)/artifacts/monitoring-home
@@ -368,6 +368,8 @@ stages:
     - publish: artifacts/build_data/tests
       displayName: publish tracer and native loader test results
       artifact: build_windows_tracer_unit_tests_results_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_windows_profiler
   dependsOn: [merge_commit_id]
@@ -410,6 +412,8 @@ stages:
     - publish: profiler/build_data/tests
       displayName: publish profiler test results
       artifact: build_windows_profiler_unit_tests_results_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_linux_tracer
   dependsOn: [merge_commit_id]
@@ -446,7 +450,7 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
+        command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
         retryCountForRunCommand: 1
         apiKey: $(DD_LOGGER_DD_API_KEY)
         timeoutInMinutesForRunCommand: 40
@@ -466,6 +470,8 @@ stages:
     - publish: artifacts/build_data/tests
       displayName: publish tracer and native loader test results
       artifact: build_linux_tracer_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_linux_tracer_r2r
   dependsOn: [merge_commit_id]
@@ -512,8 +518,10 @@ stages:
           artifact: linux-tracer-symbols-linux-x64-r2r
 
         - publish: artifacts/build_data/tests
-          displayName: publish tracer and native loader test results
+          displayName: publish tracer test results
           artifact: build_linux_tracer_unit_tests_results_linux-x64-r2r_$(System.JobAttempt)
+          condition: succeededOrFailed()
+          continueOnError: true
 
 - stage: build_linux_universal
   dependsOn: [merge_commit_id]
@@ -542,7 +550,7 @@ stages:
         build: true
         target: builder
         baseImage: "universal"
-        command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux"
+        command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal"
         retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
 
@@ -590,7 +598,7 @@ stages:
         target: builder
         baseImage: $(baseImage)
         # We only need the native wrapper for the unit tests but we do not want to publish it (universal binary)
-        command: "Clean BuildProfilerHome CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
+        command: "Clean BuildProfilerHome CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
         retryCountForRunCommand: 1
         apiKey: $(DD_LOGGER_DD_API_KEY)
 
@@ -605,6 +613,8 @@ stages:
     - publish: profiler/build_data/tests
       displayName: publish profiler test results
       artifact: build_linux_profiler_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: package_linux
   dependsOn: [merge_commit_id, build_linux_tracer, build_linux_profiler, build_dd_dotnet_linux, build_linux_universal]
@@ -738,9 +748,10 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        command: "Clean CompileManagedLoader BuildNativeTracerHome BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
+        command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 20
+        apiKey: $(DD_LOGGER_DD_API_KEY)
+        timeoutInMinutesForRunCommand: 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux tracer home artifact
@@ -753,6 +764,12 @@ stages:
     - publish: $(symbols)
       displayName: Upload linux tracer symbols
       artifact: linux-tracer-symbols-$(artifactSuffix)
+
+    - publish: artifacts/build_data/tests
+      displayName: publish tracer and native loader test results
+      artifact: build_linux_tracer_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_arm64_tracer_r2r
   dependsOn: [merge_commit_id]
@@ -782,9 +799,10 @@ stages:
         build: true
         target: builder
         baseImage: ubuntu
-        command: "Clean CompileManagedLoader BuildNativeTracerHome BuildManagedTracerHomeR2R ExtractDebugInfoLinux"
+        command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests BuildManagedTracerHomeR2R ExtractDebugInfoLinux"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 20
+        apiKey: $(DD_LOGGER_DD_API_KEY)
+        timeoutInMinutesForRunCommand: 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux tracer home artifact
@@ -797,6 +815,12 @@ stages:
     - publish: $(symbols)
       displayName: Upload linux tracer symbols
       artifact: linux-tracer-symbols-linux-arm64-r2r
+
+    - publish: artifacts/build_data/tests
+      displayName: publish tracer test results
+      artifact: build_linux_tracer_unit_tests_results_linux-arm64-r2r_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_arm64_profiler
   dependsOn: [merge_commit_id]
@@ -833,13 +857,11 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        command: "Clean BuildProfilerHome ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
+        # We only need the native wrapper for the unit tests but we do not want to publish it (universal binary)
+        command: "Clean BuildProfilerHome CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 15
-
-    - publish: $(System.DefaultWorkingDirectory)/artifacts/profiler-build
-      displayName: Uploading linux profiler output build folder
-      artifact: linux-profiler-binaries-$(artifactSuffix)
+        apiKey: $(DD_LOGGER_DD_API_KEY)
+        timeoutInMinutesForRunCommand: 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux profiler home artifact
@@ -848,6 +870,12 @@ stages:
     - publish: $(symbols)
       displayName: Upload linux profiler symbols
       artifact: linux-profiler-symbols-$(artifactSuffix)
+
+    - publish: profiler/build_data/tests
+      displayName: publish profiler test results
+      artifact: build_linux_profiler_unit_tests_results_$(artifactSuffix)_$(System.JobAttempt)
+      condition: succeededOrFailed()
+      continueOnError: true
 
 - stage: build_arm64_universal
   dependsOn: [merge_commit_id]
@@ -877,7 +905,7 @@ stages:
         build: true
         target: builder
         baseImage: "universal"
-        command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux"
+        command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal"
         retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
 
@@ -1013,7 +1041,7 @@ stages:
       artifact: build-macos-native_tracer
 
   - job: native_loader_and_managed
-    timeoutInMinutes: 80
+    timeoutInMinutes: 95
     dependsOn: [ ]
     pool:
       vmImage: macos-15
@@ -1027,7 +1055,7 @@ stages:
     # The CreateTrimmingFile tasks expects the managed loader but we build that in the other stage
     - script: ./tracer/build.sh BuildManagedTracerHome BuildNativeLoader --skip CreateTrimmingFile
       displayName: Build managed tracer + native loader
-      timeoutInMinutes: 30
+      timeoutInMinutes: 45
       retryCountOnTaskFailure: 1
 
     - publish: $(monitoringHome)
@@ -1186,7 +1214,7 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        command: "Clean BuildDdDotnet ValidateDdDotnetGlibcCompatibility --framework net10.0"
+        command: "Clean BuildDdDotnet ValidateDdDotnetGlibcCompatibility ValidateDdDotnetMuslCompatibility --framework net10.0"
         retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
 
@@ -1234,7 +1262,7 @@ stages:
         build: true
         target: builder
         baseImage: $(baseImage)
-        command: "Clean BuildDdDotnet ValidateDdDotnetGlibcCompatibility --framework $(targetFramework)"
+        command: "Clean BuildDdDotnet ValidateDdDotnetGlibcCompatibility ValidateDdDotnetMuslCompatibility --framework $(targetFramework)"
         retryCountForRunCommand: 1
         timeoutInMinutesForRunCommand: 10
 
@@ -2030,7 +2058,7 @@ stages:
   jobs:
   - template: steps/update-github-status-jobs.yml
     parameters:
-      jobs: [linux, macos]
+      jobs: [linux]
 
   - job: linux
     timeoutInMinutes: 60 #default value
@@ -2050,25 +2078,6 @@ stages:
         baseImage: $(baseImage)
         command: "CppCheckNativeSrc CppCheckNativeLoader"
         retryCountForRunCommand: 1
-
-  - job: macos
-    timeoutInMinutes: 60 #default value
-    dependsOn: [ ]
-    pool:
-      vmImage: macos-15
-    steps:
-    - template: steps/clone-repo.yml
-      parameters:
-        targetShaId: $(targetShaId)
-        targetBranch: $(targetBranch)
-    - template: steps/install-latest-dotnet-sdk.yml
-
-    - script: brew install cppcheck
-      displayName: Installing CppCheck
-
-    - script: ./tracer/build.sh CppCheckNativeSrc CppCheckNativeLoader
-      displayName: Run cpp check
-      retryCountOnTaskFailure: 1
 
 - stage: static_analysis_tests_profiler
   condition: >
@@ -5015,6 +5024,18 @@ stages:
     timeoutInMinutes: 30 #default value
 
     steps:
+    # A timed-out run can leave the sample running on this dedicated agent. It keeps the profiler DLLs locked, so the clean step of every next job fails.
+    - powershell: |
+        Get-Process -Name 'Samples.*' -ErrorAction SilentlyContinue | ForEach-Object {
+          Write-Host "Stopping leftover $($_.ProcessName) (PID $($_.Id), started $($_.StartTime))"
+          # The process may already be gone; wait for it to exit, so its DLLs are unlocked before the clean step
+          $_ | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $_.WaitForExit(30000)) {
+            Write-Warning "$($_.ProcessName) (PID $($_.Id)) is still running after 30 s"
+          }
+        }
+      displayName: Stop leftover sample processes
+      continueOnError: true
     - template: steps/clone-repo.yml
       parameters:
         targetShaId: $(targetShaId)

@@ -811,6 +811,12 @@ namespace Datadog.Trace
         internal const string AppSecFpSession = "_dd.appsec.fp.session";
 
         /// <summary>
+        /// The framework-agnostic representation of the matched route, as defined by RFC-1103.
+        /// Only set when API Security is enabled and the span has an http.route.
+        /// </summary>
+        internal const string AppSecNormalizedRoute = "_dd.appsec.normalized_route";
+
+        /// <summary>
         /// Should contain the public IP of the host initiating the request.
         /// </summary>
         internal const string ActorIp = "actor.ip";
@@ -898,6 +904,12 @@ namespace Datadog.Trace
         internal const string ProcessTruncated = "cmd.truncated";
 
         internal const string TagPropagationError = "_dd.propagation_error";
+
+        /// <summary>
+        /// Identifies the source of a span's sampling priority.
+        /// Set to "span_link" when a linked span supplies the priority, for both keep and reject decisions.
+        /// </summary>
+        internal const string SamplingPrioritySource = "_dd.sampling_priority_source";
 
         /// <summary>
         /// Marks a span as injected when DBM comment has the traceParent on it

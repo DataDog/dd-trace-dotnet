@@ -15,6 +15,8 @@
 #include "Backtrace2Unwinder.h"
 #endif
 
+namespace
+{
 struct ServiceWrapper
 {
     ServiceWrapper(ServiceBase* service) : _service(service) {
@@ -35,6 +37,7 @@ struct ServiceWrapper
     }
     ServiceBase* _service;
 };
+} // namespace
 
 // This test is mainly for ASAN & UBSAN.
 // I want to be checked if we leak memory or we failed at implemented it correctly

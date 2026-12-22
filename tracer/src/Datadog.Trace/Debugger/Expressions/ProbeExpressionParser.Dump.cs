@@ -21,7 +21,6 @@ internal partial class ProbeExpressionParser<T>
 {
     private const string UndefinedValueDump = nameof(Expressions.UndefinedValue);
     private const string RedactedValueDump = "{redacted}";
-    private const string BackingFieldSuffix = ">k__BackingField";
 
     private static FieldInfo[] GetSafeFieldsForDump(FieldInfo[] fields)
     {
@@ -50,38 +49,9 @@ internal partial class ProbeExpressionParser<T>
         return field.IsLiteral ? StaticMemberSafety.GetRawConstantValue(field) : field.GetValue(field.IsStatic ? null : source);
     }
 
-    private static bool ShouldRedactDumpValue(string name, Type type)
-    {
-        if (Redaction.Instance.ShouldRedact(name, type, out _))
-        {
-            return true;
-        }
-
-        var autoPropertyName = GetAutoPropertyOrFieldName(name);
-        return !ReferenceEquals(name, autoPropertyName) &&
-               Redaction.Instance.IsRedactedKeyword(autoPropertyName);
-    }
-
-    private static string GetAutoPropertyOrFieldName(string fieldName)
-    {
-        if (StringUtil.IsNullOrEmpty(fieldName) || fieldName[0] != '<')
-        {
-            return fieldName;
-        }
-
-        var propertyNameLength = fieldName.Length - BackingFieldSuffix.Length - 1;
-        if (propertyNameLength <= 0 ||
-            !fieldName.EndsWith(BackingFieldSuffix, StringComparison.Ordinal))
-        {
-            return fieldName;
-        }
-
-        return fieldName.Substring(1, propertyNameLength);
-    }
-
     private Expression DumpExpression(Expression expression, List<ParameterExpression> scopeMembers)
     {
-        if (ShouldRedactDumpValue(null, expression.Type))
+        if (Redaction.Instance.ShouldRedact(null, expression.Type, out _))
         {
             return Expression.Constant(RedactedValueDump);
         }
@@ -94,7 +64,25 @@ internal partial class ProbeExpressionParser<T>
         if (Datadog.Trace.Debugger.Helpers.TypeExtensions.IsSimple(expression.Type) ||
             Redaction.AllowedTypesSafeToCallToString.Contains(expression.Type))
         {
-            return Expression.Call(expression, GetMethodByReflection(typeof(object), nameof(object.ToString), Type.EmptyTypes));
+            var toStringMethod = GetMethodByReflection(typeof(object), nameof(object.ToString), Type.EmptyTypes);
+            if (expression.Type.IsValueType || expression.Type.IsSealed)
+            {
+                return Expression.Call(expression, toStringMethod);
+            }
+
+            // Uri and StackTrace are not sealed, so a subclass gets its declared type name instead of a ToString call.
+            // Read the value once so the type check and the ToString call see the same object.
+            var value = Expression.Variable(expression.Type, "allowedTypeValue");
+            return Expression.Block(
+                [value],
+                Expression.Assign(value, expression),
+                Expression.Condition(
+                    Expression.ReferenceEqual(value, Expression.Constant(null)),
+                    Expression.Constant("null"),
+                    Expression.Condition(
+                        Expression.TypeEqual(value, expression.Type),
+                        Expression.Call(value, toStringMethod),
+                        Expression.Constant(expression.Type.FullName))));
         }
 
         var ifNull = Expression.Equal(expression, Expression.Constant(null));
@@ -278,7 +266,7 @@ internal partial class ProbeExpressionParser<T>
     private string DumpObject(object value, Type type, string name, int depth = 0)
     {
         var hasName = !StringUtil.IsNullOrEmpty(name);
-        if (ShouldRedactDumpValue(name, type))
+        if (Redaction.Instance.ShouldRedact(name, type, out _) || Redaction.IsRedactedRuntimeValue(value, type))
         {
             return hasName ? $"{name}={RedactedValueDump}" : RedactedValueDump;
         }
@@ -311,9 +299,9 @@ internal partial class ProbeExpressionParser<T>
                        : $"{name}{ex.GetType().FullName}, {ex.Message}, {ex.StackTrace}";
         }
 
-        return Redaction.IsSafeToCallToString(type) ?
-                   $"{name}{value?.ToString() ?? type.FullName}" :
-                   $"{name}{type?.FullName}";
+        return Redaction.IsValueSafeToCallToString(value) ?
+                   $"{name}{value.ToString()}" :
+                   $"{name}{type.FullName}";
     }
 
     private string DumpCollection(object value, Type assignableFrom)

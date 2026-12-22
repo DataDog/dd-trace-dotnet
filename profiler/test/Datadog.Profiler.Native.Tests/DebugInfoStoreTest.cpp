@@ -4,6 +4,7 @@
 #include "gtest/gtest.h"
 
 #include "DebugInfoStore.h"
+#include "MockProfilerInfo.h"
 #include "ProfilerMockedInterface.h"
 
 #include "shared/src/native-src/dd_filesystem.hpp"
@@ -17,7 +18,6 @@
 #endif
 
 using ::testing::Return;
-using ::testing::ReturnRef;
 
 namespace
 {
@@ -45,8 +45,12 @@ namespace
         return true;
     }
 
-    // Helper function to build path to a sample PDB based on process location
-    // Returns a pair of (pdbPath, modulePath)
+    // Helper function to build path to a sample PDB based on process location.
+    // Returns a pair of (pdbPath, modulePath).
+    // Note: ParseModuleDebugInfo_SymPdbParser, ParseModuleDebugInfo_DbgHelp, and
+    // ParseModuleDebugInfo_NetCorePortable currently hit GTEST_SKIP() in Windows and Linux CI
+    // because RunProfilerNativeTests runs before C# Samples.* projects (Samples.Computer01 and
+    // Samples.BuggyBits) are built; enabling them in CI requires dedicated sample-build plumbing.
     std::pair<fs::path, fs::path> GetSamplePdbPath(const std::string& sampleName, const std::string& targetFramework)
     {
         std::string processPath;
@@ -86,10 +90,6 @@ TEST(DebugInfoStoreTest, ParseModuleDebugInfo_SymPdbParser)
         GTEST_SKIP() << "Samples.Computer01.pdb (net48) not found. Build the Samples.Computer01 project for net48 first.";
         return;
     }
-
-    // Create a minimal mock configuration
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, IsDebugInfoEnabled()).WillRepeatedly(Return(true));
 
     // Initialize COM
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -266,10 +266,10 @@ TEST(DebugInfoStoreTest, ParseModuleDebugInfo_NetCorePortable)
 
     ModuleDebugInfo moduleInfo;
 
-    auto [configuration, mockConfiguration] = CreateConfiguration();
+    testing::NiceMock<MockConfiguration> mockConfiguration;
     EXPECT_CALL(mockConfiguration, IsDebugInfoEnabled()).WillRepeatedly(Return(true));
 
-    DebugInfoStore debugInfoStore(nullptr, configuration.get());
+    DebugInfoStore debugInfoStore(nullptr, &mockConfiguration);
 
     // For Portable PDB, we don't need IMetaDataImport, so pass 0 as moduleId
     debugInfoStore.ParseModuleDebugInfo(0, pdbPath.string(), modulePath.string(), moduleInfo);
@@ -281,4 +281,18 @@ TEST(DebugInfoStoreTest, ParseModuleDebugInfo_NetCorePortable)
     // Portable PDBs use RID-based lookup
     ASSERT_FALSE(moduleInfo.RidToDebugInfo.empty()) << "Expected RID to debug info mapping for Portable PDB";
     ASSERT_FALSE(moduleInfo.Files.empty()) << "Expected source files in debug info";
+}
+
+TEST(DebugInfoStoreTest, GetReturnsNoDebugInfoWhenDisabled)
+{
+    testing::StrictMock<MockProfilerInfo> mockProfiler;
+    testing::NiceMock<MockConfiguration> mockConfiguration;
+    EXPECT_CALL(mockConfiguration, IsDebugInfoEnabled()).WillOnce(Return(false));
+
+    DebugInfoStore debugInfoStore(&mockProfiler, &mockConfiguration);
+
+    auto debugInfo = debugInfoStore.Get(1, 0x06000001);
+
+    ASSERT_EQ(debugInfo.File, DebugInfoStore::NoFileFound);
+    ASSERT_EQ(debugInfo.StartLine, DebugInfoStore::NoStartLine);
 }
