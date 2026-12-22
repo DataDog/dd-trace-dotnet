@@ -107,6 +107,13 @@ Bugs, races, unhandled edge cases, and tests that pass when they shouldn't.
 - ❌ `Thread.Sleep(500); processed.Should().BeTrue();`
 - ✅ `await processedTcs.Task; // set by the handler`
 
+## 7. Bits Code environment
+
+### COR-7.1: Keep repository setup compatible with build and dependency changes
+- When reviewing toolchains, build targets, repository paths, dependencies, or sandbox requirements, inspect [the Bits Code hooks](../../../../tooling/bits-code/README.md).
+- Flag: the change breaks a hook command, tool requirement, restore input, or required setting without updating its script or activation instructions.
+- Not when: the existing hooks and documented settings already support the change.
+
 ## Don't flag
 - A call made outside a lock when the caller holds a lifetime lease that the remover must acquire first.
 - An "edge case" that the callee's contract makes impossible (e.g. a delegate wrapper that cannot return both an exception and a task).
