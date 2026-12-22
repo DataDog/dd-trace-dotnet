@@ -43,10 +43,6 @@ namespace Datadog.Trace.AppSec
         private readonly IRcmSubscriptionManager _rcmSubscriptionManager;
         private readonly IDownstreamSampler? _downstreamSampler;
 
-        /// <summary>
-        /// _waf locker needs to have a longer lifecycle than the Waf object as it's used to dispose it as well
-        /// </summary>
-        private readonly Concurrency.ReaderWriterLock _activeAddressesLocker;
         private ISubscription? _rcmSubscription;
         private LibraryInitializationResult? _libraryInitializationResult;
         private IWaf? _waf;
@@ -57,6 +53,7 @@ namespace Datadog.Trace.AppSec
         private bool _spanMetaStructs;
         private string? _blockedHtmlTemplateCache;
         private string? _blockedJsonTemplateCache;
+        // Each snapshot is built before publication and is never mutated afterward.
         private HashSet<string>? _activeAddresses;
 
         /// <summary>
@@ -65,7 +62,6 @@ namespace Datadog.Trace.AppSec
         public Security(SecuritySettings? settings = null, IWaf? waf = null, IDownstreamSampler? downstreamSampler = null, IRcmSubscriptionManager? rcmSubscriptionManager = null, ConfigurationState? configurationState = null)
         {
             _rcmSubscriptionManager = rcmSubscriptionManager ?? RcmSubscriptionManager.Instance;
-            _activeAddressesLocker = new Concurrency.ReaderWriterLock();
             var telemetry = TelemetryFactory.Config;
 
             try
@@ -518,7 +514,6 @@ namespace Datadog.Trace.AppSec
         {
             _waf?.Dispose();
             Encoder.Dispose();
-            _activeAddressesLocker.Dispose();
         }
 
         private void SetRemoteConfigCapabilites()
@@ -710,31 +705,15 @@ namespace Datadog.Trace.AppSec
 
         private void UpdateActiveAddresses()
         {
-            if (_waf?.IsKnowAddressesSuported() is true)
+            if (_waf is { } waf && waf.IsKnowAddressesSuported())
             {
-                var addresses = _waf.GetKnownAddresses();
+                var addresses = waf.GetKnownAddresses();
                 Log.Debug("Updating WAF active addresses to {Addresses}", addresses);
-                try
-                {
-                    _activeAddressesLocker.EnterWriteLock();
-                    _activeAddresses = [..addresses];
-                }
-                finally
-                {
-                    _activeAddressesLocker.ExitWriteLock();
-                }
+                Volatile.Write(ref _activeAddresses, [.. addresses]);
             }
             else
             {
-                try
-                {
-                    _activeAddressesLocker.EnterWriteLock();
-                    _activeAddresses = null;
-                }
-                finally
-                {
-                    _activeAddressesLocker.ExitWriteLock();
-                }
+                Volatile.Write(ref _activeAddresses, null);
             }
         }
 
@@ -742,15 +721,7 @@ namespace Datadog.Trace.AppSec
         {
             if (_waf?.IsKnowAddressesSuported() == true)
             {
-                try
-                {
-                    _activeAddressesLocker.EnterReadLock();
-                    return _activeAddresses?.Contains(address) ?? false;
-                }
-                finally
-                {
-                    _activeAddressesLocker.ExitReadLock();
-                }
+                return Volatile.Read(ref _activeAddresses)?.Contains(address) ?? false;
             }
 
             // If we don't support knowAddresses, we will have to call the WAF

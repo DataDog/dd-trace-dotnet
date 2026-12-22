@@ -3,11 +3,20 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Text;
+using System.Threading.Tasks;
 using Datadog.Trace.AppSec;
+using Datadog.Trace.AppSec.Rcm;
 using Datadog.Trace.AppSec.Rcm.Models.Asm;
+using Datadog.Trace.AppSec.Waf;
+using Datadog.Trace.AppSec.Waf.ReturnTypes.Managed;
+using Datadog.Trace.Configuration.Telemetry;
+using Datadog.Trace.RemoteConfigurationManagement;
 using FluentAssertions;
+using Moq;
 using Xunit;
 
 namespace Datadog.Trace.Security.Unit.Tests
@@ -24,6 +33,36 @@ namespace Datadog.Trace.Security.Unit.Tests
             action.StatusCode.Should().Be(403);
             action.ResponseContent.Should().Be(SecurityConstants.BlockedJsonTemplate.Replace(SecurityConstants.SecurityResponseIdPlaceholder, string.Empty));
             action.ContentType.Should().Be("application/json");
+        }
+
+        [Fact]
+        public async Task RemoteUpdateCanPublishKnownAddressesAfterDisposal()
+        {
+            var settings = new SecuritySettings(source: null, NullConfigurationTelemetry.Instance);
+            var configurationState = new ConfigurationState(settings, NullConfigurationTelemetry.Instance, wafIsNull: false) { AppsecEnabled = true };
+            var subscriptions = new Mock<IRcmSubscriptionManager>();
+            ISubscription subscription = null;
+            subscriptions.Setup(m => m.SubscribeToChanges(It.IsAny<ISubscription>())).Callback<ISubscription>(s => subscription = s);
+            var waf = new Mock<IWaf>();
+            waf.Setup(w => w.IsKnowAddressesSuported()).Returns(true);
+            waf.Setup(w => w.GetKnownAddresses()).Returns([AddressesConstants.RequestUriRaw]);
+            waf.Setup(w => w.Update(configurationState)).Returns(UpdateResult.FromSuccess(default, IntPtr.Zero, new IntPtr(1), null, null));
+            var security = new AppSec.Security(settings, waf.Object, rcmSubscriptionManager: subscriptions.Object, configurationState: configurationState);
+            waf.Setup(w => w.GetKnownAddresses()).Returns(() =>
+            {
+                // Shutdown can dispose Security after the WAF call but before the callback publishes its addresses.
+                security.Dispose();
+                return [AddressesConstants.RequestMethod];
+            });
+            var path = RemoteConfigurationPath.FromPath("datadog/2/ASM/test/config");
+            var content = Encoding.UTF8.GetBytes("{}");
+            var config = new RemoteConfiguration(path, content, content.Length, new(), 1);
+
+            var result = await subscription.Invoke(new Dictionary<string, List<RemoteConfiguration>> { [RcmProducts.Asm] = [config] }, null);
+
+            result.Should().ContainSingle().Which.Error.Should().BeNull();
+            security.AddressEnabled(AddressesConstants.RequestMethod).Should().BeTrue();
+            security.AddressEnabled(AddressesConstants.RequestUriRaw).Should().BeFalse();
         }
 
         [Theory]
