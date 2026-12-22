@@ -41,9 +41,26 @@ public class DiagnosticMetricsRuntimeMetricsListenerTests
 
         statsd.Verify(s => s.Gauge(MetricsNames.ThreadPoolWorkersCount, It.IsAny<double>(), 1, null), Times.Once);
 
-        // some metrics are only recorded the _second_ time this is called, to avoid skewing the results at the start, so we just check for a couple
+        statsd.Verify(s => s.Counter(MetricsNames.ContentionCount, It.IsAny<double>(), 1, null), Times.Once);
         statsd.Verify(s => s.Gauge(MetricsNames.Gen0HeapSize, It.IsAny<double>(), 1, null), Times.Once);
         statsd.Verify(s => s.Gauge(MetricsNames.GcMemoryLoad, It.IsInRange(0d, 100, Range.Inclusive), It.IsAny<double>(), null), Times.AtLeastOnce);
+    }
+
+    [Fact]
+    public void ReportsGarbageCollectionsSinceConstruction()
+    {
+        var statsd = new Mock<IDogStatsd>();
+        using var listener = new DiagnosticsMetricsRuntimeMetricsListener(new TestStatsdManager(statsd.Object));
+
+        // The baselines are captured at construction, so collections that happen
+        // before the first refresh must be included in the first report
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+
+        listener.Refresh();
+
+        statsd.Verify(s => s.Increment(MetricsNames.Gen2CollectionsCount, It.Is<int>(v => v >= 1), It.IsAny<double>(), null), Times.Once);
+        statsd.Verify(s => s.Counter(MetricsNames.GcPauseTimeTotal, It.IsAny<double>(), It.IsAny<double>(), null), Times.Once);
+        statsd.Verify(s => s.Counter(MetricsNames.ContentionCount, It.IsAny<double>(), It.IsAny<double>(), null), Times.Once);
     }
 
     [Fact]

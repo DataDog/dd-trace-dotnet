@@ -13,6 +13,7 @@ using System.Threading;
 using Datadog.Trace.DogStatsd;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Vendors.Serilog.Events;
+using Datadog.Trace.Vendors.StatsdClient;
 
 namespace Datadog.Trace.RuntimeMetrics;
 
@@ -30,7 +31,7 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
     private readonly IStatsdManager _statsd;
     private readonly MeterListener _listener;
     private readonly bool _aspnetcoreMetricsAvailable;
-    private readonly long?[] _previousGenCounts = [null, null, null];
+    private readonly long[] _previousGenCounts = new long[3];
     private readonly Func<DiagnosticsMetricsRuntimeMetricsListener, double?> _getGcPauseTimeFunc;
 
     private double _gcPauseTimeSeconds;
@@ -43,9 +44,12 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
     private long _queuedConnections;
     private long _totalClosedConnections;
 
+    // Baselines for the differential metrics, initialized in the constructor so that
+    // the first Refresh() reports everything that happened since the listener was created.
+    // The GC pause time is null if it's not available on this runtime
     private double? _previousGcPauseTime;
 
-    private long? _previousContentionCount;
+    private long _previousContentionCount;
 
     public DiagnosticsMetricsRuntimeMetricsListener(IStatsdManager statsd)
     {
@@ -78,6 +82,13 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
         _listener.SetMeasurementEventCallback<double>(OnMeasurementRecordedDouble);
 
         _listener.Start();
+
+        // Capture the baselines for the differential metrics. The GC pause time on .NET 9+ comes from an
+        // observable instrument, so we need to record the observable instruments to read the current value
+        _previousContentionCount = Monitor.LockContentionCount;
+        _listener.RecordObservableInstruments();
+        _previousGcPauseTime = _getGcPauseTimeFunc(this);
+        UpdateGcCollectionCounts(statsd: null);
     }
 
     public void Dispose()
@@ -99,12 +110,8 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
         Log.Debug($"Sent the following metrics to the DD agent: {MetricsNames.ThreadPoolWorkersCount}");
 
         var contentionCount = Monitor.LockContentionCount;
-        if (_previousContentionCount.HasValue)
-        {
-            statsd.Counter(MetricsNames.ContentionCount, contentionCount - _previousContentionCount.Value);
-            Log.Debug($"Sent the following metrics to the DD agent: {MetricsNames.ContentionCount}");
-        }
-
+        statsd.Counter(MetricsNames.ContentionCount, contentionCount - _previousContentionCount);
+        Log.Debug($"Sent the following metrics to the DD agent: {MetricsNames.ContentionCount}");
         _previousContentionCount = contentionCount;
 
         // GC Heap Size based on "dotnet.gc.last_collection.heap.size" metric
@@ -149,31 +156,9 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
 
         _previousGcPauseTime = gcPauseTimeMilliSeconds;
 
-        // GC Collection counts based on "dotnet.gc.collections" metric
-        // from https://github.com/dotnet/runtime/blob/v10.0.1/src/libraries/System.Diagnostics.DiagnosticSource/src/System/Diagnostics/Metrics/RuntimeMetrics.cs#L159
-        long collectionsFromHigherGeneration = 0;
+        UpdateGcCollectionCounts(statsd);
 
-        for (var gen = MaxGcCountGeneration; gen >= 0; --gen)
-        {
-            long collectionsFromThisGeneration = GC.CollectionCount(gen);
-            var thisCount = collectionsFromThisGeneration - collectionsFromHigherGeneration;
-            collectionsFromHigherGeneration = collectionsFromThisGeneration;
-
-            var previous = _previousGenCounts[gen];
-            _previousGenCounts[gen] = thisCount;
-
-            if (previous.HasValue)
-            {
-                var increment = (int)Math.Min(thisCount - previous.Value, int.MaxValue);
-                // don't need to report zero increments
-                if (increment != 0)
-                {
-                    statsd.Increment(GcGenCountMetricNames[gen], increment);
-                }
-            }
-        }
-
-        // This isn't strictly true, due to the "previous counts" behavior, but it's good enough, and what we in other listeners
+        // This isn't strictly true, as we skip zero increments, but it's good enough, and what we in other listeners
         Log.Debug($"Sent the following metrics to the DD agent: {MetricsNames.Gen0HeapSize}, {MetricsNames.Gen1HeapSize}, {MetricsNames.Gen2HeapSize}, {MetricsNames.LohSize}, {MetricsNames.ContentionCount}, {MetricsNames.Gen0CollectionsCount}, {MetricsNames.Gen1CollectionsCount}, {MetricsNames.Gen2CollectionsCount}, {MetricsNames.GcPauseTime}, {MetricsNames.GcMemoryLoad}");
 
         // aspnetcore metrics
@@ -268,6 +253,36 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
     }
 
     private static double? GetGcPauseTime_Noop(DiagnosticsMetricsRuntimeMetricsListener listener) => null;
+
+    /// <summary>
+    /// Updates the GC collection count baselines, and reports the increments since the previous call if <paramref name="statsd"/> is provided.
+    /// </summary>
+    private void UpdateGcCollectionCounts(IDogStatsd? statsd)
+    {
+        // GC Collection counts based on "dotnet.gc.collections" metric
+        // from https://github.com/dotnet/runtime/blob/v10.0.1/src/libraries/System.Diagnostics.DiagnosticSource/src/System/Diagnostics/Metrics/RuntimeMetrics.cs#L159
+        long collectionsFromHigherGeneration = 0;
+
+        for (var gen = MaxGcCountGeneration; gen >= 0; --gen)
+        {
+            long collectionsFromThisGeneration = GC.CollectionCount(gen);
+            var thisCount = collectionsFromThisGeneration - collectionsFromHigherGeneration;
+            collectionsFromHigherGeneration = collectionsFromThisGeneration;
+
+            var previous = _previousGenCounts[gen];
+            _previousGenCounts[gen] = thisCount;
+
+            if (statsd is not null)
+            {
+                var increment = (int)Math.Min(thisCount - previous, int.MaxValue);
+                // don't need to report zero increments
+                if (increment != 0)
+                {
+                    statsd.Increment(GcGenCountMetricNames[gen], increment);
+                }
+            }
+        }
+    }
 
     private void OnInstrumentPublished(Instrument instrument, MeterListener listener)
     {
