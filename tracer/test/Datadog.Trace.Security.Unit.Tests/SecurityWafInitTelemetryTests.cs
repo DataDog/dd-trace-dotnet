@@ -9,7 +9,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -75,7 +74,7 @@ public class SecurityWafInitTelemetryTests : WafLibraryRequiredTest
             var wafInit = await RecordWafInitAsync(() =>
             {
                 using var security = CreateSecurity(rulesFile, enabled: false);
-                applyDetails = EnableFromRcm(security);
+                applyDetails = ToggleFromRcm(security);
                 initError = security.WafInitResult?.ErrorMessage;
             });
 
@@ -88,6 +87,48 @@ public class SecurityWafInitTelemetryTests : WafLibraryRequiredTest
         {
             File.Delete(rulesFile);
         }
+    }
+
+    // a successful remote enable/disable needs the native tracer, so it is covered by AsmTelemetryTests
+    [Fact]
+    public void GivenARemoteEnable_WhenTheWafFailsToInit_ThenTheProductIsReportedDisabledWithTheInitError()
+    {
+        var rulesFile = Path.GetTempFileName();
+        File.WriteAllText(rulesFile, VersionedRulesetWithoutUsableRules);
+
+        try
+        {
+            var telemetry = new Mock<ITelemetryController>();
+            using var security = CreateSecurity(rulesFile, enabled: false, telemetry.Object);
+
+            ToggleFromRcm(security, enabled: true);
+
+            security.AppsecEnabled.Should().BeFalse();
+            security.InitializationError.Should().NotBeNullOrEmpty();
+            telemetry.Verify(
+                t => t.ProductChanged(
+                    TelemetryProductType.AppSec,
+                    false,
+                    It.Is<ErrorData?>(e => e != null && e.Value.Code == (int)TelemetryErrorCode.AppsecConfigurationError && e.Value.Message == security.InitializationError)),
+                Times.Once);
+            telemetry.VerifyNoOtherCalls();
+        }
+        finally
+        {
+            File.Delete(rulesFile);
+        }
+    }
+
+    [Fact]
+    public void GivenARemoteDisable_WhenAlreadyDisabled_ThenTheProductStateIsNotReported()
+    {
+        var telemetry = new Mock<ITelemetryController>();
+        using var security = CreateSecurity("unexisting-rule-set.json", enabled: false, telemetry.Object);
+
+        ToggleFromRcm(security, enabled: false);
+
+        security.AppsecEnabled.Should().BeFalse();
+        telemetry.VerifyNoOtherCalls();
     }
 
     private static async Task<MetricData> RecordWafInitAsync(Action run)
@@ -109,22 +150,21 @@ public class SecurityWafInitTelemetryTests : WafLibraryRequiredTest
         return collector.GetMetrics().Metrics!.Should().ContainSingle(m => m.Metric == "waf.init").Which;
     }
 
-    private static ApplyDetails[] EnableFromRcm(AppSecSecurity security)
+    private static ApplyDetails[] ToggleFromRcm(AppSecSecurity security, bool enabled = true)
     {
-        var content = Encoding.UTF8.GetBytes("""{"asm": {"enabled": true}}""");
+        var content = Encoding.UTF8.GetBytes(enabled ? """{"asm": {"enabled": true}}""" : """{"asm": {"enabled": false}}""");
         var config = new RemoteConfiguration(RemoteConfigurationPath.FromPath("datadog/2/ASM_FEATURES/asm_features_activation/config"), content, content.Length, new Dictionary<string, string>(), 1);
         var configs = new Dictionary<string, List<RemoteConfiguration>> { [RcmProducts.AsmFeatures] = [config] };
-        var method = typeof(AppSecSecurity).GetMethod("UpdateFromRcm", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        return (ApplyDetails[])method.Invoke(security, [configs, null])!;
+        return security.UpdateFromRcmForTests(configs, null);
     }
 
-    private AppSecSecurity CreateSecurity(string rulesFile, bool enabled)
+    private AppSecSecurity CreateSecurity(string rulesFile, bool enabled, ITelemetryController? telemetry = null)
     {
         // leaving AppSec unset rather than disabled is what lets remote config enable it
         var source = enabled
                          ? CreateConfigurationSource((ConfigurationKeys.AppSec.Enabled, "1"), (ConfigurationKeys.AppSec.Rules, rulesFile))
                          : CreateConfigurationSource((ConfigurationKeys.AppSec.Rules, rulesFile));
         var settings = new SecuritySettings(source, NullConfigurationTelemetry.Instance);
-        return new AppSecSecurity(settings, rcmSubscriptionManager: Mock.Of<IRcmSubscriptionManager>());
+        return new AppSecSecurity(settings, rcmSubscriptionManager: Mock.Of<IRcmSubscriptionManager>(), telemetryController: telemetry ?? NullTelemetryController.Instance);
     }
 }

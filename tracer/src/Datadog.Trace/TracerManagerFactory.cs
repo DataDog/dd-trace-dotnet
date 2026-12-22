@@ -146,10 +146,7 @@ namespace Datadog.Trace
                 gitMetadataTagsProvider);
 
             TelemetryFactory.Metrics.SetWafAndRulesVersion(Security.Instance.DdlibWafVersion, Security.Instance.WafRuleFileVersion);
-            ErrorData? initError = !string.IsNullOrEmpty(Security.Instance.InitializationError)
-                                       ? new ErrorData(TelemetryErrorCode.AppsecConfigurationError, Security.Instance.InitializationError)
-                                       : null;
-            telemetry.ProductChanged(TelemetryProductType.AppSec, enabled: Security.Instance.AppsecEnabled, initError);
+            Security.Instance.ReportProductState(telemetry);
 
             var profiler = Profiler.Instance;
             telemetry.RecordProfilerSettings(profiler);
