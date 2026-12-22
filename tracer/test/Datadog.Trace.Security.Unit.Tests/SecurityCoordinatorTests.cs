@@ -4,6 +4,7 @@
 // </copyright>
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
@@ -88,9 +89,9 @@ namespace Datadog.Trace.Security.Unit.Tests
         [Fact]
         public async Task GivenAWafRunThatFailsToBind_WhenTheRequestEnds_ThenWafRequestsReportsAWafError()
         {
-            // reading the route data throws, inside the try of RunWaf and before the WAF runs
             var contextMoq = new Mock<HttpContext>();
-            contextMoq.Setup(x => x.Features).Throws(new ObjectDisposedException("Test exception"));
+            contextMoq.Setup(x => x.Features).Returns(new Mock<IFeatureCollection>().Object);
+            contextMoq.Setup(x => x.Response.StatusCode).Returns(200);
             var traceContext = new TraceContext(new EmptyDatadogTracer());
             var spanContext = new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200);
             var span = new Span(spanContext, DateTimeOffset.Now);
@@ -99,7 +100,8 @@ namespace Datadog.Trace.Security.Unit.Tests
             var security = new AppSec.Security(waf: waf);
             var securityCoordinator = Get(security, span, new HttpTransport(contextMoq.Object));
 
-            var result = securityCoordinator.RunWaf(new Dictionary<string, object> { { AddressesConstants.RequestMethod, "GET" } });
+            // the encoder throws while binding the addresses, inside the try of RunWaf and before the WAF runs
+            var result = securityCoordinator.RunWaf(new Dictionary<string, object> { { AddressesConstants.RequestHeaderNoCookies, new UnreadableHeaders() } });
 
             result.Should().BeNull();
             var metrics = await WafRequestsTelemetryTests.CloseAsync(traceContext.AppSecRequestContext);
@@ -221,6 +223,15 @@ namespace Datadog.Trace.Security.Unit.Tests
                 // We cannot change the status code after the response has been written
                 response.StatusCode.Should().Be(200);
             }
+        }
+#endif
+
+#if NETCOREAPP
+        private sealed class UnreadableHeaders : IEnumerable<KeyValuePair<string, string>>
+        {
+            public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => throw new InvalidOperationException("Collection was modified");
+
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         }
 #endif
     }

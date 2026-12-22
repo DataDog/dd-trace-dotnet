@@ -30,6 +30,48 @@ public class HttpTransportTests
         transport.IsBlocked.Should().BeTrue();
     }
 
+#if NETCOREAPP
+    [Fact]
+    public void GivenAContextWhoseResponseIsDisposed_WhenTheStatusCodeIsRead_ThenItIsUnknown()
+    {
+        var context = new Mock<HttpContext>();
+        context.Setup(c => c.Response.StatusCode).Throws(new ObjectDisposedException(nameof(HttpContext)));
+        var transport = new HttpTransport(context.Object);
+
+        // null, not 0: a status of 0 would stop ApiSecurity from falling back to the span's status
+        transport.StatusCode.Should().BeNull();
+        transport.IsHttpContextDisposed.Should().BeTrue();
+    }
+
+    [Fact]
+    public void GivenAContextWhoseRequestIsDisposed_WhenTheRequestHeadersAreRead_ThenThereAreNone()
+    {
+        var context = new Mock<HttpContext>();
+        context.Setup(c => c.Request.Headers).Throws(new ObjectDisposedException(nameof(HttpContext)));
+        var transport = new HttpTransport(context.Object);
+
+        transport.GetRequestHeaders().Should().BeNull();
+        transport.IsHttpContextDisposed.Should().BeTrue();
+    }
+
+    [Fact]
+    public void GivenAContextFoundDisposed_WhenOtherMembersAreRead_ThenTheContextIsNotTouchedAgain()
+    {
+        var context = new Mock<HttpContext>();
+        context.Setup(c => c.Items).Throws(new NullReferenceException());
+        var transport = new HttpTransport(context.Object);
+        transport.IsBlocked.Should().BeFalse();
+
+        transport.StatusCode.Should().BeNull();
+        transport.RouteData.Should().BeNull();
+        transport.GetRequestHeaders().Should().BeNull();
+
+        context.VerifyGet(c => c.Response, Times.Never());
+        context.VerifyGet(c => c.Request, Times.Never());
+        context.VerifyGet(c => c.Features, Times.Never());
+    }
+#endif
+
     private HttpContext CreateContext()
     {
 #if NETCOREAPP
