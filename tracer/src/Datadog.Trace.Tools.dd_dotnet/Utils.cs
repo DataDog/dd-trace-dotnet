@@ -18,9 +18,8 @@ internal class Utils
 
     public static bool IsAlpine()
     {
+        // RID-specific builds know their libc at compile time. See LinuxRuntimeIdentifierConstants.props
 #if DD_RID_LINUX_MUSL
-        // dd-dotnet is built separately for glibc and musl (NativeAOT), and a build for one libc
-        // can't run on the other, so the runtime identifier tells us which libc we're running on
         return true;
 #elif DD_RID_LINUX_GLIBC
         return false;
