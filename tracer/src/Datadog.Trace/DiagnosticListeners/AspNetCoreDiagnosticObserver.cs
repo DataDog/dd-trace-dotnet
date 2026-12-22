@@ -11,6 +11,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Datadog.Trace.AppSec;
+using Datadog.Trace.AppSec.ApiSec;
 using Datadog.Trace.AppSec.Coordinator;
 using Datadog.Trace.AppSec.Waf;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.Http;
@@ -299,6 +300,7 @@ namespace Datadog.Trace.DiagnosticListeners
 
         private static Span StartMvcCoreSpan(
             Tracer tracer,
+            Security security,
             AspNetCoreHttpRequestHandler.RequestTrackingFeature trackingFeature,
             BeforeActionStruct typedArg,
             HttpContext httpContext,
@@ -341,12 +343,13 @@ namespace Datadog.Trace.DiagnosticListeners
                                   : null;
             string aspNetRoute = trackingFeature.Route;
             string resourceName = trackingFeature.ResourceName;
+            RouteTemplate routeTemplate = null;
+            RouteBase conventionalRoute = null;
 
             if (aspNetRoute is null || resourceName is null)
             {
                 // Not using endpoint routing
                 string rawRouteTemplate = actionDescriptor.AttributeRouteInfo?.Template;
-                RouteTemplate routeTemplate = null;
                 if (rawRouteTemplate is not null)
                 {
                     try
@@ -361,8 +364,8 @@ namespace Datadog.Trace.DiagnosticListeners
                     var routeData = httpContext.Features.Get<IRoutingFeature>()?.RouteData;
                     if (routeData is not null)
                     {
-                        var route = routeData.Routers.OfType<RouteBase>().FirstOrDefault();
-                        routeTemplate = route?.ParsedTemplate;
+                        conventionalRoute = routeData.Routers.OfType<RouteBase>().FirstOrDefault();
+                        routeTemplate = conventionalRoute?.ParsedTemplate;
                     }
                 }
 
@@ -406,6 +409,14 @@ namespace Datadog.Trace.DiagnosticListeners
                 // these will already be set correctly
                 rootSpanTags.AspNetCoreRoute = aspNetRoute;
                 rootSpan.ResourceName = effectiveResourceName;
+
+                if (routeTemplate is not null && NormalizedRouteBuilder.IsEnabledFor(security))
+                {
+                    // Conventional routes declare most of their defaults outside the template
+                    rootSpan.SetTag(
+                        Tags.AppSecNormalizedRoute,
+                        AspNetCoreNormalizedRoute.FromRouteTemplate(routeTemplate, typedArg.RouteData.Values, conventionalRoute?.Defaults, request.PathBase.Value, request.Path.Value));
+                }
             }
 
             if (otelSemanticsEnabled)
@@ -615,6 +626,11 @@ namespace Datadog.Trace.DiagnosticListeners
                     // Overwrite the route in the parent span
                     rootSpan.ResourceName = resourceName;
                     tags.AspNetCoreRoute = normalizedRoute;
+
+                    if (NormalizedRouteBuilder.IsEnabledFor(_security))
+                    {
+                        rootSpan.SetTag(Tags.AppSecNormalizedRoute, AspNetCoreNormalizedRoute.FromRoutePattern(routeEndpoint.Value.RoutePattern, routeValues, request.PathBase.Value, httpContext.Request.Path.Value));
+                    }
                 }
 
                 _security.CheckPathParamsAndSessionId(httpContext, rootSpan, routeValues);
@@ -658,7 +674,7 @@ namespace Datadog.Trace.DiagnosticListeners
                     else
                     {
                         // Returns null when OTel semantics are enabled: a single server span is generated
-                        span = StartMvcCoreSpan(_tracer, trackingFeature, typedArg, httpContext, request);
+                        span = StartMvcCoreSpan(_tracer, _security, trackingFeature, typedArg, httpContext, request);
                     }
                 }
 
@@ -870,6 +886,12 @@ namespace Datadog.Trace.DiagnosticListeners
         internal struct RoutePatternContentPartStruct
         {
             public string Content;
+
+            /// <summary>
+            /// Whether this is a separator that the framework removes with the optional parameter that follows it,
+            /// e.g. the "." in "{filename}.{ext?}". Defined in the RoutePatternPart base class.
+            /// </summary>
+            public bool IsSeparator;
         }
 
         /// <summary>

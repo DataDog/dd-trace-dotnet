@@ -198,6 +198,10 @@ calibration and performance remain unverified.
 
 ## Record an implementation
 
+Use x64 PowerShell 7.5+. These are **exploratory** commands. Use shared
+laptop access for heavy work. See [Measurement protocol](Measurements.md)
+for profiles, reserved blocks, pinned W0 controls and unavailable evidence.
+
 ```powershell
 .\run.ps1 -Label baseline
 ```
@@ -209,8 +213,7 @@ Results are written to `artifacts\reference-chain\baseline`:
 - `results.csv` — flat data for spreadsheets
 - `run-NN` — raw logs and managed process metrics
 
-`results.json` schema version 4 records both stable workload metrics and
-implementation-specific details:
+`results.json` schema version 5 retains the schema 4 dump details:
 
 - observed and traversed roots, including duplicate/interior/weak counters
 - object, reference, and tree-node traversal counts
@@ -242,7 +245,7 @@ The runner uses:
 A label is immutable: `run.ps1` fails if its output directory already exists.
 Use a new label for every implementation.
 
-Delete an existing label and all of its results with:
+Only non-trial labels support the legacy removal command:
 
 ```powershell
 .\run.ps1 -Label baseline --RemoveLabel
@@ -269,7 +272,7 @@ List recorded benchmark labels (oldest first, newest last):
 .\compare.ps1 baseline candidate -OpenDashboard
 ```
 
-The comparison dashboard is generated in the candidate directory. It shows
-baseline and candidate medians, percentage changes, improvements/regressions,
-and warnings when surviving objects, parsed roots, or traversed objects differ
-enough to make timing comparisons questionable.
+The comparison dashboard and JSON are created once per baseline in the
+candidate directory. Use a new `-OutputPath` ending in `.html` to repeat a
+comparison. Medians and signed changes are descriptive, not a decision to
+keep a candidate. Schema 4 process durations are never fixed-work times.

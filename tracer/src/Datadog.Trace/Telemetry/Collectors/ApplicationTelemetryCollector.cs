@@ -79,10 +79,13 @@ internal sealed class ApplicationTelemetryCollector
             languageName: TracerConstants.Language,
             languageVersion: frameworkDescription.ProductVersion,
             runtimeName: frameworkDescription.Name,
-            runtimeVersion: frameworkDescription.RuntimeFileVersion,
+            runtimeVersion: frameworkDescription.ProductVersion,
             commitSha: gitMetadata?.CommitSha,
             repositoryUrl: gitMetadata?.RepositoryUrl,
-            processTags: processTags);
+            processTags: processTags)
+        {
+            RuntimePatches = frameworkDescription.RuntimeFileVersion,
+        };
 
         Interlocked.Exchange(ref _applicationData, application);
     }
@@ -115,12 +118,14 @@ internal sealed class ApplicationTelemetryCollector
                 runtimeVersion: original.RuntimeVersion,
                 commitSha: gitMetadata.CommitSha,
                 repositoryUrl: gitMetadata.RepositoryUrl,
-                processTags: original.ProcessTags);
-
-            var updated = Interlocked.Exchange(ref _applicationData, application);
-            if (updated == original)
+                processTags: original.ProcessTags)
             {
-                // nothing changed in the background, so jump out
+                RuntimePatches = original.RuntimePatches,
+            };
+
+            // only swap if nothing changed in the background, otherwise retry against the newer value
+            if (Interlocked.CompareExchange(ref _applicationData, application, original) == original)
+            {
                 break;
             }
         }

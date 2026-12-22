@@ -1,0 +1,90 @@
+# Shared part of the Musl.cmake.<arch> toolchain files: building on a recent Alpine while
+# targeting an older musl (the musl floor). Modeled on Glibc217.cmake.x86_64. The per-arch file
+# sets musl_arch and says which Alpine release the sysroot comes from.
+# See musl-sysroot.harvest.dockerfile.
+#
+# C headers, musl, and the C++ headers and runtime libraries (libstdc++, libgcc) all come
+# from the sysroot. Clang, GNU ld, CMake, Make and Autoconf run from the build image.
+
+if (NOT musl_arch)
+    message(FATAL_ERROR "Musl.cmake.common is included by Musl.cmake.<arch>, which sets musl_arch.")
+endif()
+
+# Overridable for local repros: cmake -DMUSL_SYSROOT=/path/to/harvested/sysroot ...
+set(MUSL_SYSROOT "/sysroot/${musl_arch}-musl" CACHE PATH
+    "Location of the harvested musl sysroot")
+set(musl_sysroot ${MUSL_SYSROOT})
+
+# Forward to try_compile() sub-projects (they don't inherit the outer cache).
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
+    MUSL_SYSROOT
+    CMAKE_SYSROOT
+    CMAKE_FIND_ROOT_PATH)
+
+set(triple ${musl_arch}-alpine-linux-musl)
+set(musl_gcc_version 12.2.1)
+set(musl_gcc_dir ${musl_sysroot}/usr/lib/gcc/${triple}/${musl_gcc_version})
+set(musl_cxx_include_dir ${musl_sysroot}/usr/include/c++/${musl_gcc_version})
+# Libtool drops -B from LDFLAGS. Consumers that link through libtool (libunwind)
+# put this directory on the compiler command instead.
+set(SYSROOT_TOOLCHAIN_LIB "${musl_gcc_dir}" CACHE INTERNAL
+    "gcc directory of the musl sysroot, containing crtbeginS.o and libgcc")
+
+if (NOT EXISTS ${musl_sysroot})
+    message(FATAL_ERROR "USE_MUSL_SYSROOT is set but ${musl_sysroot} does not exist. "
+                         "The Docker image should have extracted the harvested musl "
+                         "sysroot tarball there. "
+                         "To build outside that image, point -DMUSL_SYSROOT= at a local copy.")
+endif()
+
+if (NOT EXISTS ${musl_sysroot}/usr/include/stdio.h OR NOT EXISTS ${musl_sysroot}/lib/ld-musl-${musl_arch}.so.1)
+    message(FATAL_ERROR "The musl sysroot at ${musl_sysroot} does not contain the harvested "
+                        "musl headers and loader. Refresh the complete sysroot archive.")
+endif()
+
+if (NOT EXISTS ${musl_gcc_dir}/crtbeginS.o OR NOT EXISTS ${musl_cxx_include_dir}/${triple})
+    message(FATAL_ERROR "The musl sysroot at ${musl_sysroot} does not contain the gcc "
+                        "${musl_gcc_version} files (${musl_gcc_dir}) or the C++ headers "
+                        "(${musl_cxx_include_dir}). Check sysroot-info.txt: the gcc version "
+                        "of the sysroot must match this toolchain file.")
+endif()
+
+# Selecting this toolchain file IS the opt-in — no separate -DUSE_MUSL_SYSROOT needed.
+set(USE_MUSL_SYSROOT ON)
+
+# Seed UNIVERSAL=OFF (mutually exclusive with the musl sysroot; root CMakeLists.txt enforces).
+set(UNIVERSAL OFF CACHE BOOL "Build as Universal binary")
+
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR ${musl_arch})
+set(CMAKE_C_COMPILER_TARGET ${triple})
+set(CMAKE_CXX_COMPILER_TARGET ${triple})
+
+set(CMAKE_SYSROOT ${musl_sysroot})
+set(CMAKE_FIND_ROOT_PATH ${musl_sysroot})
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+
+# Alpine's packaged clang16 defines _FORTIFY_SOURCE by default (aports 002-fortify-enable.patch).
+# Our code does not build with it: the fortified stdio functions call __builtin_va_arg_pack(),
+# which clang does not implement (https://bugs.llvm.org/show_bug.cgi?id=7219). Undefine it.
+set(CMAKE_C_FLAGS_INIT "-U_FORTIFY_SOURCE")
+# Redirect C++ headers to the sysroot. C headers are resolved through CMAKE_SYSROOT.
+set(CMAKE_CXX_FLAGS_INIT "-U_FORTIFY_SOURCE -nostdinc++ -cxx-isystem ${musl_cxx_include_dir} -cxx-isystem ${musl_cxx_include_dir}/${triple}")
+
+# Default GNU ld (no -fuse-ld): lld is not packaged for LLVM 16 on recent Alpine.
+# -B/-L: pick up crt*.o, libgcc.a and libstdc++.a from the sysroot, not from the build image.
+# No --dynamic-linker: the default /lib/ld-musl-${musl_arch}.so.1 is already correct.
+# -Wno-unused-command-line-argument: on link flags only — CMake passes -nostdinc++ to
+#   the linker too, which triggers a spurious warning.
+set(musl_link_flags "-Wno-unused-command-line-argument -static-libgcc -static-libstdc++ -B${musl_gcc_dir} -L${musl_gcc_dir} -B${musl_sysroot}/usr/lib -L${musl_sysroot}/usr/lib")
+
+# Executables only (the native tests): the prebuilt libdatadog_profiling.so needs libgcc_s.so.1,
+# which the sysroot does not contain (our libraries link libgcc statically). Do not ask ld to
+# resolve the shared libraries' own dependencies: the tests run in the build image, which has it.
+set(CMAKE_EXE_LINKER_FLAGS_INIT "${musl_link_flags} -Wl,--allow-shlib-undefined")
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "${musl_link_flags}")
+
+# To debug linker resolution, add -Wl,-verbose or run ValidateNative*GlibcCompatibility.

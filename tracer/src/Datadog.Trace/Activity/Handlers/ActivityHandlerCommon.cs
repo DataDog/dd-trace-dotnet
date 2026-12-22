@@ -58,6 +58,8 @@ namespace Datadog.Trace.Activity.Handlers
         /// <summary>
         /// Handles when a new Activity (DiagnosticSource 5.0+) is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
         /// </summary>
+        /// <param name="tracer">The tracer used to create the <see cref="Span"/>.</param>
+        /// <param name="metrics">The collector the activity_created metric is recorded to.</param>
         /// <param name="integrationId">The integration that generated the Activity.</param>
         /// <param name="sourceName">The name of the Activity source</param>
         /// <param name="activity">The Activity object</param>
@@ -67,13 +69,15 @@ namespace Datadog.Trace.Activity.Handlers
         /// </param>
         /// <param name="activityMapping">The mapping of Activity to its <see cref="Scope"/>.</param>
         /// <typeparam name="T">The <see cref="IActivity5"/>.</typeparam>
-        public static void ActivityStarted<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
+        public static void ActivityStarted<T>(Tracer tracer, IMetricsTelemetryCollector metrics, IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
             where T : IActivity5
-            => StartActivity(integrationId, sourceName, activity, tags, out activityMapping);
+            => StartActivity(tracer, metrics, integrationId, sourceName, activity, tags, out activityMapping);
 
         /// <summary>
         /// Handles when a new legacy Activity (DiagnosticSource [4.0.4, 5.0)) is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
         /// </summary>
+        /// <param name="tracer">The tracer used to create the <see cref="Span"/>.</param>
+        /// <param name="metrics">The collector the activity_created metric is recorded to.</param>
         /// <param name="integrationId">The integration that generated the Activity.</param>
         /// <param name="sourceName">The name of the Activity source</param>
         /// <param name="activity">The Activity object</param>
@@ -83,15 +87,26 @@ namespace Datadog.Trace.Activity.Handlers
         /// </param>
         /// <param name="activityMapping">The mapping of Activity to its <see cref="Scope"/>.</param>
         /// <typeparam name="T">The <see cref="IActivity"/>.</typeparam>
-        public static void LegacyActivityStarted<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
+        public static void LegacyActivityStarted<T>(Tracer tracer, IMetricsTelemetryCollector metrics, IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
             where T : IActivity
-            => StartActivity(integrationId, sourceName, activity, tags, out activityMapping);
+            => StartActivity(tracer, metrics, integrationId, sourceName, activity, tags, out activityMapping);
 
         // Start handling only needs the base IActivity members, so both shapes share it
-        private static void StartActivity<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
+        private static void StartActivity<T>(Tracer tracer, IMetricsTelemetryCollector metrics, IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
             where T : IActivity
         {
-            Tracer.Instance.TracerManager.Telemetry.IntegrationRunning(integrationId);
+            tracer.TracerManager.Telemetry.IntegrationRunning(integrationId);
+
+            // We check if we have to ignore the activity by the operation name value. Ignored activities only need
+            // reparenting, so skip the span-creation work below. IgnoreActivity uses the same reparenting rule as
+            // below, without the remote-parent check, so it gives the same result as running both.
+            if (IgnoreActivityHandler.ShouldIgnoreByOperationName(activity.OperationName))
+            {
+                RecordActivityCreated(metrics, activity, MetricTags.ActivityHandling.IgnoredOperationName);
+                IgnoreActivityHandler.IgnoreActivity(activity, tracer.ActiveScope?.Span as Span);
+                activityMapping = default;
+                return;
+            }
 
             // Propagate Trace and Parent Span ids
             SpanContext? parent = null;
@@ -130,7 +145,7 @@ namespace Datadog.Trace.Activity.Handlers
                         _ = HexString.TryParseTraceId(activityTraceId, out var newActivityTraceId);
                         _ = HexString.TryParseUInt64(parentSpanId, out var newActivitySpanId);
 
-                        parent = Tracer.Instance.CreateSpanContext(
+                        parent = tracer.CreateSpanContext(
                             SpanContext.None,
                             traceId: newActivityTraceId,
                             spanId: newActivitySpanId,
@@ -164,21 +179,10 @@ namespace Datadog.Trace.Activity.Handlers
             if (parent is null
              && activitySpanId is not null
              && activityTraceId is not null
-             && Tracer.Instance.ActiveScope?.Span is Span activeSpan
-             && (activity.Parent is not { } activityParent || activityParent.StartTimeUtc <= activeSpan.StartTime.UtcDateTime + ParentReorderingClockSkewTolerance))
+             && tracer.ActiveScope?.Span is Span activeSpan
+             && TryReparentToSpan(activity, activeSpan))
             {
-                // We ensure the activity follows the same TraceId as the span
-                // And marks the ParentId the current spanId
-                // TraceId (always 32 chars long even when using 64-bit ids)
-                activity.TraceId = activeSpan.Context.RawTraceId;
                 activityTraceId = activity.TraceId;
-
-                // SpanId (always 16 chars long)
-                activity.RawParentSpanId = activeSpan.Context.RawSpanId;
-
-                // We clear internal IDs to force recalculation.
-                activity.RawId = null;
-                activity.RawParentId = null;
 
                 // Avoid recalculation of the traceId.
                 traceId = activeSpan.TraceId128;
@@ -217,15 +221,6 @@ namespace Datadog.Trace.Activity.Handlers
                         });
                 }
 
-                // We check if we have to ignore the activity by the operation name value
-                if (IgnoreActivityHandler.ShouldIgnoreByOperationName(activity.OperationName))
-                {
-                    RecordActivityCreated(activity, MetricTags.ActivityHandling.IgnoredOperationName);
-                    IgnoreActivityHandler.IgnoreActivity(activity, Tracer.Instance.ActiveScope?.Span as Span);
-                    activityMapping = default;
-                    return;
-                }
-
                 activityKey ??= new(activity.Id);
 
                 if (!activityKey.Value.IsValid())
@@ -238,16 +233,16 @@ namespace Datadog.Trace.Activity.Handlers
                     return;
                 }
 
-                RecordActivityCreated(activity, MetricTags.ActivityHandling.Span);
+                RecordActivityCreated(metrics, activity, MetricTags.ActivityHandling.Span);
 
 #if NETCOREAPP
                 // Avoid closure allocation if we can
                 activityMapping = ActivityMappingById.GetOrAdd(
                     activityKey.Value,
-                    static (_, details) => new(new(details.activity.Instance!), CreateScopeFromActivity(details.integrationId, details.activity, details.tags, details.parent, details.traceId, details.spanId, details.rawTraceId, details.rawSpanId)),
-                    (integrationId, activity, tags, parent, traceId, spanId, rawTraceId, rawSpanId));
+                    static (_, details) => new(new(details.activity.Instance!), CreateScopeFromActivity(details.tracer, details.integrationId, details.activity, details.tags, details.parent, details.traceId, details.spanId, details.rawTraceId, details.rawSpanId)),
+                    (tracer, integrationId, activity, tags, parent, traceId, spanId, rawTraceId, rawSpanId));
 #else
-                activityMapping = ActivityMappingById.GetOrAdd(activityKey.Value, _ => new(new(activity.Instance!), CreateScopeFromActivity(integrationId, activity, tags, parent, traceId, spanId, rawTraceId, rawSpanId)));
+                activityMapping = ActivityMappingById.GetOrAdd(activityKey.Value, _ => new(new(activity.Instance!), CreateScopeFromActivity(tracer, integrationId, activity, tags, parent, traceId, spanId, rawTraceId, rawSpanId)));
 #endif
             }
             catch (Exception ex)
@@ -256,9 +251,9 @@ namespace Datadog.Trace.Activity.Handlers
                 activityMapping = default;
             }
 
-            static Scope CreateScopeFromActivity(IntegrationId integrationId, T activity, OpenTelemetryTags? tags, SpanContext? parent, TraceId traceId, ulong spanId, string? rawTraceId, string? rawSpanId)
+            static Scope CreateScopeFromActivity(Tracer tracer, IntegrationId integrationId, T activity, OpenTelemetryTags? tags, SpanContext? parent, TraceId traceId, ulong spanId, string? rawTraceId, string? rawSpanId)
             {
-                var span = Tracer.Instance.StartSpan(
+                var span = tracer.StartSpan(
                     activity.OperationName,
                     tags: tags ?? new OpenTelemetryTags(),
                     parent: parent,
@@ -268,8 +263,8 @@ namespace Datadog.Trace.Activity.Handlers
                     rawTraceId: rawTraceId,
                     rawSpanId: rawSpanId);
 
-                Tracer.Instance.TracerManager.Telemetry.IntegrationGeneratedSpan(integrationId);
-                return Tracer.Instance.ActivateSpan(span, finishOnClose: false);
+                tracer.TracerManager.Telemetry.IntegrationGeneratedSpan(integrationId);
+                return tracer.ActivateSpan(span, finishOnClose: false);
             }
         }
 
@@ -358,6 +353,36 @@ namespace Datadog.Trace.Activity.Handlers
             return false;
         }
 
+        /// <summary>
+        /// Reparents <paramref name="activity"/> to <paramref name="span"/>, unless the activity's in-process parent
+        /// started after the span, which means the parent is the more recent ancestor. Used for both handled and
+        /// ignored activities, so they follow the same rule.
+        /// The caller must have checked that the activity has W3C trace and span IDs.
+        /// </summary>
+        /// <returns><see langword="true"/> if the activity was reparented</returns>
+        internal static bool TryReparentToSpan<T>(T activity, Span span)
+            where T : IActivity
+        {
+            if (activity.Parent is { } activityParent
+             && (activityParent.StartTimeUtc - span.StartTime.UtcDateTime) > ParentReorderingClockSkewTolerance)
+            {
+                return false;
+            }
+
+            // We ensure the activity follows the same TraceId as the span
+            // And marks the ParentId the current spanId
+            // TraceId (always 32 chars long even when using 64-bit ids)
+            activity.TraceId = span.Context.RawTraceId;
+
+            // SpanId (always 16 chars long)
+            activity.RawParentSpanId = span.Context.RawSpanId;
+
+            // We clear internal IDs to force recalculation.
+            activity.RawId = null;
+            activity.RawParentId = null;
+            return true;
+        }
+
         internal static void StartReconciliationLoop()
         {
             if (Volatile.Read(ref _reconciliationTimer) is not null)
@@ -383,7 +408,7 @@ namespace Datadog.Trace.Activity.Handlers
         /// Records the activity_created metric for an Activity start that is converted to a span, or ignored by
         /// source or operation name. Starts from disabled sources, or with an invalid ID, are not recorded.
         /// </summary>
-        internal static void RecordActivityCreated<T>(T activity, MetricTags.ActivityHandling handling)
+        internal static void RecordActivityCreated<T>(IMetricsTelemetryCollector metrics, T activity, MetricTags.ActivityHandling handling)
             where T : IActivity
         {
             // Reparenting only rewrites TraceId when it's already set, so this reflects the Activity's original ID format
@@ -397,7 +422,7 @@ namespace Datadog.Trace.Activity.Handlers
                 _ => MetricTags.ActivityShape.Activity,
             };
 
-            TelemetryFactory.Metrics.RecordCountActivityCreated(idType, _defaultIdType, shape, handling);
+            metrics.RecordCountActivityCreated(idType, _defaultIdType, shape, handling);
         }
 
         internal static void SetActivityFormat(IActivityFormat activityFormat)

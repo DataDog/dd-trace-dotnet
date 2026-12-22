@@ -13,6 +13,7 @@ using Datadog.Trace.ClrProfiler.AutoInstrumentation.Quartz;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Tagging;
+using Datadog.Trace.Telemetry;
 using Datadog.Trace.Vendors.Serilog.Events;
 using static Datadog.Trace.ClrProfiler.AutoInstrumentation.Quartz.QuartzCommon;
 
@@ -44,25 +45,27 @@ namespace Datadog.Trace.Activity.Handlers
         public void ActivityStarted<T>(string sourceName, T activity)
             where T : IActivity5
         {
-            if (!Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
+            var tracer = Tracer.Instance;
+            if (!tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
             {
                 DefaultHandler.ActivityStarted(sourceName, activity);
                 return;
             }
 
-            ActivityHandlerCommon.ActivityStarted(IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
+            ActivityHandlerCommon.ActivityStarted(tracer, TelemetryFactory.Metrics, IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
         }
 
         public void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity
         {
-            if (!Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
+            var tracer = Tracer.Instance;
+            if (!tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
             {
                 DefaultHandler.LegacyActivityStarted(sourceName, activity);
                 return;
             }
 
-            ActivityHandlerCommon.LegacyActivityStarted(IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
+            ActivityHandlerCommon.LegacyActivityStarted(tracer, TelemetryFactory.Metrics, IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
         }
 
         public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
