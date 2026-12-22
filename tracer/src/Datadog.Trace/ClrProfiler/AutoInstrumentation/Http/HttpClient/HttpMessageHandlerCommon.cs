@@ -21,18 +21,49 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
     {
 #if NET6_0_OR_GREATER
         [ThreadStatic]
-        private static int _suppressTracingDepth;
+        private static SuppressionScope _currentSuppressionScope;
 
-        internal static void SuppressTracing()
+        internal static SuppressionScope PushSuppressionScope(
+            Uri requestUri,
+            string httpMethod,
+            string propagationHeaderName,
+            string propagationHeaderValue)
         {
-            _suppressTracingDepth++;
+            var scope = new SuppressionScope(
+                requestUri,
+                httpMethod,
+                propagationHeaderName,
+                propagationHeaderValue,
+                previous: _currentSuppressionScope);
+            _currentSuppressionScope = scope;
+            return scope;
         }
 
-        internal static void RestoreTracing()
+        internal static void PopSuppressionScope(SuppressionScope scope)
         {
-            if (_suppressTracingDepth > 0)
+            if (scope is null)
             {
-                _suppressTracingDepth--;
+                return;
+            }
+
+            if (ReferenceEquals(_currentSuppressionScope, scope))
+            {
+                _currentSuppressionScope = scope.Previous;
+                scope.Previous = null;
+                return;
+            }
+
+            var current = _currentSuppressionScope;
+            while (current is not null)
+            {
+                if (ReferenceEquals(current.Previous, scope))
+                {
+                    current.Previous = scope.Previous;
+                    scope.Previous = null;
+                    return;
+                }
+
+                current = current.Previous;
             }
         }
 #endif
@@ -56,7 +87,11 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
             var tracer = Tracer.Instance;
             var headers = requestMessage.Headers;
 
+#if NETCOREAPP
+            if (IsTracingEnabled(tracer, requestMessage, implementationIntegrationId))
+#else
             if (IsTracingEnabled(tracer, headers, implementationIntegrationId))
+#endif
             {
                 var scope = ScopeFactory.CreateOutboundHttpScope(
                     tracer,
@@ -176,13 +211,13 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
         }
 
 #if NETCOREAPP
-        private static bool IsTracingEnabled(Tracer tracer, System.Net.Http.Headers.HttpRequestHeaders headers, IntegrationId? implementationIntegrationId)
+        private static bool IsTracingEnabled(Tracer tracer, System.Net.Http.HttpRequestMessage requestMessage, IntegrationId? implementationIntegrationId)
 #else
         private static bool IsTracingEnabled(Tracer tracer, IRequestHeaders headers, IntegrationId? implementationIntegrationId)
 #endif
         {
 #if NET6_0_OR_GREATER
-            if (_suppressTracingDepth > 0)
+            if (_currentSuppressionScope is not null && TrySuppressCurrentRequest(requestMessage))
             {
                 return false;
             }
@@ -192,6 +227,10 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
             {
                 return false;
             }
+
+#if NETCOREAPP
+            var headers = requestMessage.Headers;
+#endif
 
             if (headers.TryGetValues(HttpHeaderNames.TracingEnabled, out var headerValues))
             {
@@ -217,5 +256,92 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
 
             return true;
         }
+
+#if NET6_0_OR_GREATER
+        private static bool TrySuppressCurrentRequest(System.Net.Http.HttpRequestMessage requestMessage)
+        {
+            var scope = _currentSuppressionScope;
+            while (scope is not null)
+            {
+                if (scope.Matches(requestMessage))
+                {
+                    scope.WasSuppressed = true;
+                    return true;
+                }
+
+                scope = scope.Previous;
+            }
+
+            return false;
+        }
+
+        internal sealed class SuppressionScope
+        {
+            private readonly Uri _requestUri;
+            private readonly string _httpMethod;
+            private readonly string _propagationHeaderName;
+            private readonly string _propagationHeaderValue;
+
+            public SuppressionScope(
+                Uri requestUri,
+                string httpMethod,
+                string propagationHeaderName,
+                string propagationHeaderValue,
+                SuppressionScope previous)
+            {
+                _requestUri = requestUri;
+                _httpMethod = httpMethod;
+                _propagationHeaderName = propagationHeaderName;
+                _propagationHeaderValue = propagationHeaderValue;
+                Previous = previous;
+            }
+
+            public SuppressionScope Previous { get; set; }
+
+            public bool WasSuppressed { get; set; }
+
+            public bool Matches(System.Net.Http.HttpRequestMessage requestMessage)
+            {
+                if (!Equals(requestMessage.RequestUri, _requestUri)
+                 || !string.Equals(requestMessage.Method?.Method, _httpMethod, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                if (_propagationHeaderName is not null)
+                {
+                    if (!requestMessage.Headers.TryGetValues(_propagationHeaderName, out var values))
+                    {
+                        return false;
+                    }
+
+                    if (values is string[] arrayValues)
+                    {
+                        for (var i = 0; i < arrayValues.Length; i++)
+                        {
+                            if (string.Equals(arrayValues[i], _propagationHeaderValue, StringComparison.Ordinal))
+                            {
+                                return true;
+                            }
+                        }
+
+                        return false;
+                    }
+
+                    foreach (var value in values)
+                    {
+                        if (string.Equals(value, _propagationHeaderValue, StringComparison.Ordinal))
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                }
+
+                return true;
+            }
+        }
+#endif
     }
 }
