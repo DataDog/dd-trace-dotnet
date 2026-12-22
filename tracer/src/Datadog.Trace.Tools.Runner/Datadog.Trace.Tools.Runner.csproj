@@ -27,6 +27,15 @@
     <RestoreEnablePackagePruning>false</RestoreEnablePackagePruning>
   </PropertyGroup>
 
+  <!-- When built for a specific Linux runtime identifier, we know at compile time whether we're
+       running on glibc or musl, as a build for one libc can't run on the other. See Utils.IsAlpine() -->
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux-musl-'))">
+    <DefineConstants>$(DefineConstants);DD_RID_LINUX_MUSL</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux-')) and !$(RuntimeIdentifier.StartsWith('linux-musl-'))">
+    <DefineConstants>$(DefineConstants);DD_RID_LINUX_GLIBC</DefineConstants>
+  </PropertyGroup>
+
   <Choose>
     <When Condition="'$(BuildStandalone)' == 'true'">
       <PropertyGroup>

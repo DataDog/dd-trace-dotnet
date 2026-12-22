@@ -24,6 +24,7 @@ using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Logging;
 using Datadog.Trace.PlatformHelpers;
 using Datadog.Trace.Tools.Runner.Gac;
+using Datadog.Trace.Tools.Shared.Linux;
 using Datadog.Trace.Util;
 using Spectre.Console;
 
@@ -468,26 +469,15 @@ namespace Datadog.Trace.Tools.Runner
 
         internal static bool IsAlpine()
         {
-            try
-            {
-                if (File.Exists("/etc/os-release"))
-                {
-                    var strArray = File.ReadAllLines("/etc/os-release");
-                    foreach (var str in strArray)
-                    {
-                        if (str.StartsWith("ID=", StringComparison.Ordinal))
-                        {
-                            return str.Substring(3).Trim('"', '\'') == "alpine";
-                        }
-                    }
-                }
-            }
-            catch
-            {
-                // ignore error checking if the file doesn't exist or we can't read it
-            }
-
+#if DD_RID_LINUX_MUSL
+            // The standalone dd-trace is built separately for glibc and musl, and a build for one libc
+            // can't run on the other, so the runtime identifier tells us which libc we're running on
+            return true;
+#elif DD_RID_LINUX_GLIBC
             return false;
+#else
+            return AlpineDetection.IsAlpine();
+#endif
         }
 
         private static Dictionary<string, string> GetBaseProfilerEnvironmentVariables(string runnerFolder, Platform platform, string tracerHomeFolder, CIVisibilityOptions ciVisibilityOptions = null)

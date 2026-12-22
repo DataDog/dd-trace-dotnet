@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using Datadog.Trace.Tools.Shared.Linux;
 using Spectre.Console;
 
 namespace Datadog.Trace.Tools.dd_dotnet;
@@ -17,26 +18,15 @@ internal class Utils
 
     public static bool IsAlpine()
     {
-        try
-        {
-            if (File.Exists("/etc/os-release"))
-            {
-                var strArray = File.ReadAllLines("/etc/os-release");
-                foreach (var str in strArray)
-                {
-                    if (str.StartsWith("ID=", StringComparison.Ordinal))
-                    {
-                        return str.Substring(3).Trim('"', '\'') == "alpine";
-                    }
-                }
-            }
-        }
-        catch
-        {
-            // ignore error checking if the file doesn't exist or we can't read it
-        }
-
+#if DD_RID_LINUX_MUSL
+        // dd-dotnet is built separately for glibc and musl (NativeAOT), and a build for one libc
+        // can't run on the other, so the runtime identifier tells us which libc we're running on
+        return true;
+#elif DD_RID_LINUX_GLIBC
         return false;
+#else
+        return AlpineDetection.IsAlpine();
+#endif
     }
 
     internal static void WriteException(Exception exception)
