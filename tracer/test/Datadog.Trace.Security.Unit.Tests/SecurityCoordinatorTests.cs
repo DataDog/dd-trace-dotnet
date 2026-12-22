@@ -118,10 +118,10 @@ namespace Datadog.Trace.Security.Unit.Tests
             using var security = new AppSec.Security(waf: CreateWaf().Waf!);
             var securityCoordinator = Get(security, span, new HttpTransport(RecycledHttpContext.Create(RouteDataFailure.ContextDisposed)));
 
-            securityCoordinator.RunWaf(new Dictionary<string, object> { { AddressesConstants.RequestMethod, "GET" } });
+            securityCoordinator.RunWaf(new Dictionary<string, object> { { AddressesConstants.RequestMethod, "GET" } }).Should().NotBeNull();
 
             var metrics = await WafRequestsTelemetryTests.CloseAsync(traceContext.AppSecRequestContext);
-            metrics.Should().NotContain(m => m.Name == "waf.requests" && m.Tags.Contains("waf_error:true"));
+            metrics.Should().ContainSingle(m => m.Name == "waf.requests").Which.Tags.Should().Contain("waf_error:false");
         }
 
         [Fact]

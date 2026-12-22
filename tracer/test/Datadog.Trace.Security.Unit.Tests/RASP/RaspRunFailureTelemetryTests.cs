@@ -165,7 +165,7 @@ public class RaspRunFailureTelemetryTests : WafLibraryRequiredTest
         using var security = new AppSec.Security(waf: CreateWaf(ruleFile: "rasp-rule-set.json").Waf!);
         var coordinator = CreateCoordinator(security, RecycledHttpContext.Create(RouteDataFailure.ContextDisposed));
 
-        var metrics = await RecordAsync(() => coordinator.RunWaf(VulnerableArgs, runWithEphemeral: true, raspAddress: AddressesConstants.DBStatement));
+        var metrics = await RecordAsync(() => coordinator.RunWaf(VulnerableArgs, runWithEphemeral: true, raspAddress: AddressesConstants.DBStatement).Should().NotBeNull());
 
         metrics.Should().NotContain(m => m.Name == "rasp.error");
     }

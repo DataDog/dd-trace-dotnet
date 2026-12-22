@@ -26,9 +26,6 @@ public enum RouteDataFailure
     FeatureLookupUninitialized,
 }
 
-/// <summary>
-/// An HttpContext that ASP.NET Core has disposed or recycled, as seen when reading its route data.
-/// </summary>
 internal static class RecycledHttpContext
 {
     public static HttpContext Create(RouteDataFailure failure)

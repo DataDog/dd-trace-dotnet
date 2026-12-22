@@ -174,7 +174,7 @@ internal readonly partial struct SecurityCoordinator
             get => GetItems()?.TryGetValue(BlockingAction.BlockDefaultActionName, out var value) == true && value is true;
         }
 
-        internal override int? StatusCode => SafeContextAccess<int?>(static context => context.Response.StatusCode);
+        internal override int? StatusCode => SafeContextAccessValue(static context => context.Response.StatusCode);
 
         internal override IDictionary<string, object>? RouteData => SafeContextAccess(static context => context.GetRouteData()?.Values);
 
@@ -207,11 +207,12 @@ internal readonly partial struct SecurityCoordinator
 
         internal override IHeadersCollection GetResponseHeaders() => new HeadersCollectionAdapter(Context.Response.Headers);
 
-        private T? SafeContextAccess<T>(Func<HttpContext, T> read, [CallerMemberName] string member = "")
+        private T? SafeContextAccessValue<T>(Func<HttpContext, T> read, [CallerMemberName] string member = "")
+            where T : struct
         {
             if (IsHttpContextDisposed)
             {
-                return default;
+                return null;
             }
 
             try
@@ -220,10 +221,34 @@ internal readonly partial struct SecurityCoordinator
             }
             catch (Exception e) when (e is ObjectDisposedException or NullReferenceException)
             {
-                Log.Debug(e, "The HttpContext is no longer usable, {Member} could not be read", member);
-                IsHttpContextDisposed = true;
-                return default;
+                MarkContextUnusable(e, member);
+                return null;
             }
+        }
+
+        private T? SafeContextAccess<T>(Func<HttpContext, T?> read, [CallerMemberName] string member = "")
+            where T : class
+        {
+            if (IsHttpContextDisposed)
+            {
+                return null;
+            }
+
+            try
+            {
+                return read(Context);
+            }
+            catch (Exception e) when (e is ObjectDisposedException or NullReferenceException)
+            {
+                MarkContextUnusable(e, member);
+                return null;
+            }
+        }
+
+        private void MarkContextUnusable(Exception e, string member)
+        {
+            Log.Debug(e, "The HttpContext is no longer usable, {Member} could not be read", member);
+            IsHttpContextDisposed = true;
         }
     }
 }
