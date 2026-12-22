@@ -235,25 +235,21 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 Assert.True(contentionRequestsCount > 0, "No contention metrics received. Metrics received: " + string.Join("\n", requests));
             }
 
-            // Check if .NET Core 3.1+
-            if (EnvironmentHelper.IsCoreClr()
-             && ((Environment.Version.Major == 3 && Environment.Version.Minor == 1)
-              || Environment.Version.Major >= 5))
-            {
-                var workersCountMetrics = metrics.Where(r => r.StartsWith($"{MetricsNames.ThreadPoolWorkersCount}:")).ToList();
+#if NETCOREAPP3_1_OR_GREATER
+            var workersCountMetrics = metrics.Where(r => r.StartsWith($"{MetricsNames.ThreadPoolWorkersCount}:")).ToList();
 
-                workersCountMetrics
-                   .Should()
-                   .NotBeEmpty("thread-pool worker-count metrics should be received. Metrics received: {0}", string.Join("\n", requests))
-                   .And.OnlyContain(m => m.Contains("|g|"));
+            workersCountMetrics
+               .Should()
+               .NotBeEmpty()
+               .And.OnlyContain(m => m.Contains("|g|"));
 
-                var queueLengthMetrics = metrics.Where(r => r.StartsWith($"{MetricsNames.ThreadPoolQueueLength}:")).ToList();
+            var queueLengthMetrics = metrics.Where(r => r.StartsWith($"{MetricsNames.ThreadPoolQueueLength}:")).ToList();
 
-                queueLengthMetrics
-                   .Should()
-                   .NotBeEmpty("thread-pool queue-length metrics should be received. Metrics received: {0}", string.Join("\n", requests))
-                   .And.OnlyContain(m => m.Contains("|g|"));
-            }
+            queueLengthMetrics
+               .Should()
+               .NotBeEmpty()
+               .And.OnlyContain(m => m.Contains("|g|"));
+#endif
 
 // using #if so it's a different test to the one we use in RuntimeMetricsWriter
 #if NETFRAMEWORK || NETCOREAPP3_1_OR_GREATER
