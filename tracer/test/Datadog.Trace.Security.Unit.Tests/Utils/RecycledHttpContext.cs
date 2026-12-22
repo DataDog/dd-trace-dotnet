@@ -49,6 +49,7 @@ internal static class RecycledHttpContext
         Exception exception = failure == RouteDataFailure.FeatureLookupDisposed ? new ObjectDisposedException(nameof(IFeatureCollection)) : new NullReferenceException();
         var features = new Mock<IFeatureCollection>();
         features.Setup(f => f[typeof(IRoutingFeature)]).Throws(exception);
+        // GetRouteData uses the indexer in Routing.Abstractions 2.x and Get<T> in the 3.0+ shared framework
         features.Setup(f => f.Get<IRoutingFeature>()).Throws(exception);
         context.Setup(c => c.Features).Returns(features.Object);
         return context.Object;

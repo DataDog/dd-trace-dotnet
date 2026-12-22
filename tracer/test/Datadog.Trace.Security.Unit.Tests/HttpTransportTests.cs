@@ -73,9 +73,7 @@ public class HttpTransportTests
     }
 
     [Theory]
-    [InlineData(RouteDataFailure.ContextDisposed)]
-    [InlineData(RouteDataFailure.FeatureLookupDisposed)]
-    [InlineData(RouteDataFailure.FeatureLookupUninitialized)]
+    [CombinatorialData]
     public void GivenARecycledContext_WhenTheRouteDataIsRead_ThenNoExceptionEscapes(RouteDataFailure failure)
     {
         var transport = new HttpTransport(RecycledHttpContext.Create(failure));

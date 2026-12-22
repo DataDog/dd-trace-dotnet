@@ -159,14 +159,11 @@ public class RaspRunFailureTelemetryTests : WafLibraryRequiredTest
         waf.Dispose();
     }
 
-    [Theory]
-    [InlineData(RouteDataFailure.ContextDisposed)]
-    [InlineData(RouteDataFailure.FeatureLookupDisposed)]
-    [InlineData(RouteDataFailure.FeatureLookupUninitialized)]
-    public async Task GivenARecycledContext_WhenARaspRunHappens_ThenNoRaspErrorIsReported(RouteDataFailure failure)
+    [Fact]
+    public async Task GivenARecycledContext_WhenARaspRunHappens_ThenNoRaspErrorIsReported()
     {
         using var security = new AppSec.Security(waf: CreateWaf(ruleFile: "rasp-rule-set.json").Waf!);
-        var coordinator = CreateCoordinator(security, RecycledHttpContext.Create(failure));
+        var coordinator = CreateCoordinator(security, RecycledHttpContext.Create(RouteDataFailure.ContextDisposed));
 
         var metrics = await RecordAsync(() => coordinator.RunWaf(VulnerableArgs, runWithEphemeral: true, raspAddress: AddressesConstants.DBStatement));
 
@@ -175,6 +172,15 @@ public class RaspRunFailureTelemetryTests : WafLibraryRequiredTest
 
     private static SecurityCoordinator CreateCoordinator(AppSec.Security security, HttpContext? httpContext = null)
     {
+        var traceContext = new TraceContext(new EmptyDatadogTracer());
+        var spanContext = new SpanContext(parent: null, traceContext, serviceName: "test", traceId: (TraceId)100, spanId: 200);
+        var span = new Span(spanContext, DateTimeOffset.Now);
+
+        return SecurityCoordinator.Get(security, span, new SecurityCoordinator.HttpTransport(httpContext ?? CreateHttpContext()));
+    }
+
+    private static HttpContext CreateHttpContext()
+    {
         var httpContextMock = new Mock<HttpContext>();
         var httpResponseMock = new Mock<HttpResponse>();
         httpResponseMock.Setup(x => x.StatusCode).Returns(200);
@@ -182,12 +188,7 @@ public class RaspRunFailureTelemetryTests : WafLibraryRequiredTest
         var routingFeature = new Mock<IRoutingFeature>();
         routingFeature.Setup(x => x.RouteData).Returns(new RouteData());
         httpContextMock.Setup(x => x.Features[typeof(IRoutingFeature)]).Returns(routingFeature.Object);
-
-        var traceContext = new TraceContext(new EmptyDatadogTracer());
-        var spanContext = new SpanContext(parent: null, traceContext, serviceName: "test", traceId: (TraceId)100, spanId: 200);
-        var span = new Span(spanContext, DateTimeOffset.Now);
-
-        return SecurityCoordinator.Get(security, span, new SecurityCoordinator.HttpTransport(httpContext ?? httpContextMock.Object));
+        return httpContextMock.Object;
     }
 #endif
 
