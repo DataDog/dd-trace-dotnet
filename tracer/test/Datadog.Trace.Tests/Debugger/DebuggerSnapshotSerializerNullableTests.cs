@@ -6,12 +6,16 @@
 #nullable enable
 
 using System;
+using System.Globalization;
+using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Threading;
 using Datadog.Trace.Debugger;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.Telemetry.Metrics;
+using Datadog.Trace.Vendors.Newtonsoft.Json;
 using FluentAssertions;
 using Xunit;
 
@@ -87,20 +91,25 @@ public class DebuggerSnapshotSerializerNullableTests
 
     private static (string Snapshot, uint IncompleteReasons) Capture(object? value, Type declaredType)
     {
-        var snapshotCreator = new DebuggerSnapshotCreator(
-            isFullSnapshot: true,
-            ProbeLocation.Method,
-            hasCondition: false,
-            tags: [],
-            new CaptureLimitInfo(MaxReferenceDepth: 3, MaxCollectionSize: 100, MaxLength: 255, MaxFieldCount: 20),
-            processTagsProvider: static () => null,
-            serviceNameProvider: static () => "test-service");
+        // A token that never times out on its own, so the result doesn't depend on machine speed.
+        using var cts = new CancellationTokenSource();
+        using var stringWriter = new StringWriter(CultureInfo.InvariantCulture);
+        using var jsonWriter = new JsonTextWriter(stringWriter);
+        uint incompleteReasons = 0;
 
-        snapshotCreator.StartEntry();
-        snapshotCreator.CaptureArgument(value, "arg", declaredType);
-        snapshotCreator.EndEntry();
-        snapshotCreator.FinalizeSnapshot("Foo", "Bar", "foo");
-        return (snapshotCreator.GetSnapshotJson(), snapshotCreator.IncompleteReasons);
+        jsonWriter.WriteStartObject();
+        DebuggerSnapshotSerializer.Serialize(
+            value,
+            declaredType,
+            "arg",
+            jsonWriter,
+            new CaptureLimitInfo(MaxReferenceDepth: 3, MaxCollectionSize: 100, MaxLength: 255, MaxFieldCount: 20),
+            cts,
+            ref incompleteReasons);
+        jsonWriter.WriteEndObject();
+        jsonWriter.Flush();
+
+        return (stringWriter.ToString(), incompleteReasons);
     }
 
     private static Type CreateCompilerGeneratedStruct()
