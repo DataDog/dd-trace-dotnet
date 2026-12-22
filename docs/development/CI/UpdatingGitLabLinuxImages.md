@@ -1,6 +1,6 @@
 # Updating the Linux build/unit-test images
 
-Linux shadow jobs pull prepared images, use their BuildKit cache to rebuild the candidate's final NUKE layers locally, and never publish images. The root pipeline exposes two optional, manual publication matrices:
+Linux shadow jobs pull prepared images, refresh NUKE in a local image derived from that exact environment, and never publish images. The root pipeline exposes two optional, manual publication matrices:
 
 - `build-linux-ci-images-x64`, on `docker-in-docker:amd64`: Ubuntu, Alpine and universal.
 - `build-linux-ci-images-arm64`, on `docker-in-docker:arm64`: Ubuntu, Alpine and universal.
@@ -21,9 +21,9 @@ Publication runs candidate-controlled Dockerfiles and writes shared registry tag
 
 Publication builds the shared Dockerfiles' `builder` stages directly. Ubuntu/Alpine testers use `gitlab-tester`, which extends the existing `tester` with the pinned Datadog CA layer. Azure/local `builder` and `tester` targets do not require that private-registry image; the devcontainer, Compose services and local scripts explicitly select `tester`. Keep the CA digest aligned in both Dockerfiles. Runtime channels resolve during manual publication, not ordinary test jobs.
 
-Publication embeds inline BuildKit cache metadata. Consumers import it with `--cache-from` and build the same Dockerfile target against the checkout, tagging the result with a local-only `-local` suffix. Unchanged NUKE layers are reused; source changes rebuild compilation, while project/props/targets changes also rerun restore. The context's `.dockerignore` excludes checkout `bin`/`obj`. Jobs execute `/build/bin/Debug/_build.dll` from that refreshed image, without a separate startup bootstrap. Managed-test consumers still execute producer test DLLs without restoring or compiling product/test projects.
+Consumers use [`linux-nuke.dockerfile`](../../../.gitlab/linux-nuke.dockerfile) with the selected published image as `BASE_IMAGE`, retaining its SDK, native toolchain, test runtimes and certificates. The refresh clears the baked `/build` tree before copying the checkout's NUKE sources, so deleted sources cannot linger. The context's `.dockerignore` excludes checkout `bin`/`obj`. Jobs execute `/build/bin/Debug/_build.dll` from the local-only `-local` image, without a separate startup bootstrap. Managed-test consumers still execute producer test DLLs without restoring or compiling product/test projects.
 
-A cold runner needs the published cache metadata; pulling an old image alone does not provide it. Helper changes produce new image hashes, so publish the new tags before retrying consumers. Floating upstream base tags can invalidate toolchain layers too; inspect the Docker build's cache hits and duration rather than assuming only NUKE will rebuild.
+Docker can reuse local refresh layers when available; a cold runner rebuilds NUKE using the published image's NuGet package cache. Inline cache metadata is not required. Consumers never rebuild the environment Dockerfiles, even on a cache miss, so moving upstream base tags cannot change their toolchain. Helper changes still produce new published-image hashes; publish those tags before retrying consumers.
 
 ## Update and validate
 

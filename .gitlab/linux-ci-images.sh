@@ -25,8 +25,8 @@ resolve_linux_ci_images() {
     esac
     : "${LINUX_DOTNET_SDK_VERSION:?Set LINUX_DOTNET_SDK_VERSION in .gitlab/linux-build-common.yml}"
 
-    # NUKE source and restore inputs are excluded: consumers refresh those layers
-    # from the checkout using the published image's BuildKit cache.
+    # NUKE source and restore inputs are excluded: consumers refresh NUKE in a
+    # local image derived from the published environment.
     inputs='global.json
 .gitlab/linux-ci-images.sh
 tracer/build/_build/.dockerignore
@@ -89,14 +89,10 @@ prepare_linux_ci_image() {
         echo 'This job never publishes images. For authentication/network errors, resolve those before retrying; rebuilding may not be needed.' >&2
         return 1
     fi
-    prepare_target=$2
-    [ "$prepare_target" != tester ] || prepare_target=gitlab-tester
     docker build \
-        --cache-from "$prepare_image" \
-        --build-arg "DOTNETSDK_VERSION=$LINUX_DOTNET_SDK_VERSION" \
+        --build-arg "BASE_IMAGE=$prepare_image" \
         --tag "${prepare_image}-local" \
-        --target "$prepare_target" \
-        --file "tracer/build/_build/docker/$1.dockerfile" \
+        --file .gitlab/linux-nuke.dockerfile \
         tracer/build/_build >&2 || return 1
     printf '%s\n' "${prepare_image}-local"
 }
@@ -135,7 +131,6 @@ publish_linux_ci_images() {
         [ "$publish_role" != tester ] || publish_target=gitlab-tester
         docker build \
             --build-arg "DOTNETSDK_VERSION=$LINUX_DOTNET_SDK_VERSION" \
-            --build-arg BUILDKIT_INLINE_CACHE=1 \
             --tag "$publish_image" \
             --target "$publish_target" \
             --file "tracer/build/_build/docker/$publish_base.dockerfile" \
