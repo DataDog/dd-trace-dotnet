@@ -274,10 +274,47 @@ namespace Datadog.Trace.Debugger.ProbeStatuses
                     return;
                 }
 
-                _probes.RemoveWhere(p => probeIds.Contains(p.ProbeId));
-                ResetProbeDiagnostics(probeIds);
-                AddProbesLocked(newProbeStatuses);
+                UpdateProbesLocked(probeIds, newProbeStatuses);
             }
+        }
+
+        private void UpdateProbesLocked(string[] probeIds, FetchProbeStatus[] newProbeStatuses)
+        {
+            _probes.RemoveWhere(p => probeIds.Contains(p.ProbeId));
+            ResetProbeDiagnostics(probeIds);
+            AddProbesLocked(newProbeStatuses);
+        }
+
+        public void MarkEmitting(string probeId, int probeVersion)
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            lock (_locker)
+            {
+                if (_isDisposed || !IsTrackedAndNotEmitting(probeId, probeVersion))
+                {
+                    return;
+                }
+
+                var emitting = new FetchProbeStatus(probeId, probeVersion, new PInvoke.ProbeStatus(probeId, Status.EMITTING));
+                UpdateProbesLocked([probeId], [emitting]);
+            }
+        }
+
+        private bool IsTrackedAndNotEmitting(string probeId, int probeVersion)
+        {
+            foreach (var probe in _probes)
+            {
+                if (probe.ProbeId == probeId)
+                {
+                    return probe.ProbeVersion == probeVersion && probe.ProbeStatus.Status != Status.EMITTING;
+                }
+            }
+
+            return false;
         }
 
         private void ResetProbeDiagnostics(string[] probeIds)
