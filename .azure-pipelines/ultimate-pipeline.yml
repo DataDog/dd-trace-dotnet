@@ -334,7 +334,7 @@ stages:
       jobs: [build]
 
   - job: build
-    timeoutInMinutes: 90 # Build can take up to 30 minutes, so make sure we have headroom on failure+retry
+    timeoutInMinutes: 90 # Build tracer home can take up to 60 minutes (2 attempts x 30 min), so make sure we have headroom for the other steps
     pool:
       name: $(windowsX64Pool)
     steps:
@@ -1395,7 +1395,7 @@ stages:
 
       - script: tracer\build.cmd BuildManagedUnitTests --framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
         displayName: Build unit tests
-        timeoutInMinutes: 15
+        timeoutInMinutes: 15 # shared by all 4 attempts
         retryCountOnTaskFailure: 3
         env:
           DD_LOGGER_DD_API_KEY: $(ddApiKey)
@@ -1452,7 +1452,7 @@ stages:
 
       - script: ./tracer/build.sh BuildManagedUnitTests --framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
         displayName: Build unit tests
-        timeoutInMinutes: 35
+        timeoutInMinutes: 35 # shared by all 4 attempts
         retryCountOnTaskFailure: 3
         env:
           DD_LOGGER_DD_API_KEY: $(ddApiKey)
@@ -1486,7 +1486,7 @@ stages:
       jobs: [managed]
 
   - job: managed
-    timeoutInMinutes: 90 # BuildManagedUnitTests can retry up to 4x15 min, so make sure there's headroom for RunManagedUnitTests too
+    timeoutInMinutes: 90 # BuildManagedUnitTests gets 15 min in total, shared by all of its retries, which leaves headroom for RunManagedUnitTests
     strategy:
       matrix:
         $[stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.unit_tests_linux_x64_matrix'] ]
@@ -1510,7 +1510,7 @@ stages:
         command: "BuildManagedUnitTests --framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 3
-        timeoutInMinutesForRunCommand: 15
+        timeoutInMinutesForRunCommand: 15 # shared by all 4 attempts
 
     - template: steps/run-in-docker.yml
       parameters:
@@ -1543,7 +1543,7 @@ stages:
         jobs: [test]
 
     - job: test
-      timeoutInMinutes: 90 # BuildManagedUnitTests can retry up to 4x15 min, so make sure there's headroom for RunManagedUnitTests too
+      timeoutInMinutes: 90 # BuildManagedUnitTests gets 15 min in total, shared by all of its retries, which leaves headroom for RunManagedUnitTests
 
       strategy:
         matrix:
@@ -1568,7 +1568,7 @@ stages:
             command: "BuildManagedUnitTests --framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)"
             apiKey: $(DD_LOGGER_DD_API_KEY)
             retryCountForRunCommand: 3
-            timeoutInMinutesForRunCommand: 15
+            timeoutInMinutesForRunCommand: 15 # shared by all 4 attempts
 
         - template: steps/run-in-docker.yml
           parameters:
@@ -1772,7 +1772,7 @@ stages:
 
     - script: tracer\build.cmd CompileTrimmingSamples BuildIntegrationTests BuildWindowsRegressionTests -Framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
       displayName: Build integration tests
-      timeoutInMinutes: 10
+      timeoutInMinutes: 10 # shared by all 4 attempts
       retryCountOnTaskFailure: 3
       env:
         DD_LOGGER_DD_API_KEY: $(ddApiKey)
@@ -1860,7 +1860,7 @@ stages:
 
     - script: tracer\build.cmd BuildDebuggerIntegrationTests -Framework $(framework) --TargetPlatform $(targetPlatform) --DebugType $(debugType) --Optimize $(optimize) --code-coverage-enabled $(CodeCoverageEnabled)
       displayName: Build integration tests
-      timeoutInMinutes: 10
+      timeoutInMinutes: 10 # shared by all 4 attempts
       retryCountOnTaskFailure: 3
       env:
         DD_LOGGER_DD_API_KEY: $(ddApiKey)
@@ -1925,7 +1925,7 @@ stages:
 
     - script: tracer\build.cmd BuildAspNetIntegrationTests -Framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
       displayName: Build Integration Tests
-      timeoutInMinutes: 10
+      timeoutInMinutes: 10 # shared by all 4 attempts
       retryCountOnTaskFailure: 3
       env:
         DD_LOGGER_DD_API_KEY: $(ddApiKey)
@@ -2192,7 +2192,7 @@ stages:
 
     - script: tracer\build.cmd BuildAspNetIntegrationTests -Framework $(framework)
       displayName: BuildAspNetIntegrationTests
-      timeoutInMinutes: 10
+      timeoutInMinutes: 10 # shared by all 4 attempts
       retryCountOnTaskFailure: 3
 
     - template: steps/ensure-docker-ready.yml
@@ -2269,7 +2269,7 @@ stages:
 
     - script: tracer\build.cmd BuildIntegrationTests  -Framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
       displayName: BuildIntegrationTests
-      timeoutInMinutes: 10
+      timeoutInMinutes: 10 # shared by all 4 attempts
       retryCountOnTaskFailure: 3
 
     - script: tracer\build.cmd RunIntegrationTests -filter FleetInstaller=True -Framework $(framework) --code-coverage-enabled $(CodeCoverageEnabled)
@@ -2343,7 +2343,7 @@ stages:
         command: "BuildIntegrationTests CompileTrimmingSamples CompilePlatformSpecificSamples --framework $(publishTargetFramework) --IncludeTestsRequiringDocker false --Filter \"$(IntegrationTestFilter)\" --SampleName \"$(IntegrationTestSampleName)\""
         apikey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 3
-        timeoutInMinutesForRunCommand: 15
+        timeoutInMinutesForRunCommand: 15 # shared by all 4 attempts
 
     - script: |
         docker-compose -f docker-compose.yml -p $(DockerComposeProjectName) \
@@ -2448,7 +2448,7 @@ stages:
         command: "BuildIntegrationTests CompileTrimmingSamples --framework $(publishTargetFramework) --IncludeTestsRequiringDocker true --Filter \"$(IntegrationTestFilter)\" --SampleName \"$(IntegrationTestSampleName)\""
         apiKey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 3
-        timeoutInMinutesForRunCommand: 15
+        timeoutInMinutesForRunCommand: 15 # shared by all 4 attempts
 
     - script: |
         docker-compose -p $(DockerComposeProjectName)-g$(dockerGroup) build --build-arg baseImage=$(baseImage) --build-arg framework=$(publishTargetFramework) --build-arg CodeCoverageEnabled=$(CodeCoverageEnabled) --build-arg Filter=$(IntegrationTestFilter) --build-arg SampleName=$(IntegrationTestSampleName) IntegrationTests
@@ -2574,7 +2574,7 @@ stages:
         command: "BuildIntegrationTests --framework $(publishTargetFramework) --SampleName Samples.Aws.Lambda"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 3
-        timeoutInMinutesForRunCommand: 15
+        timeoutInMinutesForRunCommand: 15 # shared by all 4 attempts
 
     - template: steps/run-in-docker.yml
       parameters:
@@ -2583,7 +2583,7 @@ stages:
         command: "BuildIntegrationTests --framework $(publishTargetFramework) --SampleName Samples.Amazon.Lambda.RuntimeSupport"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 3
-        timeoutInMinutesForRunCommand: 15
+        timeoutInMinutesForRunCommand: 15 # shared by all 4 attempts
 
     - script: |
         # Include the serverless dockerfile
@@ -2756,7 +2756,7 @@ stages:
         command: "BuildDebuggerIntegrationTests --framework $(publishTargetFramework) --targetplatform x64 --debugtype portable --optimize $(optimize)"
         apikey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 3
-        timeoutInMinutesForRunCommand: 15
+        timeoutInMinutesForRunCommand: 15 # shared by all 4 attempts
 
     - script: |
         docker-compose -f docker-compose.yml -p $(DockerComposeProjectName) \
@@ -2927,7 +2927,7 @@ stages:
         command: "BuildProfilerSamples"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 3
-        timeoutInMinutesForRunCommand: 10
+        timeoutInMinutesForRunCommand: 10 # shared by all 4 attempts
 
     - template: steps/run-in-docker.yml
       parameters:
@@ -3049,7 +3049,7 @@ stages:
         command: "BuildProfilerSamples"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 3
-        timeoutInMinutesForRunCommand: 10
+        timeoutInMinutesForRunCommand: 10 # shared by all 4 attempts
 
     - template: steps/run-in-docker.yml
       parameters:
@@ -3459,7 +3459,7 @@ stages:
             command: "BuildIntegrationTests CompileTrimmingSamples CompilePlatformSpecificSamples --framework $(publishTargetFramework) --IncludeTestsRequiringDocker false --Filter \"$(IntegrationTestFilter)\" --SampleName \"$(IntegrationTestSampleName)\""
             apiKey: $(DD_LOGGER_DD_API_KEY)
             retryCountForRunCommand: 3
-            timeoutInMinutesForRunCommand: 15
+            timeoutInMinutesForRunCommand: 15 # shared by all 4 attempts
 
         - script: |
             docker-compose -f docker-compose.yml -f docker-compose.serverless.yml -p $(DockerComposeProjectName) \
@@ -3533,7 +3533,7 @@ stages:
             command: "BuildIntegrationTests --framework $(publishTargetFramework) --IncludeTestsRequiringDocker true --Filter \"$(IntegrationTestFilter)\" --SampleName \"$(IntegrationTestSampleName)\""
             apiKey: $(DD_LOGGER_DD_API_KEY)
             retryCountForRunCommand: 3
-            timeoutInMinutesForRunCommand: 15
+            timeoutInMinutesForRunCommand: 15 # shared by all 4 attempts
 
         - script: |
             docker-compose -p $(DockerComposeProjectName) build --build-arg baseImage=$(baseImage) --build-arg framework=$(publishTargetFramework) --build-arg CodeCoverageEnabled=$(CodeCoverageEnabled) IntegrationTests.ARM64
