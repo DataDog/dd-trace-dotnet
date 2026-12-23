@@ -14,7 +14,7 @@ public class Elasticsearch5Fixture : ElasticsearchFixture
     private const string Username = "elastic";
 
     public Elasticsearch5Fixture()
-        : base("ELASTICSEARCH5_HOST", SelectImage(Image), Username, Password)
+        : base("ELASTICSEARCH5_HOST", Image, Username, Password)
     {
     }
 }

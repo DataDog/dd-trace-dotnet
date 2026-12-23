@@ -8,10 +8,6 @@ services:
     image: localstack/localstack:4.14.0@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a
     profiles: ["testcontainers"]
 
-  elasticsearch7_arm64:
-    image: elasticsearch:7.10.1@sha256:7cd88158f6ac75d43b447fdd98c4eb69483fa7bf1be5616a85fe556262dc864a
-    profiles: ["testcontainers"]
-
   mongo_arm64:
     image: mongo:5.0.31@sha256:54bcd8da3ea5eec561b68c605046c55c6b304387dc4c2bf5b3a5f5064fbb7495
     profiles: ["testcontainers"]
@@ -611,10 +607,6 @@ services:
 
   localstack_osx_arm64:
     image: localstack/localstack:4.14.0@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a
-    profiles: ["testcontainers"]
-
-  elasticsearch7_osx_arm64:
-    image: elasticsearch:7.10.1@sha256:7cd88158f6ac75d43b447fdd98c4eb69483fa7bf1be5616a85fe556262dc864a
     profiles: ["testcontainers"]
 
   mongo_osx_arm64:
