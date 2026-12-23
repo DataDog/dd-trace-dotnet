@@ -45,6 +45,9 @@ public class DataStreamsMonitoringAwsSqsTests : TestHelper
         }
     }
 
+    public static IEnumerable<object[]> GetPackageVersions()
+        => PackageVersions.AwsSqs.Select(x => new[] { x[0] });
+
     [SkippableTheory]
     [MemberData(nameof(GetEnabledConfig))]
     [Trait("Category", "EndToEnd")]
@@ -107,17 +110,13 @@ public class DataStreamsMonitoringAwsSqsTests : TestHelper
         }
     }
 
-    public static IEnumerable<object[]> GetPackageVersions()
-        => PackageVersions.AwsSqs.Select(x => new[] { x[0] });
-
     [SkippableTheory]
     [MemberData(nameof(GetPackageVersions))]
     [Trait("Category", "EndToEnd")]
     public async Task ForwardedMessageKeepsThePathway(string packageVersion)
     {
-#if NETFRAMEWORK
-        throw new SkipException("The sample also runs the synchronous scenarios on .NET Framework");
-#else
+        Skip.If(!EnvironmentHelper.IsCoreClr(), "The sample also runs the synchronous scenarios on .NET Framework");
+
         SetEnvironmentVariable(ConfigurationKeys.DataStreamsMonitoring.Enabled, "1");
         SetEnvironmentVariable(ConfigurationKeys.PropagateProcessTags, "0");
         SetEnvironmentVariable("TEST_FORWARD", "1");
@@ -145,6 +144,5 @@ public class DataStreamsMonitoringAwsSqsTests : TestHelper
             forwarded.ParentHash.Should().Be(received.Hash);
             receivedForwarded.ParentHash.Should().Be(forwarded.Hash);
         }
-#endif
     }
 }
