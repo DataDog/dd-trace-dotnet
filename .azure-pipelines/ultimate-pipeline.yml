@@ -5700,8 +5700,9 @@ stages:
 # Windows Fleet Installer IIS (WindowsFleetInstallerIis)
 - stage: smoke_win_fleet_tests
   dependsOn: [package_windows, generate_variables, merge_commit_id]
+  # Kept on hosted windows-2025: x64 fleet installer IIS smoke tests fail intermittently on azure-managed-windows-smoke-1 (Docker "No such container" / test agent not ready), see #10095
   pool:
-    name: $(windowsX64SmokePool)
+    vmImage: windows-2025
   jobs:
   - template: steps/run-smoke-tests-windows.yml
     parameters:
