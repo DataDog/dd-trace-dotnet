@@ -26,8 +26,8 @@ parameters:
     type: number
     default: 0
 
-  # The step timeout covers all retries, not each attempt, so size it as (retries + 1) x the time one attempt needs.
-  # A step that times out is never retried.
+  # The step timeout covers all retries, not each attempt, and a step that times out is never retried.
+  # See the sizing note above 'stages:' in ultimate-pipeline.yml.
   - name: timeoutInMinutesForRunCommand
     type: number
     default: 0
