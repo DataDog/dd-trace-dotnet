@@ -731,12 +731,24 @@ namespace iast
                             auto instructionInfo = processor->StackAnalysis()->GetInstruction(instructionToProcess.instruction);
                             auto methodSig = instructionInfo->GetArgumentSignature();
                             int paramCount = methodSig->GetEffectiveParamCount();
+                            int paramPosition = paramCount - _aspect->_paramShift[x] - 1;
+                            bool isValueTypeReceiver = methodSig->HasThis() && paramPosition == 0;
                             for (auto iInfo : processor->StackAnalysis()->LocateCallParamInstructions(
                                      instruction,
-                                     paramCount - _aspect->_paramShift[x] - 1)) // Locate param load instruction
+                                     paramPosition)) // Locate param load instruction
                             {
                                 auto paramType = _targetParamTypeToken[x];
                                 processor->InsertAfter(iInfo->_instruction, processor->NewILInstr(CEE_BOX, paramType, true));
+
+                                if (isValueTypeReceiver)
+                                {
+                                    // A value type receiver is always an address (ldflda, ldsflda, ldelema, ref locals...)
+                                    if (!iInfo->ConvertToNonAddressLoad())
+                                    {
+                                        processor->InsertAfter(iInfo->_instruction, processor->NewILInstr(CEE_LDOBJ, paramType, true));
+                                    }
+                                    continue;
+                                }
 
                                 // Figure out if param is byref
                                 if (iInfo->IsArgument())

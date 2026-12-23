@@ -33,6 +33,10 @@ namespace Datadog.Trace.Activity.Handlers
             _metrics = metrics;
         }
 
+        public bool SampleActivities => true;
+
+        public bool HandlesActivityStopped => true;
+
         public bool ShouldListenTo(string sourceName, string? version)
         {
             return true;
