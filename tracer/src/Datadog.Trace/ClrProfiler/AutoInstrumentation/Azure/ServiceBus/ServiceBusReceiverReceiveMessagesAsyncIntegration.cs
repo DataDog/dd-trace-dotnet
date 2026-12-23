@@ -121,7 +121,7 @@ public sealed class ServiceBusReceiverReceiveMessagesAsyncIntegration
             return null;
         }
 
-        var extractedContexts = new HashSet<SpanContext>(new SpanContextComparer());
+        var extractedContexts = new Dictionary<SpanContext, SpanContext>(new SpanContextComparer());
 
         try
         {
@@ -131,16 +131,16 @@ public sealed class ServiceBusReceiverReceiveMessagesAsyncIntegration
                     serviceBusMessage.ApplicationProperties != null)
                 {
                     var extractedContext = AzureMessagingCommon.ExtractContext(serviceBusMessage.ApplicationProperties);
-                    if (extractedContext.SpanContext != null)
+                    if (extractedContext.SpanContext is { } spanContext)
                     {
-                        extractedContexts.Add(extractedContext.SpanContext);
+                        AzureMessagingCommon.AddOrUpdateProducerContext(extractedContexts, spanContext);
                     }
                 }
             }
 
             var spanLinks = new List<SpanLink>(extractedContexts.Count);
 
-            foreach (var ctx in extractedContexts)
+            foreach (var ctx in extractedContexts.Values)
             {
                 spanLinks.Add(new SpanLink(ctx));
             }
@@ -170,7 +170,8 @@ public sealed class ServiceBusReceiverReceiveMessagesAsyncIntegration
         tags.MessagingSystem = "servicebus";
 
         var (serviceName, serviceNameSource) = tracer.CurrentTraceSettings.Schema.Messaging.GetServiceNameMetadata(MessagingSchema.ServiceType.AzureServiceBus);
-        var scope = tracer.StartActiveInternal(
+        var scope = AzureMessagingCommon.StartReceiveScope(
+            tracer,
             OperationName,
             links: spanLinks,
             tags: tags,

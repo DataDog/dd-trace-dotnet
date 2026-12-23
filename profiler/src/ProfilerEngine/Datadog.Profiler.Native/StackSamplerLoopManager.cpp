@@ -27,11 +27,9 @@ constexpr std::chrono::milliseconds StatsAggregationPeriodMs = 10000ms;
 constexpr std::chrono::nanoseconds StatsAggregationPeriodNs = StatsAggregationPeriodMs;
 
 const WCHAR* WatcherThreadName = WStr("DD_Watcher");
-const std::chrono::nanoseconds StackSamplerLoopManager::StatisticAggregationPeriodNs = 10s;
 
 StackSamplerLoopManager::StackSamplerLoopManager(
     ICorProfilerInfo4* pCorProfilerInfo,
-    std::shared_ptr<IMetricsSender> metricsSender,
     IClrLifetime const* clrLifetime,
     IThreadsCpuManager* pThreadsCpuManager,
     StackFramesCollectorBase* pStackFramesCollector,
@@ -54,14 +52,9 @@ StackSamplerLoopManager::StackSamplerLoopManager(
     _currentPeriodStartNs{0},
     _deadlocksInPeriod{0},
     _totalDeadlockDetectionsCount{0},
-    _metricsSender{metricsSender},
-    _statisticsReadyToSend{nullptr},
     _metricsRegistry{metricsRegistry}
 {
     _pCorProfilerInfo->AddRef();
-
-    _currentStatistics = std::make_unique<Statistics>();
-    _statisticCollectionStartNs = OpSysTools::GetHighPrecisionNanoseconds();
 
     _deadlockCountMetric = metricsRegistry.GetOrRegister<CounterMetric>("dotnet_internal_deadlocks");
 }
@@ -184,7 +177,6 @@ void StackSamplerLoopManager::WatcherLoop(std::promise<void> watcherReadyPromise
             std::this_thread::sleep_for(DeadlockDetectionInterval);
 
             WatcherLoopIteration();
-            SendStatistics();
         }
         catch (const std::runtime_error& re)
         {
@@ -201,23 +193,6 @@ void StackSamplerLoopManager::WatcherLoop(std::promise<void> watcherReadyPromise
     }
 
     Log::Info("StackSamplerLoopManager::WatcherLoop finished.");
-}
-
-void StackSamplerLoopManager::SendStatistics()
-{
-    // could be null on customer site (metrics are only sent in Reliability Environment)
-    if (_metricsSender == nullptr || _statisticsReadyToSend == nullptr)
-        return;
-
-    _metricsSender->Gauge(Statistics::MeanSuspensionTimeMetricName, _statisticsReadyToSend->GetMeanSuspensionTime());
-    _metricsSender->Gauge(Statistics::MaxSuspensionTimeMetricName, _statisticsReadyToSend->GetMaxSuspensionTime());
-    _metricsSender->Gauge(Statistics::MeanCollectionTimeMetricName, _statisticsReadyToSend->GetMeanCollectionTime());
-    _metricsSender->Gauge(Statistics::MaxCollectionTimeMetricName, _statisticsReadyToSend->GetMaxCollectionTime());
-    _metricsSender->Counter(Statistics::TotalDeadlocksMetricName, _statisticsReadyToSend->GetTotalDeadlocks());
-
-    Log::Debug("Sampling metrics have been sent. ");
-
-    _statisticsReadyToSend.reset();
 }
 
 void StackSamplerLoopManager::WatcherLoopIteration()
@@ -296,7 +271,6 @@ void StackSamplerLoopManager::WatcherLoopIteration()
 #endif
 
     _deadlockCountMetric->Incr();
-    _currentStatistics->IncrDeadlockCount();
 
     PerformDeadlockIntervention(collectionDurationNs);
 }
@@ -491,7 +465,6 @@ void StackSamplerLoopManager::NotifyThreadState(bool isSuspended)
     std::lock_guard<std::mutex> guardedLock(_watcherActivityLock);
 
     _isTargetThreadSuspended = isSuspended;
-    _threadSuspensionStart = OpSysTools::GetHighPrecisionNanoseconds();
 }
 
 void StackSamplerLoopManager::NotifyCollectionStart()
@@ -511,13 +484,6 @@ void StackSamplerLoopManager::NotifyCollectionEnd()
 {
     std::lock_guard<std::mutex> guardedLock(_watcherActivityLock);
 
-    std::int64_t collectionEndTimeNs = OpSysTools::GetHighPrecisionNanoseconds();
-    auto collectionDuration = collectionEndTimeNs - _collectionStartNs;
-
-    // TODO: update colletion time metric when available
-
-    _currentStatistics->AddCollectionTime(collectionDuration);
-
     _collectionStartNs = 0;
     _kernelTime = {0};
     _userTime = {0};
@@ -532,21 +498,6 @@ void StackSamplerLoopManager::NotifyIterationFinished()
     _pTargetThread.reset();
     _collectionStartNs = 0;
     _isTargetThreadSuspended = false;
-
-    std::int64_t threadCollectionEndTimeNs = OpSysTools::GetHighPrecisionNanoseconds();
-    auto suspensionDuration = threadCollectionEndTimeNs - _threadSuspensionStart;
-
-    // TODO: update suspension time metric when available
-
-    _currentStatistics->AddSuspensionTime(suspensionDuration);
-
-    if (_metricsSender != nullptr && threadCollectionEndTimeNs - _statisticCollectionStartNs >= StatisticAggregationPeriodNs.count())
-    {
-        Log::Debug("Notify-ThreadStackSampleCollection-Finished invoked - Prepare statistics to be sent.");
-        _statisticsReadyToSend.reset(_currentStatistics.release());
-        _currentStatistics = std::make_unique<Statistics>();
-        _statisticCollectionStartNs = threadCollectionEndTimeNs;
-    }
 }
 
 inline bool StackSamplerLoopManager::GetUpdateIsThreadSafeForStackSampleCollection(

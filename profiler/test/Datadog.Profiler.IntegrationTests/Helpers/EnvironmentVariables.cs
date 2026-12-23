@@ -13,6 +13,7 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
         public const string CodeHotSpotsEnable = "DD_PROFILING_CODEHOTSPOTS_ENABLED";
         public const string CpuProfilerEnabled = "DD_PROFILING_CPU_ENABLED";
         public const string WallTimeProfilerEnabled = "DD_PROFILING_WALLTIME_ENABLED";
+        public const string WallTimeThreadsThreshold = "DD_INTERNAL_PROFILING_WALLTIME_THREADS_THRESHOLD";
         public const string ExceptionProfilerEnabled = "DD_PROFILING_EXCEPTION_ENABLED";
         public const string ExceptionSampleLimit = "DD_INTERNAL_PROFILING_EXCEPTION_SAMPLE_LIMIT";
         public const string AllocationProfilerEnabled = "DD_PROFILING_ALLOCATION_ENABLED";
@@ -35,7 +36,7 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
         public const string EtwReplayEndpoint = "DD_INTERNAL_ETW_REPLAY_ENDPOINT";
         public const string SsiTelemetryEnabled = "DD_INTERNAL_PROFILING_SSI_TELEMETRY_ENABLED";
         public const string TelemetryToDiskEnabled = "DD_INTERNAL_PROFILING_TELEMETRY_TO_DISK_ENABLED";
-        public const string HttpProfilingEnabled = "DD_INTERNAL_PROFILING_HTTP_ENABLED";
+        public const string HttpProfilingEnabled = "DD_PROFILING_HTTP_ENABLED";
         public const string HttpRequestDurationThreshold = "DD_INTERNAL_PROFILING_HTTP_REQUEST_DURATION_THRESHOLD";
         public const string ForceHttpSamplingEnabled = "DD_INTERNAL_PROFILING_FORCE_HTTP_SAMPLING";
         public const string WaitHandleContentionProfilingEnabled = "DD_INTERNAL_PROFILING_WAITHANDLE_ENABLED";

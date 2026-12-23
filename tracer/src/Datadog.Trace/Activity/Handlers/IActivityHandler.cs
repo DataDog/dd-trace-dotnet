@@ -11,12 +11,31 @@ namespace Datadog.Trace.Activity.Handlers
 {
     internal interface IActivityHandler
     {
+        // ActivityListener path (DiagnosticSource 5.0+). Whether the handler's ActivityListener asks for its
+        // sources' Activities to be created (AllData). When false, the listener has no sample callbacks, which
+        // the runtime treats as None, but the handler is still notified if another listener creates them.
+        bool SampleActivities { get; }
+
+        // ActivityListener path (DiagnosticSource 5.0+). Whether the handler does any work when an Activity
+        // stops. When false, the handler's ActivityListener has no ActivityStopped callback.
+        bool HandlesActivityStopped { get; }
+
         bool ShouldListenTo(string sourceName, string? version);
 
+        // ActivityListener path (DiagnosticSource 5.0+)
         void ActivityStarted<T>(string sourceName, T activity)
+            where T : IActivity5;
+
+        // DiagnosticListener path (DiagnosticSource [4.0.4, 5.0))
+        void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity;
 
-        void ActivityStopped<T>(string sourceName, T activity)
+        // ActivityListener path (DiagnosticSource 5.0+)
+        void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
+            where T : IActivity5;
+
+        // DiagnosticListener path (DiagnosticSource [4.0.4, 5.0))
+        void LegacyActivityStopped<T>(string sourceName, T activity)
             where T : IActivity;
     }
 }

@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Configuration;
@@ -15,6 +16,8 @@ using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Tagging;
+using Datadog.Trace.Telemetry;
+using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Serilog.Events;
 
@@ -22,6 +25,8 @@ namespace Datadog.Trace.Activity.Handlers
 {
     internal sealed class ActivityHandlerCommon
     {
+        private const string ClosedReasonTag = "closed_reason";
+
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(ActivityHandlerCommon));
         internal static readonly ConcurrentDictionary<ActivityKey, ActivityMapping> ActivityMappingById = new();
 
@@ -44,9 +49,35 @@ namespace Datadog.Trace.Activity.Handlers
         private static int _sweepInProgress;
         private static Timer? _reconciliationTimer;
 
+        // Used to read the static Activity.DefaultIdFormat for telemetry. Re-read whenever we start
+        // listening to a new source rather than per-Activity, to keep the hot path cheap. Sources are
+        // mostly created during startup, which is also when customers typically change the default.
+        private static IActivityFormat? _activityFormat;
+        private static MetricTags.ActivityDefaultIdType _defaultIdType = MetricTags.ActivityDefaultIdType.W3C;
+
         /// <summary>
-        /// Handles when a new Activity is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
+        /// Handles when a new Activity (DiagnosticSource 5.0+) is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
         /// </summary>
+        /// <param name="tracer">The tracer used to create the <see cref="Span"/>.</param>
+        /// <param name="metrics">The collector the activity_created metric is recorded to.</param>
+        /// <param name="integrationId">The integration that generated the Activity.</param>
+        /// <param name="sourceName">The name of the Activity source</param>
+        /// <param name="activity">The Activity object</param>
+        /// <param name="tags">
+        /// The tags that will be associated with the <see cref="Span"/>.
+        /// <see cref="OpenTelemetryTags"/> is used for mapping the operation name.
+        /// </param>
+        /// <param name="activityMapping">The mapping of Activity to its <see cref="Scope"/>.</param>
+        /// <typeparam name="T">The <see cref="IActivity5"/>.</typeparam>
+        public static void ActivityStarted<T>(Tracer tracer, IMetricsTelemetryCollector metrics, IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
+            where T : IActivity5
+            => StartActivity(tracer, metrics, integrationId, sourceName, activity, tags, out activityMapping);
+
+        /// <summary>
+        /// Handles when a new legacy Activity (DiagnosticSource [4.0.4, 5.0)) is started to map it to a new <see cref="Span"/>/<see cref="Scope"/>.
+        /// </summary>
+        /// <param name="tracer">The tracer used to create the <see cref="Span"/>.</param>
+        /// <param name="metrics">The collector the activity_created metric is recorded to.</param>
         /// <param name="integrationId">The integration that generated the Activity.</param>
         /// <param name="sourceName">The name of the Activity source</param>
         /// <param name="activity">The Activity object</param>
@@ -56,10 +87,26 @@ namespace Datadog.Trace.Activity.Handlers
         /// </param>
         /// <param name="activityMapping">The mapping of Activity to its <see cref="Scope"/>.</param>
         /// <typeparam name="T">The <see cref="IActivity"/>.</typeparam>
-        public static void ActivityStarted<T>(IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
+        public static void LegacyActivityStarted<T>(Tracer tracer, IMetricsTelemetryCollector metrics, IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
+            where T : IActivity
+            => StartActivity(tracer, metrics, integrationId, sourceName, activity, tags, out activityMapping);
+
+        // Start handling only needs the base IActivity members, so both shapes share it
+        private static void StartActivity<T>(Tracer tracer, IMetricsTelemetryCollector metrics, IntegrationId integrationId, string sourceName, T activity, OpenTelemetryTags? tags, out ActivityMapping activityMapping)
             where T : IActivity
         {
-            Tracer.Instance.TracerManager.Telemetry.IntegrationRunning(integrationId);
+            tracer.TracerManager.Telemetry.IntegrationRunning(integrationId);
+
+            // We check if we have to ignore the activity by the operation name value. Ignored activities only need
+            // reparenting, so skip the span-creation work below. IgnoreActivity uses the same reparenting rule as
+            // below, without the remote-parent check, so it gives the same result as running both.
+            if (IgnoreActivityHandler.ShouldIgnoreByOperationName(activity.OperationName))
+            {
+                RecordActivityCreated(metrics, activity, MetricTags.ActivityHandling.IgnoredOperationName);
+                IgnoreActivityHandler.IgnoreActivity(activity, tracer.ActiveScope?.Span as Span);
+                activityMapping = default;
+                return;
+            }
 
             // Propagate Trace and Parent Span ids
             SpanContext? parent = null;
@@ -68,116 +115,93 @@ namespace Datadog.Trace.Activity.Handlers
             string? rawTraceId = null;
             string? rawSpanId = null;
 
-            // for non-W3C activities using Hierarchical IDs (both IW3CActivity and IActivity) we use Activity.Id and string.Empty
-            // for W3C ID activities (always IW3CActivity) we'll use the Activity.TraceId + Activity.SpanId as the key
+            // for non-W3C activities using Hierarchical IDs we use Activity.Id and string.Empty
+            // for W3C ID activities we'll use the Activity.TraceId + Activity.SpanId as the key
             ActivityKey? activityKey = null;
 
-            if (activity is IW3CActivity activity3)
+            var activityTraceId = activity.TraceId;
+            var activitySpanId = activity.SpanId;
+
+            if (!StringUtil.IsNullOrEmpty(activityTraceId))
             {
-                var activityTraceId = activity3.TraceId;
-                var activitySpanId = activity3.SpanId;
-
-                if (!StringUtil.IsNullOrEmpty(activityTraceId))
+                // W3C ID
+                if (activity is { RawParentSpanId: { } parentSpanId })
                 {
-                    // W3C ID
-                    if (activity3 is { RawParentSpanId: { } parentSpanId })
+                    // This will be true for activities using W3C IDs which have a "remote" parent span ID
+                    // We explicitly don't check the case where we _do_ have a Parent object (i.e. in-process activity)
+                    // as in that scenario we may need to remap the parent instead (see below).
+                    //
+                    // We know that we have a parent context, but we use TraceId+ParentSpanId for the mapping.
+                    // This is a result of an issue with OTel v1.0.1 (unsure if OTel or us tbh) where the
+                    // ".ParentId" matched for the Trace+Span IDs but not for the flags portion.
+                    // Doing a lookup on just the TraceId+ParentSpanId seems to be more resilient.
+                    if (ActivityMappingById.TryGetValue(new ActivityKey(activityTraceId, parentSpanId), out ActivityMapping mapping))
                     {
-                        // This will be true for activities using W3C IDs which have a "remote" parent span ID
-                        // We explicitly don't check the case where we _do_ have a Parent object (i.e. in-process activity)
-                        // as in that scenario we may need to remap the parent instead (see below).
-                        //
-                        // We know that we have a parent context, but we use TraceId+ParentSpanId for the mapping.
-                        // This is a result of an issue with OTel v1.0.1 (unsure if OTel or us tbh) where the
-                        // ".ParentId" matched for the Trace+Span IDs but not for the flags portion.
-                        // Doing a lookup on just the TraceId+ParentSpanId seems to be more resilient.
-                        if (ActivityMappingById.TryGetValue(new ActivityKey(activityTraceId, parentSpanId), out ActivityMapping mapping))
-                        {
-                            parent = mapping.Scope.Span.Context;
-                        }
-                        else
-                        {
-                            // create a new parent span context for the ActivityContext
-                            _ = HexString.TryParseTraceId(activityTraceId, out var newActivityTraceId);
-                            _ = HexString.TryParseUInt64(parentSpanId, out var newActivitySpanId);
-
-                            parent = Tracer.Instance.CreateSpanContext(
-                                SpanContext.None,
-                                traceId: newActivityTraceId,
-                                spanId: newActivitySpanId,
-                                rawTraceId: activityTraceId,
-                                rawSpanId: parentSpanId);
-                        }
-                    }
-                }
-                else
-                {
-                    // No traceID, so must be Hierarchical ID
-                    if (activity3 is { RawParentSpanId: { } parentSpanId })
-                    {
-                        // This is a weird scenario - we're in a hierarchical ID, we don't have a trace ID, but we _do_ have a _parentSpanID?!
-                        // should never hit this path unless we've gone wrong somewhere
-                        Log.Error("Activity with ID {ActivityId} had parent span ID {ParentSpanId} but TraceID was missing", activity.Id, parentSpanId);
+                        parent = mapping.Scope.Span.Context;
                     }
                     else
                     {
-                        // Since _parentSpanID is null, this either grabs _parentId, or Parent.Id, depending on what was set
-                        var parentId = activity3.ParentId;
-                        if (!StringUtil.IsNullOrEmpty(parentId) && ActivityMappingById.TryGetValue(new ActivityKey(parentId), out ActivityMapping mapping))
-                        {
-                            parent = mapping.Scope.Span.Context;
-                        }
+                        // create a new parent span context for the ActivityContext
+                        _ = HexString.TryParseTraceId(activityTraceId, out var newActivityTraceId);
+                        _ = HexString.TryParseUInt64(parentSpanId, out var newActivitySpanId);
+
+                        parent = tracer.CreateSpanContext(
+                            SpanContext.None,
+                            traceId: newActivityTraceId,
+                            spanId: newActivitySpanId,
+                            rawTraceId: activityTraceId,
+                            rawSpanId: parentSpanId);
                     }
-                }
-
-                // If we don't have a remote context, then we may need to remap the current activity to
-                // reparent it with a datadog span
-                if (parent is null
-                 && activitySpanId is not null
-                 && activityTraceId is not null
-                 && Tracer.Instance.ActiveScope?.Span is Span activeSpan
-                 && (activity.Parent is null || activity.Parent.StartTimeUtc <= activeSpan.StartTime.UtcDateTime + ParentReorderingClockSkewTolerance))
-                {
-                    // We ensure the activity follows the same TraceId as the span
-                    // And marks the ParentId the current spanId
-                    // TraceId (always 32 chars long even when using 64-bit ids)
-                    activity3.TraceId = activeSpan.Context.RawTraceId;
-                    activityTraceId = activity3.TraceId;
-
-                    // SpanId (always 16 chars long)
-                    activity3.RawParentSpanId = activeSpan.Context.RawSpanId;
-
-                    // We clear internal IDs to force recalculation.
-                    activity3.RawId = null;
-                    activity3.RawParentId = null;
-
-                    // Avoid recalculation of the traceId.
-                    traceId = activeSpan.TraceId128;
-                }
-
-                // if there's an existing Activity we try to use its TraceId and SpanId,
-                // but if Activity.IdFormat is not ActivityIdFormat.W3C, they may be null or unparsable
-                if (activityTraceId != null && activitySpanId != null)
-                {
-                    if (traceId == TraceId.Zero)
-                    {
-                        _ = HexString.TryParseTraceId(activityTraceId, out traceId);
-                    }
-
-                    _ = HexString.TryParseUInt64(activitySpanId, out spanId);
-
-                    rawTraceId = activityTraceId;
-                    rawSpanId = activitySpanId;
-                    activityKey = new(traceId: activityTraceId, spanId: activitySpanId);
                 }
             }
             else
             {
-                // non-IW3CActivity, i.e. we're in .NET Core 2.x territory. Only have hierarchical IDs to worry about here
-                var parentId = activity.ParentId;
-                if (!StringUtil.IsNullOrEmpty(parentId) && ActivityMappingById.TryGetValue(new ActivityKey(parentId), out ActivityMapping mapping))
+                // No traceID, so must be Hierarchical ID
+                if (activity is { RawParentSpanId: { } parentSpanId })
                 {
-                    parent = mapping.Scope.Span.Context;
+                    // This is a weird scenario - we're in a hierarchical ID, we don't have a trace ID, but we _do_ have a _parentSpanID?!
+                    // should never hit this path unless we've gone wrong somewhere
+                    Log.Error("Activity with ID {ActivityId} had parent span ID {ParentSpanId} but TraceID was missing", activity.Id, parentSpanId);
                 }
+                else
+                {
+                    // Since _parentSpanID is null, this either grabs _parentId, or Parent.Id, depending on what was set
+                    var parentId = activity.ParentId;
+                    if (!StringUtil.IsNullOrEmpty(parentId) && ActivityMappingById.TryGetValue(new ActivityKey(parentId), out ActivityMapping mapping))
+                    {
+                        parent = mapping.Scope.Span.Context;
+                    }
+                }
+            }
+
+            // If we don't have a remote context, then we may need to remap the current activity to
+            // reparent it with a datadog span
+            if (parent is null
+             && activitySpanId is not null
+             && activityTraceId is not null
+             && tracer.ActiveScope?.Span is Span activeSpan
+             && TryReparentToSpan(activity, activeSpan))
+            {
+                activityTraceId = activity.TraceId;
+
+                // Avoid recalculation of the traceId.
+                traceId = activeSpan.TraceId128;
+            }
+
+            // if there's an existing Activity we try to use its TraceId and SpanId,
+            // but if Activity.IdFormat is not ActivityIdFormat.W3C, they may be null or unparsable
+            if (activityTraceId != null && activitySpanId != null)
+            {
+                if (traceId == TraceId.Zero)
+                {
+                    _ = HexString.TryParseTraceId(activityTraceId, out traceId);
+                }
+
+                _ = HexString.TryParseUInt64(activitySpanId, out spanId);
+
+                rawTraceId = activityTraceId;
+                rawSpanId = activitySpanId;
+                activityKey = new(traceId: activityTraceId, spanId: activitySpanId);
             }
 
             try
@@ -197,14 +221,6 @@ namespace Datadog.Trace.Activity.Handlers
                         });
                 }
 
-                // We check if we have to ignore the activity by the operation name value
-                if (IgnoreActivityHandler.ShouldIgnoreByOperationName(activity.OperationName))
-                {
-                    IgnoreActivityHandler.IgnoreActivity(activity, Tracer.Instance.ActiveScope?.Span as Span);
-                    activityMapping = default;
-                    return;
-                }
-
                 activityKey ??= new(activity.Id);
 
                 if (!activityKey.Value.IsValid())
@@ -217,14 +233,16 @@ namespace Datadog.Trace.Activity.Handlers
                     return;
                 }
 
+                RecordActivityCreated(metrics, activity, MetricTags.ActivityHandling.Span);
+
 #if NETCOREAPP
                 // Avoid closure allocation if we can
                 activityMapping = ActivityMappingById.GetOrAdd(
                     activityKey.Value,
-                    static (_, details) => new(new(details.activity.Instance!), CreateScopeFromActivity(details.integrationId, details.activity, details.tags, details.parent, details.traceId, details.spanId, details.rawTraceId, details.rawSpanId)),
-                    (integrationId, activity, tags, parent, traceId, spanId, rawTraceId, rawSpanId));
+                    static (_, details) => new(new(details.activity.Instance!), CreateScopeFromActivity(details.tracer, details.integrationId, details.activity, details.tags, details.parent, details.traceId, details.spanId, details.rawTraceId, details.rawSpanId)),
+                    (tracer, integrationId, activity, tags, parent, traceId, spanId, rawTraceId, rawSpanId));
 #else
-                activityMapping = ActivityMappingById.GetOrAdd(activityKey.Value, _ => new(new(activity.Instance!), CreateScopeFromActivity(integrationId, activity, tags, parent, traceId, spanId, rawTraceId, rawSpanId)));
+                activityMapping = ActivityMappingById.GetOrAdd(activityKey.Value, _ => new(new(activity.Instance!), CreateScopeFromActivity(tracer, integrationId, activity, tags, parent, traceId, spanId, rawTraceId, rawSpanId)));
 #endif
             }
             catch (Exception ex)
@@ -233,83 +251,136 @@ namespace Datadog.Trace.Activity.Handlers
                 activityMapping = default;
             }
 
-            static Scope CreateScopeFromActivity(IntegrationId integrationId, T activity, OpenTelemetryTags? tags, SpanContext? parent, TraceId traceId, ulong spanId, string? rawTraceId, string? rawSpanId)
+            static Scope CreateScopeFromActivity(Tracer tracer, IntegrationId integrationId, T activity, OpenTelemetryTags? tags, SpanContext? parent, TraceId traceId, ulong spanId, string? rawTraceId, string? rawSpanId)
             {
-                var span = Tracer.Instance.StartSpan(
+                var span = tracer.StartSpan(
                     activity.OperationName,
                     tags: tags ?? new OpenTelemetryTags(),
                     parent: parent,
-                    startTime: activity.StartTimeUtc,
+                    startTime: (DateTimeOffset)activity.StartTimeUtc,
                     traceId: traceId,
                     spanId: spanId,
                     rawTraceId: rawTraceId,
                     rawSpanId: rawSpanId);
 
-                Tracer.Instance.TracerManager.Telemetry.IntegrationGeneratedSpan(integrationId);
-                return Tracer.Instance.ActivateSpan(span, finishOnClose: false);
+                tracer.TracerManager.Telemetry.IntegrationGeneratedSpan(integrationId);
+                return tracer.ActivateSpan(span, finishOnClose: false);
             }
         }
 
-        public static void ActivityStopped<T>(string sourceName, T activity)
-            where T : IActivity
+        // ActivityListener path (DiagnosticSource 5.0+)
+        public static void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
+            where T : IActivity5
         {
             try
             {
-                if (activity.Instance is null)
+                if (TryTakeStoppedActivityScope(sourceName, activity, out var scope))
                 {
-                    Log.Information("DefaultActivityHandler.ActivityStopped: [Missing Activity]");
-                    return;
-                }
-
-                if (IgnoreActivityHandler.ShouldIgnoreByOperationName(activity.OperationName))
-                {
-                    return;
-                }
-
-                // Non-w3c activities will have null trace/span IDs, even though they implement IW3CActivity
-                ActivityKey key;
-                if (activity is IW3CActivity w3cActivity
-                 && w3cActivity.TraceId != null!
-                 && w3cActivity.SpanId != null!)
-                {
-                    key = new(w3cActivity.TraceId, w3cActivity.SpanId);
-                }
-                else
-                {
-                    key = new(activity.Id);
-                }
-
-                if (!key.IsValid())
-                {
-                    // Adding this as a protective measure as Error Tracking identified
-                    // instances where StartActivity had an Activity with null Id, SpanId, TraceId
-                    // In that case we just skip the Activity, so doing the same thing here.
-                    return;
-                }
-
-                if (ActivityMappingById.TryRemove(key, out ActivityMapping someValue) && someValue.Scope?.Span is not null)
-                {
-                    // We have the exact scope associated with the Activity
-                    if (Log.IsEnabled(LogEventLevel.Debug))
-                    {
-                        Log.Debug("DefaultActivityHandler.ActivityStopped: [Source={SourceName}, Id={Id}, RootId={RootId}, OperationName={OperationName}, StartTimeUtc={StartTimeUtc}, Duration={Duration}]", new object[] { sourceName, activity.Id, activity.RootId, activity.OperationName!, activity.StartTimeUtc, activity.Duration });
-                    }
-
-                    CloseActivityScope(activity, someValue.Scope);
-                    return;
-                }
-
-                // No matching entry — either Start was never observed, or the periodic
-                // reconciliation sweep already cleaned this one up. Nothing to do here.
-                if (Log.IsEnabled(LogEventLevel.Information))
-                {
-                    Log.Information("DefaultActivityHandler.ActivityStopped: MISSING SCOPE [Source={SourceName}, Id={Id}, RootId={RootId}, OperationName={OperationName}, StartTimeUtc={StartTimeUtc}, Duration={Duration}]", new object[] { sourceName, activity.Id, activity.RootId, activity.OperationName!, activity.StartTimeUtc, activity.Duration });
+                    CloseActivityScope(activity, scope, in status);
                 }
             }
             catch (Exception ex)
             {
                 Log.Error(ex, "Error processing the DefaultActivityHandler.ActivityStopped callback");
             }
+        }
+
+        // DiagnosticListener path (DiagnosticSource [4.0.4, 5.0))
+        public static void LegacyActivityStopped<T>(string sourceName, T activity)
+            where T : IActivity
+        {
+            try
+            {
+                if (TryTakeStoppedActivityScope(sourceName, activity, out var scope))
+                {
+                    CloseLegacyActivityScope(activity, scope);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Error processing the DefaultActivityHandler.ActivityStopped callback");
+            }
+        }
+
+        // Removes and returns the scope mapped to a stopped activity
+        private static bool TryTakeStoppedActivityScope<T>(string sourceName, T activity, [NotNullWhen(true)] out Scope? scope)
+            where T : IActivity
+        {
+            if (activity.Instance is null)
+            {
+                Log.Information("DefaultActivityHandler.ActivityStopped: [Missing Activity]");
+                scope = null;
+                return false;
+            }
+
+            if (IgnoreActivityHandler.ShouldIgnoreByOperationName(activity.OperationName))
+            {
+                scope = null;
+                return false;
+            }
+
+            var key = ActivityKey.From(activity);
+
+            if (!key.IsValid())
+            {
+                // Adding this as a protective measure as Error Tracking identified
+                // instances where StartActivity had an Activity with null Id, SpanId, TraceId
+                // In that case we just skip the Activity, so doing the same thing here.
+                scope = null;
+                return false;
+            }
+
+            if (ActivityMappingById.TryRemove(key, out ActivityMapping someValue) && someValue.Scope?.Span is not null)
+            {
+                // We have the exact scope associated with the Activity
+                if (Log.IsEnabled(LogEventLevel.Debug))
+                {
+                    Log.Debug("DefaultActivityHandler.ActivityStopped: [Source={SourceName}, Id={Id}, RootId={RootId}, OperationName={OperationName}, StartTimeUtc={StartTimeUtc}, Duration={Duration}]", new object[] { sourceName, activity.Id, activity.RootId, activity.OperationName!, activity.StartTimeUtc, activity.Duration });
+                }
+
+                scope = someValue.Scope;
+                return true;
+            }
+
+            // No matching entry — either Start was never observed, or the periodic
+            // reconciliation sweep already cleaned this one up. Nothing to do here.
+            if (Log.IsEnabled(LogEventLevel.Information))
+            {
+                Log.Information("DefaultActivityHandler.ActivityStopped: MISSING SCOPE [Source={SourceName}, Id={Id}, RootId={RootId}, OperationName={OperationName}, StartTimeUtc={StartTimeUtc}, Duration={Duration}]", new object[] { sourceName, activity.Id, activity.RootId, activity.OperationName!, activity.StartTimeUtc, activity.Duration });
+            }
+
+            scope = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Reparents <paramref name="activity"/> to <paramref name="span"/>, unless the activity's in-process parent
+        /// started after the span, which means the parent is the more recent ancestor. Used for both handled and
+        /// ignored activities, so they follow the same rule.
+        /// The caller must have checked that the activity has W3C trace and span IDs.
+        /// </summary>
+        /// <returns><see langword="true"/> if the activity was reparented</returns>
+        internal static bool TryReparentToSpan<T>(T activity, Span span)
+            where T : IActivity
+        {
+            if (activity.Parent is { } activityParent
+             && (activityParent.StartTimeUtc - span.StartTime.UtcDateTime) > ParentReorderingClockSkewTolerance)
+            {
+                return false;
+            }
+
+            // We ensure the activity follows the same TraceId as the span
+            // And marks the ParentId the current spanId
+            // TraceId (always 32 chars long even when using 64-bit ids)
+            activity.TraceId = span.Context.RawTraceId;
+
+            // SpanId (always 16 chars long)
+            activity.RawParentSpanId = span.Context.RawSpanId;
+
+            // We clear internal IDs to force recalculation.
+            activity.RawId = null;
+            activity.RawParentId = null;
+            return true;
         }
 
         internal static void StartReconciliationLoop()
@@ -331,6 +402,43 @@ namespace Datadog.Trace.Activity.Handlers
         {
             var timer = Interlocked.Exchange(ref _reconciliationTimer, null);
             timer?.Dispose();
+        }
+
+        /// <summary>
+        /// Records the activity_created metric for an Activity start that is converted to a span, or ignored by
+        /// source or operation name. Starts from disabled sources, or with an invalid ID, are not recorded.
+        /// </summary>
+        internal static void RecordActivityCreated<T>(IMetricsTelemetryCollector metrics, T activity, MetricTags.ActivityHandling handling)
+            where T : IActivity
+        {
+            // Reparenting only rewrites TraceId when it's already set, so this reflects the Activity's original ID format
+            var idType = StringUtil.IsNullOrEmpty(activity.TraceId) ? MetricTags.ActivityIdType.Hierarchical : MetricTags.ActivityIdType.W3C;
+
+            // The shape is set before any listener is created, so None is unreachable once we receive Activities
+            var shape = ActivityListener.Shape switch
+            {
+                ActivityShape.Activity6 => MetricTags.ActivityShape.Activity6,
+                ActivityShape.Activity5 => MetricTags.ActivityShape.Activity5,
+                _ => MetricTags.ActivityShape.Activity,
+            };
+
+            metrics.RecordCountActivityCreated(idType, _defaultIdType, shape, handling);
+        }
+
+        internal static void SetActivityFormat(IActivityFormat activityFormat)
+        {
+            _activityFormat = activityFormat;
+            RefreshDefaultIdType();
+        }
+
+        internal static void RefreshDefaultIdType()
+        {
+            if (_activityFormat is { } activityFormat)
+            {
+                _defaultIdType = activityFormat.DefaultIdFormat == ActivityIdFormat.W3C
+                                     ? MetricTags.ActivityDefaultIdType.W3C
+                                     : MetricTags.ActivityDefaultIdType.Hierarchical;
+            }
         }
 
         internal static void RunReconciliationSweep()
@@ -428,7 +536,7 @@ namespace Datadog.Trace.Activity.Handlers
                             }
                         }
 
-                        span.SetTag("closed_reason", "garbage_collected");
+                        span.SetTag(ClosedReasonTag, "garbage_collected");
 
                         span.Finish();
                         scope.Close();
@@ -445,34 +553,34 @@ namespace Datadog.Trace.Activity.Handlers
                 // scope. Past the grace window, close it using the real end time.
                 if (activityObject.TryDuckCast<IActivity6>(out var activity6))
                 {
-                    if (activity6.Duration != TimeSpan.Zero
-                     && activity6.StartTimeUtc.Add(activity6.Duration) < missedStopCutoff
+                    if (IsMissedStop(activity6, missedStopCutoff)
                      && mappings.TryRemove(kvp.Key, out var owned)
                      && owned.Scope is { } scope)
                     {
-                        CloseActivityScope(activity6, scope);
+                        scope.Span.SetTag(ClosedReasonTag, "missed_stop");
+                        CloseActivityScope(activity6, scope, ActivityStatus.From(activity6));
                         missedStop++;
                     }
                 }
                 else if (activityObject.TryDuckCast<IActivity5>(out var activity5))
                 {
-                    if (activity5.Duration != TimeSpan.Zero
-                     && activity5.StartTimeUtc.Add(activity5.Duration) < missedStopCutoff
+                    if (IsMissedStop(activity5, missedStopCutoff)
                      && mappings.TryRemove(kvp.Key, out var owned)
                      && owned.Scope is { } scope)
                     {
-                        CloseActivityScope(activity5, scope);
+                        scope.Span.SetTag(ClosedReasonTag, "missed_stop");
+                        CloseActivityScope(activity5, scope, default);
                         missedStop++;
                     }
                 }
-                else if (activityObject.TryDuckCast<IActivity>(out var activity4))
+                else if (activityObject.TryDuckCast<IActivity>(out var legacyActivity))
                 {
-                    if (activity4.Duration != TimeSpan.Zero
-                     && activity4.StartTimeUtc.Add(activity4.Duration) < missedStopCutoff
+                    if (IsMissedStop(legacyActivity, missedStopCutoff)
                      && mappings.TryRemove(kvp.Key, out var owned)
                      && owned.Scope is { } scope)
                     {
-                        CloseActivityScope(activity4, scope);
+                        scope.Span.SetTag(ClosedReasonTag, "missed_stop");
+                        CloseLegacyActivityScope(legacyActivity, scope);
                         missedStop++;
                     }
                 }
@@ -481,12 +589,27 @@ namespace Datadog.Trace.Activity.Handlers
             return new ReconciliationSweepResult(gcCollected, missedStop, iterated);
         }
 
-        private static void CloseActivityScope<TInner>(TInner activity, Scope scope)
+        private static bool IsMissedStop<T>(T activity, DateTime missedStopCutoff)
+            where T : IActivity
+            => activity.Duration != TimeSpan.Zero && activity.StartTimeUtc.Add(activity.Duration) < missedStopCutoff;
+
+        private static void CloseActivityScope<TInner>(TInner activity, Scope scope, in ActivityStatus status)
+            where TInner : IActivity5
+        {
+            OtlpHelpers.UpdateSpanFromActivity(activity, scope.Span, in status, openTelemetrySemanticsEnabled: scope.Span.OpenTelemetrySemanticsEnabled);
+            FinishActivityScope(activity, scope);
+        }
+
+        private static void CloseLegacyActivityScope<TInner>(TInner activity, Scope scope)
             where TInner : IActivity
         {
-            var span = scope.Span;
-            OtlpHelpers.UpdateSpanFromActivity(activity, span, openTelemetrySemanticsEnabled: Tracer.Instance.Settings.OtelSemanticsEnabled);
+            OtlpHelpers.UpdateSpanFromLegacyActivity(activity, scope.Span, openTelemetrySemanticsEnabled: scope.Span.OpenTelemetrySemanticsEnabled);
+            FinishActivityScope(activity, scope);
+        }
 
+        internal static void FinishActivityScope<TInner>(TInner activity, Scope scope)
+            where TInner : IActivity
+        {
             // OpenTelemtry SDK / OTLP Fixups
             // TODO
             // 3) Add resources to spans
@@ -497,7 +620,7 @@ namespace Datadog.Trace.Activity.Handlers
             // - service.name
             // - service.namespace
             // - service.version
-            span.Finish(activity.StartTimeUtc.Add(activity.Duration));
+            scope.Span.Finish((DateTimeOffset)activity.StartTimeUtc.Add(activity.Duration));
 
             scope.Close();
         }

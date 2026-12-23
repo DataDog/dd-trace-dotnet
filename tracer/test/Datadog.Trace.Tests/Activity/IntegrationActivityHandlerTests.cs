@@ -82,19 +82,16 @@ public class IntegrationActivityHandlerTests
         var sourceName = useOperationNameFallback ? string.Empty : "Quartz";
         var activity = new System.Diagnostics.Activity(useOperationNameFallback ? "Quartz.Job.Execute" : "Quartz");
         activity.Start();
-        var supportsQuartzMetadata = activity.TryDuckCast<IActivity5>(out var activity5);
-        IActivity duckActivity = supportsQuartzMetadata ? activity5 : activity.DuckCast<IActivity>();
-        IActivityHandler registeredHandler = useOperationNameFallback ? new DefaultActivityHandler() : handler;
+        // Activities without an ActivitySource are routed to the no-source handler, which forwards them by operation name
+        var handlers = ActivityHandlersRegister.CreateHandlers(new DisableActivityHandler([]));
+        IActivityHandler registeredHandler = useOperationNameFallback ? ActivityHandlersRegister.GetHandler(handlers, sourceName, version: null)! : handler;
+        registeredHandler.Should().BeOfType(useOperationNameFallback ? typeof(NoSourceActivityHandler) : typeof(QuartzActivityHandler));
 
-        var startHandler = ActivityListenerHandler.ResolveHandler(sourceName, duckActivity.OperationName, registeredHandler);
-        startHandler.Should().BeOfType<QuartzActivityHandler>();
-        startHandler.ActivityStarted(sourceName, duckActivity);
+        registeredHandler.StartActivity(sourceName, activity);
 
         var span = (Span)tracer.ActiveScope!.Span;
 
-        var stopHandler = ActivityListenerHandler.ResolveHandler(sourceName, duckActivity.OperationName, registeredHandler);
-        stopHandler.Should().BeOfType<QuartzActivityHandler>();
-        stopHandler.ActivityStopped(sourceName, duckActivity);
+        registeredHandler.StopActivity(sourceName, activity);
 
         activity.Stop();
 
@@ -119,9 +116,8 @@ public class IntegrationActivityHandlerTests
 
         var activity = new System.Diagnostics.Activity("Azure.Messaging.ServiceBus");
         activity.Start();
-        var duckActivity = activity.DuckCast<IActivity>();
 
-        handler.ActivityStarted("Azure.Messaging.ServiceBus", duckActivity);
+        handler.StartActivity("Azure.Messaging.ServiceBus", activity);
         var span = (Span)tracer.ActiveScope!.Span;
         if (enabled)
         {
@@ -133,7 +129,7 @@ public class IntegrationActivityHandlerTests
         }
 
         activity.Stop();
-        handler.ActivityStopped("Azure.Messaging.ServiceBus", duckActivity);
+        handler.StopActivity("Azure.Messaging.ServiceBus", activity);
 
         AssertGeneratedSpanTelemetry(telemetry, IntegrationId.AzureServiceBus, enabled);
     }

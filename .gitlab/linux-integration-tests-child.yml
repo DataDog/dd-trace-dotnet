@@ -1,3 +1,6 @@
+include:
+  - local: .gitlab/linux-build-common.yml
+
 .windows-integration-sample-build:
   stage: build
   timeout: 60m
@@ -8,12 +11,7 @@
       - git config --system core.longpaths true
   before_script:
     - |
-      $hash = & tracer/build/_build/docker/gitlab/compute-image-hash.ps1
-      if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{12}$') {
-        throw "compute-image-hash.ps1 did not produce a valid hash (exit=$LASTEXITCODE, output='$hash')"
-      }
-
-      $env:WINDOWS_BUILD_IMAGE = "${env:WINDOWS_BUILD_IMAGE_BASE}:${hash}"
+      $env:WINDOWS_BUILD_IMAGE = & .gitlab/get-windows-build-image.ps1
       docker manifest inspect $env:WINDOWS_BUILD_IMAGE
       if ($LASTEXITCODE -ne 0) {
         throw "Windows build image not found at $env:WINDOWS_BUILD_IMAGE"
@@ -30,13 +28,10 @@
       - artifacts/build_data/dumps
 
 .linux-integration-test-x64:
+  extends: .linux-docker
   stage: test
-  image: registry.ddbuild.io/images/docker:27.3.1
   tags: ["docker-in-docker:amd64"]
   timeout: 90m
-  variables:
-    DOCKER_BUILDKIT: "1"
-    DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
   script:
     - sh .gitlab/run-linux-integration-tests.sh
   artifacts:

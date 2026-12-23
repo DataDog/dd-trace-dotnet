@@ -153,6 +153,9 @@ namespace Datadog.Trace
         /// <summary> Gets the feature-flag span-enrichment state for this trace, or null if no flag has been evaluated. </summary>
         internal SpanEnrichmentState? FeatureFlagEnrichment => Volatile.Read(ref _featureFlagEnrichment);
 
+        /// <summary> Gets the Live Debugger sampling coordinator for this trace, or null before its first use. </summary>
+        internal DebuggerSamplingCoordinator? DebuggerSamplingCoordinator => Volatile.Read(ref _debuggerSamplingCoordinator);
+
         internal static TraceContext? GetTraceContext(in SpanCollection spans)
             => spans.FirstSpan?.Context.TraceContext;
 
@@ -186,12 +189,7 @@ namespace Datadog.Trace
                 return null;
             }
 
-            if (Volatile.Read(ref _featureFlagEnrichment) is null)
-            {
-                Interlocked.CompareExchange(ref _featureFlagEnrichment, new(), null);
-            }
-
-            return _featureFlagEnrichment;
+            return LazyInitializer.EnsureInitialized(ref _featureFlagEnrichment, static () => new SpanEnrichmentState());
         }
 
         /// <summary> Gets the Live Debugger sampling coordinator for this trace, creating it on first use. </summary>
@@ -208,10 +206,7 @@ namespace Datadog.Trace
 
         internal void EnableIastInRequest()
         {
-            if (Volatile.Read(ref _iastRequestContext) is null)
-            {
-                Interlocked.CompareExchange(ref _iastRequestContext, new(), null);
-            }
+            LazyInitializer.EnsureInitialized(ref _iastRequestContext, static () => new IastRequestContext());
         }
 
         public void AddSpan(Span span)
@@ -256,6 +251,10 @@ namespace Datadog.Trace
                     }
 
                     Volatile.Read(ref _appSecRequestContext)?.CloseWebSpan(span);
+                }
+                else
+                {
+                    Volatile.Read(ref _appSecRequestContext)?.CloseNonWebRootSpan(span);
                 }
             }
 

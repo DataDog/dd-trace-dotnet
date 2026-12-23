@@ -424,7 +424,7 @@ partial class Build : NukeBuild
     {
         var baseImages = new[]
         {
-            (BaseImage: "debian", ArtifactSuffix: "linux-x64"),
+            (BaseImage: "ubuntu", ArtifactSuffix: "linux-x64"),
             (BaseImage: "alpine", ArtifactSuffix: "linux-musl-x64"),
         };
 
@@ -445,7 +445,7 @@ partial class Build : NukeBuild
     {
         var baseImages = new[]
         {
-            (BaseImage: "debian", ArtifactSuffix: "linux-arm64"),
+            (BaseImage: "ubuntu", ArtifactSuffix: "linux-arm64"),
             (BaseImage: "alpine", ArtifactSuffix: "linux-musl-arm64"),
         };
 
@@ -531,7 +531,7 @@ partial class Build : NukeBuild
 
                 void GenerateConditionVariableBasedOnGitChange(ChangedTeamValue changedTeamValue, CodeOwnersParser codeOwners)
                 {
-                    var baseBranch = string.IsNullOrEmpty(TargetBranch) ? ReleaseBranchForCurrentVersion() : $"origin/{TargetBranch}";
+                    var baseBranch = TestComparisonBranch;
                     bool isChanged = false;
                     var forceExplorationTestsWithVariableName = $"force_run_tests_with_{changedTeamValue.VariableName}";
 
@@ -593,15 +593,14 @@ partial class Build : NukeBuild
 
                 if (Environment.GetEnvironmentVariable("BUILD_REASON") == "PullRequest")
                 {
-                    var baseBranch = string.IsNullOrEmpty(TargetBranch) ? ReleaseBranchForCurrentVersion() : $"origin/{TargetBranch}";
+                    var baseBranch = TestComparisonBranch;
                     var changedFiles = GetGitChangedFiles(baseBranch);
                     // Run smoke tests on a PR if any of the files change that most definitely indicate that they _should_ run
                     var matcher = new Matcher(StringComparison.Ordinal)
                         .AddInclude("tracer/build/smoke_test_snapshots/smoke_test_snapshots.json")
                         .AddInclude("tracer/build/smoke_test_snapshots/smoke_test_snapshots_2_1.json")
                         .AddInclude("tracer/build/smoke_test_snapshots/smoke_test_azurefunctions_snapshots.json")
-                        .AddInclude("tracer/build/_build/SmokeTests/SmokeTestScenario.cs")
-                        .AddInclude("tracer/build/_build/SmokeTests/SmokeTestScenarios.cs")
+                        .AddInclude("tracer/build/_build/SmokeTests/*.cs")
                         .AddInclude("tracer/test/test-applications/regression/AspNetCoreSmokeTest/**"); // <- this captures more than we need but in reality doesn't change often
 
                     isChanged = changedFiles.Any(file => matcher.Match(file).HasMatches);
@@ -642,7 +641,7 @@ partial class Build : NukeBuild
 
                     foreach (var framework in frameworks)
                     {
-                        matrix.Add($"glibc_{framework}", new { framework = framework, baseImage = "debian", artifactSuffix = $"linux-{platform}"});
+                        matrix.Add($"glibc_{framework}", new { framework = framework, baseImage = "ubuntu", artifactSuffix = $"linux-{platform}"});
                         matrix.Add($"musl_{framework}", new { framework = framework, baseImage = "alpine", artifactSuffix = $"linux-musl-{platform}"});
                     }
 
@@ -856,7 +855,7 @@ partial class Build : NukeBuild
             {
                 var baseImages = new []
                 {
-                    (baseImage: "debian", artifactSuffix: "linux-arm64"),
+                    (baseImage: "ubuntu", artifactSuffix: "linux-arm64"),
                     (baseImage: "alpine", artifactSuffix: "linux-musl-arm64"),
                 };
 
@@ -888,7 +887,7 @@ partial class Build : NukeBuild
                 var targetFrameworks = GetTestingFrameworks(PlatformFamily.Linux);
                 var baseImages = new []
                 {
-                    (baseImage: "debian", artifactSuffix: "linux-x64"),
+                    (baseImage: "ubuntu", artifactSuffix: "linux-x64"),
                     (baseImage: "alpine", artifactSuffix: "linux-musl-x64"),
                 };
                 var optimizations = new[] { "true", "false" };
@@ -976,7 +975,7 @@ partial class Build : NukeBuild
 
                 var baseImages = new []
                 {
-                    (baseImage: "debian", artifactSuffix: "linux-x64"),
+                    (baseImage: "ubuntu", artifactSuffix: "linux-x64"),
                     (baseImage: "alpine", artifactSuffix: "linux-musl-x64"),
                 };
 
@@ -1164,7 +1163,7 @@ partial class Build : NukeBuild
                 var targetFrameworks = GetTestingFrameworks(PlatformFamily.Linux, isArm64: true);
                 var baseImages = new []
                 {
-                    (baseImage: "debian", artifactSuffix: "linux-arm64"),
+                    (baseImage: "ubuntu", artifactSuffix: "linux-arm64"),
                     (baseImage: "alpine", artifactSuffix: "linux-musl-arm64"),
                 };
                 var optimizations = new[] { "true", "false" };
@@ -1350,7 +1349,11 @@ partial class Build : NukeBuild
 
         if (string.IsNullOrWhiteSpace(branch))
         {
-            branch = Environment.GetEnvironmentVariable(GitlabCommitBranch);
+            branch = Environment.GetEnvironmentVariable("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME");
+            if (string.IsNullOrWhiteSpace(branch))
+            {
+                branch = Environment.GetEnvironmentVariable(GitlabCommitBranch);
+            }
         }
 
         Console.WriteLine("Base Branch: {0}", baseBranch);
@@ -1367,6 +1370,13 @@ partial class Build : NukeBuild
         }
 
         Console.WriteLine("false");
+
+        // GitLab containers may not have access to the runner's Git alternates.
+        // A provider-reported branch is sufficient to determine this comparison.
+        if (IsGitlab && !string.IsNullOrWhiteSpace(branch))
+        {
+            return false;
+        }
 
         // *****
         // In case we cannot find the baseBranch we fallback to the git command

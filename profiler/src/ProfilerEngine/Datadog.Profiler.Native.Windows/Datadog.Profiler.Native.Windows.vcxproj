@@ -221,6 +221,7 @@
     <ClInclude Include="ETW\IIpcLogger.h" />
     <ClInclude Include="ETW\INamedPipeHandler.h" />
     <ClInclude Include="ETW\IpcClient.h" />
+    <ClInclude Include="ETW\IpcHeader.h" />
     <ClInclude Include="ETW\IpcServer.h" />
     <ClInclude Include="ETW\ProfilerLogger.h" />
     <ClInclude Include="ETW\Protocol.h" />
@@ -233,6 +234,7 @@
     <ClInclude Include="WindowsThreadInfo.h" />
     <ClInclude Include="..\Datadog.Profiler.Native\AutoResetEvent.h" />
     <ClInclude Include="..\Datadog.Profiler.Native\ManagedCodeCache.h" />
+    <ClInclude Include="..\Datadog.Profiler.Native\CorProfilerArray.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\Datadog.Profiler.Native\DllMain.cpp" />

@@ -96,7 +96,8 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
 
         // There are many stats that we can grab directly, without needing to use the metrics APIs (which just wrap these calls anyway)
         statsd.Gauge(MetricsNames.ThreadPoolWorkersCount, ThreadPool.ThreadCount);
-        Log.Debug($"Sent the following metrics to the DD agent: {MetricsNames.ThreadPoolWorkersCount}");
+        statsd.Gauge(MetricsNames.ThreadPoolQueueLength, ThreadPool.PendingWorkItemCount);
+        Log.Debug($"Sent the following metrics to the DD agent: {MetricsNames.ThreadPoolWorkersCount}, {MetricsNames.ThreadPoolQueueLength}");
 
         var contentionCount = Monitor.LockContentionCount;
         if (_previousContentionCount.HasValue)
@@ -123,7 +124,7 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
             // GCMemoryInfo.MemoryLoadBytes and GCMemoryInfo.HighMemoryLoadThresholdBytes are both scaled by the
             // GC's total_physical_mem, but TotalAvailableMemoryBytes switches to heap_hard_limit whenever a GC
             // hard limit is in play, so getting the memory load is not simple
-            if (GcMemoryLoadCalculator.TryGetMemoryLoadPercentage(gcInfo) is { } memoryLoad)
+            if (GcMemoryLoadCalculator.TryGetMemoryLoadPercentage(in gcInfo) is { } memoryLoad)
             {
                 statsd.Gauge(MetricsNames.GcMemoryLoad, memoryLoad);
             }
@@ -137,7 +138,7 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
 
         if (gcPauseTimeMilliSeconds.HasValue && _previousGcPauseTime.HasValue)
         {
-            var totalPauseDeltaMs = (long)Math.Round(gcPauseTimeMilliSeconds.Value - _previousGcPauseTime.Value);
+            var totalPauseDeltaMs = (long)Math.Round(gcPauseTimeMilliSeconds.Value - _previousGcPauseTime.Value, MidpointRounding.ToEven);
 
             if (totalPauseDeltaMs > 0)
             {
@@ -277,6 +278,8 @@ internal sealed class DiagnosticsMetricsRuntimeMetricsListener : IRuntimeMetrics
         // - dotnet.gc.pause.time: MetricsNames.GcPauseTime (where possible)
         // - [dotnet.gc.collections (tagged by gc.heap.generation=gen0)] - we get these via built-in APIs which are functionally identical
         // - [dotnet.gc.last_collection.heap.size (gc.heap.generation=gen0/gen1/gen2/loh/poh)]  - we get these via built-in APIs which are functionally identical
+        // - [dotnet.thread_pool.thread.count, dotnet.thread_pool.queue.length] - read directly via ThreadPool.ThreadCount / ThreadPool.PendingWorkItemCount (avoids MeterListener overhead and the .NET 9/10 ObservableCounter classification)
+        //   ObservableCounter classification: from https://github.com/dotnet/runtime/blob/v10.0.1/src/libraries/System.Diagnostics.DiagnosticSource/src/System/Diagnostics/Metrics/RuntimeMetrics.cs#L97-L113
         //
         // Microsoft.AspNetCore.Hosting
         // - http.server.active_requests: MetricsNames.AspNetCoreCurrentRequests

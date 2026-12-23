@@ -294,8 +294,8 @@ public sealed class Test
         }
         else if (!string.Equals(suiteTagValue, testTagValue, StringComparison.Ordinal))
         {
-            if (suiteTagValue.StartsWith("[", StringComparison.Ordinal) &&
-                suiteTagValue.EndsWith("]", StringComparison.Ordinal))
+            if (suiteTagValue.StartsWith('[') &&
+                suiteTagValue.EndsWith(']'))
             {
                 // If the source file is an array, we add the new source file to it
                 List<string>? files;
@@ -674,8 +674,10 @@ public sealed class Test
                     _testOptimization.Log.Debug("Coverage data for SessionId={SessionId}, SuiteId={SuiteId} and SpanId={SpanId} processed.", testCoverage.SessionId, testCoverage.SuiteId, testCoverage.SpanId);
                     _testOptimization.TracerManagement?.Manager?.WriteEvent(testCoverage);
                 }
-                else if (status != TestStatus.Skip)
+                else if (status != TestStatus.Skip && !coverageSessionHandle.Owner.HasLoadedUninstrumentedAssembly)
                 {
+                    // Tests without coverage because of an assembly the collector couldn't rewrite aren't logged one by
+                    // one; UninstrumentedAssemblyMonitor logs the assembly once.
                     var testName = scope.Span.ResourceName;
                     _testOptimization.Log.Warning("Coverage data for test: {TestName} with Status: {Status} is empty. File: {File}", testName, status, tags.SourceFile);
                 }

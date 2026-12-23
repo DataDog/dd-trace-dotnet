@@ -11,7 +11,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry.Metrics;
@@ -39,14 +38,6 @@ internal sealed class GithubActionsEnvironmentValues<TValueProvider>(TValueProvi
         "/Users/runner/actions-runner/cached/_diag",
         "/Users/runner/actions-runner/_diag",
     ];
-
-    // Regex fallback for log files with embedded JSON (handles multi-line)
-    // Matches: "k": "check_run_id" ... "v": 55411116365
-    private static readonly Regex CheckRunIdRegex = new(
-        """
-        "k"\s*:\s*"check_run_id"\s*,\s*"v"\s*:\s*(\d+)
-        """,
-        RegexOptions.Compiled | RegexOptions.Singleline);
 
     private static string[] GetDiagnosticDirectories()
     {
@@ -112,7 +103,7 @@ internal sealed class GithubActionsEnvironmentValues<TValueProvider>(TValueProvi
                         else if (inD && prop == "v" && currentKey == "check_run_id")
                         {
                             reader.Read();
-                            jobId = Convert.ToDouble(reader.Value).ToString(CultureInfo.InvariantCulture);
+                            jobId = Convert.ToDouble(reader.Value, CultureInfo.InvariantCulture).ToStringInvariant();
                             return true;
                         }
 
@@ -156,23 +147,90 @@ internal sealed class GithubActionsEnvironmentValues<TValueProvider>(TValueProvi
         return false;
     }
 
-    private static bool TryExtractFromRegex(string content, [NotNullWhen(true)] out string? jobId)
+    /// <summary>
+    /// Finds the first <c>"k": "check_run_id", "v": 123</c> in the content, allowing any whitespace between the
+    /// tokens. Handles multi-line JSON and log files with embedded JSON fragments.
+    /// </summary>
+    [TestingAndPrivateOnly]
+    internal static bool TryExtractFromText(string content, [NotNullWhen(true)] out string? jobId)
     {
-        jobId = null;
+        const string key = "\"check_run_id\"";
 
-        // Regex handles multi-line JSON and log files with embedded JSON fragments
-        var match = CheckRunIdRegex.Match(content);
-        if (match is { Success: true, Groups.Count: > 1 })
+        var keyIndex = content.IndexOf(key, StringComparison.Ordinal);
+        while (keyIndex >= 0)
         {
-            var value = match.Groups[1].Value;
-            if (!string.IsNullOrWhiteSpace(value))
+            // Check for "k" and a colon before the key...
+            var before = SkipWhitespaceBackwards(content, keyIndex - 1);
+            var hasPrefix = before >= 0 && content[before] == ':'
+                         && EndsWithAt(content, SkipWhitespaceBackwards(content, before - 1), "\"k\"");
+
+            // ...and a comma, "v", a colon, and the digits after it
+            var index = keyIndex + key.Length;
+            if (hasPrefix
+             && TrySkip(content, ref index, ",")
+             && TrySkip(content, ref index, "\"v\"")
+             && TrySkip(content, ref index, ":"))
             {
-                jobId = value;
-                return true;
+                index = SkipWhitespace(content, index);
+                var digitsStart = index;
+                while (index < content.Length && char.IsDigit(content[index]))
+                {
+                    index++;
+                }
+
+                if (index > digitsStart)
+                {
+                    jobId = content.Substring(digitsStart, index - digitsStart);
+                    return true;
+                }
             }
+
+            keyIndex = content.IndexOf(key, keyIndex + 1, StringComparison.Ordinal);
         }
 
+        jobId = null;
         return false;
+
+        // Skips any whitespace, then the expected value
+        static bool TrySkip(string value, ref int index, string expected)
+        {
+            var start = SkipWhitespace(value, index);
+            if (start + expected.Length > value.Length
+             || string.CompareOrdinal(value, start, expected, 0, expected.Length) != 0)
+            {
+                return false;
+            }
+
+            index = start + expected.Length;
+            return true;
+        }
+
+        static int SkipWhitespace(string value, int index)
+        {
+            while (index < value.Length && char.IsWhiteSpace(value[index]))
+            {
+                index++;
+            }
+
+            return index;
+        }
+
+        static int SkipWhitespaceBackwards(string value, int index)
+        {
+            while (index >= 0 && char.IsWhiteSpace(value[index]))
+            {
+                index--;
+            }
+
+            return index;
+        }
+
+        // Whether the value ends with the expected string at (and including) the end index
+        static bool EndsWithAt(string value, int end, string expected)
+        {
+            var start = end - expected.Length + 1;
+            return start >= 0 && string.CompareOrdinal(value, start, expected, 0, expected.Length) == 0;
+        }
     }
 
     protected override void OnInitialize(IGitInfo gitInfo)
@@ -343,11 +401,11 @@ internal sealed class GithubActionsEnvironmentValues<TValueProvider>(TValueProvi
                 return true;
             }
 
-            // Strategy 2: Fall back to regex (handles log files with embedded JSON, multi-line content)
+            // Strategy 2: Fall back to a text search (handles log files with embedded JSON, multi-line content)
             var content = File.ReadAllText(logFilePath);
-            if (TryExtractFromRegex(content, out jobId))
+            if (TryExtractFromText(content, out jobId))
             {
-                Log.Debug("GitHub Actions check_run_id extracted via regex: {JobId} from {FilePath}", jobId, logFilePath);
+                Log.Debug("GitHub Actions check_run_id extracted via text search: {JobId} from {FilePath}", jobId, logFilePath);
                 return true;
             }
         }

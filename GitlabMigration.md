@@ -1,6 +1,6 @@
 # GitLab CI migration plan and findings
 
-Last updated: 2026-10-23
+Last updated: 2026-12-23
 
 ## Purpose
 
@@ -40,13 +40,23 @@ CI is split across Azure DevOps and GitLab. Unless explicitly identified as merg
 
 The long-term goal is to host the entire build and test pipeline in GitLab, remove the cross-CI artifact handoff, and retire Azure DevOps as each slice satisfies the RFC's parity and rollback requirements.
 
+### Master build/unit foundations integrated (2026-12-23)
+
+PR #9512 has merged into `master`. The experimental branch reuses its image helpers, Linux producer targets, and artifact-based managed unit-test consumers while keeping the existing root pipeline and integration suites; it does not launch a duplicate build/unit shadow child pipeline.
+
+- Linux producers and consumers use the published Ubuntu, Alpine, and universal toolchains and refresh NUKE from the checkout without replacing the published toolchain. The retired Debian/CentOS Dockerfiles are no longer used. SDK pins now match `global.json` (`11.0.100`).
+- Managed unit tests execute producer-built binaries. Intermediate reference assemblies remain in experimental producer artifacts for integration consumers that still build tests and samples.
+- Windows retains the IIS-enabled ASP.NET base, updated to .NET Framework 4.8.1, and its integration dependencies (IIS Express, LocalDB, MSMQ, and Functions tools). Selenium remains disabled pending investigation of a supported container-based setup.
+- Image availability checks are read-only. Missing images require reviewed manual publication through the root image jobs before consumers can run; see [Windows image updates](tracer/build/_build/docker/gitlab/UPDATING_IMAGE.md) and [Linux image updates](docs/development/CI/UpdatingGitLabLinuxImages.md).
+- The experimental root still generates integration and macOS matrices through its existing generator. Consolidating that selection with master's focused generator remains follow-up work. A new complete CI run is required to validate this merge; prior green runs do not validate the updated images and toolchains.
+
 ### Status at a glance
 
 | Area | Current GitLab state | Remaining work |
 | --- | --- | --- |
 | Platform builds | Windows, Linux x64/ARM64 for glibc and musl, and macOS amd64 producers are implemented. Linux profiler and universal loader/wrapper producers are also present. | Validate new producer changes over repeated pipelines and add variants only when Azure parity requires them. |
 | Managed unit tests | Generated matrices cover the Azure-selected TFMs on Windows, Linux x64, Linux ARM64, and macOS. Normal and thorough matrices have completed successfully. | Add code-coverage mode and decide whether managed TRX results should be converted for GitLab's test-report UI. |
-| Native unit tests | Windows and Linux x64 match the native suites Azure invokes; Azure and GitLab both omit explicit native suites on Linux ARM64 and macOS. | Preserve retry and artifact parity and validate newly changed Linux producer paths. |
+| Native unit tests | Windows x64/x86 and Linux x64/ARM64 producers invoke the native tracer, loader, wrapper, and profiler suites where applicable; macOS native suites remain outside this experimental coverage. | Preserve retry and artifact parity and validate newly changed Linux producer paths. |
 | Integration tests | Generated Windows x64/x86 and Linux x64/ARM64 matrices cover Tracer, ASM, CI Visibility, Debugger, and the documented dependency-specific cases. | Add macOS and profiler integration tests. GitLab Selenium is temporarily disabled pending investigation of a container-based setup on supported shared runners; Azure coverage is unchanged. Windows Docker-dependent coverage remains deferred while Azure's equivalent setup is disabled. |
 | Packaging and publishing | Existing GitLab jobs build, sign, and publish selected artifacts while release workflows still consume some Azure outputs. | Establish complete artifact equivalence, migrate remaining packages and smoke-test consumers, then remove cross-CI download scripts. |
 | Switchover | Experimental GitLab execution exists alongside Azure; this is not yet a promoted replacement. | Apply the migration RFC's promotion gates, migrate status/reporting dependencies, and retire Azure incrementally. |

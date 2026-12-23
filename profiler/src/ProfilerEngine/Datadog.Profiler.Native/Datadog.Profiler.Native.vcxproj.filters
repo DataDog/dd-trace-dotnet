@@ -74,18 +74,6 @@
     <ClInclude Include="PInvoke.h">
       <Filter>Managed-Native-Interop</Filter>
     </ClInclude>
-    <ClInclude Include="IMetricsSender.h">
-      <Filter>Metrics</Filter>
-    </ClInclude>
-    <ClInclude Include="IMetricsSenderFactory.h">
-      <Filter>Metrics</Filter>
-    </ClInclude>
-    <ClInclude Include="DogFood.hpp">
-      <Filter>Metrics</Filter>
-    </ClInclude>
-    <ClInclude Include="DogstatsdService.h">
-      <Filter>Metrics</Filter>
-    </ClInclude>
     <ClInclude Include="ManagedThreadList.h">
       <Filter>Profiler-Driver</Filter>
     </ClInclude>
@@ -565,12 +553,6 @@
     </ClCompile>
     <ClCompile Include="PInvoke.cpp">
       <Filter>Managed-Native-Interop</Filter>
-    </ClCompile>
-    <ClCompile Include="DogstatsdService.cpp">
-      <Filter>Metrics</Filter>
-    </ClCompile>
-    <ClCompile Include="IMetricsSenderFactory.cpp">
-      <Filter>Metrics</Filter>
     </ClCompile>
     <ClCompile Include="ManagedThreadList.cpp">
       <Filter>Profiler-Driver</Filter>

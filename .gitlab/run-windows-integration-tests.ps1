@@ -4,12 +4,7 @@ if ($env:TEST_SUITE -eq 'selenium') {
     throw 'GitLab Selenium execution is temporarily disabled pending investigation of a container-based setup on supported GitLab runners. Azure coverage remains enabled.'
 }
 
-$hash = & tracer/build/_build/docker/gitlab/compute-image-hash.ps1
-if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{12}$') {
-    throw "compute-image-hash.ps1 did not produce a valid hash (exit=$LASTEXITCODE, output='$hash')"
-}
-
-$windowsBuildImage = "${env:WINDOWS_BUILD_IMAGE_BASE}:${hash}"
+$windowsBuildImage = & .gitlab/get-windows-build-image.ps1
 docker manifest inspect $windowsBuildImage | Out-Null
 if ($LASTEXITCODE -ne 0) {
     throw "Windows build image not found at $windowsBuildImage"

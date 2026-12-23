@@ -134,7 +134,7 @@ partial class Build
     [LazyPathExecutable(name: "otool")] readonly Lazy<Tool> OTool;
     [LazyPathExecutable(name: "lipo")] readonly Lazy<Tool> Lipo;
 
-    bool IsGitlab => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI_JOB_ID"));
+    static bool IsGitlab => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI_JOB_ID"));
 
     IEnumerable<MSBuildTargetPlatform> ArchitecturesForPlatformForTracer
     {
@@ -232,7 +232,9 @@ partial class Build
         var major => $"origin/release/{major}.x",
     };
 
-    bool RequiresThoroughTesting()
+    string TestComparisonBranch => string.IsNullOrEmpty(TargetBranch) ? ReleaseBranchForCurrentVersion() : $"origin/{TargetBranch}";
+
+    bool RequiresThoroughTesting(string[] changedFiles = null)
     {
         // GitLab computes this from the complete runner checkout before entering any
         // test container. The mounted checkout may use an alternates path from the
@@ -248,14 +250,18 @@ partial class Build
             return true;
         }
 
-        var baseBranch = string.IsNullOrEmpty(TargetBranch) ? ReleaseBranchForCurrentVersion() : $"origin/{TargetBranch}";
+        var baseBranch = TestComparisonBranch;
         if (IsGitBaseBranch(baseBranch))
         {
             // do a full run on the main branch
             return true;
         }
 
-        var gitChangedFiles = GetGitChangedFiles(baseBranch);
+        return HasChangesRequiringThoroughTesting(changedFiles ?? GetGitChangedFiles(baseBranch));
+    }
+
+    bool HasChangesRequiringThoroughTesting(string[] gitChangedFiles)
+    {
         var integrationChangedFiles = TargetFrameworks
             .SelectMany(tfm => new[]
             {
@@ -398,7 +404,7 @@ partial class Build
             EnsureExistingDirectory(NativeBuildDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target {FileNames.NativeTracer}");
 
@@ -448,7 +454,7 @@ partial class Build
             EnsureExistingDirectory(NativeBuildDirectory);
 
             CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}");
+                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration}{SysrootCMakeArgs}");
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target {FileNames.NativeTracerTests}");
         });
@@ -729,7 +735,7 @@ partial class Build
                         if (!Directory.Exists(NativeBuildDirectory))
                         {
                             CMake.Value(
-                                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory}");
+                                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory}{SysrootCMakeArgs}");
                         }
                         // In CI, the folder might already exist. Which means that CMake was already configured
                         // and libdatadog artifact (correct one) was already downloaded.
@@ -883,7 +889,7 @@ partial class Build
                 {
                     var project = Solution.GetProject(Projects.AppSecUnitTests);
                     var frameworks = project.TryGetTargetFrameworks();
-                    if (IsGitlab && Framework is not null)
+                    if (Framework is not null)
                     {
                         frameworks = frameworks.Where(x => x == Framework).ToList();
                     }
@@ -1224,6 +1230,7 @@ partial class Build
     Target ExtractDebugInfoLinux => _ => _
         .Unlisted()
         .After(BuildProfilerHome, BuildTracerHome, BuildNativeLoader, BuildNativeWrapper)
+        .After(RunTracerNativeTests, RunProfilerNativeTests, RunNativeLoaderNativeTests, RunNativeWrapperNativeTests)
         .Executes(() =>
         {
             // extract debug info from everything in monitoring home and copy it to the linux symbols directory
@@ -1594,98 +1601,27 @@ partial class Build
 
     Target RunManagedUnitTests => _ => _
         .Unlisted()
+        .Requires(() => !RunManagedUnitTestsFromArtifacts || Framework != null)
         .After(CompileManagedUnitTests)
         .DependsOn(CleanTestLogs)
         .Executes(() =>
         {
             var testProjects = TracerDirectory.GlobFiles("test/**/*.Tests.csproj")
                 .Select(x => Solution.GetProject(x))
-                .Where(project => !IsGitlab || Framework is null || TargetsFramework(project, Framework))
+                .Where(project => !RunManagedUnitTestsFromArtifacts || TargetsFramework(project, Framework))
                 .ToList();
 
             testProjects.ForEach(EnsureResultsDirectory);
+            if (RunManagedUnitTestsFromArtifacts && testProjects.Count == 0)
+            {
+                throw new InvalidOperationException($"No managed unit-test projects target {Framework}");
+            }
+
             var filter = string.IsNullOrWhiteSpace(Filter) && IsArm64 ? "(Category!=ArmUnsupported)&(Category!=AzureFunctions)&(SkipInCI!=True)" : Filter;
             var exceptions = new List<Exception>();
-            if (IsGitlab && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DD_LOGGER_DD_API_KEY")))
-            {
-                try
-                {
-                    var oidcToken = Environment.GetEnvironmentVariable("DD_STS_OIDC_TOKEN");
-                    if (string.IsNullOrWhiteSpace(oidcToken))
-                    {
-                        throw new InvalidOperationException("DD_STS_OIDC_TOKEN is unavailable");
-                    }
-
-                    using var client = new HttpClient();
-                    using var request = new HttpRequestMessage(
-                        HttpMethod.Get,
-                        "https://dd-sts.us1.ddbuild.io/sts/datadog/exchange?policy=apm-sdks-api-key");
-                    request.Headers.Authorization = new("Bearer", oidcToken);
-                    using var response = client.SendAsync(request).GetAwaiter().GetResult();
-                    response.EnsureSuccessStatusCode();
-                    using var responseStream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
-                    using var payload = JsonDocument.Parse(responseStream);
-                    if (!payload.RootElement.TryGetProperty("api_key", out var apiKeyElement)
-                     || string.IsNullOrWhiteSpace(apiKeyElement.GetString()))
-                    {
-                        throw new InvalidOperationException("The dd-sts response did not contain an API key");
-                    }
-
-                    Environment.SetEnvironmentVariable("DD_LOGGER_DD_API_KEY", apiKeyElement.GetString());
-                    Logger.Information("CI Visibility API key configured using dd-sts");
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warning(ex, "CI Visibility API key is unavailable; test telemetry and retry metrics may not be submitted");
-                }
-            }
-
-            var defaultDotNetLogger = DotNetTasks.DotNetLogger;
-            if (IsGitlab)
-            {
-                var suppressedDatadogTestMessage = new AsyncLocal<string>();
-                DotNetTasks.DotNetLogger = (type, text) =>
-                {
-                    // The Datadog test logger emits STARTED and SUCCESS messages for every
-                    // test. Test arguments can span multiple lines, so suppress their
-                    // continuations too while preserving failures, skips, and diagnostics.
-                    if (text.Contains(": STARTED:", StringComparison.Ordinal))
-                    {
-                        suppressedDatadogTestMessage.Value = text.TrimEnd().EndsWith(")", StringComparison.Ordinal) ? null : "started";
-                        return;
-                    }
-
-                    if (text.Contains(": SUCCESS:", StringComparison.Ordinal))
-                    {
-                        suppressedDatadogTestMessage.Value = text.TrimEnd().EndsWith("s)", StringComparison.Ordinal) ? null : "success";
-                        return;
-                    }
-
-                    // A new xUnit event is never a continuation of the suppressed message.
-                    // Reset first so failures and skips cannot be hidden.
-                    if (text.Contains("[xUnit.net ", StringComparison.Ordinal))
-                    {
-                        suppressedDatadogTestMessage.Value = null;
-                    }
-                    else if (suppressedDatadogTestMessage.Value is { } suppressedMessage)
-                    {
-                        var trimmedText = text.TrimEnd();
-                        if ((suppressedMessage == "started" && trimmedText.EndsWith(")", StringComparison.Ordinal)) ||
-                            (suppressedMessage == "success" && trimmedText.EndsWith("s)", StringComparison.Ordinal)))
-                        {
-                            suppressedDatadogTestMessage.Value = null;
-                        }
-
-                        return;
-                    }
-
-                    defaultDotNetLogger(type, text);
-                };
-            }
-
             try
             {
-                foreach (var targetFramework in TestingFrameworks.Where(x => x == Framework || Framework is null))
+                foreach (var targetFramework in Framework is not null ? new[] { Framework } : TestingFrameworks)
                 {
                     if (IsArm64 && Framework is null && targetFramework == TargetFramework.NETCOREAPP2_1)
                     {
@@ -1695,16 +1631,19 @@ partial class Build
 
                     try
                     {
-                        DotNetTest(x => x
+                        DotNetTest(s => s
                             .EnableNoRestore()
                             .EnableNoBuild()
-                            .SetFilter(filter)
                             .SetConfiguration(BuildConfiguration)
                             .SetTargetPlatformAnyCPU()
+                            // Restored test-SDK imports normally set this; artifact consumers have no restore state.
+                            .When(RunManagedUnitTestsFromArtifacts, settings => settings.SetProperty("IsTestProject", "true"))
+                            .SetFilter(filter)
                             .SetDDEnvironmentVariables("dd-tracer-dotnet")
                             .SetFramework(targetFramework)
                             .EnableCrashDumps()
                             .SetLogsDirectory(TestLogsDirectory)
+                            .When(!string.IsNullOrEmpty(NugetPackageDirectory), c => c.SetProcessEnvironmentVariable("NUGET_PACKAGES", NugetPackageDirectory))
                             .When(CodeCoverageEnabled, ConfigureCodeCoverage)
                             .When(!string.IsNullOrWhiteSpace(Filter), c => c.SetFilter(Filter))
                             .CombineWith(testProjects, (x, project) => x
@@ -1726,7 +1665,6 @@ partial class Build
             }
             finally
             {
-                DotNetTasks.DotNetLogger = defaultDotNetLogger;
                 CopyDumpsToBuildData();
             }
         });
@@ -2061,6 +1999,16 @@ partial class Build
                 foreach (var project in directDatadogTraceReferences)
                 {
                     DotnetBuild(project, framework: Framework, noRestore: !IsGitlab);
+                }
+
+                // Build for runtime-async tests on .NET 11.
+                // DD_RuntimeAsync gives this build its own artifacts pivot (see CallTargetNativeTest.csproj)
+                if (Framework.IsGreaterThanOrEqualTo(TargetFramework.NET11_0))
+                {
+                    DotnetBuild(
+                        Solution.GetProject("CallTargetNativeTest"),
+                        framework: Framework,
+                        properties: new Dictionary<string, object> { ["DD_RuntimeAsync"] = "true" });
                 }
             }
         });
@@ -2664,6 +2612,34 @@ partial class Build
            }
        });
 
+    Target BuildBundleArtifactTests => _ => _
+       .Description("Builds the Datadog.Trace.Bundle artifacts tests")
+       .After(CompileManagedTestHelpers)
+       .Executes(() =>
+        {
+            DotnetBuild(Solution.GetProject(Projects.BundleArtifactsTests));
+        });
+
+    Target RunBundleArtifactTests => _ => _
+       .Description("Runs the Datadog.Trace.Bundle artifacts tests, using the Datadog.Trace.Bundle and Datadog.Trace packages found in the nuget artifacts directory")
+       .After(BuildBundleArtifactTests)
+       .Executes(() =>
+        {
+            var isDebugRun = IsDebugRun();
+            var project = Solution.GetProject(Projects.BundleArtifactsTests);
+
+            DotNetTest(config => config
+                .SetProjectFile(project)
+                .SetConfiguration(BuildConfiguration)
+                .EnableNoRestore()
+                .EnableNoBuild()
+                .SetIsDebugRun(isDebugRun)
+                .SetProcessEnvironmentVariable("NugetArtifactsDirectory", ArtifactsDirectory / "nuget")
+                .SetLogsDirectory(TestLogsDirectory)
+                .EnableTrxLogOutput(GetResultsDirectory(project))
+                .WithDatadogLogger());
+        });
+
     Target CopyServerlessArtifacts => _ => _
        .Description("Copies monitoring-home into the serverless artifacts directory")
        .Unlisted()
@@ -2916,10 +2892,6 @@ partial class Build
                new(@".*Timeout occurred when flushing spans.*", RegexOptions.Compiled),
                new(@".*TestOptimization: .*", RegexOptions.Compiled),
                new(@".*TestOptimizationClient: .*", RegexOptions.Compiled),
-               // With the .NET 11 RC SDK, a .NET 11 process and a .NET 8-10 process sharing the CircularChannel named mutex
-               // corrupt its ownership record (dotnet/runtime#134491), so ReleaseMutex can fail after a successful wait.
-               // Remove this once we build with .NET 11 GA.
-               new(@".*CircularChannel\.Reader: Error while polling for messages.*Object synchronization method was called from an unsynchronized block of code.*", RegexOptions.Compiled | RegexOptions.Singleline),
                // This one is annoying but we _think_ due to a dodgy named pipes implementation, so ignoring for now
                new(@".*An error occurred while sending data to the agent at \\\\\.\\pipe\\trace-.*The operation has timed out.*", RegexOptions.Compiled),
                new(@".*An error occurred while sending data to the agent at \\\\\.\\pipe\\metrics-.*The operation has timed out.*", RegexOptions.Compiled),
@@ -2988,18 +2960,6 @@ partial class Build
            // We intentionally set the variables for smoke tests which means we get this warning on <= .NET Core 3.0 or <.NET 6.0.12
            knownPatterns.Add(new(".*SingleStepGuardRails::ShouldForceInstrumentationOverride: Found incompatible runtime .NET Core 3.0 or lower", RegexOptions.Compiled));
            knownPatterns.Add(new(".*SingleStepGuardRails::ShouldForceInstrumentationOverride: Found incompatible runtime .NET 6.0.12 and earlier have known crashing bugs", RegexOptions.Compiled));
-
-           // Make sure we _only_ add this while .NET 10 is in preview (to make sure we don't forget in the final release)
-           if (RuntimeInformation.FrameworkDescription.StartsWith(".NET 10.0.0-"))
-           {
-               knownPatterns.Add(new(@".*SingleStepGuardRails::ShouldForceInstrumentationOverride: Found incompatible runtime .NET 10 or higher.*", RegexOptions.Compiled));
-           }
-
-           // Make sure we _only_ add this while .NET 11 is in preview (to make sure we don't forget in the final release)
-           if (RuntimeInformation.FrameworkDescription.StartsWith(".NET 11.0.0-"))
-           {
-               knownPatterns.Add(new(@".*SingleStepGuardRails::ShouldForceInstrumentationOverride: Found incompatible runtime .NET 11 or higher.*", RegexOptions.Compiled));
-           }
 
            // CI Visibility known errors
            knownPatterns.Add(new(@".*The Git repository couldn't be automatically extracted.*", RegexOptions.Compiled));
@@ -3181,17 +3141,19 @@ partial class Build
         Project project,
         TargetFramework framework = null,
         bool noRestore = true,
-        bool noDependencies = true
+        bool noDependencies = true,
+        IDictionary<string, object> properties = null
         )
     {
-        DotnetBuild(new[] { project.Path }, framework, noRestore, noDependencies);
+        DotnetBuild(new[] { project.Path }, framework, noRestore, noDependencies, properties);
     }
 
     private void DotnetBuild(
         IEnumerable<AbsolutePath> projPaths,
         TargetFramework framework = null,
         bool noRestore = true,
-        bool noDependencies = true)
+        bool noDependencies = true,
+        IDictionary<string, object> properties = null)
     {
         DotNetBuild(s => s
             .SetConfiguration(BuildConfiguration)
@@ -3204,6 +3166,7 @@ partial class Build
             .When(!string.IsNullOrEmpty(NugetPackageDirectory), o => o.SetPackageDirectory(NugetPackageDirectory))
             .When(TestAllPackageVersions, o => o.SetProperty("TestAllPackageVersions", "true"))
             .When(IncludeMinorPackageVersions, o => o.SetProperty("IncludeMinorPackageVersions", "true"))
+            .When(properties is not null, o => properties.Aggregate(o, (settings, property) => settings.SetProperty(property.Key, property.Value)))
             .SetNoWarnDotNetCore3()
             .SetProcessArgumentConfigurator(arg => arg.Add("/nowarn:NU1701")) //nowarn:NU1701 - Package 'x' was restored using '.NETFramework,Version=v4.6.1' instead of the project target framework '.NETCoreApp,Version=v2.1'.
             .CombineWith(projPaths, (settings, projPath) => settings.SetProjectFile(projPath)));

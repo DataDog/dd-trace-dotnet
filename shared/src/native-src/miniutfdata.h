@@ -1,3 +1,6 @@
+// Vendored MiniUTF (Dropbox): clang-tidy findings are not reported for this file.
+// NOLINTBEGIN
+
 static const uint32_t xref[] = {
     0, 59, 60, 61, 62, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77,
     78, 79, 80, 82, 83, 84, 85, 86, 87, 88, 89, 90, 96, 97, 98, 99, 100,
@@ -1899,3 +1902,5 @@ int32_t lowercase_offset(int32_t codepoint) {
     offset_index = lowercase_offset_t2[(lowercase_offset_t1[codepoint >> 6] << 6) + (codepoint & 63)];
     return lowercase_offset_values[offset_index];
 }
+
+// NOLINTEND

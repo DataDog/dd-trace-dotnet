@@ -7,6 +7,8 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -73,7 +75,8 @@ namespace Datadog.Trace.Tests.Debugger
                 NullableNotNullValue = new Guid("{00000000-0000-0000-0000-000000000000}"),
                 Nested = new TestStruct.NestedObject { NestedString = "Hello from nested object", Nested = new TestStruct.NestedObject { NestedString = "Hello from another nested object" } },
                 ChildNested = new TestStruct.ChildNestedObject(),
-                ParentAsChildNested = new TestStruct.ChildNestedObject()
+                ParentAsChildNested = new TestStruct.ChildNestedObject(),
+                AllowedValues = new TestStruct.AllowedValuesBehindObjectAndInterface()
             };
 
             TestObject.Nested.CreateCircleRef();
@@ -388,6 +391,45 @@ namespace Datadog.Trace.Tests.Debugger
 
             Assert.True(notEqualsResult);
             Assert.True(notEqualsCompiled.Errors == null || notEqualsCompiled.Errors.Length == 0);
+        }
+
+        [Theory]
+        [InlineData("3.14159", 3.14159, false)]
+        [InlineData("3.14159", 3.14159, true)]
+        [InlineData("-5", -5, false)]
+        [InlineData("-5", -5, true)]
+        public void ProbeExpressionParser_NumericLiteral_DoesNotDependOnCurrentCulture(string literal, object localValue, bool useAdverseCulture)
+        {
+            var original = CultureInfo.CurrentCulture;
+            try
+            {
+                if (useAdverseCulture)
+                {
+                    // Build the culture explicitly rather than using e.g. de-DE, because without ICU (globalization-invariant
+                    // mode, e.g. on Alpine) every predefined culture formats like the invariant culture
+                    var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+                    culture.NumberFormat.NumberDecimalSeparator = ",";
+                    culture.NumberFormat.NumberGroupSeparator = ".";
+                    culture.NumberFormat.NegativeSign = ((char)0x2212).ToString(); // U+2212 MINUS SIGN, used by e.g. sv-SE under ICU
+                    CultureInfo.CurrentCulture = culture;
+
+                    string.Format(CultureInfo.CurrentCulture, "{0}", localValue).Should().NotBe(literal, "the current culture must format the literal differently for this test to be meaningful");
+                }
+
+                var scopeMembers = CreateScopeMembers();
+                scopeMembers.AddMember(new ScopeMember("NumericLocal", localValue.GetType(), localValue, ScopeMemberKind.Local));
+
+                var json = $$"""{ "eq": [ { "ref": "NumericLocal" }, {{literal}} ] }""";
+
+                var compiled = ProbeExpressionParser<bool>.ParseExpression(json, scopeMembers);
+
+                compiled.Errors.Should().BeNullOrEmpty();
+                EvaluateCompiled(compiled, scopeMembers).Should().BeTrue($"the literal {literal} should equal the local value {localValue}");
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = original;
+            }
         }
 
         [Fact]
@@ -3039,6 +3081,16 @@ namespace Datadog.Trace.Tests.Debugger
             result.Errors.Should().ContainSingle().Which.Message.Should().Be(EvaluationTimeBudgetExceededException.ErrorMessage);
         }
 
+#if NET6_0_OR_GREATER
+        [Theory]
+        [InlineData(50, 49, 49)]
+        [InlineData(50, 10, 6)]
+        public void EvaluationBudget_RegexMatchTimeout_HalvesUntilItFitsInTheTimeLeft(int budgetMilliseconds, int remainingMilliseconds, int expectedMilliseconds)
+        {
+            EvaluationBudget.GetRegexMatchTimeoutMilliseconds(budgetMilliseconds, remainingMilliseconds).Should().Be(expectedMilliseconds);
+        }
+#endif
+
         [Fact]
         public void ProbeExpressionParser_ExpiredBudgetAtRoot_ThrowsBeforeEvaluatingTrivialExpression()
         {
@@ -3248,6 +3300,66 @@ namespace Datadog.Trace.Tests.Debugger
             result.Template.Should().Contain("{redacted}");
             result.Template.Should().NotContain(authorizationSecret);
             result.Template.Should().Contain(publicValue);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(@"{""ref"":""HolderLocal""}", "_uri=System.Uri, _stackTrace=System.Diagnostics.StackTrace")]
+        [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri=System.Object, _stackTrace=System.Object")]
+        [InlineData(@"{""ref"":""ObjectListLocal""}", "[System.Object, System.Object]")]
+        [InlineData(@"{""ref"":""UriListLocal""}", "[System.Uri]")]
+        [InlineData(@"{""ref"":""StackTraceListLocal""}", "[System.Diagnostics.StackTrace]")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "System.Uri")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}", "System.Diagnostics.StackTrace")]
+        [InlineData(@"{""index"":[{""ref"":""UriListLocal""},0]}", "System.Uri")]
+        [InlineData(@"{""index"":[{""ref"":""StackTraceListLocal""},0]}", "System.Diagnostics.StackTrace")]
+        public void ProbeExpressionEvaluator_TemplateDump_DoesNotCallToStringOverrideOfAllowedTypeSubclass(string json, string expectedTemplate)
+        {
+            var uri = new CountingToStringUri("https://example.com/path");
+            var stackTrace = new CountingToStringStackTrace();
+
+            var result = EvaluateAllowedToStringTypesTemplate(json, uri, stackTrace);
+
+            uri.ToStringCalls.Should().Be(0);
+            stackTrace.ToStringCalls.Should().Be(0);
+            result.Template.Should().Be(expectedTemplate);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(@"{""ref"":""HolderLocal""}", "_uri={0}, _stackTrace={1}")]
+        [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri={0}, _stackTrace={1}")]
+        [InlineData(@"{""ref"":""ObjectListLocal""}", "[{0}, {1}]")]
+        [InlineData(@"{""ref"":""UriListLocal""}", "[{0}]")]
+        [InlineData(@"{""ref"":""StackTraceListLocal""}", "[{1}]")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "{0}")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}", "{1}")]
+        [InlineData(@"{""index"":[{""ref"":""UriListLocal""},0]}", "{0}")]
+        [InlineData(@"{""index"":[{""ref"":""StackTraceListLocal""},0]}", "{1}")]
+        public void ProbeExpressionEvaluator_TemplateDump_CallsToStringOfExactAllowedType(string json, string expectedTemplateFormat)
+        {
+            var uri = new Uri("https://example.com/path");
+            var stackTrace = new StackTrace(false);
+
+            var result = EvaluateAllowedToStringTypesTemplate(json, uri, stackTrace);
+
+            result.Template.Should().Be(string.Format(expectedTemplateFormat, uri.ToString(), stackTrace.ToString()));
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_uri""]}", "null")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}", "null")]
+        [InlineData(@"{""index"":[{""ref"":""UriListLocal""},0]}", "null")]
+        [InlineData(@"{""index"":[{""ref"":""StackTraceListLocal""},0]}", "null")]
+        [InlineData(@"{""ref"":""HolderLocal""}", "_uri=System.Uri, _stackTrace=System.Diagnostics.StackTrace")]
+        [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri=System.Object, _stackTrace=System.Object")]
+        [InlineData(@"{""ref"":""ObjectListLocal""}", "[System.Object, System.Object]")]
+        public void ProbeExpressionEvaluator_TemplateDump_NullAllowedTypeValue_DumpsNullOrDeclaredTypeName(string json, string expectedTemplate)
+        {
+            var result = EvaluateAllowedToStringTypesTemplate(json, uri: null, stackTrace: null);
+
+            result.Template.Should().Be(expectedTemplate);
             result.Errors.Should().BeNullOrEmpty();
         }
 
@@ -3600,6 +3712,25 @@ namespace Datadog.Trace.Tests.Debugger
                 ref budget);
         }
 
+        private ExpressionEvaluationResult EvaluateAllowedToStringTypesTemplate(string json, Uri uri, StackTrace stackTrace)
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("HolderLocal", typeof(AllowedToStringTypesHolder), new AllowedToStringTypesHolder(uri, stackTrace), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("ObjectHolderLocal", typeof(AllowedToStringTypesAsObjectHolder), new AllowedToStringTypesAsObjectHolder(uri, stackTrace), ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("ObjectListLocal", typeof(List<object>), new List<object> { uri, stackTrace }, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("UriListLocal", typeof(List<Uri>), new List<Uri> { uri }, ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember("StackTraceListLocal", typeof(List<StackTrace>), new List<StackTrace> { stackTrace }, ScopeMemberKind.Local));
+
+            var evaluator = CreateEvaluator(
+                templates: [new DebuggerExpression(string.Empty, json, null)],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+
+            return evaluator.Evaluate(scopeMembers);
+        }
+
         private (string Template, bool? Condition, double? Metric, List<EvaluationError> Errors) Evaluate((ProbeExpressionEvaluator Evaluator, MethodScopeMembers ScopeMembers) evaluator)
         {
             var result = evaluator.Evaluator.Evaluate(evaluator.ScopeMembers);
@@ -3797,7 +3928,26 @@ namespace Datadog.Trace.Tests.Debugger
 
             public Guid? NullableNotNullValue;
 
+            public AllowedValuesBehindObjectAndInterface AllowedValues;
+
             public string EmptyString { get; set; }
+
+            // A dump shows only the first few fields (see DumpFieldsExpression), so keep this type within that limit.
+            internal class AllowedValuesBehindObjectAndInterface
+            {
+#pragma warning disable SA1401 // Fields should be private
+                public object ObjectString = "hello";
+
+                // TimeSpan.ToString doesn't depend on the culture, unlike DateTime.ToString.
+                public object ObjectTimeSpan = TimeSpan.FromSeconds(90);
+
+                public object ObjectUri = new Uri("https://example.com/object");
+
+                public object NullObject = null;
+
+                public IComparable ComparableInt = 42;
+#pragma warning restore SA1401
+            }
 
             internal class NestedObject
             {
@@ -4140,6 +4290,68 @@ namespace Datadog.Trace.Tests.Debugger
                     { "Authorization", authorizationSecret },
                     { "public", publicValue },
                 };
+            }
+        }
+
+        private class AllowedToStringTypesHolder
+        {
+            private readonly Uri _uri;
+
+            private readonly StackTrace _stackTrace;
+
+            public AllowedToStringTypesHolder(Uri uri, StackTrace stackTrace)
+            {
+                _uri = uri;
+                _stackTrace = stackTrace;
+            }
+        }
+
+        private class AllowedToStringTypesAsObjectHolder
+        {
+            private readonly object _uri;
+
+            private readonly object _stackTrace;
+
+            public AllowedToStringTypesAsObjectHolder(object uri, object stackTrace)
+            {
+                _uri = uri;
+                _stackTrace = stackTrace;
+            }
+        }
+
+        private sealed class CountingToStringUri : Uri
+        {
+            private int _toStringCalls;
+
+            public CountingToStringUri(string uriString)
+                : base(uriString)
+            {
+            }
+
+            public int ToStringCalls => _toStringCalls;
+
+            public override string ToString()
+            {
+                _toStringCalls++;
+                return "subclass ToString";
+            }
+        }
+
+        private sealed class CountingToStringStackTrace : StackTrace
+        {
+            private int _toStringCalls;
+
+            public CountingToStringStackTrace()
+                : base(false)
+            {
+            }
+
+            public int ToStringCalls => _toStringCalls;
+
+            public override string ToString()
+            {
+                _toStringCalls++;
+                return "subclass ToString";
             }
         }
 

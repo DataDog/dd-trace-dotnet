@@ -10,15 +10,15 @@
 #include "FrameStoreHelper.h"
 #include "IAppDomainStore.h"
 #include "ProfilerMockedInterface.h"
-
 #include "RingBuffer.h"
+#include "ScopedSampleValuesCount.h"
 
 TEST(CpuSampleProviderTest, WriteAndReadSample)
 {
     auto const maxNbFrames = 4;
     auto appDomainStore = AppDomainStoreHelper(1);
     auto frameStore = FrameStoreHelper(true, "Frame", maxNbFrames);
-    MockRuntimeIdStore runtimeIdStore;
+    testing::NiceMock<MockRuntimeIdStore> runtimeIdStore;
 
     std::string firstExpectedRuntimeId = "MyRid";
     EXPECT_CALL(runtimeIdStore, GetId(static_cast<AppDomainID>(1))).WillRepeatedly(::testing::Return(firstExpectedRuntimeId.c_str()));
@@ -75,7 +75,7 @@ TEST(CpuSampleProviderTest, WriteAndReadSample)
 
     ASSERT_EQ(samples->size(), nbSamples);
 
-    Sample::ValuesCount = 2; // Duration and CPU samples count
+    ScopedSampleValuesCount valuesCount(2); // Duration and CPU samples count
     auto sample = std::make_shared<Sample>(0ns, std::string_view{}, 10);
     size_t currentSampleIdx = 0;
     while (samples->MoveNext(sample))

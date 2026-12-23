@@ -15,8 +15,9 @@ stages:
 
 include:
   - local: .gitlab/one-pipeline.locked.yml
+  - local: .gitlab/linux-ci-images.yml
   - project: 'ddoghq/llm-validation-platform'
-    ref: 745818b5d65805d5852b07cbdf4d09c29b3da6c9   # v0.1.6 (immutable SHA; a tag could be retargeted)
+    ref: fefb77b8fd046dc73e64a0696860c08d63b272b0   # v0.1.8 (immutable SHA; a tag could be retargeted)
     file: '/ci/llm-validation.gitlab-ci.yml'
   # MIGRATION TOUCHPOINT (GitHub org / GitLab group split):
   # GitLab does not expand top-level `variables:` inside `include:` keywords,
@@ -54,6 +55,7 @@ variables:
   LIB_INJECTION_IMAGE_MAX_SIZE_BYTES: 43000000
   SLS_CI_BRANCH: main
   WINDOWS_BUILD_IMAGE_BASE: "registry.ddbuild.io/ci/dd-trace-dotnet/dd-trace-dotnet-docker-build"
+  LINUX_CI_IMAGE_BASE: "registry.ddbuild.io/ci/dd-trace-dotnet/dd-trace-dotnet-linux-ci"
   # Build OpenTelemetry Operator-compatible .NET images through one-pipeline.
   CI_OTEL_OPERATOR_IMAGES_ENABLED: "true"
   CI_OTEL_OPERATOR_LANGUAGE: dotnet
@@ -61,28 +63,94 @@ variables:
 "llm validation":
   variables:
     LLMVAL_PLATFORM_PROJECT: "ddoghq/llm-validation-platform"
-    LLMVAL_PLATFORM_REF: "745818b5d65805d5852b07cbdf4d09c29b3da6c9"   # v0.1.6 (must match include ref above)
+    LLMVAL_PLATFORM_REF: "fefb77b8fd046dc73e64a0696860c08d63b272b0"   # v0.1.8 (must match include ref above)
 
-build-windows-ci-image:
-  stage: .pre
-  timeout: 2h
+# Enable on demand or in a schedule with LLMVAL_SETUP_ENABLED=true.
+"llm validation (setup smoke)":
+  variables:
+    LLMVAL_SETUP_PRESET: "setup-calibration"
+
+.check-linux-ci-images:
+  except:
+    variables:
+      - $DEPLOY_TO_REL_ENV == "true"
+      - $CI_COMMIT_TAG
+  extends: .linux-docker
+  stage: build
+  timeout: 15m
+  needs: []
+  script:
+    - |
+      set -eu
+      . .gitlab/linux-ci-images.sh
+      resolve_linux_ci_images
+      check_linux_ci_images "$LINUX_IMAGE_ARCHITECTURE"
+
+check-linux-ci-images-x64:
+  extends: .check-linux-ci-images
+  tags: ["docker-in-docker:amd64"]
+  variables:
+    LINUX_IMAGE_ARCHITECTURE: x64
+
+check-linux-ci-images-arm64:
+  extends: .check-linux-ci-images
+  tags: ["docker-in-docker:arm64"]
+  variables:
+    LINUX_IMAGE_ARCHITECTURE: arm64
+
+check-windows-ci-image:
+  stage: build
+  # Start immediately; image consumers declare an explicit dependency on this check.
+  needs: []
+  timeout: 15m
   tags: ["windows-v2:2022"]
-  # Serialize publication across pipelines; recheck the manifest after acquiring the lock.
-  resource_group: windows-ci-image
   rules:
-    # A preceding pipeline may still be building this hash even when no image files changed.
+    # Skip only when all Windows image consumers are excluded.
+    - &skip-windows-ci-image
+      if: '$CI_COMMIT_TAG || ($DEPLOY_TO_REL_ENV == "true" && $DOTNET_PACKAGE_VERSION)'
+      when: never
     - when: on_success
   hooks:
     pre_get_sources_script:
       - git config --system core.longpaths true
   script:
     - |
-      $hash = & tracer/build/_build/docker/gitlab/compute-image-hash.ps1
-      if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{12}$') {
-        throw "compute-image-hash.ps1 did not produce a valid hash (exit=$LASTEXITCODE, output='$hash')"
+      $image = & .gitlab/get-windows-build-image.ps1
+      Write-Output "Expected Windows build image: $image"
+      docker manifest inspect $image
+      if ($LASTEXITCODE -ne 0) {
+        Write-Host "ERROR: Cannot access the expected Windows build image: $image"
+        Write-Host "This job only checks availability; retrying it does NOT build or publish the image."
+        Write-Host "If Docker reported 'no such manifest' or 'manifest unknown', the image must be published manually:"
+        Write-Host "  1. Open this pipeline in GitLab: $env:CI_PIPELINE_URL"
+        Write-Host "  2. Review the image changes, then manually run 'build-windows-ci-image' using its Run/play button."
+        Write-Host "  3. Wait for 'build-windows-ci-image' to finish successfully."
+        Write-Host "  4. Retry 'check-windows-ci-image' (this job)."
+        Write-Host "  5. After the check succeeds, retry any consumers that remain skipped or failed."
+        Write-Host "If Docker reported an authentication or network error instead, resolve that error and retry this check; rebuilding may not be needed."
+        exit 1
       }
+  id_tokens:
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+
+build-windows-ci-image:
+  stage: .pre
+  timeout: 2h
+  tags: ["windows-v2:2022"]
+  resource_group: windows-ci-image
+  # Existing images need no approval; only publication requires a manual action.
+  allow_failure: true
+  rules:
+    - *skip-windows-ci-image
+    - when: manual
+  hooks:
+    pre_get_sources_script:
+      - git config --system core.longpaths true
+  script:
+    - |
+      $image = & .gitlab/get-windows-build-image.ps1
       $base = $env:WINDOWS_BUILD_IMAGE_BASE
-      $image = "${base}:${hash}"
       Write-Output "Target image: $image"
 
       docker manifest inspect $image
@@ -110,6 +178,9 @@ build-windows-ci-image:
       aud: ci-identities
 
 generate-unit-tests-pipelines:
+  needs:
+    - job: check-windows-ci-image
+      artifacts: false
   except:
     variables:
       - $DEPLOY_TO_REL_ENV == "true"
@@ -122,11 +193,7 @@ generate-unit-tests-pipelines:
       - git config --system core.longpaths true
   script:
     - |
-      $hash = & tracer/build/_build/docker/gitlab/compute-image-hash.ps1
-      if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{12}$') {
-        throw "compute-image-hash.ps1 did not produce a valid hash (exit=$LASTEXITCODE, output='$hash')"
-      }
-      $env:WINDOWS_BUILD_IMAGE = "${env:WINDOWS_BUILD_IMAGE_BASE}:${hash}"
+      $env:WINDOWS_BUILD_IMAGE = & .gitlab/get-windows-build-image.ps1
 
       docker manifest inspect $env:WINDOWS_BUILD_IMAGE
       if ($LASTEXITCODE -ne 0) {
@@ -177,7 +244,8 @@ generate-unit-tests-pipelines:
       docker run --rm -m 20480M `
         -v "$(Get-Location):c:\mnt" `
         -e CI=true `
-        -e CI_JOB_ID=${CI_JOB_ID} `
+        -e GITLAB_CI `
+        -e CI_JOB_ID `
         -e CI_COMMIT_BRANCH `
         -e CI_MERGE_REQUEST_SOURCE_BRANCH_NAME `
         -e CI_PROJECT_NAME `
@@ -212,196 +280,105 @@ generate-unit-tests-pipelines:
     variables:
       - $DEPLOY_TO_REL_ENV == "true"
       - $CI_COMMIT_TAG
+  extends: .linux-docker
   stage: build
-  # Approved Docker CLI image also used by dd-trace-java image-building jobs.
-  image: 486234852809.dkr.ecr.us-east-1.amazonaws.com/docker:27.3.1
   timeout: 90m
-  needs: []
-  variables:
-    DOCKER_BUILDKIT: "1"
   script:
     - |
       set -eu
 
-      managed_image="dd-trace-dotnet/${MANAGED_BASE_IMAGE}-builder:${CI_JOB_ID}"
-      native_image="dd-trace-dotnet/${NATIVE_BASE_IMAGE}-builder:${CI_JOB_ID}"
+      . .gitlab/linux-ci-images.sh
+      resolve_linux_ci_images
+      build_image=$(prepare_linux_ci_image "$BASE_IMAGE" builder)
 
-      echo "Building ${MANAGED_BASE_IMAGE} .NET ${MANAGED_DOTNET_SDK_VERSION} builder image"
-      docker build \
-        --build-arg "DOTNETSDK_VERSION=${MANAGED_DOTNET_SDK_VERSION}" \
-        --tag "$managed_image" \
-        --target builder \
-        --file "tracer/build/_build/docker/${MANAGED_BASE_IMAGE}.dockerfile" \
-        tracer/build/_build
+      . .gitlab/run-nuke-linux.sh
 
-      if [ "$NATIVE_BASE_IMAGE" = "$MANAGED_BASE_IMAGE" ] && [ "$NATIVE_DOTNET_SDK_VERSION" = "$MANAGED_DOTNET_SDK_VERSION" ]; then
-        native_image="$managed_image"
-      else
-        echo "Building ${NATIVE_BASE_IMAGE} .NET ${NATIVE_DOTNET_SDK_VERSION} native builder image"
-        docker build \
-          --build-arg "DOTNETSDK_VERSION=${NATIVE_DOTNET_SDK_VERSION}" \
-          --tag "$native_image" \
-          --target builder \
-          --file "tracer/build/_build/docker/${NATIVE_BASE_IMAGE}.dockerfile" \
-          tracer/build/_build
-      fi
-
-      run_nuke() {
-        image="$1"
-        shift
-
-        docker run --rm \
-          --cap-add=SYS_PTRACE \
-          --mount "type=bind,source=${CI_PROJECT_DIR},target=/project" \
-          --env NugetPackageDirectory=/project/packages \
-          --env artifacts=/project/artifacts/output \
-          --env CI=true \
-          --env CI_JOB_ID \
-          --env CI_PROJECT_NAME \
-          --env CI_JOB_NAME_SLUG \
-          --env CI_COMMIT_SHA \
-          --env CI_COMMIT_BRANCH \
-          --env DD_LOGGER_DD_API_KEY \
-          --env NUKE_TELEMETRY_OPTOUT=1 \
-          --env NUGET_ENABLE_EXPERIMENTAL_HTTP_RETRY=true \
-          "$image" \
-          dotnet /build/bin/Debug/_build.dll "$@"
-      }
-
-      run_nuke "$managed_image" Clean CompileManagedLoader
-      if [ "$RUN_NATIVE_TESTS" = "true" ]; then
-        run_nuke "$native_image" BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests
-      else
-        run_nuke "$native_image" BuildNativeTracerHome
-      fi
-      run_nuke "$managed_image" BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility
+      run_nuke "$build_image" \
+        Clean CompileManagedLoader BuildNativeTracerHome \
+        CompileTracerNativeTests RunTracerNativeTests \
+        BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility \
+        BuildManagedUnitTests BuildDdDotnet ValidateDdDotnetGlibcCompatibility ValidateDdDotnetMuslCompatibility
   artifacts:
     when: always
     expire_in: 2 weeks
     paths:
       - artifacts/bin
-      - artifacts/monitoring-home
-      - artifacts/native-symbols
       - artifacts/obj/**/ref/**/*
       - artifacts/obj/**/refint/**/*
       - artifacts/obj/Datadog.Trace.Tools.dd_dotnet/**/apphost
+      - artifacts/monitoring-home
+      - artifacts/native-symbols
       - artifacts/build_data/tests
       - artifacts/build_data/logs
       - artifacts/build_data/dumps
+      # Runtime reference packs declared in Datadog.Trace.Tools.Analyzers.Tests.csproj.
+      - packages/netstandard.library/2.0.3
+      - packages/microsoft.netcore.platforms/1.1.0
+      - packages/microsoft.netcore.app.ref/3.1.0
     reports:
       junit:
         - artifacts/build_data/tests/*.xml
 
 build-linux-tracer-x64:
   extends: .build-linux-tracer
+  needs:
+    - job: check-linux-ci-images-x64
+      artifacts: false
   tags: ["docker-in-docker:amd64"]
   variables:
-    MANAGED_BASE_IMAGE: debian
-    MANAGED_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    NATIVE_BASE_IMAGE: centos7
-    NATIVE_DOTNET_SDK_VERSION: "7.0.306"
-    RUN_NATIVE_TESTS: "true"
+    BASE_IMAGE: ubuntu
 
 build-linux-tracer-x64-musl:
   extends: .build-linux-tracer
+  needs:
+    - job: check-linux-ci-images-x64
+      artifacts: false
   tags: ["docker-in-docker:amd64"]
   variables:
-    MANAGED_BASE_IMAGE: alpine
-    MANAGED_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    NATIVE_BASE_IMAGE: alpine
-    NATIVE_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    RUN_NATIVE_TESTS: "true"
+    BASE_IMAGE: alpine
 
 build-linux-tracer-arm64:
   extends: .build-linux-tracer
+  needs:
+    - job: check-linux-ci-images-arm64
+      artifacts: false
   tags: ["docker-in-docker:arm64"]
   variables:
-    MANAGED_BASE_IMAGE: debian
-    MANAGED_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    NATIVE_BASE_IMAGE: debian
-    NATIVE_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    RUN_NATIVE_TESTS: "false"
+    BASE_IMAGE: ubuntu
 
 build-linux-tracer-arm64-musl:
   extends: .build-linux-tracer
+  needs:
+    - job: check-linux-ci-images-arm64
+      artifacts: false
   tags: ["docker-in-docker:arm64"]
   variables:
-    MANAGED_BASE_IMAGE: alpine
-    MANAGED_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    NATIVE_BASE_IMAGE: alpine
-    NATIVE_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    RUN_NATIVE_TESTS: "false"
+    BASE_IMAGE: alpine
 
 .build-linux-profiler:
   except:
     variables:
       - $DEPLOY_TO_REL_ENV == "true"
       - $CI_COMMIT_TAG
+  extends: .linux-docker
   stage: build
-  image: 486234852809.dkr.ecr.us-east-1.amazonaws.com/docker:27.3.1
   timeout: 90m
-  needs: []
-  variables:
-    DOCKER_BUILDKIT: "1"
   script:
     - |
       set -eu
 
-      native_image="dd-trace-dotnet/${NATIVE_BASE_IMAGE}-profiler-builder:${CI_JOB_ID}"
-      validation_image="dd-trace-dotnet/${VALIDATION_BASE_IMAGE}-profiler-validator:${CI_JOB_ID}"
+      . .gitlab/linux-ci-images.sh
+      resolve_linux_ci_images
+      build_image=$(prepare_linux_ci_image "$BASE_IMAGE" builder)
 
-      echo "Building ${NATIVE_BASE_IMAGE} .NET ${NATIVE_DOTNET_SDK_VERSION} profiler builder image"
-      docker build \
-        --build-arg "DOTNETSDK_VERSION=${NATIVE_DOTNET_SDK_VERSION}" \
-        --tag "$native_image" \
-        --target builder \
-        --file "tracer/build/_build/docker/${NATIVE_BASE_IMAGE}.dockerfile" \
-        tracer/build/_build
+      . .gitlab/run-nuke-linux.sh
 
-      if [ "$NATIVE_BASE_IMAGE" = "$VALIDATION_BASE_IMAGE" ] && [ "$NATIVE_DOTNET_SDK_VERSION" = "$VALIDATION_DOTNET_SDK_VERSION" ]; then
-        validation_image="$native_image"
-      else
-        echo "Building ${VALIDATION_BASE_IMAGE} .NET ${VALIDATION_DOTNET_SDK_VERSION} profiler validation image"
-        docker build \
-          --build-arg "DOTNETSDK_VERSION=${VALIDATION_DOTNET_SDK_VERSION}" \
-          --tag "$validation_image" \
-          --target builder \
-          --file "tracer/build/_build/docker/${VALIDATION_BASE_IMAGE}.dockerfile" \
-          tracer/build/_build
-      fi
-
-      run_nuke() {
-        image="$1"
-        shift
-
-        docker run --rm \
-          --cap-add=SYS_PTRACE \
-          --mount "type=bind,source=${CI_PROJECT_DIR},target=/project" \
-          --env NugetPackageDirectory=/project/packages \
-          --env artifacts=/project/artifacts/output \
-          --env CI=true \
-          --env CI_JOB_ID \
-          --env CI_PROJECT_NAME \
-          --env CI_JOB_NAME_SLUG \
-          --env CI_COMMIT_SHA \
-          --env CI_COMMIT_BRANCH \
-          --env DD_LOGGER_DD_API_KEY \
-          --env NUKE_TELEMETRY_OPTOUT=1 \
-          --env NUGET_ENABLE_EXPERIMENTAL_HTTP_RETRY=true \
-          "$image" \
-          dotnet /build/bin/Debug/_build.dll "$@"
-      }
-
-      if [ "$RUN_NATIVE_TESTS" = "true" ]; then
-        run_nuke "$native_image" \
-          Clean BuildProfilerHome CompileNativeWrapper \
-          CompileProfilerNativeTests RunProfilerNativeTests \
-          CompileNativeWrapperNativeTests RunNativeWrapperNativeTests \
-          CompileNativeLoaderNativeTests RunNativeLoaderNativeTests
-      else
-        run_nuke "$native_image" Clean BuildProfilerHome
-      fi
-      run_nuke "$validation_image" ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility
+      run_nuke "$build_image" \
+        Clean BuildProfilerHome CompileNativeWrapper \
+        CompileProfilerNativeTests RunProfilerNativeTests \
+        CompileNativeWrapperNativeTests RunNativeWrapperNativeTests \
+        CompileNativeLoaderNativeTests RunNativeLoaderNativeTests \
+        ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility
   artifacts:
     when: always
     expire_in: 2 weeks
@@ -410,157 +387,99 @@ build-linux-tracer-arm64-musl:
       - artifacts/native-symbols
       - artifacts/build_data/logs
       - artifacts/build_data/dumps
+      - artifacts/build_data/tests
       - profiler/build_data/tests
     reports:
       junit:
+        - artifacts/build_data/tests/*.xml
         - profiler/build_data/tests/*.xml
 
 build-linux-profiler-x64:
   extends: .build-linux-profiler
+  needs:
+    - job: check-linux-ci-images-x64
+      artifacts: false
   tags: ["docker-in-docker:amd64"]
   variables:
-    NATIVE_BASE_IMAGE: centos7
-    NATIVE_DOTNET_SDK_VERSION: "7.0.306"
-    VALIDATION_BASE_IMAGE: debian
-    VALIDATION_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    RUN_NATIVE_TESTS: "true"
+    BASE_IMAGE: ubuntu
 
 build-linux-profiler-x64-musl:
   extends: .build-linux-profiler
+  needs:
+    - job: check-linux-ci-images-x64
+      artifacts: false
   tags: ["docker-in-docker:amd64"]
   variables:
-    NATIVE_BASE_IMAGE: alpine
-    NATIVE_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    VALIDATION_BASE_IMAGE: alpine
-    VALIDATION_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    RUN_NATIVE_TESTS: "true"
+    BASE_IMAGE: alpine
 
 build-linux-profiler-arm64:
   extends: .build-linux-profiler
+  needs:
+    - job: check-linux-ci-images-arm64
+      artifacts: false
   tags: ["docker-in-docker:arm64"]
   variables:
-    NATIVE_BASE_IMAGE: debian
-    NATIVE_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    VALIDATION_BASE_IMAGE: debian
-    VALIDATION_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    RUN_NATIVE_TESTS: "false"
+    BASE_IMAGE: ubuntu
 
 build-linux-profiler-arm64-musl:
   extends: .build-linux-profiler
+  needs:
+    - job: check-linux-ci-images-arm64
+      artifacts: false
   tags: ["docker-in-docker:arm64"]
   variables:
-    NATIVE_BASE_IMAGE: alpine
-    NATIVE_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    VALIDATION_BASE_IMAGE: alpine
-    VALIDATION_DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
-    RUN_NATIVE_TESTS: "false"
+    BASE_IMAGE: alpine
+
+.build-linux-universal:
+  except:
+    variables:
+      - $DEPLOY_TO_REL_ENV == "true"
+      - $CI_COMMIT_TAG
+  extends: .linux-docker
+  stage: build
+  timeout: 60m
+  script:
+    - |
+      set -eu
+
+      . .gitlab/linux-ci-images.sh
+      resolve_linux_ci_images
+      universal_image=$(prepare_linux_ci_image universal builder)
+
+      . .gitlab/run-nuke-linux.sh
+      run_nuke "$universal_image" \
+        Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    paths:
+      - artifacts/monitoring-home/linux-musl-${UNIVERSAL_ARCHITECTURE}
+      - artifacts/native-symbols/linux-musl-${UNIVERSAL_ARCHITECTURE}
+      - artifacts/build_data/logs
+      - artifacts/build_data/dumps
 
 build-linux-universal-x64:
-  except:
-    variables:
-      - $DEPLOY_TO_REL_ENV == "true"
-      - $CI_COMMIT_TAG
-  stage: build
-  image: 486234852809.dkr.ecr.us-east-1.amazonaws.com/docker:27.3.1
+  extends: .build-linux-universal
+  needs:
+    - job: check-linux-ci-images-x64
+      artifacts: false
   tags: ["docker-in-docker:amd64"]
-  timeout: 60m
-  needs: []
   variables:
-    DOCKER_BUILDKIT: "1"
-    UNIVERSAL_DOTNET_SDK_VERSION: "7.0.306"
-  script:
-    - |
-      set -eu
-
-      universal_image="dd-trace-dotnet/universal-builder:${CI_JOB_ID}"
-      echo "Building universal .NET ${UNIVERSAL_DOTNET_SDK_VERSION} builder image"
-      docker build \
-        --build-arg "DOTNETSDK_VERSION=${UNIVERSAL_DOTNET_SDK_VERSION}" \
-        --tag "$universal_image" \
-        --target builder \
-        --file tracer/build/_build/docker/universal.dockerfile \
-        tracer/build/_build
-
-      docker run --rm \
-        --cap-add=SYS_PTRACE \
-        --mount "type=bind,source=${CI_PROJECT_DIR},target=/project" \
-        --env NugetPackageDirectory=/project/packages \
-        --env artifacts=/project/artifacts/output \
-        --env CI=true \
-        --env CI_JOB_ID \
-        --env CI_PROJECT_NAME \
-        --env CI_JOB_NAME_SLUG \
-        --env CI_COMMIT_SHA \
-        --env CI_COMMIT_BRANCH \
-        --env NUKE_TELEMETRY_OPTOUT=1 \
-        --env NUGET_ENABLE_EXPERIMENTAL_HTTP_RETRY=true \
-        "$universal_image" \
-        dotnet /build/bin/Debug/_build.dll \
-        Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux
-  artifacts:
-    when: always
-    expire_in: 2 weeks
-    paths:
-      - artifacts/monitoring-home/linux-musl-x64
-      - artifacts/native-symbols/linux-musl-x64
-      - artifacts/build_data/logs
-      - artifacts/build_data/dumps
+    UNIVERSAL_ARCHITECTURE: x64
 
 build-linux-universal-arm64:
-  except:
-    variables:
-      - $DEPLOY_TO_REL_ENV == "true"
-      - $CI_COMMIT_TAG
-  stage: build
-  image: 486234852809.dkr.ecr.us-east-1.amazonaws.com/docker:27.3.1
+  extends: .build-linux-universal
+  needs:
+    - job: check-linux-ci-images-arm64
+      artifacts: false
   tags: ["docker-in-docker:arm64"]
-  timeout: 60m
-  needs: []
   variables:
-    DOCKER_BUILDKIT: "1"
-    UNIVERSAL_DOTNET_SDK_VERSION: "7.0.306"
-  script:
-    - |
-      set -eu
-
-      universal_image="dd-trace-dotnet/universal-arm64-builder:${CI_JOB_ID}"
-      echo "Building ARM64 universal .NET ${UNIVERSAL_DOTNET_SDK_VERSION} builder image"
-      docker build \
-        --build-arg "DOTNETSDK_VERSION=${UNIVERSAL_DOTNET_SDK_VERSION}" \
-        --tag "$universal_image" \
-        --target builder \
-        --file tracer/build/_build/docker/universal.dockerfile \
-        tracer/build/_build
-
-      docker run --rm \
-        --cap-add=SYS_PTRACE \
-        --mount "type=bind,source=${CI_PROJECT_DIR},target=/project" \
-        --env NugetPackageDirectory=/project/packages \
-        --env artifacts=/project/artifacts/output \
-        --env CI=true \
-        --env CI_JOB_ID \
-        --env CI_PROJECT_NAME \
-        --env CI_JOB_NAME_SLUG \
-        --env CI_COMMIT_SHA \
-        --env CI_COMMIT_BRANCH \
-        --env NUKE_TELEMETRY_OPTOUT=1 \
-        --env NUGET_ENABLE_EXPERIMENTAL_HTTP_RETRY=true \
-        "$universal_image" \
-        dotnet /build/bin/Debug/_build.dll \
-        Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux
-  artifacts:
-    when: always
-    expire_in: 2 weeks
-    paths:
-      - artifacts/monitoring-home/linux-musl-arm64
-      - artifacts/native-symbols/linux-musl-arm64
-      - artifacts/build_data/logs
-      - artifacts/build_data/dumps
+    UNIVERSAL_ARCHITECTURE: arm64
 
 .macos-amd64:
   tags: ["macos:sonoma-amd64"]
   variables:
-    DOTNET_SDK_VERSION: "11.0.100-rc.2.26504.105"
+    DOTNET_SDK_VERSION: "11.0.100"
     DOTNET_CLI_HOME: "$CI_PROJECT_DIR/.dotnet_cli_home"
     NUGET_PACKAGES: "$CI_PROJECT_DIR/packages"
     NUGET_ENABLE_EXPERIMENTAL_HTTP_RETRY: "true"
@@ -622,6 +541,9 @@ build:
       - $DEPLOY_TO_REL_ENV == "true"
       - $CI_COMMIT_TAG # We don't need to build/publish when building a release tag
   stage: build
+  needs:
+    - job: check-windows-ci-image
+      artifacts: false
   timeout: 2h
   tags: ["windows-v2:2022"]
   hooks:
@@ -631,20 +553,8 @@ build:
     - if (Test-Path build-out) { remove-item -recurse -force build-out }
     - if (Test-Path artifacts-out) { remove-item -recurse -force artifacts-out }
     - |
-      $hash = & tracer/build/_build/docker/gitlab/compute-image-hash.ps1
-      if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{12}$') {
-        throw "compute-image-hash.ps1 did not produce a valid hash (exit=$LASTEXITCODE, output='$hash')"
-      }
-      $env:WINDOWS_BUILD_IMAGE = "${env:WINDOWS_BUILD_IMAGE_BASE}:${hash}"
+      $env:WINDOWS_BUILD_IMAGE = & .gitlab/get-windows-build-image.ps1
       Write-Output "Expected Windows build image: $env:WINDOWS_BUILD_IMAGE"
-
-      docker manifest inspect $env:WINDOWS_BUILD_IMAGE
-      if ($LASTEXITCODE -ne 0) {
-        Write-Host "ERROR: Windows build image not found at $env:WINDOWS_BUILD_IMAGE."
-        Write-Host "The Dockerfile or install scripts under tracer/build/_build/docker/gitlab/ have changed."
-        Write-Host "Check the 'build-windows-ci-image' job in this pipeline and retry it before retrying this job."
-        exit 1
-      }
     - |
       try {
         $computerSystem = Get-CimInstance Win32_ComputerSystem
@@ -707,21 +617,14 @@ build:
       }
 
       # Enable MSVC /MP, capped at the runner's logical processor count.
-      docker run --name $containerName --rm -m 20480M `
-        -v "$(Get-Location):c:\mnt" `
-        -e CI_JOB_ID=${CI_JOB_ID} `
-        -e ENABLE_MULTIPROCESSOR_COMPILATION=true `
-        -e CL_MPCount=16 `
-        -e WINDOWS_BUILDER=true `
-        -e AWS_NETWORKING=true `
-        -e SIGN_WINDOWS=true `
-        -e NUGET_CERT_REVOCATION_MODE=offline `
-        -e CI_IDENTITIES_GITLAB_ID_TOKEN `
-        -e CI_PROJECT_NAME `
-        -e CI_JOB_NAME_SLUG `
-        $env:WINDOWS_BUILD_IMAGE `
-        Info Clean BuildTracerHome BuildProfilerHome BuildNativeLoader BuildDdDotnet PublishOpenTelemetryStartupHook `
-        --NugetPackageDirectory c:\mnt\packages
+      & .gitlab/run-windows-container.ps1 -Image $env:WINDOWS_BUILD_IMAGE `
+        -ContainerName $containerName -MemoryLimitBytes $containerMemoryLimit -Environment @(
+          'ENABLE_MULTIPROCESSOR_COMPILATION=true', 'CL_MPCount=16',
+          'SIGN_WINDOWS=true', 'CI_IDENTITIES_GITLAB_ID_TOKEN'
+        ) -Command @(
+          'Info', 'Clean', 'BuildTracerHome', 'BuildProfilerHome', 'BuildNativeLoader', 'BuildDdDotnet',
+          'PublishOpenTelemetryStartupHook', 'BuildManagedUnitTests', '--NugetPackageDirectory', 'c:\mnt\packages'
+        )
       $buildExitCode = $LASTEXITCODE
 
       Wait-Job $statsJob -Timeout 15 | Out-Null
@@ -740,7 +643,7 @@ build:
       # Azure pipeline's build-then-test flow in a shared working directory.
       docker run --rm -m 20480M `
         -v "$(Get-Location):c:\mnt" `
-        -e CI_JOB_ID=${CI_JOB_ID} `
+        -e CI_JOB_ID `
         -e ENABLE_MULTIPROCESSOR_COMPILATION=true `
         -e CL_MPCount=16 `
         -e WINDOWS_BUILDER=true `
@@ -763,7 +666,7 @@ build:
       # produced from the successfully tested build state.
       docker run --rm -m 20480M `
         -v "$(Get-Location):c:\mnt" `
-        -e CI_JOB_ID=${CI_JOB_ID} `
+        -e CI_JOB_ID `
         -e ENABLE_MULTIPROCESSOR_COMPILATION=true `
         -e CL_MPCount=16 `
         -e WINDOWS_BUILDER=true `
@@ -789,16 +692,18 @@ build:
     expire_in: 2 weeks
     paths:
     - artifacts-out
-    # Inputs consumed by the parallel managed unit-test jobs. Each job restores its
-    # own MSBuild obj files and builds only its requested test target framework.
+    # Managed unit-test binaries are executed directly by consumers.
     - artifacts/bin
     - artifacts/monitoring-home
-    # `dotnet build --no-dependencies` resolves project references through these
-    # intermediate reference assemblies, not through the final binaries above.
+    # Integration consumers still build against the intermediate reference assemblies.
     - artifacts/obj/**/ref/**/*
     - artifacts/obj/**/refint/**/*
     # The dd_dotnet tests also copy the producer-built executable host.
     - artifacts/obj/Datadog.Trace.Tools.dd_dotnet/**/apphost.exe
+    - packages/microsoft.netframework.referenceassemblies.net472/1.0.2
+    - packages/netstandard.library/2.0.3
+    - packages/microsoft.netcore.platforms/1.1.0
+    - packages/microsoft.netcore.app.ref/3.1.0
     - artifacts/build_data/tests
     - artifacts/build_data/dumps
     - profiler/build_data/tests
@@ -811,6 +716,9 @@ build:
       aud: ci-identities
 
 .windows-sample-build:
+  needs:
+    - job: check-windows-ci-image
+      artifacts: false
   except:
     variables:
       - $DEPLOY_TO_REL_ENV == "true"
@@ -823,12 +731,7 @@ build:
       - git config --system core.longpaths true
   before_script:
     - |
-      $hash = & tracer/build/_build/docker/gitlab/compute-image-hash.ps1
-      if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{12}$') {
-        throw "compute-image-hash.ps1 did not produce a valid hash (exit=$LASTEXITCODE, output='$hash')"
-      }
-
-      $env:WINDOWS_BUILD_IMAGE = "${env:WINDOWS_BUILD_IMAGE_BASE}:${hash}"
+      $env:WINDOWS_BUILD_IMAGE = & .gitlab/get-windows-build-image.ps1
       docker manifest inspect $env:WINDOWS_BUILD_IMAGE
       if ($LASTEXITCODE -ne 0) {
         throw "Windows build image not found at $env:WINDOWS_BUILD_IMAGE"
@@ -841,7 +744,7 @@ build-samples-standalone:
       $sampleName = $env:IntegrationTestSampleName
       docker run --rm -m 20480M `
         -v "$(Get-Location):c:\mnt" `
-        -e CI_JOB_ID=${CI_JOB_ID} `
+        -e CI_JOB_ID `
         -e CI=true `
         -e CI_PROJECT_NAME `
         -e CI_JOB_NAME_SLUG `
@@ -888,6 +791,7 @@ unit-tests-windows:
     strategy: depend
   variables:
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
+    SHADOW_WINDOWS_BUILD_IMAGE_BASE: $WINDOWS_BUILD_IMAGE_BASE
 
 integration-tests-windows:
   except:
@@ -909,6 +813,7 @@ integration-tests-windows:
     strategy: depend
   variables:
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
+    SHADOW_WINDOWS_BUILD_IMAGE_BASE: $WINDOWS_BUILD_IMAGE_BASE
 
 unit-tests-linux-x64:
   except:
@@ -930,6 +835,7 @@ unit-tests-linux-x64:
     strategy: depend
   variables:
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
+    SHADOW_LINUX_CI_IMAGE_BASE: $LINUX_CI_IMAGE_BASE
 
 integration-tests-linux-x64:
   except:
@@ -959,6 +865,8 @@ integration-tests-linux-x64:
     strategy: depend
   variables:
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
+    SHADOW_LINUX_CI_IMAGE_BASE: $LINUX_CI_IMAGE_BASE
+    SHADOW_WINDOWS_BUILD_IMAGE_BASE: $WINDOWS_BUILD_IMAGE_BASE
 
 integration-tests-linux-arm64:
   except:
@@ -988,6 +896,8 @@ integration-tests-linux-arm64:
     strategy: depend
   variables:
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
+    SHADOW_LINUX_CI_IMAGE_BASE: $LINUX_CI_IMAGE_BASE
+    SHADOW_WINDOWS_BUILD_IMAGE_BASE: $WINDOWS_BUILD_IMAGE_BASE
 
 unit-tests-linux-arm64:
   except:
@@ -1009,6 +919,7 @@ unit-tests-linux-arm64:
     strategy: depend
   variables:
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
+    SHADOW_LINUX_CI_IMAGE_BASE: $LINUX_CI_IMAGE_BASE
 
 unit-tests-macos-amd64:
   except:
@@ -1129,7 +1040,7 @@ sign-nuget-packages:
       when: never      # We don't need to build/publish when building a release tag
     - when: on_success
   needs:
-    - job: build-windows-ci-image
+    - job: check-windows-ci-image
       artifacts: false
     - job: build
       optional: true
@@ -1142,28 +1053,15 @@ sign-nuget-packages:
   script:
     - if (Test-Path signed-out) { remove-item -recurse -force signed-out }
     - |
-      $hash = & tracer/build/_build/docker/gitlab/compute-image-hash.ps1
-      if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{12}$') {
-        throw "compute-image-hash.ps1 did not produce a valid hash (exit=$LASTEXITCODE, output='$hash')"
-      }
-      $env:WINDOWS_BUILD_IMAGE = "${env:WINDOWS_BUILD_IMAGE_BASE}:${hash}"
+      $env:WINDOWS_BUILD_IMAGE = & .gitlab/get-windows-build-image.ps1
     - |
       New-Item -ItemType Directory -Force -Path "build-out\$env:CI_JOB_ID\nuget" | Out-Null
       New-Item -ItemType Directory -Force -Path "build-out\$env:CI_JOB_ID\packages-to-sign" | Out-Null
       Copy-Item packages-to-sign\*.nupkg "build-out\$env:CI_JOB_ID\packages-to-sign\" -Force
     - |
-      docker run --rm `
-        -v "$(Get-Location):c:\mnt" `
-        -e CI_JOB_ID=$env:CI_JOB_ID `
-        -e WINDOWS_BUILDER=true `
-        -e AWS_NETWORKING=true `
-        -e SIGN_WINDOWS=true `
-        -e NUGET_CERT_REVOCATION_MODE=offline `
-        -e CI_IDENTITIES_GITLAB_ID_TOKEN `
-        -e CI_PROJECT_NAME `
-        -e CI_JOB_NAME_SLUG `
-        $env:WINDOWS_BUILD_IMAGE `
-        SignNuGetPackageContents
+      & .gitlab/run-windows-container.ps1 -Image $env:WINDOWS_BUILD_IMAGE `
+        -Environment @('SIGN_WINDOWS=true', 'CI_IDENTITIES_GITLAB_ID_TOKEN') `
+        -Command @('SignNuGetPackageContents')
       if ($LASTEXITCODE -ne 0) {
         throw "Docker sign-nuget-packages container exited with code $LASTEXITCODE"
       }

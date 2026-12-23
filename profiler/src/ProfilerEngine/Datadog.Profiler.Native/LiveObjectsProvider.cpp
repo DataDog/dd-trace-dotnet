@@ -147,6 +147,13 @@ std::unique_ptr<SamplesEnumerator> LiveObjectsProvider::GetSamples()
 
 void LiveObjectsProvider::OnAllocation(RawAllocationSample& rawSample)
 {
+    // The CLR sends an address of 0 for a sampled allocation that failed, just before it throws an OutOfMemoryException:
+    // there is no object to track.
+    if (rawSample.Address == 0)
+    {
+        return;
+    }
+
     std::lock_guard<std::mutex> lock(_liveObjectsLock);
 
     // Limit the number of handle to create until the next GC

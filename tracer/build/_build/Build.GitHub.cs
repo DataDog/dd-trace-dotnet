@@ -304,14 +304,28 @@ partial class Build
                 name: GitHubRepositoryName,
                 number: prNumber.Value);
 
-            if (!pr.Labels.Any())
+            // Labels added automatically by AI tooling, or which only control workflows,
+            // don't describe the PR, so they don't count as "real" labels
+            var ignoredLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
-                Logger.Error("::error::This PR has no labels. Please add at least one label to the PR.");
+                "AI Generated",
+                "Bits AI",
+                "skip-ci",
+                "status:work-in-progress",
+                "status:do-not-merge",
+                "docker_image_artifacts",
+            };
+            var validLabels = pr.Labels.Where(l => !ignoredLabels.Contains(l.Name)).ToList();
+
+            if (validLabels.Count == 0)
+            {
+                var ignored = string.Join(", ", ignoredLabels.Select(l => $"'{l}'"));
+                Logger.Error($"::error::This PR has no labels (excluding {ignored}). Please add at least one label to the PR.");
                 throw new Exception("PR validation failed: No labels found");
             }
 
-            var labelNames = string.Join(", ", pr.Labels.Select(l => l.Name));
-            Logger.Information($"✅ PR has {pr.Labels.Count} label(s): {labelNames}");
+            var labelNames = string.Join(", ", validLabels.Select(l => l.Name));
+            Logger.Information($"✅ PR has {validLabels.Count} label(s): {labelNames}");
             Console.WriteLine("PR label validation passed!");
         });
 
@@ -665,16 +679,19 @@ partial class Build
             static (string category, Issue issue) CategorizeIssue(Issue issue)
             {
                 var fixIssues = new[] { "type:bug", "type:regression", "type:cleanup" };
-                var areaLabelToComponentMap = new Dictionary<string, string>() {
-                    { "area:tracer", tracer },
-                    { "area:ci-visibility", ciVisibility },
-                    { "area:asm", appSecMonitoring },
-                    { "asm-iast", appSecMonitoring },
-                    { "area:profiler", profiler },
-                    { "area:debugger", debugger },
-                    { "area:serverless", serverless },
-                    { "area:ffe", featureFlags },
-                    { "area:data-streams-monitoring", dsm },
+                // Checked in order, so the first match wins. FFE PRs are also labelled
+                // area:tracer (they live in Datadog.Trace), so FFE must come first
+                var areaLabelToComponentMap = new (string Label, string Component)[] {
+                    ("area:ffe", featureFlags),
+                    ("feature_flags", featureFlags),
+                    ("area:tracer", tracer),
+                    ("area:ci-visibility", ciVisibility),
+                    ("area:asm", appSecMonitoring),
+                    ("area:asm-iast", appSecMonitoring),
+                    ("area:profiler", profiler),
+                    ("area:debugger", debugger),
+                    ("area:serverless", serverless),
+                    ("area:data-streams-monitoring", dsm),
                 };
 
                 var buildAndTestIssues = new []

@@ -2,8 +2,6 @@
 
 set -eu
 
-base_tester_image="dd-trace-dotnet/${BASE_IMAGE}-integration-base:${CI_JOB_ID}"
-tester_image="dd-trace-dotnet/${BASE_IMAGE}-tester:${DOTNET_SDK_VERSION}"
 include_minor_package_versions=false
 include_all_test_frameworks=true
 test_suite="${TEST_SUITE:-integration}"
@@ -41,20 +39,9 @@ if [ "$ARTIFACT_SUFFIX" != "$universal_artifact_suffix" ]; then
   cp -a "artifacts/monitoring-home/${universal_artifact_suffix}/." "artifacts/monitoring-home/${ARTIFACT_SUFFIX}/"
 fi
 
-echo "Building ${BASE_IMAGE} integration-test image for ${FRAMEWORK}"
-docker build \
-  --build-arg "DOTNETSDK_VERSION=${DOTNET_SDK_VERSION}" \
-  --tag "$base_tester_image" \
-  --target tester \
-  --file "tracer/build/_build/docker/${BASE_IMAGE}.dockerfile" \
-  tracer/build/_build
-
-echo "Adding Datadog CA certificates to the integration-test image"
-docker build \
-  --build-arg "TESTER_IMAGE=${base_tester_image}" \
-  --tag "$tester_image" \
-  --file .gitlab/linux-unit-tests.dockerfile \
-  .gitlab
+. .gitlab/linux-ci-images.sh
+resolve_linux_ci_images
+tester_image=$(prepare_linux_ci_image "$BASE_IMAGE" tester)
 
 if [ -z "${DD_LOGGER_DD_API_KEY:-}" ]; then
   if [ -z "${DD_STS_OIDC_TOKEN:-}" ]; then

@@ -8,7 +8,7 @@
 # The ASP.NET image is the .NET Framework runtime image with IIS enabled. The
 # GitLab build image also runs the full-IIS integration-test slice, matching
 # the IIS role available on Azure's Windows test workers.
-ARG BASE_IMAGE=mcr.microsoft.com/dotnet/framework/aspnet:4.8-windowsservercore-ltsc2022
+ARG BASE_IMAGE=mcr.microsoft.com/dotnet/framework/aspnet:4.8.1-windowsservercore-ltsc2022
 FROM ${BASE_IMAGE}
 SHELL ["powershell", "-Command", "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue';"]
 
@@ -16,9 +16,9 @@ USER ContainerAdministrator
 
 # VS Build tool link found from https://learn.microsoft.com/en-gb/visualstudio/releases/2026/release-history#release-dates-and-build-numbers
 # You can grab the SHA for the downloaded file using (Get-FileHash -Algorithm SHA256 $out).Hash
-ENV VSBUILDTOOLS_VERSION="18.10.12210.168" \
-    VSBUILDTOOLS_SHA256="160F5E9C319E3408867CAE9DE83F5D8803BDF7C34FCC8463E8FC28286E49D99E" \
-    VSBUILDTOOLS_DOWNLOAD_URL="https://download.visualstudio.microsoft.com/download/pr/7437128c-6580-48ab-9c69-f7452be2ee7f/160f5e9c319e3408867cae9de83f5d8803bdf7c34fcc8463e8fc28286e49d99e/vs_BuildTools.exe" \
+ENV VSBUILDTOOLS_VERSION="18.12.12405.243" \
+    VSBUILDTOOLS_SHA256="5E7C32E82C89B3D69A2C818F3B06679909729B05E94609E3367BBB554D627F55" \
+    VSBUILDTOOLS_DOWNLOAD_URL="https://download.visualstudio.microsoft.com/download/pr/4aa37a90-1dc9-4507-9e7b-49134341b6c4/5e7c32e82c89b3d69a2c818f3b06679909729b05e94609e3367bbb554d627f55/vs_BuildTools.exe" \
     VSBUILDTOOLS_INSTALL_ROOT="c:\devtools\vstudio"
 
 # Install VS
@@ -80,9 +80,9 @@ RUN powershell -Command .\install_wix.ps1 -Version $ENV:WIX_VERSION -Sha256 $ENV
 
 # Install .NET 11
 # To find these links, visit https://dotnet.microsoft.com/en-us/download, click the Windows, x64 installer, and grab the download url + SHA512 hash
-ENV DOTNET_VERSION="11.0.100-rc.2.26504.105" \
-    DOTNET_DOWNLOAD_URL="https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100-rc.2.26504.105/dotnet-sdk-11.0.100-rc.2.26504.105-win-x64.exe" \
-    DOTNET_SHA512="7c344bfb36a7200eea7a4a606c3e3303f9b733260b78d944625c68a9187cb2a1a369f752593f35d95ba39be742f399ddfd1eb34f66b5a9d295602f3c813e09a4"
+ENV DOTNET_VERSION="11.0.100" \
+    DOTNET_DOWNLOAD_URL="https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.100/dotnet-sdk-11.0.100-win-x64.exe" \
+    DOTNET_SHA512="9777f9c9b8ea136a3aa5284f6bd33b0f1b3133fbc96d05d5c725683ccc101bc2fb2830c4182e199ec236c61a5e703a77b05770dcf3c881552ef77c7ada0584ff"
 
 COPY install_dotnet.ps1 .
 RUN powershell -Command .\install_dotnet.ps1  -Version $ENV:DOTNET_VERSION -Sha512 $ENV:DOTNET_SHA512 $ENV:DOTNET_DOWNLOAD_URL
@@ -109,6 +109,30 @@ ENV VCPKG_VERSION="2024.11.16" \
 
 COPY install_vcpkg.ps1 .
 RUN powershell -Command .\install_vcpkg.ps1 -Version $ENV:VCPKG_VERSION -InstallRoot $ENV:VCPKG_ROOT
+
+# Container configuration and x64 runtimes shared by build and test jobs.
+# .NET Framework 4.8 comes from the base image; .NET 11 comes from the SDK above.
+RUN New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -PropertyType DWord -Value 1 -Force | Out-Null
+# Resolve runtime patches only during image publication, as in the Linux test images.
+RUN Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri 'https://raw.githubusercontent.com/dotnet/install-scripts/2bdc7f2c6e00d60be57f552b8a8aab71512dbcb2/src/dotnet-install.ps1' -OutFile dotnet-install.ps1; \
+    $channels = @('3.0', '3.1', '5.0', '6.0', '7.0', '8.0', '9.0', '10.0'); \
+    $dotnetRoot = Join-Path $env:ProgramFiles 'dotnet'; \
+    foreach ($channel in $channels) { \
+        foreach ($runtime in @('dotnet', 'aspnetcore')) { \
+            powershell -NoProfile -ExecutionPolicy Bypass -File .\dotnet-install.ps1 -Runtime $runtime -Channel $channel -Architecture x64 -InstallDir $dotnetRoot -NoPath -SkipNonVersionedFiles -DownloadTimeout 120; \
+            if ($LASTEXITCODE -ne 0) { throw ('Installing {0} {1} runtime failed ({2})' -f $runtime, $channel, $LASTEXITCODE) }; \
+        }; \
+    }; \
+    $installedRuntimes = & (Join-Path $dotnetRoot 'dotnet.exe') --list-runtimes; \
+    if ($LASTEXITCODE -ne 0) { throw 'Could not list installed .NET runtimes' }; \
+    foreach ($channel in $channels) { \
+        foreach ($sharedFramework in @('Microsoft.NETCore.App', 'Microsoft.AspNetCore.App')) { \
+            $runtimePattern = '^' + [regex]::Escape($sharedFramework) + ' ' + [regex]::Escape($channel) + '\.'; \
+            if (-not ($installedRuntimes -match $runtimePattern)) { throw ('Missing {0} {1} runtime' -f $sharedFramework, $channel) }; \
+        }; \
+    }; \
+    $installedRuntimes; \
+    Remove-Item -LiteralPath .\dotnet-install.ps1
 
 # Copy everything else
 COPY . .

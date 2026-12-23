@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "generator": "response-signing/generate-v1.py",
+  "files": {
+    "corpus.json": {
+      "sha256": "ab180a3df50b4046cc97b695c1062ae0dc156975dd512987c087335765191972",
+      "response_cases": 96,
+      "accepted": 24,
+      "signing_cases": 12
+    },
+    "isolated-certificate-rules.json": {
+      "sha256": "9d2273e5b9bf940b5dd6a4d9e376853cceafe8a3c4347e761d3e2058a78b0274",
+      "response_cases": 4,
+      "accepted": 1,
+      "signing_cases": 4
+    },
+    "nested-der.json": {
+      "sha256": "978f7494ff59ba49a8f7cdaa2edbed2c8d81b03d0f44a86bafc71c823a9dd540",
+      "response_cases": 2,
+      "accepted": 1,
+      "signing_cases": 2
+    },
+    "subject-der.json": {
+      "sha256": "6dd2616fb9b61794a2bd1511797400902b8403d0887b3845fc096d0a34fb22e6",
+      "response_cases": 2,
+      "accepted": 1,
+      "signing_cases": 2
+    },
+    "near-expiry.json": {
+      "sha256": "bfda185688dafb718f7b0b1c98878a87cd09d64317ec5eb47cf090bd4590e3b1",
+      "response_cases": 6,
+      "accepted": 4,
+      "signing_cases": 6
+    },
+    "extension-profile.json": {
+      "sha256": "0e5d04e6f23810021cf74f2ca84b3dcf036453c2620cfe8171ae7795c160a4ba",
+      "response_cases": 6,
+      "accepted": 2,
+      "signing_cases": 6
+    }
+  }
+}
