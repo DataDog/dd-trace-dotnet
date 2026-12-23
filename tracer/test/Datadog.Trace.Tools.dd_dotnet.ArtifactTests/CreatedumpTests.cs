@@ -4,6 +4,7 @@
 // </copyright>
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -38,6 +39,7 @@ public class CreatedumpTests : ConsoleTestHelper
 #endif
     private const string CrashReportExpectedOutput = "The crash may have been caused by automatic instrumentation";
     private const string CrashReportUnfilteredExpectedOutput = "The crash is not suspicious, but filtering has been disabled";
+    private static readonly string[] ExceptionMarkers = ["CrashMarkerOuter7F31", "CrashMarkerSecondB942", "CrashMarkerInnerC258"];
 
     public CreatedumpTests(ITestOutputHelper output)
         : base(output)
@@ -221,21 +223,16 @@ public class CreatedumpTests : ConsoleTestHelper
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
             helper.StandardOutput.Should().Contain(CrashReportExpectedOutput);
+            helper.ErrorOutput.Should().ContainAll(ExceptionMarkers);
         }
 
         File.Exists(reportFile.Path).Should().BeTrue();
 
-        assertionScope.AddReportable("Report", reportFile.GetContent());
-        var report = JObject.Parse(reportFile.GetContent());
-        report["error"]["is_crash"].Value<bool>().Should().Be(true);
-
-        var metadataTags = (JArray)(report["metadata"]!["tags"]);
-
-        var exception = metadataTags
-                       .Select(t => t.Value<string>())
-                       .FirstOrDefault(t => t.StartsWith("exception:"));
-
-        exception.Should().NotBeNull().And.StartWith("exception:Type: System.BadImageFormatException\nMessage: Expected\nStack Trace:\n");
+        var content = reportFile.GetContent();
+        assertionScope.AddReportable("Report", content);
+        AssertNoExceptionText(content);
+        var report = JObject.Parse(content);
+        AssertManagedCrashReport(report);
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
@@ -245,8 +242,6 @@ public class CreatedumpTests : ConsoleTestHelper
             report["sig_info"]!["si_code"]!.Value<string>().Should().Be("2147483647");
             report["sig_info"]["si_addr"].Should().BeNull();
         }
-
-        report["error"]!["message"].Value<string>().Should().Be("Process was terminated due to an unhandled exception of type 'System.BadImageFormatException'. Message: Expected.");
 
         var osInfo = report["os_info"];
         osInfo.Should().NotBeNull();
@@ -339,6 +334,8 @@ public class CreatedumpTests : ConsoleTestHelper
         File.Exists(reportFile.Path).Should().BeTrue();
         assertionScope.AddReportable("Report", reportFile.GetContent());
         var report = JObject.Parse(reportFile.GetContent());
+        report["metadata"]["tags"].Values<string>().Should().NotContain(tag => tag.StartsWith("exception:"));
+
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
             report["error"]!["message"].Value<string>().Should().Be("Process was terminated with SEGV_MAPERR (SIGSEGV)");
@@ -421,10 +418,25 @@ public class CreatedumpTests : ConsoleTestHelper
         SkipOn.Platform(SkipOn.PlatformValue.MacOs);
         SkipOn.PlatformAndArchitecture(SkipOn.PlatformValue.Windows, SkipOn.ArchitectureValue.X86);
 
+        // The crash report is in the log message. Check the entire upload, including the envelope.
+        var telemetry = new ConcurrentQueue<string>();
+        var errorsIntake = new ConcurrentQueue<string>();
+        ConfigureAgent = agent =>
+        {
+            agent.RequestReceived += (_, args) =>
+            {
+                if (args.Value.PathAndQuery.StartsWith("/" + TelemetryConstants.AgentTelemetryEndpoint, StringComparison.Ordinal))
+                {
+                    telemetry.Enqueue(Encoding.UTF8.GetString(args.Value.ReadStreamBody()));
+                }
+            };
+            agent.EventPlatformProxyPayloadReceived += (_, args) => errorsIntake.Enqueue(args.Value.BodyInJson);
+        };
+
         using var helper = await StartConsoleWithArgs(
                                "crash-datadog",
                                enableProfiler: true,
-                               [LdPreloadConfig]);
+                               [LdPreloadConfig, ("DD_CRASHTRACKING_ERRORS_INTAKE_ENABLED", "true")]);
 
         await helper.Task;
 
@@ -436,6 +448,8 @@ public class CreatedumpTests : ConsoleTestHelper
         {
             helper.StandardOutput.Should().Contain(CrashReportExpectedOutput);
         }
+
+        JObject report = null;
 
         bool IsCrashReport(object payload)
         {
@@ -454,13 +468,23 @@ public class CreatedumpTests : ConsoleTestHelper
                 return false;
             }
 
-            var report = JObject.Parse(log.Logs[0].Message);
-            return report["error"]["threads"] != null;
+            report = JObject.Parse(log.Logs[0].Message);
+            return report["error"]?["threads"] != null;
         }
 
-        var agent = helper.Agent;
+        var result = await helper.Agent.WaitForLatestTelemetryAsync(IsCrashReport);
+        result.Should().NotBeNull();
+        if (result is not null)
+        {
+            AssertManagedCrashReport(report);
+        }
 
-        (await agent.WaitForLatestTelemetryAsync(IsCrashReport)).Should().NotBeNull();
+        telemetry.Should().Contain(body => body.Contains("System.BadImageFormatException"));
+        errorsIntake.Should().Contain(body => body.Contains("System.BadImageFormatException"));
+        foreach (var body in telemetry.Concat(errorsIntake))
+        {
+            AssertNoExceptionText(body);
+        }
     }
 
     [SkippableTheory]
@@ -721,6 +745,26 @@ public class CreatedumpTests : ConsoleTestHelper
         }
     }
 #endif
+
+    private static void AssertNoExceptionText(string payload)
+    {
+        // Check each line separately because JSON escapes newlines.
+        foreach (var marker in ExceptionMarkers)
+        {
+            payload.Should().NotContain(marker);
+        }
+    }
+
+    private static void AssertManagedCrashReport(JObject report)
+    {
+        var error = report["error"];
+        error["is_crash"].Value<bool>().Should().BeTrue();
+        error["message"].Value<string>().Should().Be("Process was terminated due to an unhandled exception of type 'System.BadImageFormatException'.");
+        report["metadata"]["tags"].Values<string>().Where(t => t.StartsWith("exception:"))
+              .Should().Equal("exception:System.BadImageFormatException");
+        error["stack"]["frames"].Select(f => f["function"].Value<string>())
+             .Should().ContainMatch("*!Samples.Console_.Program.DumpCallstackAndThrow");
+    }
 
     private static (string Key, string Value) CrashReportConfig(TemporaryFile reportFile)
     {
