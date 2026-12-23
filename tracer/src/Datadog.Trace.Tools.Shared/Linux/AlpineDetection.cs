@@ -49,7 +49,7 @@ namespace Datadog.Trace.Tools.Shared.Linux
             {
                 if (line.StartsWith("ID=", StringComparison.Ordinal))
                 {
-                    if (GetValue(line, "ID=") == "alpine")
+                    if (GetValue(line, "ID=") is "alpine")
                     {
                         return true;
                     }
@@ -57,12 +57,17 @@ namespace Datadog.Trace.Tools.Shared.Linux
                 else if (line.StartsWith("ID_LIKE=", StringComparison.Ordinal))
                 {
                     // ID_LIKE is a space-separated list of distribution IDs
-                    foreach (var id in GetValue(line, "ID_LIKE=").Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    var ids = GetValue(line, "ID_LIKE=");
+                    while (!ids.IsEmpty)
                     {
-                        if (id == "alpine")
+                        var separator = ids.IndexOf(' ');
+                        var id = separator < 0 ? ids : ids.Slice(0, separator);
+                        if (id is "alpine")
                         {
                             return true;
                         }
+
+                        ids = separator < 0 ? ReadOnlySpan<char>.Empty : ids.Slice(separator + 1);
                     }
                 }
             }
@@ -70,7 +75,7 @@ namespace Datadog.Trace.Tools.Shared.Linux
             return false;
         }
 
-        private static string GetValue(string line, string prefix)
-            => line.Substring(prefix.Length).Trim().Trim('"', '\'');
+        private static ReadOnlySpan<char> GetValue(string line, string prefix)
+            => line.AsSpan(prefix.Length).Trim().Trim("\"'".AsSpan());
     }
 }

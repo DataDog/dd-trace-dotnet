@@ -19,6 +19,7 @@ namespace Datadog.Trace.Tools.dd_dotnet.Tests
         [InlineData("NAME=\"Docker Hardened Images (Alpine)\"\nID=dhi\nID_LIKE=alpine")]
         [InlineData("ID=dhi\nID_LIKE=\"alpine\"")]
         [InlineData("ID=something\nID_LIKE=\"foo alpine bar\"")]
+        [InlineData("ID=something\nID_LIKE=\" foo  alpine \"")]
         public void IsAlpineOsRelease_ReturnsTrue(string osRelease)
         {
             AlpineDetection.IsAlpineOsRelease(osRelease.Split('\n')).Should().BeTrue();
