@@ -436,7 +436,7 @@ public class CreatedumpTests : ConsoleTestHelper
         using var helper = await StartConsoleWithArgs(
                                "crash-datadog",
                                enableProfiler: true,
-                               [LdPreloadConfig]);
+                               [LdPreloadConfig, ("DD_CRASHTRACKING_ERRORS_INTAKE_ENABLED", "true")]);
 
         await helper.Task;
 
