@@ -57,11 +57,16 @@ jobs:
 
       - name: Set SHA
         id: set_sha
+        env:
+          FORCED_COMMIT_ID: ${{ inputs.forced_commit_id }}
         run: |
-          if [ -z "${{ inputs.forced_commit_id }}" ]; then
+          if [ -z "$FORCED_COMMIT_ID" ]; then
               commitsha="${GITHUB_SHA}"
+          elif [[ "$FORCED_COMMIT_ID" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+              commitsha="$FORCED_COMMIT_ID"
           else
-              commitsha="${{ inputs.forced_commit_id }}"
+              echo "::error::forced_commit_id must be a hex commit SHA"
+              exit 1
           fi
           echo "Using sha $commitsha"
           echo "sha=${commitsha}" >> $GITHUB_OUTPUT

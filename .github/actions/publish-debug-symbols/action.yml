@@ -113,21 +113,23 @@ runs:
 
     - name: Create debug symbols directory
       shell: bash
+      env:
+        ARTIFACTS_PATH: ${{ inputs.artifacts_path }}
       run: |
-        linux_artifact=${{inputs.artifacts_path}}/linux-native-symbols.tar.gz
-        if [ ! -f $linux_artifact ]; then
+        linux_artifact="$ARTIFACTS_PATH/linux-native-symbols.tar.gz"
+        if [ ! -f "$linux_artifact" ]; then
           echo "Linux native symbols not found at $linux_artifact"
           exit 1
         fi
 
-        windows_native_symbols=${{inputs.artifacts_path}}/windows-native-symbols.zip
-        if [ ! -f $windows_native_symbols ]; then
+        windows_native_symbols="$ARTIFACTS_PATH/windows-native-symbols.zip"
+        if [ ! -f "$windows_native_symbols" ]; then
           echo "Windows native symbols not found at $windows_native_symbols"
           exit 1
         fi
 
-        windows_tracer_home=${{inputs.artifacts_path}}/windows-tracer-home.zip
-        if [ ! -f $windows_tracer_home ]; then
+        windows_tracer_home="$ARTIFACTS_PATH/windows-tracer-home.zip"
+        if [ ! -f "$windows_tracer_home" ]; then
           echo "Windows tracer home not found at $windows_tracer_home"
           exit 1
         fi
@@ -143,14 +145,14 @@ runs:
         linux_subfolder="$DEBUG_SYMBOLS_DIR/linux"
         mkdir "$linux_subfolder"
         # Extract Linux symbols
-        tar -zxvf $linux_artifact -C "$linux_subfolder"
+        tar -zxvf "$linux_artifact" -C "$linux_subfolder"
 
         windows_subfolder="$DEBUG_SYMBOLS_DIR/windows"
         mkdir "$windows_subfolder"
         # Extract Windows symbols
-        unzip -d "$windows_subfolder" $windows_native_symbols
+        unzip -d "$windows_subfolder" "$windows_native_symbols"
         # Extract Windows tracer home
-        unzip -d "$windows_subfolder" $windows_tracer_home
+        unzip -d "$windows_subfolder" "$windows_tracer_home"
 
         # Remove all directories except the ones containing native symbols
         find "$windows_subfolder" -mindepth 1 -maxdepth 1 -type d \
@@ -164,10 +166,22 @@ runs:
       env:
         BOLD_GREEN: "\e[1;32m"
         RESET: "\e[0m"
+        DD_API_KEY_PREPROD: ${{ steps.wif-preprod.outputs.api_key }}
+        DD_API_KEY_US1: ${{ steps.wif-us1.outputs.api_key }}
+        DD_API_KEY_US3: ${{ steps.wif-us3.outputs.api_key }}
+        DD_API_KEY_US5: ${{ steps.wif-us5.outputs.api_key }}
+        DD_API_KEY_EU1: ${{ steps.wif-eu1.outputs.api_key }}
+        DD_API_KEY_AP1: ${{ steps.wif-ap1.outputs.api_key }}
+        DD_API_KEY_AP2: ${{ steps.wif-ap2.outputs.api_key }}
+        DD_API_KEY_UK1: ${{ steps.wif-uk1.outputs.api_key }}
       run: |
-        for i in "datad0g.com ${{ steps.wif-preprod.outputs.api_key }}" "datadoghq.com ${{ steps.wif-us1.outputs.api_key }}" "us3.datadoghq.com ${{ steps.wif-us3.outputs.api_key }}" "us5.datadoghq.com ${{ steps.wif-us5.outputs.api_key }}" "datadoghq.eu ${{ steps.wif-eu1.outputs.api_key }}" "ap1.datadoghq.com ${{ steps.wif-ap1.outputs.api_key }}" "ap2.datadoghq.com ${{ steps.wif-ap2.outputs.api_key }}" "uk1.datadoghq.com ${{ steps.wif-uk1.outputs.api_key }}"; do
-          site=$(echo $i | cut -d' ' -f1)
-          api_key=$(echo $i | cut -d' ' -f2)
+        for i in "datad0g.com DD_API_KEY_PREPROD" "datadoghq.com DD_API_KEY_US1" "us3.datadoghq.com DD_API_KEY_US3" "us5.datadoghq.com DD_API_KEY_US5" "datadoghq.eu DD_API_KEY_EU1" "ap1.datadoghq.com DD_API_KEY_AP1" "ap2.datadoghq.com DD_API_KEY_AP2" "uk1.datadoghq.com DD_API_KEY_UK1"; do
+          read -r site key_var <<< "$i"
+          api_key="${!key_var}"
+          if [ -z "$api_key" ]; then
+            echo "::error::No Datadog API key was obtained for $site ($key_var)"
+            exit 1
+          fi
           echo -e "${BOLD_GREEN}Pushing symbols to $site${RESET}"
           DATADOG_API_KEY="$api_key" DATADOG_SITE="$site" DD_BETA_COMMANDS_ENABLED=1 datadog-ci elf-symbols upload "$DEBUG_SYMBOLS_DIR/linux"
           DATADOG_API_KEY="$api_key" DATADOG_SITE="$site" DD_BETA_COMMANDS_ENABLED=1 datadog-ci pe-symbols upload "$DEBUG_SYMBOLS_DIR/windows"
