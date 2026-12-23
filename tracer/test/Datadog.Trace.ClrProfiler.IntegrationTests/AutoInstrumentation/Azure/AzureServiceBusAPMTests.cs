@@ -25,7 +25,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Azure
     [Trait("DockerGroup", "2")]
     [Trait("Category", "ArmUnsupported")]
     [UsesVerify]
-    [Collection(AzureMessagingEmulatorTestsCollection.Name)]
+    [Collection(AzureServiceBusCollection.Name)]
     public class AzureServiceBusAPMTests : TracingIntegrationTest
     {
         private readonly AzureServiceBusFixture _serviceBusFixture;

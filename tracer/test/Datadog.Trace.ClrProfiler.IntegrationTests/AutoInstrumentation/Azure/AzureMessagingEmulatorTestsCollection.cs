@@ -8,6 +8,8 @@ using Xunit;
 
 namespace Datadog.Trace.ClrProfiler.IntegrationTests.Azure;
 
+// Only for tests that need both emulators. Tests that need one should use AzureEventHubsCollection,
+// AzureServiceBusCollection, or AzuriteCollection so they don't start (or fail on) the other stack.
 [CollectionDefinition(Name, DisableParallelization = true)]
 public class AzureMessagingEmulatorTestsCollection : ICollectionFixture<AzureEventHubsFixture>, ICollectionFixture<AzureServiceBusFixture>
 {

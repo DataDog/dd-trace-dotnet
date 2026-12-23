@@ -95,6 +95,24 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Helpers
     {
         public const string Name = "LocalStack";
     }
+
+    [CollectionDefinition(Name, DisableParallelization = true)]
+    public class AzuriteCollection : ICollectionFixture<AzuriteFixture>
+    {
+        public const string Name = "Azurite";
+    }
+
+    [CollectionDefinition(Name, DisableParallelization = true)]
+    public class AzureEventHubsCollection : ICollectionFixture<AzureEventHubsFixture>
+    {
+        public const string Name = "AzureEventHubs";
+    }
+
+    [CollectionDefinition(Name, DisableParallelization = true)]
+    public class AzureServiceBusCollection : ICollectionFixture<AzureServiceBusFixture>
+    {
+        public const string Name = "AzureServiceBus";
+    }
 }
 
 #pragma warning restore SA1649 // File name should match first type name

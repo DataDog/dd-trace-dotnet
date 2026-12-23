@@ -14,53 +14,40 @@ using DotNet.Testcontainers.Containers;
 
 namespace Datadog.Trace.TestHelpers.AutoInstrumentation.Containers;
 
-public class AzureEventHubsFixture : ContainerFixture
+/// <summary>
+/// Runs the Event Hubs emulator together with the Azurite instance it stores blobs and metadata in.
+/// </summary>
+public class AzureEventHubsFixture : AzuriteFixture
 {
-    private const int AzuriteBlobPort = 10000;
-    private const int AzuriteQueuePort = 10001;
-    private const int AzuriteTablePort = 10002;
     private const int EventHubsAmqpPort = 5672;
     private const int EventHubsHealthPort = 5300;
-    private const string AzuriteAlias = "azurite";
-    private const string AzuriteAccountKey = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
-    private const string AzuriteImage = "mcr.microsoft.com/azure-storage/azurite:3.37.0@sha256:830430c1da1a2d537e08f3e6764dd1f5ae00cf0346bcaf625b968ec3f0971fd5";
     private const string EventHubsImage = "mcr.microsoft.com/azure-messaging/eventhubs-emulator:latest@sha256:2c8e0d4dd93a5fc078df2721eeb3e211442d555d61293ac3972df931c6d9333a";
     private const string EventHubsConfigContainerPath = "/Eventhubs_Emulator/ConfigFiles/Config.json";
 
     public string EventHubsConnectionString
         => $"Endpoint=sb://{EventHubsHostname}:{EventHubsContainer.GetMappedPublicPort(EventHubsAmqpPort)};SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;";
 
-    public string AzuriteConnectionString
-        => $"DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey={AzuriteAccountKey};BlobEndpoint=http://{AzuriteContainer.Hostname}:{AzuriteContainer.GetMappedPublicPort(AzuriteBlobPort)}/devstoreaccount1;QueueEndpoint=http://{AzuriteContainer.Hostname}:{AzuriteContainer.GetMappedPublicPort(AzuriteQueuePort)}/devstoreaccount1;TableEndpoint=http://{AzuriteContainer.Hostname}:{AzuriteContainer.GetMappedPublicPort(AzuriteTablePort)}/devstoreaccount1;";
-
     public string EventHubsHostname => EventHubsContainer.Hostname;
-
-    private IContainer AzuriteContainer => GetResource<IContainer>("azurite");
 
     private IContainer EventHubsContainer => GetResource<IContainer>("eventhubs");
 
     public override IEnumerable<KeyValuePair<string, string>> GetEnvironmentVariables()
     {
+        foreach (var variable in base.GetEnvironmentVariables())
+        {
+            yield return variable;
+        }
+
         yield return new("EVENTHUBS_CONNECTION_STRING", EventHubsConnectionString);
-        yield return new("AzureWebJobsStorage", AzuriteConnectionString);
     }
 
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
         // Keep image versions synchronized with docker-compose.yml.
         var network = new NetworkBuilder().Build();
-        var azuriteContainer = new ContainerBuilder(AzuriteImage)
-                              .WithNetwork(network)
-                              .WithNetworkAliases(AzuriteAlias)
-                              .WithPortBinding(AzuriteBlobPort, true)
-                              .WithPortBinding(AzuriteQueuePort, true)
-                              .WithPortBinding(AzuriteTablePort, true)
-                              .WithWaitStrategy(
-                                   Wait.ForUnixContainer()
-                                       .UntilInternalTcpPortIsAvailable(AzuriteBlobPort)
-                                       .UntilInternalTcpPortIsAvailable(AzuriteQueuePort)
-                                       .UntilInternalTcpPortIsAvailable(AzuriteTablePort))
-                              .Build();
+        registerResource("network", network);
+        await network.CreateAsync().ConfigureAwait(false);
+        await StartAzuriteAsync(registerResource, network).ConfigureAwait(false);
 
         var configPath = Path.Combine(TestHelpers.EnvironmentTools.GetSolutionDirectory(), "docker", "eventhubs-emulator-config.json");
         var configBytes = File.ReadAllBytes(configPath);
@@ -77,12 +64,7 @@ public class AzureEventHubsFixture : ContainerFixture
                                          .AddCustomWaitStrategy(new HealthEndpointWaitStrategy(EventHubsHealthPort)))
                                 .Build();
 
-        registerResource("network", network);
-        registerResource("azurite", azuriteContainer);
         registerResource("eventhubs", eventHubsContainer);
-
-        await network.CreateAsync().ConfigureAwait(false);
-        await StartContainerAsync(azuriteContainer).ConfigureAwait(false);
         await StartContainerAsync(eventHubsContainer).ConfigureAwait(false);
     }
 }

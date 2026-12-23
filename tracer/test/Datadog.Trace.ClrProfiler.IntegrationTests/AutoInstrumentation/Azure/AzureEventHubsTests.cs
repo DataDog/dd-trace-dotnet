@@ -20,7 +20,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Azure
     [Trait("RequiresDockerDependency", "true")]
     [Trait("DockerGroup", "2")]
     [Trait("Category", "ArmUnsupported")]
-    [Collection(AzureMessagingEmulatorTestsCollection.Name)]
+    [Collection(AzureEventHubsCollection.Name)]
     public class AzureEventHubsTests : TracingIntegrationTest
     {
         private readonly AzureEventHubsFixture _eventHubsFixture;

@@ -16,7 +16,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
-using Datadog.Trace.ClrProfiler.IntegrationTests.Azure;
+using Datadog.Trace.ClrProfiler.IntegrationTests.Helpers;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.AutoInstrumentation.Containers;
 using FluentAssertions;
@@ -27,7 +27,7 @@ using Xunit.Abstractions;
 namespace Datadog.Trace.ClrProfiler.IntegrationTests;
 
 [UsesVerify]
-[Collection(AzureMessagingEmulatorTestsCollection.Name)]
+[Collection(AzuriteCollection.Name)]
 [Trait("Category", "EndToEnd")]
 [Trait("Category", "AzureFunctions")]
 [Trait("RequiresDockerDependency", "true")]
@@ -51,12 +51,12 @@ public class AzureFunctionsDurableTriggerTests : AzureFunctionsTests
         "DurableOrchestration ImmediatelyFailingDurableWorkflow",
     ];
 
-    private readonly AzureEventHubsFixture _eventHubsFixture;
+    private readonly AzuriteFixture _azuriteFixture;
 
-    public AzureFunctionsDurableTriggerTests(ITestOutputHelper output, AzureEventHubsFixture eventHubsFixture)
+    public AzureFunctionsDurableTriggerTests(ITestOutputHelper output, AzuriteFixture azuriteFixture)
         : base("AzureFunctions.V4Isolated.Durable", output)
     {
-        _eventHubsFixture = eventHubsFixture;
+        _azuriteFixture = azuriteFixture;
         SetEnvironmentVariable("FUNCTIONS_WORKER_RUNTIME", "dotnet-isolated");
         SetEnvironmentVariable("FUNCTIONS_EXTENSION_VERSION", "~4");
         SetEnvironmentVariable("WEBSITE_SITE_NAME", nameof(AzureFunctionsDurableTriggerTests));
@@ -72,7 +72,7 @@ public class AzureFunctionsDurableTriggerTests : AzureFunctionsTests
     public async Task OrchestrationActivityEntity_SubmitsTrace(string packageVersion)
     {
         Skip.If(EnvironmentHelper.IsAlpine(), "Azure Functions Core Tools are not installed in the Alpine integration test image.");
-        await ConfigureContainers(_eventHubsFixture);
+        await ConfigureContainers(_azuriteFixture);
 
         var testId = Guid.NewGuid().ToString("N");
         SetEnvironmentVariable("AzureFunctionsWebHost__hostid", "afdurable" + testId.Substring(0, 23));
