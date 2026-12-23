@@ -8,17 +8,13 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using DotNet.Testcontainers.Builders;
-using DotNet.Testcontainers.Containers;
 using Testcontainers.Kafka;
 
 namespace Datadog.Trace.TestHelpers.AutoInstrumentation.Containers;
 
 public class KafkaFixture : ContainerFixture
 {
-    private const int ZooKeeperPort = 2181;
-    private const string ZooKeeperAlias = "kafka-zookeeper";
-    private const string ZooKeeperImage = "confluentinc/cp-zookeeper:6.1.1@sha256:a7c0a20dce46a705300cd464e511e9c70ac55ec7e62c024867470a19ce210563";
+    // Testcontainers runs the ZooKeeper bundled in this image (3.5.9) inside the broker container.
     private const string KafkaImage = "confluentinc/cp-server:6.1.1@sha256:4a1ff92bd03e361759ba339c97b4c4b7dbb52d7cea478dda22d034261a8991e4";
 
     private KafkaContainer KafkaContainer => GetResource<KafkaContainer>("container");
@@ -30,26 +26,11 @@ public class KafkaFixture : ContainerFixture
 
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
-        var network = new NetworkBuilder().Build();
-        var zooKeeperContainer = new ContainerBuilder(ZooKeeperImage)
-                                .WithNetwork(network)
-                                .WithNetworkAliases(ZooKeeperAlias)
-                                .WithEnvironment("ZOOKEEPER_CLIENT_PORT", ZooKeeperPort.ToString())
-                                .WithEnvironment("ZOOKEEPER_TICK_TIME", "2000")
-                                .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(ZooKeeperPort))
-                                .Build();
         var kafkaContainer = new KafkaBuilder(KafkaImage)
-                            .WithNetwork(network)
-                            .WithZooKeeper($"{ZooKeeperAlias}:{ZooKeeperPort}")
-                            .WithPortBinding(KafkaBuilder.ZooKeeperPort, true)
                             .WithEnvironment("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
                             .Build();
 
-        registerResource("network", network);
-        registerResource("zookeeper", zooKeeperContainer);
         registerResource("container", kafkaContainer);
-        await network.CreateAsync().ConfigureAwait(false);
-        await StartContainerAsync(zooKeeperContainer).ConfigureAwait(false);
         await StartContainerAsync(kafkaContainer).ConfigureAwait(false);
     }
 }
