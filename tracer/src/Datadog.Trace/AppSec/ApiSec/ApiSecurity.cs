@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Runtime.CompilerServices;
+using Datadog.Trace.AppSec.Coordinator;
 using Datadog.Trace.AppSec.Waf;
 using Datadog.Trace.Logging;
 using Datadog.Trace.SourceGenerators;
@@ -53,10 +54,10 @@ internal sealed class ApiSecurity
     }
 
     [TestingOnly]
-    public bool ShouldAnalyzeSchema(bool lastWafCall, Span localRootSpan, IDictionary<string, object> args, int? statusCode, IDictionary<string, object>? routeValues)
-        => GetSamplingDecision(lastWafCall, localRootSpan, args, statusCode, routeValues, blockRequested: false) == SamplingDecision.Sample;
+    public bool ShouldAnalyzeSchema(bool lastWafCall, Span localRootSpan, IDictionary<string, object> args, HttpTransportBase transport)
+        => GetSamplingDecision(lastWafCall, localRootSpan, args, transport, blockRequested: false) == SamplingDecision.Sample;
 
-    internal SamplingDecision GetSamplingDecision(bool lastWafCall, Span localRootSpan, IDictionary<string, object> args, int? statusCode, IDictionary<string, object>? routeValues, bool blockRequested)
+    internal SamplingDecision GetSamplingDecision(bool lastWafCall, Span localRootSpan, IDictionary<string, object> args, HttpTransportBase transport, bool blockRequested)
     {
         try
         {
@@ -65,6 +66,9 @@ internal sealed class ApiSecurity
             if (_enabled && lastWafCall && (!_apmTracingEnabled || SamplingPriorityValues.IsKeep(samplingPriority)))
             {
                 var httpMethod = localRootSpan.GetHttpMethod();
+                var statusCode = transport.StatusCode;
+                var routeValues = transport.RouteData;
+
                 statusCode ??= localRootSpan.GetHttpStatusCode();
                 if (httpMethod == null || statusCode == null)
                 {
