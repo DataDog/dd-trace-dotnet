@@ -35,6 +35,7 @@ public class ApiSecurityTests
     [InlineData(true, true, true, SamplingPriorityValues.AutoKeep, false, null)]
     [InlineData(true, false, true, SamplingPriorityValues.AutoReject, true, "route2")]
     [InlineData(true, false, false, SamplingPriorityValues.AutoKeep, false, "route3")]
+    [InlineData(false, true, true, SamplingPriorityValues.AutoKeep, false, "route6")]
     public async Task ApiSecurityTest(bool enable, bool apmTracingEnabled, bool lastCall, int samplingPriority, bool expectedResult, string route)
     {
         var transport = new Mock<HttpTransportBase>();
