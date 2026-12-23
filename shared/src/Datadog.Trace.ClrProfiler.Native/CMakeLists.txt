@@ -118,7 +118,7 @@ add_compile_options(-std=c++20 -fPIC -fms-extensions -g)
 add_compile_options(-DPAL_STDCPP_COMPAT -DPLATFORM_UNIX -DUNICODE)
 add_compile_options(-Wno-invalid-noreturn -Wno-macro-redefined)
 
-if (UNIVERSAL)
+if (BUILD_UNIVERSAL_BINARIES)
     add_compile_options(-stdlib=libc++ -DUNIVERSAL)
 elseif (ISMACOS)
     add_compile_options(-stdlib=libc++ -DMACOS -Wno-pragma-pack -Wno-deprecated-declarations -fvisibility=hidden -Wno-deprecated-this-capture)
@@ -230,7 +230,7 @@ set_target_properties("Datadog.Trace.ClrProfiler.Native.static" PROPERTIES PREFI
 
 add_dependencies("Datadog.Trace.ClrProfiler.Native.static" coreclr spdlog-headers)
 
-if (UNIVERSAL)
+if (BUILD_UNIVERSAL_BINARIES)
    add_dependencies("Datadog.Trace.ClrProfiler.Native.static" glibc-compat)
 endif()
 
@@ -247,7 +247,7 @@ set_target_properties("Datadog.Trace.ClrProfiler.Native" PROPERTIES PREFIX "")
 # Define linker libraries
 target_link_libraries("Datadog.Trace.ClrProfiler.Native" "Datadog.Trace.ClrProfiler.Native.static")
 
-if (UNIVERSAL)
+if (BUILD_UNIVERSAL_BINARIES)
     target_link_libraries("Datadog.Trace.ClrProfiler.Native"
         glibc-compat
         -flto

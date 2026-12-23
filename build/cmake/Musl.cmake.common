@@ -31,7 +31,7 @@ set(SYSROOT_TOOLCHAIN_LIB "${musl_gcc_dir}" CACHE INTERNAL
     "gcc directory of the musl sysroot, containing crtbeginS.o and libgcc")
 
 if (NOT EXISTS ${musl_sysroot})
-    message(FATAL_ERROR "USE_MUSL_SYSROOT is set but ${musl_sysroot} does not exist. "
+    message(FATAL_ERROR "The musl sysroot ${musl_sysroot} does not exist. "
                          "The Docker image should have extracted the harvested musl "
                          "sysroot tarball there. "
                          "To build outside that image, point -DMUSL_SYSROOT= at a local copy.")
@@ -49,11 +49,7 @@ if (NOT EXISTS ${musl_gcc_dir}/crtbeginS.o OR NOT EXISTS ${musl_cxx_include_dir}
                         "of the sysroot must match this toolchain file.")
 endif()
 
-# Selecting this toolchain file IS the opt-in — no separate -DUSE_MUSL_SYSROOT needed.
-set(USE_MUSL_SYSROOT ON)
-
-# Seed UNIVERSAL=OFF (mutually exclusive with the musl sysroot; root CMakeLists.txt enforces).
-set(UNIVERSAL OFF CACHE BOOL "Build as Universal binary")
+set(MUSL_TOOLCHAIN_LOADED ON)
 
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR ${musl_arch})

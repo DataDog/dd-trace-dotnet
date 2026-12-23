@@ -38,12 +38,11 @@ Linux artifacts do not all use the same libc build path.
   allowlist and the `*-alpine-*` snapshots check the undefined symbols (see
   [Validation](#validation)).
 - **Universal** builds the native loader and Linux API wrapper with
-  `Universal.cmake.<arch>` and the separate `/sysroot/<arch>-none-linux-musl`
-  root supplied by the toolchain image in
+  `Universal.cmake.<arch>` and a separate `/sysroot/<arch>-none-linux-musl`
+  root. CI still uses the external toolchain image in
   [`universal.dockerfile`](../../tracer/build/_build/docker/universal.dockerfile).
-  It sets `AsUniversal=true` and `IsAlpine=true`, not `UseHarvestedSysroot`.
-  The builder does not fetch the [Universal sysroot](#universal-sysroot)
-  archives; mount them for local testing.
+  The [Ubuntu Universal builder](#ubuntu-universal-builder) downloads the
+  verified [Universal sysroot](#universal-sysroot) instead.
 - **Alpine** also links the musl `dd-dotnet` NativeAOT executables with the
   musl sysroot (see [NativeAOT `dd-dotnet`](#nativeaot-dd-dotnet)).
   [`alpine_debug.dockerfile`](../../tracer/build/_build/docker/alpine_debug.dockerfile),
@@ -59,10 +58,10 @@ Linux artifacts do not all use the same libc build path.
 When reviewing a compatibility result, first identify which of these paths
 produced the artifact.
 
-Ubuntu and Alpine download their sysroots by default. Building with
+The Ubuntu and Alpine stages download their sysroots by default. Building with
 `--build-arg SkipSysrootFetch=true` skips only the download and extraction.
-`UseHarvestedSysroot` stays enabled, so mount the matching local root when
-running the image. The Universal builder does not use this build argument.
+Mount the matching local root when running the image. The build argument
+does not change toolchain selection or apply to the legacy Universal image.
 
 ## Build flow
 
@@ -92,10 +91,17 @@ The architecture-specific settings are:
 - arm64: `/sysroot/aarch64-glibc217` and Developer Toolset 10, because
   Developer Toolset 11 was not released for CentOS 7 arm64.
 
-Selecting the toolchain file is the CMake opt-in. The toolchain sets
-`USE_GLIBC217_SYSROOT` (`Musl.cmake.*` sets `USE_MUSL_SYSROOT`). The root
-`CMakeLists.txt` sets `USE_HARVESTED_SYSROOT` for either one, and rejects any two
-of `UNIVERSAL`, `USE_GLIBC217_SYSROOT` and `USE_MUSL_SYSROOT` together.
+NUKE uses `UseHarvestedSysroot=true` for all three Linux sysroots. For the
+loader and wrapper, `AsUniversal=true` takes precedence over `IsAlpine=true`.
+Otherwise `IsAlpine` selects `Musl` instead of `Glibc217`. With neither
+`UseHarvestedSysroot` nor `AsUniversal`, NUKE passes no toolchain file.
+
+All three use Clang. CMake derives `USE_GCC_SYSROOT` only from
+`GLIBC217_TOOLCHAIN_LOADED` or `MUSL_TOOLCHAIN_LOADED`: those toolchains use
+GCC's runtime layout, while Universal uses libc++ and compiler-rt. The three
+`*_TOOLCHAIN_LOADED` markers are internal, not command-line switches.
+`BUILD_UNIVERSAL_BINARIES` defaults to `ON` only when the Universal toolchain
+loads. CMake rejects mismatches in either direction and multiple toolchains.
 
 ## What is in the sysroot
 
@@ -123,7 +129,7 @@ reference indicates that host C headers leaked into the target build.
 
 The re2 and libunwind dependencies use CMake `ExternalProject` builds, which
 do not inherit the parent toolchain automatically. When
-`USE_HARVESTED_SYSROOT` is enabled, their build commands explicitly receive the
+`USE_GCC_SYSROOT` is enabled, their build commands explicitly receive the
 selected compiler target, compiler-level sysroot, C/C++ flags, and executable
 linker flags. This keeps re2 compilation and libunwind configure probes on the
 harvested C and C++ headers as well as the glibc 2.17 libraries.
@@ -149,7 +155,9 @@ imported `libdatadog_profiling.so`.
 
 ## NativeAOT `dd-dotnet`
 
-`dotnet publish` does not read the CMake toolchain files. When
+`dotnet publish` does not read the CMake toolchain files. Only the ordinary
+glibc and Alpine builds use the NativeAOT sysroot settings and compatibility
+checks. Universal does not enable either path. When
 `UseHarvestedSysroot` is set outside Alpine and the RID is `linux-x64` or `linux-arm64`,
 `BuildDdDotnet` passes two MSBuild properties instead (the musl build only
 uses `SysRoot`, see below):
@@ -435,6 +443,208 @@ Record each archive's SHA-512 and pin it in the build image that extracts the
 sysroot. As for the glibc sysroot, a refresh uploads under a new name (for
 example `musl-sysroot-x86_64-<yyyymmdd>.tar.gz`) and never overwrites an
 existing archive: older commits pin the hash of the archive at their URL.
+
+## Ubuntu Universal builder
+
+The `universal-builder` stage of
+[`ubuntu.dockerfile`](../../tracer/build/_build/docker/ubuntu.dockerfile)
+shares Ubuntu 22.04, Clang 16.0.6 and the .NET SDK with `builder` and
+`tester`, but does not fetch the glibc sysroot. It sets `UseHarvestedSysroot=true`
+and `AsUniversal=true` to select `Universal.cmake.<arch>`. `IsAlpine=true`
+is required for the musl target and output paths, not the build host.
+The legacy builder sets `AsUniversal` and `IsAlpine` without
+`UseHarvestedSysroot` and still selects the Universal toolchain.
+
+Run in Bash at the repository root on native x86_64 and aarch64 hosts.
+By default the stage verifies the architecture-specific `16.0.6-r1`
+archive against the pinned SHA-512 before extraction.
+
+```bash
+set -euo pipefail
+arch=$(uname -m)
+sdk=$(python3 -c 'import json; print(json.load(open("global.json"))["sdk"]["version"].strip())')
+build=(docker buildx build --load --target universal-builder
+       --build-arg DOTNETSDK_VERSION="${sdk:?Missing sdk.version}"
+       --file tracer/build/_build/docker/ubuntu.dockerfile)
+run=(docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/project" -w /project)
+check=(dotnet /build/bin/Debug/_build.dll Clean BuildNativeLoader BuildNativeWrapper
+       ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal)
+case "$arch" in
+  x86_64) rid=linux-musl-x64 ;;
+  aarch64) rid=linux-musl-arm64 ;;
+  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+esac
+results=$(mktemp -d)
+echo "Universal results: $results"
+capture() {
+  local dest="$results/$1"
+  shift
+  "${run[@]}" "$@" "${check[@]}"
+  mkdir "$dest"
+  cp artifacts/monitoring-home/"$rid"/*.so artifacts/native-symbols/"$rid"/*.debug "$dest/"
+}
+"${build[@]}" -t universal-ubuntu tracer/build/_build
+capture fetched universal-ubuntu
+```
+
+For a local root, keep the same shell and set `extracted` to the absolute
+path of the [verified extraction](#harvest-and-verify) for this CPU.
+`capture` saves both binaries and their debug files before the next `Clean`.
+
+```bash
+mount=(-v "${extracted:?Set the extracted root}:/sysroot/$arch-none-linux-musl:ro")
+"${build[@]}" --build-arg SkipSysrootFetch=true -t universal-mounted tracer/build/_build
+capture mounted "${mount[@]}" universal-mounted
+grep -Fx 'BUILD_UNIVERSAL_BINARIES:BOOL=ON' artifacts/native-obj/CMakeCache.txt
+grep -E "^CMAKE_TOOLCHAIN_FILE:[^=]+=/project/build/cmake/Universal[.]cmake[.]$arch$" artifacts/native-obj/CMakeCache.txt
+```
+
+### Compare Universal outputs
+
+Run on each CPU with the same checkout. Set `legacy` to the local ID of a
+[saved legacy builder](#validate-both-architectures) with the matching SDK.
+Use GNU binutils and Python 3 on the native host. Compare symbol names and
+types (including undefined imports), not addresses. Explain size differences;
+the compiler and runtime archives can change the bytes without changing the ABI.
+
+```bash
+capture legacy --pull=never "${legacy:?Set the retained legacy image ID}"
+LC_ALL=C python3 - "$results" <<'PY'
+from pathlib import Path
+from subprocess import check_output
+import struct, sys, zlib
+
+for name in ("Datadog.Trace.ClrProfiler.Native", "Datadog.Linux.ApiWrapper.x64"):
+    for mode in ("legacy", "fetched", "mounted"):
+        so = Path(sys.argv[1]) / mode / (name + ".so")
+        debug = so.with_suffix(".debug")
+        symbols = check_output(["nm", "-DP", "--with-symbol-versions", so], text=True)
+        interface = sorted(line.split()[:2] for line in symbols.splitlines())
+        dynamic = check_output(["readelf", "-dW", so], text=True)
+        if any(tag in dynamic for tag in ("(NEEDED)", "(RPATH)", "(RUNPATH)")):
+            sys.exit(f"{so}: unexpected dependency or search path")
+        link = check_output(["objcopy", "--dump-section", ".gnu_debuglink=/dev/stdout", so, "/dev/null"])
+        filename = debug.name.encode() + b"\0"
+        expected = filename.ljust((len(filename) + 3) & ~3, b"\0") + struct.pack("<I", zlib.crc32(debug.read_bytes()))
+        if link != expected:
+            sys.exit(f"{so}: wrong debug filename or CRC")
+        if mode == "legacy":
+            control, size = interface, so.stat().st_size
+        if not interface or interface != control:
+            sys.exit(f"{so}: imports or exports differ from legacy")
+        print(so, so.stat().st_size, "bytes, delta", so.stat().st_size - size)
+PY
+```
+
+### Check Universal headers and runtimes
+
+Clang can prefer Ubuntu's adjacent libc++ headers even with `--sysroot`.
+This probe uses the actual [toolchain](../../build/cmake/Universal.cmake.common).
+It checks the selected `__config_site`, traces the shared link and runs a
+C++ exception and a thread-local destructor under the target musl loader.
+For the local path, replace `universal-ubuntu` with `"${mount[@]}" universal-mounted`.
+
+```bash
+"${run[@]}" -i universal-ubuntu bash -seuo pipefail <<'BASH'
+arch=$(uname -m)
+root=/sysroot/$arch-none-linux-musl
+cd "$(mktemp -d)"
+cat > CMakeLists.txt <<'CMAKE'
+cmake_minimum_required(VERSION 3.13)
+project(probe C CXX)
+add_library(probe SHARED probe.cpp)
+target_compile_options(probe PRIVATE -H)
+target_link_options(probe PRIVATE -Wl,-t -Wl,-z,defs)
+add_executable(check main.c)
+target_link_libraries(check PRIVATE probe)
+CMAKE
+cat > probe.cpp <<'CPP'
+#include <pthread.h>
+#include <stdexcept>
+static int destroyed;
+struct Guard { ~Guard() { ++destroyed; } };
+static void* worker(void*) {
+    thread_local Guard guard;
+    (void)guard;
+    try { throw std::runtime_error("probe"); }
+    catch (const std::runtime_error&) { return nullptr; }
+}
+extern "C" int probe() {
+    pthread_t thread;
+    return pthread_create(&thread, nullptr, worker, nullptr) ||
+           pthread_join(thread, nullptr) || destroyed != 1;
+}
+CPP
+echo 'int probe(void); int main(void) { return probe(); }' > main.c
+cmake -S . -B out -DCMAKE_TOOLCHAIN_FILE="/project/build/cmake/Universal.cmake.$arch"
+cmake --build out 2>&1 | tee build.log
+grep -F "$root/usr/include/c++/v1/__config_site" build.log
+if grep -E '^\.+ /usr/.*c\+\+/' build.log; then exit 1; fi
+grep -F "$root/usr/lib/libc++.a(cxa_thread_atexit.cpp.o)" build.log
+"$root/lib/ld-musl-$arch.so.1" --library-path "$PWD/out:$root/lib" out/check
+BASH
+```
+
+Expect exit code zero. The link trace must show target startup objects,
+static C++ runtime members and target `libc.so`, not Ubuntu libraries.
+
+### Check Universal failures
+
+Keep the same shell. First check that NUKE accepts all three flags together
+and skips both ordinary NativeAOT checks. The remaining cases must fail for
+the stated reason. Use a private copy for partial mounts; never edit the
+verified root.
+
+```bash
+"${run[@]}" -e AsUniversal=true -e IsAlpine=true -e UseHarvestedSysroot=true \
+  universal-mounted dotnet /build/bin/Debug/_build.dll Info \
+  ValidateDdDotnetGlibcCompatibility ValidateDdDotnetMuslCompatibility
+expect_failure() {
+  local diagnostic=$1
+  shift
+  if "$@" >"$results/error.log" 2>&1; then echo "Unexpected success: $diagnostic"; exit 1; fi
+  grep -F "$diagnostic" "$results/error.log" || { cat "$results/error.log"; exit 1; }
+}
+expect_failure 'AsUniversal requires IsAlpine=true' \
+  "${run[@]}" -e AsUniversal=true -e IsAlpine=false universal-mounted dotnet /build/bin/Debug/_build.dll Info
+root="/sysroot/$arch-none-linux-musl"
+configure=(universal-mounted cmake -S /project -B /tmp/build)
+expect_failure 'BUILD_UNIVERSAL_BINARIES=ON requires the Universal toolchain' \
+  "${run[@]}" "${configure[@]}" -DBUILD_UNIVERSAL_BINARIES=ON
+configure+=(-DCMAKE_TOOLCHAIN_FILE="/project/build/cmake/Universal.cmake.$arch")
+expect_failure 'The Universal toolchain requires BUILD_UNIVERSAL_BINARIES=ON' \
+  "${run[@]}" "${mount[@]}" "${configure[@]}" -DBUILD_UNIVERSAL_BINARIES=OFF
+configure+=(-DBUILD_UNIVERSAL_BINARIES=ON)
+expect_failure 'Missing Universal input:' "${run[@]}" "${configure[@]}"
+partial=$(mktemp -d "$results/partial.XXXXXXXX")
+cp -a "$extracted/." "$partial/"
+for input in usr/lib/libdl.a usr/lib/libpthread.a usr/include/dlfcn.h usr/include/pthread.h; do
+  mv "$partial/$input" "$partial/omitted"
+  expect_failure "$root/$input" "${run[@]}" -v "$partial:$root:ro" "${configure[@]}"
+  mv "$partial/omitted" "$partial/$input"
+done
+```
+
+Exercise the Dockerfile's actual fetch command offline. Substitute a bad
+download and make any call to `tar` visible, even if extraction would fail.
+
+```bash
+fetch=$(sed -n '/^FROM common AS universal-builder$/,$p' tracer/build/_build/docker/ubuntu.dockerfile |
+        sed -n '/^ARG SkipSysrootFetch=false$/,/^$/p' |
+        sed '1d; s/^RUN //; s|/sysroot/|./sysroot/|g')
+test -n "$fetch"
+for cpu in unsupported "$arch"; do
+  diagnostic="Unsupported architecture: $cpu"
+  if [[ $cpu == "$arch" ]]; then diagnostic='universal.tar.gz: FAILED'; fi
+  expect_failure "$diagnostic" "${run[@]}" --network none -w /tmp \
+    -e CPU="$cpu" -e SkipSysrootFetch=false -e LC_ALL=C universal-mounted sh -c '
+      uname() { echo "$CPU"; }
+      curl() { echo corrupt > universal.tar.gz; }
+      tar() { echo "Unexpected extraction"; exit 1; }
+    '"$fetch"
+  if grep -F 'Unexpected extraction' "$results/error.log"; then exit 1; fi
+done
+```
 
 ## Universal sysroot
 

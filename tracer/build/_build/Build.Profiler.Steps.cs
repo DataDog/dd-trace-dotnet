@@ -130,23 +130,7 @@ partial class Build
         .OnlyWhenStatic(() => IsLinux)
         .Executes(() =>
         {
-            EnsureExistingDirectory(NativeBuildDirectory);
-
-            var additionalArgs = $"-DUNIVERSAL={(AsUniversal ? "ON" : "OFF")}";
-
-            if (AsUniversal)
-            {
-                additionalArgs += $" -DCMAKE_TOOLCHAIN_FILE=./build/cmake/Universal.cmake.{(IsArm64 ? "aarch64" : "x86_64")}";
-            }
-            else
-            {
-                // Must match the toolchain passed by CompileNativeLoaderLinux (shared build dir).
-                additionalArgs += SysrootCMakeArgs;
-            }
-
-            CMake.Value(
-                arguments: $"-DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -B {NativeBuildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} {additionalArgs}");
-
+            ConfigureNativeLoaderAndWrapper();
             CMake.Value(
                 arguments: $"--build {NativeBuildDirectory} --parallel {Environment.ProcessorCount} --target wrapper");
         });

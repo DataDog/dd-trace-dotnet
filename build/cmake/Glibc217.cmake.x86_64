@@ -22,14 +22,14 @@ set(SYSROOT_TOOLCHAIN_LIB "${devtoolset11_dir}/lib" CACHE INTERNAL
     "Developer Toolset directory containing crtbeginS.o and libgcc")
 
 if (NOT EXISTS ${glibc217_sysroot})
-    message(FATAL_ERROR "USE_GLIBC217_SYSROOT is set but ${glibc217_sysroot} does not exist. "
+    message(FATAL_ERROR "The glibc 2.17 sysroot ${glibc217_sysroot} does not exist. "
                          "The Docker image should have extracted the harvested glibc 2.17 "
                          "sysroot tarball there. "
                          "To build outside that image, point -DGLIBC217_SYSROOT= at a local copy.")
 endif()
 
 if (NOT EXISTS ${devtoolset11_dir})
-    message(FATAL_ERROR "USE_GLIBC217_SYSROOT is set but ${devtoolset11_dir} does not exist. "
+    message(FATAL_ERROR "The glibc 2.17 toolchain directory ${devtoolset11_dir} does not exist. "
                          "The harvested sysroot must also include devtoolset-11's "
                          "libstdc++/libgcc and C++ headers")
 endif()
@@ -39,11 +39,7 @@ if (NOT EXISTS ${glibc217_sysroot}/usr/include/features.h)
                         "the harvested CentOS 7 C headers. Refresh the complete sysroot archive.")
 endif()
 
-# Selecting this toolchain file IS the opt-in — no separate -DUSE_GLIBC217_SYSROOT needed.
-set(USE_GLIBC217_SYSROOT ON)
-
-# Seed UNIVERSAL=OFF (mutually exclusive with glibc217 sysroot; root CMakeLists.txt enforces).
-set(UNIVERSAL OFF CACHE BOOL "Build as Universal binary")
+set(GLIBC217_TOOLCHAIN_LOADED ON)
 
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR x86_64)
