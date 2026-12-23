@@ -8,10 +8,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net.Http;
 using System.Threading.Tasks;
 using DotNet.Testcontainers.Builders;
-using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
 
 namespace Datadog.Trace.TestHelpers.AutoInstrumentation.Containers;
@@ -67,7 +65,7 @@ public class AzureServiceBusFixture : ContainerFixture
                                  .WithPortBinding(ServiceBusHealthPort, true)
                                  .WithWaitStrategy(
                                       Wait.ForUnixContainer()
-                                          .AddCustomWaitStrategy(new ServiceBusHealthWaitStrategy()))
+                                          .AddCustomWaitStrategy(new HealthEndpointWaitStrategy(ServiceBusHealthPort)))
                                  .Build();
 
         registerResource("network", network);
@@ -77,34 +75,5 @@ public class AzureServiceBusFixture : ContainerFixture
         await network.CreateAsync().ConfigureAwait(false);
         await StartContainerAsync(sqlEdgeContainer).ConfigureAwait(false);
         await StartContainerAsync(serviceBusContainer).ConfigureAwait(false);
-    }
-
-    private sealed class ServiceBusHealthWaitStrategy : IWaitUntil
-    {
-        public async Task<bool> UntilAsync(IContainer container)
-        {
-            using var handler = new HttpClientHandler { UseProxy = false };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(2) };
-            var healthEndpoint = new UriBuilder(
-                Uri.UriSchemeHttp,
-                container.Hostname,
-                container.GetMappedPublicPort(ServiceBusHealthPort),
-                "/health").Uri;
-
-            try
-            {
-                using var response = await client.GetAsync(healthEndpoint).ConfigureAwait(false);
-                return response.IsSuccessStatusCode;
-            }
-            catch (HttpRequestException)
-            {
-                return false;
-            }
-            catch (TaskCanceledException)
-            {
-                // The emulator accepts connections before the health endpoint is ready to respond.
-                return false;
-            }
-        }
     }
 }
