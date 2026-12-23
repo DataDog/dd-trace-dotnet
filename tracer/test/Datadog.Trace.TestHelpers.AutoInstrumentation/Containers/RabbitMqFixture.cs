@@ -35,6 +35,7 @@ public class RabbitMqFixture : ContainerFixture
     {
         // Preserve the RabbitMQ.Client default credentials used by the samples.
         var container = new RabbitMqBuilder(Image)
+                       .WithLogger(Logger)
                        .WithUsername(Username)
                        .WithPassword(Password)
                        .Build();

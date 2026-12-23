@@ -36,6 +36,7 @@ public class LocalStackFixture : ContainerFixture
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
         var container = new ContainerBuilder(Image)
+                       .WithLogger(Logger)
                        .WithPortBinding(EdgePort, true)
                        .WithEnvironment("SERVICES", "sns,sqs,kinesis,dynamodb,events,s3,stepfunctions,lambda")
                        .WithEnvironment("DEBUG", "1")

@@ -30,6 +30,17 @@ public abstract class ContainerFixture : IAsyncLifetime
     private readonly List<KeyValuePair<string, object>> _resourcesForDisposal = [];
     private string? _initializationSkipReason;
 
+    protected ContainerFixture()
+    {
+        Logger = ContainerFixtureLogger.Create(GetType().Name);
+    }
+
+    /// <summary>
+    /// Gets the logger that every container and network builder in the fixture must use (<c>.WithLogger(Logger)</c>),
+    /// so Testcontainers output reaches the test run output instead of the discarded console.
+    /// </summary>
+    protected ILogger Logger { get; }
+
     public async Task InitializeAsync()
     {
         try
@@ -118,6 +129,11 @@ public abstract class ContainerFixture : IAsyncLifetime
 
     private void RegisterResource(string key, object resource)
     {
+        if (resource is IContainer container && !ReferenceEquals(container.Logger, Logger))
+        {
+            throw new InvalidOperationException($"Container resource '{key}' in {GetType().Name} must be built with .WithLogger(Logger) so its output reaches the test log.");
+        }
+
         _resources.Add(key, resource);
         _resourcesForDisposal.Add(new(key, resource));
     }

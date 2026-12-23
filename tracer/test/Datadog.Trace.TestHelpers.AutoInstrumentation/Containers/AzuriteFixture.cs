@@ -44,6 +44,7 @@ public class AzuriteFixture : ContainerFixture
     protected async Task StartAzuriteAsync(Action<string, object> registerResource, INetwork? network)
     {
         var builder = new ContainerBuilder(AzuriteImage)
+                     .WithLogger(Logger)
                      .WithPortBinding(AzuriteBlobPort, true)
                      .WithPortBinding(AzuriteQueuePort, true)
                      .WithPortBinding(AzuriteTablePort, true)

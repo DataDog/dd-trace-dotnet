@@ -40,8 +40,9 @@ public class AzureServiceBusFixture : ContainerFixture
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
         // Keep image versions synchronized with docker-compose.yml.
-        var network = new NetworkBuilder().Build();
+        var network = new NetworkBuilder().WithLogger(Logger).Build();
         var sqlEdgeContainer = new ContainerBuilder(SqlEdgeImage)
+                              .WithLogger(Logger)
                               .WithNetwork(network)
                               .WithNetworkAliases(SqlEdgeAlias)
                               .WithEnvironment("ACCEPT_EULA", "Y")
@@ -56,6 +57,7 @@ public class AzureServiceBusFixture : ContainerFixture
         var configPath = Path.Combine(TestHelpers.EnvironmentTools.GetSolutionDirectory(), "docker", "servicebus-emulator-config.json");
         var configBytes = File.ReadAllBytes(configPath);
         var serviceBusContainer = new ContainerBuilder(ServiceBusImage)
+                                 .WithLogger(Logger)
                                  .WithNetwork(network)
                                  .WithEnvironment("ACCEPT_EULA", "Y")
                                  .WithEnvironment("SQL_SERVER", $"{SqlEdgeAlias}:{SqlServerPort}")

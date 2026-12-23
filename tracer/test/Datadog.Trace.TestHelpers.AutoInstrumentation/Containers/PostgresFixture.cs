@@ -35,6 +35,7 @@ public class PostgresFixture : ContainerFixture
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
         var container = new ContainerBuilder(Image)
+                       .WithLogger(Logger)
                        .WithPortBinding(PostgresPort, true)
                        .WithEnvironment("POSTGRES_USER", Username)
                        .WithEnvironment("POSTGRES_PASSWORD", Password)

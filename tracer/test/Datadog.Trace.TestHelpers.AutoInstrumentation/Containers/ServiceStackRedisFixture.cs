@@ -41,6 +41,7 @@ public class ServiceStackRedisFixture : ContainerFixture
 
         // Keep synchronized with the image version in docker-compose.yml.
         var container = new ContainerBuilder("redis:4-alpine@sha256:aaf7c123077a5e45ab2328b5ef7e201b5720616efac498d55e65a7afbb96ae20")
+                       .WithLogger(Logger)
                        .WithCommand("redis-server", "--bind", "0.0.0.0")
                        .WithPortBinding(RedisPort, true)
                        .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(RedisPort))

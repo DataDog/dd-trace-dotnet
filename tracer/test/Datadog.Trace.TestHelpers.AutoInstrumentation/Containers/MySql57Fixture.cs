@@ -46,6 +46,7 @@ public class MySql57Fixture : ContainerFixture
         }
 
         var container = new ContainerBuilder(Image)
+                       .WithLogger(Logger)
                        .WithPortBinding(MySqlPort, true)
                        .WithEnvironment("MYSQL_DATABASE", Database)
                        .WithEnvironment("MYSQL_ROOT_PASSWORD", Password)

@@ -36,6 +36,7 @@ public class MySql8Fixture : ContainerFixture
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
         var container = new ContainerBuilder(Image)
+                       .WithLogger(Logger)
                        .WithPortBinding(MySqlPort, true)
                        .WithEnvironment("MYSQL_DATABASE", Database)
                        .WithEnvironment("MYSQL_ROOT_PASSWORD", Password)

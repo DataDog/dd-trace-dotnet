@@ -33,6 +33,7 @@ public class MongoDbFixture : ContainerFixture
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
         var container = new ContainerBuilder(Image)
+                       .WithLogger(Logger)
                        .WithPortBinding(MongoDbPort, true)
                        .WithWaitStrategy(
                             Wait.ForUnixContainer()

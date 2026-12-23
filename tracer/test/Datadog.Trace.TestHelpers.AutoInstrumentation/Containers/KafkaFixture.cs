@@ -27,6 +27,7 @@ public class KafkaFixture : ContainerFixture
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
         var kafkaContainer = new KafkaBuilder(KafkaImage)
+                            .WithLogger(Logger)
                             .WithEnvironment("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
                             .Build();
 

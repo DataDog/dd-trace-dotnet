@@ -44,7 +44,7 @@ public class AzureEventHubsFixture : AzuriteFixture
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
         // Keep image versions synchronized with docker-compose.yml.
-        var network = new NetworkBuilder().Build();
+        var network = new NetworkBuilder().WithLogger(Logger).Build();
         registerResource("network", network);
         await network.CreateAsync().ConfigureAwait(false);
         await StartAzuriteAsync(registerResource, network).ConfigureAwait(false);
@@ -52,6 +52,7 @@ public class AzureEventHubsFixture : AzuriteFixture
         var configPath = Path.Combine(TestHelpers.EnvironmentTools.GetSolutionDirectory(), "docker", "eventhubs-emulator-config.json");
         var configBytes = File.ReadAllBytes(configPath);
         var eventHubsContainer = new ContainerBuilder(EventHubsImage)
+                                .WithLogger(Logger)
                                 .WithNetwork(network)
                                 .WithEnvironment("ACCEPT_EULA", "Y")
                                 .WithEnvironment("BLOB_SERVER", AzuriteAlias)

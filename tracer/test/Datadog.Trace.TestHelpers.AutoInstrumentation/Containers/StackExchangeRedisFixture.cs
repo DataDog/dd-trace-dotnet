@@ -62,8 +62,9 @@ public class StackExchangeRedisFixture : ContainerFixture
         // Keep synchronized with the image version in docker-compose.yml.
         const string image = "redis:4-alpine@sha256:aaf7c123077a5e45ab2328b5ef7e201b5720616efac498d55e65a7afbb96ae20";
 
-        var network = new NetworkBuilder().Build();
+        var network = new NetworkBuilder().WithLogger(Logger).Build();
         var primaryContainer = new ContainerBuilder(image)
+                              .WithLogger(Logger)
                               .WithCommand("redis-server", "--bind", "0.0.0.0")
                               .WithNetwork(network)
                               .WithNetworkAliases(PrimaryAlias)
@@ -71,6 +72,7 @@ public class StackExchangeRedisFixture : ContainerFixture
                               .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(RedisPort))
                               .Build();
         var replicaContainer = new ContainerBuilder(image)
+                              .WithLogger(Logger)
                               .WithCommand("redis-server", "--bind", "0.0.0.0", "--slaveof", PrimaryAlias, "6379")
                               .WithNetwork(network)
                               .WithPortBinding(RedisPort, true)
@@ -80,6 +82,7 @@ public class StackExchangeRedisFixture : ContainerFixture
                                        .UntilCommandIsCompleted("sh", "-c", "redis-cli info replication | grep -q 'master_link_status:up'"))
                               .Build();
         var singleContainer = new ContainerBuilder(image)
+                             .WithLogger(Logger)
                              .WithCommand("redis-server", "--bind", "0.0.0.0")
                              .WithNetwork(network)
                              .WithPortBinding(RedisPort, true)

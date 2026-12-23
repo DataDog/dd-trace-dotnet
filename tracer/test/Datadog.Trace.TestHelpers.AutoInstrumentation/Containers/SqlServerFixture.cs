@@ -58,6 +58,7 @@ public class SqlServerFixture : ContainerFixture
             // used by MsSqlBuilder's readiness check, so wait for its ready message instead. Explicitly
             // bound the wait because Testcontainers defaults to one hour.
             container = new ContainerBuilder(AzureSqlEdgeImage)
+                       .WithLogger(Logger)
                        .WithPortBinding(SqlServerPort, true)
                        .WithEnvironment("ACCEPT_EULA", "Y")
                        .WithEnvironment("MSSQL_SA_PASSWORD", Password)
@@ -71,6 +72,7 @@ public class SqlServerFixture : ContainerFixture
         else
         {
             container = new MsSqlBuilder(SqlServerImage)
+                       .WithLogger(Logger)
                        .WithPassword(Password)
                        .Build();
         }

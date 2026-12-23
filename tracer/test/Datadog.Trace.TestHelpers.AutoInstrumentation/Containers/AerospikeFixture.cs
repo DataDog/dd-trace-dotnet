@@ -32,6 +32,7 @@ public class AerospikeFixture : ContainerFixture
         // Keep the image tag AND digest synchronized with docker-compose.yml: CI agents pre-pull
         // the image by digest, so a tag-only reference isn't found locally and is pulled at test time
         var container = new ContainerBuilder("aerospike/aerospike-server:6.2.0.6@sha256:ec8959a17598dd1e2a254489c127f9cba2172a51272f0ba4cb26194028e28324")
+                       .WithLogger(Logger)
                        .WithPortBinding(AerospikePort, true)
                        .WithCreateParameterModifier(p =>
                        {

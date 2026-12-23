@@ -39,6 +39,7 @@ public class CosmosDbVnextFixture : ContainerFixture
         // Skip the background `tdnf distro-sync` the image runs at start: it replaces the Postgres files
         // under the running server and breaks it (Azure/azure-cosmos-db-emulator-docker#390).
         var container = new ContainerBuilder(Image)
+                       .WithLogger(Logger)
                        .WithEntrypoint(
                             "/bin/bash",
                             "-c",

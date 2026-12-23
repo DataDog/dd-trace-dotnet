@@ -53,6 +53,7 @@ public abstract class ElasticsearchFixture : ContainerFixture
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
         var container = new ContainerBuilder(_image)
+                       .WithLogger(Logger)
                        .WithPortBinding(ElasticsearchPort, true)
                        .WithEnvironment("discovery.type", "single-node")
                        .WithEnvironment("ES_JAVA_OPTS", "-Xms512m -Xmx512m")
