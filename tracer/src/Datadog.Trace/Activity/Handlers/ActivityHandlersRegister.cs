@@ -23,8 +23,8 @@ namespace Datadog.Trace.Activity.Handlers
 
                 // Ignore Activity Handlers catch existing integrations that also emit activities. The sampled sources
                 // still ask for their activities to be created; the unsampled sources don't.
-                new IgnoreActivityHandler(IgnoreActivityHandler.SampledSourceNames, sampleActivities: true),
-                new IgnoreActivityHandler(IgnoreActivityHandler.UnsampledSourceNames, sampleActivities: false),
+                new IgnoreActivityHandler(sampleActivities: true),
+                new IgnoreActivityHandler(sampleActivities: false),
 
                 // Azure Service Bus handlers
                 new AzureServiceBusActivityHandler(),

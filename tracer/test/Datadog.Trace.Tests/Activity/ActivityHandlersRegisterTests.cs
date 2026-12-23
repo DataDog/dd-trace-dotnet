@@ -3,6 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
+#nullable enable
+
 using System;
 using System.Linq;
 using Datadog.Trace.Activity;
@@ -54,6 +56,26 @@ public class ActivityHandlersRegisterTests
         IgnoreActivityHandler.IsIgnoredSource(sourceName).Should().BeTrue();
     }
 
+    // MySql.Data 8.1.0 - 9.1.0 throws if its source has a listener but no listener samples the activity
+    [Theory]
+    [InlineData("8.1.0.0", true)]
+    [InlineData("8.4.0", true)]
+    [InlineData("9.1.0", true)]
+    [InlineData("9.2.0.0", false)]
+    [InlineData("26.10.0.0", false)]
+    [InlineData(null, true)]
+    [InlineData("not-a-version", true)]
+    public void GetHandler_SamplesMySqlDataVersionsThatThrowWithoutAnActivity(string? version, bool expected)
+    {
+        const string sourceName = "connector-net";
+
+        var handler = ActivityHandlersRegister.GetHandler(Handlers, sourceName, version);
+
+        handler.Should().BeOfType<IgnoreActivityHandler>();
+        handler!.SampleActivities.Should().Be(expected, $"MySql.Data version '{version}' should {(expected ? string.Empty : "not ")}be sampled");
+        ClaimedBy(Handlers, sourceName, version).Should().ContainSingle().Which.Should().BeSameAs(handler);
+    }
+
     [Theory]
     [MemberData(nameof(SourceHandlers))]
     public void ShouldHandlerListenTo_ExactlyOneListenerClaimsEachSource(string sourceName, Type expectedHandler)
@@ -85,8 +107,8 @@ public class ActivityHandlersRegisterTests
     }
 
     // Every handler except the disable handler gets an ActivityListener
-    private static IActivityHandler[] ClaimedBy(IActivityHandler[] handlers, string sourceName)
+    private static IActivityHandler[] ClaimedBy(IActivityHandler[] handlers, string sourceName, string? version = null)
         => handlers.Where(handler => handler is not DisableActivityHandler)
-                   .Where(handler => ActivityListenerHandler.ShouldHandlerListenTo(handlers, handler, sourceName, version: null))
+                   .Where(handler => ActivityListenerHandler.ShouldHandlerListenTo(handlers, handler, sourceName, version))
                    .ToArray();
 }
