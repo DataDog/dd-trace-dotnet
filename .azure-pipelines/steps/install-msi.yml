@@ -12,10 +12,6 @@ parameters:
   - name: addToPath
     type: string
     default: ''
-    
-  - name: retries
-    type: number
-    default: 3
 
 steps:
   - powershell: |
@@ -60,5 +56,5 @@ steps:
       refreshenv
     displayName: Installing ${{ parameters.filename }}
     condition: and(succeeded(), eq(variables['Agent.OS'], 'Windows_NT')) # TODO: error on non-windows?
-    retryCountOnTaskFailure: ${{ parameters.retries }}
-    timeoutInMinutes: 10
+    retryCountOnTaskFailure: 3
+    timeoutInMinutes: 40 # 4 attempts x 10 min: the step timeout covers all retries

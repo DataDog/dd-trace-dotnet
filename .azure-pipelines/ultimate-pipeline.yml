@@ -345,7 +345,7 @@ stages:
 
     - script: tracer\build.cmd BuildTracerHome BuildNativeLoader
       displayName: Build tracer home
-      timeoutInMinutes: 30
+      timeoutInMinutes: 60 # 2 attempts x 30
       retryCountOnTaskFailure: 1
 
     - script: tracer\build.cmd CompileTracerNativeTests RunTracerNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests
@@ -383,6 +383,7 @@ stages:
       jobs: [build]
 
   - job: build
+    timeoutInMinutes: 75 # Build profiler home can take up to 40 minutes (2 attempts x 20 min), plus ~15 minutes for the native tests
     pool:
       name: $(windowsX64Pool)
     steps:
@@ -393,7 +394,7 @@ stages:
 
     - script: tracer\build.cmd BuildProfilerHome
       displayName: Build profiler home
-      timeoutInMinutes: 20
+      timeoutInMinutes: 40 # 2 attempts x 20
       retryCountOnTaskFailure: 1
 
     - script: tracer\build.cmd CompileProfilerNativeTests RunProfilerNativeTests
@@ -427,7 +428,7 @@ stages:
       jobs: [build]
 
   - job: build
-    timeoutInMinutes: 60 #default value
+    timeoutInMinutes: 100
     dependsOn: []
     strategy:
       matrix:
@@ -454,7 +455,7 @@ stages:
         command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
         retryCountForRunCommand: 1
         apiKey: $(DD_LOGGER_DD_API_KEY)
-        timeoutInMinutesForRunCommand: 40
+        timeoutInMinutesForRunCommand: 80 # 2 attempts x 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux tracer home artifact
@@ -485,7 +486,7 @@ stages:
         jobs: [build]
 
     - job: build
-      timeoutInMinutes: 60 #default value
+      timeoutInMinutes: 100
       dependsOn: []
       pool:
         name: $(linuxX64Pool)
@@ -504,7 +505,7 @@ stages:
             command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests BuildManagedTracerHomeR2R ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
             retryCountForRunCommand: 1
             apiKey: $(DD_LOGGER_DD_API_KEY)
-            timeoutInMinutesForRunCommand: 40
+            timeoutInMinutesForRunCommand: 80 # 2 attempts x 40
 
         - publish: $(monitoringHome)
           displayName: Uploading linux tracer home artifact
@@ -553,7 +554,7 @@ stages:
         baseImage: "universal"
         command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 10
+        timeoutInMinutesForRunCommand: 20 # 2 attempts x 10
 
     - publish: $(monitoringHome)/linux-musl-x64
       displayName: Uploading linux universal artifacts
@@ -725,7 +726,7 @@ stages:
       jobs: [build]
 
   - job: build
-    timeoutInMinutes: 60 #default value
+    timeoutInMinutes: 100
     dependsOn: []
     strategy:
       matrix:
@@ -752,7 +753,7 @@ stages:
         command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests CompileNativeLoaderNativeTests RunNativeLoaderNativeTests BuildManagedTracerHome ExtractDebugInfoLinux ValidateNativeTracerGlibcCompatibility"
         retryCountForRunCommand: 1
         apiKey: $(DD_LOGGER_DD_API_KEY)
-        timeoutInMinutesForRunCommand: 40
+        timeoutInMinutesForRunCommand: 80 # 2 attempts x 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux tracer home artifact
@@ -783,7 +784,7 @@ stages:
       jobs: [build]
 
   - job: build
-    timeoutInMinutes: 60 #default value
+    timeoutInMinutes: 100
     dependsOn: []
 
     pool:
@@ -803,7 +804,7 @@ stages:
         command: "Clean CompileManagedLoader BuildNativeTracerHome CompileTracerNativeTests RunTracerNativeTests BuildManagedTracerHomeR2R ExtractDebugInfoLinux"
         retryCountForRunCommand: 1
         apiKey: $(DD_LOGGER_DD_API_KEY)
-        timeoutInMinutesForRunCommand: 40
+        timeoutInMinutesForRunCommand: 80 # 2 attempts x 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux tracer home artifact
@@ -834,7 +835,7 @@ stages:
       jobs: [build]
 
   - job: build
-    timeoutInMinutes: 60 #default value
+    timeoutInMinutes: 100
     dependsOn: []
     strategy:
       matrix:
@@ -862,7 +863,7 @@ stages:
         command: "Clean BuildProfilerHome CompileNativeWrapper CompileProfilerNativeTests RunProfilerNativeTests CompileNativeWrapperNativeTests RunNativeWrapperNativeTests ExtractDebugInfoLinux ValidateNativeProfilerGlibcCompatibility"
         retryCountForRunCommand: 1
         apiKey: $(DD_LOGGER_DD_API_KEY)
-        timeoutInMinutesForRunCommand: 40
+        timeoutInMinutesForRunCommand: 80 # 2 attempts x 40
 
     - publish: $(monitoringHome)
       displayName: Uploading linux profiler home artifact
@@ -908,7 +909,7 @@ stages:
         baseImage: "universal"
         command: "Clean BuildNativeLoader BuildNativeWrapper ExtractDebugInfoLinux ValidateNativeLoaderSnapshotTestsLinux ValidatePublishedUniversal"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 10
+        timeoutInMinutesForRunCommand: 20 # 2 attempts x 10
 
     - publish: $(monitoringHome)/linux-musl-arm64
       displayName: Uploading linux universal arm64 artifacts
@@ -1034,7 +1035,7 @@ stages:
 
     - script: ./tracer/build.sh CreateRequiredDirectories CompileManagedLoader BuildNativeTracerHome
       displayName: Build native-tracer
-      timeoutInMinutes: 35
+      timeoutInMinutes: 70 # 2 attempts x 35
       retryCountOnTaskFailure: 1
 
     - publish: $(monitoringHome)
@@ -1042,7 +1043,7 @@ stages:
       artifact: build-macos-native_tracer
 
   - job: native_loader_and_managed
-    timeoutInMinutes: 95
+    timeoutInMinutes: 105
     dependsOn: [ ]
     pool:
       vmImage: macos-15
@@ -1056,7 +1057,7 @@ stages:
     # The CreateTrimmingFile tasks expects the managed loader but we build that in the other stage
     - script: ./tracer/build.sh BuildManagedTracerHome BuildNativeLoader --skip CreateTrimmingFile
       displayName: Build managed tracer + native loader
-      timeoutInMinutes: 45
+      timeoutInMinutes: 90 # 2 attempts x 45
       retryCountOnTaskFailure: 1
 
     - publish: $(monitoringHome)
@@ -1121,7 +1122,7 @@ stages:
 
       - script: tracer\build.cmd PackageTracerHome PublishFleetInstaller DownloadWinSsiTelemetryForwarder
         displayName: Build MSI, Tracer home, FleetInstaller, and TelemetryForwarder
-        timeoutInMinutes: 10
+        timeoutInMinutes: 20 # 2 attempts x 10
         retryCountOnTaskFailure: 1
 
       - publish: $(artifacts)/windows-tracer-home.zip
@@ -1169,7 +1170,7 @@ stages:
 
     - script: tracer\build.cmd BuildDdDotnet -framework=$(targetFramework)
       displayName: Build dd-dotnet
-      timeoutInMinutes: 10
+      timeoutInMinutes: 20 # 2 attempts x 10
       retryCountOnTaskFailure: 1
 
     - publish: $(artifacts)/dd-dotnet/win-x64/dd-dotnet.exe
@@ -1217,7 +1218,7 @@ stages:
         baseImage: $(baseImage)
         command: "Clean BuildDdDotnet ValidateDdDotnetGlibcCompatibility ValidateDdDotnetMuslCompatibility --framework net10.0"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 10
+        timeoutInMinutesForRunCommand: 20 # 2 attempts x 10
 
     - publish: $(artifacts)/dd-dotnet/$(artifactSuffix)/dd-dotnet
       displayName: Uploading dd-dotnet $(artifactSuffix)
@@ -1265,7 +1266,7 @@ stages:
         baseImage: $(baseImage)
         command: "Clean BuildDdDotnet ValidateDdDotnetGlibcCompatibility ValidateDdDotnetMuslCompatibility --framework $(targetFramework)"
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 10
+        timeoutInMinutesForRunCommand: 20 # 2 attempts x 10
 
     - publish: $(artifacts)/dd-dotnet/$(artifactSuffix)/dd-dotnet
       displayName: Uploading dd-dotnet $(artifactSuffix)
@@ -1286,7 +1287,7 @@ stages:
       jobs: [linux, macos, windows, linux_arm64]
 
   - job: linux
-    timeoutInMinutes: 60 #default value
+    timeoutInMinutes: 100
     dependsOn: []
     strategy:
       matrix:
@@ -1312,10 +1313,10 @@ stages:
           baseImage: $(baseImage)
           command: "Clean CompileManagedLoader BuildNativeTracerHome BuildManagedTracerHome ExtractDebugInfoLinux -buildConfiguration Debug"
           retryCountForRunCommand: 1
-          timeoutInMinutesForRunCommand: 40
+          timeoutInMinutesForRunCommand: 80 # 2 attempts x 40
 
   - job: windows
-    timeoutInMinutes: 60 #default value
+    timeoutInMinutes: 75
     dependsOn: []
     pool:
       name: $(windowsX64Pool)
@@ -1327,11 +1328,11 @@ stages:
 
       - script: tracer\build.cmd Clean Restore CreateRequiredDirectories CompileManagedSrc BuildRunnerTool -buildConfiguration Debug
         displayName: Build tracer home in debug
-        timeoutInMinutes: 30
+        timeoutInMinutes: 60 # 2 attempts x 30
         retryCountOnTaskFailure: 1
 
   - job: linux_arm64
-    timeoutInMinutes: 60 #default value
+    timeoutInMinutes: 75
     dependsOn: []
     pool:
       name: $(linuxArm64Pool)
@@ -1349,10 +1350,10 @@ stages:
           baseImage: ubuntu
           command: "Clean Restore CreateRequiredDirectories CompileManagedSrc BuildRunnerTool -buildConfiguration Debug"
           retryCountForRunCommand: 1
-          timeoutInMinutesForRunCommand: 30
+          timeoutInMinutesForRunCommand: 60 # 2 attempts x 30
 
   - job: macos
-    timeoutInMinutes: 60 #default value
+    timeoutInMinutes: 75
     dependsOn: [ ]
     pool:
       vmImage: macos-15
@@ -1365,7 +1366,7 @@ stages:
 
       - script: ./tracer/build.sh Clean Restore CreateRequiredDirectories CompileManagedSrc BuildRunnerTool -buildConfiguration Debug
         displayName: Build tracer home
-        timeoutInMinutes: 30
+        timeoutInMinutes: 60 # 2 attempts x 30
         retryCountOnTaskFailure: 1
 
 - stage: unit_tests_windows
@@ -1612,7 +1613,7 @@ stages:
 
         - script: tracer\build.cmd CreateRequiredDirectories CompileSamples
           displayName: Build sample projects
-          timeoutInMinutes: 20
+          timeoutInMinutes: 40 # 2 attempts x 20
           retryCountOnTaskFailure: 1
           env:
             SampleName: $(IntegrationTestSampleName)
@@ -1664,7 +1665,7 @@ stages:
 
         - script: tracer\build.cmd CreateRequiredDirectories CompileSamples -Framework $(framework) -TestAllPackageVersions
           displayName: Build sample projects
-          timeoutInMinutes: 20
+          timeoutInMinutes: 40 # 2 attempts x 20
           retryCountOnTaskFailure: 1
           env:
             SampleName: $(IntegrationTestSampleName)
@@ -1693,7 +1694,7 @@ stages:
         jobs: [macos]
 
     - job: macos
-      timeoutInMinutes: 90
+      timeoutInMinutes: 100
       pool:
         vmImage: macos-15
       steps:
@@ -1705,7 +1706,7 @@ stages:
 
         - script: ./tracer/build.sh CreateRequiredDirectories CompileSamples
           displayName: Build sample projects
-          timeoutInMinutes: 40
+          timeoutInMinutes: 80 # 2 attempts x 40
           retryCountOnTaskFailure: 1
           env:
             SampleName: $(IntegrationTestSampleName)
@@ -3156,7 +3157,7 @@ stages:
         command: "BuildProfilerSampleForSanitiserTests -Framework net11.0"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 10
+        timeoutInMinutesForRunCommand: 20 # 2 attempts x 10
 
     - template: steps/run-in-docker.yml
       parameters:
@@ -3169,7 +3170,7 @@ stages:
       displayName: Uploading Address sanitizer test results
       artifact: _$(System.StageName)_$(Agent.JobName)_test_results_$(System.JobAttempt)
       condition: always()
-      continueOnError: false
+      continueOnError: true
 
   - job: Windows
     # disable the job for now, we would need a VS update on the runner
@@ -3191,7 +3192,7 @@ stages:
       displayName: Uploading Address sanitizer test results
       artifact: _$(System.StageName)_$(Agent.JobName)_test_results_$(System.JobAttempt)
       condition: always()
-      continueOnError: false
+      continueOnError: true
 
 - stage: asan_arm64_profiler_tests
   #address sanitizer tests on arm64
@@ -3236,7 +3237,7 @@ stages:
         command: "BuildProfilerSampleForSanitiserTests -Framework net11.0"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 10
+        timeoutInMinutesForRunCommand: 20 # 2 attempts x 10
 
     - template: steps/run-in-docker.yml
       parameters:
@@ -3248,7 +3249,7 @@ stages:
       displayName: Uploading Address sanitizer test results
       artifact: _$(System.StageName)_$(Agent.JobName)_test_results_$(System.JobAttempt)
       condition: always()
-      continueOnError: false
+      continueOnError: true
 
 - stage: ubsan_arm64_profiler_tests
   #undefined behavior sanitizer tests on arm64
@@ -3293,7 +3294,7 @@ stages:
         command: "BuildProfilerSampleForSanitiserTests -Framework net11.0"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 10
+        timeoutInMinutesForRunCommand: 20 # 2 attempts x 10
 
     - template: steps/run-in-docker.yml
       parameters:
@@ -3305,7 +3306,7 @@ stages:
       displayName: Uploading test results
       artifact: _$(System.StageName)_$(Agent.JobName)_logs_$(System.JobAttempt)
       condition: always()
-      continueOnError: false
+      continueOnError: true
 
 - stage: ubsan_profiler_tests
 #undefined behavior sanitizer tests
@@ -3353,7 +3354,7 @@ stages:
         command: "BuildProfilerSampleForSanitiserTests -Framework net11.0"
         apiKey: $(DD_LOGGER_DD_API_KEY)
         retryCountForRunCommand: 1
-        timeoutInMinutesForRunCommand: 10
+        timeoutInMinutesForRunCommand: 20 # 2 attempts x 10
 
     - template: steps/run-in-docker.yml
       parameters:
@@ -3366,7 +3367,7 @@ stages:
       displayName: Uploading test results
       artifact: _$(System.StageName)_$(Agent.JobName)_logs_$(System.JobAttempt)
       condition: always()
-      continueOnError: false
+      continueOnError: true
 
 - stage: tsan_profiler_tests
   #thread sanitizer tests
@@ -3413,7 +3414,7 @@ stages:
       displayName: Uploading Thread sanitizer test results
       artifact: _$(System.StageName)_$(Agent.JobName)_test_results_$(System.JobAttempt)
       condition: always()
-      continueOnError: false
+      continueOnError: true
 
 - stage: integration_tests_arm64
   dependsOn: [build_arm64_tracer, build_arm64_universal, build_arm64_profiler, generate_variables, merge_commit_id, build_samples]
@@ -3618,7 +3619,7 @@ stages:
         jobs: [Test]
 
     - job: Test
-      timeoutInMinutes: 60 #default value
+      timeoutInMinutes: 75
       strategy:
         matrix: $[stageDependencies.generate_variables.generate_variables_job.outputs['generate_variables_step.integration_tests_arm64_debugger_matrix']]
 
@@ -3644,7 +3645,7 @@ stages:
             command: "BuildDebuggerIntegrationTests --framework $(publishTargetFramework) --targetplatform x64 --debugtype portable --optimize $(optimize)"
             apiKey: $(DD_LOGGER_DD_API_KEY)
             retryCountForRunCommand: 1
-            timeoutInMinutesForRunCommand: 15
+            timeoutInMinutesForRunCommand: 30 # 2 attempts x 15
 
         - script: |
             docker-compose -f docker-compose.yml -p $(DockerComposeProjectName) \
@@ -3891,7 +3892,6 @@ stages:
       parameters:
         artifact: build-windows-working-directory
         path: $(System.DefaultWorkingDirectory)
-        retryCountOnTaskFailure: 5
 
     # Download everything to monitoring home
     # BuildBundleNuget moves everything to the required folders
@@ -4020,7 +4020,7 @@ stages:
 
     - script: tracer\build.cmd CreateBundleHome BuildBundleNuget BuildAzureFunctionsNuget BuildRunnerTool PackRunnerToolNuget BuildStandaloneTool BuildBenchmarkNuget
       displayName: Build tools and pack NuGet packages (Bundle, AzureFunctions, Benchmark)
-      timeoutInMinutes: 20
+      timeoutInMinutes: 40 # 2 attempts x 20
       retryCountOnTaskFailure: 1
       env:
         MSBUILDDISABLENODEREUSE: "1"
@@ -4713,7 +4713,7 @@ stages:
           , eq( variables['Build.Reason'], 'IndividualCI')
           , eq( variables['isMainOrReleaseBranch'], true)
         ),
-        and( in( dependencies.upload_to_azure.result, 'Succeeded')
+        and( in( dependencies.upload_to_azure.result, 'Succeeded', 'SucceededWithIssues')
           , eq( variables['Build.Reason'], 'PullRequest')
         )
       )
@@ -4879,7 +4879,6 @@ stages:
       parameters:
         artifact: windows-profiler-home
         path: $(monitoringHome)
-        retryCountOnTaskFailure: 5
 
     - task: DotNetCoreCLI@2
       inputs:
@@ -5049,7 +5048,6 @@ stages:
       parameters:
         artifact: windows-profiler-home
         path: $(monitoringHome)
-        retryCountOnTaskFailure: 5
 
     - task: DotNetCoreCLI@2
       inputs:
@@ -5140,7 +5138,6 @@ stages:
       parameters:
         artifact: linux-profiler-home-linux-x64
         path: $(monitoringHome)
-        retryCountOnTaskFailure: 5
 
     - task: DotNetCoreCLI@2
       inputs:
@@ -5418,6 +5415,8 @@ stages:
       - script: |
           mkdir -p all_logs
           cp -r ./logs* ./all_logs
+          # Unix sockets (e.g. the test agent's apm.socket) can't be uploaded, and would fail the publish
+          find ./all_logs -type s -delete
         workingDirectory: system-tests
         condition: always()
         displayName: Group logs
@@ -5443,6 +5442,7 @@ stages:
         condition: always()
         displayName: System tests logs
         artifact: _$(System.StageName)_$(Agent.JobName)_logs_$(System.JobAttempt)
+        continueOnError: true
 
 # ──────────────────────────────────────────────────────────────
 # Nuke-based smoke tests
