@@ -83,6 +83,7 @@ partial class Build
     Target CompileProfilerNativeTestsLinux => _ => _
         .Unlisted()
         .Description("Compile Profiler native code")
+        .After(CompileProfilerNativeSrcLinux)
         .OnlyWhenStatic(() => IsLinux)
         .Executes(() =>
         {
@@ -195,7 +196,7 @@ partial class Build
         .Unlisted()
         .Description("Run native wrapper unit tests")
         .OnlyWhenStatic(() => IsLinux)
-        .After(CompileNativeWrapperNativeTests)
+        .After(CompileNativeWrapper, CompileNativeWrapperNativeTests)
         .Executes(() =>
         {
             // LD_PRELOAD must be set for this test library to validate that it works correctly.
