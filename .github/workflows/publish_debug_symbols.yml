@@ -44,3 +44,11 @@ jobs:
         uses: ./.github/actions/publish-debug-symbols
         with:
           artifacts_path: ${{ env.ARTIFACTS_PATH }}
+          org_uuid_preprod: ${{ vars.DD_ORG_UUID_PREPROD }}
+          org_uuid_us1: ${{ vars.DD_ORG_UUID_US1 }}
+          org_uuid_us3: ${{ vars.DD_ORG_UUID_US3 }}
+          org_uuid_us5: ${{ vars.DD_ORG_UUID_US5 }}
+          org_uuid_eu1: ${{ vars.DD_ORG_UUID_EU1 }}
+          org_uuid_ap1: ${{ vars.DD_ORG_UUID_AP1 }}
+          org_uuid_ap2: ${{ vars.DD_ORG_UUID_AP2 }}
+          org_uuid_uk1: ${{ vars.DD_ORG_UUID_UK1 }}
