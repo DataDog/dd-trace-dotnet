@@ -4,12 +4,14 @@
 // </copyright>
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.RuntimeMetrics;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.Stats;
+using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.StatsdClient;
 using FluentAssertions;
 using Moq;
@@ -170,6 +172,35 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
                 // If it gets above 100GB, God save us all.
                 memoryUsage.Should().NotBeNull().And.BeInRange(10.0 * 1024 * 1024, 100.0 * 1024 * 1024 * 1024);
             }
+        }
+
+        [Fact]
+        public void ShouldNotReportCpuMetricsWhenNoTimeHasElapsed()
+        {
+            // DateTime.UtcNow is coarse on .NET Framework, so a push can observe no elapsed time since the last update.
+            // Freeze the clock to reproduce that deterministically.
+            var clock = new SimpleClock();
+            using var clockLease = Clock.SetForCurrentThread(clock);
+
+            var statsd = new Mock<IDogStatsd>();
+            var listener = new Mock<IRuntimeMetricsListener>();
+            var cpuMetrics = new List<double>();
+
+            statsd.Setup(s => s.Gauge(It.IsIn(MetricsNames.CpuUserTime, MetricsNames.CpuSystemTime, MetricsNames.CpuPercentage), It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()))
+                  .Callback<string, double, double, string[]>((_, value, _, _) => cpuMetrics.Add(value));
+
+            // With an infinite delay, the writer never pushes on its own, so the clock is only read from this thread
+            using var writer = new RuntimeMetricsWriter(new TestStatsdManager(statsd.Object), Timeout.InfiniteTimeSpan, false, false, (_, _, _, _) => listener.Object);
+
+            writer.PushEvents();
+
+            statsd.Verify(s => s.Gauge(MetricsNames.ThreadsCount, It.IsAny<double>(), It.IsAny<double>(), It.IsAny<string[]>()), Times.Once);
+            cpuMetrics.Should().BeEmpty();
+
+            clock.UtcNow += TimeSpan.FromSeconds(1);
+            writer.PushEvents();
+
+            cpuMetrics.Should().HaveCount(3).And.OnlyContain(value => !double.IsNaN(value) && !double.IsInfinity(value) && value >= 0);
         }
 
         [Fact]

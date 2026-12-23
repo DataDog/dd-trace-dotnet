@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using Datadog.Trace.DogStatsd;
 using Datadog.Trace.Logging;
 using Datadog.Trace.SourceGenerators;
+using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.StatsdClient;
 
 namespace Datadog.Trace.RuntimeMetrics
@@ -78,7 +79,7 @@ namespace Datadog.Trace.RuntimeMetrics
             _delay = delay;
             _statsd = statsd;
             _statsd.SetRequired(StatsdConsumer.RuntimeMetricsWriter, enabled: true);
-            _lastUpdate = DateTime.UtcNow;
+            _lastUpdate = Clock.UtcNow;
 
             try
             {
@@ -203,7 +204,7 @@ namespace Datadog.Trace.RuntimeMetrics
                 return false;
             }
 
-            var now = DateTime.UtcNow;
+            var now = Clock.UtcNow;
 
             try
             {
@@ -220,17 +221,6 @@ namespace Datadog.Trace.RuntimeMetrics
                 {
                     GetCurrentProcessMetrics(out var newUserCpu, out var newSystemCpu, out var threadCount, out var memoryUsage);
 
-                    var userCpu = newUserCpu - _previousUserCpu;
-                    var systemCpu = newSystemCpu - _previousSystemCpu;
-
-                    _previousUserCpu = newUserCpu;
-                    _previousSystemCpu = newSystemCpu;
-
-                    // Note: the behavior of Environment.ProcessorCount has changed a lot accross version: https://github.com/dotnet/runtime/issues/622
-                    // What we want is the number of cores attributed to the container, which is the behavior in 3.1.2+ (and, I believe, in 2.x)
-                    var maximumCpu = Environment.ProcessorCount * elapsedSinceLastUpdate.TotalMilliseconds;
-                    var totalCpu = userCpu + systemCpu;
-
                     statsd.Gauge(MetricsNames.ThreadsCount, threadCount);
 
 #if NETSTANDARD
@@ -243,11 +233,33 @@ namespace Datadog.Trace.RuntimeMetrics
                     statsd.Gauge(MetricsNames.CommittedMemory, memoryUsage);
 #endif
 
-                    // Get CPU time in milliseconds per second
-                    statsd.Gauge(MetricsNames.CpuUserTime, userCpu.TotalMilliseconds / elapsedSinceLastUpdate.TotalSeconds);
-                    statsd.Gauge(MetricsNames.CpuSystemTime, systemCpu.TotalMilliseconds / elapsedSinceLastUpdate.TotalSeconds);
+                    // DateTime.UtcNow is coarse on .NET Framework, so no time may have elapsed since the last update
+                    // (e.g. when the first push happens right after the constructor). The CPU metrics would be NaN or
+                    // Infinity, so skip them and keep the previous CPU baselines: as _lastUpdate is unchanged in that
+                    // case (now == _lastUpdate), the next push reports the CPU time for the whole interval.
+                    if (elapsedSinceLastUpdate > TimeSpan.Zero)
+                    {
+                        var userCpu = newUserCpu - _previousUserCpu;
+                        var systemCpu = newSystemCpu - _previousSystemCpu;
 
-                    statsd.Gauge(MetricsNames.CpuPercentage, Math.Round(totalCpu.TotalMilliseconds * 100 / maximumCpu, 1, MidpointRounding.AwayFromZero));
+                        _previousUserCpu = newUserCpu;
+                        _previousSystemCpu = newSystemCpu;
+
+                        // Note: the behavior of Environment.ProcessorCount has changed a lot accross version: https://github.com/dotnet/runtime/issues/622
+                        // What we want is the number of cores attributed to the container, which is the behavior in 3.1.2+ (and, I believe, in 2.x)
+                        var maximumCpu = Environment.ProcessorCount * elapsedSinceLastUpdate.TotalMilliseconds;
+                        var totalCpu = userCpu + systemCpu;
+
+                        // Get CPU time in milliseconds per second
+                        statsd.Gauge(MetricsNames.CpuUserTime, userCpu.TotalMilliseconds / elapsedSinceLastUpdate.TotalSeconds);
+                        statsd.Gauge(MetricsNames.CpuSystemTime, systemCpu.TotalMilliseconds / elapsedSinceLastUpdate.TotalSeconds);
+
+                        statsd.Gauge(MetricsNames.CpuPercentage, Math.Round(totalCpu.TotalMilliseconds * 100 / maximumCpu, 1, MidpointRounding.AwayFromZero));
+                    }
+                    else
+                    {
+                        Log.Debug("The clock did not advance since the last runtime metrics update, skipping CPU metrics");
+                    }
 
                     if (statsd is not NoOpStatsd)
                     {
@@ -292,7 +304,7 @@ namespace Datadog.Trace.RuntimeMetrics
             }
             finally
             {
-                var callbackExecutionDuration = DateTime.UtcNow - now;
+                var callbackExecutionDuration = Clock.UtcNow - now;
 
 #if NETFRAMEWORK
                 // Ideally we'd wait for the full time, but we need to make sure we shutdown in a relatively timely fashion
