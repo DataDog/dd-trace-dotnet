@@ -5,6 +5,8 @@
 
 using System.Diagnostics;
 using FluentAssertions;
+using Microsoft.Diagnostics.Runtime.Interfaces;
+using Moq;
 using Xunit;
 
 namespace Datadog.Trace.Tools.dd_dotnet.Tests;
@@ -17,7 +19,16 @@ public class CreatedumpTests
     [InlineData("System.BadImageFormatException", "System.BadImageFormatException")]
     public void ReportsManagedExceptionTypeOrFallback(string typeName, string expected)
     {
-        CreatedumpCommand.GetReportedManagedExceptionType(typeName).Should().Be(expected);
+        var exception = new Mock<IClrException>();
+        exception.Setup(e => e.Type.Name).Returns(typeName);
+
+        CreatedumpCommand.GetExceptionType(exception.Object).Should().Be(expected);
+    }
+
+    [Fact]
+    public void NoManagedExceptionHasNoExceptionType()
+    {
+        CreatedumpCommand.GetExceptionType(null).Should().BeNull();
     }
 
     [SkippableTheory]

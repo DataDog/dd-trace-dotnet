@@ -418,8 +418,7 @@ public class CreatedumpTests : ConsoleTestHelper
         SkipOn.Platform(SkipOn.PlatformValue.MacOs);
         SkipOn.PlatformAndArchitecture(SkipOn.PlatformValue.Windows, SkipOn.ArchitectureValue.X86);
 
-        // Capture complete uploads before the sample starts, including any ping and fields
-        // that aren't represented in the deserialized telemetry model.
+        // Capture the full telemetry and errors intake bodies before deserialization drops any fields.
         var uploads = new ConcurrentQueue<string>();
         ConfigureAgent = agent =>
         {
@@ -754,7 +753,7 @@ public class CreatedumpTests : ConsoleTestHelper
         error["is_crash"].Value<bool>().Should().BeTrue();
         error["message"].Value<string>().Should().Be("Process was terminated due to an unhandled exception of type 'System.BadImageFormatException'.");
         report["metadata"]["tags"].Values<string>().Where(t => t.StartsWith("exception:"))
-              .Should().Equal("exception:Type: System.BadImageFormatException");
+              .Should().Equal("exception:System.BadImageFormatException");
         error["stack"]["frames"].Select(f => f["function"].Value<string>())
              .Should().ContainMatch("*!Samples.Console_.Program.DumpCallstackAndThrow");
     }

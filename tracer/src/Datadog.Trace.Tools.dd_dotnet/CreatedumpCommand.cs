@@ -17,6 +17,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using Datadog.Trace.Configuration;
 using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.Interfaces;
 using Spectre.Console;
 
 namespace Datadog.Trace.Tools.dd_dotnet;
@@ -53,8 +54,13 @@ internal class CreatedumpCommand : Command
         this.SetHandler(Execute);
     }
 
-    internal static string GetReportedManagedExceptionType(string? typeName)
-        => typeName is { Length: > 0 } ? typeName : "<unknown>";
+    internal static string? GetExceptionType(IClrException? exception)
+        => exception switch
+        {
+            null => null,
+            { Type.Name: { Length: > 0 } name } => name,
+            _ => "<unknown>"
+        };
 
     internal static bool ParseArguments(string[] arguments, out int pid, out int? signal, out int? signalCode, out ulong? signalAddress, out int? crashThread, out uint? nativeExceptionCode)
     {
@@ -831,7 +837,7 @@ internal class CreatedumpCommand : Command
         }
 
         // Exception messages can contain application data. Only pass the type to the report.
-        var reportedExceptionType = exception is null ? null : GetReportedManagedExceptionType(exception.Type.Name);
+        var reportedExceptionType = GetExceptionType(exception);
         var crashMessage = GetCrashMessage(reportedExceptionType, nativeExceptionCode, signal, signalCode);
         SetCrashMessage(crashReport, crashMessage);
 
@@ -1095,7 +1101,7 @@ internal class CreatedumpCommand : Command
 
         if (exceptionType is not null)
         {
-            tags = [.. tags, ("exception", $"Type: {exceptionType}")];
+            tags = [.. tags, ("exception", exceptionType)];
         }
 
         if (isSuspicious)
