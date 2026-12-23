@@ -143,7 +143,7 @@ internal sealed class ApiSecurity
 
             return SamplingDecision.Skip;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BlockException)
         {
             Log.Error(ex, "Error in GetSamplingDecision");
             return SamplingDecision.Skip;

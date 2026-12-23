@@ -13,6 +13,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.AppSec;
 using Datadog.Trace.AppSec.Coordinator;
+using Datadog.Trace.AppSec.Waf;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Security.Unit.Tests.Iast;
@@ -83,6 +84,25 @@ public class ApiSecurityTests
             transport.VerifyGet(t => t.RouteData, Times.Never);
             transport.VerifyGet(t => t.StatusCode, Times.Never);
         }
+    }
+
+    [Fact]
+    public async Task GivenARouteDataReadThatBlocks_WhenSampling_ThenTheBlockExceptionPropagates()
+    {
+        var transport = new Mock<HttpTransportBase>();
+        transport.SetupGet(t => t.StatusCode).Returns(200);
+        transport.SetupGet(t => t.RouteData).Throws(new BlockException(new Mock<IResult>().Object));
+
+        var config = new Dictionary<string, object> { { Configuration.ConfigurationKeys.AppSec.ApiSecurityEnabled, true } };
+        await using var tracer = TracerHelper.Create(TracerSettings.Create(config));
+        var apiSec = new ApiSecurity(new SecuritySettings(new CustomSettingsForTests(config), new NullConfigurationTelemetry()));
+        var tc = new TraceContext(tracer, new TraceTagCollection());
+        tc.SetSamplingPriority(SamplingPriorityValues.AutoKeep);
+        var span = new Span(new SpanContext(SpanContext.None, tc, "Test"), DateTimeOffset.Now);
+
+        var sample = () => apiSec.ShouldAnalyzeSchema(lastWafCall: true, span, new Dictionary<string, object>(), transport.Object);
+
+        sample.Should().Throw<BlockException>();
     }
 
     [Fact]
