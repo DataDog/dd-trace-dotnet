@@ -51,17 +51,15 @@ public class AzureFunctionsDurableTriggerTests : AzureFunctionsTests
         "DurableOrchestration ImmediatelyFailingDurableWorkflow",
     ];
 
-    private readonly AzuriteFixture _azuriteFixture;
-
     public AzureFunctionsDurableTriggerTests(ITestOutputHelper output, AzuriteFixture azuriteFixture)
         : base("AzureFunctions.V4Isolated.Durable", output)
     {
-        _azuriteFixture = azuriteFixture;
         SetEnvironmentVariable("FUNCTIONS_WORKER_RUNTIME", "dotnet-isolated");
         SetEnvironmentVariable("FUNCTIONS_EXTENSION_VERSION", "~4");
         SetEnvironmentVariable("WEBSITE_SITE_NAME", nameof(AzureFunctionsDurableTriggerTests));
         SetEnvironmentVariable("TASKHUB_NAME", "default");
         SetEnvironmentVariable("DD_TRACE_OTEL_ENABLED", "false");
+        ConfigureContainers(azuriteFixture);
     }
 
     private static int ExpectedFuncKillExitCode
@@ -72,7 +70,6 @@ public class AzureFunctionsDurableTriggerTests : AzureFunctionsTests
     public async Task OrchestrationActivityEntity_SubmitsTrace(string packageVersion)
     {
         Skip.If(EnvironmentHelper.IsAlpine(), "Azure Functions Core Tools are not installed in the Alpine integration test image.");
-        await ConfigureContainers(_azuriteFixture);
 
         var testId = Guid.NewGuid().ToString("N");
         SetEnvironmentVariable("AzureFunctionsWebHost__hostid", "afdurable" + testId.Substring(0, 23));

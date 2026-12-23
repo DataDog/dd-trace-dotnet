@@ -78,6 +78,7 @@ public class AzureFunctionsMessagingTriggerTests : AzureFunctionsTests
         SetEnvironmentVariable(
             "DD_TRACE_HTTP_CLIENT_EXCLUDED_URL_SUBSTRINGS",
             ImmutableAzureAppServiceSettings.DefaultHttpClientExclusions + ", devstoreaccount1/azure-webjobs-hosts, samples-azure-functions-eventgrid-topic/api/events");
+        ConfigureContainers(eventHubsFixture, serviceBusFixture);
     }
 
     private static int ExpectedFuncKillExitCode
@@ -87,7 +88,6 @@ public class AzureFunctionsMessagingTriggerTests : AzureFunctionsTests
     public async Task ServiceBusTrigger_SubmitsTrace()
     {
         Skip.If(EnvironmentHelper.IsAlpine(), "Azure Functions Core Tools are not installed in the Alpine integration test image.");
-        await ConfigureContainers(_eventHubsFixture, _serviceBusFixture);
 
         var testId = CreateTestId();
         SetEnvironmentVariable(TestModeEnvironmentVariable, "ServiceBus");
@@ -129,7 +129,6 @@ public class AzureFunctionsMessagingTriggerTests : AzureFunctionsTests
     public async Task EventHubTrigger_SubmitsTrace()
     {
         Skip.If(EnvironmentHelper.IsAlpine(), "Azure Functions Core Tools are not installed in the Alpine integration test image.");
-        await ConfigureContainers(_eventHubsFixture, _serviceBusFixture);
 
         var testId = CreateTestId();
         SetEnvironmentVariable(TestModeEnvironmentVariable, "EventHub");
@@ -178,7 +177,6 @@ public class AzureFunctionsMessagingTriggerTests : AzureFunctionsTests
     public async Task EventGrid_SubmitsTrace(string mode, string route, string snapshotName)
     {
         Skip.If(EnvironmentHelper.IsAlpine(), "Azure Functions Core Tools are not installed in the Alpine integration test image.");
-        await ConfigureContainers(_eventHubsFixture, _serviceBusFixture);
 
         var testId = CreateTestId();
         SetEnvironmentVariable(TestModeEnvironmentVariable, mode);
