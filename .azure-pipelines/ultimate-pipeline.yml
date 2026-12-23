@@ -82,6 +82,7 @@ variables:
   linuxX64Pool: azure-managed-linux-x64-2
   linuxArm64Pool: azure-managed-linux-arm64-2
   windowsX64Pool: azure-managed-windows-x64-1
+  windowsX64SmokePool: azure-managed-windows-smoke-1
 
   relativeArtifacts: /artifacts/output
   monitoringHome: $(System.DefaultWorkingDirectory)/artifacts/monitoring-home
@@ -5635,7 +5636,7 @@ stages:
   condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, 'true'), eq(variables.run_all_installer_tests, 'true'), eq(variables.isDockerImageBumpPr, 'true'), eq(dependencies.generate_variables.outputs['generate_variables_job.generate_variables_step.SmokeTestInputsChanged'], 'True')))
   dependsOn: [package_windows, generate_variables, merge_commit_id]
   pool:
-    vmImage: windows-2025
+    name: $(windowsX64SmokePool)
   jobs:
   - template: steps/run-smoke-tests-windows.yml
     parameters:
@@ -5648,7 +5649,7 @@ stages:
   condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, 'true'), eq(variables.run_all_installer_tests, 'true'), eq(variables.isDockerImageBumpPr, 'true'), eq(dependencies.generate_variables.outputs['generate_variables_job.generate_variables_step.SmokeTestInputsChanged'], 'True')))
   dependsOn: [dotnet_tool, package_windows, generate_variables, merge_commit_id]
   pool:
-    vmImage: windows-2025
+    name: $(windowsX64SmokePool)
   jobs:
   - template: steps/run-smoke-tests-windows.yml
     parameters:
@@ -5662,7 +5663,7 @@ stages:
   condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, 'true'), eq(variables.run_all_installer_tests, 'true'), eq(variables.isDockerImageBumpPr, 'true'), eq(dependencies.generate_variables.outputs['generate_variables_job.generate_variables_step.SmokeTestInputsChanged'], 'True')))
   dependsOn: [dotnet_tool, package_windows, generate_variables, merge_commit_id]
   pool:
-    vmImage: windows-2025
+    name: $(windowsX64SmokePool)
   jobs:
   - template: steps/run-smoke-tests-windows.yml
     parameters:
@@ -5676,7 +5677,7 @@ stages:
   condition: and(succeeded(), or(eq(variables.isMainOrReleaseBranch, 'true'), eq(variables.run_all_installer_tests, 'true'), eq(variables.isDockerImageBumpPr, 'true'), eq(dependencies.generate_variables.outputs['generate_variables_job.generate_variables_step.SmokeTestInputsChanged'], 'True')))
   dependsOn: [dotnet_tool, generate_variables, merge_commit_id]
   pool:
-    vmImage: windows-2025
+    name: $(windowsX64SmokePool)
   jobs:
   - template: steps/run-smoke-tests-windows.yml
     parameters:
@@ -5688,7 +5689,7 @@ stages:
 - stage: smoke_win_tracer_home_tests
   dependsOn: [package_windows, generate_variables, merge_commit_id]
   pool:
-    vmImage: windows-2025
+    name: $(windowsX64SmokePool)
   jobs:
   - template: steps/run-smoke-tests-windows.yml
     parameters:
@@ -5700,7 +5701,7 @@ stages:
 - stage: smoke_win_fleet_tests
   dependsOn: [package_windows, generate_variables, merge_commit_id]
   pool:
-    vmImage: windows-2025
+    name: $(windowsX64SmokePool)
   jobs:
   - template: steps/run-smoke-tests-windows.yml
     parameters:
