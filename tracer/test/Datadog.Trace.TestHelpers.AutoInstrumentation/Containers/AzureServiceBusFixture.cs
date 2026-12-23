@@ -47,10 +47,11 @@ public class AzureServiceBusFixture : ContainerFixture
                               .WithNetworkAliases(SqlEdgeAlias)
                               .WithEnvironment("ACCEPT_EULA", "Y")
                               .WithEnvironment("MSSQL_SA_PASSWORD", Password)
+                              // Logins fail until "Recovery is complete", which follows "ready for client connections".
                               .WithWaitStrategy(
                                    Wait.ForUnixContainer()
                                        .UntilMessageIsLogged(
-                                            "SQL Server is now ready for client connections",
+                                            "Recovery is complete",
                                             strategy => strategy.WithTimeout(TimeSpan.FromMinutes(5))))
                               .Build();
 

@@ -55,8 +55,9 @@ public class SqlServerFixture : ContainerFixture
         if (RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
         {
             // mssql/server has no native arm64 image. Azure SQL Edge does not include the sqlcmd binary
-            // used by MsSqlBuilder's readiness check, so wait for its ready message instead. Explicitly
-            // bound the wait because Testcontainers defaults to one hour.
+            // used by MsSqlBuilder's readiness check, so wait for a log message instead. "Ready for client
+            // connections" is logged while msdb and model are still upgrading, and logins fail with error 18456
+            // until "Recovery is complete". Explicitly bound the wait because Testcontainers defaults to one hour.
             container = new ContainerBuilder(AzureSqlEdgeImage)
                        .WithLogger(Logger)
                        .WithPortBinding(SqlServerPort, true)
@@ -65,7 +66,7 @@ public class SqlServerFixture : ContainerFixture
                        .WithWaitStrategy(
                             Wait.ForUnixContainer()
                                 .UntilMessageIsLogged(
-                                     "SQL Server is now ready for client connections",
+                                     "Recovery is complete",
                                      strategy => strategy.WithTimeout(TimeSpan.FromMinutes(2))))
                        .Build();
         }
