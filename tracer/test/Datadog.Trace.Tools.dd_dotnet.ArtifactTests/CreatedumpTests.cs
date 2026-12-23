@@ -418,12 +418,19 @@ public class CreatedumpTests : ConsoleTestHelper
         SkipOn.Platform(SkipOn.PlatformValue.MacOs);
         SkipOn.PlatformAndArchitecture(SkipOn.PlatformValue.Windows, SkipOn.ArchitectureValue.X86);
 
-        // Capture the full telemetry and errors intake bodies before deserialization drops any fields.
-        var uploads = new ConcurrentQueue<string>();
+        // The crash report is in the log message. Check the entire upload, including the envelope.
+        var telemetry = new ConcurrentQueue<string>();
+        var errorsIntake = new ConcurrentQueue<string>();
         ConfigureAgent = agent =>
         {
-            agent.TelemetryBodyReceived += uploads.Enqueue;
-            agent.EventPlatformProxyPayloadReceived += (_, args) => uploads.Enqueue(args.Value.BodyInJson);
+            agent.RequestReceived += (_, args) =>
+            {
+                if (args.Value.PathAndQuery.StartsWith("/" + TelemetryConstants.AgentTelemetryEndpoint, StringComparison.Ordinal))
+                {
+                    telemetry.Enqueue(Encoding.UTF8.GetString(args.Value.ReadStreamBody()));
+                }
+            };
+            agent.EventPlatformProxyPayloadReceived += (_, args) => errorsIntake.Enqueue(args.Value.BodyInJson);
         };
 
         using var helper = await StartConsoleWithArgs(
@@ -472,8 +479,9 @@ public class CreatedumpTests : ConsoleTestHelper
             AssertManagedCrashReport(report);
         }
 
-        uploads.Should().Contain(body => body.Contains("System.BadImageFormatException"));
-        foreach (var body in uploads)
+        telemetry.Should().Contain(body => body.Contains("System.BadImageFormatException"));
+        errorsIntake.Should().Contain(body => body.Contains("System.BadImageFormatException"));
+        foreach (var body in telemetry.Concat(errorsIntake))
         {
             AssertNoExceptionText(body);
         }

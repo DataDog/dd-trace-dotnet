@@ -16,6 +16,7 @@ public class CreatedumpTests
     [Theory]
     [InlineData(null, "<unknown>")]
     [InlineData("", "<unknown>")]
+    [InlineData(" \t", "<unknown>")]
     [InlineData("System.BadImageFormatException", "System.BadImageFormatException")]
     public void ReportsManagedExceptionTypeOrFallback(string typeName, string expected)
     {

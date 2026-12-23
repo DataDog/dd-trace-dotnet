@@ -55,12 +55,15 @@ internal class CreatedumpCommand : Command
     }
 
     internal static string? GetExceptionType(IClrException? exception)
-        => exception switch
+    {
+        if (exception is null)
         {
-            null => null,
-            { Type.Name: { Length: > 0 } name } => name,
-            _ => "<unknown>"
-        };
+            return null;
+        }
+
+        var name = exception.Type.Name;
+        return string.IsNullOrWhiteSpace(name) ? "<unknown>" : name;
+    }
 
     internal static bool ParseArguments(string[] arguments, out int pid, out int? signal, out int? signalCode, out ulong? signalAddress, out int? crashThread, out uint? nativeExceptionCode)
     {

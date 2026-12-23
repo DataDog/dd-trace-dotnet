@@ -58,8 +58,6 @@ namespace Datadog.Trace.TestHelpers
 
         public event EventHandler<EventArgs<EvpProxyPayload>> EventPlatformProxyPayloadReceived;
 
-        internal event Action<string> TelemetryBodyReceived;
-
         public string ListenerInfo { get; protected set; }
 
         public TestTransports TransportType { get; }
@@ -647,9 +645,7 @@ namespace Datadog.Trace.TestHelpers
                     request.Headers.TryGetValue(TelemetryConstants.RequestTypeHeader, out var requestType);
 
                     // request.ReadStreamBody() already decompress the data if content-encoding is gzip
-                    var body = request.ReadStreamBody();
-                    TelemetryBodyReceived?.Invoke(Encoding.UTF8.GetString(body));
-                    using var stream = new MemoryStream(body);
+                    using var stream = new MemoryStream(request.ReadStreamBody());
 
                     var telemetry = MockTelemetryAgent.DeserializeResponse(stream, apiVersion, requestType, false);
                     Telemetry.Push(telemetry);
