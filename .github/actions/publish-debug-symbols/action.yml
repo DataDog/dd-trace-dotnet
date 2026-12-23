@@ -3,13 +3,38 @@ description: 'Publish native debug symbols'
 
 # Datadog symbol-upload API keys are obtained at runtime via Datadog GitHub Workload Identity Federation (WIF)
 # intake mappings, which return managed API keys (rotated weekly). The calling JOB must grant
-# `permissions: id-token: write` (that cannot be set here), and must expose the target org UUIDs as
-# `DD_ORG_UUID_<REGION>` variables (set on the `publish-debug-symbols-env` environment).
+# `permissions: id-token: write` (that cannot be set here), and must pass the target org UUIDs from the
+# `DD_ORG_UUID_<REGION>` variables (set on the `publish-debug-symbols-env` environment) as the
+# `org_uuid_<region>` inputs, because composite actions can't read the `vars` context.
 # The intake mappings are named `dd-trace-dotnet-api-key-<region>` in each Datadog org.
 
 inputs:
   artifacts_path:
     description: "Path to the build artifacts"
+    required: true
+  org_uuid_preprod:
+    description: "Datadog org UUID for preprod (datad0g.com)"
+    required: true
+  org_uuid_us1:
+    description: "Datadog org UUID for US1 (datadoghq.com)"
+    required: true
+  org_uuid_us3:
+    description: "Datadog org UUID for US3 (us3.datadoghq.com)"
+    required: true
+  org_uuid_us5:
+    description: "Datadog org UUID for US5 (us5.datadoghq.com)"
+    required: true
+  org_uuid_eu1:
+    description: "Datadog org UUID for EU1 (datadoghq.eu)"
+    required: true
+  org_uuid_ap1:
+    description: "Datadog org UUID for AP1 (ap1.datadoghq.com)"
+    required: true
+  org_uuid_ap2:
+    description: "Datadog org UUID for AP2 (ap2.datadoghq.com)"
+    required: true
+  org_uuid_uk1:
+    description: "Datadog org UUID for UK1 (uk1.datadoghq.com)"
     required: true
 
 runs:
@@ -19,14 +44,14 @@ runs:
     - name: Check Datadog org UUID variables
       shell: bash
       env:
-        DD_ORG_UUID_PREPROD: ${{ vars.DD_ORG_UUID_PREPROD }}
-        DD_ORG_UUID_US1: ${{ vars.DD_ORG_UUID_US1 }}
-        DD_ORG_UUID_US3: ${{ vars.DD_ORG_UUID_US3 }}
-        DD_ORG_UUID_US5: ${{ vars.DD_ORG_UUID_US5 }}
-        DD_ORG_UUID_EU1: ${{ vars.DD_ORG_UUID_EU1 }}
-        DD_ORG_UUID_AP1: ${{ vars.DD_ORG_UUID_AP1 }}
-        DD_ORG_UUID_AP2: ${{ vars.DD_ORG_UUID_AP2 }}
-        DD_ORG_UUID_UK1: ${{ vars.DD_ORG_UUID_UK1 }}
+        DD_ORG_UUID_PREPROD: ${{ inputs.org_uuid_preprod }}
+        DD_ORG_UUID_US1: ${{ inputs.org_uuid_us1 }}
+        DD_ORG_UUID_US3: ${{ inputs.org_uuid_us3 }}
+        DD_ORG_UUID_US5: ${{ inputs.org_uuid_us5 }}
+        DD_ORG_UUID_EU1: ${{ inputs.org_uuid_eu1 }}
+        DD_ORG_UUID_AP1: ${{ inputs.org_uuid_ap1 }}
+        DD_ORG_UUID_AP2: ${{ inputs.org_uuid_ap2 }}
+        DD_ORG_UUID_UK1: ${{ inputs.org_uuid_uk1 }}
       run: |
         missing=0
         for name in DD_ORG_UUID_PREPROD DD_ORG_UUID_US1 DD_ORG_UUID_US3 DD_ORG_UUID_US5 DD_ORG_UUID_EU1 DD_ORG_UUID_AP1 DD_ORG_UUID_AP2 DD_ORG_UUID_UK1; do
@@ -42,56 +67,56 @@ runs:
       id: wif-preprod
       uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
       with:
-        org_uuid: ${{ vars.DD_ORG_UUID_PREPROD }}
+        org_uuid: ${{ inputs.org_uuid_preprod }}
         site: datad0g.com
 
     - name: Get Datadog credentials (us1)
       id: wif-us1
       uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
       with:
-        org_uuid: ${{ vars.DD_ORG_UUID_US1 }}
+        org_uuid: ${{ inputs.org_uuid_us1 }}
         site: datadoghq.com
 
     - name: Get Datadog credentials (us3)
       id: wif-us3
       uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
       with:
-        org_uuid: ${{ vars.DD_ORG_UUID_US3 }}
+        org_uuid: ${{ inputs.org_uuid_us3 }}
         site: us3.datadoghq.com
 
     - name: Get Datadog credentials (us5)
       id: wif-us5
       uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
       with:
-        org_uuid: ${{ vars.DD_ORG_UUID_US5 }}
+        org_uuid: ${{ inputs.org_uuid_us5 }}
         site: us5.datadoghq.com
 
     - name: Get Datadog credentials (eu1)
       id: wif-eu1
       uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
       with:
-        org_uuid: ${{ vars.DD_ORG_UUID_EU1 }}
+        org_uuid: ${{ inputs.org_uuid_eu1 }}
         site: datadoghq.eu
 
     - name: Get Datadog credentials (ap1)
       id: wif-ap1
       uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
       with:
-        org_uuid: ${{ vars.DD_ORG_UUID_AP1 }}
+        org_uuid: ${{ inputs.org_uuid_ap1 }}
         site: ap1.datadoghq.com
 
     - name: Get Datadog credentials (ap2)
       id: wif-ap2
       uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
       with:
-        org_uuid: ${{ vars.DD_ORG_UUID_AP2 }}
+        org_uuid: ${{ inputs.org_uuid_ap2 }}
         site: ap2.datadoghq.com
 
     - name: Get Datadog credentials (uk1)
       id: wif-uk1
       uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
       with:
-        org_uuid: ${{ vars.DD_ORG_UUID_UK1 }}
+        org_uuid: ${{ inputs.org_uuid_uk1 }}
         site: uk1.datadoghq.com
 
     # datadog-ci needs the version 20 (https://github.com/DataDog/profiling-backend/blob/prod/debug-symbol-upload/Dockerfile#L6)
