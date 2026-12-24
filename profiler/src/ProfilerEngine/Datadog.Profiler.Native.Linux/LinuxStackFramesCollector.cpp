@@ -9,7 +9,7 @@
 #include <iomanip>
 // No need to add UNW_LOCAL_ONLY here, we do not call unw_backtraceXX here.
 #include <libunwind.h>
-#include <mutex>
+#include <time.h>
 #include <ucontext.h>
 #include <unordered_map>
 
@@ -26,8 +26,8 @@
 
 using namespace std::chrono_literals;
 
-std::mutex LinuxStackFramesCollector::s_stackWalkInProgressMutex;
 std::atomic<LinuxStackFramesCollector*> LinuxStackFramesCollector::s_pInstanceCurrentlyStackWalking = nullptr;
+std::atomic<pid_t> LinuxStackFramesCollector::s_expectedThreadId{0};
 
 LinuxStackFramesCollector::LinuxStackFramesCollector(
     ProfilerSignalManager* signalManager,
@@ -37,12 +37,23 @@ LinuxStackFramesCollector::LinuxStackFramesCollector(
     IUnwinder* pUnwinder) :
     StackFramesCollectorBase(configuration, callstackProvider),
     _lastStackWalkErrorCode{0},
-    _stackWalkFinished{false},
+    _walkState{WalkState::Idle},
+    _stackWalkSemaphore{},
+    _semaphoreInitialized{false},
     _processId{OpSysTools::GetProcId()},
     _signalManager{signalManager},
     _errorStatistics{},
     _pUnwinder{pUnwinder}
 {
+    if (sem_init(&_stackWalkSemaphore, 0, 0) == 0)
+    {
+        _semaphoreInitialized = true;
+    }
+    else
+    {
+        Log::Error("LinuxStackFramesCollector: failed to initialize semaphore: ", strerror(errno));
+    }
+
     if (_signalManager != nullptr)
     {
         _signalManager->RegisterHandler(LinuxStackFramesCollector::CollectStackSampleSignalHandler);
@@ -51,11 +62,15 @@ LinuxStackFramesCollector::LinuxStackFramesCollector(
     // For now have one metric for both walltime and cpu (naive)
     _samplingRequest = metricsRegistry.GetOrRegister<CounterMetric>("dotnet_walltime_cpu_sampling_requests");
     _discardMetrics = metricsRegistry.GetOrRegister<DiscardMetrics>("dotnet_walltime_cpu_sample_discarded");
-
 }
 
 LinuxStackFramesCollector::~LinuxStackFramesCollector()
 {
+    if (_semaphoreInitialized)
+    {
+        sem_destroy(&_stackWalkSemaphore);
+    }
+
     _errorStatistics.Log();
 }
 
@@ -117,21 +132,23 @@ StackSnapshotResultBuffer* LinuxStackFramesCollector::CollectStackSampleImplemen
     }
     else
     {
-        if (_signalManager == nullptr || !_signalManager->IsHandlerInPlace())
+        if (!_semaphoreInitialized || _signalManager == nullptr || !_signalManager->IsHandlerInPlace())
         {
             *pHR = E_FAIL;
             return GetStackSnapshotResult();
         }
 
-        std::unique_lock<std::mutex> stackWalkInProgressLock(s_stackWalkInProgressMutex);
-
         const auto threadId = static_cast<::pid_t>(pThreadInfo->GetOsThreadId());
 
-        s_pInstanceCurrentlyStackWalking = this;
+        s_pInstanceCurrentlyStackWalking.store(this, std::memory_order_relaxed);
+        _walkState.store(WalkState::WaitingForSignal, std::memory_order_relaxed);
+        s_expectedThreadId.store(threadId, std::memory_order_release);
 
-        on_leave { s_pInstanceCurrentlyStackWalking = nullptr; };
-
-        _stackWalkFinished = false;
+        on_leave
+        {
+            s_expectedThreadId.store(0, std::memory_order_release);
+            s_pInstanceCurrentlyStackWalking.store(nullptr, std::memory_order_release);
+        };
 
         _samplingRequest->Incr();
         errorCode = _signalManager->SendSignal(threadId);
@@ -141,30 +158,30 @@ StackSnapshotResultBuffer* LinuxStackFramesCollector::CollectStackSampleImplemen
             Log::Warn("LinuxStackFramesCollector::CollectStackSampleImplementation:"
                       " Unable to send signal USR1 to thread with threadId=",
                       threadId, ". Error code: ", strerror(errno));
+            ResolveAfterTimeoutOrSendFailure();
         }
         else
         {
-            // release the lock and wait for a notification or the 2s timeout
-            auto status = _stackWalkInProgressWaiter.wait_for(stackWalkInProgressLock, 2s);
-
-            // The lock is reacquired, but we might have faced an issue:
-            // - the thread is dead and the lock released
-            // - the profiler signal handler was replaced
-
-            if (status == std::cv_status::timeout)
+            bool completed = WaitForSemaphore(&_stackWalkSemaphore, 2s);
+            if (!completed)
             {
-                _lastStackWalkErrorCode = E_ABORT;
-                
+                completed = ResolveAfterTimeoutOrSendFailure();
+            }
+
+            if (!completed)
+            {
+                _lastStackWalkErrorCode.store(E_ABORT, std::memory_order_relaxed);
+
                 if (!_signalManager->CheckSignalHandler())
                 {
-                    _lastStackWalkErrorCode = E_FAIL;
+                    _lastStackWalkErrorCode.store(E_FAIL, std::memory_order_relaxed);
                     Log::Info("Profiler signal handler was replaced but we failed or stopped at restoring it. We won't be able to collect callstacks.");
                     *pHR = E_FAIL;
                     return GetStackSnapshotResult();
                 }
             }
 
-            errorCode = _lastStackWalkErrorCode;
+            errorCode = _lastStackWalkErrorCode.load(std::memory_order_acquire);
         }
     }
 
@@ -184,9 +201,72 @@ StackSnapshotResultBuffer* LinuxStackFramesCollector::CollectStackSampleImplemen
 
 void LinuxStackFramesCollector::NotifyStackWalkCompleted(std::int32_t resultErrorCode)
 {
-    _lastStackWalkErrorCode = resultErrorCode;
-    _stackWalkFinished = true;
-    _stackWalkInProgressWaiter.notify_one();
+    _lastStackWalkErrorCode.store(resultErrorCode, std::memory_order_release);
+    _walkState.store(WalkState::Idle, std::memory_order_release);
+    sem_post(&_stackWalkSemaphore);
+}
+
+bool LinuxStackFramesCollector::WaitForSemaphore(sem_t* semaphore, std::chrono::seconds timeout)
+{
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_REALTIME, &deadline) != 0)
+    {
+        return false;
+    }
+
+    deadline.tv_sec += timeout.count();
+
+    while (true)
+    {
+        if (sem_timedwait(semaphore, &deadline) == 0)
+        {
+            return true;
+        }
+
+        if (errno == EINTR)
+        {
+            continue;
+        }
+
+        return false;
+    }
+}
+
+void LinuxStackFramesCollector::WaitForSemaphoreUninterruptible(sem_t* semaphore)
+{
+    while (sem_wait(semaphore) == -1 && errno == EINTR)
+    {
+    }
+}
+
+bool LinuxStackFramesCollector::ResolveAfterTimeoutOrSendFailure()
+{
+    while (true)
+    {
+        auto expected = WalkState::WaitingForSignal;
+        if (_walkState.compare_exchange_strong(expected, WalkState::Idle, std::memory_order_acq_rel, std::memory_order_acquire))
+        {
+            // Claimed before any signal handler started unwinding (or after a non-matching handler returned it to WaitingForSignal).
+            return false;
+        }
+
+        if (expected == WalkState::Unwinding)
+        {
+            if (_walkState.compare_exchange_strong(expected, WalkState::TimedOutWaiting, std::memory_order_acq_rel, std::memory_order_acquire))
+            {
+                // A signal handler owns the walk right now and is guaranteed to call sem_post before releasing pCollector.
+                WaitForSemaphoreUninterruptible(&_stackWalkSemaphore);
+                return true;
+            }
+
+            // State transitioned concurrently (either back to WaitingForSignal or to Idle); re-check.
+            continue;
+        }
+
+        // expected == WalkState::Idle: the handler already completed and posted the semaphore.
+        WaitForSemaphoreUninterruptible(&_stackWalkSemaphore);
+        return true;
+    }
 }
 
 // This symbol is defined in the Datadog.Linux.ApiWrapper. It allows us to check if the thread to be profiled
@@ -297,35 +377,45 @@ bool LinuxStackFramesCollector::CollectStackSampleSignalHandler(int signal, sigi
 
     bool success = false;
 
-    LinuxStackFramesCollector* pCollector = s_pInstanceCurrentlyStackWalking;
+    const auto currentThreadId = OpSysTools::GetThreadId();
+    if (s_expectedThreadId.load(std::memory_order_acquire) != currentThreadId)
+    {
+        errno = oldErrno;
+        return false;
+    }
+
+    LinuxStackFramesCollector* pCollector = s_pInstanceCurrentlyStackWalking.load(std::memory_order_acquire);
 
     if (pCollector != nullptr)
     {
-        std::unique_lock<std::mutex> lock(s_stackWalkInProgressMutex);
-
-        pCollector = s_pInstanceCurrentlyStackWalking;
-
-        // sampling in progress
-        if (pCollector != nullptr)
+        auto expected = WalkState::WaitingForSignal;
+        if (pCollector->_walkState.compare_exchange_strong(expected, WalkState::Unwinding, std::memory_order_acq_rel, std::memory_order_acquire))
         {
             pCollector->MarkAsInterrupted();
 
             // There can be a race:
             // The sampling thread has sent the signal and is waiting, but another SIGUSR1 signal was sent
             // by another thread and is handled before the one sent by the sampling thread.
-            if (pCollector->CanCollect(OpSysTools::GetThreadId(), info, context))
+            if (pCollector->CanCollect(currentThreadId, info, context))
             {
-
                 // In case it's the thread we want to sample, just get its callstack
                 auto errorCode = pCollector->CollectCallStackCurrentThread(context);
-
-                // release the lock
-                lock.unlock();
                 pCollector->NotifyStackWalkCompleted(errorCode);
                 success = true;
             }
+            else
+            {
+                // Not our target thread/signal. Hand the slot back so the sampling thread keeps waiting
+                // for the real signal, unless the sampler already timed out waiting for us.
+                auto unwinding = WalkState::Unwinding;
+                if (!pCollector->_walkState.compare_exchange_strong(unwinding, WalkState::WaitingForSignal, std::memory_order_acq_rel, std::memory_order_acquire))
+                {
+                    pCollector->_lastStackWalkErrorCode.store(E_ABORT, std::memory_order_release);
+                    pCollector->_walkState.store(WalkState::Idle, std::memory_order_release);
+                    sem_post(&pCollector->_stackWalkSemaphore);
+                }
+            }
         }
-        // no need to release the lock and notify. The sampling thread must wait until its signal is handled correctly
     }
 
     errno = oldErrno;

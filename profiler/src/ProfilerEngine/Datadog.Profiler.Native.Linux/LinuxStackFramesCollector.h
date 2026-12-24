@@ -13,9 +13,9 @@
 #include "StackFramesCollectorBase.h"
 
 #include <atomic>
-#include <condition_variable>
+#include <cstdint>
 #include <memory>
-#include <mutex>
+#include <semaphore.h>
 #include <signal.h>
 #include <unordered_map>
 
@@ -65,20 +65,31 @@ private:
     };
 
 private:
+    enum class WalkState : std::uint8_t
+    {
+        Idle = 0,
+        WaitingForSignal = 1,
+        Unwinding = 2,
+        TimedOutWaiting = 3,
+    };
+
+    static_assert(std::atomic<WalkState>::is_always_lock_free,
+                  "WalkState must be lock-free for async-signal-safe access");
+
     void NotifyStackWalkCompleted(std::int32_t resultErrorCode);
+    bool ResolveAfterTimeoutOrSendFailure();
+    static bool WaitForSemaphore(sem_t* semaphore, std::chrono::seconds timeout);
+    static void WaitForSemaphoreUninterruptible(sem_t* semaphore);
     void UpdateErrorStats(std::int32_t errorCode);
     static bool ShouldLogStats();
     bool CanCollect(int32_t threadId, siginfo_t* info, void* ucontext) const;
     std::int32_t CollectStack(void* ctx);
     void MarkAsInterrupted();
 
-    std::int32_t _lastStackWalkErrorCode;
-    std::condition_variable _stackWalkInProgressWaiter;
-    // since we wait for a specific amount of time, if a call to notify_one
-    // is done while we are not waiting, we will miss it and
-    // we will block for ever.
-    // This flag is used to prevent blocking on successfull (but long) stackwalking
-    std::atomic<bool> _stackWalkFinished;
+    std::atomic<std::int32_t> _lastStackWalkErrorCode;
+    std::atomic<WalkState> _walkState;
+    sem_t _stackWalkSemaphore;
+    bool _semaphoreInitialized;
     pid_t _processId;
     ProfilerSignalManager* _signalManager;
 
@@ -86,9 +97,8 @@ private:
 private:
     static bool CollectStackSampleSignalHandler(int sig, siginfo_t* info, void* ucontext);
 
-    static std::mutex s_stackWalkInProgressMutex;
-
     static std::atomic<LinuxStackFramesCollector*> s_pInstanceCurrentlyStackWalking;
+    static std::atomic<pid_t> s_expectedThreadId;
 
     std::int32_t CollectCallStackCurrentThread(void* ctx);
 
