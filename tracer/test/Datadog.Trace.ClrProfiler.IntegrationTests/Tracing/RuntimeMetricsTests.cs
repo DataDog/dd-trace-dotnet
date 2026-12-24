@@ -235,6 +235,22 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
                 Assert.True(contentionRequestsCount > 0, "No contention metrics received. Metrics received: " + string.Join("\n", requests));
             }
 
+#if NETCOREAPP3_1_OR_GREATER
+            var workersCountMetrics = metrics.Where(r => r.StartsWith($"{MetricsNames.ThreadPoolWorkersCount}:")).ToList();
+
+            workersCountMetrics
+               .Should()
+               .NotBeEmpty()
+               .And.OnlyContain(m => m.Contains("|g|"));
+
+            var queueLengthMetrics = metrics.Where(r => r.StartsWith($"{MetricsNames.ThreadPoolQueueLength}:")).ToList();
+
+            queueLengthMetrics
+               .Should()
+               .NotBeEmpty()
+               .And.OnlyContain(m => m.Contains("|g|"));
+#endif
+
 // using #if so it's a different test to the one we use in RuntimeMetricsWriter
 #if NETFRAMEWORK || NETCOREAPP3_1_OR_GREATER
             var runtimeIsBuggy = false;

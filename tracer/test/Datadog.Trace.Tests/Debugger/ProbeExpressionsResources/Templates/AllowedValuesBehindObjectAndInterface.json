@@ -1,0 +1,9 @@
+{
+    "dsl": "{this.AllowedValues}",
+    "getmember": [
+        {
+            "ref": "this"
+        },
+        "AllowedValues"
+    ]
+}

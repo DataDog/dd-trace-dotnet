@@ -13,26 +13,42 @@ jobs:
     environment: publish-debug-symbols-env
     env:
       ARTIFACTS_PATH: ${{ github.workspace }}/artifacts
+      VERSION: ${{ github.event.inputs.version }}
     permissions:
       contents: read # actions/checkout uses the workflow token to clone
-      id-token: write # required for dd-sts OIDC token exchange (used by publish-debug-symbols)
+      id-token: write # required for Datadog Workload Identity Federation OIDC exchange (used by publish-debug-symbols)
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Download Linux native symbols v${{ github.event.inputs.version }}
+      - name: Validate version
         shell: bash
         run: |
-          curl --create-dirs -s -OL --output-dir "$ARTIFACTS_PATH" https://github.com/DataDog/dd-trace-dotnet/releases/download/v${{ github.event.inputs.version }}/linux-native-symbols.tar.gz
-      - name: Download Windows native symbols v${{ github.event.inputs.version }}
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::version must be a release version without the 'v' prefix, e.g. 3.3.1"
+            exit 1
+          fi
+      - name: Download Linux native symbols
         shell: bash
         run: |
-          curl --create-dirs -s -OL --output-dir "$ARTIFACTS_PATH" https://github.com/DataDog/dd-trace-dotnet/releases/download/v${{ github.event.inputs.version }}/windows-native-symbols.zip
+          curl --create-dirs -s -OL --output-dir "$ARTIFACTS_PATH" "https://github.com/DataDog/dd-trace-dotnet/releases/download/v${VERSION}/linux-native-symbols.tar.gz"
+      - name: Download Windows native symbols
+        shell: bash
+        run: |
+          curl --create-dirs -s -OL --output-dir "$ARTIFACTS_PATH" "https://github.com/DataDog/dd-trace-dotnet/releases/download/v${VERSION}/windows-native-symbols.zip"
           # datadog-ci needs the dll to check if we can send the PDB files
-          curl --create-dirs -s -OL --output-dir "$ARTIFACTS_PATH" https://github.com/DataDog/dd-trace-dotnet/releases/download/v${{ github.event.inputs.version }}/windows-tracer-home.zip
+          curl --create-dirs -s -OL --output-dir "$ARTIFACTS_PATH" "https://github.com/DataDog/dd-trace-dotnet/releases/download/v${VERSION}/windows-tracer-home.zip"
 
       - name: 'Push debug symbols to datadog'
         uses: ./.github/actions/publish-debug-symbols
         with:
           artifacts_path: ${{ env.ARTIFACTS_PATH }}
+          org_uuid_preprod: ${{ vars.DD_ORG_UUID_PREPROD }}
+          org_uuid_us1: ${{ vars.DD_ORG_UUID_US1 }}
+          org_uuid_us3: ${{ vars.DD_ORG_UUID_US3 }}
+          org_uuid_us5: ${{ vars.DD_ORG_UUID_US5 }}
+          org_uuid_eu1: ${{ vars.DD_ORG_UUID_EU1 }}
+          org_uuid_ap1: ${{ vars.DD_ORG_UUID_AP1 }}
+          org_uuid_ap2: ${{ vars.DD_ORG_UUID_AP2 }}
+          org_uuid_uk1: ${{ vars.DD_ORG_UUID_UK1 }}

@@ -6,6 +6,19 @@ measuring tracer throughput on x86, arm64, and Windows. The suite is driven by
 `master`). `check-slo-breaches` gates releases on the SLOs defined in
 `../bp-runner.fail-on-breach.yml`.
 
+## Windows SLO exceptions
+
+Normally we do not gate `throughput` on average-load (`normal_operation`)
+scenarios, because k6 fixes the request rate. See
+[Benchmarking Platform Coverage](https://datadoghq.atlassian.net/wiki/spaces/APMINT/pages/7324893291/Benchmarking+Platform+Coverage#Metrics).
+
+On Windows (`*-win`), we make three exceptions:
+- `normal_operation` keeps `throughput` SLOs: the 13,000 RPS target saturates
+  the app (~10.7k-11.0k op/s achieved, ~1.2M dropped iterations), so it acts
+  like a stress scenario.
+- `high_load` has no `p50` SLOs: Windows timer resolution reports `0.0 ns`.
+- No CPU, `rss`, or `max_rss_usage` SLOs yet: Windows runs do not emit those metrics.
+
 ## Layout
 
 - `bp-runner.yml`, `bp-runner.arm.yml`: Linux experiment configs. Each job

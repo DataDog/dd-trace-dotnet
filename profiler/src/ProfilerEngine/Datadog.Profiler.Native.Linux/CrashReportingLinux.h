@@ -28,12 +28,14 @@ public:
     ~CrashReportingLinux() override;
 
     int32_t Initialize() override;
+    int32_t CrashProcess() override;
 
 private:
     std::vector<std::pair<int32_t, std::string>> GetThreads() override;
     std::vector<StackFrame> GetThreadFrames(int32_t tid, ResolveManagedCallstack resolveManagedCallstack, void* context) override;
     const ModuleInfo* FindModule(uintptr_t ip);
-    std::vector<ModuleInfo> GetModules();
+    std::vector<std::string> GetMappings();
+    static std::vector<ModuleInfo> GetModules(std::vector<std::string> const& mappings);
     std::string GetThreadName(int32_t tid);
 
     unw_addr_space_t _addressSpace = nullptr;

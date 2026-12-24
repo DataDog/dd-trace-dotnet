@@ -82,7 +82,7 @@ internal static class TestingPlatformCoverageRewriter
         {
             foreach (var folder in existingFolders)
             {
-                assemblies += CoverageFolderProcessor.ProcessFolder(folder, SearchOption.TopDirectoryOnly, coverageSettings, logger);
+                assemblies += CoverageFolderProcessor.ProcessFolder(folder, SearchOption.TopDirectoryOnly, coverageSettings, logger, out _);
             }
         }
         catch (Exception ex)
