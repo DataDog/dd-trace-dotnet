@@ -22,6 +22,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="SupportedVersions.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="AWSSDK.SimpleSystemsManagement" Version="3.7.3.11" />
     <PackageReference Include="DiffMatchPatch" Version="1.0.3" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.13.0"/>
