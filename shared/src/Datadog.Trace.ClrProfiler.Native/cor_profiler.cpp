@@ -464,7 +464,7 @@ namespace datadog::shared::nativeloader
         if (m_tracerProfiler != nullptr)
         {
             const HRESULT localResult = m_writeToDiskCorProfilerInfo
-                    ? m_tracerProfiler->Initialize(m_writeToDiskCorProfilerInfo.Get())
+                                            ? m_tracerProfiler->Initialize(m_writeToDiskCorProfilerInfo.Get())
                                             : m_tracerProfiler->Initialize(pICorProfilerInfoUnk);
             if (SUCCEEDED(localResult))
             {
@@ -507,7 +507,7 @@ namespace datadog::shared::nativeloader
         if (m_customProfiler != nullptr)
         {
             const HRESULT localResult = m_writeToDiskCorProfilerInfo
-                    ? m_customProfiler->Initialize(m_writeToDiskCorProfilerInfo.Get())
+                                            ? m_customProfiler->Initialize(m_writeToDiskCorProfilerInfo.Get())
                                             : m_customProfiler->Initialize(pICorProfilerInfoUnk);
             if (SUCCEEDED(localResult))
             {

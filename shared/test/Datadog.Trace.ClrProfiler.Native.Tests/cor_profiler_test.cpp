@@ -281,6 +281,9 @@ TEST_F(CorProfilerCallbackTest, InstrumentationVerificationKeepsInterfacesAlive)
     IUnknown* tracer_info = test_instance_profiler2->m_InitializeCorProfilerInfo;
     EXPECT_EQ(&runtime_info, test_instance_profiler1->m_InitializeCorProfilerInfo);
 
+    // The wrapper isn't initialized until a profiler queries it, which the Continuous Profiler never does
+    EXPECT_EQ(S_OK, cor_profiler->ModuleLoadFinished(0, S_OK));
+
     // Probing for an interface must not destroy the wrapper
     IUnknown* probe = nullptr;
     ASSERT_EQ(S_OK, tracer_info->QueryInterface(__uuidof(ICorProfilerInfo4), (void**) &probe));
