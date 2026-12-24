@@ -1,0 +1,130 @@
+[
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "count": {
+                "type": "Int32",
+                "value": "3"
+              },
+              "this": {
+                "type": "LoopAtMethodStartTest"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "count": {
+                "type": "Int32",
+                "value": "0"
+              },
+              "this": {
+                "type": "LoopAtMethodStartTest"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "Int32",
+                "value": "0"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "Loop",
+            "type": "Samples.Probes.TestRuns.SmokeTests.LoopAtMethodStartTest"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Loop",
+      "name": "Samples.Probes.TestRuns.SmokeTests.LoopAtMethodStartTest",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "count": {
+                "type": "Int32",
+                "value": "3"
+              },
+              "this": {
+                "type": "LoopAtMethodStartTest"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "count": {
+                "type": "Int32",
+                "value": "0"
+              },
+              "this": {
+                "type": "LoopAtMethodStartTest"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "Int32",
+                "value": "0"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "LoopInTry",
+            "type": "Samples.Probes.TestRuns.SmokeTests.LoopAtMethodStartTest"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "LoopInTry",
+      "name": "Samples.Probes.TestRuns.SmokeTests.LoopAtMethodStartTest",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  }
+]
