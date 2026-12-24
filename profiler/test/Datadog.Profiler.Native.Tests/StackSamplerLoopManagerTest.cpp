@@ -1,13 +1,21 @@
 // Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
 
+#include <atomic>
+#include <future>
+
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
+#include "CallstackProvider.h"
+#include "IThreadsCpuManager.h"
 #include "ManagedThreadList.h"
+#include "MemoryResourceManager.h"
 #include "MetricsRegistry.h"
 #include "MockProfilerInfo.h"
 #include "ProfilerMockedInterface.h"
+#include "ScopeFinalizer.h"
+#include "StackFramesCollectorBase.h"
 #include "StackSamplerLoop.h"
 #include "StackSamplerLoopManager.h"
 #include "ThreadsCpuManager.h"
@@ -30,6 +38,48 @@ using ::testing::Return;
 // internal call sequence right by hand. These tests exercise that lifecycle directly, without
 // needing a full CorProfilerCallback.
 
+class StackSamplerLoopTestAccess
+{
+public:
+    static bool IsLoopThreadPublished(StackSamplerLoop const& loop)
+    {
+        return loop._pLoopThread != nullptr;
+    }
+
+    static std::unique_ptr<std::thread> SpawnUnpublishedMainLoop(
+        StackSamplerLoop& loop,
+        std::promise<void> loopReadyPromise,
+        std::future<void> loopThreadPublished)
+    {
+        return std::make_unique<std::thread>(
+            [&loop, promise = std::move(loopReadyPromise), published = std::move(loopThreadPublished)]() mutable {
+                loop.MainLoop(std::move(promise), std::move(published));
+            });
+    }
+
+    static void PublishLoopThread(
+        StackSamplerLoop& loop,
+        std::unique_ptr<std::thread> loopThread,
+        std::promise<void>& loopThreadPublishedPromise)
+    {
+        loop._pLoopThread = std::move(loopThread);
+        loopThreadPublishedPromise.set_value();
+    }
+
+    static void RequestShutdownAndRelease(
+        StackSamplerLoop& loop,
+        std::promise<void>& loopThreadPublishedPromise)
+    {
+        loop._shutdownRequested = true;
+        loopThreadPublishedPromise.set_value();
+    }
+
+    static bool StopPublishedMainLoop(StackSamplerLoop& loop)
+    {
+        return loop.StopImpl();
+    }
+};
+
 namespace
 {
     // Wall-time/CPU profiling are disabled in every test below, so StackSamplerLoop's background
@@ -49,6 +99,116 @@ namespace
         // the Start() and Stop() calls each test issues.
         ON_CALL(config, CpuWallTimeSamplingRate()).WillByDefault(Return(std::chrono::milliseconds(50)));
     }
+
+    void ConfigureImmediateWallTimeSampling(
+        MockConfiguration& config,
+        MockProfilerInfo& profilerInfo,
+        ManagedThreadList& managedThreadList)
+    {
+        StubOutSamplingConfig(config);
+        ON_CALL(config, IsWallTimeProfilingEnabled()).WillByDefault(Return(true));
+        ON_CALL(config, WalltimeThreadsThreshold()).WillByDefault(Return(1));
+        ON_CALL(config, CpuWallTimeSamplingRate()).WillByDefault(Return(0ns));
+
+        auto targetThread = std::make_shared<ManagedThreadInfo>(1, &profilerInfo);
+#ifdef _WINDOWS
+        HANDLE osThreadHandle = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        ASSERT_NE(osThreadHandle, nullptr);
+#else
+        HANDLE osThreadHandle = reinterpret_cast<HANDLE>(1);
+#endif
+        targetThread->SetOsInfo(1, osThreadHandle); // ManagedThreadInfo takes ownership via ScopedHandle.
+        ASSERT_TRUE(managedThreadList.RegisterThread(targetThread));
+        managedThreadList.GetOrCreate(2); // LoopNext needs a second entry to return the first.
+    }
+
+    class SignalingThreadsCpuManager : public IThreadsCpuManager
+    {
+    public:
+        explicit SignalingThreadsCpuManager(std::promise<void>& mappedPromise) :
+            _mappedPromise{mappedPromise}
+        {
+        }
+
+        void Map(DWORD threadOSId, const WCHAR* name) override
+        {
+            _inner.Map(threadOSId, name);
+            if (!_signaled.exchange(true))
+            {
+                _mappedPromise.set_value();
+            }
+        }
+
+        void LogCpuTimes() override
+        {
+            _inner.LogCpuTimes();
+        }
+
+        size_t GetMemorySize() const override
+        {
+            return _inner.GetMemorySize();
+        }
+
+        void LogMemoryBreakdown() const override
+        {
+            _inner.LogMemoryBreakdown();
+        }
+
+    private:
+        ThreadsCpuManager _inner;
+        std::promise<void>& _mappedPromise;
+        std::atomic<bool> _signaled{false};
+    };
+
+    class FirstSampleSignalingCollector : public StackFramesCollectorBase
+    {
+    public:
+        FirstSampleSignalingCollector(
+            IConfiguration const* configuration,
+            CallstackProvider* callstackProvider,
+            std::promise<void>& firstSamplePromise) :
+            StackFramesCollectorBase(configuration, callstackProvider),
+            _firstSamplePromise{firstSamplePromise}
+        {
+        }
+
+        void SetStackSamplerLoop(StackSamplerLoop const* loop)
+        {
+            _pLoop = loop;
+        }
+
+        bool WasLoopThreadPublishedOnFirstSample() const
+        {
+            return _wasLoopThreadPublishedOnFirstSample.load();
+        }
+
+    protected:
+        StackSnapshotResultBuffer* CollectStackSampleImplementation(
+            ManagedThreadInfo* pThreadInfo,
+            uint32_t* pHR,
+            bool selfCollect) override
+        {
+            if (!_signaled.exchange(true))
+            {
+                if (_pLoop != nullptr)
+                {
+                    _wasLoopThreadPublishedOnFirstSample.store(
+                        StackSamplerLoopTestAccess::IsLoopThreadPublished(*_pLoop));
+                }
+
+                _firstSamplePromise.set_value();
+            }
+
+            *pHR = S_OK;
+            return GetStackSnapshotResult();
+        }
+
+    private:
+        std::promise<void>& _firstSamplePromise;
+        StackSamplerLoop const* _pLoop{nullptr};
+        std::atomic<bool> _signaled{false};
+        std::atomic<bool> _wasLoopThreadPublishedOnFirstSample{false};
+    };
 }
 
 TEST(StackSamplerLoopManagerTest, StartFailsCleanlyWhenStackSamplerLoopWasNeverWiredIn)
@@ -59,7 +219,7 @@ TEST(StackSamplerLoopManagerTest, StartFailsCleanlyWhenStackSamplerLoopWasNeverW
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr /*metricsSender*/, nullptr /*clrLifetime*/,
+        &profilerInfo, nullptr /*clrLifetime*/,
         &threadsCpuManager, nullptr /*stackFramesCollector*/, metricsRegistry, &config);
 
     // SetStackSamplerLoop() is deliberately never called. Before the fix, a mistake like this
@@ -87,7 +247,7 @@ TEST(StackSamplerLoopManagerTest, StartFailsWithoutWaitingWhenWatcherStartTimeou
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
+        &profilerInfo, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
         &profilerInfo, &config, nullptr, &manager, &threadsCpuManager,
@@ -117,7 +277,7 @@ TEST(StackSamplerLoopManagerTest, StackSamplerLoopStartsAndStopsIndependentlyOfT
     // independence this fix is meant to provide (previously, StackSamplerLoop had no lifecycle of
     // its own to test - it was entirely internal to StackSamplerLoopManager).
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
+        &profilerInfo, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
         &profilerInfo, &config, nullptr /*stackFramesCollector*/, &manager,
@@ -142,7 +302,7 @@ TEST(StackSamplerLoopManagerTest, FullLifecycleMatchesStartServicesAndStopServic
     MetricsRegistry metricsRegistry;
 
     StackSamplerLoopManager manager(
-        &profilerInfo, nullptr, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
+        &profilerInfo, nullptr, &threadsCpuManager, nullptr, metricsRegistry, &config);
 
     StackSamplerLoop stackSamplerLoop(
         &profilerInfo, &config, nullptr, &manager, &threadsCpuManager,
@@ -184,4 +344,184 @@ TEST(StackSamplerLoopManagerTest, FullLifecycleMatchesStartServicesAndStopServic
 
     ASSERT_TRUE(manager.Stop());
     ASSERT_FALSE(manager.IsStarted());
+}
+
+TEST(StackSamplerLoopManagerTest, FirstSampleRunsAfterLoopThreadIsPublished)
+{
+    testing::NiceMock<MockProfilerInfo> profilerInfo;
+    testing::NiceMock<MockConfiguration> config;
+    ThreadsCpuManager threadsCpuManager;
+    ManagedThreadList managedThreadList(nullptr);
+    ManagedThreadList codeHotspotThreadList(nullptr);
+    MetricsRegistry metricsRegistry;
+
+    ASSERT_NO_FATAL_FAILURE(
+        ConfigureImmediateWallTimeSampling(config, profilerInfo, managedThreadList));
+
+    std::promise<void> firstSamplePromise;
+    std::future<void> firstSampleFuture = firstSamplePromise.get_future();
+    CallstackProvider callstackProvider(MemoryResourceManager::GetDefault());
+    FirstSampleSignalingCollector collector(&config, &callstackProvider, firstSamplePromise);
+
+    StackSamplerLoopManager manager(
+        &profilerInfo, nullptr, &threadsCpuManager, &collector, metricsRegistry, &config);
+
+    StackSamplerLoop stackSamplerLoop(
+        &profilerInfo, &config, &collector, &manager, &threadsCpuManager,
+        &managedThreadList, &codeHotspotThreadList, nullptr, nullptr, metricsRegistry);
+
+    collector.SetStackSamplerLoop(&stackSamplerLoop);
+    manager.SetStackSamplerLoop(&stackSamplerLoop);
+
+    ASSERT_TRUE(manager.Start());
+    ASSERT_TRUE(stackSamplerLoop.Start());
+
+    EXPECT_EQ(firstSampleFuture.wait_for(10s), std::future_status::ready);
+    EXPECT_TRUE(collector.WasLoopThreadPublishedOnFirstSample());
+
+    ASSERT_TRUE(stackSamplerLoop.Stop());
+    ASSERT_TRUE(manager.Stop());
+}
+
+TEST(StackSamplerLoopManagerTest, MainLoopBlocksSamplingUntilLoopThreadIsPublished)
+{
+    testing::NiceMock<MockProfilerInfo> profilerInfo;
+    testing::NiceMock<MockConfiguration> config;
+    ThreadsCpuManager watcherCpuManager;
+    std::promise<void> samplerMappedPromise;
+    std::future<void> samplerMappedFuture = samplerMappedPromise.get_future();
+    SignalingThreadsCpuManager samplerCpuManager(samplerMappedPromise);
+    ManagedThreadList managedThreadList(nullptr);
+    ManagedThreadList codeHotspotThreadList(nullptr);
+    MetricsRegistry metricsRegistry;
+
+    ASSERT_NO_FATAL_FAILURE(
+        ConfigureImmediateWallTimeSampling(config, profilerInfo, managedThreadList));
+
+    std::promise<void> firstSamplePromise;
+    std::future<void> firstSampleFuture = firstSamplePromise.get_future();
+    CallstackProvider callstackProvider(MemoryResourceManager::GetDefault());
+    FirstSampleSignalingCollector collector(&config, &callstackProvider, firstSamplePromise);
+
+    StackSamplerLoopManager manager(
+        &profilerInfo, nullptr, &watcherCpuManager, &collector, metricsRegistry, &config);
+
+    StackSamplerLoop stackSamplerLoop(
+        &profilerInfo, &config, &collector, &manager, &samplerCpuManager,
+        &managedThreadList, &codeHotspotThreadList, nullptr, nullptr, metricsRegistry);
+
+    collector.SetStackSamplerLoop(&stackSamplerLoop);
+    manager.SetStackSamplerLoop(&stackSamplerLoop);
+
+    ASSERT_TRUE(manager.Start());
+
+    std::promise<void> loopReadyPromise;
+    std::future<void> loopReadyFuture = loopReadyPromise.get_future();
+    std::promise<void> loopThreadPublishedPromise;
+    bool publishedPromiseSignaled = false;
+
+    std::unique_ptr<std::thread> unpublishedThread = StackSamplerLoopTestAccess::SpawnUnpublishedMainLoop(
+        stackSamplerLoop,
+        std::move(loopReadyPromise),
+        loopThreadPublishedPromise.get_future());
+
+    on_leave
+    {
+        if (!publishedPromiseSignaled)
+        {
+            StackSamplerLoopTestAccess::RequestShutdownAndRelease(stackSamplerLoop, loopThreadPublishedPromise);
+        }
+        if (unpublishedThread != nullptr && unpublishedThread->joinable())
+        {
+            unpublishedThread->join();
+        }
+        StackSamplerLoopTestAccess::StopPublishedMainLoop(stackSamplerLoop);
+        manager.Stop();
+    };
+
+    ASSERT_EQ(loopReadyFuture.wait_for(10s), std::future_status::ready);
+    ASSERT_EQ(samplerMappedFuture.wait_for(10s), std::future_status::ready);
+    ASSERT_FALSE(StackSamplerLoopTestAccess::IsLoopThreadPublished(stackSamplerLoop));
+    ASSERT_EQ(firstSampleFuture.wait_for(50ms), std::future_status::timeout);
+
+    publishedPromiseSignaled = true;
+    StackSamplerLoopTestAccess::PublishLoopThread(
+        stackSamplerLoop,
+        std::move(unpublishedThread),
+        loopThreadPublishedPromise);
+    ASSERT_TRUE(StackSamplerLoopTestAccess::IsLoopThreadPublished(stackSamplerLoop));
+
+    EXPECT_EQ(firstSampleFuture.wait_for(10s), std::future_status::ready);
+    EXPECT_TRUE(collector.WasLoopThreadPublishedOnFirstSample());
+
+    ASSERT_TRUE(StackSamplerLoopTestAccess::StopPublishedMainLoop(stackSamplerLoop));
+    ASSERT_TRUE(manager.Stop());
+}
+
+TEST(StackSamplerLoopManagerTest, MainLoopExitsWithoutSamplingWhenShutdownRequestedBeforePublication)
+{
+    testing::NiceMock<MockProfilerInfo> profilerInfo;
+    testing::NiceMock<MockConfiguration> config;
+    ThreadsCpuManager watcherCpuManager;
+    std::promise<void> samplerMappedPromise;
+    std::future<void> samplerMappedFuture = samplerMappedPromise.get_future();
+    SignalingThreadsCpuManager samplerCpuManager(samplerMappedPromise);
+    ManagedThreadList managedThreadList(nullptr);
+    ManagedThreadList codeHotspotThreadList(nullptr);
+    MetricsRegistry metricsRegistry;
+
+    ASSERT_NO_FATAL_FAILURE(
+        ConfigureImmediateWallTimeSampling(config, profilerInfo, managedThreadList));
+
+    std::promise<void> firstSamplePromise;
+    std::future<void> firstSampleFuture = firstSamplePromise.get_future();
+    CallstackProvider callstackProvider(MemoryResourceManager::GetDefault());
+    FirstSampleSignalingCollector collector(&config, &callstackProvider, firstSamplePromise);
+
+    StackSamplerLoopManager manager(
+        &profilerInfo, nullptr, &watcherCpuManager, &collector, metricsRegistry, &config);
+
+    StackSamplerLoop stackSamplerLoop(
+        &profilerInfo, &config, &collector, &manager, &samplerCpuManager,
+        &managedThreadList, &codeHotspotThreadList, nullptr, nullptr, metricsRegistry);
+
+    collector.SetStackSamplerLoop(&stackSamplerLoop);
+    manager.SetStackSamplerLoop(&stackSamplerLoop);
+
+    ASSERT_TRUE(manager.Start());
+
+    std::promise<void> loopReadyPromise;
+    std::future<void> loopReadyFuture = loopReadyPromise.get_future();
+    std::promise<void> loopThreadPublishedPromise;
+    bool publishedPromiseSignaled = false;
+
+    std::unique_ptr<std::thread> unpublishedThread = StackSamplerLoopTestAccess::SpawnUnpublishedMainLoop(
+        stackSamplerLoop,
+        std::move(loopReadyPromise),
+        loopThreadPublishedPromise.get_future());
+
+    on_leave
+    {
+        if (!publishedPromiseSignaled)
+        {
+            StackSamplerLoopTestAccess::RequestShutdownAndRelease(stackSamplerLoop, loopThreadPublishedPromise);
+        }
+        if (unpublishedThread != nullptr && unpublishedThread->joinable())
+        {
+            unpublishedThread->join();
+        }
+        manager.Stop();
+    };
+
+    ASSERT_EQ(loopReadyFuture.wait_for(10s), std::future_status::ready);
+    ASSERT_EQ(samplerMappedFuture.wait_for(10s), std::future_status::ready);
+    ASSERT_FALSE(StackSamplerLoopTestAccess::IsLoopThreadPublished(stackSamplerLoop));
+
+    publishedPromiseSignaled = true;
+    StackSamplerLoopTestAccess::RequestShutdownAndRelease(stackSamplerLoop, loopThreadPublishedPromise);
+    unpublishedThread->join();
+
+    EXPECT_EQ(firstSampleFuture.wait_for(0s), std::future_status::timeout);
+
+    ASSERT_TRUE(manager.Stop());
 }

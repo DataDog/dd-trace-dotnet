@@ -7,7 +7,10 @@
 
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Tagging;
+using Datadog.Trace.Telemetry;
+using Datadog.Trace.Telemetry.Metrics;
 
 namespace Datadog.Trace.Activity.Handlers
 {
@@ -16,6 +19,24 @@ namespace Datadog.Trace.Activity.Handlers
     /// </summary>
     internal sealed class DefaultActivityHandler : IActivityHandler
     {
+        private readonly Tracer? _tracer;
+        private readonly IMetricsTelemetryCollector? _metrics;
+
+        public DefaultActivityHandler()
+        {
+        }
+
+        [TestingOnly]
+        public DefaultActivityHandler(Tracer tracer, IMetricsTelemetryCollector metrics)
+        {
+            _tracer = tracer;
+            _metrics = metrics;
+        }
+
+        public bool SampleActivities => true;
+
+        public bool HandlesActivityStopped => true;
+
         public bool ShouldListenTo(string sourceName, string? version)
         {
             return true;
@@ -23,11 +44,11 @@ namespace Datadog.Trace.Activity.Handlers
 
         public void ActivityStarted<T>(string sourceName, T activity)
             where T : IActivity5
-            => ActivityHandlerCommon.ActivityStarted(IntegrationId.OpenTelemetry, sourceName, activity, tags: null, out _);
+            => ActivityHandlerCommon.ActivityStarted(_tracer ?? Tracer.Instance, _metrics ?? TelemetryFactory.Metrics, IntegrationId.OpenTelemetry, sourceName, activity, tags: null, out _);
 
         public void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity
-            => ActivityHandlerCommon.LegacyActivityStarted(IntegrationId.OpenTelemetry, sourceName, activity, tags: null, out _);
+            => ActivityHandlerCommon.LegacyActivityStarted(_tracer ?? Tracer.Instance, _metrics ?? TelemetryFactory.Metrics, IntegrationId.OpenTelemetry, sourceName, activity, tags: null, out _);
 
         public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
             where T : IActivity5

@@ -45,6 +45,10 @@
                       }
                     },
                     "type": "Generic"
+                  },
+                  "Generic": {
+                    "isNull": "true",
+                    "type": "Generic"
                   }
                 },
                 "type": "NestedAsyncGenericClass`1"
@@ -89,6 +93,10 @@
                         "value": "Hello"
                       }
                     },
+                    "type": "Generic"
+                  },
+                  "Generic": {
+                    "isNull": "true",
                     "type": "Generic"
                   }
                 },

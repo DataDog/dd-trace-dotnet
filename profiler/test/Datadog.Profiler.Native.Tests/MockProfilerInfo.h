@@ -11,11 +11,12 @@
 
 #include <atomic>
 
-// Mock ICorProfilerInfo9 with the methods that ManagedCodeCache actually uses.
+// Mock ICorProfilerInfo12 for ManagedCodeCache and reference chain traversal.
 // Lifetime is owned by the test (stack or std::unique_ptr), never by COM Release():
 // _refCount starts at 1 for the test's own root reference, and any consumer AddRef()
 // must be balanced by a matching Release() before destruction.
-class MockProfilerInfo : public ICorProfilerInfo9 {
+class MockProfilerInfo : public ICorProfilerInfo12
+{
 public:
     MockProfilerInfo() = default;
     virtual ~MockProfilerInfo() {
@@ -167,6 +168,72 @@ public:
 
     // ICorProfilerInfo9
     STDMETHOD(GetILToNativeMapping3)(UINT_PTR pNativeCodeStartAddress, ULONG32 cMap, ULONG32* pcMap, COR_DEBUG_IL_TO_NATIVE_MAP map[]) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo10
+    STDMETHOD(EnumerateObjectReferences)(ObjectID, ObjectReferenceCallback, void*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(IsFrozenObject)(ObjectID, BOOL*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(GetLOHObjectSizeThreshold)(DWORD*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(RequestReJITWithInliners)(DWORD, ULONG, ModuleID[], mdMethodDef[]) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(SuspendRuntime)() override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(ResumeRuntime)() override
+    {
+        return E_NOTIMPL;
+    }
+
+    // ICorProfilerInfo11
+    STDMETHOD(GetEnvironmentVariable)(const WCHAR*, ULONG, ULONG*, WCHAR[]) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(SetEnvironmentVariable)(const WCHAR*, const WCHAR*) override
+    {
+        return E_NOTIMPL;
+    }
+
+    // ICorProfilerInfo12
+    STDMETHOD(EventPipeStartSession)(UINT32, COR_PRF_EVENTPIPE_PROVIDER_CONFIG[], BOOL, EVENTPIPE_SESSION*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeAddProviderToSession)(EVENTPIPE_SESSION, COR_PRF_EVENTPIPE_PROVIDER_CONFIG) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeStopSession)(EVENTPIPE_SESSION) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeCreateProvider)(const WCHAR*, EVENTPIPE_PROVIDER*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeGetProviderInfo)(EVENTPIPE_PROVIDER, ULONG, ULONG*, WCHAR[]) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeDefineEvent)(EVENTPIPE_PROVIDER, const WCHAR*, UINT32, UINT64, UINT32, UINT32, UINT8, BOOL, UINT32, COR_PRF_EVENTPIPE_PARAM_DESC[], EVENTPIPE_EVENT*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeWriteEvent)(EVENTPIPE_EVENT, UINT32, COR_PRF_EVENT_DATA[], LPCGUID, LPCGUID) override
+    {
+        return E_NOTIMPL;
+    }
 
 private:
     std::atomic<ULONG> _refCount{1};

@@ -7,15 +7,41 @@
 
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Sampling;
+using Datadog.Trace.SourceGenerators;
 
 namespace Datadog.Trace.Activity.Handlers
 {
     internal sealed class DisableActivityHandler : IActivityHandler
     {
-        private List<Regex>? _disabledSourceNameGlobs;
-        private bool _disableAll;
+        private readonly string[]? _disabledActivitySources;
+
+        private DisabledSources? _disabledSources;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="DisableActivityHandler"/> class, which reads the disabled
+        /// sources from the tracer's settings on first use.
+        /// </summary>
+        public DisableActivityHandler()
+        {
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="DisableActivityHandler"/> class.
+        /// </summary>
+        /// <param name="disabledActivitySources">The ActivitySource names (or globs) to disable.</param>
+        [TestingOnly]
+        internal DisableActivityHandler(string[] disabledActivitySources)
+        {
+            _disabledActivitySources = disabledActivitySources;
+        }
+
+        // Disabled sources don't get an ActivityListener at all
+        public bool SampleActivities => false;
+
+        public bool HandlesActivityStopped => false;
 
         public void ActivityStarted<T>(string sourceName, T activity)
             where T : IActivity5
@@ -50,18 +76,13 @@ namespace Datadog.Trace.Activity.Handlers
         /// <returns><see langword="true"/> when the Tracer will disable the ActivitySource; otherwise <see langword="false"/></returns>
         public bool ShouldListenTo(string sourceName, string? version)
         {
-            if (_disableAll)
+            var disabledSources = _disabledSources ?? InitializeDisabledSources();
+            if (disabledSources.DisableAll)
             {
                 return true; // "*" was specified as a pattern, short circuit to disable all
             }
 
-            _disabledSourceNameGlobs ??= PopulateGlobs();
-            if (_disabledSourceNameGlobs.Count == 0)
-            {
-                return false; // no glob patterns specified, sourceName will not be disabled
-            }
-
-            foreach (var regex in _disabledSourceNameGlobs)
+            foreach (var regex in disabledSources.Globs)
             {
                 if (regex.IsMatch(sourceName))
                 {
@@ -69,34 +90,52 @@ namespace Datadog.Trace.Activity.Handlers
                 }
             }
 
-            // sources were specified to be disabled, but this sourceName didn't match any of them
+            // no sources were specified to be disabled, or this sourceName didn't match any of them
             return false; // sourceName will _not_ be disabled
         }
 
-        private List<Regex> PopulateGlobs()
+        private DisabledSources InitializeDisabledSources()
         {
-            var globs = new List<Regex>();
-            var toDisable = Tracer.Instance.Settings.DisabledActivitySources;
-            if (toDisable is null || toDisable.Length == 0)
+            // Concurrent callers may both parse the setting, but they produce the same result, and only one is published
+            var parsed = DisabledSources.Parse(_disabledActivitySources ?? Tracer.Instance.Settings.DisabledActivitySources);
+            return Interlocked.CompareExchange(ref _disabledSources, parsed, null) ?? parsed;
+        }
+
+        private sealed class DisabledSources
+        {
+            private DisabledSources(bool disableAll, Regex[] globs)
             {
-                return globs;
+                DisableAll = disableAll;
+                Globs = globs;
             }
 
-            foreach (var disabledSourceNameGlob in toDisable)
+            public bool DisableAll { get; }
+
+            public Regex[] Globs { get; }
+
+            public static DisabledSources Parse(string[]? toDisable)
             {
-                // HACK: using RegexBuilder here even though it isn't _really_ for this
-                var globRegex = RegexBuilder.Build(disabledSourceNameGlob, SamplingRulesFormat.Glob, RegexBuilder.DefaultTimeout);
-                // handle special case where a "*" pattern will be null
-                if (globRegex is null)
+                if (toDisable is null || toDisable.Length == 0)
                 {
-                    _disableAll = true;
-                    return [];
+                    return new(disableAll: false, []);
                 }
 
-                globs.Add(globRegex);
-            }
+                var globs = new List<Regex>(toDisable.Length);
+                foreach (var disabledSourceNameGlob in toDisable)
+                {
+                    // HACK: using RegexBuilder here even though it isn't _really_ for this
+                    var globRegex = RegexBuilder.Build(disabledSourceNameGlob, SamplingRulesFormat.Glob, RegexBuilder.DefaultTimeout);
+                    // handle special case where a "*" pattern will be null
+                    if (globRegex is null)
+                    {
+                        return new(disableAll: true, []);
+                    }
 
-            return globs;
+                    globs.Add(globRegex);
+                }
+
+                return new(disableAll: false, globs.ToArray());
+            }
         }
     }
 }

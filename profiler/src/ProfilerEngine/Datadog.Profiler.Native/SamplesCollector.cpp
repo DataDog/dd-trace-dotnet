@@ -15,11 +15,9 @@ using namespace std::chrono_literals;
 SamplesCollector::SamplesCollector(
     IConfiguration* configuration,
     IThreadsCpuManager* pThreadsCpuManager,
-    IExporter* exporter,
-    IMetricsSender* metricsSender) :
+    IExporter* exporter) :
     _uploadInterval{configuration->GetUploadInterval()},
     _pThreadsCpuManager{pThreadsCpuManager},
-    _metricsSender{metricsSender},
     _exporter{exporter},
     _cachedSample{std::make_shared<Sample>(0ns, std::string_view{}, Callstack::MaxFrames)}
 {
@@ -99,8 +97,6 @@ void SamplesCollector::ExportWork()
 
 void SamplesCollector::Export(bool lastCall)
 {
-    bool success = false;
-
     try
     {
         std::lock_guard lock(_exportLock);
@@ -122,14 +118,13 @@ void SamplesCollector::Export(bool lastCall)
             batchedSamplesProvider.second = 0;
         }
 
-        success = _exporter->Export(lastCall);
+        _exporter->Export(lastCall);
     }
     catch (std::exception const& ex)
     {
         Log::Error("An exception occurred during export: ", ex.what());
     }
 
-    SendHeartBeatMetric(success);
     _pThreadsCpuManager->LogCpuTimes();
 }
 
@@ -156,14 +151,6 @@ void SamplesCollector::CollectSamples(std::forward_list<std::pair<ISamplesProvid
         {
             Log::Error("An exception occurred while collecting samples: ", ex.what());
         }
-    }
-}
-
-void SamplesCollector::SendHeartBeatMetric(bool success)
-{
-    if (_metricsSender != nullptr)
-    {
-        _metricsSender->Counter(SuccessfulExportsMetricName, 1, {{"success", success ? "1" : "0"}});
     }
 }
 
