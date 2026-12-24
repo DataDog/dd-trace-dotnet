@@ -6,12 +6,15 @@
 #nullable enable
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using Datadog.Trace;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.Quartz;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Tagging;
+using Datadog.Trace.Telemetry;
+using Datadog.Trace.Vendors.Serilog.Events;
 using static Datadog.Trace.ClrProfiler.AutoInstrumentation.Quartz.QuartzCommon;
 
 namespace Datadog.Trace.Activity.Handlers
@@ -30,6 +33,10 @@ namespace Datadog.Trace.Activity.Handlers
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<QuartzActivityHandler>();
         private static readonly DefaultActivityHandler DefaultHandler = new();
 
+        public bool SampleActivities => true;
+
+        public bool HandlesActivityStopped => true;
+
         public bool ShouldListenTo(string sourceName, string? version)
         {
             // Listen to Quartz diagnostic source
@@ -40,51 +47,103 @@ namespace Datadog.Trace.Activity.Handlers
             => operationName is ExecuteOperationName or VetoOperationName;
 
         public void ActivityStarted<T>(string sourceName, T activity)
-            where T : IActivity
+            where T : IActivity5
         {
-            if (!Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
+            var tracer = Tracer.Instance;
+            if (!tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
             {
                 DefaultHandler.ActivityStarted(sourceName, activity);
                 return;
             }
 
-            ActivityHandlerCommon.ActivityStarted(IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
+            ActivityHandlerCommon.ActivityStarted(tracer, TelemetryFactory.Metrics, IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
         }
 
-        public void ActivityStopped<T>(string sourceName, T activity)
+        public void LegacyActivityStarted<T>(string sourceName, T activity)
+            where T : IActivity
+        {
+            var tracer = Tracer.Instance;
+            if (!tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
+            {
+                DefaultHandler.LegacyActivityStarted(sourceName, activity);
+                return;
+            }
+
+            ActivityHandlerCommon.LegacyActivityStarted(tracer, TelemetryFactory.Metrics, IntegrationId.Quartz, sourceName, activity, tags: new OpenTelemetryTags(), out _);
+        }
+
+        public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
+            where T : IActivity5
+        {
+            if (!Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
+            {
+                DefaultHandler.ActivityStopped(sourceName, activity, in status);
+                return;
+            }
+
+            if (TryTakeQuartzScope(activity, out var scope))
+            {
+                // Finish the span manually
+                EnhanceActivityMetadata(activity);
+
+                OtlpHelpers.UpdateSpanFromActivity(activity, scope.Span, in status, scope.Span.OpenTelemetrySemanticsEnabled);
+                ActivityHandlerCommon.FinishActivityScope(activity, scope);
+            }
+            else
+            {
+                // Fallback to common handler if we couldn't find the span
+                ActivityHandlerCommon.ActivityStopped(sourceName, activity, in status);
+            }
+        }
+
+        public void LegacyActivityStopped<T>(string sourceName, T activity)
             where T : IActivity
         {
             if (!Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.Quartz))
             {
-                DefaultHandler.ActivityStopped(sourceName, activity);
+                DefaultHandler.LegacyActivityStopped(sourceName, activity);
                 return;
             }
 
-            // Find the span and update it before the common handler processes it
-            ActivityKey key = activity switch
+            if (TryTakeQuartzScope(activity, out var scope))
             {
-                IW3CActivity { TraceId: not null, SpanId: not null } w3cActivity => new(w3cActivity.TraceId, w3cActivity.SpanId),
-                _ => new(activity.Id)
-            };
-
-            if (key.IsValid() && ActivityHandlerCommon.ActivityMappingById.TryRemove(key, out var activityMapping) && activityMapping.Scope.Span is Span span)
-            {
-                Log.Debug("ActivityStopped: Processing span for activity '{ActivityId}'", activity.Id);
-
                 // Finish the span manually
-                EnhanceActivityMetadata(activity);
+                EnhanceLegacyActivityMetadata(activity);
 
-                OtlpHelpers.UpdateSpanFromActivity(activity, span, Tracer.Instance.Settings.OtelSemanticsEnabled);
-
-                span.Finish((DateTimeOffset)activity.StartTimeUtc.Add(activity.Duration));
-                activityMapping.Scope.Close();
+                OtlpHelpers.UpdateSpanFromLegacyActivity(activity, scope.Span, scope.Span.OpenTelemetrySemanticsEnabled);
+                ActivityHandlerCommon.FinishActivityScope(activity, scope);
             }
             else
             {
-                Log.Debug("Could not find span for activity '{ActivityId}' with key '{Key}'", activity.Id, key);
                 // Fallback to common handler if we couldn't find the span
-                ActivityHandlerCommon.ActivityStopped(sourceName, activity);
+                ActivityHandlerCommon.LegacyActivityStopped(sourceName, activity);
             }
+        }
+
+        // Find the scope and remove the mapping before the common handler processes it
+        private static bool TryTakeQuartzScope<T>(T activity, [NotNullWhen(true)] out Scope? scope)
+            where T : IActivity
+        {
+            var key = ActivityKey.From(activity);
+
+            if (key.IsValid() && ActivityHandlerCommon.ActivityMappingById.TryRemove(key, out var activityMapping) && activityMapping.Scope is { Span: not null } foundScope)
+            {
+                if (Log.IsEnabled(LogEventLevel.Debug))
+                {
+                    Log.Debug("ActivityStopped: Processing span for activity '{ActivityId}'", activity.Id);
+                }
+
+                scope = foundScope;
+                return true;
+            }
+
+            if (Log.IsEnabled(LogEventLevel.Debug))
+            {
+                Log.Debug("Could not find span for activity '{ActivityId}' with key '{Key}'", activity.Id, key);
+            }
+
+            scope = null;
+            return false;
         }
     }
 }

@@ -66,7 +66,8 @@ public static class CoverageReporter
     }
 
     /// <summary>
-    /// Creates the default coverage event handler for the current CI Visibility coverage mode.
+    /// Creates the default coverage event handler for the current CI Visibility coverage mode, and starts watching for
+    /// assemblies that the coverage collector couldn't rewrite.
     /// </summary>
     internal static CoverageEventHandler CreateDefaultHandler(TestOptimizationSettings settings)
     {
@@ -75,8 +76,10 @@ public static class CoverageReporter
             ThrowHelper.ThrowArgumentNullException(nameof(settings));
         }
 
+        var monitor = UninstrumentedAssemblyMonitor.Instance;
+        monitor.EnsureStarted();
         return settings.TestsSkippingEnabled == true && StringUtil.IsNullOrWhiteSpace(settings.CodeCoveragePath)
-                   ? new DefaultCoverageEventHandler()
-                   : new DefaultWithGlobalCoverageEventHandler(configuredOutputDirectory: settings.CodeCoveragePath);
+                   ? new DefaultCoverageEventHandler { UninstrumentedAssemblies = monitor }
+                   : new DefaultWithGlobalCoverageEventHandler(configuredOutputDirectory: settings.CodeCoveragePath) { UninstrumentedAssemblies = monitor };
     }
 }

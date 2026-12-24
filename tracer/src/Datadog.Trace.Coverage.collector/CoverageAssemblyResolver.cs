@@ -71,6 +71,13 @@ internal sealed class CoverageAssemblyResolver : BaseAssemblyResolver
         {
             return ResolveAndCache(name);
         }
+        catch (IOException ex)
+        {
+            // CoverageFolderProcessor retries the target after an IOException, such as a path lock that timed out, and
+            // logs the error only if every attempt fails.
+            _logger.Debug($"{nameof(CoverageAssemblyResolver)} couldn't read dependency '{name.FullName}' while processing target assembly '{_assemblyFilePath}': {ex.Message}");
+            throw;
+        }
         catch (Exception ex)
         {
             _logger.Error(ex, $"{nameof(CoverageAssemblyResolver)} failed to resolve dependency '{name.FullName}' while processing target assembly '{_assemblyFilePath}'.");

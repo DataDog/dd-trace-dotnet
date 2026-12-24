@@ -14,13 +14,13 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.ExceptionServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.Transports;
 using Datadog.Trace.Ci.CiEnvironment;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Processors;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -42,7 +42,6 @@ internal sealed partial class TestOptimizationClient : ITestOptimizationClient
     private const int MaxPackFileSizeInMb = 3;
 
     private static readonly IDatadogLogger Log;
-    private static readonly Regex ShaRegex;
     private static readonly JsonSerializerSettings SerializerSettings;
 
     private readonly string _workingDirectory;
@@ -61,7 +60,6 @@ internal sealed partial class TestOptimizationClient : ITestOptimizationClient
     static TestOptimizationClient()
     {
         Log = DatadogLogging.GetLoggerFor(typeof(TestOptimizationClient));
-        ShaRegex = new("[0-9a-f]+", RegexOptions.Compiled);
         SerializerSettings = new() { DefaultValueHandling = DefaultValueHandling.Ignore };
     }
 
@@ -98,12 +96,13 @@ internal sealed partial class TestOptimizationClient : ITestOptimizationClient
 
     public static ITestOptimizationClient Create(string workingDirectory, ITestOptimization testOptimization)
     {
-        return new FileTestOptimizationClient(new TestOptimizationClient(workingDirectory, testOptimization), testOptimization);
+        var client = new TestOptimizationClient(workingDirectory, testOptimization);
+        return new FileTestOptimizationClient(client, testOptimization, client.GetTestConfigurations());
     }
 
     public static ITestOptimizationClient CreateCached(string workingDirectory, ITestOptimization testOptimization)
     {
-        return new CachedTestOptimizationClient(new FileTestOptimizationClient(new TestOptimizationClient(workingDirectory, testOptimization), testOptimization));
+        return new CachedTestOptimizationClient(Create(workingDirectory, testOptimization));
     }
 
     internal static Dictionary<string, string>? GetCustomTestsConfigurations(IReadOnlyDictionary<string, string> globalTags)
@@ -132,6 +131,34 @@ internal sealed partial class TestOptimizationClient : ITestOptimizationClient
         }
 
         return customConfiguration;
+    }
+
+    /// <summary>
+    /// Gets each run of lowercase hex characters in the value, i.e. the matches of [0-9a-f]+
+    /// </summary>
+    [TestingAndPrivateOnly]
+    internal static List<string> GetLowercaseHexRuns(string value)
+    {
+        var runs = new List<string>();
+        var runStart = 0;
+
+        // Each non-hex char (and the end of the value) ends the current run, if there is one
+        for (var i = 0; i <= value.Length; i++)
+        {
+            if (i < value.Length && HexConverter.IsHexLowerChar(value[i]))
+            {
+                continue;
+            }
+
+            if (i != runStart)
+            {
+                runs.Add(value.Substring(runStart, i - runStart));
+            }
+
+            runStart = i + 1;
+        }
+
+        return runs;
     }
 
 #if NETFRAMEWORK

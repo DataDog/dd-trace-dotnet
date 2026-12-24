@@ -22,6 +22,7 @@ Update all references to the SDK version across the repository:
   - `.azure-pipelines/steps/install-dotnet.yml`
   - `.github/workflows/*.yml` (all workflow files)
   - `.gitlab-ci.yml`
+  - `.gitlab/linux-build-common.yml` - keep `LINUX_DOTNET_SDK_VERSION` aligned with `global.json` for Linux image publication, builds and unit tests.
 - **Docker Files**:
   - `docker-compose.yml`
   - `tracer/build/_build/docker/gitlab/gitlab.windows.dockerfile` - the new version should be built locally pushed, and synced to datadog/images, and used in the new build.
@@ -130,7 +131,7 @@ After completing updates Ensure all builds pass in CI, doing dedicated "full" ru
 
 Major version updates typically require follow-up work:
 - Rebuild VM scale sets with new SDK versions installed
-- Update benchmark environments - we need additional refactoring, as currently these will be broken for the update branch + master after merge, and will need follow up to fix. Ideally this should be done in parallel, but that may not be feasible.
+- Update benchmark environments - the macrobenchmarks pin their own SDKs; see [Updating the .NET SDK](../../.gitlab/benchmarks/README.md#updating-the-net-sdk) in the benchmarks README.
 - Monitor for any issues in master or in production
 
 ---

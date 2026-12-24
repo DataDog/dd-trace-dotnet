@@ -6,14 +6,34 @@ parameters:
   condition: ''
   # Defaults
   timeoutInMinutes: 10
-  retryCountOnTaskFailure: 3
 
 steps:
+# Downloads occasionally stall indefinitely, and retryCountOnTaskFailure doesn't help with that:
+# a step's timeout covers all of its retries, and a step that times out is never retried. So
+# instead, we attempt the download in two separate steps, each with its own timeout.
+#
+# The first attempt continues on error, and the second attempt only runs if the job status is
+# SucceededWithIssues. The second attempt does not continue on error, so a download that fails
+# twice still fails the job. Steps can't see the result of an individual earlier step, so if the
+# job is already SucceededWithIssues from an unrelated step, the second attempt runs anyway. That
+# only costs a redundant download, and nothing ever runs after the second attempt succeeds.
 - task: DownloadPipelineArtifact@2
   displayName: "Download ${{ parameters.artifact }}"
   condition: ${{ parameters.condition }}
   timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
-  retryCountOnTaskFailure: ${{ parameters.retryCountOnTaskFailure }}
+  continueOnError: true
+  inputs:
+    artifact: ${{ parameters.artifact }}
+    path: ${{ parameters.path }}
+    patterns: ${{ parameters.patterns }}
+
+- task: DownloadPipelineArtifact@2
+  displayName: "Download ${{ parameters.artifact }} (attempt 2)"
+  ${{ if eq(parameters.condition, '') }}:
+    condition: eq(variables['Agent.JobStatus'], 'SucceededWithIssues')
+  ${{ else }}:
+    condition: and(${{ parameters.condition }}, eq(variables['Agent.JobStatus'], 'SucceededWithIssues'))
+  timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
   inputs:
     artifact: ${{ parameters.artifact }}
     path: ${{ parameters.path }}

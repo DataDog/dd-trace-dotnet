@@ -45,6 +45,9 @@ namespace Samples.Computer01
         SyncOverAsyncWithGetAwaiterGetResult,
         AppDomainCrash,
         ReferenceChain,  // parameter = scenario number (1-7)
+        TieredCompilation,
+        FailedAllocations,
+        AsyncStacks,
     }
 
     public class Program
@@ -84,17 +87,24 @@ namespace Samples.Computer01
             // 27: custom dl_iterate_phdr deadlock
             // 28: sync over async with Result property for n threads
             // 29: sync over async with GetAwaiter().GetResult() for n threads
+            // 30: appdomain crash (.NET Framework)
+            // 31: reference chain scenarios
+            // 32: tiered compilation hot worker (Tier 1)
+            // 33: allocations that fail with a caught OutOfMemoryException (needs a GC heap hard limit)
+            // 34: async stack workloads (.NET 10+, select a workload with --async-case)
             //
             Console.WriteLine($"{Environment.NewLine}Usage:{Environment.NewLine} > {Process.GetCurrentProcess().ProcessName} " +
             $"[--service] [--iterations <number of iterations to execute>] " +
-            $"[--scenario <0=all 1=computer 2=generics 3=wall time 4=pi computation 5=compute fibonacci 6=n sleeping threads 7=async calls 8=iterator calls 9=allocate array of Generic<int>> 10=threads competing for a lock 11=lunix signal handler 12=trigger garbage collections 13=memory leak 14=short lived threads] " +
+            $"[--scenario <0=all 1=computer 2=generics 3=wall time 4=pi computation 5=compute fibonacci 6=n sleeping threads 7=async calls 8=iterator calls 9=allocate array of Generic<int>> 10=threads competing for a lock 11=lunix signal handler 12=trigger garbage collections 13=memory leak 14=short lived threads 34=async stacks] " +
             $"[--param <any number to pass to the scenario - used for contention duration for example>] " +
+            $"[--async-case <sync|completed|gated|timer|socket|task|copy|nested-copy|completion|outcome|timer-chain|timer-chain-fault|when-all|when-all-fault|when-all-overlap-fault|when-all-parallel-fault|all> (scenario 34 only, default: all)] " +
+            $"[--dump-async-stacks (scenario 34 only, print live managed stacks from the first pass)] " +
             $"[--timeout <duration in seconds> | --run-infinitely]");
             Console.WriteLine();
 
             EnvironmentInfo.PrintDescriptionToConsole();
 
-            ParseCommandLine(args, out TimeSpan timeout, out bool runAsService, out Scenario scenario, out int iterations, out int nbThreads, out int parameter);
+            ParseCommandLine(args, out TimeSpan timeout, out bool runAsService, out Scenario scenario, out int iterations, out int nbThreads, out int parameter, out string asyncCase, out bool dumpAsyncStacks);
 
             Console.WriteLine("Running Scenario " + scenario.ToString());
             // This application is used for several purposes:
@@ -115,7 +125,21 @@ namespace Samples.Computer01
                 // if DD_PROFILING_METRICS_FILEPATH is set
                 using (var collector = new MetricsCollector())
                 {
-                    if (iterations > 0)
+                    if (scenario == Scenario.AsyncStacks)
+                    {
+#if NET10_0_OR_GREATER
+                        AsyncStackScenarios.RunAsync(asyncCase ?? "all", timeout, iterations, dumpAsyncStacks).GetAwaiter().GetResult();
+                        if (Environment.GetEnvironmentVariable("COMPUTER01_ASYNC_CAPTURE_DRAIN") == "1")
+                        {
+                            // .NET 11.0.0 may leave the last per-thread batch buffered at exit.
+                            // Let the runtime's one-second flush timer run after the workload.
+                            Thread.Sleep(1500);
+                        }
+#else
+                        throw new NotSupportedException("AsyncStacks requires a .NET 10 or later build.");
+#endif
+                    }
+                    else if (iterations > 0)
                     {
                         Console.WriteLine($" ########### The application will run scenario {scenario} {iterations} times with {nbThreads} thread(s).");
 
@@ -152,7 +176,7 @@ namespace Samples.Computer01
             }
         }
 
-        private static void ParseCommandLine(string[] args, out TimeSpan timeout, out bool runAsService, out Scenario scenario, out int iterations, out int nbThreads, out int parameter)
+        private static void ParseCommandLine(string[] args, out TimeSpan timeout, out bool runAsService, out Scenario scenario, out int iterations, out int nbThreads, out int parameter, out string asyncCase, out bool dumpAsyncStacks)
         {
             timeout = TimeSpan.MinValue;
             runAsService = false;
@@ -160,6 +184,8 @@ namespace Samples.Computer01
             iterations = 0;
             nbThreads = 1;
             parameter = int.MaxValue;
+            asyncCase = null;
+            dumpAsyncStacks = false;
             for (int i = 0; i < args.Length; i++)
             {
                 string arg = args[i];
@@ -190,6 +216,21 @@ namespace Samples.Computer01
                     {
                         scenario = (Scenario)number;
                     }
+                }
+                else
+                if ("--async-case".Equals(arg, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 == args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                    {
+                        throw new ArgumentException("--async-case requires a case name.");
+                    }
+
+                    asyncCase = args[++i];
+                }
+                else
+                if ("--dump-async-stacks".Equals(arg, StringComparison.OrdinalIgnoreCase))
+                {
+                    dumpAsyncStacks = true;
                 }
                 else
                 if ("--iterations".Equals(arg, StringComparison.OrdinalIgnoreCase))
@@ -241,6 +282,21 @@ namespace Samples.Computer01
             if ((iterations != 0) && runAsService)
             {
                 throw new InvalidOperationException("Both --iterations and --service are not supported");
+            }
+
+            if (asyncCase != null && scenario != Scenario.AsyncStacks)
+            {
+                throw new ArgumentException($"--async-case may only be used with --scenario {(int)Scenario.AsyncStacks}.");
+            }
+
+            if (dumpAsyncStacks && scenario != Scenario.AsyncStacks)
+            {
+                throw new ArgumentException($"--dump-async-stacks may only be used with --scenario {(int)Scenario.AsyncStacks}.");
+            }
+
+            if (scenario == Scenario.AsyncStacks && runAsService)
+            {
+                throw new ArgumentException("AsyncStacks cannot run as a service.");
             }
 
             if (scenario == Scenario.LinuxSignalHandler &&

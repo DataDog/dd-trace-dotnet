@@ -203,7 +203,7 @@ namespace Datadog.Trace.Debugger.Helpers
                 for (int i = 0; i < allFields.Length; i++)
                 {
                     var field = allFields[i];
-                    if (char.IsNumber(field.Name[2]) && field.Name.StartsWithOrdinal(StateMachineFieldsNamePrefix) && field.Name.EndsWithOrdinal(ThisName))
+                    if (field.Name.Length > 2 && field.Name.StartsWithOrdinal(StateMachineFieldsNamePrefix) && char.IsNumber(field.Name[2]) && field.Name.EndsWithOrdinal(ThisName))
                     {
                         thisField = field;
                         break;

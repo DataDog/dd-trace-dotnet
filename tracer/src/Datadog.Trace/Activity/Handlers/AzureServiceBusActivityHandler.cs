@@ -9,6 +9,7 @@ using System;
 using Datadog.Trace.Activity.DuckTypes;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Tagging;
+using Datadog.Trace.Telemetry;
 
 namespace Datadog.Trace.Activity.Handlers
 {
@@ -16,26 +17,51 @@ namespace Datadog.Trace.Activity.Handlers
     {
         private static readonly DefaultActivityHandler DefaultHandler = new();
 
+        public bool SampleActivities => true;
+
+        public bool HandlesActivityStopped => true;
+
         public bool ShouldListenTo(string sourceName, string? version)
             => sourceName.StartsWithOrdinal("Azure.Messaging.ServiceBus");
 
         public void ActivityStarted<T>(string sourceName, T activity)
-            where T : IActivity
+            where T : IActivity5
         {
-            if (!Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.AzureServiceBus))
+            var tracer = Tracer.Instance;
+            if (!tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.AzureServiceBus))
             {
                 DefaultHandler.ActivityStarted(sourceName, activity);
                 return;
             }
 
-            var tags = Tracer.Instance.CurrentTraceSettings.Schema.Client.CreateAzureServiceBusTags();
-            ActivityHandlerCommon.ActivityStarted(IntegrationId.AzureServiceBus, sourceName, activity, tags: tags, out _);
+            var tags = tracer.CurrentTraceSettings.Schema.Client.CreateAzureServiceBusTags();
+            ActivityHandlerCommon.ActivityStarted(tracer, TelemetryFactory.Metrics, IntegrationId.AzureServiceBus, sourceName, activity, tags: tags, out _);
         }
 
-        public void ActivityStopped<T>(string sourceName, T activity)
+        public void LegacyActivityStarted<T>(string sourceName, T activity)
             where T : IActivity
         {
-            ActivityHandlerCommon.ActivityStopped(sourceName, activity);
+            var tracer = Tracer.Instance;
+            if (!tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId.AzureServiceBus))
+            {
+                DefaultHandler.LegacyActivityStarted(sourceName, activity);
+                return;
+            }
+
+            var tags = tracer.CurrentTraceSettings.Schema.Client.CreateAzureServiceBusTags();
+            ActivityHandlerCommon.LegacyActivityStarted(tracer, TelemetryFactory.Metrics, IntegrationId.AzureServiceBus, sourceName, activity, tags: tags, out _);
+        }
+
+        public void ActivityStopped<T>(string sourceName, T activity, in ActivityStatus status)
+            where T : IActivity5
+        {
+            ActivityHandlerCommon.ActivityStopped(sourceName, activity, in status);
+        }
+
+        public void LegacyActivityStopped<T>(string sourceName, T activity)
+            where T : IActivity
+        {
+            ActivityHandlerCommon.LegacyActivityStopped(sourceName, activity);
         }
     }
 }

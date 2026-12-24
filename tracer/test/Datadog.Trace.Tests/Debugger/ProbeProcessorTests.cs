@@ -13,6 +13,7 @@ using Datadog.Trace.Debugger.Instrumentation.Collections;
 using Datadog.Trace.Debugger.RateLimiting;
 using Datadog.Trace.Debugger.Snapshots;
 using Datadog.Trace.Tests.Telemetry;
+using FluentAssertions;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -287,7 +288,7 @@ public class ProbeProcessorTests
     }
 
     [Fact]
-    public void TryBeginProcess_UnconditionalSnapshotProbe_SamplesGlobalBeforePerProbe()
+    public void TryBeginProcess_UnconditionalSnapshotProbe_SamplesPerProbeBeforeGlobal()
     {
         using var metricsScope = DebuggerGuardrailMetricTestHelpers.OverrideMetrics(out var collector);
         var globalRateLimiter = new GlobalRateLimiterMock(false);
@@ -298,16 +299,16 @@ public class ProbeProcessorTests
 
         var shouldProcess = processor.TryBeginProcess(in probeData, out var snapshotCreator);
 
-        Assert.False(shouldProcess);
-        Assert.Null(snapshotCreator);
-        Assert.Equal(1, globalRateLimiter.ShouldSampleCallCount);
-        Assert.Equal("snapshot-probe", globalRateLimiter.LastProbeId);
-        Assert.Equal(0, perProbeSampler.SampleCalls);
+        shouldProcess.Should().BeFalse();
+        snapshotCreator.Should().BeNull();
+        perProbeSampler.SampleCalls.Should().Be(1);
+        globalRateLimiter.ShouldSampleCallCount.Should().Be(1);
+        globalRateLimiter.LastProbeId.Should().Be("snapshot-probe");
         collector.AssertHasCount("events.skipped", "reason:rateLimitGlobal", "event_type:snapshot");
     }
 
     [Fact]
-    public void TryBeginProcess_UnconditionalSnapshotProbe_CalibratesGlobalSamplerWhenPerProbeRejects()
+    public void TryBeginProcess_UnconditionalSnapshotProbe_DoesNotSpendGlobalBudgetWhenPerProbeRejects()
     {
         using var metricsScope = DebuggerGuardrailMetricTestHelpers.OverrideMetrics(out var collector);
         var globalRateLimiter = new GlobalRateLimiterMock(true);
@@ -318,11 +319,10 @@ public class ProbeProcessorTests
 
         var shouldProcess = processor.TryBeginProcess(in probeData, out var snapshotCreator);
 
-        Assert.False(shouldProcess);
-        Assert.Null(snapshotCreator);
-        Assert.Equal(1, globalRateLimiter.ShouldSampleCallCount);
-        Assert.Equal("snapshot-probe", globalRateLimiter.LastProbeId);
-        Assert.Equal(1, perProbeSampler.SampleCalls);
+        shouldProcess.Should().BeFalse();
+        snapshotCreator.Should().BeNull();
+        perProbeSampler.SampleCalls.Should().Be(1);
+        globalRateLimiter.ShouldSampleCallCount.Should().Be(0);
         collector.AssertHasCount("events.skipped", "reason:rateLimitProbe", "event_type:snapshot");
     }
 

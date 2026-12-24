@@ -62,6 +62,251 @@
 
 
 
+
+
+## [Release 3.61.0](https://github.com/DataDog/dd-trace-dotnet/releases/tag/v3.61.0)
+
+## Summary
+
+* [Tracer] Activity integration improvements
+* [CI Visibility] Fixes for code-coverage rewriter
+* [ASM] Add API Security normalized route tag
+* [Continuous Profiler] Various performance improvements and bug fixes
+* [Debugger] Various performance improvements and bug fixes
+* [Serverless] Update Datadog.Serverless.Compat to 1.13.0
+
+## Changes
+
+### Tracer
+* Fix manual-only `TracerSettings` fallback defaults (#9819)
+* Require explicit opt-in for OTLP APM RED metrics computation (#9628)
+* Remove some `Activity` duck-type boxing (#9848)
+* Optimise OTel ResourceAttributeProcessor  (#9910)
+* Add `Activity` telemetry for missed Stops and ID formats (#9939)
+
+### CI Visibility
+* [CI Visibility] Stop coverage rewrites from chaining path-lock waits (#10014)
+* [CI Visibility] Drop per-test coverage after an uninstrumented assembly loads (#10015)
+
+### ASM
+* [ASM] Add the API Security normalized route tag for ASP.NET Core (#9552)
+* [IAST] Bound hardcoded secrets buffer and catch analyzer exceptions (#9972)
+* [IAST] Trim weak hash/cipher algorithm config entries (#9988)
+* [IAST] Resolve stack source info only for vulnerabilities kept by deduplication (#9990)
+
+### Continuous Profiler
+* [Profiler] Disable signal-based profiling for .NET Finalizer on .NET 8 Linux ARM64 (#9867)
+* [Profiler] Stop queuing allocation samples when only live heap profiling is enabled (#9879)
+* [Profiler] Fix duplicate export heartbeat metric and null metadata check in GetInfoJson (#9897)
+* [Profiler] Refactor SsiManagerTest with fixture, bounded polling, and idiomatic assertions (#9901)
+* [Profiler] Remove sleep races and Sample::ValuesCount pollution in collector and provider tests (#9903)
+* [Profiler] Do not count failed allocations in the allocation profile (#9912)
+* [Profiler] Deduplicate ReferenceChainTest setup with a shared fixture (#9922)
+* [Profiler] Consolidate configuration tests with ScopedEnvVar and TEST_P tables (#9923)
+* [Profiler] Limit the clang-tidy report to the profiler code (#9948)
+* [Profiler] Initialize the members that are read before they are set (#9953)
+* [Profiler] Fix overflows found by static analysis and remove the operational metrics (#9954)
+* [Profiler] Prevent duplicate Windows x64 thread resumes (#9981)
+* [Profiler] Release leftover Windows x64 suspend before resampling (#9983)
+* [Profiler] Reserve the laptop for reference-chain measurements (#10003)
+* [Profiler] Exercise .NET 11 runtime async in profiler samples (#10004)
+* [Profiler] Separate forced reference-chain walks from live admission (#10006)
+* [Profiler] Compare reference trees and verify per-root paths with an independent oracle (#10007)
+* [Profiler] Wait for _pLoopThread publication before sampling (#10020)
+* [Profiler] Fix the Windows StackSamplerLoop test after the constructor change (#10033)
+* [Profiler] Handle Agent rejections of ETW registration and unregistration (#10047)
+
+### Debugger
+* [Debugger] Surface C# local functions in symbol database under their source name (#9518)
+* [Debugger] Remove the unused adaptive cache (#9543)
+* [Debugger] DEBUG-6536 Check the probe's rate first and skip known-dropped conditional probes (#9845)
+* [Debugger] DEBUG-2606 Serialize primitive arrays without boxing (#9850)
+* [Debugger] DEBUG-6463 Begin async span probes only on a call's first MoveNext (#9851)
+* [Debugger] DEBUG-4673 Apply maxReferenceDepth to nested collections (#9852)
+* [Debugger] DEBUG-4009 Stop tagging a captured frame with a no-capture reason in Exception Replay (#9854)
+* [Debugger] Capture values by their runtime type and don't run customer exception overrides (#9894)
+* [Debugger] Avoid IndexOutOfRangeException for short state machine field names (#9944)
+* [Debugger] Limit the matches Regex timeout to a few values on .NET 6+ (#9978)
+
+### Serverless
+* [Azure Functions] Skip Git metadata extraction in isolated Azure Functions host processes (#9921)
+* [Serverless] Bump Datadog.Serverless.Compat to 1.13.0 (#10021)
+
+### Fixes
+* [Tracer] Reject non-lowercase-hex version in W3C traceparent parsing (#9896)
+* Fix a couple of minor ActivityHandler bugs (#9975)
+
+### Miscellaneous
+* [Profiler] Add the fault address and loaded modules to Linux crash reports (#9911)
+* [SCA] Report the core library file version as runtime_version in telemetry (#9987)
+* Revert "[SCA] Report the core library file version as runtime_version in telemetry" (#10067)
+
+### Build / Test
+* Fix flake in Activity tests (#10032)
+* Fix broken Sqlite integration tests in .NET Core 3.0 (#9970)
+* [Benchmarks] Migrate macrobenchmarks into the repo (#9828)
+* Update and test newer System.Data.SQLite (#9895)
+* Use restored NuGet cache for managed unit tests (#9919)
+* [Test Package Versions Bump] Updating package versions (#9930)
+* [Smoke Test Docker Image Bump] Updating docker image tags (#9934)
+* Fix flake in hangfire tests (#9936)
+* [Benchmarks] Narrow flaky quarantine to detected benchmarks, comment on allocated_mem only (#9937)
+* [Build] Check that the test agent receives a profile in the smoke tests (#9960)
+* [Test Package Versions Bump] Updating package versions (#9968)
+* Run native unit tests on Linux arm64 (#9973)
+* Run gRPC and RabbitMQ integration tests with the OTel bridge enabled (#9974)
+* [CI] Stop leftover sample processes before the profiler Windows benchmarks (#9976)
+* Fix CI restore failure by updating System.Text.Json (#9986)
+* Double number of prs to end code freeze on (#9989)
+* [CI] Remove the macOS job from the tracer CppCheck stage (#9991)
+* Build Windows smoke test agent on ltsc2025 (#9992)
+* Stop uploading .nupkg archives in working-directory artifacts (#9996)
+* [CI] Keep the inherited NU1901-1904 suppression in projects that set their own NoWarn (#9999)
+* Swap pools and bump the docker version used in some tests (#10000)
+* [Test Package Versions Bump] Updating package versions (#10005)
+* [Smoke Test Docker Image Bump] Updating docker image tags (#10010)
+* [Benchmarks] Add missing macrobenchmark SLOs and modify stale ones (#10025)
+* Fix swapped NuGet version comments (#10028)
+* Bump windows docker image (#10029)
+* Restore legacy Serilog test coverage on modern .NET (#10052)
+* Add a review rule for recording calculated configuration telemetry (#9893)
+* [DSM] Fix flaky AWS SQS DSM test by waiting for agent discovery (#9938)
+
+
+[Changes since 3.60.0](https://github.com/DataDog/dd-trace-dotnet/compare/v3.60.0...v3.61.0)
+
+## [Release 3.60.0](https://github.com/DataDog/dd-trace-dotnet/releases/tag/v3.60.0)
+
+## Summary
+
+* [DSM] Encode AWS / Kinesis pathway context with a single Base64 layer (#9595)
+* Add support for RabbitMQ.Client 7.3.0+ (#9824)
+* Add support for MySqlConnector 3.x (#9748)
+* Add support for Npgsql 11 (#9781)
+* Add support for Microsoft.Data.SqlClient 8.x.x (#9872)
+* [AppSec] Export security reports and metadata over OTLP (#9715)
+* [Azure Messaging] Inherit producer sampling on receive spans (#9861)
+* [Azure Messaging] Tag inherited sampling decisions (#9891)
+* [AWS] Tag resource ARNs on Kinesis, Step Functions, SNS and DynamoDB spans (#9758)
+* [Test Optimization] Collect per-test coverage when dotnet test runs Microsoft.Testing.Platform on built assemblies (#9838)
+
+## Changes
+
+### Tracer
+* Skip telemetry for log we can't do anything about (#9787)
+* [Tracer] Refetch re2 when its version changes (#9820)
+* Add support for RabbitMQ.Client 7.3.0+ (#9824)
+* Add fixes for OpenTelemetry Activity bridge (#9830)
+* Fix nullability of Activity duck-type members (#9842)
+* [Azure Messaging] Inherit producer sampling on receive spans (#9861)
+* [Azure Messaging] Tag inherited sampling decisions (#9891)
+
+### CI Visibility
+* [CI Visibility] Preserve diagnostics when the coverage memory stress test fails (#9696)
+* [CI Visibility] Write portable PDBs when coverage rewrites Windows PDBs (#9761)
+* [Test Optimization] Skip VSTest-only arguments when dotnet test runs Microsoft.Testing.Platform (#9797)
+* [CI Visibility] Use the shared file path comparer in coverage and runner code (#9821)
+* [Test Optimization] Collect per-test coverage when dotnet test runs Microsoft.Testing.Platform on built assemblies (#9838)
+* [CI Visibility] Replace Regexes with basic string manipulation (#9870)
+
+### ASM
+* [AppSec] Export security reports and metadata over OTLP (#9715)
+* [IAST] Make JWT and email redaction regexes linear and cap value length (#9908)
+* [IAST] Use 5 s regex timeout in RedactionTests to fix macOS flakes (#9920)
+
+### Continuous Profiler
+* [Profiler] Use NiceMock instead of custom mock (#8773)
+* [Profiler] Make sure we run OpenLDAP test on all frameworks (#9336)
+* [Profiler] Add feature presets and a common test run result (#9675)
+* [Profiler] Migrate wave A profiler tests to the new APIs (#9678)
+* [Profiler] Migrate wave B profiler tests to the new APIs (#9689)
+* [Profiler] Add a named builder for test stack frames (#9782)
+* [Profiler] Migrate the remaining profiler tests to the new APIs (#9783)
+* [Profiler] Migrate smoke, Linux-only and Windows-only profiler tests to the new APIs (#9784)
+* [Profiler] Bump libunwind to v1.8.3-custom-4 (aarch64 signal-frame hang fix) (#9786)
+* [Profiler] Remove legacy profiler test helpers (#9793)
+* [Profiler] Refetch libunwind when its pin changes (#9802)
+* [Profiler] Use Fluent Assertions in profiler integration tests (#9804)
+* [Profiler] Use the shared pprof protobuf file in AllocSimulator (#9805)
+* [Profiler] Enable tcp_tw_reuse=1 on ProfilerIntegrationTests to avoid OpenLDAP port exhaustion (#9823)
+* [Profiler] Start Samples.WaitHandles waiters only after the owner holds every resource (#9840)
+* [Profiler] Cache all native code versions in ManagedCodeCache (#9846)
+* [Profiler] Fix TieredCompilationCodeCacheTest on Windows (#9881)
+* [Profiler] Fall back to the base symbol for LFS64 wrappers on musl (#9882)
+* [Profiler] Replace tmpnam with RAII TempDirectory and refactor ProfileExporterTest (#9902)
+* [Profiler] Prevent tracer warmup contention in TieredCompilationCodeCacheTest (#9905)
+* [Profiler] Skip live heap tracking when AllocationSampled has no object address (#9906)
+
+### Debugger
+* [Debugger] Make redaction cache hits lock-free and allocation-free (#9538)
+* [Debugger] DEBUG-6536 Count later snapshots toward the global snapshot limit (#9799)
+* [Debugger] DEBUG-6472 Test several line probes on the same line at once (#9849)
+* [Debugger] DEBUG-4976 Emit probe statuses with the current service name (#9853)
+* [Debugger] DEBUG-4002 Support DD_DYNAMIC_INSTRUMENTATION_UPLOAD_INTERVAL_SECONDS (#9855)
+* [Debugger] Check the runtime type before calling ToString in snapshots (#9873)
+* [Debugger] Check the runtime type before calling ToString in expression dumps (#9874)
+
+### Serverless
+* [AWS] Tag resource ARNs on Kinesis, Step Functions, SNS and DynamoDB spans (#9758)
+
+### Feature Flags
+* test(ffe): update canonical fixtures (#9060)
+* [FFE] Index ONE_OF and NOT_ONE_OF lists when the configuration is parsed (#9866)
+* fix(feature-flags): replace selected remote configuration (#9899)
+
+### Fixes
+* [OTEL] Export unchanged async and carried-forward synchronous cumulative metric series (#9714)
+* Fix rare startup-shutdown logging crash (#9795)
+* [OTEL] Accept only ASCII instrument names, as the OTel spec requires (#9831)
+* Merge `IActivity` and `IW3CActivity` (#9835)
+* Handle null Aerospike user keys (#9865)
+
+### Miscellaneous
+* Fix spankind for AWS Kinesis (#8562)
+* Add integration manifests for .NET data-store integrations (#9660)
+* Add integration manifests for .NET Serverless integrations (#9673)
+* Add integration manifests for .NET messaging, RPC, and job integrations (#9674)
+* Add support for MySqlConnector 3.x (#9748)
+* Enable (and address) LINQ efficiency analyzers (#9760)
+* Add support for Npgsql 11 (#9781)
+* [Benchmarks] Disable telemetry in microbenchmarks (#9791)
+* Resolve inherited private property accessors when duck typing (#9858)
+* Add support for Microsoft.Data.SqlClient 8.x.x (#9872)
+
+### Build / Test
+* Build profiler and tracer native libs on recent linux os (#9174)
+* Remove BenchmarkDotNet IterationSetup and CLI overrides to increase stability (#9458)
+* Use a complete sysroot instead of a link-based sysroot (#9487)
+* Use sysroot to build dd-dotnet (#9489)
+* Add additional .NET 11 smoke tests and consolidate (#9703)
+* Publish to nuget.org using a staging group (#9755)
+* Enable (and address) string/reflection efficiency analyzers (#9766)
+* Shift the biweekly release schedule (#9771)
+* [Test Package Versions Bump] Updating package versions (#9774)
+* [Smoke Test Docker Image Bump] Updating docker image tags (#9775)
+* Update labeller and release notes generator (#9777)
+* Fix broken `[Test Package Versions Bump]` PRs (#9778)
+* Route all instrumentation manifests to apm-idm-dotnet in CODEOWNERS (#9779)
+* Enable (and address) readonly struct analyzer (#9785)
+* Enable (and address) API-design analyzers (#9789)
+* Fix tests for Quartz 4.8.1 (#9796)
+* Enable (and address) syntax and style analyzers (#9807)
+* Use the .NET 11 SDK in universal dockerfile (#9839)
+* Make `AspNetCoreDiagnosticObserverTests` writer stub thread-safe (#9843)
+* Remove NativeValidation.Tests project (#9856)
+* Pin benchmarking-platform-tools-ubuntu to 7cfba0c4 (#9859)
+* ci: update LLM validation platform to v0.1.8 (#9860)
+* Bump the gh-actions-packages group across 4 directories with 6 updates (#9863)
+* [Build] Fix leaks, split callback tests, and run native loader tests in Linux tracer CI (#9868)
+* [Tracer] Fix COM leaks, remove empty MetadataBuilderTest, and clean up native unit tests (#9869)
+* [Benchmarks] Rename UNCONFIDENCE_THRESHOLD to SIGNIFICANT_IMPACT_THRESHOLD (#9890)
+
+### Data Streams Monitoring
+* [DSM] Encode AWS / Kinesis pathway context with a single Base64 layer (#9595)
+
+
+[Changes since 3.59.0](https://github.com/DataDog/dd-trace-dotnet/compare/v3.59.0...v3.60.0)
+
 ## [Release 3.59.0](https://github.com/DataDog/dd-trace-dotnet/releases/tag/v3.59.0)
 
 ## Summary

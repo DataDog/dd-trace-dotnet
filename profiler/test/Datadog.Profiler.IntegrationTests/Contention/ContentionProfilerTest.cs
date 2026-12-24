@@ -71,6 +71,8 @@ namespace Datadog.Profiler.IntegrationTests.Contention
             {
                 AssertBlockingThreadLabel(run.Profiles);
             }
+
+            FinalizerSignalProfilingHelper.AssertNotDisabledForNonSignalProfiler(run);
         }
 
         [TestAppFact(TestApplication.Computer01, TestFramework.Net6, TestFramework.Net7, TestFramework.Net8, TestFramework.Net10, TestFramework.Net11)]

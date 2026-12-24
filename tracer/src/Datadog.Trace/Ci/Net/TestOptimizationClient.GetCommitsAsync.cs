@@ -76,7 +76,7 @@ internal sealed partial class TestOptimizationClient
             var value = deserializedResult.Data[i].Id;
             if (value is not null)
             {
-                if (ShaRegex.Matches(value).Count != 1)
+                if (GetLowercaseHexRuns(value).Count != 1)
                 {
                     ThrowHelper.ThrowException($"The value '{value}' is not a valid Sha.");
                 }

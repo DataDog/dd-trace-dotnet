@@ -5,20 +5,21 @@
 
 #include "Profile.h"
 #include "ProfilerMockedInterface.h"
+#include "ScopedSampleValuesCount.h"
 
 namespace libdatadog {
 
-std::unique_ptr<Profile> CreateProfile(std::unique_ptr<IConfiguration> const& configuration)
+std::unique_ptr<Profile> CreateProfile(IConfiguration* configuration)
 {
-    auto p = Profile::Create(configuration.get(), {{"cpu", "nanosecond"}}, "RealTime", "Nanoseconds", "my app");
+    auto p = Profile::Create(configuration, {{"cpu", "nanosecond"}}, "RealTime", "Nanoseconds", "my app");
     EXPECT_NE(p, nullptr);
     return p;
 }
 
 TEST(ProfileTest, CheckProfileName)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto p = CreateProfile(configuration);
+    testing::NiceMock<MockConfiguration> configuration;
+    auto p = CreateProfile(&configuration);
     ASSERT_NE(p, nullptr);
 
     ASSERT_EQ("my app", p->GetApplicationName());
@@ -26,11 +27,11 @@ TEST(ProfileTest, CheckProfileName)
 
 TEST(ProfileTest, AddSample)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto p = CreateProfile(configuration);
+    testing::NiceMock<MockConfiguration> configuration;
+    auto p = CreateProfile(&configuration);
     ASSERT_NE(p, nullptr);
 
-    Sample::ValuesCount = 1;
+    ScopedSampleValuesCount valuesCount(1);
     auto s = std::make_shared<Sample>(1ns, "1", 2);
     s->AddFrame({"", "", "", 1});
     s->AddFrame({"", "", "", 2});
@@ -41,8 +42,8 @@ TEST(ProfileTest, AddSample)
 
 TEST(ProfileTest, AddUpscalingRule)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto p = CreateProfile(configuration);
+    testing::NiceMock<MockConfiguration> configuration;
+    auto p = CreateProfile(&configuration);
     ASSERT_NE(p, nullptr);
 
     std::vector<SampleValueTypeProvider::Offset> offsets = {0};
@@ -52,8 +53,8 @@ TEST(ProfileTest, AddUpscalingRule)
 
 TEST(ProfileTest, SetEndpoint)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto p = CreateProfile(configuration);
+    testing::NiceMock<MockConfiguration> configuration;
+    auto p = CreateProfile(&configuration);
     ASSERT_NE(p, nullptr);
 
     EXPECT_NO_THROW(p->SetEndpoint(42, "my_endpoint"));
@@ -61,8 +62,8 @@ TEST(ProfileTest, SetEndpoint)
 
 TEST(ProfileTest, AddEndpointCount)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto p = CreateProfile(configuration);
+    testing::NiceMock<MockConfiguration> configuration;
+    auto p = CreateProfile(&configuration);
     ASSERT_NE(p, nullptr);
 
     EXPECT_NO_THROW(p->AddEndpointCount("my_endpoint", 1));
@@ -70,12 +71,12 @@ TEST(ProfileTest, AddEndpointCount)
 
 TEST(ProfileTest, EnsureAddFailIfWrongNumberOfValues)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto p = CreateProfile(configuration);
+    testing::NiceMock<MockConfiguration> configuration;
+    auto p = CreateProfile(&configuration);
     ASSERT_NE(p, nullptr);
 
     // change number of values to fail the Add
-    Sample::ValuesCount = 2;
+    ScopedSampleValuesCount valuesCount(2);
     auto s = std::make_shared<Sample>(1ns, "1", 2);
     s->AddFrame({"", "", "", 1});
     s->AddFrame({"", "", "", 2});
@@ -87,8 +88,8 @@ TEST(ProfileTest, EnsureAddFailIfWrongNumberOfValues)
 // Test is mainly meant for memory leak detection (unit tests are run with ASAN)
 TEST(ProfileTest, EnsureAddUpscalingRuleFailIfMissingFields)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto p = CreateProfile(configuration);
+    testing::NiceMock<MockConfiguration> configuration;
+    auto p = CreateProfile(&configuration);
     ASSERT_NE(p, nullptr);
 
     std::vector<SampleValueTypeProvider::Offset> offsets;
@@ -98,9 +99,29 @@ TEST(ProfileTest, EnsureAddUpscalingRuleFailIfMissingFields)
 
 TEST(ProfileTest, CreateProfileReturnsNullOnEmptyValueTypes)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    auto p = Profile::Create(configuration.get(), {}, "RealTime", "Nanoseconds", "my app");
+    testing::NiceMock<MockConfiguration> configuration;
+    auto p = Profile::Create(&configuration, {}, "RealTime", "Nanoseconds", "my app");
     ASSERT_EQ(p, nullptr);
+}
+
+TEST(ProfileTest, ScopedSampleValuesCountRestoresPreviousValue)
+{
+    auto const initialCount = Sample::ValuesCount;
+    ASSERT_EQ(initialCount, 16u);
+    {
+        ScopedSampleValuesCount outer(3);
+        ASSERT_EQ(Sample::ValuesCount, 3u);
+        {
+            ScopedSampleValuesCount inner(1);
+            ASSERT_EQ(Sample::ValuesCount, 1u);
+        }
+        ASSERT_EQ(Sample::ValuesCount, 3u);
+    }
+    ASSERT_EQ(Sample::ValuesCount, initialCount);
+
+    auto sample = ::CreateSample("rid", {{"module", "frame"}}, {{"label", "value"}}, 42);
+    ASSERT_EQ(sample->GetValues().size(), 1u);
+    ASSERT_EQ(Sample::ValuesCount, initialCount);
 }
 
 } // namespace libdatadog
