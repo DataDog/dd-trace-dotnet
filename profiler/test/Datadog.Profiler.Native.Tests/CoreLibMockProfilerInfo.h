@@ -12,7 +12,7 @@
 #include <vector>
 
 // ICorProfilerInfo4 mock that knows how to answer the calls needed to detect the core library
-// module (i.e. the ones made by FrameStore::GetAssemblyName) and that records what is asked to
+// module (i.e. the ones made by ManagedFrameResolver::GetAssemblyName) and that records what is asked to
 // the runtime when a type is resolved.
 //
 // Each module is its own assembly: the AssemblyID is the ModuleID.
