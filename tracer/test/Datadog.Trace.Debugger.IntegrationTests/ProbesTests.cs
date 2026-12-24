@@ -817,11 +817,6 @@ public class ProbesTests : ProbesTestsBase
             throw new SkipException("Inconsistent approvals.");
         }
 
-        if (testDescription.TestType == typeof(AsyncStaticMethodInRefStructTest))
-        {
-            throw new SkipException("Only the runtime-async build of this sample adds coverage, see RuntimeAsyncProbesTests.");
-        }
-
         if (testDescription.TestType == typeof(AsyncWithGenericArgumentAndLocal)
          || testDescription.TestType == typeof(EmptyCtorTest)
          || testDescription.TestType == typeof(AsyncGenericClass)
@@ -835,7 +830,8 @@ public class ProbesTests : ProbesTestsBase
             throw new SkipException("Probe status not found or log entry not found.");
         }
 
-        if (testDescription.TestType == typeof(AsyncStructInstanceMethod))
+        if (testDescription.TestType == typeof(AsyncStructInstanceMethod)
+         || testDescription.TestType == typeof(AsyncStaticMethodInRefStructTest))
         {
             throw new SkipException("Only the runtime-async build of this sample adds coverage, see RuntimeAsyncProbesTests.");
         }
