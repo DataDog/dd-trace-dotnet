@@ -3,18 +3,18 @@
 #include "../log.h"
 #include "instrumented_assembly_generator_helper.h"
 #include "instrumented_assembly_generator_metadata_interfaces.h"
-#include <utility>
 
 namespace instrumented_assembly_generator
 {
 CorProfilerFunctionControl::CorProfilerFunctionControl(ICorProfilerFunctionControl* corProfilerFunctionControl,
-                                                       std::shared_ptr<ICorProfilerInfo12> corProfilerInfo12,
+                                                       const ComPtr<ICorProfilerInfo12>& corProfilerInfo12,
                                                        ModuleID moduleId, mdMethodDef methodId) :
-    m_corProfilerInfo(std::move(corProfilerInfo12)),
+    m_refCount(1),
+    m_corProfilerInfo(corProfilerInfo12),
     m_moduleId(moduleId),
     m_methodId(methodId)
 {
-    m_pICorProfilerFunctionControl.Attach(corProfilerFunctionControl);
+    m_pICorProfilerFunctionControl.Copy(corProfilerFunctionControl);
 }
 
 CorProfilerFunctionControl::~CorProfilerFunctionControl()
@@ -62,7 +62,7 @@ HRESULT CorProfilerFunctionControl::SetILFunctionBody(ULONG cbNewILMethodHeader,
     IfFailRet(hr);
     // When we are in rejit, we have the size, so pass it.
     const auto writeHr =
-        WriteILChanges(m_moduleId, m_methodId, pbNewILMethodHeader, cbNewILMethodHeader, m_corProfilerInfo.get());
+        WriteILChanges(m_moduleId, m_methodId, pbNewILMethodHeader, cbNewILMethodHeader, m_corProfilerInfo.Get());
     if (FAILED(writeHr))
     {
         Log::Error("SetILFunctionBody: fail to write IL to disk");
