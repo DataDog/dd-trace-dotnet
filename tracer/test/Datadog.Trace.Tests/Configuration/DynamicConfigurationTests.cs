@@ -138,6 +138,21 @@ namespace Datadog.Trace.Tests.Configuration
         }
 
         [Fact]
+        public async Task AppliesValidSettingsWhenAnotherValueCannotBeConverted()
+        {
+            var tracerSettings = new TracerSettings();
+            var tracerManager = TracerManagerFactory.Instance.CreateTracerManager(tracerSettings, null);
+            var localSamplingRate = tracerManager.PerTraceSettings.Settings.GlobalSamplingRate;
+
+            DynamicConfigurationManager.OnlyForTests_ApplyConfiguration(CreateConfig(("tracing_enabled", false), ("tracing_sampling_rate", "abc")), tracerSettings);
+
+            tracerManager.PerTraceSettings.Settings.TraceEnabled.Should().BeFalse();
+            tracerManager.PerTraceSettings.Settings.GlobalSamplingRate.Should().Be(localSamplingRate);
+
+            await tracerManager.ShutdownAsync();
+        }
+
+        [Fact]
         public async Task SetSamplingRules()
         {
             // start with local sampling rules only

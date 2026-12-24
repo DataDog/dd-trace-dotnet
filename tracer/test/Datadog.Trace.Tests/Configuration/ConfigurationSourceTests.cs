@@ -8,8 +8,10 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Linq;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Configuration.ConfigurationSources;
 using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Telemetry;
+using Datadog.Trace.Telemetry;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
 using FluentAssertions;
@@ -341,6 +343,62 @@ namespace Datadog.Trace.Tests.Configuration
         }
 
         [Theory]
+        [InlineData("\"abc\"")]
+        [InlineData("\"\"")]
+        [InlineData("{ \"a\": 1 }")]
+        [InlineData("[1, 2]")]
+        public void JsonConfigurationSource_UnconvertibleValueIsParseFailure(string jsonValue)
+        {
+            IConfigurationSource source = new JsonConfigurationSource($"{{ \"key\": {jsonValue} }}", ConfigurationOrigins.Code);
+
+            AssertParseFailure(t => source.GetInt32("key", t, validator: null), TelemetryErrorCode.JsonInt32Error);
+            AssertParseFailure(t => source.GetDouble("key", t, validator: null), TelemetryErrorCode.JsonDoubleError);
+            AssertParseFailure(t => source.GetBool("key", t, validator: null), TelemetryErrorCode.JsonBooleanError);
+        }
+
+        [Theory]
+        [InlineData("{ \"a\": 1 }")]
+        [InlineData("[1, 2]")]
+        public void JsonConfigurationSource_GetString_ObjectOrArrayIsParseFailure(string jsonValue)
+        {
+            IConfigurationSource source = new JsonConfigurationSource($"{{ \"key\": {jsonValue} }}", ConfigurationOrigins.Code);
+
+            AssertParseFailure(t => source.GetString("key", t, validator: null, recordValue: true), TelemetryErrorCode.JsonStringError);
+        }
+
+        [Fact]
+        public void DynamicConfigConfigurationSource_UnconvertibleValueIsParseFailure()
+        {
+            IConfigurationSource source = new DynamicConfigConfigurationSource("{ \"lib_config\": { \"tracing_sampling_rate\": \"abc\" } }", ConfigurationOrigins.RemoteConfig);
+
+            AssertParseFailure(t => source.GetDouble(ConfigurationKeys.GlobalSamplingRate, t, validator: null), TelemetryErrorCode.JsonDoubleError);
+        }
+
+        [Theory]
+        [InlineData("{ \"DD_TRACE_RATE_LIMIT\": \"abc\" }", 100)]
+        [InlineData("{ \"DD_TRACE_RATE_LIMIT\": \"abc\", \"DD_MAX_TRACES_PER_SECOND\": 50 }", 50)]
+        public void JsonConfigurationSource_UnconvertibleValueFallsBackToAliasOrDefault(string json, int expected)
+        {
+            var settings = new TracerSettings(new JsonConfigurationSource(json, ConfigurationOrigins.Code));
+
+            settings.Manager.InitialMutableSettings.MaxTracesSubmittedPerSecond.Should().Be(expected);
+        }
+
+        [Fact]
+        public void JsonConfigurationSource_UnconvertibleValueDoesNotHideHigherPrioritySource()
+        {
+            var source = new CompositeConfigurationSource(
+                [
+                    new NameValueConfigurationSource(new NameValueCollection { { ConfigurationKeys.TraceRateLimit, "50" } }),
+                    new JsonConfigurationSource("{ \"DD_TRACE_RATE_LIMIT\": \"abc\" }", ConfigurationOrigins.DdConfig),
+                ]);
+
+            var settings = new TracerSettings(source);
+
+            settings.Manager.InitialMutableSettings.MaxTracesSubmittedPerSecond.Should().Be(50);
+        }
+
+        [Theory]
         [InlineData(false, "tag_1")]
         [InlineData(true, "tag.1")]
         public void TestHeaderTagsNormalization(bool headerTagsNormalizationFixEnabled, string expectedHeader)
@@ -356,6 +414,14 @@ namespace Datadog.Trace.Tests.Configuration
             var settings = new TracerSettings(source);
 
             Assert.Equal(expectedValue, settings.Manager.InitialMutableSettings.HeaderTags);
+        }
+
+        private static void AssertParseFailure<T>(Func<IConfigurationTelemetry, ConfigurationResult<T>> getValue, TelemetryErrorCode expectedError)
+        {
+            var telemetry = new ConfigurationTelemetry();
+
+            getValue(telemetry).LoadResult.Should().Be(ConfigurationLoadResult.ParsingError);
+            telemetry.GetQueueForTesting().Should().ContainSingle().Which.Error.Should().Be(expectedError);
         }
 
         private void AssertNameValueConfigurationSource(IEnumerable<(string Key, string Value, Func<TracerSettings, object> Getter, object Expected)> testData, string setExperimentalFeaturesEnabled = "")
