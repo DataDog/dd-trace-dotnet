@@ -290,6 +290,23 @@
     ]
   },
   {
+    "integrationName": "AwsEventBridgeV2",
+    "assemblyName": "AWSSDK.EventBridgeV2",
+    "minAssemblyVersionInclusive": "4.0.0",
+    "maxAssemblyVersionInclusive": "4.65535.65535",
+    "packages": [
+      {
+        "name": "AWSSDK.EventBridgeV2",
+        "minVersionAvailableInclusive": "4.0.100",
+        "minVersionSupportedInclusive": "4.0.100",
+        "minVersionTestedInclusive": "4.1.1",
+        "maxVersionSupportedInclusive": "4.1.1",
+        "maxVersionAvailableInclusive": "4.1.1",
+        "maxVersionTestedInclusive": "4.1.1"
+      }
+    ]
+  },
+  {
     "integrationName": "AwsKinesis",
     "assemblyName": "AWSSDK.Kinesis",
     "minAssemblyVersionInclusive": "3.0.0",
