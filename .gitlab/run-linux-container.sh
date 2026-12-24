@@ -8,6 +8,8 @@ if [ "$#" -lt 2 ]; then
     exit 2
 fi
 
+# The test logger ignores .github/CODEOWNERS for GitLab repository URLs, so report against GitHub.
+# The DD_LOGGER_ prefix applies the override to the logger only, not to the tests themselves.
 exec docker run --rm \
     --mount "type=bind,source=${CI_PROJECT_DIR:?CI_PROJECT_DIR must identify the checkout},target=/project" \
     --env artifacts=/project/artifacts/output \
@@ -41,4 +43,5 @@ exec docker run --rm \
     --env CI_MERGE_REQUEST_IID \
     --env NUKE_TELEMETRY_OPTOUT=1 \
     --env NUGET_ENABLE_EXPERIMENTAL_HTTP_RETRY=true \
+    --env DD_LOGGER_DD_GIT_REPOSITORY_URL=https://github.com/DataDog/dd-trace-dotnet.git \
     "$@"
