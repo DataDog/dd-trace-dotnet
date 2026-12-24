@@ -5,6 +5,8 @@
 namespace instrumented_assembly_generator
 {
 HRESULT GetTypeName(const ComPtr<IMetaDataImport>& metadataImport, const mdToken& token, shared::WSTRING& name);
+HRESULT GetQualifiedTypeName(const ComPtr<IMetaDataImport>& metadataImport, const mdToken& token,
+                             shared::WSTRING& name);
 
 class MemberSignature
 {
