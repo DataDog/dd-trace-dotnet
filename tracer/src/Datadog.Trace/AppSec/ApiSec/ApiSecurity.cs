@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Runtime.CompilerServices;
+using Datadog.Trace.AppSec.Coordinator;
 using Datadog.Trace.AppSec.Waf;
 using Datadog.Trace.Logging;
 using Datadog.Trace.SourceGenerators;
@@ -53,10 +54,10 @@ internal sealed class ApiSecurity
     }
 
     [TestingOnly]
-    public bool ShouldAnalyzeSchema(bool lastWafCall, Span localRootSpan, IDictionary<string, object> args, int? statusCode, IDictionary<string, object>? routeValues)
-        => GetSamplingDecision(lastWafCall, localRootSpan, args, statusCode, routeValues, blockRequested: false) == SamplingDecision.Sample;
+    public bool ShouldAnalyzeSchema(bool lastWafCall, Span localRootSpan, IDictionary<string, object> args, HttpTransportBase transport)
+        => GetSamplingDecision(lastWafCall, localRootSpan, args, transport, blockRequested: false) == SamplingDecision.Sample;
 
-    internal SamplingDecision GetSamplingDecision(bool lastWafCall, Span localRootSpan, IDictionary<string, object> args, int? statusCode, IDictionary<string, object>? routeValues, bool blockRequested)
+    internal SamplingDecision GetSamplingDecision(bool lastWafCall, Span localRootSpan, IDictionary<string, object> args, HttpTransportBase transport, bool blockRequested)
     {
         try
         {
@@ -65,6 +66,7 @@ internal sealed class ApiSecurity
             if (_enabled && lastWafCall && (!_apmTracingEnabled || SamplingPriorityValues.IsKeep(samplingPriority)))
             {
                 var httpMethod = localRootSpan.GetHttpMethod();
+                var statusCode = transport.StatusCode;
                 statusCode ??= localRootSpan.GetHttpStatusCode();
                 if (httpMethod == null || statusCode == null)
                 {
@@ -84,6 +86,7 @@ internal sealed class ApiSecurity
                     return statusCode != 404 && !blocked ? SamplingDecision.MissingRoute : SamplingDecision.Skip;
                 }
 
+                var routeValues = transport.RouteData;
                 if (routeValues != null)
                 {
                     foreach (var routeValue in routeValues)
@@ -139,7 +142,7 @@ internal sealed class ApiSecurity
 
             return SamplingDecision.Skip;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not BlockException)
         {
             Log.Error(ex, "Error in GetSamplingDecision");
             return SamplingDecision.Skip;
