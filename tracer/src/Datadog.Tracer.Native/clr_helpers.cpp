@@ -674,7 +674,16 @@ mdToken TypeSignature::GetTypeTok(const ComPtr<IMetaDataEmit2>& pEmit, mdAssembl
     return token;
 }
 
-shared::WSTRING GetSigTypeTokName(PCCOR_SIGNATURE& pbCur, const ComPtr<IMetaDataImport2>& pImport)
+namespace
+{
+shared::WSTRING GetTypeInfoName(const ComPtr<IMetaDataImport2>& pImport, mdToken token)
+{
+    return GetTypeInfo(pImport, token).name;
+}
+} // namespace
+
+shared::WSTRING GetSigTypeTokName(PCCOR_SIGNATURE& pbCur, const ComPtr<IMetaDataImport2>& pImport,
+                                  SigTypeTokenNameFormatter formatTypeToken)
 {
     shared::WSTRING tokenName = shared::EmptyWStr;
     bool ref_flag = false;
@@ -763,25 +772,25 @@ shared::WSTRING GetSigTypeTokName(PCCOR_SIGNATURE& pbCur, const ComPtr<IMetaData
             pbCur++;
             mdToken token;
             pbCur += CorSigUncompressToken(pbCur, &token);
-            tokenName = GetTypeInfo(pImport, token).name;
+            tokenName = formatTypeToken(pImport, token);
             break;
         }
         case ELEMENT_TYPE_SZARRAY:
         {
             pbCur++;
-            tokenName = GetSigTypeTokName(pbCur, pImport) + WStr("[]");
+            tokenName = GetSigTypeTokName(pbCur, pImport, formatTypeToken) + WStr("[]");
             break;
         }
         case ELEMENT_TYPE_GENERICINST:
         {
             pbCur++;
-            tokenName = GetSigTypeTokName(pbCur, pImport);
+            tokenName = GetSigTypeTokName(pbCur, pImport, formatTypeToken);
             tokenName += WStr("[");
             ULONG num = 0;
             pbCur += CorSigUncompressData(pbCur, &num);
             for (ULONG i = 0; i < num; i++)
             {
-                tokenName += GetSigTypeTokName(pbCur, pImport);
+                tokenName += GetSigTypeTokName(pbCur, pImport, formatTypeToken);
                 if (i != num - 1)
                 {
                     tokenName += WStr(",");
@@ -823,8 +832,14 @@ shared::WSTRING GetSigTypeTokName(PCCOR_SIGNATURE& pbCur, const ComPtr<IMetaData
 
 shared::WSTRING TypeSignature::GetTypeTokName(ComPtr<IMetaDataImport2>& pImport) const
 {
+    return GetTypeTokName(pImport, GetTypeInfoName);
+}
+
+shared::WSTRING TypeSignature::GetTypeTokName(ComPtr<IMetaDataImport2>& pImport,
+                                              SigTypeTokenNameFormatter formatTypeToken) const
+{
     PCCOR_SIGNATURE pbCur = &pbBase[offset];
-    return GetSigTypeTokName(pbCur, pImport);
+    return GetSigTypeTokName(pbCur, pImport, formatTypeToken);
 }
 
 ULONG TypeSignature::GetSignature(PCCOR_SIGNATURE& data) const
