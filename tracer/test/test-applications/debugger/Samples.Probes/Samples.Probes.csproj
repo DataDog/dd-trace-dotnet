@@ -4,6 +4,11 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
 
+  <!-- Opt-in second build that runs the runtime-async build of Samples.Probes.TestRuns, output side by side with the default build -->
+  <PropertyGroup Condition="'$(DD_RuntimeAsync)'=='true'">
+    <ArtifactsPivots>$(Configuration.ToLowerInvariant())_$(TargetFramework.ToLowerInvariant())_runtime_async</ArtifactsPivots>
+  </PropertyGroup>
+
   <!-- System.Memory is needed on net4x for Span<T>; on netcoreapp2.1+ it ships with the BCL. -->
   <ItemGroup Condition=" $(TargetFramework.StartsWith('net4')) ">
     <PackageReference Include="System.Memory" Version="4.5.4" />
