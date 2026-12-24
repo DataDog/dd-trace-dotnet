@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <!-- 2.46.0-2.48.x shell out to `stat` with a plain Process.Start() during initialization (no "do not trace" flag) -->
+    <PackageReference Include="Datadog.Trace" Version="2.48.0" />
+  </ItemGroup>
+
+  <!-- Required to fix package pruning errors introduced in rc2. Should be removed in NET 10 GA -->
+  <PropertyGroup Condition="$(TargetFramework.StartsWith('net4'))">
+    <RestoreEnablePackagePruning>false</RestoreEnablePackagePruning>
+  </PropertyGroup>
+
+</Project>
