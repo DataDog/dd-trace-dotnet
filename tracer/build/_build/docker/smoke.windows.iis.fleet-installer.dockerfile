@@ -76,7 +76,7 @@ RUN $webConfigPath = 'C:\app\web.config'; \
 # Service monitor copies ambient environment variables to the app pool. However, it doesn't have very much error tracking
 # - if an app pool defines an environment variable that is also _globally_ defined, service monitor will crash
 # - consequently we run the fleet installer command _after_ service monitor has run,
-# Rather than relying on timing, the script waits (with a deadline) until service monitor has added its variables to the
+# The script waits (with a deadline) until service monitor has copied DD_TRACE_DEBUG (set by the ENV above) to the
 # app pool and W3SVC is running, before running the fleet installer and starting the app pool.
 # If anything goes wrong (including any response other than the expected 404), it prints diagnostics and exits with 1,
 # instead of hanging until the smoke test runner times out.
@@ -85,7 +85,7 @@ RUN $webConfigPath = 'C:\app\web.config'; \
 # - $serviceMonitor.Handle is read so that its ExitCode is still available after ServiceMonitor exits
 # - $ErrorActionPreference is relaxed around the fleet installer, because it writes errors to stderr for attempts that
 #   it then retries. We check its exit code instead
-# - Start-WebAppPool errors are only logged (as they were before), because the 404 request decides whether the app started
+# - Start-WebAppPool errors are only logged, because the 404 request decides whether the app started
 # Note that double quotes must be escaped as \" and single quotes doubled inside each line
 RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$ErrorActionPreference = \"Stop\"') > $f; \
