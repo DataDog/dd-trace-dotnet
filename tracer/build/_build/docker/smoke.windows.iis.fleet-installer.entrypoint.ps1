@@ -15,6 +15,7 @@
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$scriptStartTime = Get-Date
 
 $poolName = 'AspNetCorePool'
 $appUrl = 'http://localhost:5000'
@@ -73,7 +74,8 @@ function Write-Diagnostics {
     foreach ($logName in @('Application', 'System')) {
         Write-Host "--- Recent IIS, ASP.NET Core Module, and .NET Runtime events from the $logName event log ---"
         try {
-            Get-WinEvent -LogName $logName -MaxEvents 200 -ErrorAction SilentlyContinue |
+            # Fetch everything since the script started (with some leeway), so that busy logs don't push out the events we care about
+            Get-WinEvent -FilterHashtable @{ LogName = $logName; StartTime = $scriptStartTime.AddMinutes(-1) } -ErrorAction SilentlyContinue |
                 Where-Object { $_.ProviderName -like '*AspNetCore*' -or $_.ProviderName -like '*WAS*' -or $_.ProviderName -like '*W3SVC*' -or $_.ProviderName -eq '.NET Runtime' } |
                 Sort-Object -Property TimeCreated |
                 ForEach-Object { Write-Host ('[{0:O}] {1} ({2}): {3}' -f $_.TimeCreated, $_.ProviderName, $_.Id, $_.Message) }
@@ -107,7 +109,7 @@ if (Test-Path -Path $completedFile) {
     Remove-Item -Path $completedFile
 }
 
-$installCommand = @((Get-Content -Path $installCommandFile -Raw).Trim() -split '\s+' | Where-Object { $_ })
+$installCommand = @("$(Get-Content -Path $installCommandFile -Raw)".Trim() -split '\s+' | Where-Object { $_ })
 if ($installCommand.Count -eq 0) {
     throw "No fleet installer command found in $installCommandFile"
 }
