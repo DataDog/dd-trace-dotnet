@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
@@ -19,6 +20,7 @@ namespace Datadog.Trace.TestHelpers.AutoInstrumentation.Containers;
 public abstract class ElasticsearchFixture : ContainerFixture
 {
     private const int ElasticsearchPort = 9200;
+    private const string Arm64Image = "elasticsearch:7.10.1@sha256:7cd88158f6ac75d43b447fdd98c4eb69483fa7bf1be5616a85fe556262dc864a";
     private readonly string _environmentVariable;
     private readonly string _image;
     private readonly string? _readinessPassword;
@@ -49,6 +51,9 @@ public abstract class ElasticsearchFixture : ContainerFixture
     {
         yield return new(_environmentVariable, HostAndPort);
     }
+
+    protected static string SelectImage(string image) =>
+        RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? Arm64Image : image;
 
     protected override async Task InitializeResources(Action<string, object> registerResource)
     {
