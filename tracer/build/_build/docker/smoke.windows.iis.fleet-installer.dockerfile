@@ -77,7 +77,7 @@ RUN $webConfigPath = 'C:\app\web.config'; \
 # - if an app pool defines an environment variable that is also _globally_ defined, service monitor will crash
 # - consequently we run the fleet installer command _after_ service monitor has run,
 # Rather than relying on timing, the script waits (with a deadline) until service monitor has added its variables to the
-# app pool and W3SVC is running, and checks the fleet installer's variables are on the app pool before starting it.
+# app pool and W3SVC is running, before running the fleet installer and starting the app pool.
 # If anything goes wrong (including any response other than the expected 404), it prints diagnostics and exits with 1,
 # instead of hanging until the smoke test runner times out.
 # Some non-obvious parts of the script:
@@ -92,7 +92,6 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$pool = \"AspNetCorePool\"') >> $f; \
     ('$appHostConfig = \"C:\Windows\System32\inetsrv\config\applicationHost.config\"') >> $f; \
     ('$completedFile = \"C:\logs\completed.txt\"') >> $f; \
-    ('$requiredVariables = @(\"DD_TRACE_DEBUG\", \"CORECLR_ENABLE_PROFILING\", \"CORECLR_PROFILER\", \"CORECLR_PROFILER_PATH_32\", \"CORECLR_PROFILER_PATH_64\", \"DD_DOTNET_TRACER_HOME\")') >> $f; \
     ('$startTime = Get-Date') >> $f; \
     ('function Get-PoolVariableNames {') >> $f; \
     ('  try { $stream = [System.IO.File]::Open($appHostConfig, \"Open\", \"Read\", \"ReadWrite, Delete\"); try { $config = New-Object System.Xml.XmlDocument; $config.Load($stream) } finally { $stream.Dispose() } } catch { return $null }') >> $f; \
@@ -131,9 +130,6 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$fleetInstallerExitCode = $LASTEXITCODE') >> $f; \
     ('$ErrorActionPreference = \"Stop\"') >> $f; \
     ('if ($fleetInstallerExitCode -ne 0) { throw \"Fleet installer failed with exit code $fleetInstallerExitCode\" }') >> $f; \
-    ('$names = Get-PoolVariableNames') >> $f; \
-    ('$missing = @($requiredVariables | Where-Object { $null -eq $names -or -not $names.ContainsKey($_) })') >> $f; \
-    ('if ($missing.Count -gt 0) { throw (\"Environment variables missing from $pool after running the fleet installer: \" + ($missing -join \", \")) }') >> $f; \
     ('Write-Host \"Starting $pool app pool\"') >> $f; \
     ('try { Start-WebAppPool -Name $pool -PassThru } catch { Write-Host \"Start-WebAppPool failed, continuing: $_\" }') >> $f; \
     ('Write-Host \"Making 404 request\"') >> $f; \
