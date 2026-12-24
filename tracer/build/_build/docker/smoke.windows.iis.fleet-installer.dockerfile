@@ -82,14 +82,15 @@ RUN $webConfigPath = 'C:\app\web.config'; \
 # has picked up the fleet installer's changes, and the app then fails to start with a 500.30. If that happens, the script
 # restarts only the app pool's worker processes (IIS itself keeps running, because the fleet installer shouldn't need an
 # IIS restart) and retries the request once.
-# If anything goes wrong (including any response other than the expected 404), it prints diagnostics and exits with 1,
+# If anything goes wrong (including any final response other than the expected 404), it prints diagnostics and exits with 1,
 # instead of hanging until the smoke test runner times out.
 # Some non-obvious parts of the script:
 # - applicationHost.config is opened with ReadWrite and Delete sharing, so polling it never blocks IIS from writing it
 # - $serviceMonitor.Handle is read so that its ExitCode is still available after ServiceMonitor exits
 # - $ErrorActionPreference is relaxed around the fleet installer, because it writes errors to stderr for attempts that
 #   it then retries. We check its exit code instead
-# - Start-WebAppPool and Stop-WebAppPool errors are only logged, because the 404 request decides whether the app started
+# - Start-WebAppPool errors are only logged, because the 404 request decides whether the app started. Stop-WebAppPool
+#   errors are only logged, because before a retry we then wait for the pool to stop, and at shutdown the app has finished
 # Note that double quotes must be escaped as \" and single quotes doubled inside each line
 RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$ErrorActionPreference = \"Stop\"') > $f; \
@@ -120,6 +121,7 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('}') >> $f; \
     ('function Send-Request {') >> $f; \
     ('  Write-Host \"Making 404 request\"') >> $f; \
+    ('  $script:responseBody = \"\"') >> $f; \
     ('  try { return [int](Invoke-WebRequest -Uri http://localhost:5000 -UseBasicParsing -TimeoutSec 120 -Headers @{ \"User-Agent\" = \"FleetInstallerTester/1.0\" }).StatusCode }') >> $f; \
     ('  catch { if ($null -eq $_.Exception.Response) { throw \"Request failed without a response: $($_.Exception.Message)\" }; $script:responseBody = [string]$_.ErrorDetails.Message; return [int]$_.Exception.Response.StatusCode }') >> $f; \
     ('}') >> $f; \
@@ -143,7 +145,6 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$fleetInstallerExitCode = $LASTEXITCODE') >> $f; \
     ('$ErrorActionPreference = \"Stop\"') >> $f; \
     ('if ($fleetInstallerExitCode -ne 0) { throw \"Fleet installer failed with exit code $fleetInstallerExitCode\" }') >> $f; \
-    ('$responseBody = \"\"') >> $f; \
     ('Start-Pool') >> $f; \
     ('$statusCode = Send-Request') >> $f; \
     ('if ($statusCode -eq 500 -and $responseBody -match \"500\.30\") {') >> $f; \
@@ -151,7 +152,6 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('  try { Stop-WebAppPool -Name $pool } catch { Write-Host \"Stop-WebAppPool failed, continuing: $_\" }') >> $f; \
     ('  $deadline = (Get-Date).AddMinutes(2)') >> $f; \
     ('  while ((Get-WebAppPoolState -Name $pool).Value -ne \"Stopped\") { if ((Get-Date) -gt $deadline) { throw \"Timed out waiting for $pool to stop\" }; Start-Sleep -Milliseconds 500 }') >> $f; \
-    ('  $responseBody = \"\"') >> $f; \
     ('  Start-Pool') >> $f; \
     ('  $statusCode = Send-Request') >> $f; \
     ('}') >> $f; \
@@ -160,7 +160,7 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$deadline = (Get-Date).AddMinutes(5)') >> $f; \
     ('while (-not (Test-Path $completedFile)) { if ((Get-Date) -gt $deadline) { throw \"Timed out waiting for the app to write $completedFile\" }; Start-Sleep -Seconds 1 }') >> $f; \
     ('Write-Host \"Stopping pool\"') >> $f; \
-    ('try { Stop-WebAppPool -Name $pool -PassThru } catch { Write-Host \"Failed to stop $pool : $_\" }') >> $f; \
+    ('try { Stop-WebAppPool -Name $pool -PassThru } catch { Write-Host \"Stop-WebAppPool failed, continuing: $_\" }') >> $f; \
     ('Write-Host \"Shutting down\"') >> $f; \
     ('exit 0') >> $f;
 
