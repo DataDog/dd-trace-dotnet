@@ -103,6 +103,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             typeof(Uri),
             typeof(Guid),
             typeof(Version),
+            // StackTrace.ToString calls each frame's virtual members, so only IsValueSafeToCallToString can allow a StackTrace.
             typeof(StackTrace),
             typeof(StringBuilder)
         ];
@@ -271,14 +272,38 @@ namespace Datadog.Trace.Debugger.Snapshots
             var effectiveType = Nullable.GetUnderlyingType(type) ?? type;
 
             return TypeExtensions.IsSimple(effectiveType) ||
-                   IsAllowedTypeSafeToCallToString(effectiveType);
+                   (IsAllowedTypeSafeToCallToString(effectiveType) && effectiveType != typeof(StackTrace));
         }
 
         /// <summary>
-        /// Decides from the runtime type only: the allowlist matches exact types, so a customer subclass of <see cref="Uri"/>
+        /// Decides from the runtime type: the allowlist matches exact types, so a customer subclass of <see cref="Uri"/>
         /// never matches, while a member declared as <see cref="object"/> can hold an allowed value.
+        /// A <see cref="StackTrace"/> is allowed only when every frame is exactly <see cref="StackFrame"/>.
         /// </summary>
-        internal static bool IsValueSafeToCallToString(object? value) => value is not null && IsSafeToCallToString(value.GetType());
+        internal static bool IsValueSafeToCallToString(object? value)
+        {
+            if (value is null)
+            {
+                return false;
+            }
+
+            var type = value.GetType();
+            return type == typeof(StackTrace) ? HasOnlyStackFrames((StackTrace)value) : IsSafeToCallToString(type);
+        }
+
+        // FrameCount and GetFrame are virtual: call this only on a value of exactly StackTrace.
+        private static bool HasOnlyStackFrames(StackTrace stackTrace)
+        {
+            for (var i = 0; i < stackTrace.FrameCount; i++)
+            {
+                if (stackTrace.GetFrame(i)?.GetType() != typeof(StackFrame))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
 
         /// <summary>
         /// Whether calling <paramref name="getter"/>, an overridable getter of <see cref="Exception"/> such as get_Message,
