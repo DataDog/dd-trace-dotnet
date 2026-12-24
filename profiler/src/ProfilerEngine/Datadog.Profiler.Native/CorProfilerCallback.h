@@ -250,6 +250,17 @@ public:
         return isLinuxArm64 && configuration != nullptr && (configuration->IsCpuProfilingEnabled() || configuration->IsWallTimeProfilingEnabled()) && runtimeInfo != nullptr && !runtimeInfo->IsDotnetFramework() && runtimeInfo->GetMajorVersion() == 8 && nativeThreadName == WStr(".NET Finalizer");
     }
 
+    static bool NeedsStackSamplerLoop(const IConfiguration* configuration)
+    {
+        if (configuration == nullptr)
+        {
+            return false;
+        }
+
+        return configuration->IsWallTimeProfilingEnabled() ||
+               (configuration->IsCpuProfilingEnabled() && configuration->GetCpuProfilerType() == CpuProfilerType::ManualCpuTime);
+    }
+
 private :
     static CorProfilerCallback* _this;
     std::string _runtimeDescription;
