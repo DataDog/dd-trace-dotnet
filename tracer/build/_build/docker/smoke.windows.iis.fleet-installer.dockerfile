@@ -62,21 +62,19 @@ RUN Remove-WebSite -Name 'Default Web Site'; \
     Set-ItemProperty "IIS:\Sites\SmokeTest" -Name applicationDefaults.preloadEnabled -Value True; \
     net stop /y was
 
-# We override the normal service monitor entrypoint, because we want the container to shut down after the request is sent
-# This is all way more convoluted than it feels like it should be, but it's the only way I could find to get things to work as required
-# Service monitor copies ambient environment variables to the app pool. However, it doesn't have very much error tracking
-# - if an app pool defines an environment variable that is also _globally_ defined, service monitor will crash
-# - consequently we run the fleet installer command _after_ service monitor has run,
-RUN ('$completedFile=\"C:\logs\completed.txt\"; if (Test-Path $completedFile) { Remove-Item $completedFile;};')  > C:\app\entrypoint.ps1; \
-    ('Write-Host \"Running servicemonitor to copy variables\"; Start-Process -NoNewWindow -PassThru -FilePath \"c:/ServiceMonitor.exe\" -ArgumentList @(\"w3svc\", \"AspNetCorePool\");') >> C:\app\entrypoint.ps1; \
-    ('Write-Host \"Waiting 20s\"; Start-Sleep -Seconds 20;') >> C:\app\entrypoint.ps1; \
-    ('Write-Host \"Enabling instrumentation\"') >> C:\app\entrypoint.ps1; \
-    ('c:\install\Datadog.FleetInstaller.exe ' + $env:INSTALL_COMMAND + ' --home-path c:\monitoring-home') >> C:\app\entrypoint.ps1; \
-    ('Write-Host \"Starting AspNetCorePool app pool\"; Start-WebAppPool -Name \"AspNetCorePool\" -PassThru;') >> C:\app\entrypoint.ps1; \
-    ('Write-Host \"Making 404 request\"; Invoke-WebRequest -Uri http://localhost:5000 -Headers @{ \"User-Agent\" = \"FleetInstallerTester/1.0\" }') >> C:\app\entrypoint.ps1; \
-    ('while (-not (Test-Path "C:\logs\completed.txt")) { Write-Host \"Waiting for app shutdown\"; Start-Sleep -Seconds 1; }; ') >> C:\app\entrypoint.ps1; \
-    ('Write-Host \"Stopping pool\";Stop-WebAppPool \"AspNetCorePool\" -PassThru;') >> C:\app\entrypoint.ps1;  \
-    ('Write-Host \"Shutting down\"') >> C:\app\entrypoint.ps1;
+# Enable ASP.NET Core Module stdout logging, so the app's console output (e.g. why it failed to start)
+# is written to C:\logs, which ends up in the logs artifact
+RUN $webConfigPath = 'C:\app\web.config'; \
+    $webConfig = [xml](Get-Content -Path $webConfigPath -Raw); \
+    $aspNetCore = $webConfig.SelectSingleNode('//aspNetCore'); \
+    $aspNetCore.SetAttribute('stdoutLogEnabled', 'true'); \
+    $aspNetCore.SetAttribute('stdoutLogFile', 'C:\logs\stdout'); \
+    $webConfig.Save($webConfigPath)
+
+# Copy the entrypoint script, which runs ServiceMonitor, then the fleet installer, then sends a request to the app.
+# See the script for details. The fleet installer command to run is read from install-command.txt
+COPY ./build/_build/docker/smoke.windows.iis.fleet-installer.entrypoint.ps1 /app/entrypoint.ps1
+RUN Set-Content -Path C:\app\install-command.txt -Value $env:INSTALL_COMMAND
 
 # Set the script as the entrypoint
 ENTRYPOINT ["powershell", "-File", "C:\\app\\entrypoint.ps1"]
