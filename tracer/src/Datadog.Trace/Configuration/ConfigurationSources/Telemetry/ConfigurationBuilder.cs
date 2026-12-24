@@ -475,7 +475,10 @@ internal readonly struct ConfigurationBuilder(IConfigurationSource source, IConf
             => new(Telemetry, Key, recordValue: false, configurationResult: GetDictionaryResult(allowOptionalMappings: false, separator, recordValue: false));
 
         public ClassConfigurationResultWithKey<IDictionary<string, string>> AsDictionaryResult(Func<string, IDictionary<string, string>> parser)
-            => new(Telemetry, Key, recordValue: true, configurationResult: GetDictionaryResult(parser));
+            => new(Telemetry, Key, recordValue: true, configurationResult: GetDictionaryResult(parser, validator: null));
+
+        public ClassConfigurationResultWithKey<IDictionary<string, string>> AsDictionaryResult(Func<string, IDictionary<string, string>> parser, Func<IDictionary<string, string>, bool> validator)
+            => new(Telemetry, Key, recordValue: true, configurationResult: GetDictionaryResult(parser, validator));
 
         private ConfigurationResult<string> GetStringResult(Func<string, bool>? validator, Func<string, ParsingResult<string>>? converter, bool recordValue)
         {
@@ -527,11 +530,11 @@ internal readonly struct ConfigurationBuilder(IConfigurationSource source, IConf
             return GetResultWithFallback(key => configSource.GetDictionary(key, configTelemetry, validator: null, allowOptionalMappings, separator, recordValue));
         }
 
-        private ConfigurationResult<IDictionary<string, string>> GetDictionaryResult(Func<string, IDictionary<string, string>> parser)
+        private ConfigurationResult<IDictionary<string, string>> GetDictionaryResult(Func<string, IDictionary<string, string>> parser, Func<IDictionary<string, string>, bool>? validator)
         {
             var configSource = Source;
             var configTelemetry = Telemetry;
-            return GetResultWithFallback(key => configSource.GetDictionary(key, configTelemetry, validator: null, parser));
+            return GetResultWithFallback(key => configSource.GetDictionary(key, configTelemetry, validator, parser));
         }
 
         /// <summary>

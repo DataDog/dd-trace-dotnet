@@ -818,9 +818,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
                                   .WithKeys(ConfigurationKeys.LogsInjectionEnabled)
                                   .AsBool(defaultValue: true);
 
-        var otelTags = config
-                      .WithKeys(ConfigurationKeys.OpenTelemetry.ResourceAttributes)
-                      .AsDictionaryResult(separator: '=');
+        var otelTags = GetOtelResourceAttributes(in config, errorLog, out var otelTagsOverrideHandler);
 
         Dictionary<string, string>? globalTags;
         if (tracerSettings.ExperimentalFeaturesEnabled.Contains("DD_TAGS"))
@@ -877,7 +875,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
                         .AsDictionaryResult(parser: updatedTagsParser)
                         .OverrideWith(
                              RemapOtelTags(in otelTags),
-                             errorLog,
+                             otelTagsOverrideHandler,
                              () => new DefaultResult<IDictionary<string, string>>(new Dictionary<string, string>(), string.Empty))
 
                          // Filter out tags with empty keys, and trim whitespace
@@ -891,7 +889,7 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
                         .AsDictionaryResult()
                         .OverrideWith(
                              RemapOtelTags(in otelTags),
-                             errorLog,
+                             otelTagsOverrideHandler,
                              () => new DefaultResult<IDictionary<string, string>>(new Dictionary<string, string>(), string.Empty))
 
                          // Filter out tags with empty keys or empty values, and trim whitespace
@@ -1111,6 +1109,27 @@ internal sealed class MutableSettings : IEquatable<MutableSettings>
             new ConfigurationTelemetry(),
             new OverrideErrorLog(),
             tracerSettings);
+
+    // An OTEL_RESOURCE_ATTRIBUTES value with a malformed member is discarded entirely,
+    // and the problem description is reported through the invalid OpenTelemetry configuration path.
+    // A dictionary read is used so that every source, including a JSON object in datadog.json, keeps working:
+    // only string values go through the strict parser. The problem-reporting handler is only created when the variable is set.
+    private static ConfigurationBuilder.ClassConfigurationResultWithKey<IDictionary<string, string>> GetOtelResourceAttributes(
+        in ConfigurationBuilder config,
+        OverrideErrorLog errorLog,
+        out IConfigurationOverrideHandler overrideHandler)
+    {
+        var otelTags = config
+                      .WithKeys(ConfigurationKeys.OpenTelemetry.ResourceAttributes)
+                      .AsDictionaryResult(
+                           OpenTelemetryConfigurationHelpers.ParseResourceAttributesOrInvalid,
+                           OpenTelemetryConfigurationHelpers.IsValidResourceAttributes);
+
+        overrideHandler = otelTags.ConfigurationResult.IsPresent
+                              ? errorLog.WithInvalidConfigurationProblems(OpenTelemetryConfigurationHelpers.GetResourceAttributesProblems)
+                              : errorLog;
+        return otelTags;
+    }
 
     private static ConfigurationBuilder.ClassConfigurationResultWithKey<IDictionary<string, string>> RemapOtelTags(
         in ConfigurationBuilder.ClassConfigurationResultWithKey<IDictionary<string, string>> original)

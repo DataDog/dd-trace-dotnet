@@ -10,9 +10,12 @@ using System.Linq;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Configuration.ConfigurationSources;
 using Datadog.Trace.Configuration.ConfigurationSources.Telemetry;
 using Datadog.Trace.Configuration.Telemetry;
+using Datadog.Trace.Logging;
 using Datadog.Trace.Sampling;
+using Datadog.Trace.Telemetry;
 using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
@@ -379,6 +382,11 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData("", "", "otel_key=otel_value", new string[0])]
         [InlineData("invalid", "invalid", "otel_key=otel_value", new string[0])]
         [InlineData(null, null, "otel_key=otel_value", new[] { "otel_key:otel_value" })]
+        [InlineData(null, null, "resource.test=discarded,invalid", new string[0])]
+        [InlineData("key1:value1", null, "resource.test=discarded,invalid", new[] { "key1:value1" })]
+        [InlineData(null, null, "resource.test=comma%2Cequals%3Dvalue", new[] { "resource.test:comma,equals=value" })]
+        [InlineData(null, null, "promo=50%off", new string[0])]
+        [InlineData(null, null, "key=one,%20key=two", new[] { "key:two" })]
         public void GlobalTags(string value, string legacyValue, string otelValue, string[] expected)
         {
             const string legacyGlobalTagsKey = "DD_TRACE_GLOBAL_TAGS";
@@ -792,6 +800,130 @@ namespace Datadog.Trace.Tests.Configuration
             mutable.ServiceVersion.Should().NotBe("datadog_version");
             mutable.ServiceName.Should().NotBe("datadog_service");
             errorLog.ShouldHaveExpectedOtelMetric(Count.OpenTelemetryConfigHiddenByDatadogConfig, "OTEL_RESOURCE_ATTRIBUTES".ToLowerInvariant(), "DD_TAGS".ToLowerInvariant());
+        }
+
+        [Theory]
+        [InlineData("resource.test=discarded,invalid", "malformed member(s) [\"invalid\"], expected key=value", false)]
+        [InlineData("resource.test=discarded,invalid", "malformed member(s) [\"invalid\"], expected key=value", true)]
+        [InlineData("first,a=b,=c", "malformed member(s) [\"first\" \"=c\"], expected key=value", false)]
+        [InlineData("first,a=b,=c", "malformed member(s) [\"first\" \"=c\"], expected key=value", true)]
+        [InlineData("a\nforged\u001b[0m,k=v", "malformed member(s) [\"a\\nforged\\x1b[0m\"], expected key=value", false)]
+        [InlineData("a\nforged\u001b[0m,k=v", "malformed member(s) [\"a\\nforged\\x1b[0m\"], expected key=value", true)]
+        [InlineData("k=%ZZ", "member(s) [\"k=%ZZ\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", false)]
+        [InlineData("k=%ZZ", "member(s) [\"k=%ZZ\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", true)]
+        [InlineData("k=caf%E9", "member(s) [\"k=caf%E9\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", false)]
+        [InlineData("k=caf%E9", "member(s) [\"k=caf%E9\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)", true)]
+        public void InvalidOtelResourceAttributesAreDiscardedAndReported(string otelValue, string expectedProblems, bool experimentalDdTags)
+        {
+            var values = new NameValueCollection { { ConfigurationKeys.OpenTelemetry.ResourceAttributes, otelValue } };
+            if (experimentalDdTags)
+            {
+                values.Add(ConfigurationKeys.ExperimentalFeaturesEnabled, "DD_TAGS");
+            }
+
+            var source = new NameValueConfigurationSource(values);
+            var errorLog = new OverrideErrorLog();
+            var tracerSettings = new TracerSettings(source, NullConfigurationTelemetry.Instance, errorLog);
+            var mutable = GetMutableSettings(source, tracerSettings);
+
+            mutable.GlobalTags.Should().BeEmpty();
+
+            var log = new Mock<IDatadogLogger>();
+            errorLog.Clone().ProcessAndClearActions(log.Object, new MetricsTelemetryCollector());
+            log.Verify(
+                l => l.Warning(
+                    "Invalid {OpenTelemetryConfiguration}, the entire value is discarded: {Problems}",
+                    ConfigurationKeys.OpenTelemetry.ResourceAttributes,
+                    expectedProblems,
+                    It.IsAny<int>(),
+                    It.IsAny<string>()),
+                Times.Once());
+            log.Verify(
+                l => l.Warning(
+                    "OpenTelemetry configuration {OpenTelemetryConfiguration} is invalid.",
+                    It.IsAny<string>(),
+                    It.IsAny<int>(),
+                    It.IsAny<string>()),
+                Times.Never());
+            errorLog.ShouldHaveExpectedOtelMetric(
+                Count.OpenTelemetryConfigInvalid,
+                ConfigurationKeys.OpenTelemetry.ResourceAttributes.ToLowerInvariant(),
+                "dd_tags");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OtelResourceAttributesDecodedKeysThatDifferByWhitespaceDoNotCollide(bool experimentalDdTags)
+        {
+            var values = new NameValueCollection { { ConfigurationKeys.OpenTelemetry.ResourceAttributes, "key=one,%20key=two" } };
+            if (experimentalDdTags)
+            {
+                values.Add(ConfigurationKeys.ExperimentalFeaturesEnabled, "DD_TAGS");
+            }
+
+            var source = new NameValueConfigurationSource(values);
+            var tracerSettings = new TracerSettings(source, NullConfigurationTelemetry.Instance, new OverrideErrorLog());
+            var mutable = GetMutableSettings(source, tracerSettings);
+
+            mutable.GlobalTags.Should().BeEquivalentTo(new Dictionary<string, string> { { "key", "two" } });
+        }
+
+        [Theory]
+        [InlineData("{ \"OTEL_RESOURCE_ATTRIBUTES\": { \"team\": \"payments\", \"region\": \"eu\" } }", new[] { "team|payments", "region|eu" }, null)]
+        [InlineData("{ \"OTEL_RESOURCE_ATTRIBUTES\": { \"team\": \"a%2Cb\" } }", new[] { "team|a%2Cb" }, null)]
+        [InlineData("{ \"OTEL_RESOURCE_ATTRIBUTES\": \"team=payments,note=a%2Cb\" }", new[] { "team|payments", "note|a,b" }, null)]
+        [InlineData("{ \"OTEL_RESOURCE_ATTRIBUTES\": \"resource.test=discarded,invalid\" }", new string[0], "malformed member(s) [\"invalid\"], expected key=value")]
+        [InlineData("{ \"OTEL_RESOURCE_ATTRIBUTES\": \"k=%ZZ\" }", new string[0], "member(s) [\"k=%ZZ\"] that cannot be decoded (invalid percent-encoding, invalid UTF-8, or empty key)")]
+        public void OtelResourceAttributesInJsonConfigurationSource(string json, string[] expectedTags, string expectedProblems)
+        {
+            var source = new JsonConfigurationSource(json, ConfigurationOrigins.Code);
+            var errorLog = new OverrideErrorLog();
+            var tracerSettings = new TracerSettings(source, NullConfigurationTelemetry.Instance, errorLog);
+            var mutable = GetMutableSettings(source, tracerSettings);
+
+            mutable.GlobalTags.Should().BeEquivalentTo(expectedTags.ToDictionary(t => t.Substring(0, t.IndexOf('|')), t => t.Substring(t.IndexOf('|') + 1)));
+
+            var log = new Mock<IDatadogLogger>();
+            errorLog.Clone().ProcessAndClearActions(log.Object, new MetricsTelemetryCollector());
+            log.Verify(
+                l => l.Warning(
+                    "Invalid {OpenTelemetryConfiguration}, the entire value is discarded: {Problems}",
+                    ConfigurationKeys.OpenTelemetry.ResourceAttributes,
+                    expectedProblems ?? It.IsAny<string>(),
+                    It.IsAny<int>(),
+                    It.IsAny<string>()),
+                expectedProblems is null ? Times.Never() : Times.Once());
+            errorLog.ShouldHaveExpectedOtelMetric(
+                expectedProblems is null ? null : Count.OpenTelemetryConfigInvalid,
+                ConfigurationKeys.OpenTelemetry.ResourceAttributes.ToLowerInvariant(),
+                "dd_tags");
+        }
+
+        [Fact]
+        public void OtelResourceAttributesDecodesReservedKey()
+        {
+            var source = new NameValueConfigurationSource(new()
+            {
+                { ConfigurationKeys.OpenTelemetry.ResourceAttributes, "service%2Ename=svc,deployment.environment=a%20b" },
+            });
+            var tracerSettings = new TracerSettings(source, NullConfigurationTelemetry.Instance, new OverrideErrorLog());
+            var mutable = GetMutableSettings(source, tracerSettings);
+
+            mutable.ServiceName.Should().Be("svc");
+            mutable.Environment.Should().Be("a b");
+        }
+
+        [Fact]
+        public void ValidOtelResourceAttributesRecordNoInvalidMetric()
+        {
+            var source = new NameValueConfigurationSource(new() { { ConfigurationKeys.OpenTelemetry.ResourceAttributes, "a=b,c=d" } });
+            var errorLog = new OverrideErrorLog();
+            var tracerSettings = new TracerSettings(source, NullConfigurationTelemetry.Instance, errorLog);
+            var mutable = GetMutableSettings(source, tracerSettings);
+
+            mutable.GlobalTags.Should().BeEquivalentTo(new Dictionary<string, string> { { "a", "b" }, { "c", "d" } });
+            errorLog.ShouldHaveExpectedOtelMetric((Count?)null, ConfigurationKeys.OpenTelemetry.ResourceAttributes.ToLowerInvariant(), "dd_tags");
         }
 
         [Theory]
