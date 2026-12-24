@@ -7,26 +7,63 @@
 
 using System;
 using System.Diagnostics.Tracing;
+#if NET5_0_OR_GREATER
+using System.Net;
+#endif
+#if NETCOREAPP
+using System.Net.Http;
+#endif
+using Datadog.Trace.Logging;
+#if NETCOREAPP3_1_OR_GREATER
+using Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Implementation.ExportClient.Grpc;
+#endif
+using Datadog.Trace.Vendors.Serilog.Events;
 
 namespace Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Implementation
 {
     /// <summary>
-    /// Stub EventSource - we don't emit these events but the vendored code references it.
-    /// The vendored gRPC client calls these methods for internal logging/telemetry,
-    /// but we use our own logging infrastructure (Datadog.Trace.Logging) instead.
+    /// Replacement for the vendored OpenTelemetry EventSource. We don't emit EventSource events;
+    /// instead, the events raised by the vendored export clients are written to the Datadog logs
+    /// so that export failures (e.g. an unreachable collector) are visible to customers.
     /// </summary>
     internal sealed class OpenTelemetryProtocolExporterEventSource
     {
+        private const string TroubleshootingMessage = "If the error isn't transient, please check https://docs.datadoghq.com/tracing/troubleshooting/connection_errors/?code-lang=dotnet for guidance.";
+        private static readonly IDatadogLogger DatadogLog = DatadogLogging.GetLoggerFor<OpenTelemetryProtocolExporterEventSource>();
+
         public static OpenTelemetryProtocolExporterEventSource Log { get; } = new OpenTelemetryProtocolExporterEventSource();
 
-        public bool IsEnabled(EventLevel level, EventKeywords keywords) => false;
+        public bool IsEnabled(EventLevel level, EventKeywords keywords)
+            => DatadogLog.IsEnabled(level switch
+            {
+                EventLevel.Critical => LogEventLevel.Fatal,
+                EventLevel.Error => LogEventLevel.Error,
+                EventLevel.Warning => LogEventLevel.Warning,
+                EventLevel.Informational => LogEventLevel.Information,
+                _ => LogEventLevel.Verbose,
+            });
 
         public void FailedToReachCollector(Uri endpoint, Exception ex)
         {
+#if NETCOREAPP
+            var isNetworkError = ex is HttpRequestException;
+#else
+            var isNetworkError = false; // the vendored export clients are only used on .NET Core
+#endif
+            if (isNetworkError)
+            {
+                // Network errors are expected in some environments, so don't send them to telemetry
+                DatadogLog.ErrorSkipTelemetry(ex, "Failed to send OTLP request to {Endpoint}. " + TroubleshootingMessage, endpoint);
+            }
+            else
+            {
+                DatadogLog.Error(ex, "Unexpected error sending OTLP request to {Endpoint}.", endpoint);
+            }
         }
 
         public void ExportMethodException(Exception ex, bool isRetry = false)
         {
+            DatadogLog.Error(ex, "Unexpected error in OTLP export method.");
         }
 
         public void ReceivedRpcRetryDelay(TimeSpan delay)
@@ -47,46 +84,74 @@ namespace Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Imp
 
         public void CouldNotReadGrpcStatusDetails(string grpcStatusDetailsHeader)
         {
+            DatadogLog.Debug("Could not read OTLP gRPC status details header {Header}.", grpcStatusDetailsHeader);
         }
 
-        public void ResponseDeserializationFailed(params object?[]? args)
+        public void ResponseDeserializationFailed(Uri endpoint)
+        {
+            DatadogLog.Warning("Failed to deserialize the OTLP gRPC response from {Endpoint}.", endpoint);
+        }
+
+        public void ExportSuccess(Uri endpoint, string message)
         {
         }
 
-        public void ExportSuccess(params object?[]? args)
+        public void ExportFailure(Uri endpoint, string message, object status)
         {
+#if NETCOREAPP3_1_OR_GREATER
+            if (status is Status { StatusCode: StatusCode.InvalidArgument })
+            {
+                // The collector rejected the payload, which indicates a bug in our serialization
+                DatadogLog.Error("OTLP export to {Endpoint} failed: {Message} {Status}", endpoint, message, status.ToString());
+                return;
+            }
+#endif
+
+            DatadogLog.ErrorSkipTelemetry("OTLP export to {Endpoint} failed: {Message} {Status}", endpoint, message, status.ToString());
         }
 
-        public void ExportFailure(params object?[]? args)
+        public void TransientHttpError(Uri endpoint, Exception ex)
         {
+            DatadogLog.ErrorSkipTelemetry(ex, "Transient error sending OTLP request to {Endpoint}. " + TroubleshootingMessage, endpoint);
         }
 
-        public void TransientHttpError(params object?[]? args)
+        public void HttpRequestFailed(Uri endpoint, string? response, Exception ex)
         {
+#if NET5_0_OR_GREATER
+            if (ex is HttpRequestException { StatusCode: HttpStatusCode.BadRequest })
+            {
+                // A 400 indicates a bug in our payload, so don't skip telemetry
+                DatadogLog.Error(ex, "OTLP request to {Endpoint} failed with Bad Request (400). Response: {Response}", endpoint, response);
+                return;
+            }
+#endif
+
+            DatadogLog.ErrorSkipTelemetry(ex, "OTLP request to {Endpoint} failed. Response: {Response}", endpoint, response);
         }
 
-        public void HttpRequestFailed(params object?[]? args)
+        public void OperationUnexpectedlyCanceled(Uri endpoint, Exception ex)
         {
+            DatadogLog.ErrorSkipTelemetry(ex, "OTLP request to {Endpoint} was unexpectedly canceled.", endpoint);
         }
 
-        public void OperationUnexpectedlyCanceled(params object?[]? args)
+        public void RequestTimedOut(Uri endpoint, Exception ex)
         {
+            DatadogLog.ErrorSkipTelemetry(ex, "OTLP request to {Endpoint} timed out. " + TroubleshootingMessage, endpoint);
         }
 
-        public void RequestTimedOut(params object?[]? args)
+        public void GrpcRetryDelayParsingFailed(string? grpcStatusDetailsHeader, Exception ex)
         {
-        }
-
-        public void GrpcRetryDelayParsingFailed(params object?[]? args)
-        {
+            DatadogLog.Debug(ex, "Failed to parse the OTLP gRPC retry delay from {Header}.", grpcStatusDetailsHeader);
         }
 
         public void BufferExceededMaxSize(string signalType, int bufferSize)
         {
+            DatadogLog.Warning<string, int>("Dropping OTLP {SignalType} payload: serialized size exceeds the maximum buffer size of {BufferSize} bytes.", signalType, bufferSize);
         }
 
         public void BufferResizeFailedDueToMemory(string signalType)
         {
+            DatadogLog.Warning("Dropping OTLP {SignalType} payload: failed to resize the serialization buffer due to insufficient memory.", signalType);
         }
     }
 }
