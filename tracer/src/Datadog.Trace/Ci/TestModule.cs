@@ -61,6 +61,13 @@ public sealed class TestModule
         var ciValues = _testOptimization.CIValues;
 
         var frameworkDescription = FrameworkDescription.Instance;
+        var runtimeTags = _testOptimization.Settings.RuntimeTags;
+        var runtimeName = runtimeTags.RuntimeName ?? frameworkDescription.Name;
+        var runtimeVersion = runtimeTags.RuntimeVersion ?? frameworkDescription.ProductVersion;
+        var runtimeArchitecture = runtimeTags.RuntimeArchitecture ?? frameworkDescription.ProcessArchitecture;
+        var osArchitecture = runtimeTags.OSArchitecture ?? frameworkDescription.OSArchitecture;
+        var osPlatform = runtimeTags.OSPlatform ?? frameworkDescription.OSPlatform;
+        var osVersion = runtimeTags.OSVersion ?? _testOptimization.HostInfo.GetOperatingSystemVersion();
         _suites = new Dictionary<string, TestSuite>();
 
         Name = name;
@@ -101,12 +108,12 @@ public sealed class TestModule
                 GitCommitCommitterEmail = sessionSpanTags.GitCommitCommitterEmail,
                 GitCommitMessage = sessionSpanTags.GitCommitMessage,
                 BuildSourceRoot = sessionSpanTags.BuildSourceRoot,
-                RuntimeName = frameworkDescription.Name,
-                RuntimeVersion = frameworkDescription.ProductVersion,
-                RuntimeArchitecture = frameworkDescription.ProcessArchitecture,
-                OSArchitecture = frameworkDescription.OSArchitecture,
-                OSPlatform = frameworkDescription.OSPlatform,
-                OSVersion = _testOptimization.HostInfo.GetOperatingSystemVersion(),
+                RuntimeName = runtimeName,
+                RuntimeVersion = runtimeVersion,
+                RuntimeArchitecture = runtimeArchitecture,
+                OSArchitecture = osArchitecture,
+                OSPlatform = osPlatform,
+                OSVersion = osVersion,
                 CiEnvVars = sessionSpanTags.CiEnvVars,
                 SessionId = sessionSpanTags.SessionId,
                 Command = sessionSpanTags.Command,
@@ -124,12 +131,12 @@ public sealed class TestModule
                 Module = name,
                 Framework = framework,
                 FrameworkVersion = frameworkVersion,
-                RuntimeName = frameworkDescription.Name,
-                RuntimeVersion = frameworkDescription.ProductVersion,
-                RuntimeArchitecture = frameworkDescription.ProcessArchitecture,
-                OSArchitecture = frameworkDescription.OSArchitecture,
-                OSPlatform = frameworkDescription.OSPlatform,
-                OSVersion = _testOptimization.HostInfo.GetOperatingSystemVersion(),
+                RuntimeName = runtimeName,
+                RuntimeVersion = runtimeVersion,
+                RuntimeArchitecture = runtimeArchitecture,
+                OSArchitecture = osArchitecture,
+                OSPlatform = osPlatform,
+                OSVersion = osVersion,
                 IntelligentTestRunnerSkippingType = IntelligentTestRunnerTags.SkippingTypeTest,
                 IntelligentTestRunnerTestsSkippingEnabled =
                     _testOptimization.SkippableFeature is { } sf
@@ -189,6 +196,7 @@ public sealed class TestModule
             string.IsNullOrEmpty(framework) ? "test_module" : $"{StringUtil.ToLowerInvariant(framework)}.test_module",
             tags: tags,
             startTime: startDate);
+        _testOptimization.Settings.RuntimeTags.SetTags(span);
         TelemetryFactory.Metrics.RecordCountSpanCreated(MetricTags.IntegrationName.CiAppManual);
 
         span.Type = SpanTypes.TestModule;
