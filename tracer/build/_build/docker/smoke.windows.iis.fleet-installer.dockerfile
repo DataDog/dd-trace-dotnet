@@ -80,6 +80,12 @@ RUN $webConfigPath = 'C:\app\web.config'; \
 # app pool and W3SVC is running, and checks the fleet installer's variables are on the app pool before starting it.
 # If anything goes wrong (including any response other than the expected 404), it prints diagnostics and exits with 1,
 # instead of hanging until the smoke test runner times out.
+# Some non-obvious parts of the script:
+# - applicationHost.config is opened with ReadWrite and Delete sharing, so polling it never blocks IIS from writing it
+# - $serviceMonitor.Handle is read so that its ExitCode is still available after ServiceMonitor exits
+# - $ErrorActionPreference is relaxed around the fleet installer, because it writes errors to stderr for attempts that
+#   it then retries. We check its exit code instead
+# - Start-WebAppPool errors are only logged (as they were before), because the 404 request decides whether the app started
 # Note that double quotes must be escaped as \" and single quotes doubled inside each line
 RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$ErrorActionPreference = \"Stop\"') > $f; \
@@ -89,7 +95,7 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$requiredVariables = @(\"DD_TRACE_DEBUG\", \"CORECLR_ENABLE_PROFILING\", \"CORECLR_PROFILER\", \"CORECLR_PROFILER_PATH_32\", \"CORECLR_PROFILER_PATH_64\", \"DD_DOTNET_TRACER_HOME\")') >> $f; \
     ('$startTime = Get-Date') >> $f; \
     ('function Get-PoolVariableNames {') >> $f; \
-    ('  try { $config = [xml](Get-Content -Path $appHostConfig -Raw) } catch { return $null }') >> $f; \
+    ('  try { $stream = [System.IO.File]::Open($appHostConfig, \"Open\", \"Read\", \"ReadWrite, Delete\"); try { $config = New-Object System.Xml.XmlDocument; $config.Load($stream) } finally { $stream.Dispose() } } catch { return $null }') >> $f; \
     ('  $names = @{}') >> $f; \
     ('  foreach ($node in $config.SelectNodes(\"/configuration/system.applicationHost/applicationPools/add[@name=''$pool'']/environmentVariables/add\")) { $names[$node.GetAttribute(\"name\")] = $true }') >> $f; \
     ('  return $names') >> $f; \
@@ -128,7 +134,7 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$names = Get-PoolVariableNames') >> $f; \
     ('$missing = @($requiredVariables | Where-Object { $null -eq $names -or -not $names.ContainsKey($_) })') >> $f; \
     ('if ($missing.Count -gt 0) { throw (\"Environment variables missing from $pool after running the fleet installer: \" + ($missing -join \", \")) }') >> $f; \
-    ('Write-Host \"Starting AspNetCorePool app pool\"') >> $f; \
+    ('Write-Host \"Starting $pool app pool\"') >> $f; \
     ('try { Start-WebAppPool -Name $pool -PassThru } catch { Write-Host \"Start-WebAppPool failed, continuing: $_\" }') >> $f; \
     ('Write-Host \"Making 404 request\"') >> $f; \
     ('$statusCode = 0') >> $f; \
