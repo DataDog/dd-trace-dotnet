@@ -403,9 +403,9 @@ namespace Datadog.Trace.Debugger.Expressions
                 snapshotCreator.SetActiveSpanContext(GetActiveScope()?.Span.Context);
             }
 
-            // An exceeded time budget fails open: the event is still emitted with its evaluation errors so the
-            // customer can see why the probe is too slow. Only report it as skipped when the event is dropped.
-            if (shouldStopCapture && evaluationResult.EvaluationBudget.TimedOut)
+            // A timed-out condition emits at most an error-only snapshot without captured data,
+            // so the snapshot counts as skipped whether or not that error snapshot is sent.
+            if (evaluationResult.EvaluationBudget.TimedOut && (shouldStopCapture || evaluationResult.HasConditionError))
             {
                 DebuggerGuardrailMetrics.RecordEventsSkipped(probeInfo.ProbeType, MetricTags.DebuggerEventsSkippedReason.EvaluationTimeout);
             }
