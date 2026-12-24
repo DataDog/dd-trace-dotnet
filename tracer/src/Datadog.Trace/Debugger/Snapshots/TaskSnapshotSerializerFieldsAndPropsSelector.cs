@@ -6,7 +6,6 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace Datadog.Trace.Debugger.Snapshots
@@ -21,7 +20,7 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal override IEnumerable<MemberInfo> GetFieldsAndProps(
             Type type,
             object source,
-            CancellationTokenSource cts)
+            SerializationBudget budget)
         {
             yield return type.GetProperty("Id");
             var statusProp = type.GetProperty("Status");
