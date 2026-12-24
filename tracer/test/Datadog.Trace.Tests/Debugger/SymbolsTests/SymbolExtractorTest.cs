@@ -14,6 +14,7 @@ using Datadog.Trace.Debugger.Symbols.Model;
 using Datadog.Trace.Pdb;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
+using FluentAssertions;
 using VerifyTests;
 using VerifyXunit;
 using Xunit;
@@ -384,6 +385,41 @@ public class SymbolExtractorTest
         var closureCount = runMethodScope.Scopes?.Count(s => s.ScopeType == ScopeType.Closure) ?? 0;
 
         Assert.Equal(ClosureOverflowSamples.ManyClosures.ClosureCount, closureCount);
+#endif
+    }
+
+    [SkippableTheory]
+    [Trait("Category", "LinuxUnsupported")]
+    [InlineData(nameof(LocalsOverflowSamples.ManyLocals.Locals))]
+    [InlineData(nameof(LocalsOverflowSamples.ManyLocals.HoistedLocalsAsync))]
+    private void DoesNotDropMethodsWithManyLocals(string methodName)
+    {
+#if DEBUG
+        _ = methodName;
+        throw new SkipException("This test requires RELEASE mode (PDB/sequence points differ in DEBUG mode)");
+#elif NETFRAMEWORK
+        _ = methodName;
+        throw new SkipException("PDB-based symbol extraction tests are flaky on .NET Framework");
+#else
+        if (!EnvironmentTools.IsWindows())
+        {
+            throw new SkipException("PDB test only on windows");
+        }
+
+        var type = typeof(LocalsOverflowSamples.ManyLocals);
+        using var extractor = SymbolExtractor.Create(type.Assembly);
+        extractor.Should().NotBeNull();
+
+        var classSymbol = extractor.GetClassSymbols(type.FullName);
+        classSymbol.HasValue.Should().BeTrue();
+
+        var methodScope = classSymbol.Value.Scopes.Should().ContainSingle(s => s.ScopeType == ScopeType.Method && s.Name == methodName).Which;
+        var localNames = SelfAndNestedScopes(methodScope).SelectMany(s => s.Symbols ?? []).Where(s => s.SymbolType == SymbolType.Local).Select(s => s.Name);
+
+        localNames.Should().BeEquivalentTo(Enumerable.Range(0, LocalsOverflowSamples.ManyLocals.LocalCount).Select(i => $"v{i}"));
+
+        static IEnumerable<Trace.Debugger.Symbols.Model.Scope> SelfAndNestedScopes(Trace.Debugger.Symbols.Model.Scope scope) =>
+            [scope, .. scope.Scopes?.SelectMany(SelfAndNestedScopes) ?? []];
 #endif
     }
 }
