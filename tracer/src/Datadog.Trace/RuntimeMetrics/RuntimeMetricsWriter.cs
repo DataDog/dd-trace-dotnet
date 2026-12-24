@@ -13,7 +13,9 @@ using System.Threading.Tasks;
 using Datadog.Trace.DogStatsd;
 using Datadog.Trace.Logging;
 using Datadog.Trace.SourceGenerators;
+using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.StatsdClient;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace Datadog.Trace.RuntimeMetrics
 {
@@ -60,8 +62,9 @@ namespace Datadog.Trace.RuntimeMetrics
         private readonly IStatsdManager _statsd;
         private int _outOfMemoryCount;
 
-        // The time when the runtime metrics were last pushed
-        private DateTime _lastUpdate;
+        // The Stopwatch timestamp when the runtime metrics were last pushed.
+        // Stopwatch is monotonic, so unlike DateTime.UtcNow it's unaffected by system clock adjustments
+        private long _lastUpdate;
 
         private TimeSpan _previousUserCpu;
         private TimeSpan _previousSystemCpu;
@@ -78,7 +81,7 @@ namespace Datadog.Trace.RuntimeMetrics
             _delay = delay;
             _statsd = statsd;
             _statsd.SetRequired(StatsdConsumer.RuntimeMetricsWriter, enabled: true);
-            _lastUpdate = DateTime.UtcNow;
+            _lastUpdate = Stopwatch.GetTimestamp();
 
             try
             {
@@ -189,8 +192,26 @@ namespace Datadog.Trace.RuntimeMetrics
 #if NETFRAMEWORK
         internal void PushEventsLoop()
         {
+            // Wait before the first push, to match the Timer's initial delay on .NET Core.
+            // Otherwise the first push runs immediately after the constructor took the CPU
+            // baseline, and the near-zero elapsed time produces garbage (NaN/Infinity) CPU metrics
+            SleepUnlessDisposed((int)_delay.TotalMilliseconds);
+
             while (PushEvents())
             {
+            }
+        }
+
+        private void SleepUnlessDisposed(int delayMs)
+        {
+            // Ideally we'd wait for the full time, but we need to make sure we shutdown in a relatively timely fashion
+            const int loopDurationMs = 200;
+
+            while (delayMs > 0 && Volatile.Read(ref _disposed) == 0)
+            {
+                var sleepDuration = Math.Min(delayMs, loopDurationMs);
+                Thread.Sleep(sleepDuration);
+                delayMs -= sleepDuration;
             }
         }
 #endif
@@ -203,11 +224,11 @@ namespace Datadog.Trace.RuntimeMetrics
                 return false;
             }
 
-            var now = DateTime.UtcNow;
+            var now = Stopwatch.GetTimestamp();
 
             try
             {
-                var elapsedSinceLastUpdate = now - _lastUpdate;
+                var elapsedSinceLastUpdate = StopwatchHelpers.GetElapsed(now - _lastUpdate);
                 _lastUpdate = now;
 
                 _listener?.Refresh();
@@ -292,11 +313,9 @@ namespace Datadog.Trace.RuntimeMetrics
             }
             finally
             {
-                var callbackExecutionDuration = DateTime.UtcNow - now;
+                var callbackExecutionDuration = StopwatchHelpers.GetElapsed(Stopwatch.GetTimestamp() - now);
 
 #if NETFRAMEWORK
-                // Ideally we'd wait for the full time, but we need to make sure we shutdown in a relatively timely fashion
-                const int loopDurationMs = 200;
                 var newDelay = (int)(_delay - callbackExecutionDuration).TotalMilliseconds;
 
                 // Missed it, so just reset
@@ -305,12 +324,7 @@ namespace Datadog.Trace.RuntimeMetrics
                     newDelay = (int)_delay.TotalMilliseconds;
                 }
 
-                while (newDelay > 0 && Volatile.Read(ref _disposed) == 0)
-                {
-                    var sleepDuration = Math.Min(newDelay, loopDurationMs);
-                    Thread.Sleep(sleepDuration);
-                    newDelay -= sleepDuration;
-                }
+                SleepUnlessDisposed(newDelay);
 #else
                 var newDelay = _delay - callbackExecutionDuration;
 

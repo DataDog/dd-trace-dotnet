@@ -28,6 +28,9 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
 
             await listener.WaitForInitialization();
 
+            // Collections after construction must be included in the first report
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
             listener.Refresh();
 
             statsd.Verify(s => s.Gauge(MetricsNames.Gen0HeapSize, It.IsAny<double>(), 1, null), Times.Once);
@@ -35,6 +38,11 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
             statsd.Verify(s => s.Gauge(MetricsNames.Gen2HeapSize, It.IsAny<double>(), 1, null), Times.Once);
             statsd.Verify(s => s.Gauge(MetricsNames.LohSize, It.IsAny<double>(), 1, null), Times.Once);
 
+            statsd.Verify(s => s.Increment(MetricsNames.Gen0CollectionsCount, It.Is<int>(v => v >= 1), 1, null), Times.Once);
+            statsd.Verify(s => s.Increment(MetricsNames.Gen1CollectionsCount, It.Is<int>(v => v >= 1), 1, null), Times.Once);
+            statsd.Verify(s => s.Increment(MetricsNames.Gen2CollectionsCount, It.Is<int>(v => v >= 1), 1, null), Times.Once);
+
+            // The contention counter is only available after initialization, so it isn't pushed the first time (differential count)
             statsd.VerifyNoOtherCalls();
             statsd.Invocations.Clear();
 
@@ -45,7 +53,6 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
             statsd.Verify(s => s.Gauge(MetricsNames.Gen2HeapSize, It.IsAny<double>(), 1, null), Times.Once);
             statsd.Verify(s => s.Gauge(MetricsNames.LohSize, It.IsAny<double>(), 1, null), Times.Once);
 
-            // Those metrics aren't pushed the first time (differential count)
             statsd.Verify(s => s.Increment(MetricsNames.Gen0CollectionsCount, It.IsAny<int>(), 1, null), Times.Once);
             statsd.Verify(s => s.Increment(MetricsNames.Gen1CollectionsCount, It.IsAny<int>(), 1, null), Times.Once);
             statsd.Verify(s => s.Increment(MetricsNames.Gen2CollectionsCount, It.IsAny<int>(), 1, null), Times.Once);
