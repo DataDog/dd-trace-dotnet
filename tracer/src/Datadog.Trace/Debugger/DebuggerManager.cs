@@ -40,10 +40,12 @@ namespace Datadog.Trace.Debugger
             new(
                 () => new DebuggerManager(
                     DebuggerSettings.FromDefaultSource(),
-                    ExceptionReplaySettings.FromDefaultSource()),
+                    ExceptionReplaySettings.FromDefaultSource(),
+                    ClrProfiler.Instrumentation.GetNativeTracerVersion()),
                 LazyThreadSafetyMode.ExecutionAndPublication);
 
         private readonly object _syncLock;
+        private readonly string _nativeTracerVersion;
         private readonly TimeSpan _diDebounceDelay;
         private readonly TaskCompletionSource<bool> _processExit;
         private string _serviceName;
@@ -57,8 +59,9 @@ namespace Datadog.Trace.Debugger
         private IDisposable? _tracerSettingsSubscription;
         private SymDbRemoteConfig? _symDbRemoteConfig;
 
-        private DebuggerManager(DebuggerSettings debuggerSettings, ExceptionReplaySettings exceptionReplaySettings)
+        private DebuggerManager(DebuggerSettings debuggerSettings, ExceptionReplaySettings exceptionReplaySettings, string nativeTracerVersion)
         {
+            _nativeTracerVersion = nativeTracerVersion;
             _initialized = 0;
             _isDebuggerEndpointAvailable = false;
             DebuggerSettings = debuggerSettings;
@@ -217,6 +220,13 @@ namespace Datadog.Trace.Debugger
         //   - DynamicConfigurationManager.OnConfigurationChanged (gates with ShouldApplyDynamicDebuggerConfig)
         internal Task UpdateConfiguration(TracerSettings tracerSettings, DebuggerSettings? newDebuggerSettings = null)
         {
+            // Instrumentation.Initialize already skips the debugger on a mismatch, but remote configuration still calls here.
+            if (_nativeTracerVersion != TracerConstants.SemanticVersion)
+            {
+                Log.Warning("Debugger products stay disabled: Datadog.Trace.dll {Managed} doesn't match the native tracer {Native}", TracerConstants.SemanticVersion, _nativeTracerVersion);
+                return Task.CompletedTask;
+            }
+
             return UpdateProductsState(tracerSettings, newDebuggerSettings ?? DebuggerSettings);
         }
 

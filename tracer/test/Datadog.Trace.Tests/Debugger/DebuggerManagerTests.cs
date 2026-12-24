@@ -134,6 +134,24 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
+        public async Task UpdateConfigurationDoesNotStartCodeOriginWhenTheNativeTracerVersionDiffers()
+        {
+            // Code Origin is on by default, so it starts unless the version check stops the update.
+            var manager = CreateDebuggerManager(nativeTracerVersion: "None");
+
+            try
+            {
+                await manager.UpdateConfiguration(TracerSettings.Create(new()));
+
+                manager.CodeOrigin.Should().BeNull();
+            }
+            finally
+            {
+                InvokeShutdownTasks(manager);
+            }
+        }
+
+        [Fact]
         public void SymDbRemoteConfigurationEnableReturnsEarlyWhenUploaderAlreadyExists()
         {
             var manager = CreateDebuggerManager();
@@ -288,18 +306,18 @@ namespace Datadog.Trace.Tests.Debugger
             }
         }
 
-        internal static DebuggerManager CreateDebuggerManager(ExceptionReplaySettings? exceptionReplaySettings = null)
+        internal static DebuggerManager CreateDebuggerManager(ExceptionReplaySettings? exceptionReplaySettings = null, string nativeTracerVersion = TracerConstants.SemanticVersion)
         {
             var constructor = typeof(DebuggerManager).GetConstructor(
                 BindingFlags.Instance | BindingFlags.NonPublic,
                 binder: null,
-                [typeof(DebuggerSettings), typeof(ExceptionReplaySettings)],
+                [typeof(DebuggerSettings), typeof(ExceptionReplaySettings), typeof(string)],
                 modifiers: null);
             constructor.Should().NotBeNull();
 
             var debuggerSettings = new DebuggerSettings(NullConfigurationSource.Instance, NullConfigurationTelemetry.Instance);
             exceptionReplaySettings ??= new ExceptionReplaySettings(NullConfigurationSource.Instance, NullConfigurationTelemetry.Instance);
-            return (DebuggerManager)constructor!.Invoke([debuggerSettings, exceptionReplaySettings]);
+            return (DebuggerManager)constructor!.Invoke([debuggerSettings, exceptionReplaySettings, nativeTracerVersion]);
         }
 
         internal static void InvokeShutdownTasks(DebuggerManager manager)
