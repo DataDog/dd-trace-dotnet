@@ -494,7 +494,10 @@ namespace Datadog.Trace.Debugger.Expressions
                 SetSpanDecoration(state, in probeInfo, snapshotCreator, ref shouldStopCapture, evaluationResult);
             }
 
-            if (evaluationResult.HasError)
+            // A redaction in a template isn't an evaluation error, so the condition and sampler still apply.
+            if (evaluationResult.HasConditionError ||
+                evaluationResult.HasNonRedactionError ||
+                (evaluationResult.HasError && probeInfo.ProbeType == ProbeType.Metric))
             {
                 // Condition evaluation errors bypass the per-probe sampler and global limiter.
                 // A hard one-per-5-min cap allows one diagnostic snapshot per window without flooding.
