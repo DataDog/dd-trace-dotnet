@@ -175,7 +175,7 @@ namespace Datadog.Trace.Tests
 
             var overflowPoints = counterMetrics.Where(m => m.Tags.ContainsKey("otel.metric.overflow")).ToList();
             overflowPoints.Count.Should().Be(1, "there should be exactly one overflow point");
-            overflowPoints[0].Tags["otel.metric.overflow"].Should().Be("true");
+            overflowPoints[0].Tags["otel.metric.overflow"].Should().Be(true);
             overflowPoints[0].Tags.Count.Should().Be(1, "the overflow point should carry only the overflow attribute");
             overflowPoints[0].SnapshotSum.Should().Be(30.0, "the overflow point should aggregate the measurements that exceeded the limit (10 + 20)");
 
@@ -305,7 +305,7 @@ namespace Datadog.Trace.Tests
                 .Should().BeEmpty("excess histogram tag sets must not get their own points");
 
             var overflow = histogramMetrics.Single(m => m.Tags.ContainsKey("otel.metric.overflow"));
-            overflow.Tags["otel.metric.overflow"].Should().Be("true");
+            overflow.Tags["otel.metric.overflow"].Should().Be(true);
             overflow.SnapshotCount.Should().Be(2, "the overflow histogram should count both excess measurements (3.0 and 7.0)");
             overflow.SnapshotSum.Should().Be(10.0, "the overflow histogram should sum both excess measurements (3.0 + 7.0)");
         }

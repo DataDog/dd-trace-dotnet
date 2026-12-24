@@ -19,26 +19,55 @@ namespace Datadog.Trace.Tests.OpenTelemetry;
 
 public class MetricTagsHashTests
 {
-    public static IEnumerable<object[]> NonStringValues() => new[]
+    public static TheoryData<object?, object?> DistinctAttributeValues => new()
     {
-        new object[] { 42 },                       // int
-        new object[] { -7 },                       // negative int
-        new object[] { 0 },                        // zero
-        new object[] { int.MaxValue },             // boundary int
-        new object[] { int.MinValue },             // boundary int
-        new object[] { 12345678901L },             // long
-        new object[] { long.MinValue },            // boundary long
-        new object[] { (short)123 },               // short
-        new object[] { (byte)255 },                // byte
-        new object[] { 3.14d },                    // double
-        new object[] { -0.0001d },                 // small negative double
-        new object[] { 1.5f },                     // float
-        new object[] { true },                     // bool
-        new object[] { false },                    // bool
-        new object[] { 'c' },                      // char
-        new object[] { 1234.5678m },               // decimal
-        new object[] { (uint)4000000000 },         // uint
-        new object[] { ulong.MaxValue },           // ulong
+        { null, string.Empty },
+        { 1, "1" },
+        { (byte)255, "255" },
+        { (sbyte)-128, "-128" },
+        { (short)-123, "-123" },
+        { ushort.MaxValue, "65535" },
+        { int.MinValue, "-2147483648" },
+        { uint.MaxValue, "4294967295" },
+        { long.MinValue, "-9223372036854775808" },
+        { true, "True" },
+        { false, "False" },
+        { 1.5f, "1.5" },
+        { 3.14d, "3.14" },
+        { 1, 1d },
+        { 1, true },
+        { new[] { 1 }, new[] { 2 } },
+        { new[] { 1, 2 }, new[] { 2, 1 } },
+        { new[] { 1 }, new[] { 1, 2 } },
+        { new[] { 1 }, new[] { "1" } },
+        { new[] { "ab", "c" }, new[] { "a", "bc" } },
+        { new object?[] { null }, new[] { string.Empty } },
+        { new byte[] { 1 }, new byte[] { 2 } },
+        { new byte[] { 1 }, new[] { 1 } },
+        { Array.Empty<int>(), Array.Empty<byte>() },
+        { Array.Empty<int>(), null },
+    };
+
+    public static TheoryData<object?, object?> EquivalentAttributeValues => new()
+    {
+        { (byte)1, 1L },
+        { (sbyte)-1, -1L },
+        { (short)-123, -123L },
+        { ushort.MaxValue, 65535L },
+        { 1, 1L },
+        { uint.MaxValue, (long)uint.MaxValue },
+        { 1.5f, 1.5d },
+        { 'c', "c" },
+        { '\0', "\0" },
+        { 1234.5678m, "1234.5678" },
+        { ulong.MaxValue, "18446744073709551615" },
+        { new IntPtr(42), "42" },
+        { new UIntPtr(42), "42" },
+        { new[] { 1, 2 }, new long[] { 1, 2 } },
+        { new byte[] { 1, 2 }, new byte[] { 1, 2 } },
+        { Array.Empty<int>(), Array.Empty<string>() },
+        // Nested arrays stringify instead of expanding, just as in the serializer.
+        { new object[] { new[] { 1 } }, new object[] { new[] { 2 } } },
     };
 
     [Fact]
@@ -152,56 +181,35 @@ public class MetricTagsHashTests
                       .Should().Be(MetricTagsHash.Compute(System.Array.Empty<KeyValuePair<string, object?>>()));
     }
 
-    [Fact]
-    public void NullAndEmptyStringValuesAreTreatedEquivalently()
+    [Theory]
+    [MemberData(nameof(DistinctAttributeValues))]
+    public void DistinctOtlpAttributeValuesProduceDifferentHashes(object? first, object? second)
     {
-        // A null value contributes nothing after the '=' separator, matching an empty string value.
-        var nullValue = new[] { Tag("host", null) };
-        var emptyValue = new[] { Tag("host", string.Empty) };
-
-        MetricTagsHash.Compute(nullValue).Should().Be(MetricTagsHash.Compute(emptyValue));
-    }
-
-    [Fact]
-    // TODO: When we emit metric attributes while maintaining their primitive types, this should no longer be true.
-    public void StringAndNumericValuesWithSameTextAreEquivalent()
-    {
-        // Values are hashed by their (invariant) string form, so the integer 1 and the string "1" hash the same.
-        var numeric = new[] { Tag("count", 1) };
-        var text = new[] { Tag("count", "1") };
-
-        MetricTagsHash.Compute(numeric).Should().Be(MetricTagsHash.Compute(text));
+        MetricTagsHash.Compute(new[] { Tag("k", first) })
+                      .Should().NotBe(MetricTagsHash.Compute(new[] { Tag("k", second) }));
     }
 
     [Theory]
-    [MemberData(nameof(NonStringValues))]
-    public void NonStringValuesHashAsTheirInvariantStringRepresentation(object value)
+    [MemberData(nameof(EquivalentAttributeValues))]
+    public void EquivalentOtlpAttributeValuesProduceSameHash(object? first, object? second)
     {
-        // A non-string value must hash identically to its (invariant) string representation.
-        var expected = value is IFormattable formattable
-                           ? formattable.ToString(format: null, CultureInfo.InvariantCulture)
-                           : value.ToString();
-
-        var typed = new[] { Tag("k", value) };
-        var asString = new[] { Tag("k", expected) };
-
-        MetricTagsHash.Compute(typed).Should().Be(MetricTagsHash.Compute(asString));
+        MetricTagsHash.Compute(new[] { Tag("k", first) })
+                      .Should().Be(MetricTagsHash.Compute(new[] { Tag("k", second) }));
     }
 
     [Fact]
     public void FormatsValuesUsingInvariantCulture()
     {
-        // Hashing must be culture-independent: a value formatted under a non-invariant current
-        // culture must still hash as its invariant representation (e.g. "3.14", not "3,14").
+        var typed = new[] { Tag("k", 3.14d) };
+        var expected = MetricTagsHash.Compute(typed);
         var originalCulture = Thread.CurrentThread.CurrentCulture;
         try
         {
             Thread.CurrentThread.CurrentCulture = new CultureInfo("de-DE");
 
-            var typed = new[] { Tag("k", 3.14d) };
-            var invariant = new[] { Tag("k", "3.14") };
-
-            MetricTagsHash.Compute(typed).Should().Be(MetricTagsHash.Compute(invariant));
+            MetricTagsHash.Compute(typed).Should().Be(expected);
+            MetricTagsHash.Compute(new[] { Tag("k", 1234.5678m) })
+                          .Should().Be(MetricTagsHash.Compute(new[] { Tag("k", "1234.5678") }));
         }
         finally
         {
