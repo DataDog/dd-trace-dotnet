@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -235,7 +236,15 @@ partial class Build
 
     bool RequiresThoroughTesting(string[] changedFiles = null)
     {
-        if (IsLocalBuild)
+        // GitLab computes this from the complete runner checkout before entering any
+        // test container. The mounted checkout may use an alternates path from the
+        // runner's Git cache that is intentionally unavailable inside the container.
+        if (IsGitlab)
+        {
+            return IncludeAllTestFrameworks;
+        }
+
+        if (IsLocalBuild && !IsGitlab)
         {
             // we should always run all tests locally
             return true;
@@ -339,6 +348,26 @@ partial class Build
                     .When(!string.IsNullOrEmpty(NugetPackageDirectory), o =>
                         o.SetPackageDirectory(NugetPackageDirectory)));
             }
+        });
+
+    Target RestoreManagedUnitTestPackages => _ => _
+        .Unlisted()
+        .Before(BuildRunnerTool, CompileManagedUnitTests)
+        .OnlyWhenDynamic(() => IsGitlab && !string.IsNullOrEmpty(NugetPackageDirectory))
+        .Executes(() =>
+        {
+            // NuGet.exe restore does not fully populate all SDK-style PackageReference
+            // dependencies required by the managed test graph. GitLab runs the build and
+            // tests in separate containers, so restore them into the mounted package directory.
+            DotNetRestore(s => s
+                .SetProjectFile(Solution)
+                .SetVerbosity(DotNetVerbosity.Minimal)
+                .SetProperty("configuration", BuildConfiguration.ToString())
+                .SetProperty("Platform", "Any CPU")
+                // Multiple macOS TFM jobs already run concurrently. Avoid also fanning out
+                // this solution-wide restore after observing dotnet exit with SIGSEGV (139).
+                .When(IsOsx, o => o.EnableDisableParallel())
+                .SetPackageDirectory(NugetPackageDirectory));
         });
 
     Target CompileTracerNativeSrcWindows => _ => _
@@ -468,8 +497,9 @@ partial class Build
             CMake.Value(
                 arguments: $"-B {buildDirectory} -S {RootDirectory} -DCMAKE_BUILD_TYPE={BuildConfiguration} -DCMAKE_OSX_SYSROOT={sdkPath}",
                 environmentVariables: envVariables);
+            var parallelism = IsGitlab ? Math.Min(4, Environment.ProcessorCount) : Environment.ProcessorCount;
             CMake.Value(
-                arguments: $"--build {buildDirectory} --parallel {Environment.ProcessorCount} --target {FileNames.NativeTracer}",
+                arguments: $"--build {buildDirectory} --parallel {parallelism} --target {FileNames.NativeTracer}",
                 environmentVariables: envVariables);
 
             var sourceFile = GetNativeOutputDirectory(NativeTracerProject.Name) / $"{NativeTracerProject.Name}.dylib";
@@ -859,7 +889,6 @@ partial class Build
                 {
                     var project = Solution.GetProject(Projects.AppSecUnitTests);
                     var frameworks = project.TryGetTargetFrameworks();
-
                     if (Framework is not null)
                     {
                         frameworks = frameworks.Where(x => x == Framework).ToList();
@@ -1524,7 +1553,10 @@ partial class Build
         .After(Restore, CompileManagedSrc)
         .Executes(() =>
         {
-            DotnetBuild(TracerDirectory.GlobFiles("src/**/Datadog.InstrumentedAssembly*.csproj"), noDependencies: false);
+            DotnetBuild(
+                TracerDirectory.GlobFiles("src/**/Datadog.InstrumentedAssembly*.csproj"),
+                noRestore: !IsGitlab,
+                noDependencies: false);
         });
 
     Target CompileManagedTestHelpers => _ => _
@@ -1535,10 +1567,11 @@ partial class Build
         .Executes(() =>
         {
             //we need to build in this exact order
-            DotnetBuild(TracerDirectory.GlobFiles("test/Datadog.Trace.DuckTyping.Tests.Fixtures/Shared/*.csproj"));
-            DotnetBuild(TracerDirectory.GlobFiles("test/Datadog.Trace.DuckTyping.Tests.Fixtures/Target/*.csproj"));
-            DotnetBuild(TracerDirectory.GlobFiles("test/**/*TestHelpers.csproj"));
-            DotnetBuild(TracerDirectory.GlobFiles("test/**/*TestHelpers.AutoInstrumentation.csproj"));
+            var framework = IsGitlab ? Framework : null;
+            DotnetBuild(TracerDirectory.GlobFiles("test/Datadog.Trace.DuckTyping.Tests.Fixtures/Shared/*.csproj"), noRestore: !IsGitlab);
+            DotnetBuild(TracerDirectory.GlobFiles("test/Datadog.Trace.DuckTyping.Tests.Fixtures/Target/*.csproj"), noRestore: !IsGitlab);
+            DotnetBuild(TracerDirectory.GlobFiles("test/**/*TestHelpers.csproj"), framework: framework, noRestore: !IsGitlab);
+            DotnetBuild(TracerDirectory.GlobFiles("test/**/*TestHelpers.AutoInstrumentation.csproj"), framework: framework, noRestore: !IsGitlab);
         });
 
     Target CompileManagedUnitTests => _ => _
@@ -1552,7 +1585,18 @@ partial class Build
         .DependsOn(CompileManagedLoader)
         .Executes(() =>
         {
-            DotnetBuild(TracerDirectory.GlobFiles("test/**/*.Tests.csproj"));
+            var testProjects = TracerDirectory.GlobFiles("test/**/*.Tests.csproj");
+            if (IsGitlab && Framework is not null)
+            {
+                testProjects = testProjects
+                              .Where(path => TargetsFramework(Solution.GetProject(path), Framework))
+                              .ToList();
+            }
+
+            DotnetBuild(
+                testProjects,
+                framework: IsGitlab ? Framework : null,
+                noRestore: !IsGitlab);
         });
 
     Target RunManagedUnitTests => _ => _
@@ -1713,7 +1757,22 @@ partial class Build
                                    .Where(path => !((string)path).Contains(Projects.DdDotnetIntegrationTests));
             }
 
-            DotnetBuild(projects, framework: Framework, noRestore: IsWin);
+            if (IsWin && IsGitlab && projects.Any(path => ((string)path).Contains(Projects.DdDotnetIntegrationTests)))
+            {
+                // Publishing dd-dotnet for win-x64 can overwrite Tools.Shared's managed output with an
+                // x64 assembly. GitLab consumers reuse that output with --no-dependencies, so rebuild
+                // it as AnyCPU before compiling tests that also run in an x86 test host.
+                DotNetBuild(s => s
+                    .SetProjectFile(Solution.GetProject("Datadog.Trace.Tools.Shared"))
+                    .SetConfiguration(BuildConfiguration)
+                    .SetFramework(Framework)
+                    .SetTargetPlatformAnyCPU()
+                    .SetProperty("PlatformTarget", "AnyCPU")
+                    .EnableNoIncremental()
+                    .When(!string.IsNullOrEmpty(NugetPackageDirectory), o => o.SetPackageDirectory(NugetPackageDirectory)));
+            }
+
+            DotnetBuild(projects, framework: Framework, noRestore: IsWin && !IsGitlab);
 
             IntegrationTestLinuxOrOsxProfilerDirFudge(Projects.ClrProfilerIntegrationTests);
             IntegrationTestLinuxOrOsxProfilerDirFudge(Projects.AppSecIntegrationTests);
@@ -1754,6 +1813,7 @@ partial class Build
                                       .SetTargetPath(MsBuildProject)
                                       .SetTargets(target)
                                       .SetConfiguration(BuildConfiguration)
+                                      .SetTargetPlatformAnyCPU()
                                       .SetProperty("TargetFramework", framework.ToString())
                                       .SetProperty("BuildInParallel", "true")
                                       .SetProperty("CheckEolTargetFramework", "false")
@@ -1938,7 +1998,7 @@ partial class Build
 
                 foreach (var project in directDatadogTraceReferences)
                 {
-                    DotnetBuild(project, framework: Framework);
+                    DotnetBuild(project, framework: Framework, noRestore: !IsGitlab);
                 }
 
                 // Build for runtime-async tests on .NET 11.
@@ -2058,11 +2118,15 @@ partial class Build
             {
                 // filter out fleet installer tests unless we're on netframework and x64
                 var parallelJobs = ParallelIntegrationTests
+                   .Where(project => !IsGitlab || TargetsFramework(project, Framework))
                    .Where(project => project.Name switch
                     {
                         Projects.FleetInstallerTests => Framework == TargetFramework.NET48 && TargetPlatform == MSBuildTargetPlatform.x64,
                         _ => true,
                     });
+
+                var clrProfilerIntegrationTests = ClrProfilerIntegrationTests
+                                                  .Where(project => !IsGitlab || TargetsFramework(project, Framework));
 
                 DotNetTest(config => config
                     .SetDotnetPath(TargetPlatform)
@@ -2106,7 +2170,7 @@ partial class Build
                     .When(!string.IsNullOrWhiteSpace(filter), c => c.SetFilter(filter))
                     .When(TestAllPackageVersions, o => o.SetProcessEnvironmentVariable("TestAllPackageVersions", "true"))
                     .When(CodeCoverageEnabled, ConfigureCodeCoverage)
-                    .CombineWith(ClrProfilerIntegrationTests, (s, project) => s
+                    .CombineWith(clrProfilerIntegrationTests, (s, project) => s
                         .EnableTrxLogOutput(GetResultsDirectory(project))
                         .WithDatadogLogger()
                         .SetProjectFile(project)));
@@ -2381,7 +2445,17 @@ partial class Build
         .Requires(() => MonitoringHomeDirectory != null)
         .Executes(() =>
         {
-            DotnetBuild(Solution.GetProject(Projects.DdDotnetIntegrationTests), noRestore: false);
+            var project = Solution.GetProject(Projects.DdDotnetIntegrationTests);
+            if (IsGitlab && !TargetsFramework(project, Framework))
+            {
+                Logger.Information("Skipping {Project} because it does not target {Framework}", project.Name, Framework);
+                return;
+            }
+
+            DotnetBuild(
+                project,
+                framework: IsGitlab ? Framework : null,
+                noRestore: false);
         });
 
     Target RunLinuxDdDotnetIntegrationTests => _ => _
