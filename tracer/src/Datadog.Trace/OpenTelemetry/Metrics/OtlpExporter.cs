@@ -16,6 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Logging;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol;
 using Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Implementation.ExportClient;
@@ -31,12 +32,14 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
     internal sealed class OtlpExporter : MetricExporter
     {
         private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(OtlpExporter));
+        private static readonly Uri Localhost = new("http://localhost");
         private readonly HttpClient _httpClient;
         private readonly OtlpGrpcExportClient? _grpcClient;
         private readonly Telemetry.Metrics.MetricTags.Protocol _protocolTag;
         private readonly Telemetry.Metrics.MetricTags.MetricEncoding _encodingTag;
         private readonly OtlpMetricsSerializer _serializer;
         private readonly Uri _endpoint;
+        private readonly Uri _requestEndpoint;
         private readonly KeyValuePair<string, string>[] _headers;
         private readonly int _timeoutMs;
         private readonly Configuration.OtlpProtocol _protocol;
@@ -64,12 +67,13 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
 
             _serializer = new OtlpMetricsSerializer(settings);
             _httpClient = CreateHttpClient(_endpoint);
+            _requestEndpoint = GetRequestEndpoint(_endpoint, _protocol);
 
             if (_protocol == Configuration.OtlpProtocol.Grpc)
             {
                 var opt = new OtlpExporterOptions
                 {
-                    Endpoint = _endpoint,
+                    Endpoint = _requestEndpoint,
                     TimeoutMilliseconds = _timeoutMs,
                     Protocol = (OtlpExportProtocol)_protocol,
                     AppendSignalPathToEndpoint = true
@@ -184,6 +188,25 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
             var tcpClient = new HttpClient(tcpHandler);
             tcpClient.DefaultRequestHeaders.Add(HttpHeaderNames.TracingEnabled, "false");
             return tcpClient;
+        }
+
+        /// <summary>
+        /// Gets the URI to use for the HTTP request. HttpClient only accepts http(s) URIs, so for
+        /// unix:// endpoints (where the socket path is handled by <see cref="CreateHttpClient"/>)
+        /// we use http://localhost instead, appending the metrics signal path for HTTP protocols.
+        /// The gRPC client appends the service path itself.
+        /// </summary>
+        [TestingAndPrivateOnly]
+        internal static Uri GetRequestEndpoint(Uri endpoint, Configuration.OtlpProtocol protocol)
+        {
+            if (endpoint.Scheme != "unix")
+            {
+                return endpoint;
+            }
+
+            return protocol == Configuration.OtlpProtocol.Grpc
+                       ? Localhost
+                       : new Uri(Localhost, "/v1/metrics");
         }
 
         private async Task<bool> SendOtlpRequest(IReadOnlyList<MetricPoint> metrics)
@@ -306,7 +329,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
             {
                 try
                 {
-                    using HttpRequestMessage httpRequest = requestFactory(otlpPayload, _endpoint, _headers);
+                    using HttpRequestMessage httpRequest = requestFactory(otlpPayload, _requestEndpoint, _headers);
 
                     using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(_timeoutMs));
                     var response = await _httpClient.SendAsync(httpRequest, cts.Token).ConfigureAwait(false);
