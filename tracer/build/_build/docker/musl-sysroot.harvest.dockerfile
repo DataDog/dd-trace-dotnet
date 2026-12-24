@@ -4,7 +4,7 @@
 # (x86_64: alpine 3.17, musl 1.2.3; aarch64: alpine 3.18, musl 1.2.4). Never pushed to a registry.
 # The supported musl floor is Alpine 3.14 (musl 1.2.2) on x86_64, lower than this sysroot, and
 # Alpine 3.18 on aarch64: the undefined-symbol allowlist checks it (see
-# docs/development/NativeLinuxGlibcCompatibility.md). A refresh uploads under a new file name.
+# docs/development/NativeLinuxCompatibility.md). A refresh uploads under a new file name.
 #
 # Usage, x86_64:
 #   docker build --platform linux/amd64 --target harvest -o type=local,dest=./musl-sysroot-out \
