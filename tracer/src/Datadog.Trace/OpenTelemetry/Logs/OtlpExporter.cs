@@ -9,7 +9,6 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -62,13 +61,14 @@ internal sealed class OtlpExporter : IOtlpExporter
             }
         });
 
-        _httpClient = httpClient ?? CreateHttpClient(_timeoutMs, _headers);
+        _httpClient = httpClient ?? OtlpHttpTransport.CreateHttpClient(endpoint, TimeSpan.FromMilliseconds(_timeoutMs), _headers);
+        var requestEndpoint = OtlpHttpTransport.GetRequestEndpoint(endpoint, _protocol, "/v1/logs");
 
         if (_protocol == OtlpProtocol.Grpc)
         {
             var opt = new OtlpExporterOptions
             {
-                Endpoint = endpoint,
+                Endpoint = requestEndpoint,
                 TimeoutMilliseconds = _timeoutMs,
                 Protocol = (OtlpExportProtocol)_protocol,
                 AppendSignalPathToEndpoint = true
@@ -86,7 +86,7 @@ internal sealed class OtlpExporter : IOtlpExporter
         {
             var opt = new OtlpExporterOptions
             {
-                Endpoint = endpoint,
+                Endpoint = requestEndpoint,
                 TimeoutMilliseconds = _timeoutMs,
                 Protocol = (OtlpExportProtocol)_protocol,
                 AppendSignalPathToEndpoint = false // HTTP endpoint already includes /v1/logs
@@ -156,35 +156,6 @@ internal sealed class OtlpExporter : IOtlpExporter
             Log.Warning(ex, "Error during OTLP Log Exporter shutdown.");
             return false;
         }
-    }
-
-    internal static HttpClient CreateHttpClient(int timeoutMs, IReadOnlyDictionary<string, string> headers)
-    {
-#if NET6_0_OR_GREATER
-        var tcpHandler = new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-        };
-
-        var httpClient = new HttpClient(tcpHandler)
-        {
-            Timeout = TimeSpan.FromMilliseconds(timeoutMs),
-        };
-#else
-        var httpClient = new HttpClient
-        {
-            Timeout = TimeSpan.FromMilliseconds(timeoutMs),
-        };
-#endif
-
-        foreach (var header in headers)
-        {
-            httpClient.DefaultRequestHeaders.Add(header.Key, header.Value);
-        }
-
-        httpClient.DefaultRequestHeaders.Add(HttpHeaderNames.TracingEnabled, "false");
-
-        return httpClient;
     }
 
     private async Task<bool> SendOtlpRequest(IReadOnlyList<LogPoint> logs)
