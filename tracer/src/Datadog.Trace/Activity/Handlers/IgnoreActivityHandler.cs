@@ -19,13 +19,31 @@ namespace Datadog.Trace.Activity.Handlers
     /// </summary>
     internal sealed class IgnoreActivityHandler : IActivityHandler
     {
-        private static readonly string[] SourcesNames =
-        {
+        // MySql.Data's ActivitySource
+        private const string MySqlDataSourceName = "connector-net";
+
+        // Sources whose activities we still ask to be created (AllData), even though we ignore them.
+        // Both libraries fall back to `new Activity(...)` when no listener samples the activity, so not
+        // sampling them saves nothing:
+        // - Microsoft.AspNetCore: the request activity must keep IsAllDataRequested, because its tags are
+        //   copied to the request span (AspNetCoreHttpRequestHandler.CopyAspNetCoreActivityTagsIfRequired).
+        // - Grpc.Net.Client: the fallback activity has no source, so it would be routed to the default
+        //   handler and create a duplicate span.
+        private static readonly string[] SampledSourceNames =
+        [
+            "Grpc.Net.Client",
+            "Microsoft.AspNetCore",
+        ];
+
+        // Sources whose activities we never ask to be created (ActivitySamplingResult.None). These libraries
+        // only create activities when a listener samples them, so with no other listener they're skipped
+        // entirely. If another listener (e.g. the OpenTelemetry SDK) does create one, we still reparent it.
+        // Some versions of these sources are still sampled, see IsSampled.
+        private static readonly string[] UnsampledSourceNames =
+        [
             "Couchbase.DotnetSdk.RequestTracer",
             "Couchbase.DotnetSdk.OpenTelemetryRequestTracer",
-            "Grpc.Net.Client",
             "HttpHandlerDiagnosticListener",
-            "Microsoft.AspNetCore",
             "Microsoft.EntityFrameworkCore",
             "MongoDB.Driver",
             "MySqlConnector",
@@ -40,26 +58,46 @@ namespace Datadog.Trace.Activity.Handlers
             "Experimental.System.Net.Http.Connections",
             "Experimental.System.Net.Security",
             "Experimental.System.Net.Sockets",
-        };
+        ];
 
         private readonly Tracer? _tracer;
         private readonly IMetricsTelemetryCollector? _metrics;
 
-        public IgnoreActivityHandler()
+        /// <summary>
+        /// Initializes a new instance of the <see cref="IgnoreActivityHandler"/> class, which handles the ignored
+        /// sources whose <see cref="IsSampled"/> result matches <paramref name="sampleActivities"/>.
+        /// </summary>
+        public IgnoreActivityHandler(bool sampleActivities)
         {
+            SampleActivities = sampleActivities;
         }
 
         [TestingOnly]
-        public IgnoreActivityHandler(Tracer tracer, IMetricsTelemetryCollector metrics)
+        public IgnoreActivityHandler(bool sampleActivities, Tracer tracer, IMetricsTelemetryCollector metrics)
+            : this(sampleActivities)
         {
             _tracer = tracer;
             _metrics = metrics;
         }
 
-        public bool SampleActivities => true;
+        public bool SampleActivities { get; }
 
         // Ignored activities are only reparented when they start
         public bool HandlesActivityStopped => false;
+
+        /// <summary>
+        /// Gets a value indicating whether activities from <paramref name="sourceName"/> are ignored, whether or not they're sampled.
+        /// </summary>
+        public static bool IsIgnoredSource(string sourceName)
+            => Contains(SampledSourceNames, sourceName) || Contains(UnsampledSourceNames, sourceName);
+
+        /// <summary>
+        /// Gets a value indicating whether we ask for activities from the ignored source <paramref name="sourceName"/>
+        /// to be created.
+        /// </summary>
+        public static bool IsSampled(string sourceName, string? version)
+            => Contains(SampledSourceNames, sourceName)
+            || (sourceName == MySqlDataSourceName && !IsMySqlDataSafeWithoutSampling(version));
 
         public static bool ShouldIgnoreByOperationName(string? operationName)
         {
@@ -91,17 +129,7 @@ namespace Datadog.Trace.Activity.Handlers
         }
 
         public bool ShouldListenTo(string sourceName, string? version)
-        {
-            foreach (var ignoreSourceName in SourcesNames)
-            {
-                if (sourceName == ignoreSourceName)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
+            => IsIgnoredSource(sourceName) && IsSampled(sourceName, version) == SampleActivities;
 
         public void ActivityStarted<T>(string sourceName, T activity)
             where T : IActivity5
@@ -121,6 +149,27 @@ namespace Datadog.Trace.Activity.Handlers
             where T : IActivity
         {
             // Do nothing
+        }
+
+        // The version is MySql.Data's file version, e.g. "8.4.0" or "9.2.0.0". Keep sampling if it's missing or unparseable.
+        // MySql.Data 8.1.0 - 9.1.0 reads Activity.Current.Context after calling StartActivity, without checking
+        // for null. When the source has a listener but no listener samples the activity, StartActivity returns
+        // null, so MySqlConnection.Open() throws a NullReferenceException. 9.2.0 added the missing null check.
+        private static bool IsMySqlDataSafeWithoutSampling(string? version)
+            => Version.TryParse(version, out var parsed)
+            && (parsed.Major > 9 || parsed is { Major: 9, Minor: >= 2 });
+
+        private static bool Contains(string[] sourceNames, string sourceName)
+        {
+            foreach (var name in sourceNames)
+            {
+                if (sourceName == name)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void StartIgnoredActivity<T>(T activity)
