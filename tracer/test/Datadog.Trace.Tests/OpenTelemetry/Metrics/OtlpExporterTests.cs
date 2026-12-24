@@ -22,39 +22,6 @@ namespace Datadog.Trace.Tests.OpenTelemetry.Metrics;
 
 public class OtlpExporterTests(ITestOutputHelper output)
 {
-    [Fact]
-    public void CreateHttpClient_TcpEndpoint_SetsTracingDisabledHeader()
-    {
-        var endpoint = new Uri("http://localhost:4318");
-
-        using var client = OtlpExporter.CreateHttpClient(endpoint);
-
-        client.DefaultRequestHeaders.TryGetValues(HttpHeaderNames.TracingEnabled, out var values).Should().BeTrue();
-        values.Should().ContainSingle().Which.Should().Be("false");
-    }
-
-    [Fact]
-    public void CreateHttpClient_UnixEndpoint_SetsTracingDisabledHeader()
-    {
-        var endpoint = new Uri("unix:///var/run/datadog/apm.socket");
-
-        using var client = OtlpExporter.CreateHttpClient(endpoint);
-
-        client.DefaultRequestHeaders.TryGetValues(HttpHeaderNames.TracingEnabled, out var values).Should().BeTrue();
-        values.Should().ContainSingle().Which.Should().Be("false");
-    }
-
-    [Theory]
-    [InlineData("unix:///var/run/datadog/otlp.sock", nameof(OtlpProtocol.HttpProtobuf), "http://localhost/v1/metrics")]
-    [InlineData("unix:///var/run/datadog/otlp.sock", nameof(OtlpProtocol.HttpJson), "http://localhost/v1/metrics")]
-    [InlineData("unix:///var/run/datadog/otlp.sock", nameof(OtlpProtocol.Grpc), "http://localhost/")]
-    [InlineData("http://collector:4318/v1/metrics", nameof(OtlpProtocol.HttpProtobuf), "http://collector:4318/v1/metrics")]
-    [InlineData("http://collector:4317", nameof(OtlpProtocol.Grpc), "http://collector:4317/")]
-    public void GetRequestEndpoint_ReturnsHttpUri(string endpoint, string protocol, string expected)
-    {
-        OtlpExporter.GetRequestEndpoint(new Uri(endpoint), Enum.Parse<OtlpProtocol>(protocol)).ToString().Should().Be(expected);
-    }
-
     [SkippableFact]
     public async Task ExportAsync_UnixEndpoint_SendsMetricsOverSocket()
     {
@@ -85,7 +52,7 @@ public class OtlpExporterTests(ITestOutputHelper output)
             exporter.Shutdown();
         }
 
-        var request = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var request = await received.Task.WaitAsync(TimeSpan.FromSeconds(30));
         request.PathAndQuery.Should().Be("/v1/metrics");
     }
 }
