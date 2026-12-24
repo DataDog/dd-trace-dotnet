@@ -12,7 +12,6 @@
 #include "IApplicationStore.h"
 #include "IEnabledProfilers.h"
 #include "IMetadataProvider.h"
-#include "IMetricsSender.h"
 #include "IRuntimeInfo.h"
 #include "ISamplesProvider.h"
 #include "ISsiManager.h"

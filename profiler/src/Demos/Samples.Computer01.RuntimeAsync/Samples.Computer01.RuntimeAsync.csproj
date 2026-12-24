@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net11.0</TargetFrameworks>
+    <AssemblyName>Samples.Computer01</AssemblyName>
+    <PackageId>Samples.Computer01.RuntimeAsync</PackageId>
+    <!-- Resolve launch profile loader paths relative to the project, regardless of the caller's working directory. -->
+    <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
+    <Features>$(Features);runtime-async=on</Features>
+    <DefineConstants>$(DefineConstants);COMPUTER01_RUNTIME_ASYNC</DefineConstants>
+  </PropertyGroup>
+
+  <Import Project="..\Samples.Computer01\Samples.Computer01.props" />
+
+  <ItemGroup>
+    <Compile Include="..\Samples.Computer01\**\*.cs"
+             Exclude="..\Samples.Computer01\**\bin\**;..\Samples.Computer01\**\obj\**"
+             LinkBase="Workloads" />
+  </ItemGroup>
+</Project>

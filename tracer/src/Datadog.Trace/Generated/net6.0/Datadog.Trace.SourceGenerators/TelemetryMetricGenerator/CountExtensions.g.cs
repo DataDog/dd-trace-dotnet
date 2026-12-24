@@ -12,7 +12,7 @@ internal static partial class CountExtensions
     /// <summary>
     /// The number of separate metrics in the <see cref="Datadog.Trace.Telemetry.Metrics.Count" /> metric.
     /// </summary>
-    public const int Length = 75;
+    public const int Length = 76;
 
     /// <summary>
     /// Gets the metric name for the provided metric
@@ -59,6 +59,7 @@ internal static partial class CountExtensions
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiRequests => "direct_log_api.requests",
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiResponses => "direct_log_api.responses",
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiErrors => "direct_log_api.errors",
+            Datadog.Trace.Telemetry.Metrics.Count.ActivityCreated => "activity_created",
             Datadog.Trace.Telemetry.Metrics.Count.DebuggerMemoryPressureTransitions => "memory_pressure.transitions",
             Datadog.Trace.Telemetry.Metrics.Count.DebuggerMemoryPressureDisabled => "memory_pressure.disabled",
             Datadog.Trace.Telemetry.Metrics.Count.DebuggerMemoryPressureMemoryUsagePct => "memory_pressure.memory_usage_pct",
@@ -114,6 +115,7 @@ internal static partial class CountExtensions
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiRequests => false,
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiResponses => false,
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiErrors => false,
+            Datadog.Trace.Telemetry.Metrics.Count.ActivityCreated => false,
             _ => true,
         };
 

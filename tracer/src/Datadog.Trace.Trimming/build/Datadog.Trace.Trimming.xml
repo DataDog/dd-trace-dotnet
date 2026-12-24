@@ -588,6 +588,9 @@
       <type fullname="System.Reflection.Metadata.SequencePoint" />
       <type fullname="System.Reflection.Metadata.SequencePointCollection" />
       <type fullname="System.Reflection.Metadata.SequencePointCollection/Enumerator" />
+      <type fullname="System.Reflection.Metadata.SignatureHeader" />
+      <type fullname="System.Reflection.Metadata.SignatureKind" />
+      <type fullname="System.Reflection.Metadata.SignatureTypeCode" />
       <type fullname="System.Reflection.Metadata.StandaloneSignature" />
       <type fullname="System.Reflection.Metadata.StandaloneSignatureHandle" />
       <type fullname="System.Reflection.Metadata.StringHandle" />
@@ -696,6 +699,7 @@
       <type fullname="System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes" />
       <type fullname="System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute" />
       <type fullname="System.Diagnostics.CodeAnalysis.MaybeNullAttribute" />
+      <type fullname="System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute" />
       <type fullname="System.Diagnostics.CodeAnalysis.MemberNotNullAttribute" />
       <type fullname="System.Diagnostics.CodeAnalysis.MemberNotNullWhenAttribute" />
       <type fullname="System.Diagnostics.CodeAnalysis.NotNullAttribute" />
@@ -870,6 +874,7 @@
       <type fullname="System.Reflection.ParameterModifier" />
       <type fullname="System.Reflection.PropertyAttributes" />
       <type fullname="System.Reflection.PropertyInfo" />
+      <type fullname="System.Reflection.ReflectionTypeLoadException" />
       <type fullname="System.Reflection.RuntimeReflectionExtensions" />
       <type fullname="System.Reflection.TargetInvocationException" />
       <type fullname="System.Reflection.TargetParameterCountException" />

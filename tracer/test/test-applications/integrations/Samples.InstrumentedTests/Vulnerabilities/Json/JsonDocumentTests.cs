@@ -1,5 +1,6 @@
 using System;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace Samples.InstrumentedTests.Iast.Vulnerabilities.Json;
@@ -15,6 +16,9 @@ public class JsonDocumentTests : InstrumentationTestsBase
     private readonly string _taintedJsonDifferentTypes = "{ \"name\": \"Chris\", \"age\": 23, \"address\": { \"city\": \"New York\", \"country\": \"America\" }, \"friends\": [ { \"name\": \"Emily\", \"hobbies\": [ \"biking\", \"music\", \"gaming\" ] }, { \"name\": \"John\", \"hobbies\": [ \"soccer\", \"gaming\" ] }, [ \"aString\", { \"obj\": \"val\" } ] ] }";
 
     private readonly string _notTaintedJson = """{ "key": "value" }""";
+
+    private static JsonElement _staticElementField;
+    private JsonElement _elementField;
 
     public JsonDocumentTests()
     {
@@ -105,6 +109,86 @@ public class JsonDocumentTests : InstrumentationTestsBase
         Assert.Equal("\"value\"", str);
         AssertTainted(str);
     }
+
+    [Fact]
+    public async Task GivenAJsonElementHoistedInAsyncMethod_WhenGetRawText_Vulnerable()
+    {
+        var element = JsonDocument.Parse(_taintedJson).RootElement.GetProperty("key");
+        await Task.Yield();
+        var raw = element.GetRawText();
+        var str = element.GetString();
+
+        Assert.Equal("\"value\"", raw);
+        AssertTainted(raw);
+        Assert.Equal("value", str);
+        AssertTainted(str);
+    }
+
+    [Fact]
+    public void GivenAJsonElementInstanceField_WhenGetRawText_Vulnerable()
+    {
+        _elementField = JsonDocument.Parse(_taintedJson).RootElement.GetProperty("key");
+        var raw = _elementField.GetRawText();
+        var str = _elementField.GetString();
+
+        Assert.Equal("\"value\"", raw);
+        AssertTainted(raw);
+        Assert.Equal("value", str);
+        AssertTainted(str);
+    }
+
+    [Fact]
+    public void GivenAJsonElementStaticField_WhenGetRawText_Vulnerable()
+    {
+        _staticElementField = JsonDocument.Parse(_taintedJson).RootElement.GetProperty("key");
+        var raw = _staticElementField.GetRawText();
+
+        Assert.Equal("\"value\"", raw);
+        AssertTainted(raw);
+    }
+
+    [Fact]
+    public void GivenAJsonElementArrayItem_WhenGetString_Vulnerable()
+    {
+        var root = JsonDocument.Parse(_taintedJsonArray).RootElement;
+        JsonElement[] elements = [root[0], root[1]];
+        var str = elements[1].GetString();
+        var raw = elements[0].GetRawText();
+
+        Assert.Equal("value2", str);
+        AssertTainted(str);
+        Assert.Equal("\"value1\"", raw);
+        AssertTainted(raw);
+    }
+
+    [Fact]
+    public void GivenAJsonElementRefLocal_WhenGetRawText_Vulnerable()
+    {
+        JsonElement[] elements = [JsonDocument.Parse(_taintedJson).RootElement.GetProperty("key")];
+        ref var element = ref elements[0];
+        string raw = null;
+
+        // The loop forces Release builds to keep the ref local (ldloc) instead of inlining ldelema
+        for (var i = 0; i < 1; i++)
+        {
+            raw = element.GetRawText();
+        }
+
+        Assert.Equal("\"value\"", raw);
+        AssertTainted(raw);
+    }
+
+    [Fact]
+    public void GivenAJsonElementInParameter_WhenGetRawText_Vulnerable()
+    {
+        var element = JsonDocument.Parse(_taintedJson).RootElement.GetProperty("key");
+        var raw = GetRawTextIn(in element);
+
+        Assert.Equal("\"value\"", raw);
+        AssertTainted(raw);
+    }
+
+    private static string GetRawTextIn(in JsonElement element) => element.GetRawText();
 
     [Fact]
     public void GivenALotOfDifferentTypesJson_WhenParsing_GetProperty_Vulnerable()
