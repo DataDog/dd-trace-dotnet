@@ -30,8 +30,9 @@ $serviceMonitorVariable = 'DD_TRACE_DEBUG'
 # The environment variables the fleet installer must add to the app pool for the profiler to attach to the app
 $fleetInstallerVariables = @('CORECLR_ENABLE_PROFILING', 'CORECLR_PROFILER', 'CORECLR_PROFILER_PATH_32', 'CORECLR_PROFILER_PATH_64', 'DD_DOTNET_TRACER_HOME')
 
-# Returns the names and values of the environment variables defined on the app pool, or $null if the config can't be read.
-# Reads applicationHost.config directly, so we always see the latest version on disk.
+# Returns the names of the environment variables defined on the app pool (as a case-insensitive hashtable, so it's not
+# unrolled when returned), or $null if the config can't be read. We deliberately don't read the values, in case they're
+# sensitive. Reads applicationHost.config directly, so we always see the latest version on disk.
 function Get-AppPoolEnvironmentVariables {
     try {
         $config = [xml](Get-Content -Path $applicationHostConfig -Raw)
@@ -43,7 +44,7 @@ function Get-AppPoolEnvironmentVariables {
 
     $variables = @{}
     foreach ($node in $config.SelectNodes("/configuration/system.applicationHost/applicationPools/add[@name='$poolName']/environmentVariables/add")) {
-        $variables[$node.GetAttribute('name')] = $node.GetAttribute('value')
+        $variables[$node.GetAttribute('name')] = $true
     }
 
     return $variables
@@ -59,7 +60,6 @@ function Write-Diagnostics {
         Write-Host "Failed to read the IIS service and app pool state: $_"
     }
 
-    # Only print the names, not the values, in case they're sensitive
     $variables = Get-AppPoolEnvironmentVariables
     if ($null -eq $variables) {
         Write-Host "Failed to read $applicationHostConfig"
@@ -107,8 +107,8 @@ if (Test-Path -Path $completedFile) {
     Remove-Item -Path $completedFile
 }
 
-$installCommand = (Get-Content -Path $installCommandFile -Raw).Trim()
-if (-not $installCommand) {
+$installCommand = @((Get-Content -Path $installCommandFile -Raw).Trim() -split '\s+' | Where-Object { $_ })
+if ($installCommand.Count -eq 0) {
     throw "No fleet installer command found in $installCommandFile"
 }
 
@@ -143,7 +143,7 @@ Write-Host "ServiceMonitor has configured $poolName and W3SVC is running"
 Write-Host 'Enabling instrumentation'
 # Rely on the exit code rather than stderr: the fleet installer logs errors for attempts that it then retries
 $ErrorActionPreference = 'Continue'
-& 'C:\install\Datadog.FleetInstaller.exe' $installCommand --home-path 'C:\monitoring-home'
+& 'C:\install\Datadog.FleetInstaller.exe' @installCommand --home-path 'C:\monitoring-home'
 $fleetInstallerExitCode = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($fleetInstallerExitCode -ne 0) {
