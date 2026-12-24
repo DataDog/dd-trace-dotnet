@@ -9,13 +9,13 @@
 
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Datadog.Trace.AppSec;
 using FluentAssertions;
 using Xunit;
 
 namespace Datadog.Trace.Security.Unit.Tests;
 
-// [FromBody] object and [FromBody] JsonElement bind the request body to a JsonElement
 public class ObjectExtractorJsonTests
 {
     private const string Json = """
@@ -85,9 +85,50 @@ public class ObjectExtractorJsonTests
     [Fact]
     public void GivenAJsonObjectWithRepeatedNames_WhenExtracted_ThenTheLastValueIsKept()
     {
-        var extracted = ObjectExtractor.Extract(JsonDocument.Parse("""{"key": 1, "key": 2}""").RootElement);
+        using var document = JsonDocument.Parse("""{"key": 1, "key": 2}""");
+
+        var extracted = ObjectExtractor.Extract(document.RootElement);
 
         extracted.Should().BeEquivalentTo(new Dictionary<string, object?> { { "key", 2L } });
+    }
+
+    // values the parser accepts but can't convert: they mustn't stop the rest of the body from reaching the WAF
+    [Theory]
+    [InlineData("1e400", "1e400")]
+    [InlineData("\"\\uD800\"", "\"\\uD800\"")]
+    public void GivenAJsonValueThatCantBeConverted_WhenExtracted_ThenItsRawTextIsKept(string json, string expected)
+    {
+        var extracted = ObjectExtractor.Extract(JsonSerializer.Deserialize<JsonElement>($$"""{"attack": "value", "other": {{json}}}"""));
+
+        extracted.Should().BeEquivalentTo(new Dictionary<string, object?> { { "attack", "value" }, { "other", expected } });
+    }
+
+    [Fact]
+    public void GivenAJsonNameThatCantBeConverted_WhenExtracted_ThenItsValueIsKeptUnderItsRawText()
+    {
+        var extracted = ObjectExtractor.Extract(JsonSerializer.Deserialize<JsonElement>("""{"attack": "value", "a\"\uD800": "payload"}"""));
+
+        extracted.Should().BeEquivalentTo(new Dictionary<string, object?> { { "attack", "value" }, { "a\\\"\\uD800", "payload" } });
+    }
+
+    [Fact]
+    public void GivenAModelWithJsonExtensionDataThatCantBeConverted_WhenExtracted_ThenItsOtherMembersAreKept()
+    {
+        var model = JsonSerializer.Deserialize<ModelWithExtensionData>("""{"Attack": "value", "unknown": 1e400}""")!;
+
+        var extracted = ObjectExtractor.Extract(model);
+
+        extracted.Should().BeEquivalentTo(
+            new Dictionary<string, object?> { { "Attack", "value" }, { "Extra", new Dictionary<string, object?> { { "unknown", "1e400" } } } },
+            options => options.RespectingRuntimeTypes());
+    }
+
+    private sealed class ModelWithExtensionData
+    {
+        public string? Attack { get; set; }
+
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? Extra { get; set; }
     }
 }
 #endif

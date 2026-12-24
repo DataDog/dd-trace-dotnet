@@ -55,7 +55,7 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
     }
 
 #if NETCOREAPP
-    // the body of the system-tests Test_Truncation, bound to a JsonElement as [FromBody] object or JsonElement does
+    // the body of the system-tests Test_Truncation
     [SkippableTheory]
     [CombinatorialData]
     public void GivenAJsonBodyLargerThanTheLimits_WhenExtractedAndEncoded_ThenEveryTruncationIsRecorded(bool useUnsafeEncoder)
@@ -93,7 +93,9 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
     {
         var json = "{" + string.Join(",", Enumerable.Range(0, 300).Select(i => $"\"key{i % 100}\":{i}")) + "}";
 
-        var truncation = ExtractAndEncode(useUnsafeEncoder, JsonDocument.Parse(json).RootElement);
+        using var document = JsonDocument.Parse(json);
+
+        var truncation = ExtractAndEncode(useUnsafeEncoder, document.RootElement);
 
         truncation.Truncated.Should().BeFalse();
     }
