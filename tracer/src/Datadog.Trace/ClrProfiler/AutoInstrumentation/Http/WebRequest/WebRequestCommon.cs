@@ -47,18 +47,9 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
 
                 if (tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(WebRequestCommon.IntegrationId))
                 {
-                    var span = ScopeFactory.CreateInactiveOutboundHttpSpan(
-                        tracer,
-                        request.Method,
-                        request.RequestUri,
-                        WebRequestCommon.IntegrationId,
-                        out _,
-                        traceId: TraceId.Zero,
-                        spanId: 0,
-                        startTime: null,
-                        addToTraceContext: false);
+                    var reservedContext = ScopeFactory.CreateOutboundHttpContext(tracer, request.RequestUri, WebRequestCommon.IntegrationId);
 
-                    if (span?.Context != null)
+                    if (reservedContext is not null)
                     {
                         // Add distributed tracing headers to the HTTP request.
                         // The expected sequence of calls is GetRequestStream -> GetResponse. Headers can't be modified after calling GetRequestStream.
@@ -66,7 +57,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                         // Instead, we generate a spancontext and inject it in the headers. GetResponse will fetch them and create an active scope with the right id.
                         // Additionally, add the request headers to a cache to indicate that distributed tracing headers were
                         // added by us, not the application
-                        var context = new PropagationContext(span.Context, Baggage.Current);
+                        var context = new PropagationContext(reservedContext, Baggage.Current);
                         tracer.TracerManager.SpanContextPropagator.Inject(context, request.Headers.Wrap());
                         HeadersInjectedCache.SetInjectedHeaders(request.Headers);
                         return true;

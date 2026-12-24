@@ -28,16 +28,24 @@ namespace Datadog.Trace.Tests
             spanContext.TraceId.Should().Be(expectedTraceId.Lower);
         }
 
-        [Fact]
-        public void OverrideTraceIdWithParent()
+        [Theory]
+        [InlineData(false, 0UL, 41UL)]
+        [InlineData(false, 40UL, 41UL)]
+        [InlineData(false, 40UL, 0UL)]
+        [InlineData(true, 0UL, 41UL)]
+        [InlineData(true, 40UL, 41UL)]
+        [InlineData(true, 40UL, 0UL)]
+        public void OverrideTraceIdWithParent(bool readOnlyParent, ulong parentTraceIdUpper, ulong parentTraceIdLower)
         {
-            var parentTraceId = (TraceId)41;
+            var parentTraceId = new TraceId(parentTraceIdUpper, parentTraceIdLower);
             const ulong parentSpanId = 42;
 
             var childTraceId = (TraceId)43;
             const ulong childSpanId = 44;
 
-            var parent = new SpanContext(parentTraceId, parentSpanId, samplingPriority: null, serviceName: null, origin: null);
+            ISpanContext parent = readOnlyParent
+                                      ? new ReadOnlySpanContext(parentTraceId, parentSpanId, serviceName: null)
+                                      : new SpanContext(parentTraceId, parentSpanId, samplingPriority: null, serviceName: null, origin: null);
 
             var spanContext = new SpanContext(parent: parent, traceContext: null, serviceName: "service", traceId: childTraceId, spanId: childSpanId);
 
