@@ -15,6 +15,9 @@ using System.Reflection.Emit;
 #if NETFRAMEWORK
 using System.Runtime.Serialization;
 #endif
+#if NETCOREAPP
+using System.Text.Json;
+#endif
 using Datadog.Trace.AppSec.Waf;
 using Datadog.Trace.AppSec.WafEncoding;
 using Datadog.Trace.Logging;
@@ -483,6 +486,19 @@ namespace Datadog.Trace.AppSec
                 return value;
             }
 
+#if NETCOREAPP
+            // [FromBody] object and [FromBody] JsonElement bind the body to a JsonElement, whose content isn't in its properties
+            if (value is JsonElement jsonElement)
+            {
+                return ExtractJsonElement(jsonElement, depth);
+            }
+
+            if (value is JsonDocument jsonDocument)
+            {
+                return ExtractJsonElement(jsonDocument.RootElement, depth);
+            }
+#endif
+
             if (itemType.IsArray || (itemType.IsGenericType && itemType.GetGenericTypeDefinition() == typeof(List<>)))
             {
                 return ExtractListOrArray(value, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat);
@@ -834,6 +850,82 @@ namespace Datadog.Trace.AppSec
                 (enumerator as IDisposable)?.Dispose();
             }
         }
+
+#if NETCOREAPP
+        private static object? ExtractJsonElement(JsonElement element, int depth)
+            => element.ValueKind switch
+            {
+                JsonValueKind.Object => ExtractJsonObject(element, depth),
+                JsonValueKind.Array => ExtractJsonArray(element, depth),
+                JsonValueKind.String => element.GetString(),
+                JsonValueKind.Number => ExtractJsonNumber(element),
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => null,
+            };
+
+        private static object ExtractJsonNumber(JsonElement element)
+        {
+            if (element.TryGetInt64(out var signed))
+            {
+                return signed;
+            }
+
+            if (element.TryGetUInt64(out var unsigned))
+            {
+                return unsigned;
+            }
+
+            return element.GetDouble();
+        }
+
+        private static object ExtractJsonObject(JsonElement element, int depth)
+        {
+            depth++;
+            if (depth >= WafConstants.MaxContainerDepth)
+            {
+                return EmptyDictionary;
+            }
+
+            // counting the properties only walks the parsed document, unlike a customer collection
+            var count = 0;
+            foreach (var unused in element.EnumerateObject())
+            {
+                count++;
+            }
+
+            var items = CreateDictionary(count);
+            var enumerator = element.EnumerateObject();
+            var read = 0;
+            while (items.Count < WafConstants.MaxContainerSize && enumerator.MoveNext())
+            {
+                read++;
+                var property = enumerator.Current;
+                items[property.Name] = ExtractJsonElement(property.Value, depth);
+            }
+
+            return CompleteDictionary(items, enumerator, count, read);
+        }
+
+        private static List<object?> ExtractJsonArray(JsonElement element, int depth)
+        {
+            depth++;
+            if (depth >= WafConstants.MaxContainerDepth)
+            {
+                return [];
+            }
+
+            var count = element.GetArrayLength();
+            var items = CreateList(count);
+            var enumerator = element.EnumerateArray();
+            while (items.Count < WafConstants.MaxContainerSize && enumerator.MoveNext())
+            {
+                items.Add(ExtractJsonElement(enumerator.Current, depth));
+            }
+
+            return CompleteList(items, enumerator, count, items.Count);
+        }
+#endif
 
         private static int? GetCount(object value)
         {
