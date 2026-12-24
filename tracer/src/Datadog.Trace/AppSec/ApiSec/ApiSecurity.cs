@@ -67,8 +67,6 @@ internal sealed class ApiSecurity
             {
                 var httpMethod = localRootSpan.GetHttpMethod();
                 var statusCode = transport.StatusCode;
-                var routeValues = transport.RouteData;
-
                 statusCode ??= localRootSpan.GetHttpStatusCode();
                 if (httpMethod == null || statusCode == null)
                 {
@@ -88,6 +86,7 @@ internal sealed class ApiSecurity
                     return statusCode != 404 && !blocked ? SamplingDecision.MissingRoute : SamplingDecision.Skip;
                 }
 
+                var routeValues = transport.RouteData;
                 if (routeValues != null)
                 {
                     foreach (var routeValue in routeValues)

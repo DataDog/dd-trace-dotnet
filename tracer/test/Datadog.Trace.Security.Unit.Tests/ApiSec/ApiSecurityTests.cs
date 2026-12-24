@@ -76,7 +76,7 @@ public class ApiSecurityTests
 
         if (enable && lastCall && (!apmTracingEnabled || SamplingPriorityValues.IsKeep(samplingPriority)))
         {
-            transport.VerifyGet(t => t.RouteData, Times.AtLeastOnce);
+            transport.VerifyGet(t => t.RouteData, route is null ? Times.Never() : Times.AtLeastOnce());
             transport.VerifyGet(t => t.StatusCode, Times.AtLeastOnce);
         }
         else
@@ -99,6 +99,8 @@ public class ApiSecurityTests
         var tc = new TraceContext(tracer, new TraceTagCollection());
         tc.SetSamplingPriority(SamplingPriorityValues.AutoKeep);
         var span = new Span(new SpanContext(SpanContext.None, tc, "Test"), DateTimeOffset.Now);
+        span.SetTag(Tags.HttpRoute, "route");
+        span.SetTag(Tags.HttpMethod, "GET");
 
         var sample = () => apiSec.ShouldAnalyzeSchema(lastWafCall: true, span, new Dictionary<string, object>(), transport.Object);
 
