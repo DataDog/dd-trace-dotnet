@@ -451,7 +451,6 @@ public class DockerService
     /// <summary>
     /// Creates a tar archive containing only the files needed for the Docker build context.
     /// This avoids sending the entire tracer directory (which would be huge).
-    /// It includes the files alongside the Dockerfile (e.g. entrypoint scripts) and the test app directory.
     /// The Dockerfile COPYs the test app directory into the builder stage, including an
     /// "artifacts" subdirectory containing installer packages (.deb/.rpm). In CI, these
     /// are downloaded separately, so we inject them into the tar at the expected path.
@@ -464,21 +463,6 @@ public class DockerService
             // Add the Dockerfile
             var fullDockerfilePath = contextDir / dockerfilePath;
             tarWriter.WriteEntry(fullDockerfilePath, dockerfilePath.Replace('\\', '/'));
-
-            // Add the other files in the Dockerfile's directory, so that the Dockerfile can COPY helper scripts (e.g. an entrypoint)
-            var dockerfileDirRelPath = Path.GetDirectoryName(dockerfilePath)?.Replace('\\', '/');
-            if (!string.IsNullOrEmpty(dockerfileDirRelPath))
-            {
-                var dockerfileName = Path.GetFileName(dockerfilePath);
-                foreach (var filePath in Directory.EnumerateFiles(fullDockerfilePath.Parent, "*", SearchOption.TopDirectoryOnly))
-                {
-                    var fileName = Path.GetFileName(filePath);
-                    if (fileName != dockerfileName)
-                    {
-                        tarWriter.WriteEntry(filePath, $"{dockerfileDirRelPath}/{fileName}");
-                    }
-                }
-            }
 
             // Add the test application directory (referenced by COPY in the Dockerfile)
             var testAppRelPath = "test/test-applications/regression/AspNetCoreSmokeTest";

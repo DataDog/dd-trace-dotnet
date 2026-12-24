@@ -71,10 +71,77 @@ RUN $webConfigPath = 'C:\app\web.config'; \
     $aspNetCore.SetAttribute('stdoutLogFile', 'C:\logs\stdout'); \
     $webConfig.Save($webConfigPath)
 
-# Copy the entrypoint script, which runs ServiceMonitor, then the fleet installer, then sends a request to the app.
-# See the script for details. The fleet installer command to run is read from install-command.txt
-COPY ./build/_build/docker/smoke.windows.iis.fleet-installer.entrypoint.ps1 /app/entrypoint.ps1
-RUN Set-Content -Path C:\app\install-command.txt -Value $env:INSTALL_COMMAND
+# We override the normal service monitor entrypoint, because we want the container to shut down after the request is sent
+# This is all way more convoluted than it feels like it should be, but it's the only way I could find to get things to work as required
+# Service monitor copies ambient environment variables to the app pool. However, it doesn't have very much error tracking
+# - if an app pool defines an environment variable that is also _globally_ defined, service monitor will crash
+# - consequently we run the fleet installer command _after_ service monitor has run,
+# Rather than relying on timing, the script waits (with a deadline) until service monitor has added its variables to the
+# app pool and W3SVC is running, and checks the fleet installer's variables are on the app pool before starting it.
+# If anything goes wrong (including any response other than the expected 404), it prints diagnostics and exits with 1,
+# instead of hanging until the smoke test runner times out.
+# Note that double quotes must be escaped as \" and single quotes doubled inside each line
+RUN $f = 'C:\app\entrypoint.ps1'; \
+    ('$ErrorActionPreference = \"Stop\"') > $f; \
+    ('$pool = \"AspNetCorePool\"') >> $f; \
+    ('$appHostConfig = \"C:\Windows\System32\inetsrv\config\applicationHost.config\"') >> $f; \
+    ('$completedFile = \"C:\logs\completed.txt\"') >> $f; \
+    ('$requiredVariables = @(\"DD_TRACE_DEBUG\", \"CORECLR_ENABLE_PROFILING\", \"CORECLR_PROFILER\", \"CORECLR_PROFILER_PATH_32\", \"CORECLR_PROFILER_PATH_64\", \"DD_DOTNET_TRACER_HOME\")') >> $f; \
+    ('$startTime = Get-Date') >> $f; \
+    ('function Get-PoolVariableNames {') >> $f; \
+    ('  try { $config = [xml](Get-Content -Path $appHostConfig -Raw) } catch { return $null }') >> $f; \
+    ('  $names = @{}') >> $f; \
+    ('  foreach ($node in $config.SelectNodes(\"/configuration/system.applicationHost/applicationPools/add[@name=''$pool'']/environmentVariables/add\")) { $names[$node.GetAttribute(\"name\")] = $true }') >> $f; \
+    ('  return $names') >> $f; \
+    ('}') >> $f; \
+    ('function Write-Diagnostics {') >> $f; \
+    ('  Write-Host \"=== Diagnostics ===\"') >> $f; \
+    ('  try { Write-Host (\"W3SVC: {0}, WAS: {1}, {2}: {3}\" -f (Get-Service W3SVC).Status, (Get-Service WAS).Status, $pool, (Get-WebAppPoolState -Name $pool).Value) } catch { Write-Host \"Failed to read IIS state: $_\" }') >> $f; \
+    ('  $names = Get-PoolVariableNames') >> $f; \
+    ('  if ($null -ne $names) { Write-Host (\"$pool environment variables: \" + (($names.Keys | Sort-Object) -join \", \")) }') >> $f; \
+    ('  foreach ($log in @(\"Application\", \"System\")) {') >> $f; \
+    ('    Write-Host \"--- IIS, ASP.NET Core Module, and .NET Runtime events from the $log event log ---\"') >> $f; \
+    ('    try { Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $startTime.AddMinutes(-1) } -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match \"AspNetCore|WAS|W3SVC|\.NET Runtime\" } | Sort-Object TimeCreated | ForEach-Object { Write-Host (\"[{0:O}] {1} ({2}): {3}\" -f $_.TimeCreated, $_.ProviderName, $_.Id, $_.Message) } } catch { Write-Host \"Failed to read the $log event log: $_\" }') >> $f; \
+    ('  }') >> $f; \
+    ('  Get-ChildItem -Path C:\logs -Filter \"stdout*\" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host \"--- $($_.Name) ---\"; Get-Content -Path $_.FullName | ForEach-Object { Write-Host $_ } }') >> $f; \
+    ('}') >> $f; \
+    ('trap { Write-Host \"ERROR: $_\"; Write-Host $_.InvocationInfo.PositionMessage; Write-Diagnostics; exit 1 }') >> $f; \
+    ('if (Test-Path $completedFile) { Remove-Item $completedFile }') >> $f; \
+    ('Write-Host \"Running servicemonitor to copy variables\"') >> $f; \
+    ('$serviceMonitor = Start-Process -NoNewWindow -PassThru -FilePath \"c:/ServiceMonitor.exe\" -ArgumentList @(\"w3svc\", $pool)') >> $f; \
+    ('$null = $serviceMonitor.Handle') >> $f; \
+    ('Write-Host \"Waiting for ServiceMonitor to configure $pool and start W3SVC\"') >> $f; \
+    ('$deadline = (Get-Date).AddMinutes(2)') >> $f; \
+    ('while ($true) {') >> $f; \
+    ('  if ($serviceMonitor.HasExited) { throw \"ServiceMonitor exited unexpectedly with exit code $($serviceMonitor.ExitCode)\" }') >> $f; \
+    ('  $names = Get-PoolVariableNames') >> $f; \
+    ('  if ($null -ne $names -and $names.ContainsKey(\"DD_TRACE_DEBUG\") -and (Get-Service W3SVC).Status -eq \"Running\") { break }') >> $f; \
+    ('  if ((Get-Date) -gt $deadline) { throw \"Timed out waiting for ServiceMonitor to configure $pool and start W3SVC\" }') >> $f; \
+    ('  Start-Sleep -Milliseconds 500') >> $f; \
+    ('}') >> $f; \
+    ('Write-Host \"Enabling instrumentation\"') >> $f; \
+    ('$ErrorActionPreference = \"Continue\"') >> $f; \
+    ('c:\install\Datadog.FleetInstaller.exe ' + $env:INSTALL_COMMAND + ' --home-path c:\monitoring-home') >> $f; \
+    ('$fleetInstallerExitCode = $LASTEXITCODE') >> $f; \
+    ('$ErrorActionPreference = \"Stop\"') >> $f; \
+    ('if ($fleetInstallerExitCode -ne 0) { throw \"Fleet installer failed with exit code $fleetInstallerExitCode\" }') >> $f; \
+    ('$names = Get-PoolVariableNames') >> $f; \
+    ('$missing = @($requiredVariables | Where-Object { $null -eq $names -or -not $names.ContainsKey($_) })') >> $f; \
+    ('if ($missing.Count -gt 0) { throw (\"Environment variables missing from $pool after running the fleet installer: \" + ($missing -join \", \")) }') >> $f; \
+    ('Write-Host \"Starting AspNetCorePool app pool\"') >> $f; \
+    ('Start-WebAppPool -Name $pool -PassThru') >> $f; \
+    ('Write-Host \"Making 404 request\"') >> $f; \
+    ('$statusCode = 0') >> $f; \
+    ('try { $statusCode = [int](Invoke-WebRequest -Uri http://localhost:5000 -UseBasicParsing -TimeoutSec 120 -Headers @{ \"User-Agent\" = \"FleetInstallerTester/1.0\" }).StatusCode }') >> $f; \
+    ('catch { if ($null -eq $_.Exception.Response) { throw \"Request failed without a response: $($_.Exception.Message)\" }; $statusCode = [int]$_.Exception.Response.StatusCode; if ($statusCode -ne 404) { Write-Host $_.ErrorDetails.Message } }') >> $f; \
+    ('if ($statusCode -ne 404) { throw \"Expected a 404 response, but got $statusCode\" }') >> $f; \
+    ('Write-Host \"Waiting for app shutdown\"') >> $f; \
+    ('$deadline = (Get-Date).AddMinutes(5)') >> $f; \
+    ('while (-not (Test-Path $completedFile)) { if ((Get-Date) -gt $deadline) { throw \"Timed out waiting for the app to write $completedFile\" }; Start-Sleep -Seconds 1 }') >> $f; \
+    ('Write-Host \"Stopping pool\"') >> $f; \
+    ('try { Stop-WebAppPool -Name $pool -PassThru } catch { Write-Host \"Failed to stop $pool : $_\" }') >> $f; \
+    ('Write-Host \"Shutting down\"') >> $f; \
+    ('exit 0') >> $f;
 
 # Set the script as the entrypoint
 ENTRYPOINT ["powershell", "-File", "C:\\app\\entrypoint.ps1"]
