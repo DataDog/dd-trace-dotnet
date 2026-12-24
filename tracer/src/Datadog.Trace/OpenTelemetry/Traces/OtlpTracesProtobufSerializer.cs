@@ -294,18 +294,18 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
         return writePosition;
     }
 
-    private static int WriteSpanStatus(byte[] bytes, int writePosition, int statusCode, string? message)
+    private static int WriteSpanStatus(byte[] bytes, int writePosition, Status status)
     {
         writePosition = ProtobufSerializer.WriteTag(bytes, writePosition, Span_Status, ProtobufWireType.LEN);
         int lengthPos = writePosition;
         writePosition += ReserveSizeForLength;
 
-        if (!StringUtil.IsNullOrEmpty(message))
+        if (!StringUtil.IsNullOrEmpty(status.Description))
         {
-            writePosition = ProtobufSerializer.WriteStringWithTag(bytes, writePosition, Status_Message, message);
+            writePosition = ProtobufSerializer.WriteStringWithTag(bytes, writePosition, Status_Message, status.Description);
         }
 
-        writePosition = ProtobufSerializer.WriteEnumWithTag(bytes, writePosition, Status_Code, statusCode);
+        writePosition = ProtobufSerializer.WriteEnumWithTag(bytes, writePosition, Status_Code, (int)status.StatusCode);
 
         ProtobufSerializer.WriteReservedLength(bytes, lengthPos, writePosition - (lengthPos + ReserveSizeForLength));
         return writePosition;
@@ -542,15 +542,10 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
         }
 
         // status (field 15)
-        int? statusCode = spanModel.Span.GetTag("otel.status_code") switch
+        var status = spanModel.Span.Status;
+        if (status.StatusCode != StatusCode.Unset)
         {
-            "STATUS_CODE_OK" => StatusCode_Ok,
-            "STATUS_CODE_ERROR" => StatusCode_Error,
-            _ => spanModel.Span.Error ? StatusCode_Error : null,
-        };
-        if (statusCode is not null)
-        {
-            writePosition = WriteSpanStatus(bytes, writePosition, statusCode.Value, spanModel.Span.GetTag(Tags.ErrorMsg));
+            writePosition = WriteSpanStatus(bytes, writePosition, status);
         }
 
         // flags (field 16, fixed32) — only when sampling priority is known.
