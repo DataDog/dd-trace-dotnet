@@ -414,6 +414,76 @@ sign-nuget-packages:
     CI_IDENTITIES_GITLAB_ID_TOKEN:
       aud: ci-identities
 
+scan-virustotal:
+  stage: publish-artifacts
+  # Each package upload is ~5 requests; polls are deliberately slow to conserve the small daily quota.
+  # Worst case is ~10 minutes per new file (8 one-minute polls plus request pacing), on top of building _build.
+  timeout: 1h30m
+  tags: ["windows-v2:2022"]
+  rules:
+    - if: $DEPLOY_TO_REL_ENV == "true"
+      when: never
+    - if: $CI_COMMIT_TAG
+      when: never
+    - if: $DOTNET_PACKAGE_VERSION
+      when: never
+    # The VirusTotal API key is stored in Vault at kv/ci/datadog/dd-trace-dotnet/trusted-jobs/virustotal,
+    # which only "trusted" CI jobs (i.e. pipelines on master) can read
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      when: on_success
+  needs:
+    - job: build
+      artifacts: true # artifacts-out/<arch>/en-us/*.msi
+    - job: sign-nuget-packages
+      artifacts: true # signed-out/nuget/*.nupkg (dd-trace, Datadog.Trace.Bundle, Datadog.AzureFunctions)
+  hooks:
+    pre_get_sources_script:
+      - git config --system core.longpaths true
+  script:
+    - |
+      $hash = & tracer/build/_build/docker/gitlab/compute-image-hash.ps1
+      if ($LASTEXITCODE -ne 0 -or $hash -notmatch '^[0-9a-f]{12}$') {
+        throw "compute-image-hash.ps1 did not produce a valid hash (exit=$LASTEXITCODE, output='$hash')"
+      }
+      $env:WINDOWS_BUILD_IMAGE = "${env:WINDOWS_BUILD_IMAGE_BASE}:${hash}"
+    - |
+      $scanDir = "build-out\$env:CI_JOB_ID\virustotal-scan"
+      New-Item -ItemType Directory -Force -Path $scanDir | Out-Null
+      Copy-Item signed-out\nuget\*.nupkg $scanDir -Force
+      Get-ChildItem artifacts-out -Recurse -Filter *.msi | Copy-Item -Destination $scanDir -Force
+      Get-ChildItem $scanDir
+    - |
+      docker run --rm `
+        -v "$(Get-Location):c:\mnt" `
+        -e CI_JOB_ID=$env:CI_JOB_ID `
+        -e WINDOWS_BUILDER=true `
+        -e AWS_NETWORKING=true `
+        -e CI_IDENTITIES_GITLAB_ID_TOKEN `
+        -e CI_PROJECT_NAME `
+        -e CI_JOB_NAME_SLUG `
+        $env:WINDOWS_BUILD_IMAGE `
+        ScanVirusTotal
+      $scanExitCode = $LASTEXITCODE
+
+      # Copy the report out before failing, so the results are always uploaded
+      $report = "build-out\$env:CI_JOB_ID\virustotal\vt-junit.xml"
+      if (Test-Path $report) { Copy-Item $report vt-junit.xml -Force }
+      remove-item -recurse -force "build-out\$env:CI_JOB_ID"
+
+      if ($scanExitCode -ne 0) {
+        throw "VirusTotal scan container exited with code $scanExitCode"
+      }
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    reports:
+      junit: vt-junit.xml
+    paths:
+      - vt-junit.xml
+  id_tokens:
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+
 download-single-step-artifacts:
   stage: package
   image: registry.ddbuild.io/images/ci/images:1.2.6
