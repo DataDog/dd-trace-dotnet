@@ -109,6 +109,8 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         internal virtual string DebuggerProduct => DebuggerTags.DebuggerProduct.DI;
 
+        internal virtual bool CapturesWhileMethodRuns => true;
+
         internal string SnapshotId
         {
             get
@@ -570,11 +572,13 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             if (info.IsAsyncCapture())
             {
-                DebuggerSnapshotSerializer.SerializeStaticFields(info.AsyncCaptureInfo.KickoffInvocationTargetType, JsonWriter, _limitInfo, ref _incompleteReasons);
+                // A continuation after an await can run while another thread is still in the type initializer.
+                DebuggerSnapshotSerializer.SerializeStaticFields(info.AsyncCaptureInfo.KickoffInvocationTargetType, initializedType: null, JsonWriter, _limitInfo, ref _incompleteReasons);
             }
             else
             {
-                DebuggerSnapshotSerializer.SerializeStaticFields(info.InvocationTargetType, JsonWriter, _limitInfo, ref _incompleteReasons);
+                var initializedType = CapturesWhileMethodRuns ? StaticMemberSafety.GetInitializedDeclaringType(info.Method) : null;
+                DebuggerSnapshotSerializer.SerializeStaticFields(info.InvocationTargetType, initializedType, JsonWriter, _limitInfo, ref _incompleteReasons);
             }
         }
 
