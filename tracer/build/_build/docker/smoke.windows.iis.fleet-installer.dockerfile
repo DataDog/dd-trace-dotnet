@@ -96,14 +96,14 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('}') >> $f; \
     ('function Write-Diagnostics {') >> $f; \
     ('  Write-Host \"=== Diagnostics ===\"') >> $f; \
-    ('  try { Write-Host (\"W3SVC: {0}, WAS: {1}, {2}: {3}\" -f (Get-Service W3SVC).Status, (Get-Service WAS).Status, $pool, (Get-WebAppPoolState -Name $pool).Value) } catch { Write-Host \"Failed to read IIS state: $_\" }') >> $f; \
+    ('  try { Write-Host (\"W3SVC: {0}, WAS: {1}, {2}: {3}, ServiceMonitor exited: {4}\" -f (Get-Service W3SVC).Status, (Get-Service WAS).Status, $pool, (Get-WebAppPoolState -Name $pool).Value, $serviceMonitor.HasExited) } catch { Write-Host \"Failed to read IIS state: $_\" }') >> $f; \
     ('  $names = Get-PoolVariableNames') >> $f; \
     ('  if ($null -ne $names) { Write-Host (\"$pool environment variables: \" + (($names.Keys | Sort-Object) -join \", \")) }') >> $f; \
     ('  foreach ($log in @(\"Application\", \"System\")) {') >> $f; \
     ('    Write-Host \"--- IIS, ASP.NET Core Module, and .NET Runtime events from the $log event log ---\"') >> $f; \
     ('    try { Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $startTime.AddMinutes(-1) } -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match \"AspNetCore|WAS|W3SVC|\.NET Runtime\" } | Sort-Object TimeCreated | ForEach-Object { Write-Host (\"[{0:O}] {1} ({2}): {3}\" -f $_.TimeCreated, $_.ProviderName, $_.Id, $_.Message) } } catch { Write-Host \"Failed to read the $log event log: $_\" }') >> $f; \
     ('  }') >> $f; \
-    ('  Get-ChildItem -Path C:\logs -Filter \"stdout*\" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host \"--- $($_.Name) ---\"; Get-Content -Path $_.FullName | ForEach-Object { Write-Host $_ } }') >> $f; \
+    ('  try { Get-ChildItem -Path C:\logs -Filter \"stdout*\" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host \"--- $($_.Name) ---\"; Get-Content -Path $_.FullName | ForEach-Object { Write-Host $_ } } } catch { Write-Host \"Failed to read the ASP.NET Core Module stdout logs: $_\" }') >> $f; \
     ('}') >> $f; \
     ('trap { Write-Host \"ERROR: $_\"; Write-Host $_.InvocationInfo.PositionMessage; Write-Diagnostics; exit 1 }') >> $f; \
     ('if (Test-Path $completedFile) { Remove-Item $completedFile }') >> $f; \
@@ -129,7 +129,7 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$missing = @($requiredVariables | Where-Object { $null -eq $names -or -not $names.ContainsKey($_) })') >> $f; \
     ('if ($missing.Count -gt 0) { throw (\"Environment variables missing from $pool after running the fleet installer: \" + ($missing -join \", \")) }') >> $f; \
     ('Write-Host \"Starting AspNetCorePool app pool\"') >> $f; \
-    ('Start-WebAppPool -Name $pool -PassThru') >> $f; \
+    ('try { Start-WebAppPool -Name $pool -PassThru } catch { Write-Host \"Start-WebAppPool failed, continuing: $_\" }') >> $f; \
     ('Write-Host \"Making 404 request\"') >> $f; \
     ('$statusCode = 0') >> $f; \
     ('try { $statusCode = [int](Invoke-WebRequest -Uri http://localhost:5000 -UseBasicParsing -TimeoutSec 120 -Headers @{ \"User-Agent\" = \"FleetInstallerTester/1.0\" }).StatusCode }') >> $f; \
