@@ -16,6 +16,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Serialization;
 #endif
 #if NETCOREAPP
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 #endif
@@ -52,6 +53,53 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
         truncation.ContainerSize.Should().Be(300);
         truncation.Reason.Should().Be(MetricTags.TruncationReason.ListOrMapTooLarge);
     }
+
+#if NETCOREAPP
+    // the body of the system-tests Test_Truncation
+    [SkippableTheory]
+    [CombinatorialData]
+    public void GivenAJsonBodyLargerThanTheLimits_WhenExtractedAndEncoded_ThenEveryTruncationIsRecorded(bool useUnsafeEncoder)
+    {
+        var json = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            { "deepObject", MakeNestedMap(25) },
+            { "longValue", new string('a', 5000) },
+            { "largeObject", Enumerable.Range(0, 300).ToDictionary(i => $"key{i}", i => (object)$"value{i}") },
+            { "largeArray", Enumerable.Range(0, 400).ToList() },
+        });
+
+        var truncation = ExtractAndEncode(useUnsafeEncoder, JsonSerializer.Deserialize<JsonElement>(json));
+
+        truncation.StringLength.Should().Be(5000);
+        truncation.ContainerSize.Should().Be(400);
+        truncation.ContainerDepth.Should().BeGreaterThan(0);
+    }
+
+    [SkippableTheory]
+    [CombinatorialData]
+    public void GivenAJsonObjectLargerThanTheLimit_WhenExtractedAndEncoded_ThenItsOriginalSizeIsRecorded(bool useUnsafeEncoder)
+    {
+        var json = JsonSerializer.Serialize(Enumerable.Range(0, 300).ToDictionary(i => $"key{i}", i => $"value{i}"));
+
+        var truncation = ExtractAndEncode(useUnsafeEncoder, JsonSerializer.Deserialize<JsonElement>(json));
+
+        truncation.ContainerSize.Should().Be(300);
+        truncation.Reason.Should().Be(MetricTags.TruncationReason.ListOrMapTooLarge);
+    }
+
+    [SkippableTheory]
+    [CombinatorialData]
+    public void GivenAJsonObjectOverTheLimitWhoseNamesRepeatUnderIt_WhenExtractedAndEncoded_ThenNothingIsRecorded(bool useUnsafeEncoder)
+    {
+        var json = "{" + string.Join(",", Enumerable.Range(0, 300).Select(i => $"\"key{i % 100}\":{i}")) + "}";
+
+        using var document = JsonDocument.Parse(json);
+
+        var truncation = ExtractAndEncode(useUnsafeEncoder, document.RootElement);
+
+        truncation.Truncated.Should().BeFalse();
+    }
+#endif
 
     [SkippableTheory]
     [CombinatorialData]
