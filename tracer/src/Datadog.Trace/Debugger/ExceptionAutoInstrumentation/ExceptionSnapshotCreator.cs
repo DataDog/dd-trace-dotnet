@@ -10,15 +10,19 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 {
     internal sealed class ExceptionSnapshotCreator : IDebuggerSnapshotCreator
     {
-        public ExceptionSnapshotCreator(ExceptionProbeProcessor[] processors, string probeId)
+        public ExceptionSnapshotCreator(ExceptionProbeProcessor[] processors, string probeId, ShadowStackTree shadowStack)
         {
             Processors = processors;
             ProbeId = probeId;
+            ShadowStack = shadowStack;
         }
 
         public string ProbeId { get; }
 
         public ExceptionProbeProcessor[] Processors { get; }
+
+        // The tree the method entered on; its exit is recorded there too.
+        public ShadowStackTree ShadowStack { get; }
 
         public int EnterHash { get; set; }
 

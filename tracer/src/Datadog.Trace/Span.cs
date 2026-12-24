@@ -503,7 +503,7 @@ namespace Datadog.Trace
             {
                 if (IsRootSpan)
                 {
-                    DebuggerManager.Instance.ExceptionReplay?.EndRequest();
+                    Context.TraceContext.EndExceptionReplayRequest();
                 }
 
                 Duration = duration;
@@ -555,11 +555,6 @@ namespace Datadog.Trace
         internal void SetDuration(TimeSpan duration)
         {
             Duration = duration;
-        }
-
-        internal void MarkSpanForExceptionReplay()
-        {
-            DebuggerManager.Instance.ExceptionReplay?.BeginRequest();
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

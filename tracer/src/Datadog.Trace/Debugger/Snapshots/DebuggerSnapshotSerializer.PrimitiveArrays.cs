@@ -172,6 +172,7 @@ namespace Datadog.Trace.Debugger.Snapshots
 
             var elementTypeName = typeof(T).Name;
             var count = Math.Min(array.Length, limitInfo.MaxCollectionSize);
+            var arrayDepth = jsonWriter.Top;
             try
             {
                 while (enumeratedItemCount < count)
@@ -193,16 +194,18 @@ namespace Datadog.Trace.Debugger.Snapshots
                     jsonWriter.WriteEndObject();
                 }
             }
+            catch (OperationCanceledException)
+            {
+                // Like a canceled element in the generic loop: a null value and the timeout reason on the element, then stop.
+                CloseOpenContainers(jsonWriter, arrayDepth + 1);
+                WriteNotCapturedReason(jsonWriter, NotCapturedReason.timeout, ref incompleteReasons);
+                CloseOpenContainers(jsonWriter, arrayDepth);
+                stoppedByTimeout = cts.IsCancellationRequested;
+            }
             catch (Exception e)
             {
                 // Like a failed element in the generic loop: stop, and let the caller still write the reason.
-                // For an OperationCanceledException the generic path reports Timeout and RuntimeError and writes a null value.
                 Log.Error<string, int, int>(e, "Error serializing {ElementType} array element {Index} Depth={CurrentDepth}", elementTypeName, enumeratedItemCount - 1, currentDepth);
-                if (e is OperationCanceledException)
-                {
-                    DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Timeout);
-                }
-
                 DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.RuntimeError);
                 stoppedByTimeout = cts.IsCancellationRequested;
             }
