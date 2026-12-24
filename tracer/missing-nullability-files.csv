@@ -334,13 +334,6 @@ src/Datadog.Trace/ClrProfiler/AutoInstrumentation/AdoNet/CommandExecuteScalarInt
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/AdoNet/CommandExecuteScalarWithBehaviorIntegration.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/AdoNet/DbType.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/AdoNet/IAdoNetClientData.cs
-src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/AerospikeCommon.cs
-src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/AsyncCommandIntegration.cs
-src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/HasKey.cs
-src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/HasKeys.cs
-src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/HasStatement.cs
-src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/Statement.cs
-src/Datadog.Trace/ClrProfiler/AutoInstrumentation/Aerospike/SyncCommandIntegration.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/AspNet/ApiController_ExecuteAsync_Integration.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/AspNet/AspNetMvcIntegration.cs
 src/Datadog.Trace/ClrProfiler/AutoInstrumentation/AspNet/AspNetWebApi2Integration.cs
