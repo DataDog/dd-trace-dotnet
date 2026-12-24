@@ -78,6 +78,10 @@ RUN $webConfigPath = 'C:\app\web.config'; \
 # - consequently we run the fleet installer command _after_ service monitor has run,
 # The script waits (with a deadline) until service monitor has copied DD_TRACE_DEBUG (set by the ENV above) to the
 # app pool and W3SVC is running, before running the fleet installer and starting the app pool.
+# IIS applies applicationHost.config changes asynchronously, so the app pool's first worker process can start before IIS
+# has picked up the fleet installer's changes, and the app then fails to start with a 500.30. If that happens, the script
+# restarts only the app pool's worker processes (IIS itself keeps running, because the fleet installer shouldn't need an
+# IIS restart) and retries the request once.
 # If anything goes wrong (including any response other than the expected 404), it prints diagnostics and exits with 1,
 # instead of hanging until the smoke test runner times out.
 # Some non-obvious parts of the script:
@@ -85,7 +89,7 @@ RUN $webConfigPath = 'C:\app\web.config'; \
 # - $serviceMonitor.Handle is read so that its ExitCode is still available after ServiceMonitor exits
 # - $ErrorActionPreference is relaxed around the fleet installer, because it writes errors to stderr for attempts that
 #   it then retries. We check its exit code instead
-# - Start-WebAppPool errors are only logged, because the 404 request decides whether the app started
+# - Start-WebAppPool and Stop-WebAppPool errors are only logged, because the 404 request decides whether the app started
 # Note that double quotes must be escaped as \" and single quotes doubled inside each line
 RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$ErrorActionPreference = \"Stop\"') > $f; \
@@ -110,6 +114,15 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('  }') >> $f; \
     ('  try { Get-ChildItem -Path C:\logs -Filter \"stdout*\" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host \"--- $($_.Name) ---\"; Get-Content -Path $_.FullName | ForEach-Object { Write-Host $_ } } } catch { Write-Host \"Failed to read the ASP.NET Core Module stdout logs: $_\" }') >> $f; \
     ('}') >> $f; \
+    ('function Start-Pool {') >> $f; \
+    ('  Write-Host \"Starting $pool app pool\"') >> $f; \
+    ('  try { Start-WebAppPool -Name $pool -PassThru } catch { Write-Host \"Start-WebAppPool failed, continuing: $_\" }') >> $f; \
+    ('}') >> $f; \
+    ('function Send-Request {') >> $f; \
+    ('  Write-Host \"Making 404 request\"') >> $f; \
+    ('  try { return [int](Invoke-WebRequest -Uri http://localhost:5000 -UseBasicParsing -TimeoutSec 120 -Headers @{ \"User-Agent\" = \"FleetInstallerTester/1.0\" }).StatusCode }') >> $f; \
+    ('  catch { if ($null -eq $_.Exception.Response) { throw \"Request failed without a response: $($_.Exception.Message)\" }; $script:responseBody = [string]$_.ErrorDetails.Message; return [int]$_.Exception.Response.StatusCode }') >> $f; \
+    ('}') >> $f; \
     ('trap { Write-Host \"ERROR: $_\"; Write-Host $_.InvocationInfo.PositionMessage; Write-Diagnostics; exit 1 }') >> $f; \
     ('if (Test-Path $completedFile) { Remove-Item $completedFile }') >> $f; \
     ('Write-Host \"Running servicemonitor to copy variables\"') >> $f; \
@@ -130,13 +143,19 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('$fleetInstallerExitCode = $LASTEXITCODE') >> $f; \
     ('$ErrorActionPreference = \"Stop\"') >> $f; \
     ('if ($fleetInstallerExitCode -ne 0) { throw \"Fleet installer failed with exit code $fleetInstallerExitCode\" }') >> $f; \
-    ('Write-Host \"Starting $pool app pool\"') >> $f; \
-    ('try { Start-WebAppPool -Name $pool -PassThru } catch { Write-Host \"Start-WebAppPool failed, continuing: $_\" }') >> $f; \
-    ('Write-Host \"Making 404 request\"') >> $f; \
-    ('$statusCode = 0') >> $f; \
-    ('try { $statusCode = [int](Invoke-WebRequest -Uri http://localhost:5000 -UseBasicParsing -TimeoutSec 120 -Headers @{ \"User-Agent\" = \"FleetInstallerTester/1.0\" }).StatusCode }') >> $f; \
-    ('catch { if ($null -eq $_.Exception.Response) { throw \"Request failed without a response: $($_.Exception.Message)\" }; $statusCode = [int]$_.Exception.Response.StatusCode; if ($statusCode -ne 404) { Write-Host $_.ErrorDetails.Message } }') >> $f; \
-    ('if ($statusCode -ne 404) { throw \"Expected a 404 response, but got $statusCode\" }') >> $f; \
+    ('$responseBody = \"\"') >> $f; \
+    ('Start-Pool') >> $f; \
+    ('$statusCode = Send-Request') >> $f; \
+    ('if ($statusCode -eq 500 -and $responseBody -match \"500\.30\") {') >> $f; \
+    ('  Write-Host \"Got a 500.30 response, so the app failed to start. The worker process may have started before IIS applied the fleet installer changes, so restarting the $pool worker processes and retrying once\"') >> $f; \
+    ('  try { Stop-WebAppPool -Name $pool } catch { Write-Host \"Stop-WebAppPool failed, continuing: $_\" }') >> $f; \
+    ('  $deadline = (Get-Date).AddMinutes(2)') >> $f; \
+    ('  while ((Get-WebAppPoolState -Name $pool).Value -ne \"Stopped\") { if ((Get-Date) -gt $deadline) { throw \"Timed out waiting for $pool to stop\" }; Start-Sleep -Milliseconds 500 }') >> $f; \
+    ('  $responseBody = \"\"') >> $f; \
+    ('  Start-Pool') >> $f; \
+    ('  $statusCode = Send-Request') >> $f; \
+    ('}') >> $f; \
+    ('if ($statusCode -ne 404) { Write-Host $responseBody; throw \"Expected a 404 response, but got $statusCode\" }') >> $f; \
     ('Write-Host \"Waiting for app shutdown\"') >> $f; \
     ('$deadline = (Get-Date).AddMinutes(5)') >> $f; \
     ('while (-not (Test-Path $completedFile)) { if ((Get-Date) -gt $deadline) { throw \"Timed out waiting for the app to write $completedFile\" }; Start-Sleep -Seconds 1 }') >> $f; \
