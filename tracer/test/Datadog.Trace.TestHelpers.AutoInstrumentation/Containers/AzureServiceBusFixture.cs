@@ -68,7 +68,9 @@ public class AzureServiceBusFixture : ContainerFixture
                                  .WithPortBinding(ServiceBusHealthPort, true)
                                  .WithWaitStrategy(
                                       Wait.ForUnixContainer()
-                                          .AddCustomWaitStrategy(new HealthEndpointWaitStrategy(ServiceBusHealthPort)))
+                                          .AddCustomWaitStrategy(
+                                               new HealthEndpointWaitStrategy(ServiceBusHealthPort),
+                                               strategy => strategy.WithTimeout(TimeSpan.FromMinutes(5))))
                                  .Build();
 
         registerResource("network", network);

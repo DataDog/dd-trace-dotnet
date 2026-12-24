@@ -62,7 +62,9 @@ public class AzureEventHubsFixture : AzuriteFixture
                                 .WithPortBinding(EventHubsHealthPort, true)
                                 .WithWaitStrategy(
                                      Wait.ForUnixContainer()
-                                         .AddCustomWaitStrategy(new HealthEndpointWaitStrategy(EventHubsHealthPort)))
+                                         .AddCustomWaitStrategy(
+                                              new HealthEndpointWaitStrategy(EventHubsHealthPort),
+                                              strategy => strategy.WithTimeout(TimeSpan.FromMinutes(5))))
                                 .Build();
 
         registerResource("eventhubs", eventHubsContainer);
