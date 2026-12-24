@@ -4,9 +4,9 @@
 
 namespace instrumented_assembly_generator
 {
-CorProfilerInfo::CorProfilerInfo(IUnknown* pICorProfilerInfoUnk)
+CorProfilerInfo::CorProfilerInfo(IUnknown* pICorProfilerInfoUnk) : m_refCount(1)
 {
-    m_pICorProfilerInfoUnk.Attach(pICorProfilerInfoUnk);
+    m_pICorProfilerInfoUnk.Copy(pICorProfilerInfoUnk);
 }
 
 CorProfilerInfo::~CorProfilerInfo()

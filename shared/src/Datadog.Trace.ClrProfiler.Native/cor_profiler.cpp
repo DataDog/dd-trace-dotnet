@@ -407,12 +407,12 @@ namespace datadog::shared::nativeloader
 
         if (instrumented_assembly_generator::IsInstrumentedAssemblyGeneratorEnabled())
         {
-            m_writeToDiskCorProfilerInfo = std::make_shared<instrumented_assembly_generator::CorProfilerInfo>(
-                pICorProfilerInfoUnk);
+            m_writeToDiskCorProfilerInfo.Attach(
+                new instrumented_assembly_generator::CorProfilerInfo(pICorProfilerInfoUnk));
         }
         else
         {
-            m_writeToDiskCorProfilerInfo = nullptr;
+            m_writeToDiskCorProfilerInfo.Reset();
         }
 
         //
@@ -420,9 +420,8 @@ namespace datadog::shared::nativeloader
         //
         if (m_cpProfiler != nullptr)
         {
-            const HRESULT localResult = m_writeToDiskCorProfilerInfo != nullptr
-                                            ? m_cpProfiler->Initialize(m_writeToDiskCorProfilerInfo.get())
-                                            : m_cpProfiler->Initialize(pICorProfilerInfoUnk);
+            // The Continuous Profiler doesn't rewrite IL or metadata, so it doesn't need the disk-writing wrapper
+            const HRESULT localResult = m_cpProfiler->Initialize(pICorProfilerInfoUnk);
 
             if (SUCCEEDED(localResult))
             {
@@ -464,8 +463,8 @@ namespace datadog::shared::nativeloader
         //
         if (m_tracerProfiler != nullptr)
         {
-            const HRESULT localResult = m_writeToDiskCorProfilerInfo != nullptr
-                    ? m_tracerProfiler->Initialize(m_writeToDiskCorProfilerInfo.get())
+            const HRESULT localResult = m_writeToDiskCorProfilerInfo
+                    ? m_tracerProfiler->Initialize(m_writeToDiskCorProfilerInfo.Get())
                                             : m_tracerProfiler->Initialize(pICorProfilerInfoUnk);
             if (SUCCEEDED(localResult))
             {
@@ -507,8 +506,8 @@ namespace datadog::shared::nativeloader
         //
         if (m_customProfiler != nullptr)
         {
-            const HRESULT localResult = m_writeToDiskCorProfilerInfo != nullptr
-                    ? m_customProfiler->Initialize(m_writeToDiskCorProfilerInfo.get())
+            const HRESULT localResult = m_writeToDiskCorProfilerInfo
+                    ? m_customProfiler->Initialize(m_writeToDiskCorProfilerInfo.Get())
                                             : m_customProfiler->Initialize(pICorProfilerInfoUnk);
             if (SUCCEEDED(localResult))
             {
@@ -629,15 +628,15 @@ namespace datadog::shared::nativeloader
     {
         try
         {
-            if (m_writeToDiskCorProfilerInfo != nullptr && SUCCEEDED(hrStatus))
+            if (m_writeToDiskCorProfilerInfo && SUCCEEDED(hrStatus))
             {
                 WCHAR modulePath[MAX_PATH];
                 DWORD nameSize = 0;
                 LPCBYTE baseLoadAddress;
                 AssemblyID assemblyId = 0;
                 DWORD moduleFlags = 0;
-                const auto hr = m_writeToDiskCorProfilerInfo->GetModuleInfo2(moduleId, &baseLoadAddress, MAX_PATH, &nameSize,
-                                                                  modulePath, &assemblyId, &moduleFlags);
+                const auto hr = m_info->GetModuleInfo2(moduleId, &baseLoadAddress, MAX_PATH, &nameSize, modulePath,
+                                                       &assemblyId, &moduleFlags);
 
                 if (FAILED(hr))
                 {
@@ -1058,15 +1057,14 @@ namespace datadog::shared::nativeloader
     HRESULT STDMETHODCALLTYPE CorProfiler::GetReJITParameters(ModuleID moduleId, mdMethodDef methodId,
                                                               ICorProfilerFunctionControl* pFunctionControl)
     {
-        if (m_writeToDiskCorProfilerInfo != nullptr)
+        if (m_writeToDiskCorProfilerInfo)
         {
-            auto instrumentationVerificationFunctionControl =
-                std::make_unique<instrumented_assembly_generator::CorProfilerFunctionControl>(
-                    pFunctionControl, m_writeToDiskCorProfilerInfo, moduleId, methodId);
+            ComPtr<ICorProfilerFunctionControl> instrumentationVerificationFunctionControl;
+            instrumentationVerificationFunctionControl.Attach(
+                new instrumented_assembly_generator::CorProfilerFunctionControl(
+                    pFunctionControl, m_writeToDiskCorProfilerInfo, moduleId, methodId));
 
-            // instrumentationVerificationFunctionControl saved in the target profiler only for GetReJITParameters lifetime,
-            // so we can safely make it std::unique_ptr and pass the raw pointer
-            RunInAllProfilers(GetReJITParameters(moduleId, methodId, instrumentationVerificationFunctionControl.get()));
+            RunInAllProfilers(GetReJITParameters(moduleId, methodId, instrumentationVerificationFunctionControl.Get()));
         }
         else
         {

@@ -72,7 +72,7 @@ The Instrumentation Verification process is divided into three main steps:
     The files in section (i) are written to a folder named **INPUT_OriginalAssemblies** whereas the files in sections (ii) and (iii) are written to a folder named **INPUT_InstrumentationLog.**
 
 
-    The logic of writing this information to disk resides within the Native Loader and is abstracted away inside proxy classes that implement the raw CLR Profiling API interfaces. As a result, the Tracer, Continuous Profiler, or any other client library that the Native Loader may dispatch calls to in the future does not need to know that IL Verification is taking place.
+    The logic of writing this information to disk resides within the Native Loader and is abstracted away inside proxy classes that implement the raw CLR Profiling API interfaces. As a result, the Tracer, or any other client library that rewrites code, does not need to know that IL Verification is taking place. The Continuous Profiler does not rewrite code, so it gets the runtime's own _ICorProfilerInfo_.
 
 
     
