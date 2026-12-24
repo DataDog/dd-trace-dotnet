@@ -159,7 +159,27 @@ public class RaspRunFailureTelemetryTests : WafLibraryRequiredTest
         waf.Dispose();
     }
 
-    private static SecurityCoordinator CreateCoordinator(AppSec.Security security)
+    [Fact]
+    public async Task GivenARecycledContext_WhenARaspRunHappens_ThenNoRaspErrorIsReported()
+    {
+        using var security = new AppSec.Security(waf: CreateWaf(ruleFile: "rasp-rule-set.json").Waf!);
+        var coordinator = CreateCoordinator(security, RecycledHttpContext.Create(RouteDataFailure.ContextDisposed));
+
+        var metrics = await RecordAsync(() => coordinator.RunWaf(VulnerableArgs, runWithEphemeral: true, raspAddress: AddressesConstants.DBStatement).Should().NotBeNull());
+
+        metrics.Should().NotContain(m => m.Name == "rasp.error");
+    }
+
+    private static SecurityCoordinator CreateCoordinator(AppSec.Security security, HttpContext? httpContext = null)
+    {
+        var traceContext = new TraceContext(new EmptyDatadogTracer());
+        var spanContext = new SpanContext(parent: null, traceContext, serviceName: "test", traceId: (TraceId)100, spanId: 200);
+        var span = new Span(spanContext, DateTimeOffset.Now);
+
+        return SecurityCoordinator.Get(security, span, new SecurityCoordinator.HttpTransport(httpContext ?? CreateHttpContext()));
+    }
+
+    private static HttpContext CreateHttpContext()
     {
         var httpContextMock = new Mock<HttpContext>();
         var httpResponseMock = new Mock<HttpResponse>();
@@ -168,12 +188,7 @@ public class RaspRunFailureTelemetryTests : WafLibraryRequiredTest
         var routingFeature = new Mock<IRoutingFeature>();
         routingFeature.Setup(x => x.RouteData).Returns(new RouteData());
         httpContextMock.Setup(x => x.Features[typeof(IRoutingFeature)]).Returns(routingFeature.Object);
-
-        var traceContext = new TraceContext(new EmptyDatadogTracer());
-        var spanContext = new SpanContext(parent: null, traceContext, serviceName: "test", traceId: (TraceId)100, spanId: 200);
-        var span = new Span(spanContext, DateTimeOffset.Now);
-
-        return SecurityCoordinator.Get(security, span, new SecurityCoordinator.HttpTransport(httpContextMock.Object));
+        return httpContextMock.Object;
     }
 #endif
 

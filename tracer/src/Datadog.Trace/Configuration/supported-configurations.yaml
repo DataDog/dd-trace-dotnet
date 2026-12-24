@@ -1654,14 +1654,6 @@ supportedConfigurations:
     product: Profiler
     documentation: |-
       Enables internal profiler metrics collection for observability of the profiler itself.
-  DD_INTERNAL_OPERATIONAL_METRICS_ENABLED:
-  - implementation: A
-    scope: native
-    type: boolean
-    default: 'false'
-    product: Profiler
-    documentation: |-
-      Enables operational metrics reporting for internal profiler health monitoring.
   DD_INTERNAL_PROFILING_ALLOCATION_RECORDER_ENABLED:
   - implementation: A
     scope: native

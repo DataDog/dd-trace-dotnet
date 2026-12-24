@@ -27,7 +27,6 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AdoNet
             : base("Microsoft.Data.Sqlite", output)
         {
             SetServiceVersion("1.0.0");
-            UseNativeLibraryAlpineWorkaround();
         }
 
         public override Result ValidateIntegrationSpan(MockSpan span, string metadataSchemaVersion) => span.IsSqlite(metadataSchemaVersion);

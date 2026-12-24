@@ -10,7 +10,6 @@ atexit
 atoi
 atoll
 bcmp
-bind
 blaze_read_elf_build_id
 btowc
 calloc
@@ -28,6 +27,7 @@ ddog_Vec_Tag_new
 ddog_Vec_Tag_push
 ddog_crasht_CrashInfoBuilder_build
 ddog_crasht_CrashInfoBuilder_new
+ddog_crasht_CrashInfoBuilder_with_file_and_contents
 ddog_crasht_CrashInfoBuilder_with_kind
 ddog_crasht_CrashInfoBuilder_with_message
 ddog_crasht_CrashInfoBuilder_with_metadata
@@ -36,6 +36,7 @@ ddog_crasht_CrashInfoBuilder_with_proc_info
 ddog_crasht_CrashInfoBuilder_with_sig_info
 ddog_crasht_CrashInfoBuilder_with_thread
 ddog_crasht_CrashInfoBuilder_with_timestamp_now
+ddog_crasht_CrashInfo_drop
 ddog_crasht_CrashInfo_upload_to_endpoint
 ddog_crasht_StackFrame_new
 ddog_crasht_StackFrame_with_build_id
@@ -107,8 +108,6 @@ getuid
 getwc
 gmtime
 gmtime_r
-htons
-inet_addr
 ioctl
 isalnum
 isalpha
@@ -185,7 +184,6 @@ readlink
 realloc
 remove
 rename
-sendto
 setenv
 setlocale
 setvbuf
@@ -198,7 +196,6 @@ siglongjmp
 sigprocmask
 sigsetjmp
 snprintf
-socket
 sprintf
 sscanf
 stat

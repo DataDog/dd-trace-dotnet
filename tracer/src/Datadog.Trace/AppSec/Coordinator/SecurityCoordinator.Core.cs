@@ -9,12 +9,12 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Datadog.Trace.AppSec.Waf;
 using Datadog.Trace.Headers;
 using Datadog.Trace.Util.Http;
-using Datadog.Trace.Vendors.Serilog.Events;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Primitives;
@@ -175,28 +175,9 @@ internal readonly partial struct SecurityCoordinator
             get => GetItems()?.TryGetValue(BlockingAction.BlockDefaultActionName, out var value) == true && value is true;
         }
 
-        internal override int? StatusCode
-        {
-            get
-            {
-                try
-                {
-                    return Context.Response.StatusCode;
-                }
-                catch (Exception e) when (e is NullReferenceException or ObjectDisposedException)
-                {
-                    if (Log.IsEnabled(LogEventLevel.Debug))
-                    {
-                        Log.Debug(e, "Exception while trying to access StatusCode of a Context.Response.");
-                    }
+        internal override int? StatusCode => TryReadContext(static context => context.Response.StatusCode, out var statusCode) ? statusCode : null;
 
-                    IsHttpContextDisposed = true;
-                    return null;
-                }
-            }
-        }
-
-        internal override IDictionary<string, object>? RouteData => Context.GetRouteData()?.Values;
+        internal override IDictionary<string, object>? RouteData => TryReadContext(static context => context.GetRouteData()?.Values, out var values) ? values : null;
 
         internal override bool ReportedExternalWafsRequestHeaders
         {
@@ -212,26 +193,7 @@ internal readonly partial struct SecurityCoordinator
             }
         }
 
-        private IDictionary<object, object>? GetItems()
-        {
-            if (IsHttpContextDisposed)
-            {
-                return null;
-            }
-
-            // In some situations the HttpContext could have already been Uninitialized,
-            // thus throwing an exception when trying to access the Items
-            try
-            {
-                return Context.Items;
-            }
-            catch (Exception e) when (e is ObjectDisposedException or NullReferenceException)
-            {
-                Log.Debug(e, "Exception while trying to access Items of a Context.");
-                IsHttpContextDisposed = true;
-                return null;
-            }
-        }
+        private IDictionary<object, object>? GetItems() => TryReadContext(static context => context.Items, out var items) ? items : null;
 
         internal override void MarkBlocked()
         {
@@ -242,21 +204,31 @@ internal readonly partial struct SecurityCoordinator
             }
         }
 
-        internal override IHeadersCollection? GetRequestHeaders()
+        internal override IHeadersCollection? GetRequestHeaders() => TryReadContext(static context => context.Request.Headers, out var headers) ? new HeadersCollectionAdapter(headers) : null;
+
+        internal override IHeadersCollection GetResponseHeaders() => new HeadersCollectionAdapter(Context.Response.Headers);
+
+        private bool TryReadContext<T>(Func<HttpContext, T> read, [MaybeNullWhen(false)] out T value, [CallerMemberName] string member = "")
         {
+            if (IsHttpContextDisposed)
+            {
+                value = default;
+                return false;
+            }
+
             try
             {
-                return new HeadersCollectionAdapter(Context.Request.Headers);
+                value = read(Context);
+                return true;
             }
             catch (Exception e) when (e is ObjectDisposedException or NullReferenceException)
             {
-                Log.Debug(e, "Exception while trying to access Items of a Context.");
+                Log.Debug(e, "The HttpContext is no longer usable, {Member} could not be read", member);
                 IsHttpContextDisposed = true;
-                return null;
+                value = default;
+                return false;
             }
         }
-
-        internal override IHeadersCollection GetResponseHeaders() => new HeadersCollectionAdapter(Context.Response.Headers);
     }
 }
 #endif

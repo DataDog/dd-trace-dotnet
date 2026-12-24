@@ -55,13 +55,18 @@ internal static class StackWalker
     /// Captures the stack a vulnerability should be reported from, or <c>null</c> when there is not
     /// enough stack left to walk it safely.
     /// </summary>
+    /// <param name="needSourceInfo">
+    /// Whether to resolve the file, line and column of each frame from its PDB. Resolving them is most of
+    /// the cost of capturing a stack, because every frame is looked up in its module's PDB (loading the PDB
+    /// the first time), so pass <c>true</c> only when the source info is actually going to be necessary.
+    /// </param>
     // The runtime walks the stack on this very thread, so walking one that is already nearly
     // exhausted is what pushes a deeply recursive request over the guard page.
     // Not inlined because DefaultSkipFrames counts this method and its caller.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static StackTrace? GetStackTrace()
+    public static StackTrace? GetStackTrace(bool needSourceInfo)
     {
-        return ExecutionStackGuard.HasSufficientStack() ? new StackTrace(DefaultSkipFrames, true) : null;
+        return ExecutionStackGuard.HasSufficientStack() ? new StackTrace(DefaultSkipFrames, needSourceInfo) : null;
     }
 
     /// <summary>

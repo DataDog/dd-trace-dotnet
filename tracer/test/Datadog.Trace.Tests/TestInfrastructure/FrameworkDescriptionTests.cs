@@ -5,6 +5,8 @@
 
 using System;
 using System.IO;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 using Datadog.Trace.TestHelpers;
 using FluentAssertions;
@@ -15,6 +17,45 @@ namespace Datadog.Trace.Tests;
 
 public class FrameworkDescriptionTests
 {
+#if NETFRAMEWORK || NET5_0_OR_GREATER
+    [Fact]
+    public void RuntimeFileVersion_IsCoreLibraryFileVersion()
+    {
+        var fileVersion = typeof(object).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>().Version;
+
+        FrameworkDescription.Create().RuntimeFileVersion.Should().NotBeNullOrEmpty().And.Be(fileVersion);
+    }
+#else
+    [Fact]
+    public void RuntimeFileVersion_IsNull_OnNetCore2And3()
+    {
+        FrameworkDescription.Create().RuntimeFileVersion.Should().BeNull();
+    }
+#endif
+
+    [Theory]
+#if NETFRAMEWORK
+    [InlineData("4.8.9366.0", 4, "4.8.9366.0")]
+    [InlineData("4.8.9366.0", 99, null)]
+    [InlineData(null, 4, null)]
+#else
+    [InlineData("8.0.1124.51707", 8, "8.0.1124.51707")]
+    [InlineData("8.0.1124.51707", 99, null)]
+    [InlineData("4.700.20.56602", 3, null)]
+    [InlineData(null, 8, null)]
+#endif
+    public void GetRuntimeFileVersion_ReturnsFileVersionOnlyWhenItIdentifiesTheRuntime(string fileVersion, int runtimeMajor, string expected)
+    {
+        var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("CoreLibStub"), AssemblyBuilderAccess.Run);
+        if (fileVersion is not null)
+        {
+            var ctor = typeof(AssemblyFileVersionAttribute).GetConstructor([typeof(string)]);
+            assembly.SetCustomAttribute(new CustomAttributeBuilder(ctor, [fileVersion]));
+        }
+
+        FrameworkDescription.GetRuntimeFileVersion(assembly, new Version(runtimeMajor, 0)).Should().Be(expected);
+    }
+
 #if NETFRAMEWORK
     [SkippableFact]
     public void Windows_GivesExpectedValues()
@@ -47,13 +88,8 @@ public class FrameworkDescriptionTests
         SkipOn.Platform(Windows);
         SkipOn.Platform(MacOs);
 
-        // The glibc images are not all the same distro, so expect the OS this test runs on
-        var expectedOs = (EnvironmentHelper.IsAlpine(), RuntimeInformation.OSArchitecture) switch
-        {
-            (true, Architecture.Arm64) => "Alpine Linux v3.18",
-            (true, Architecture.X64) => "Alpine Linux v3.17",
-            _ => GetPrettyOsName(),
-        };
+        // The test images are not all the same distro, so expect the OS this test runs on
+        var expectedOs = GetPrettyOsName();
 
         var description = FrameworkDescription.Create();
         var arch = RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64";

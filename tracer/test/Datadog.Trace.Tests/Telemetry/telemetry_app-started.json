@@ -14,6 +14,7 @@
     "language_version": "14.16.1",
     "runtime_name": "dotnet",
     "runtime_version": "7.0.3",
+    "runtime_patches": "7.0.323.6910",
     "commit_sha": "testCommitSha",
     "repository_url": "testRepositoryUrl",
     "process_tags": "entrypoint.basedir:Users,entrypoint.workdir:Downloads"
