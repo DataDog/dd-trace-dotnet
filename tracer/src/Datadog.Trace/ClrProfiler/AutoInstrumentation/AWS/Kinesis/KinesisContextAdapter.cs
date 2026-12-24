@@ -5,13 +5,14 @@
 
 #nullable enable
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Datadog.Trace.Headers;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
 {
-    internal readonly struct KinesisContextAdapter : IHeadersCollection
+    internal readonly struct KinesisContextAdapter : IHeadersCollection, IBinaryHeadersCollection
     {
         private readonly Dictionary<string, string> headers = new Dictionary<string, string>();
 
@@ -47,6 +48,21 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis
         public void Remove(string name)
         {
             headers.Remove(name);
+        }
+
+        public byte[]? TryGetLastBytes(string name)
+        {
+            if (headers.TryGetValue(name, out var value))
+            {
+                return Convert.FromBase64String(value);
+            }
+
+            return [];
+        }
+
+        public void Add(string name, byte[] value)
+        {
+            Add(name, Convert.ToBase64String(value));
         }
     }
 }
