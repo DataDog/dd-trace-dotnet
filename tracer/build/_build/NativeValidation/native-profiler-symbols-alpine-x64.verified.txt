@@ -196,7 +196,6 @@ siglongjmp
 sigprocmask
 sigsetjmp
 snprintf
-sprintf
 sscanf
 stat
 statfs
