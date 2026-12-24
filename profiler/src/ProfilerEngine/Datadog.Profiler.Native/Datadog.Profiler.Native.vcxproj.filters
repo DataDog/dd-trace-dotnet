@@ -507,6 +507,12 @@
     <ClInclude Include="MemoryFaultGuard.h">
       <Filter>HeapSnapshot</Filter>
     </ClInclude>
+    <ClInclude Include="ReferenceChainDiagnosticLog.h">
+      <Filter>HeapSnapshot</Filter>
+    </ClInclude>
+    <ClInclude Include="ReferenceChainDiagnostics.h">
+      <Filter>HeapSnapshot</Filter>
+    </ClInclude>
     <ClInclude Include="ReferenceChainTraverser.h">
       <Filter>HeapSnapshot</Filter>
     </ClInclude>
