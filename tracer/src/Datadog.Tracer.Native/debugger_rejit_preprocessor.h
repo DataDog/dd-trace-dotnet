@@ -27,6 +27,21 @@ public:
                                      const std::vector<std::shared_ptr<LineProbeDefinition>>& lineProbes,
                                      std::shared_ptr<std::promise<std::vector<RejitRequest>>> promise);
 
+    static bool IsLocalFunctionSourceName(const shared::WSTRING& name);
+
+    // Returns true when `methodName` is the metadata name the C# compiler emits for a local function
+    // declared in source as `localFunctionName`, i.e. "<{containing member}>g__{localFunctionName}|{id}".
+    static bool IsLocalFunctionNamed(const shared::WSTRING& methodName, const shared::WSTRING& localFunctionName);
+
+    // Returns the name Symbol Database gives a type (TypeProvider.ParseTypeDefinition), e.g. "Samples.Handlers+Nested"
+    static shared::WSTRING GetSymbolDatabaseTypeName(const TypeInfo& type);
+    static constexpr int kMaxEnclosingTypes = 64;
+
+    // Matches the signature Symbol Database shows for a local function; `thisTypeName` is empty for a static method
+    static bool IsLocalFunctionSignatureMatch(const std::vector<shared::WSTRING>& parameterTypes,
+                                              const std::vector<shared::WSTRING>& expectedTypes,
+                                              const shared::WSTRING& thisTypeName, bool isClosureClassMethod);
+
 protected:
     void ProcessTypesForRejit(std::vector<MethodIdentifier>& rejitRequests, const ModuleInfo& moduleInfo,
                                       ComPtr<IMetaDataImport2> metadataImport, ComPtr<IMetaDataEmit2> metadataEmit,
@@ -68,6 +83,20 @@ protected:
     static std::tuple<HRESULT, mdMethodDef, FunctionInfo> TransformKickOffToMoveNext(const ComPtr<IMetaDataImport2>& metadataImport,
                                                                                      const ComPtr<IMetaDataEmit2>& metadataEmit,
                                                                                      mdMethodDef moveNextMethod, mdTypeDef nestedAsyncClassOrStruct);
+
+private:
+    void ProcessTypeDefAndLocalFunctionsForRejit(const std::shared_ptr<MethodProbeDefinition>& definition,
+                                                 ComPtr<IMetaDataImport2>& metadataImport,
+                                                 ComPtr<IMetaDataEmit2>& metadataEmit,
+                                                 ComPtr<IMetaDataAssemblyImport>& assemblyImport,
+                                                 ComPtr<IMetaDataAssemblyEmit>& assemblyEmit,
+                                                 const ModuleInfo& moduleInfo, mdTypeDef typeDef,
+                                                 std::vector<MethodIdentifier>& rejitRequests);
+    void ProcessLocalFunctionsOfType(const std::shared_ptr<MethodProbeDefinition>& definition,
+                                     ComPtr<IMetaDataImport2>& metadataImport, ComPtr<IMetaDataEmit2>& metadataEmit,
+                                     ComPtr<IMetaDataAssemblyImport>& assemblyImport,
+                                     ComPtr<IMetaDataAssemblyEmit>& assemblyEmit, const ModuleInfo& moduleInfo,
+                                     mdTypeDef ownerTypeDef, std::vector<MethodIdentifier>& rejitRequests);
 };
 
 } // namespace debugger
