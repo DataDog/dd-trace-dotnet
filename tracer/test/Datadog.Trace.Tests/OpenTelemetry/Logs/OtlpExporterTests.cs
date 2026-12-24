@@ -8,41 +8,25 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.OpenTelemetry;
 using Datadog.Trace.OpenTelemetry.Logs;
+using Datadog.Trace.TestHelpers;
 using FluentAssertions;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Datadog.Trace.Tests.OpenTelemetry.Logs;
 
-public class OtlpExporterTests
+public class OtlpExporterTests(ITestOutputHelper output)
 {
     private const int MaxBufferSize = 3 * 1024 * 1024;
-
-    [Fact]
-    public void CreateHttpClient_SetsTracingDisabledHeader()
-    {
-        using var client = OtlpExporter.CreateHttpClient(timeoutMs: 5000, headers: new Dictionary<string, string>());
-
-        client.DefaultRequestHeaders.TryGetValues(HttpHeaderNames.TracingEnabled, out var values).Should().BeTrue();
-        values.Should().ContainSingle().Which.Should().Be("false");
-    }
-
-    [Fact]
-    public void CreateHttpClient_IncludesCustomHeaders()
-    {
-        var customHeaders = new Dictionary<string, string> { ["X-My-Header"] = "my-value" };
-
-        using var client = OtlpExporter.CreateHttpClient(timeoutMs: 5000, headers: customHeaders);
-
-        client.DefaultRequestHeaders.TryGetValues("X-My-Header", out var values).Should().BeTrue();
-        values.Should().ContainSingle().Which.Should().Be("my-value");
-    }
 
     [Fact]
     public async Task ExportAsync_PayloadExceedingMaximumSize_IsDroppedWithoutSending()
@@ -74,6 +58,43 @@ public class OtlpExporterTests
             exporter.Shutdown();
         }
     }
+
+#if NET6_0_OR_GREATER
+    [SkippableFact]
+    public async Task ExportAsync_UnixEndpoint_SendsLogsOverSocket()
+    {
+        SkipOn.Platform(SkipOn.PlatformValue.Windows);
+
+        using var agent = MockTracerAgent.Create(output, new UnixDomainSocketConfig(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), null));
+        agent.ShouldDeserializeTraces = false;
+        var received = new TaskCompletionSource<MockHttpRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        agent.RequestReceived += (_, args) => received.TrySetResult(args.Value);
+
+        var source = new NameValueConfigurationSource(
+            new NameValueCollection
+            {
+                [ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsEndpoint] = "unix://" + agent.TracesUdsPath,
+                [ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsProtocol] = "http/protobuf",
+                [ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsTimeoutMs] = "5000",
+            });
+        var settings = new TracerSettings(source);
+        var exporterSettings = new ExporterSettings(source, _ => true, NullConfigurationTelemetry.Instance);
+        var exporter = new OtlpExporter(settings, exporterSettings);
+
+        try
+        {
+            var result = await exporter.ExportAsync([new LogPoint { Message = "uds-test", LogLevel = 2, CategoryName = "Test" }]);
+            result.Should().Be(ExportResult.Success);
+        }
+        finally
+        {
+            exporter.Shutdown();
+        }
+
+        var request = await received.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        request.PathAndQuery.Should().Be("/v1/logs");
+    }
+#endif
 
     private sealed class MockHttpMessageHandler : HttpMessageHandler
     {

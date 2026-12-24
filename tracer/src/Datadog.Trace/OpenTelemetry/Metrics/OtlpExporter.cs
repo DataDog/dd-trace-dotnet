@@ -8,10 +8,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.Configuration;
@@ -37,6 +35,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
         private readonly Telemetry.Metrics.MetricTags.MetricEncoding _encodingTag;
         private readonly OtlpMetricsSerializer _serializer;
         private readonly Uri _endpoint;
+        private readonly Uri _requestEndpoint;
         private readonly KeyValuePair<string, string>[] _headers;
         private readonly int _timeoutMs;
         private readonly Configuration.OtlpProtocol _protocol;
@@ -63,13 +62,15 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
             };
 
             _serializer = new OtlpMetricsSerializer(settings);
-            _httpClient = CreateHttpClient(_endpoint);
+            // Headers are added per request, and the timeout is applied per request
+            _httpClient = OtlpHttpTransport.CreateHttpClient(_endpoint, timeout: null, headers: []);
+            _requestEndpoint = OtlpHttpTransport.GetRequestEndpoint(_endpoint, _protocol, "/v1/metrics");
 
             if (_protocol == Configuration.OtlpProtocol.Grpc)
             {
                 var opt = new OtlpExporterOptions
                 {
-                    Endpoint = _endpoint,
+                    Endpoint = _requestEndpoint,
                     TimeoutMilliseconds = _timeoutMs,
                     Protocol = (OtlpExportProtocol)_protocol,
                     AppendSignalPathToEndpoint = true
@@ -144,46 +145,6 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
                 Log.Warning(ex, "Error during OTLP exporter shutdown");
                 return false;
             }
-        }
-
-        /// <summary>
-        /// Creates an HttpClient with Unix Domain Socket support if the endpoint uses unix:// scheme.
-        /// For TCP/IP endpoints (http:// or https://), creates a standard HttpClient.
-        /// </summary>
-        internal static HttpClient CreateHttpClient(Uri endpoint)
-        {
-            if (endpoint.Scheme == "unix")
-            {
-                // Extract the socket path from unix:///path/to/socket.sock
-                var socketPath = endpoint.AbsolutePath;
-                Log.Information("Creating HttpClient for Unix Domain Socket: {SocketPath}", socketPath);
-
-                var handler = new SocketsHttpHandler
-                {
-                    AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
-                    ConnectCallback = async (_, cancellationToken) =>
-                    {
-                        var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-                        var udsEndpoint = new UnixDomainSocketEndPoint(socketPath);
-                        await socket.ConnectAsync(udsEndpoint, cancellationToken).ConfigureAwait(false);
-                        return new NetworkStream(socket, ownsSocket: true);
-                    }
-                };
-
-                var unixClient = new HttpClient(handler);
-                unixClient.DefaultRequestHeaders.Add(HttpHeaderNames.TracingEnabled, "false");
-                return unixClient;
-            }
-
-            // Standard TCP/IP endpoint
-            var tcpHandler = new SocketsHttpHandler
-            {
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-            };
-
-            var tcpClient = new HttpClient(tcpHandler);
-            tcpClient.DefaultRequestHeaders.Add(HttpHeaderNames.TracingEnabled, "false");
-            return tcpClient;
         }
 
         private async Task<bool> SendOtlpRequest(IReadOnlyList<MetricPoint> metrics)
@@ -306,7 +267,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
             {
                 try
                 {
-                    using HttpRequestMessage httpRequest = requestFactory(otlpPayload, _endpoint, _headers);
+                    using HttpRequestMessage httpRequest = requestFactory(otlpPayload, _requestEndpoint, _headers);
 
                     using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(_timeoutMs));
                     var response = await _httpClient.SendAsync(httpRequest, cts.Token).ConfigureAwait(false);

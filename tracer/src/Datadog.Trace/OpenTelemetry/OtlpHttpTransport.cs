@@ -1,0 +1,122 @@
+// <copyright file="OtlpHttpTransport.cs" company="Datadog">
+// Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
+// </copyright>
+
+#nullable enable
+
+using System;
+#if NETCOREAPP3_1_OR_GREATER
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Net;
+using System.Net.Http;
+#endif
+#if NET6_0_OR_GREATER
+using Datadog.Trace.Agent.StreamFactories;
+#endif
+using Datadog.Trace.Configuration;
+using Datadog.Trace.Logging;
+using Datadog.Trace.Util;
+
+namespace Datadog.Trace.OpenTelemetry;
+
+/// <summary>
+/// Shared transport helpers for the OTLP exporters (traces, metrics, and logs),
+/// including support for <c>unix://</c> (Unix Domain Socket) endpoints.
+/// </summary>
+internal static class OtlpHttpTransport
+{
+#if NETCOREAPP3_1_OR_GREATER
+    private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(OtlpHttpTransport));
+#endif
+    private static readonly Uri Localhost = new("http://localhost");
+
+    /// <summary>
+    /// Gets a value indicating whether the OTLP endpoint is a <c>unix://</c> Unix Domain Socket endpoint.
+    /// </summary>
+    public static bool IsUnixDomainSocket(Uri endpoint)
+        => endpoint.OriginalString.StartsWith(ExporterSettings.UnixDomainSocketPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Gets the socket path from a <c>unix:///path/to/socket.sock</c> endpoint.
+    /// </summary>
+    public static string GetUnixDomainSocketPath(Uri endpoint) => endpoint.PathAndQuery;
+
+    /// <summary>
+    /// Gets the URI to use for OTLP requests. <c>HttpClient</c> only accepts http(s) URIs,
+    /// so for <c>unix://</c> endpoints (where the socket path is used to open the connection instead)
+    /// this returns <c>http://localhost</c>, with the <paramref name="signalPath"/> (e.g. <c>/v1/logs</c>)
+    /// appended for the HTTP protocols. gRPC clients append the service path themselves.
+    /// Other endpoints are returned unchanged.
+    /// </summary>
+    public static Uri GetRequestEndpoint(Uri endpoint, OtlpProtocol protocol, string signalPath)
+    {
+        if (!IsUnixDomainSocket(endpoint))
+        {
+            return endpoint;
+        }
+
+        return protocol switch
+        {
+            OtlpProtocol.HttpProtobuf or OtlpProtocol.HttpJson => UriHelpers.Combine(Localhost, signalPath),
+            _ => Localhost,
+        };
+    }
+
+#if NETCOREAPP3_1_OR_GREATER
+    /// <summary>
+    /// Creates an <see cref="HttpClient"/> for sending OTLP requests to <paramref name="endpoint"/>.
+    /// For <c>unix://</c> endpoints, connections are opened to the Unix Domain Socket (on .NET 6+), and requests
+    /// should be sent to the URI returned by <see cref="GetRequestEndpoint"/>.
+    /// Requests made by the client are never traced.
+    /// </summary>
+    /// <param name="endpoint">The configured OTLP endpoint</param>
+    /// <param name="timeout">The client timeout, or <c>null</c> to use the <see cref="HttpClient"/> default</param>
+    /// <param name="headers">Headers to add to every request</param>
+    public static HttpClient CreateHttpClient(Uri endpoint, TimeSpan? timeout, IEnumerable<KeyValuePair<string, string>> headers)
+    {
+        var httpClient = new HttpClient(CreateHandler(endpoint));
+        if (timeout is { } timeoutValue)
+        {
+            httpClient.Timeout = timeoutValue;
+        }
+
+        foreach (var header in headers)
+        {
+            httpClient.DefaultRequestHeaders.Add(header.Key, header.Value);
+        }
+
+        httpClient.DefaultRequestHeaders.Add(HttpHeaderNames.TracingEnabled, "false");
+        return httpClient;
+    }
+
+    [SuppressMessage("Performance", "CA1859:Use concrete types when possible for improved performance", Justification = "Different implementation types are returned for different TFMs")]
+    private static HttpMessageHandler CreateHandler(Uri endpoint)
+    {
+#if NET6_0_OR_GREATER
+        var handler = new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        };
+
+        if (IsUnixDomainSocket(endpoint))
+        {
+            var socketPath = GetUnixDomainSocketPath(endpoint);
+            Log.Information("Creating OTLP HttpClient for Unix Domain Socket: {SocketPath}", socketPath);
+            var streamFactory = new UnixDomainSocketStreamFactory(socketPath);
+            handler.ConnectCallback = async (_, cancellationToken) => await streamFactory.GetBidirectionalStreamAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return handler;
+#else
+        if (IsUnixDomainSocket(endpoint))
+        {
+            Log.Warning("OTLP export over Unix Domain Sockets requires .NET 6 or later. Requests to {Endpoint} will fail.", endpoint);
+        }
+
+        return new HttpClientHandler();
+#endif
+    }
+#endif
+}
