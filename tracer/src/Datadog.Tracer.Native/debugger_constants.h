@@ -68,7 +68,9 @@ const WSTRING invalid_probe_probe_cctor_ctor_not_supported =
 const WSTRING invalid_probe_probe_byreflike_return_not_supported =
     WStr("Dynamic Instrumentation of methods that return a `ref struct` is not yet supported.");
 const WSTRING invalid_probe_type_is_by_ref_like =
-    WStr("Dynamic Instrumentation of methods in a `ref-struct` is not yet supported.");
+    WStr("Dynamic Instrumentation of instance methods in a `ref struct` is not yet supported.");
+const WSTRING invalid_probe_static_method_in_generic_struct =
+    WStr("Dynamic Instrumentation of static methods in a generic struct is not yet supported.");
 const WSTRING invalid_probe_runtime_async_requires_net11 =
     WStr("Dynamic Instrumentation of runtime-async methods requires .NET 11 or later.");
 const WSTRING invalid_probe_runtime_async_unsupported_return_type =
