@@ -128,10 +128,14 @@ public static partial class SmokeTestRunner
 
             // 7. Start the smoke test app container, wait for exit
             LogSection("Running smoke test app");
+            // Connect to the test-agent by IP so the app does not resolve the alias through Docker DNS.
+            // A DNS stall longer than the profiler's export timeout would drop the profile at shutdown.
+            var testAgentIp = await DockerService.GetContainerIpAddressAsync(testAgentContainerId, networkName);
             smokeTestContainerId = await DockerService.CreateAndStartContainerWithRetryAsync(
                 "smoke-test", BuildSmokeTestAppContainerParams(
                     imageTag: imageTag,
                     networkName: networkName,
+                    testAgentIp: testAgentIp,
                     logsDir: environment.ToHostPath(logsDir),
                     dumpsDir: environment.ToHostPath(dumpsDir),
                     isWindowsScenario: scenario.IsWindows,
@@ -160,7 +164,7 @@ public static partial class SmokeTestRunner
                 // its logs and clean it up. Otherwise the container leaks and keeps the network
                 // alive, masking the real failure behind a "network has active endpoints" warning.
                 await RunCrashTestAsync(
-                    imageTag, networkName,
+                    imageTag, networkName, testAgentIp,
                     environment.ToHostPath(logsDir),
                     environment.ToHostPath(dumpsDir),
                     scenario.GetEnvironment(isCrashTest: true),
@@ -237,6 +241,7 @@ public static partial class SmokeTestRunner
     static CreateContainerParameters BuildSmokeTestAppContainerParams(
         string imageTag,
         string networkName,
+        string testAgentIp,
         string logsDir,
         string dumpsDir,
         bool isWindowsScenario,
@@ -244,7 +249,7 @@ public static partial class SmokeTestRunner
     {
         var env = new List<string>
         {
-            $"DD_TRACE_AGENT_URL=http://{TestAgentAlias}:8126",
+            $"DD_TRACE_AGENT_URL=http://{testAgentIp}:8126",
             $"dockerTag={imageTag}",
         };
 
@@ -500,6 +505,7 @@ public static partial class SmokeTestRunner
     static async Task RunCrashTestAsync(
         string imageTag,
         string networkName,
+        string testAgentIp,
         string logsDir,
         string dumpsDir,
         Dictionary<string, string> environmentVariables,
@@ -512,6 +518,7 @@ public static partial class SmokeTestRunner
         var containerParams = BuildSmokeTestAppContainerParams(
             imageTag: imageTag,
             networkName: networkName,
+            testAgentIp: testAgentIp,
             logsDir: logsDir,
             dumpsDir: dumpsDir,
             isWindowsScenario: false, // We don't yet support windows crash-tests
