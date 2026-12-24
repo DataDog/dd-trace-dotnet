@@ -27,6 +27,9 @@
     <RestoreEnablePackagePruning>false</RestoreEnablePackagePruning>
   </PropertyGroup>
 
+  <!-- Defines DD_RID_LINUX_MUSL / DD_RID_LINUX_GLIBC for Linux runtime identifiers. See Utils.IsAlpine() -->
+  <Import Project="..\Datadog.Trace.Tools.Shared\LinuxRuntimeIdentifierConstants.props" />
+
   <Choose>
     <When Condition="'$(BuildStandalone)' == 'true'">
       <PropertyGroup>
