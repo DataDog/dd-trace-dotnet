@@ -28,7 +28,7 @@ namespace Samples.Probes.TestRuns.SmokeTests
             }
 
             number *= 2;
-            await Task.Delay(20);
+            await Task.Yield();
             return _numbers[index];
         }
     }
