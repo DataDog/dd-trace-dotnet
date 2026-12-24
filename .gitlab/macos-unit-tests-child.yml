@@ -1,7 +1,7 @@
 .macos-unit-test-amd64:
   stage: test
   timeout: 90m
-  tags: ["macos:sonoma-amd64"]
+  tags: ["macos:sequoia-amd64"]
   needs:
     - pipeline: "$PARENT_PIPELINE_ID"
       job: build-macos-tracer-amd64

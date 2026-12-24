@@ -477,7 +477,7 @@ build-linux-universal-arm64:
     UNIVERSAL_ARCHITECTURE: arm64
 
 .macos-amd64:
-  tags: ["macos:sonoma-amd64"]
+  tags: ["macos:sequoia-amd64"]
   variables:
     DOTNET_SDK_VERSION: "11.0.100"
     DOTNET_CLI_HOME: "$CI_PROJECT_DIR/.dotnet_cli_home"
