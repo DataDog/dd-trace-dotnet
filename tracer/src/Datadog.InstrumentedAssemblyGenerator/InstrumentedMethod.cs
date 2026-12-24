@@ -70,7 +70,8 @@ namespace Datadog.InstrumentedAssemblyGenerator
         /// <returns>InstrumentedMethod object</returns>
         internal static InstrumentedMethod ReadFromFile(string filePath)
         {
-            string[] parts = File.ReadLines(filePath).First().Split(MetadataValueSeparator.ToCharArray());
+            // Every rewrite appends a line, but the IL file keeps only the last rewrite
+            string[] parts = File.ReadLines(filePath).Last().Split(MetadataValueSeparator.ToCharArray());
 
             if (parts.Length != InstrumentedLogFileParts)
             {
