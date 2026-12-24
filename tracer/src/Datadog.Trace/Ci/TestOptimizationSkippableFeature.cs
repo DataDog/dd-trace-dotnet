@@ -20,6 +20,8 @@ namespace Datadog.Trace.Ci;
 
 internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippableFeature
 {
+    internal const string NoUsableCoverageMapReason = "backend returned no usable coverage map for the test scope";
+
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(TestOptimizationSkippableFeature));
 
     private readonly ITestOptimization _testOptimization;
@@ -35,6 +37,7 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
     private readonly bool _coverageBackfillRequiresScopedRequests;
     private readonly bool _coverageBackfillRequiresBackendConfigurationValidation;
     private readonly string _coverageBackfillUnsupportedReason;
+    private readonly bool _allowTestFilterForCoverageBackfill;
     // Keeps scoped tasks in insertion order so shutdown can wait for them without allocating array snapshots.
     private List<Task<SkippableTestsDictionary>>? _scopedSkippableTestsTaskList;
 
@@ -47,6 +50,13 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
             Log.Information("TestOptimizationSkippableFeature: Tests Skipping has been changed to {Value} by settings api.", clientSettingsResponse.TestsSkipping.Value);
             settings.SetTestsSkippingEnabled(clientSettingsResponse.TestsSkipping.Value);
         }
+
+        if (settings.AllowTestFilterForCoverageBackfill)
+        {
+            Log.Warning("TestOptimizationSkippableFeature: Coverage backfill is allowed when a test filter is detected; coverage totals may include code covered by tests outside the filter.");
+        }
+
+        _allowTestFilterForCoverageBackfill = settings.AllowTestFilterForCoverageBackfill;
 
         _coverageBackfillRequiresScopedRequests = CoverageBackfillCapability.IsCoverageBackfillRequired(settings);
         var requiresBackendConfigurationValidation = false;
@@ -62,9 +72,16 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
         if (settings.TestsSkippingEnabled == true)
         {
             Log.Information("TestOptimizationSkippableFeature: Test skipping is enabled.");
+            if (!StringUtil.IsNullOrEmpty(_coverageBackfillUnsupportedReason))
+            {
+                Log.Warning(
+                    "TestOptimizationSkippableFeature: Coverage backfill is unsafe; coverage-active test skipping will be disabled. Reason: {Reason}",
+                    _coverageBackfillUnsupportedReason);
+            }
+
             _skippableTestsRequest = _coverageBackfillRequiresScopedRequests ?
                                          null :
-                                         new(() => Task.Run(() => InternalGetSkippableTestsAsync(testOptimizationClient, testOptimization, default)), LazyThreadSafetyMode.ExecutionAndPublication);
+                                         new(() => Task.Run(() => InternalGetSkippableTestsAsync(testOptimizationClient, testOptimization, default, _coverageBackfillUnsupportedReason)), LazyThreadSafetyMode.ExecutionAndPublication);
             Enabled = true;
         }
         else
@@ -77,10 +94,23 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
 
     public bool Enabled { get; }
 
+    /// <inheritdoc />
+    public string? CoverageBackfillUnsupportedReason
+        => StringUtil.IsNullOrEmpty(_coverageBackfillUnsupportedReason) ? null : _coverageBackfillUnsupportedReason;
+
     public static ITestOptimizationSkippableFeature Create(TestOptimizationSettings settings, TestOptimizationClient.SettingsResponse clientSettingsResponse, ITestOptimizationClient testOptimizationClient, ITestOptimization testOptimization)
         => new TestOptimizationSkippableFeature(settings, clientSettingsResponse, testOptimizationClient, testOptimization);
 
-    private static async Task<SkippableTestsDictionary> InternalGetSkippableTestsAsync(ITestOptimizationClient testOptimizationClient, ITestOptimization testOptimization, SkippableTestsRequestScope scope)
+    /// <summary>
+    /// Combines the backend coverage verdict with the local startup capability so the logged summary reflects both.
+    /// </summary>
+    /// <param name="backendCoverageBackfillSafe">Whether the backend response says its coverage is safe to merge.</param>
+    /// <param name="unsupportedReason">Local capability reason that prevents coverage backfill, or null/empty when there is none.</param>
+    /// <returns>True when the backend response is safe and the local setup is backfillable.</returns>
+    internal static bool IsCoverageBackfillSafe(bool backendCoverageBackfillSafe, string? unsupportedReason)
+        => backendCoverageBackfillSafe && StringUtil.IsNullOrEmpty(unsupportedReason);
+
+    private static async Task<SkippableTestsDictionary> InternalGetSkippableTestsAsync(ITestOptimizationClient testOptimizationClient, ITestOptimization testOptimization, SkippableTestsRequestScope scope, string? coverageBackfillUnsupportedReason)
     {
         // For ITR we need the git metadata upload before consulting the skippable tests.
         // If ITR is disabled we just need to make sure the git upload task has completed before leaving this method.
@@ -89,12 +119,20 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
         Log.Debug("TestOptimizationSkippableFeature: Getting skippable tests...");
         var skippableTests = await testOptimizationClient.GetSkippableTestsAsync(scope).ConfigureAwait(false);
         var tests = skippableTests.Tests ?? Array.Empty<SkippableTest>();
+        var requiresCoverageMap = scope.HasTestBundle && testOptimization.Settings.AllowTestFilterForCoverageBackfill;
+        var coverageBackfillSafe = IsCoverageBackfillSafe(skippableTests.IsCoverageBackfillSafe, coverageBackfillUnsupportedReason) &&
+                                   (!requiresCoverageMap || skippableTests.Coverage is { IsPresent: true, IsValid: true });
+        if (requiresCoverageMap && skippableTests.Coverage is not { IsPresent: true, IsValid: true })
+        {
+            Log.Warning("TestOptimizationSkippableFeature: The backend returned no usable coverage map for scope {Scope}; its tests will run because coverage backfill needs the map.", scope.TestBundle);
+        }
+
         Log.Information<string?, string?, int, bool>(
             "TestOptimizationSkippableFeature: CorrelationId = {CorrelationId}, Scope = {Scope}, SkippableTests = {Length}, CoverageBackfillSafe = {CoverageBackfillSafe}.",
             skippableTests.CorrelationId,
             scope.TestBundle,
             tests.Count,
-            skippableTests.IsCoverageBackfillSafe);
+            coverageBackfillSafe);
 
         var skippableTestsBySuiteAndName = BuildSkippableTestsDictionary(scope, skippableTests, tests);
         CoverageBackfillDataStore.Persist(testOptimization, scope, skippableTestsBySuiteAndName.BackfillData);
@@ -218,7 +256,7 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
             if (!_scopedSkippableTestsTasks.TryGetValue(scopeModuleName, out var task))
             {
                 var scope = SkippableTestsRequestScope.Create(_testOptimization, scopeModuleName);
-                task = Task.Run(() => InternalGetSkippableTestsAsync(_testOptimizationClient, _testOptimization, scope));
+                task = Task.Run(() => InternalGetSkippableTestsAsync(_testOptimizationClient, _testOptimization, scope, _coverageBackfillUnsupportedReason));
                 _scopedSkippableTestsTasks[scopeModuleName] = task;
                 _scopedSkippableTestsTaskList ??= new List<Task<SkippableTestsDictionary>>();
                 _scopedSkippableTestsTaskList.Add(task);
@@ -303,7 +341,38 @@ internal sealed class TestOptimizationSkippableFeature : ITestOptimizationSkippa
             return false;
         }
 
+        if (_allowTestFilterForCoverageBackfill && !HasUsableCoverageMapForSkip(moduleName))
+        {
+            reason = NoUsableCoverageMapReason;
+            return false;
+        }
+
         return true;
+    }
+
+    /// <summary>
+    /// Gets whether the backend response for the test scope carries a coverage map that can be backfilled.
+    /// Without one, a skipped test would leave the run with no coverage result, so the test must run instead.
+    /// </summary>
+    /// <param name="moduleName">Module that selects the scoped skippable-tests response, or null for the unscoped one.</param>
+    /// <returns>True when the response is safe for the current run and has present, valid coverage.</returns>
+    private bool HasUsableCoverageMapForSkip(string? moduleName)
+    {
+        try
+        {
+            if (_coverageBackfillRequiresScopedRequests && !StringUtil.IsNullOrWhiteSpace(moduleName))
+            {
+                var skippableTestsTask = GetSkippableTestsTask(moduleName);
+                return skippableTestsTask is not null && IsDictionaryCoverageBackfillSafe(skippableTestsTask.SafeGetResult());
+            }
+
+            return TryGetUnscopedSkippableTests(out var skippableTestsBySuiteAndName) && IsDictionaryCoverageBackfillSafe(skippableTestsBySuiteAndName);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "TestOptimizationSkippableFeature: Error checking the coverage map before skipping a test.");
+            return false;
+        }
     }
 
     /// <inheritdoc />
