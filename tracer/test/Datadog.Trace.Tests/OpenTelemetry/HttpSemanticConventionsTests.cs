@@ -368,8 +368,8 @@ public class HttpSemanticConventionsTests
     {
         var span = CreateSpan();
 
-        HttpSemanticConventions.SetHttpRoute(span, "/users/{id}");
-        HttpSemanticConventions.SetHttpRoute(span, "/something/else");
+        HttpSemanticConventions.SetHttpRoute(span, "/users/{id}").Should().BeTrue();
+        HttpSemanticConventions.SetHttpRoute(span, "/something/else").Should().BeFalse();
 
         span.GetTag(Tags.HttpRoute).Should().Be("/users/{id}");
     }
@@ -379,8 +379,8 @@ public class HttpSemanticConventionsTests
     {
         var span = CreateSpan();
 
-        HttpSemanticConventions.SetHttpRoute(span, null);
-        HttpSemanticConventions.SetHttpRoute(span, string.Empty);
+        HttpSemanticConventions.SetHttpRoute(span, null).Should().BeFalse();
+        HttpSemanticConventions.SetHttpRoute(span, string.Empty).Should().BeFalse();
 
         span.GetTag(Tags.HttpRoute).Should().BeNull();
     }
