@@ -8,6 +8,10 @@ using Microsoft.Extensions.Hosting;
 using Samples.AspNetCoreMvc.Shared;
 using static Microsoft.AspNetCore.Http.Results;
 
+AppContext.SetSwitch(
+    "OpenTelemetry.Baggage.AllowUnsafeLegacyFlow",
+    Environment.GetEnvironmentVariable("SAMPLE_OTEL_BAGGAGE_LEGACY_FLOW") == "true");
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllersWithViews();
 var app = builder.Build();

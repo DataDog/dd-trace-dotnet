@@ -7,10 +7,8 @@
 
 using System;
 using System.ComponentModel;
-using Datadog.Trace;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
-using Datadog.Trace.DuckTyping;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
 {
@@ -32,14 +30,14 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
     {
         internal const IntegrationId IntegrationId = Configuration.IntegrationId.OpenTelemetry;
 
-        internal static CallTargetReturn<TReturn> OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn returnValue, Exception exception, in CallTargetState state)
+        internal static CallTargetReturn<TReturn> OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn returnValue, Exception? exception, in CallTargetState state)
         {
-            if (Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
+            // In isolated safe flow, upstream ClearBaggage already updates Current via set_Current (handled by OTelBaggage_SetCurrentIntegration).
+            // Only clear here in legacy shared flow, where OpenTelemetry mutates the backing holder directly.
+            if (!OTelBaggageHelper<TTarget>.UseSafeFlow
+                && Tracer.Instance.CurrentTraceSettings.Settings.IsIntegrationEnabled(IntegrationId)
                 && exception is null)
             {
-                // Important: Before returning to the caller, the static OpenTelemetry.Baggage APIs set the to-be-returned baggage object as OpenTelemetry.Baggage.Current.
-                // However, this is not done through the public setter (which we instrument), but through the backing field, so we must manually update Datadog.Trace.Baggage.Current
-                // so it remains in-sync.
                 Baggage.Current.Clear();
             }
 
