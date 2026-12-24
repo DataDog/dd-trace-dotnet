@@ -451,12 +451,12 @@ internal sealed class ProbeExpressionEvaluator
                 var tagsAndValues = current.Value;
 
                 List<EvaluationError>? errors = null;
-                var resultBuilder = StringBuilderCache.Acquire();
 
                 for (int j = 0; j < tagsAndValues.Length; j++)
                 {
                     // tags[key] = expression[] /* e.g. Name is {name} */
                     var tagAndValues = tagsAndValues[j];
+                    var resultBuilder = StringBuilderCache.Acquire();
                     try
                     {
                         for (int k = 0; k < tagAndValues.Value.Length; k++)
@@ -511,7 +511,6 @@ internal sealed class ProbeExpressionEvaluator
 
                         (decorations ??= new List<ExpressionEvaluationResult.DecorationResult>()).Add(
                             new ExpressionEvaluationResult.DecorationResult { TagName = tagAndValues.Key, Value = resultBuilder.ToString(), Errors = errors?.ToArray() });
-                        resultBuilder.Clear();
                         errors = null;
                     }
                     finally
