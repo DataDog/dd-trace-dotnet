@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Datadog.Trace.ClrProfiler.IntegrationTests.Helpers;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.TestHelpers;
+using Datadog.Trace.TestHelpers.AutoInstrumentation.Containers;
 using FluentAssertions;
 using FluentAssertions.Execution;
 using VerifyXunit;
@@ -24,12 +25,13 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Azure
     [Trait("DockerGroup", "2")]
     [Trait("Category", "ArmUnsupported")]
     [UsesVerify]
-    [Collection(AzureMessagingEmulatorTestsCollection.Name)]
+    [Collection(AzureServiceBusCollection.Name)]
     public class AzureServiceBusAPMTests : TracingIntegrationTest
     {
-        public AzureServiceBusAPMTests(ITestOutputHelper output)
+        public AzureServiceBusAPMTests(ITestOutputHelper output, AzureServiceBusFixture serviceBusFixture)
             : base("AzureServiceBus.APM", output)
         {
+            ConfigureContainers(serviceBusFixture);
         }
 
         public override Result ValidateIntegrationSpan(MockSpan span, string metadataSchemaVersion) => span.Tags["span.kind"] switch

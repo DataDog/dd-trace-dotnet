@@ -28,6 +28,7 @@ namespace Datadog.Trace.TestHelpers
         public CustomTestFramework(IMessageSink messageSink)
             : base(messageSink)
         {
+            GlobalDiagnosticMessageSink = messageSink;
             FluentAssertions.Formatting.Formatter.AddFormatter(new DiffPaneModelFormatter());
 
             if (bool.Parse(Environment.GetEnvironmentVariable("enable_crash_dumps") ?? "false"))
@@ -66,6 +67,12 @@ namespace Datadog.Trace.TestHelpers
                 throw new DirectoryNotFoundException(message);
             }
         }
+
+        /// <summary>
+        /// Gets the xUnit diagnostic message sink for code that has no access to the test framework, such as shared
+        /// fixtures. Messages sent here appear in the test run output (including CI logs) next to the STARTED/SUCCESS lines.
+        /// </summary>
+        public static IMessageSink GlobalDiagnosticMessageSink { get; private set; }
 
         internal static string GetMonitoringHomeTargetFrameworkFolder()
         {

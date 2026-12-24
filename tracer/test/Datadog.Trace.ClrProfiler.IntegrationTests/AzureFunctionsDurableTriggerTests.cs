@@ -16,8 +16,9 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
-using Datadog.Trace.ClrProfiler.IntegrationTests.Azure;
+using Datadog.Trace.ClrProfiler.IntegrationTests.Helpers;
 using Datadog.Trace.TestHelpers;
+using Datadog.Trace.TestHelpers.AutoInstrumentation.Containers;
 using FluentAssertions;
 using VerifyXunit;
 using Xunit;
@@ -26,7 +27,7 @@ using Xunit.Abstractions;
 namespace Datadog.Trace.ClrProfiler.IntegrationTests;
 
 [UsesVerify]
-[Collection(AzureMessagingEmulatorTestsCollection.Name)]
+[Collection(AzuriteCollection.Name)]
 [Trait("Category", "EndToEnd")]
 [Trait("Category", "AzureFunctions")]
 [Trait("RequiresDockerDependency", "true")]
@@ -39,7 +40,6 @@ public class AzureFunctionsDurableTriggerTests : AzureFunctionsTests
     private const string ExpectedFailureMessage = "Unable to greet World.";
     private const string ExpectedImmediateFailureMessage = "Unable to start orchestration.";
     private const string ManualActivitySpanName = "Manual inside DurableActivity";
-    private const string AzuriteAccountKey = "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
     private static readonly string[] ExpectedDurableResources =
     [
         "DurableOrchestration DurableWorkflow",
@@ -51,15 +51,15 @@ public class AzureFunctionsDurableTriggerTests : AzureFunctionsTests
         "DurableOrchestration ImmediatelyFailingDurableWorkflow",
     ];
 
-    public AzureFunctionsDurableTriggerTests(ITestOutputHelper output)
+    public AzureFunctionsDurableTriggerTests(ITestOutputHelper output, AzuriteFixture azuriteFixture)
         : base("AzureFunctions.V4Isolated.Durable", output)
     {
         SetEnvironmentVariable("FUNCTIONS_WORKER_RUNTIME", "dotnet-isolated");
         SetEnvironmentVariable("FUNCTIONS_EXTENSION_VERSION", "~4");
         SetEnvironmentVariable("WEBSITE_SITE_NAME", nameof(AzureFunctionsDurableTriggerTests));
-        SetEnvironmentVariable("AzureWebJobsStorage", GetAzuriteConnectionString());
         SetEnvironmentVariable("TASKHUB_NAME", "default");
         SetEnvironmentVariable("DD_TRACE_OTEL_ENABLED", "false");
+        ConfigureContainers(azuriteFixture);
     }
 
     private static int ExpectedFuncKillExitCode
@@ -179,12 +179,6 @@ public class AzureFunctionsDurableTriggerTests : AzureFunctionsTests
 
         responseBody.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
                     .Should().Equal("Completed", "Failed", "Failed");
-    }
-
-    private static string GetAzuriteConnectionString()
-    {
-        var host = Environment.GetEnvironmentVariable("CONTAINER_HOSTNAME") is null ? "127.0.0.1" : "azurite";
-        return $"DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey={AzuriteAccountKey};BlobEndpoint=http://{host}:10000/devstoreaccount1;QueueEndpoint=http://{host}:10001/devstoreaccount1;TableEndpoint=http://{host}:10002/devstoreaccount1;";
     }
 }
 

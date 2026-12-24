@@ -9,6 +9,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Datadog.Trace.ClrProfiler.IntegrationTests.Helpers;
 using Datadog.Trace.TestHelpers;
+using Datadog.Trace.TestHelpers.AutoInstrumentation.Containers;
 using FluentAssertions;
 using FluentAssertions.Execution;
 using Xunit;
@@ -19,12 +20,13 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Azure
     [Trait("RequiresDockerDependency", "true")]
     [Trait("DockerGroup", "2")]
     [Trait("Category", "ArmUnsupported")]
-    [Collection(AzureMessagingEmulatorTestsCollection.Name)]
+    [Collection(AzureEventHubsCollection.Name)]
     public class AzureEventHubsTests : TracingIntegrationTest
     {
-        public AzureEventHubsTests(ITestOutputHelper output)
+        public AzureEventHubsTests(ITestOutputHelper output, AzureEventHubsFixture eventHubsFixture)
             : base("AzureEventHubs", output)
         {
+            ConfigureContainers(eventHubsFixture);
         }
 
         public override Result ValidateIntegrationSpan(MockSpan span, string metadataSchemaVersion) => span.Tags["span.kind"] switch
