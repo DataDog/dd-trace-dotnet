@@ -8,5 +8,5 @@ category:
 - messaging.consumer
 - messaging.producer
 systems:
-- eventhubs
+- azure.eventhubs
 creation_date: '2025-10-27'
