@@ -1,0 +1,254 @@
+[
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "index": {
+                "type": "Int32",
+                "value": "1"
+              },
+              "this": {
+                "fields": {
+                  "_numbers": {
+                    "elements": [
+                      {
+                        "type": "Int32",
+                        "value": "1"
+                      },
+                      {
+                        "type": "Int32",
+                        "value": "2"
+                      },
+                      {
+                        "type": "Int32",
+                        "value": "3"
+                      }
+                    ],
+                    "size": 3,
+                    "type": "Int32[]"
+                  }
+                },
+                "type": "AsyncRefLocalBeforeAwait"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "index": {
+                "type": "Int32",
+                "value": "1"
+              },
+              "this": {
+                "fields": {
+                  "_numbers": {
+                    "elements": [
+                      {
+                        "type": "Int32",
+                        "value": "1"
+                      },
+                      {
+                        "type": "Int32",
+                        "value": "24"
+                      },
+                      {
+                        "type": "Int32",
+                        "value": "3"
+                      }
+                    ],
+                    "size": 3,
+                    "type": "Int32[]"
+                  }
+                },
+                "type": "AsyncRefLocalBeforeAwait"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "Int32",
+                "value": "24"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "Method",
+            "type": "Samples.Probes.TestRuns.SmokeTests.AsyncRefLocalBeforeAwait"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Method",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncRefLocalBeforeAwait",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "lines": {
+            "30": {
+              "arguments": {
+                "index": {
+                  "type": "Int32",
+                  "value": "1"
+                },
+                "this": {
+                  "fields": {
+                    "_numbers": {
+                      "elements": [
+                        {
+                          "type": "Int32",
+                          "value": "1"
+                        },
+                        {
+                          "type": "Int32",
+                          "value": "12"
+                        },
+                        {
+                          "type": "Int32",
+                          "value": "3"
+                        }
+                      ],
+                      "size": 3,
+                      "type": "Int32[]"
+                    }
+                  },
+                  "type": "AsyncRefLocalBeforeAwait"
+                }
+              },
+              "locals": {
+                "number": {
+                  "type": "Int32",
+                  "value": "12"
+                }
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "file": "AsyncRefLocalBeforeAwait.cs",
+            "lines": [
+              "30"
+            ]
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Method",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncRefLocalBeforeAwait",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "lines": {
+            "32": {
+              "arguments": {
+                "index": {
+                  "type": "Int32",
+                  "value": "1"
+                },
+                "this": {
+                  "fields": {
+                    "_numbers": {
+                      "elements": [
+                        {
+                          "type": "Int32",
+                          "value": "1"
+                        },
+                        {
+                          "type": "Int32",
+                          "value": "24"
+                        },
+                        {
+                          "type": "Int32",
+                          "value": "3"
+                        }
+                      ],
+                      "size": 3,
+                      "type": "Int32[]"
+                    }
+                  },
+                  "type": "AsyncRefLocalBeforeAwait"
+                }
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "file": "AsyncRefLocalBeforeAwait.cs",
+            "lines": [
+              "32"
+            ]
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Method",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncRefLocalBeforeAwait",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  }
+]
