@@ -5,6 +5,9 @@
 
 using System;
 using System.Net;
+#if NET6_0_OR_GREATER
+using Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient;
+#endif
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Propagators;
@@ -34,6 +37,67 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
             return CallTargetState.GetDefault();
         }
 
+#if NET6_0_OR_GREATER
+        public static CallTargetState GetRequestStreamV9_OnMethodBegin<TTarget>(TTarget instance)
+        {
+            if (instance is HttpWebRequest request)
+            {
+                var isUnbuffered = !request.AllowWriteStreamBuffering;
+
+                // If an earlier unbuffered GetRequestStream/BeginGetRequestStream call already recorded state
+                // for this request, do not overwrite its injected headers or cached state (even if
+                // AllowWriteStreamBuffering was toggled) — the runtime will reject the duplicate stream call
+                // and must not erase the first dispatch's state.
+                if (HeadersInjectedCache.HasUnbufferedRequest(request.Headers))
+                {
+                    return CallTargetState.GetDefault();
+                }
+
+                if (TryInjectHeaders(request, isUnbuffered, out var ownedUnbufferedState)
+                 && isUnbuffered
+                 && ownedUnbufferedState is not null)
+                {
+                    // In .NET 9+, if GetRequestStream or BeginGetRequestStream is called and write stream buffering
+                    // is not enabled, it _immediately_ (synchronously on the calling thread) initiates a request
+                    // using the underlying HttpClient. Without additional work, we would end up creating two spans:
+                    // - 1 for the WebRequest, which covers the "full" request duration
+                    // - 1 for the HttpClient request, which covers the "initial" request
+                    // Suppress only the matching underlying HttpClient send on this thread for the duration of
+                    // this call rather than mutating request.Headers with x-datadog-tracing-enabled=false (which
+                    // would either leak on header reuse or pre-send exceptions, or race with BeginGetRequestStream's
+                    // async callback if removed in OnMethodEnd).
+                    var suppressionScope = HttpMessageHandlerCommon.PushSuppressionScope(request, ownedUnbufferedState);
+                    return new CallTargetState(scope: null, state: suppressionScope);
+                }
+            }
+
+            return CallTargetState.GetDefault();
+        }
+
+        public static CallTargetReturn<TReturn> GetRequestStreamV9_OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn returnValue, Exception exception, in CallTargetState state)
+        {
+            if (state.State is HttpMessageHandlerCommon.SuppressionScope suppressionScope)
+            {
+                HttpMessageHandlerCommon.PopSuppressionScope(suppressionScope);
+
+                // Only clear the unbuffered request state created by this call when it threw before dispatching
+                // the underlying HttpClient send (e.g. ProtocolViolationException for GET). If a send was
+                // already suppressed and then faulted before returning the stream, retain the cached
+                // unbuffered state so a subsequent BeginGetResponse/EndGetResponse still emits the
+                // WebRequest span with the recorded start time.
+                if (exception is not null
+                 && !suppressionScope.WasSuppressed
+                 && suppressionScope.OwnerState is HeadersInjectedCache.UnbufferedRequestState ownedState
+                 && instance is HttpWebRequest request)
+                {
+                    HeadersInjectedCache.ClearUnbufferedRequest(request.Headers, ownedState);
+                }
+            }
+
+            return new CallTargetReturn<TReturn>(returnValue);
+        }
+#endif
+
         /// <summary>
         /// Try to inject distributed headers. If successfully injected, returns <c>true</c>.
         /// </summary>
@@ -41,7 +105,23 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
         /// <returns>Returns <c>true</c> if injection was performed, and <c>/false</c> otherwise</returns>
         public static bool TryInjectHeaders<TTarget>(TTarget instance)
         {
-            if (instance is HttpWebRequest request && IsTracingEnabled(request))
+#if NET6_0_OR_GREATER
+            return instance is HttpWebRequest request && TryInjectHeaders(request, isUnbuffered: false, out _);
+#else
+            return instance is HttpWebRequest request && TryInjectHeaders(request);
+#endif
+        }
+
+#if NET6_0_OR_GREATER
+        private static bool TryInjectHeaders(HttpWebRequest request, bool isUnbuffered, out HeadersInjectedCache.UnbufferedRequestState ownedUnbufferedState)
+#else
+        private static bool TryInjectHeaders(HttpWebRequest request)
+#endif
+        {
+#if NET6_0_OR_GREATER
+            ownedUnbufferedState = null;
+#endif
+            if (IsTracingEnabled(request))
             {
                 var tracer = Tracer.Instance;
 
@@ -68,7 +148,17 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                         // added by us, not the application
                         var context = new PropagationContext(span.Context, Baggage.Current);
                         tracer.TracerManager.SpanContextPropagator.Inject(context, request.Headers.Wrap());
-                        HeadersInjectedCache.SetInjectedHeaders(request.Headers);
+#if NET6_0_OR_GREATER
+                        if (isUnbuffered)
+                        {
+                            HeadersInjectedCache.TrySetUnbufferedRequest(request.Headers, span.StartTime, out ownedUnbufferedState);
+                        }
+                        else
+#endif
+                        {
+                            HeadersInjectedCache.SetInjectedHeaders(request.Headers);
+                        }
+
                         return true;
                     }
                 }
@@ -110,6 +200,14 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                     cachedSamplingPriority = cachedSpanContext?.SamplingPriority;
                 }
 
+                DateTimeOffset? cachedStartTime = null;
+#if NET6_0_OR_GREATER
+                if (HeadersInjectedCache.TryTakeUnbufferedRequestStartTime(request.Headers, out var unbufferedStartTime))
+                {
+                    cachedStartTime = unbufferedStartTime;
+                }
+#endif
+
                 Scope scope = null;
 
                 try
@@ -121,7 +219,8 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                         IntegrationId,
                         out _,
                         cachedSpanContext?.TraceId128 ?? TraceId.Zero,
-                        cachedSpanContext?.SpanId ?? 0);
+                        cachedSpanContext?.SpanId ?? 0,
+                        cachedStartTime);
 
                     if (scope != null)
                     {
