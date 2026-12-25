@@ -539,24 +539,29 @@ TEST(StackSamplerLoopManagerTest, NeedsStackSamplerLoopOnlyWhenWallTimeOrManualC
 
     EXPECT_FALSE(CorProfilerCallback::NeedsStackSamplerLoop(nullptr));
 
-    auto disabled = makeConfig(false, false, CpuProfilerType::TimerCreate);
-    EXPECT_FALSE(CorProfilerCallback::NeedsStackSamplerLoop(disabled.get()));
-
     auto disabledManual = makeConfig(false, false, CpuProfilerType::ManualCpuTime);
     EXPECT_FALSE(CorProfilerCallback::NeedsStackSamplerLoop(disabledManual.get()));
-
-    auto timerCreateCpuOnly = makeConfig(false, true, CpuProfilerType::TimerCreate);
-    EXPECT_FALSE(CorProfilerCallback::NeedsStackSamplerLoop(timerCreateCpuOnly.get()));
 
     auto manualCpuOnly = makeConfig(false, true, CpuProfilerType::ManualCpuTime);
     EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(manualCpuOnly.get()));
 
-    auto wallTimeOnly = makeConfig(true, false, CpuProfilerType::TimerCreate);
+    auto wallTimeOnly = makeConfig(true, false, CpuProfilerType::ManualCpuTime);
     EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(wallTimeOnly.get()));
-
-    auto wallTimeAndTimerCreate = makeConfig(true, true, CpuProfilerType::TimerCreate);
-    EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(wallTimeAndTimerCreate.get()));
 
     auto wallTimeAndManualCpu = makeConfig(true, true, CpuProfilerType::ManualCpuTime);
     EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(wallTimeAndManualCpu.get()));
+
+#ifdef LINUX
+    auto disabledTimerCreate = makeConfig(false, false, CpuProfilerType::TimerCreate);
+    EXPECT_FALSE(CorProfilerCallback::NeedsStackSamplerLoop(disabledTimerCreate.get()));
+
+    auto timerCreateCpuOnly = makeConfig(false, true, CpuProfilerType::TimerCreate);
+    EXPECT_FALSE(CorProfilerCallback::NeedsStackSamplerLoop(timerCreateCpuOnly.get()));
+
+    auto wallTimeOnlyTimerCreate = makeConfig(true, false, CpuProfilerType::TimerCreate);
+    EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(wallTimeOnlyTimerCreate.get()));
+
+    auto wallTimeAndTimerCreate = makeConfig(true, true, CpuProfilerType::TimerCreate);
+    EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(wallTimeAndTimerCreate.get()));
+#endif
 }
