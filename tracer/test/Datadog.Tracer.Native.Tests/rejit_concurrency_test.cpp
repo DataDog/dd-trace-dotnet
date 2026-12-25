@@ -1,5 +1,7 @@
 #include "pch.h"
 
+#include "../../src/Datadog.Tracer.Native/cor_profiler.h"
+#include "../../src/Datadog.Tracer.Native/debugger_probes_instrumentation_requester.h"
 #include "../../src/Datadog.Tracer.Native/debugger_rejit_handler_module_method.h"
 #include "../../src/Datadog.Tracer.Native/rejit_handler.h"
 #include "../../src/Datadog.Tracer.Native/tracer_rejit_preprocessor.h"
@@ -1121,4 +1123,34 @@ TEST(DebuggerRejitHandlerModuleMethod, ConcurrentAddRemoveAndReadIsSafe)
     reader.join();
 
     EXPECT_FALSE(sawTornProbe);
+}
+
+TEST(DebuggerProbesInstrumentationRequester, ModuleLoadDoesNotBindProbesInModulesTheTracerSkipped)
+{
+    MockCorProfilerInfo profilerInfo;
+    auto offloader = std::make_shared<RejitWorkOffloader>(&profilerInfo);
+    auto handler = std::make_shared<RejitHandler>(static_cast<ICorProfilerInfo7*>(&profilerInfo), offloader);
+    // module_ids stays empty: TryRejitModule skipped the module, as it does for the native skip lists.
+    CorProfiler corProfiler;
+    debugger::DebuggerProbesInstrumentationRequester requester(&corProfiler, handler, offloader, nullptr);
+
+    shared::WSTRING probeId = WStr("probe-1");
+    shared::WSTRING targetType = WStr("System.Data.Linq.DataContext");
+    shared::WSTRING targetMethod = WStr("SubmitChanges");
+    debugger::DebuggerMethodProbeDefinition methodProbe{probeId.data(), targetType.data(), targetMethod.data(),
+                                                        nullptr, 0};
+    requester.InstrumentProbes(&methodProbe, 1, nullptr, 0, nullptr, 0, nullptr, 0);
+
+    const auto module = handler->RegisterModule(42);
+    auto transaction = requester.BeginModuleLoadProbeTransaction();
+    // Without the probe, RequestRejitForLoadedModule returns before the check under test.
+    EXPECT_EQ(1u, transaction.methodProbes.size());
+    const auto moduleInfoCallsBefore = profilerInfo.getModuleInfo2CallCount;
+    requester.RequestRejitForLoadedModule(module, std::move(transaction));
+
+    EXPECT_EQ(moduleInfoCallsBefore, profilerInfo.getModuleInfo2CallCount)
+        << "The module-load path preprocessed a module that isn't in module_ids";
+
+    // The requester registered its preprocessor with the handler; shut down while it is still alive.
+    handler->Shutdown();
 }
