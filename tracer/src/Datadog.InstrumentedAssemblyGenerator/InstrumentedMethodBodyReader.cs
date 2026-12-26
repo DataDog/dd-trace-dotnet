@@ -19,7 +19,7 @@ namespace Datadog.InstrumentedAssemblyGenerator
         private readonly InstrumentedAssemblyGeneratorContext _context;
         private readonly ModuleTokensMapping _instrumentedModuleTokens;
         private readonly ModuleTokensMapping _originalModuleTokens;
-        private readonly ModuleDef _module;
+        private readonly ModuleDefMD _module;
         private readonly IList<TypeSig> _locals;
         private bool _hasReadHeader;
         private byte _headerSize;
@@ -79,7 +79,15 @@ namespace Datadog.InstrumentedAssemblyGenerator
 
         protected override MethodSig ReadInlineSig(Instruction instr)
         {
-            var standAloneSig = _module.ResolveToken(reader.ReadUInt32(), _genericContext) as StandAloneSig;
+            var originalToken = new Token(reader.ReadUInt32());
+            if (_instrumentedModuleTokens.TokensAndNames.TryGetValue(originalToken, out MetadataMember member))
+            {
+                string hex = member.FullName;
+                byte[] signature = Enumerable.Range(0, hex.Length / 2).Select(i => Convert.ToByte(hex.Substring(i * 2, 2), 16)).ToArray();
+                return SignatureReader.ReadSig(_module, signature) as MethodSig;
+            }
+
+            var standAloneSig = _module.ResolveToken(originalToken.Raw, _genericContext) as StandAloneSig;
             if (standAloneSig == null)
             {
                 Logger.Error("Could not find a StandAloneSig.");

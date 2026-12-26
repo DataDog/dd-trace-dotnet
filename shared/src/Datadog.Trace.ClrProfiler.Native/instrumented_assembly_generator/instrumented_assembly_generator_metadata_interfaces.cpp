@@ -403,7 +403,13 @@ HRESULT MetadataInterfaces::DefineMethodSpec(mdToken tkParent, PCCOR_SIGNATURE p
 HRESULT MetadataInterfaces::GetTokenFromSig(PCCOR_SIGNATURE pvSig, ULONG cbSig,
                                                                          mdSignature* pmsig)
 {
-    return m_metadataInterfaces.As<IMetaDataEmit>(IID_IMetaDataEmit)->GetTokenFromSig(pvSig, cbSig, pmsig);
+    const auto hr = m_metadataInterfaces.As<IMetaDataEmit>(IID_IMetaDataEmit)->GetTokenFromSig(pvSig, cbSig, pmsig);
+    // The signature of a method's locals is written with the method
+    if (SUCCEEDED(hr) && cbSig > 0 && pvSig[0] != IMAGE_CEE_CS_CALLCONV_LOCAL_SIG)
+    {
+        WriteMetadataChange(pmsig, shared::HexStr(pvSig, static_cast<int>(cbSig)));
+    }
+    return hr;
 }
 
 HRESULT MetadataInterfaces::DefineAssembly(const void* pbPublicKey, ULONG cbPublicKey,

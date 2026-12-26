@@ -216,6 +216,10 @@ namespace Datadog.InstrumentedAssemblyGenerator
                             break;
                         }
 
+                    case MetadataTable.StandAloneSig:
+                        // Added when the calli instruction that uses it is written
+                        break;
+
                     default:
                         Logger.Error($"{nameof(ImportInstrumentedAssemblyMetadata)}: Token is unhandled - " + tokensAndName.Key);
                         break;

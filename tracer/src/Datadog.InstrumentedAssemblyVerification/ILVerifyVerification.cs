@@ -136,7 +136,7 @@ namespace Datadog.InstrumentedAssemblyVerification
                     var results = _verifier.Verify(peReader, methodHandle);
                     foreach (var result in results)
                     {
-                        if (!ShouldIgnoreVerificationResult(result))
+                        if (!ShouldIgnoreVerificationResult(result) && !IsKnownFalseError(result, methodName, peReader, metadataReader.GetMethodDefinition(methodHandle)))
                         {
                             string error = PrintVerifyMethodsResult(result, module, moduleName);
                             errors.Add(error);
@@ -219,7 +219,8 @@ namespace Datadog.InstrumentedAssemblyVerification
             string error = sb.ToString();
 
             // We don't want to add offsets to 'errors' because it ill be different between original and instrumented assemblies, so we only log it to help with debugging
-            _logger.Error(error + $"at [offset 0x{result.GetArgumentValue<int>("Offset"):X8}]");
+            // A failure of ILVerify itself has no offset
+            _logger.Error(result.ErrorArguments == null ? error : error + $"at [offset 0x{result.GetArgumentValue<int>("Offset"):X8}]");
 
             return error;
         }
@@ -351,9 +352,28 @@ namespace Datadog.InstrumentedAssemblyVerification
                    result.ExceptionID != null && _errorsToExclude.Contains((int) result.ExceptionID);
         }
 
+        private static bool IsKnownFalseError(VerificationResult result, string methodName, PEReader peReader, MethodDefinition method)
+        {
+            switch (result.Code)
+            {
+                // The loader stub pins a char array to pass it to native code, which is never verifiable
+                case VerifierError.ExpectedNumericType:
+                    return methodName == "__DDVoidMethodType__.__DDVoidMethodCall__";
+
+                // ILVerify enters a filter that is inside a finally block without the exception on the stack
+                case VerifierError.StackUnderflow:
+                    int offset = result.GetArgumentValue<int>("Offset");
+                    return peReader.GetMethodBody(method.RelativeVirtualAddress).ExceptionRegions.Any(region => region.FilterOffset == offset);
+
+                default:
+                    return false;
+            }
+        }
+
         private class Resolver : IResolver
         {
             private readonly string[] _directories;
+            private readonly Dictionary<string, PEReader> _readers = new(StringComparer.OrdinalIgnoreCase);
 
             public Resolver(string assemblyLocation, string originalAssemblyLocation, bool isNetFrameworkModule)
             {
@@ -393,7 +413,7 @@ namespace Datadog.InstrumentedAssemblyVerification
                     {
                         if (File.Exists(candidate))
                         {
-                            return new PEReader(File.OpenRead(candidate));
+                            return GetReader(candidate);
                         }
                     }
                 }
@@ -407,11 +427,22 @@ namespace Datadog.InstrumentedAssemblyVerification
                                                                       string.Equals(assembly.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase));
                     if (loaded != null)
                     {
-                        return new PEReader(File.OpenRead(loaded.Location));
+                        return GetReader(loaded.Location);
                     }
                 }
 
                 throw new AssemblyResolutionException("Could not resolve assembly " + simpleName);
+            }
+
+            // ILVerify identifies a module by its reader: with a second reader, the types of the same assembly no longer match
+            private PEReader GetReader(string path)
+            {
+                if (!_readers.TryGetValue(path, out var reader))
+                {
+                    _readers[path] = reader = new PEReader(File.OpenRead(path));
+                }
+
+                return reader;
             }
         }
     }
