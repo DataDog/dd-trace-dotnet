@@ -146,6 +146,7 @@ internal class MetadataNameParser
 
             case MetadataTable.AssemblyRef:
             case MetadataTable.ModuleRef:
+            case MetadataTable.StandAloneSig:
                 return new MetadataMember("", name);
             case MetadataTable.UserString:
                 return new MetadataMember("System.String", name);
