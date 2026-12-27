@@ -15,8 +15,10 @@ using System.Runtime.CompilerServices;
 #if NETFRAMEWORK
 using System.Runtime.Serialization;
 #endif
-#if NETCOREAPP
+#if NETCOREAPP3_1_OR_GREATER
 using System.Text.Json;
+#endif
+#if NETCOREAPP
 using System.Threading;
 using System.Threading.Tasks;
 #endif
@@ -54,7 +56,7 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
         truncation.Reason.Should().Be(MetricTags.TruncationReason.ListOrMapTooLarge);
     }
 
-#if NETCOREAPP
+#if NETCOREAPP3_1_OR_GREATER
     // the body of the system-tests Test_Truncation
     [SkippableTheory]
     [CombinatorialData]
