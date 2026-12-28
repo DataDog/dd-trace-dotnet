@@ -59,7 +59,7 @@ internal static class ReturnedHeadersAnalyzer
             value = headers[name];
             return true;
         }
-        catch (InvalidOperationException ex)
+        catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
         {
             Log.Debug(ex, "The response headers were modified while IAST was reading them.");
             value = null!;
