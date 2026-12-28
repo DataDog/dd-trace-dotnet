@@ -26,7 +26,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.StorageQueues;
     MethodName = "SendMessageInternal",
     ReturnTypeName = "System.Threading.Tasks.Task`1[Azure.Response`1[Azure.Storage.Queues.Models.SendReceipt]]",
     ParameterTypeNames = new[] { "System.BinaryData", "System.Nullable`1[System.TimeSpan]", "System.Nullable`1[System.TimeSpan]", ClrNames.Bool, ClrNames.CancellationToken, ClrNames.String },
-    MinimumVersion = "12.5.0",
+    MinimumVersion = "12.7.0",
     MaximumVersion = "12.*.*",
     IntegrationName = AzureStorageQueuesCommon.IntegrationName)]
 [Browsable(false)]
@@ -67,10 +67,15 @@ public sealed class SendMessageInternalIntegration
         return new CallTargetState(scope, previousPathwayContext);
     }
 
+    internal static CallTargetReturn<TReturn?> OnMethodEnd<TTarget, TReturn>(TTarget instance, TReturn? returnValue, Exception? exception, in CallTargetState state)
+    {
+        AzureStorageQueuesCommon.SetPendingPathwayContext((PathwayContext?)state.State);
+        return new CallTargetReturn<TReturn?>(returnValue);
+    }
+
     internal static TResponse OnAsyncMethodEnd<TTarget, TResponse>(TTarget instance, TResponse response, Exception? exception, in CallTargetState state)
     {
         state.Scope?.DisposeWithException(exception);
-        AzureStorageQueuesCommon.SetPendingPathwayContext((PathwayContext?)state.State);
         return response;
     }
 }

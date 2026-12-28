@@ -25,10 +25,6 @@ public class DataStreamsMonitoringAzureStorageQueuesTests : TracingIntegrationTe
     {
     }
 
-    public static IEnumerable<object[]> GetPackageVersions() =>
-        from packageVersionArray in new string[] { string.Empty }
-        select new string[] { packageVersionArray };
-
     public override Result ValidateIntegrationSpan(MockSpan span, string metadataSchemaVersion) =>
         span.Tags["span.kind"] switch
         {
@@ -38,7 +34,7 @@ public class DataStreamsMonitoringAzureStorageQueuesTests : TracingIntegrationTe
         };
 
     [SkippableTheory]
-    [MemberData(nameof(GetPackageVersions))]
+    [MemberData(nameof(PackageVersions.AzureStorageQueues), MemberType = typeof(PackageVersions))]
     [Trait("RequiresDockerDependency", "true")]
     [Trait("DockerGroup", "2")]
     [Trait("Category", "EndToEnd")]

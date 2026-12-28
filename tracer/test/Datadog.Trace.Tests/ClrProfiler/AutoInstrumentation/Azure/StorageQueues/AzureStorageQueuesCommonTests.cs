@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading.Tasks;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.StorageQueues;
+using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DataStreamsMonitoring;
 using Datadog.Trace.DataStreamsMonitoring.Hashes;
@@ -97,14 +98,17 @@ public class AzureStorageQueuesCommonTests
         }
     }
 
-    [Fact]
-    public async Task InjectPathwayContextIntoMessageText_NonJsonMessage_ReturnsOriginalText()
+    [Theory]
+    [InlineData("plain-text-message")]
+    [InlineData("[{\"key\":\"value\"}]")]
+    [InlineData("\"text\"")]
+    [InlineData("42")]
+    public async Task InjectPathwayContextIntoMessageText_NonObjectMessage_ReturnsOriginalText(string message)
     {
         var dataStreamsManager = GetDataStreamsManager();
         try
         {
             var context = new PathwayContext(new PathwayHash(123), 1234, 5678);
-            const string message = "plain-text-message";
 
             var injected = AzureStorageQueuesCommon.InjectPathwayContextIntoMessageText(dataStreamsManager, message, context);
 
@@ -221,6 +225,34 @@ public class AzureStorageQueuesCommonTests
         finally
         {
             await dataStreamsManager.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public void SendMessageInternal_FaultedTask_RestoresPendingPathwayContextForCaller()
+        => AssertFaultedTaskRestoresPendingPathwayContext<SendMessageInternalIntegration>();
+
+    [Fact]
+    public void SendMessageInternalV12_5_FaultedTask_RestoresPendingPathwayContextForCaller()
+        => AssertFaultedTaskRestoresPendingPathwayContext<SendMessageInternalV12_5Integration>();
+
+    private static void AssertFaultedTaskRestoresPendingPathwayContext<TIntegration>()
+    {
+        var previous = AzureStorageQueuesCommon.CurrentPendingPathwayContext;
+        try
+        {
+            AzureStorageQueuesCommon.SetPendingPathwayContext(new PathwayContext(new PathwayHash(123), 1234, 5678));
+            var faultedTask = Task.FromException<string>(new InvalidOperationException("send failed"));
+
+            var result = CallTargetInvoker.EndMethod<TIntegration, object, Task<string>>(
+                new object(), faultedTask, exception: null, new CallTargetState(scope: null, state: null));
+
+            result.GetReturnValue()!.IsFaulted.Should().BeTrue();
+            AzureStorageQueuesCommon.CurrentPendingPathwayContext.Should().BeNull();
+        }
+        finally
+        {
+            AzureStorageQueuesCommon.SetPendingPathwayContext(previous);
         }
     }
 

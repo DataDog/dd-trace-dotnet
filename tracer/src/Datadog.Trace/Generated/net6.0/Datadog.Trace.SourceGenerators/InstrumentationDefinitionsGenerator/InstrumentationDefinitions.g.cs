@@ -226,6 +226,7 @@ namespace Datadog.Trace.ClrProfiler
                     => Datadog.Trace.Configuration.IntegrationId.AzureServiceBus,
                 "Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.StorageQueues.ReceiveMessagesInternalIntegration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.StorageQueues.SendMessageInternalIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.StorageQueues.SendMessageInternalV12_5Integration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.StorageQueues.EncodeMessageBodyIntegration"
                     => Datadog.Trace.Configuration.IntegrationId.AzureStorageQueues,
                 "Datadog.Trace.ClrProfiler.AutoInstrumentation.CosmosDb.ContainerQueryIteratorsIntegrations"
