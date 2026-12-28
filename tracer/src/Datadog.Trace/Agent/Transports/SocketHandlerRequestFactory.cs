@@ -26,6 +26,10 @@ namespace Datadog.Trace.Agent.Transports
                 handler: new SocketsHttpHandler
                 {
                     AllowAutoRedirect = allowAutoRedirect,
+                    // Connections always use the stream factory and should ignore proxy settings, so that a proxy
+                    // doesn't change the HTTP message (e.g. requests using the absolute URI form, or HTTP/2
+                    // requests sending a CONNECT request)
+                    UseProxy = false,
                     ConnectCallback = async (_, token) => await streamFactory.GetBidirectionalStreamAsync(token).ConfigureAwait(false)
                 })
         {
