@@ -20,6 +20,11 @@ namespace Datadog.Trace.Tests.Configuration;
 /// </summary>
 public partial class ExporterSettingsTests
 {
+#if NETCOREAPP3_1_OR_GREATER
+    // Longer than the maximum Unix Domain Socket path length on every platform
+    private static readonly string TooLongSocketPath = "/" + new string('a', 200);
+
+#endif
     [Fact]
     public void DefaultValues()
     {
@@ -106,6 +111,37 @@ public partial class ExporterSettingsTests
         CheckDefaultValues(settingsFromSource, "TracesUnixDomainSocketPath", "AgentUri", "TracesTransport");
         settingsFromSource.ValidationWarnings.Should().Contain($"The provided Uri {uri.AbsoluteUri} contains a relative path which may not work. This is the path to the socket that will be used: {expectedSocket}");
         settingsFromSource.ValidationWarnings.Should().Contain($"The socket provided {expectedSocket} cannot be found. The tracer will still rely on this socket to send traces.");
+    }
+
+    [Theory]
+    [InlineData("DD_TRACE_AGENT_URL", "unix://")]
+    [InlineData("DD_APM_RECEIVER_SOCKET", "")]
+    public void InvalidUnixDomainSocketPath_FallsBackToDefaultTcp(string key, string prefix)
+    {
+        var settingsFromSource = Setup(FileExistsMock(TooLongSocketPath), $"{key}:{prefix}{TooLongSocketPath}");
+
+        AssertHttpIsConfigured(settingsFromSource, new Uri("http://127.0.0.1:8126/"));
+        settingsFromSource.ValidationWarnings.Should().ContainMatch($"The Unix Domain Socket path '{TooLongSocketPath}' provided in '{key}' is not valid on this platform*");
+    }
+
+    [Theory]
+    [InlineData("DD_TRACE_AGENT_URL", "unix://")]
+    [InlineData("DD_APM_RECEIVER_SOCKET", "")]
+    public void InvalidUnixDomainSocketPath_FallsBackToAgentHost(string key, string prefix)
+    {
+        var settingsFromSource = Setup(FileExistsMock(TooLongSocketPath), $"{key}:{prefix}{TooLongSocketPath}", "DD_AGENT_HOST:someotherhost");
+
+        AssertHttpIsConfigured(settingsFromSource, new Uri("http://someotherhost:8126/"));
+    }
+
+    [Theory]
+    [InlineData("DD_TRACE_AGENT_URL", "unix://")]
+    [InlineData("DD_APM_RECEIVER_SOCKET", "")]
+    public void InvalidUnixDomainSocketPath_DefaultSocketExists_UsesDefaultSocket(string key, string prefix)
+    {
+        var settingsFromSource = Setup(FileExistsMock(TooLongSocketPath, ExporterSettings.DefaultTracesUnixDomainSocket), $"{key}:{prefix}{TooLongSocketPath}");
+
+        AssertUdsIsConfigured(settingsFromSource, ExporterSettings.DefaultTracesUnixDomainSocket);
     }
 #endif
 

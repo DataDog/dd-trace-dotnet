@@ -8,6 +8,7 @@ using System.Linq;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
+using Datadog.Trace.Telemetry;
 using FluentAssertions;
 using Xunit;
 using MetricsTransportType = Datadog.Trace.Vendors.StatsdClient.Transport.TransportType;
@@ -210,6 +211,99 @@ namespace Datadog.Trace.Tests.Configuration
             AssertMetricsUdsIsConfigured(settings, ExporterSettings.DefaultMetricsUnixDomainSocket);
         }
 
+        [Theory]
+        [InlineData(ConfigurationKeys.AgentUri, "unix://")]
+        [InlineData(ConfigurationKeys.TracesUnixDomainSocketPath, "")]
+        public void InvalidUnixDomainSocketPath_RecordsTelemetryError(string key, string prefix)
+        {
+            var configuredValue = prefix + TooLongSocketPath;
+            var telemetry = new ConfigurationTelemetry();
+
+            _ = new ExporterSettings(BuildSource($"{key}:{configuredValue}"), FileExistsMock(TooLongSocketPath), telemetry);
+
+            telemetry.GetQueueForTesting()
+                     .Should()
+                     .Contain(e => e.Key == key && e.StringValue == configuredValue && e.Error == TelemetryErrorCode.InvalidUdsPath);
+            LastEntry(telemetry, ConfigurationKeys.AgentUri).StringValue.Should().Be("http://127.0.0.1:8126/");
+        }
+
+        [Theory]
+        [InlineData(ConfigurationKeys.MetricsUri, "unix://")]
+        [InlineData(ConfigurationKeys.MetricsUnixDomainSocketPath, "")]
+        public void Metrics_InvalidUnixDomainSocketPath_FallsBackToDefaultUdp(string key, string prefix)
+        {
+            var configuredValue = prefix + TooLongSocketPath;
+            var telemetry = new ConfigurationTelemetry();
+
+            var settings = new ExporterSettings(BuildSource($"{key}:{configuredValue}"), FileExistsMock(TooLongSocketPath), telemetry);
+
+            AssertMetricsUdpIsConfigured(settings);
+            settings.MetricsUnixDomainSocketPath.Should().BeNull();
+            settings.ValidationWarnings.Should().ContainMatch($"The Unix Domain Socket path '{TooLongSocketPath}' provided in '{key}' is not valid on this platform*");
+            telemetry.GetQueueForTesting()
+                     .Should()
+                     .Contain(e => e.Key == key && e.StringValue == configuredValue && e.Error == TelemetryErrorCode.InvalidUdsPath);
+        }
+
+        [Theory]
+        [InlineData(ConfigurationKeys.MetricsUri, "unix://")]
+        [InlineData(ConfigurationKeys.MetricsUnixDomainSocketPath, "")]
+        public void Metrics_InvalidUnixDomainSocketPath_DefaultSocketExists_UsesDefaultSocket(string key, string prefix)
+        {
+            var settings = Setup(FileExistsMock(TooLongSocketPath, ExporterSettings.DefaultMetricsUnixDomainSocket), $"{key}:{prefix}{TooLongSocketPath}");
+
+            AssertMetricsUdsIsConfigured(settings, ExporterSettings.DefaultMetricsUnixDomainSocket);
+        }
+
+        [Fact]
+        public void Metrics_InvalidUnixDomainSocketUrl_FallsBackToAgentHost()
+        {
+            var settings = Setup(FileExistsMock(TooLongSocketPath), $"DD_DOGSTATSD_URL:unix://{TooLongSocketPath}", "DD_AGENT_HOST:someotherhost");
+
+            AssertMetricsUdpIsConfigured(settings, "someotherhost");
+        }
+
+        [Theory]
+        [CombinatorialData]
+        public void Otlp_InvalidUnixDomainSocketPath_FallsBackToDefaultEndpoint(
+            [CombinatorialValues("traces", "metrics", "logs")] string signal,
+            bool useGeneralEndpoint)
+        {
+            var signalEndpointKey = GetOtlpSignalEndpointKey(signal);
+            var configuredKey = useGeneralEndpoint ? ConfigurationKeys.OpenTelemetry.ExporterOtlpEndpoint : signalEndpointKey;
+            var configuredValue = $"unix://{TooLongSocketPath}";
+            var source = new NameValueConfigurationSource(new() { { configuredKey, configuredValue } });
+            var telemetry = new ConfigurationTelemetry();
+
+            var settings = new ExporterSettings(source, FileExistsMock(TooLongSocketPath), telemetry);
+
+            var expectedEndpoint = $"http://localhost:4318/v1/{signal}";
+            GetOtlpEndpoint(settings, signalEndpointKey).ToString().Should().Be(expectedEndpoint);
+            settings.ValidationWarnings.Should().ContainMatch($"The Unix Domain Socket path '{TooLongSocketPath}' provided in '{configuredKey}' is not valid on this platform*OTLP {signal}.");
+            telemetry.GetQueueForTesting()
+                     .Should()
+                     .Contain(e => e.Key == configuredKey && e.StringValue == configuredValue && e.Error == TelemetryErrorCode.InvalidUdsPath);
+            LastEntry(telemetry, signalEndpointKey).StringValue.Should().Be(expectedEndpoint);
+        }
+
+        [Theory]
+        [InlineData("traces")]
+        [InlineData("metrics")]
+        [InlineData("logs")]
+        public void Otlp_InvalidUnixDomainSocketSignalEndpoint_FallsBackToGeneralEndpoint(string signal)
+        {
+            var signalEndpointKey = GetOtlpSignalEndpointKey(signal);
+            var source = new NameValueConfigurationSource(new()
+            {
+                { signalEndpointKey, $"unix://{TooLongSocketPath}" },
+                { ConfigurationKeys.OpenTelemetry.ExporterOtlpEndpoint, "http://collector:4318" },
+            });
+
+            var settings = Setup(source, FileExistsMock(TooLongSocketPath));
+
+            GetOtlpEndpoint(settings, signalEndpointKey).ToString().Should().Be($"http://collector:4318/v1/{signal}");
+        }
+
 #else
         [Fact]
         public void Metrics_SocketFilesExist_NoExplicitConfig_UdsUnsupported_UsesDefaultUdp()
@@ -387,13 +481,7 @@ namespace Datadog.Trace.Tests.Configuration
 
             var settings = new ExporterSettings(source, NoFile(), telemetry);
 
-            var endpoint = signalEndpointKey switch
-            {
-                ConfigurationKeys.OpenTelemetry.ExporterOtlpTracesEndpoint => settings.OtlpTracesEndpoint,
-                ConfigurationKeys.OpenTelemetry.ExporterOtlpMetricsEndpoint => settings.OtlpMetricsEndpoint,
-                _ => settings.OtlpLogsEndpoint,
-            };
-            endpoint.ToString().Should().Be(expectedEndpoint);
+            GetOtlpEndpoint(settings, signalEndpointKey).ToString().Should().Be(expectedEndpoint);
             LastEntry(telemetry, signalEndpointKey).StringValue.Should().Be(expectedEndpoint);
         }
 
@@ -539,6 +627,22 @@ namespace Datadog.Trace.Tests.Configuration
 
         private static ConfigurationTelemetry.ConfigurationTelemetryEntry LastEntry(ConfigurationTelemetry telemetry, string key)
             => telemetry.GetQueueForTesting().Where(e => e.Key == key).OrderByDescending(e => e.SeqId).First();
+
+#if NETCOREAPP3_1_OR_GREATER
+        private static string GetOtlpSignalEndpointKey(string signal) => signal switch
+        {
+            "traces" => ConfigurationKeys.OpenTelemetry.ExporterOtlpTracesEndpoint,
+            "metrics" => ConfigurationKeys.OpenTelemetry.ExporterOtlpMetricsEndpoint,
+            _ => ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsEndpoint,
+        };
+#endif
+
+        private static Uri GetOtlpEndpoint(ExporterSettings settings, string signalEndpointKey) => signalEndpointKey switch
+        {
+            ConfigurationKeys.OpenTelemetry.ExporterOtlpTracesEndpoint => settings.OtlpTracesEndpoint,
+            ConfigurationKeys.OpenTelemetry.ExporterOtlpMetricsEndpoint => settings.OtlpMetricsEndpoint,
+            _ => settings.OtlpLogsEndpoint,
+        };
 
         private static ExporterSettings Setup(IConfigurationSource source, Func<string, bool> fileExists)
         {

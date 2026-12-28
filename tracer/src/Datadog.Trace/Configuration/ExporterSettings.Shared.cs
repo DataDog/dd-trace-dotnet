@@ -11,6 +11,9 @@ using System.IO;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Telemetry;
+#if NETCOREAPP3_1_OR_GREATER
+using System.Net.Sockets;
+#endif
 
 namespace Datadog.Trace.Configuration
 {
@@ -68,6 +71,28 @@ namespace Datadog.Trace.Configuration
                 _ => null,
             };
 
+#if NETCOREAPP3_1_OR_GREATER
+        /// <summary>
+        /// Checks whether the runtime accepts <paramref name="path"/> as a Unix Domain Socket path.
+        /// Uses the runtime's own validation so we follow its platform rules (e.g. the maximum
+        /// length, which differs between Linux, Windows, and macOS) rather than hard-coding them.
+        /// </summary>
+        internal static bool IsValidUnixDomainSocketPath(string path)
+        {
+            try
+            {
+                _ = new UnixDomainSocketEndPoint(path);
+                return true;
+            }
+            catch (Exception)
+            {
+                // ArgumentOutOfRangeException is thrown when the path is empty or too long. Treat any other
+                // failure (e.g. PlatformNotSupportedException) as unusable too, rather than failing settings creation.
+                return false;
+            }
+        }
+
+#endif
         private static OtlpProtocol? ParseOtlpProtocol(string? protocol)
             => protocol switch
             {
@@ -93,6 +118,19 @@ namespace Datadog.Trace.Configuration
             return baseEndpoint.EndsWith(signalPath, StringComparison.OrdinalIgnoreCase) ? baseEndpoint : baseEndpoint + signalPath;
         }
 
+#if NETCOREAPP3_1_OR_GREATER
+        /// <summary>
+        /// Reports that <paramref name="socketPath"/> is not a valid Unix Domain Socket path on this platform, by adding
+        /// a validation warning and recording a telemetry error. Callers then skip the configuration and fall back to
+        /// the next one in order of precedence, as we do for invalid urls.
+        /// </summary>
+        private void RejectInvalidUdsPath(string socketPath, string configKey, string? configuredValue, ConfigurationOrigins origin, string usage)
+        {
+            ValidationWarnings.Add($"The Unix Domain Socket path '{socketPath}' provided in '{configKey}' is not valid on this platform (for example, it is too long). It won't be taken into account to send {usage}.");
+            _telemetry.Record(configKey, configuredValue, recordValue: true, origin, TelemetryErrorCode.InvalidUdsPath);
+        }
+#endif
+
         private TraceTransportSettings GetTraceTransport(string? agentUri, string? tracesPipeName, string? agentHost, int? agentPort, string? tracesUnixDomainSocketPath)
         {
             var origin = ConfigurationOrigins.Default; // default because only called from constructor
@@ -102,7 +140,7 @@ namespace Datadog.Trace.Configuration
             // For other cases (eg a configured unix domain socket path not found), we don't fallback as the problem could be fixed outside the application.
             if (!string.IsNullOrEmpty(agentUri))
             {
-                if (TryGetAgentUriAndTransport(agentUri!, origin, out var settings))
+                if (TryGetAgentUriAndTransport(agentUri!, ConfigurationKeys.AgentUri, agentUri, origin, out var settings))
                 {
                     return settings;
                 }
@@ -130,7 +168,7 @@ namespace Datadog.Trace.Configuration
             if (!string.IsNullOrEmpty(tracesUnixDomainSocketPath))
             {
 #if NETCOREAPP3_1_OR_GREATER
-                if (TryGetAgentUriAndTransport(UnixDomainSocketPrefix + tracesUnixDomainSocketPath, origin, out var settings))
+                if (TryGetAgentUriAndTransport(UnixDomainSocketPrefix + tracesUnixDomainSocketPath, ConfigurationKeys.TracesUnixDomainSocketPath, tracesUnixDomainSocketPath, origin, out var settings))
                 {
                     return settings;
                 }
@@ -211,7 +249,7 @@ namespace Datadog.Trace.Configuration
 
             if (!string.IsNullOrEmpty(signalEndpoint))
             {
-                if (TryGetOtlpUri(signal, endpointKey, signalEndpoint!, origin: null, protocol, agentHost, out var settings))
+                if (TryGetOtlpUri(signal, endpointKey, endpointKey, signalEndpoint!, origin: null, protocol, agentHost, out var settings))
                 {
                     return settings;
                 }
@@ -224,7 +262,7 @@ namespace Datadog.Trace.Configuration
                 var useAsIs = protocol == OtlpProtocol.Grpc || generalEndpoint!.StartsWith(UnixDomainSocketPrefix, StringComparison.OrdinalIgnoreCase);
                 var url = useAsIs ? generalEndpoint! : AppendOtlpSignalPath(generalEndpoint!, signal);
 
-                if (TryGetOtlpUri(signal, endpointKey, url, ConfigurationOrigins.Calculated, protocol, agentHost, out var generalSettings))
+                if (TryGetOtlpUri(signal, endpointKey, ConfigurationKeys.OpenTelemetry.ExporterOtlpEndpoint, url, ConfigurationOrigins.Calculated, protocol, agentHost, out var generalSettings))
                 {
                     return generalSettings;
                 }
@@ -244,10 +282,11 @@ namespace Datadog.Trace.Configuration
 
         private bool TryGetAgentUriAndTransport(string host, int port, out TraceTransportSettings settings)
         {
-            return TryGetAgentUriAndTransport(StringUtil.Invariant($"http://{host}:{port}"), ConfigurationOrigins.Default, out settings); // default because only called from constructor
+            var url = StringUtil.Invariant($"http://{host}:{port}");
+            return TryGetAgentUriAndTransport(url, ConfigurationKeys.AgentUri, url, ConfigurationOrigins.Default, out settings); // default because only called from constructor
         }
 
-        private bool TryGetAgentUriAndTransport(string url, ConfigurationOrigins origin, out TraceTransportSettings settings)
+        private bool TryGetAgentUriAndTransport(string url, string configKey, string? configuredValue, ConfigurationOrigins origin, out TraceTransportSettings settings)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
             {
@@ -256,6 +295,16 @@ namespace Datadog.Trace.Configuration
                 return false;
             }
 
+#if NETCOREAPP3_1_OR_GREATER
+            if (uri.OriginalString.StartsWith(UnixDomainSocketPrefix, StringComparison.OrdinalIgnoreCase)
+             && !IsValidUnixDomainSocketPath(uri.PathAndQuery))
+            {
+                RejectInvalidUdsPath(uri.PathAndQuery, configKey, configuredValue, origin, "traces");
+                settings = default;
+                return false;
+            }
+
+#endif
             settings = GetAgentUriAndTransport(uri, ConfigurationOrigins.Default); // default because only called from constructor
             return true;
         }
@@ -317,7 +366,7 @@ namespace Datadog.Trace.Configuration
             return new(transport, agentUri, UdsPath: udsPath);
         }
 
-        private bool TryGetOtlpUri(string signal, string endpointKey, string url, ConfigurationOrigins? origin, OtlpProtocol otlpProtocol, string? agentHost, out OtlpTransportSettings settings)
+        private bool TryGetOtlpUri(string signal, string signalEndpointKey, string configuredKey, string url, ConfigurationOrigins? origin, OtlpProtocol otlpProtocol, string? agentHost, out OtlpTransportSettings settings)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
             {
@@ -326,7 +375,18 @@ namespace Datadog.Trace.Configuration
                 return false;
             }
 
-            settings = GetOtlpUri(signal, endpointKey, uri, origin, otlpProtocol, agentHost);
+#if NETCOREAPP3_1_OR_GREATER
+            // We don't know the origin of the configured value here, so record the error as calculated
+            if (uri.OriginalString.StartsWith(UnixDomainSocketPrefix, StringComparison.OrdinalIgnoreCase)
+             && !IsValidUnixDomainSocketPath(uri.PathAndQuery))
+            {
+                RejectInvalidUdsPath(uri.PathAndQuery, configuredKey, url, ConfigurationOrigins.Calculated, $"OTLP {signal}");
+                settings = default;
+                return false;
+            }
+
+#endif
+            settings = GetOtlpUri(signal, signalEndpointKey, uri, origin, otlpProtocol, agentHost);
             return true;
         }
 
