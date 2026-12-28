@@ -306,7 +306,6 @@ src/Datadog.Trace/Telemetry/Transports/TelemetryTransportStrategy.cs
 src/Datadog.Trace/Util/Http/HttpRequestExtensions.Core.cs
 src/Datadog.Trace/Util/Http/QueryStringManager.cs
 src/Datadog.Trace/AppSec/Waf/NativeBindings/DDWAF_OBJ_TYPE.cs
-src/Datadog.Trace/AppSec/Waf/NativeBindings/NativeLibrary.cs
 src/Datadog.Trace/AppSec/Waf/NativeBindings/ReducedRegistryAccess.cs
 src/Datadog.Trace/AppSec/Waf/NativeBindings/WafLibraryInvoker.cs
 src/Datadog.Trace/AppSec/Waf/ReturnTypes.Managed/Filter.cs
