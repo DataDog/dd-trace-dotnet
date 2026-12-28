@@ -72,7 +72,8 @@ public partial class ExporterSettings
 
     internal enum TelemetryErrorCode
     {
-        PotentiallyInvalidUdsPath
+        PotentiallyInvalidUdsPath,
+        InvalidUdsPath,
     }
 
     internal Uri AgentUri { get; }
