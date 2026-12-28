@@ -100,6 +100,20 @@ namespace Datadog.Trace.Tools.dd_dotnet.ArtifactTests.Checks
 
         [SkippableFact]
         [Trait("RunOnWindows", "True")]
+        public async Task InvalidUdsPath()
+        {
+            // Longer than the maximum Unix Domain Socket path length on every platform
+            var socketPath = "/" + new string('a', 200);
+
+            var (standardOutput, errorOutput, exitCode) = await RunTool($"check agent unix://{socketPath}");
+
+            errorOutput.Should().Contain($"The Unix Domain Socket path '{socketPath}' is not valid on this platform");
+            standardOutput.Should().NotContain(DdAgentChecks);
+            exitCode.Should().Be(1);
+        }
+
+        [SkippableFact]
+        [Trait("RunOnWindows", "True")]
         public async Task FaultyAgent()
         {
             using var agent = MockTracerAgent.Create(Output, TcpPortProvider.GetOpenPort());

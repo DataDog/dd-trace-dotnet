@@ -65,7 +65,14 @@ internal class CheckAgentCommand : Command
         {
             try
             {
-                _ = new Uri(url);
+                var uri = new Uri(url);
+
+                // An explicitly provided socket that can't be used would otherwise silently fall back to another transport
+                if (uri.OriginalString.StartsWith(ExporterSettings.UnixDomainSocketPrefix, StringComparison.OrdinalIgnoreCase)
+                 && !ExporterSettings.IsValidUnixDomainSocketPath(uri.PathAndQuery))
+                {
+                    commandResult.ErrorMessage = $"The Unix Domain Socket path '{uri.PathAndQuery}' is not valid on this platform (for example, it is too long).";
+                }
             }
             catch (UriFormatException ex)
             {
