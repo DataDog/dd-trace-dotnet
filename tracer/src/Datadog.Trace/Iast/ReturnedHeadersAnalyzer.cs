@@ -5,12 +5,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Net;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Logging;
-#if NETFRAMEWORK
-using System.Collections.Specialized;
-#else
+#if !NETFRAMEWORK
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
 #endif
