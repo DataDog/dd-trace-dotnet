@@ -385,6 +385,36 @@ public class HttpSemanticConventionsTests
         span.GetTag(Tags.HttpRoute).Should().BeNull();
     }
 
+    [Fact]
+    public void SetFirstHttpRoute_TreatsAnEmptyRootTemplateAsTheFirstRoute()
+    {
+        var span = CreateSpan();
+
+        HttpSemanticConventions.SetFirstHttpRoute(span, string.Empty).Should().BeTrue();
+
+        span.GetTag(Tags.HttpRoute).Should().BeNull();
+    }
+
+    [Fact]
+    public void SetFirstHttpRoute_RejectsAnEmptyTemplateAfterAnotherRoute()
+    {
+        var span = CreateSpan();
+
+        HttpSemanticConventions.SetFirstHttpRoute(span, "/users/{id}").Should().BeTrue();
+        HttpSemanticConventions.SetFirstHttpRoute(span, string.Empty).Should().BeFalse();
+        HttpSemanticConventions.SetFirstHttpRoute(span, "/something/else").Should().BeFalse();
+
+        span.GetTag(Tags.HttpRoute).Should().Be("/users/{id}");
+    }
+
+    [Fact]
+    public void SetFirstHttpRoute_RejectsANullRoute()
+    {
+        var span = CreateSpan();
+
+        HttpSemanticConventions.SetFirstHttpRoute(span, null).Should().BeFalse();
+    }
+
     private static Span CreateSpan()
         => new Span(new SpanContext(null, new TraceContext(Tracer.Instance), serviceName: null), DateTimeOffset.UtcNow, new WebTags());
 }

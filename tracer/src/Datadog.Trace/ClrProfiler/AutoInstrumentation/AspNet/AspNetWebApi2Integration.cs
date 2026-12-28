@@ -176,7 +176,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AspNet
 
                 if (serverSpan is not null)
                 {
-                    var isFirstRoute = HttpSemanticConventions.SetHttpRoute(serverSpan, route);
+                    var isFirstRoute = HttpSemanticConventions.SetFirstHttpRoute(serverSpan, route);
                     serverSpan.ResourceName = resourceName;
 
                     // The normalized route must describe the same route as http.route, which keeps the first route

@@ -190,7 +190,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AspNet
                             httpContext.Items[SharedItems.HttpContextPropagatedResourceNameKey] = resourceName;
                             existingServerSpan.ResourceName = resourceName;
                             // The normalized route must describe the same route as http.route, which keeps the first route
-                            if (HttpSemanticConventions.SetHttpRoute(existingServerSpan, routeUrl))
+                            if (HttpSemanticConventions.SetFirstHttpRoute(existingServerSpan, routeUrl))
                             {
                                 AspNetRouteTemplate.SetTag(Security.Instance, existingServerSpan, routeUrl, routeValues, httpContext.Request);
                             }
@@ -306,7 +306,8 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AspNet
                             httpRouteSet = true;
                         }
 
-                        if (httpRouteSet && !string.IsNullOrEmpty(routeUrl))
+                        // An empty template is a valid root route, normalized to the application path
+                        if (httpRouteSet && routeUrl is not null)
                         {
                             AspNetRouteTemplate.SetTag(Security.Instance, span.Context.TraceContext.RootSpan, routeUrl, routeValues, httpContext.Request);
                         }

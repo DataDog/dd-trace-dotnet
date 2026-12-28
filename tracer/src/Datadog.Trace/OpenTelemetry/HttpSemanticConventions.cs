@@ -220,6 +220,17 @@ namespace Datadog.Trace.OpenTelemetry
         }
 
         /// <summary>
+        /// Sets "http.route" like <see cref="SetHttpRoute"/>, and returns whether <paramref name="route"/> is the
+        /// first route of the request. An empty template is a valid root route: it is never set as "http.route",
+        /// but it is still the first route when no route was set before it.
+        /// </summary>
+        /// <param name="span">The HTTP server span</param>
+        /// <param name="route">The matched route template</param>
+        /// <returns>Whether <paramref name="route"/> is the first route of the request</returns>
+        internal static bool SetFirstHttpRoute(Span span, string? route)
+            => SetHttpRoute(span, route) || (route is { Length: 0 } && StringUtil.IsNullOrEmpty(span.Tags.GetTag(Trace.Tags.HttpRoute)));
+
+        /// <summary>
         /// Sets "server.address" and "server.port" from the request's Host header, which is what the
         /// <see href="https://opentelemetry.io/docs/specs/semconv/http/http-spans/#setting-serveraddress-and-serverport-attributes">OpenTelemetry
         /// specification</see> requires the server to report, falling back to the request URI when the
