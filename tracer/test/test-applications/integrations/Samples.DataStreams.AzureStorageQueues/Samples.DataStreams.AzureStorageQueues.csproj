@@ -9,4 +9,8 @@
     <PackageReference Include="Azure.Storage.Queues" Version="$(ApiVersion)" />
   </ItemGroup>
 
+  <ItemGroup Condition="$(TargetFramework.StartsWith('netcoreapp')) AND $([MSBuild]::VersionGreaterThanOrEquals($(ApiVersion), '12.16.0')) AND $([MSBuild]::VersionLessThan($(ApiVersion), '12.18.0'))">
+    <PackageReference Include="System.Diagnostics.DiagnosticSource" Version="6.0.1" />
+  </ItemGroup>
+
 </Project>
