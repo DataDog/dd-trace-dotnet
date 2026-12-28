@@ -5,7 +5,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 using System.Net;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Logging;
@@ -48,6 +47,47 @@ internal static class ReturnedHeadersAnalyzer
         AnalyzeHeaderInjectionVulnerability(responseHeaders, integrationId);
     }
 
+    // The application can modify the headers while we read them, so InvalidOperationException is expected here.
+#if NETFRAMEWORK
+    private static bool TryReadHeader(NameValueCollection headers, string name, out string value)
+#else
+    private static bool TryReadHeader(IHeaderDictionary headers, string name, out string value)
+#endif
+    {
+        try
+        {
+            value = headers[name];
+            return true;
+        }
+        catch (InvalidOperationException ex)
+        {
+            Log.Debug(ex, "The response headers were modified while IAST was reading them.");
+            value = null!;
+            return false;
+        }
+    }
+
+#if !NETFRAMEWORK
+    private static bool TryReadNextHeader(IEnumerator<KeyValuePair<string, StringValues>> enumerator, out KeyValuePair<string, StringValues> header)
+    {
+        try
+        {
+            if (enumerator.MoveNext())
+            {
+                header = enumerator.Current;
+                return true;
+            }
+        }
+        catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
+        {
+            Log.Debug(ex, "The response headers were modified while IAST was enumerating them.");
+        }
+
+        header = default;
+        return false;
+    }
+#endif
+
     // In header injections, we should exclude some headers to prevent false positives:
     // location: it is already reported in UNVALIDATED_REDIRECT vulnerability detection.
     // Sec-WebSocket-Location, Sec-WebSocket-Accept, Upgrade, Connection: Usually the framework gets info from request
@@ -84,10 +124,11 @@ internal static class ReturnedHeadersAnalyzer
                 var headerKey = responseHeaders.GetKey(i);
                 var headerValues = responseHeaders.GetValues(i);
 #else
-            foreach (var headerKeyValue in responseHeaders)
+            using var enumerator = responseHeaders.GetEnumerator();
+            while (TryReadNextHeader(enumerator, out var header))
             {
-                var headerKey = headerKeyValue.Key;
-                var headerValues = headerKeyValue.Value;
+                var headerKey = header.Key;
+                var headerValues = header.Value;
 #endif
                 if (string.IsNullOrWhiteSpace(headerKey) || IsHeaderInjectionException(headerKey))
                 {
@@ -203,10 +244,13 @@ internal static class ReturnedHeadersAnalyzer
                 return;
             }
 
-            string contentTypeValue = responseHeaders[ContentType];
-            string contentOptionValue = responseHeaders[XContentTypeOptions];
+            if (!TryReadHeader(responseHeaders, ContentType, out var contentTypeValue)
+                || !IsHtmlResponse(contentTypeValue))
+            {
+                return;
+            }
 
-            if (!IsHtmlResponse(contentTypeValue))
+            if (!TryReadHeader(responseHeaders, XContentTypeOptions, out var contentOptionValue))
             {
                 return;
             }
@@ -234,11 +278,14 @@ internal static class ReturnedHeadersAnalyzer
                 return;
             }
 
-            string contentTypeValue = responseHeaders[ContentType];
-            string strictTransportSecurityValue = responseHeaders[StrictTransportSecurity];
-            string xForwardedProtoValue = responseHeaders[XForwardedProto];
+            if (!TryReadHeader(responseHeaders, ContentType, out var contentTypeValue)
+                || !IsHtmlResponse(contentTypeValue))
+            {
+                return;
+            }
 
-            if (!IsHtmlResponse(contentTypeValue))
+            if (!TryReadHeader(responseHeaders, StrictTransportSecurity, out var strictTransportSecurityValue)
+                || !TryReadHeader(responseHeaders, XForwardedProto, out var xForwardedProtoValue))
             {
                 return;
             }
@@ -337,8 +384,8 @@ internal static class ReturnedHeadersAnalyzer
         {
             IastModule.OnExecutedSinkTelemetry(IastVulnerabilityType.UnvalidatedRedirect);
 
-            var location = responseHeaders[Location];
-            if (!string.IsNullOrEmpty(location))
+            if (TryReadHeader(responseHeaders, Location, out var location)
+                && !string.IsNullOrEmpty(location))
             {
                 IastModule.OnUnvalidatedRedirect(location, integrationId);
             }
