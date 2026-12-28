@@ -8,7 +8,9 @@ using System.Collections.Generic;
 using System.Net;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Logging;
-#if !NETFRAMEWORK
+#if NETFRAMEWORK
+using System.Collections.Specialized;
+#else
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
 #endif
@@ -49,9 +51,9 @@ internal static class ReturnedHeadersAnalyzer
 
     // The application can modify the headers while we read them, so InvalidOperationException is expected here.
 #if NETFRAMEWORK
-    private static bool TryReadHeader(NameValueCollection headers, string name, out string value)
+    private static bool TryReadHeader(NameValueCollection headers, string name, out string? value)
 #else
-    private static bool TryReadHeader(IHeaderDictionary headers, string name, out string value)
+    private static bool TryReadHeader(IHeaderDictionary headers, string name, out string? value)
 #endif
     {
         try
@@ -62,7 +64,7 @@ internal static class ReturnedHeadersAnalyzer
         catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
         {
             Log.Debug(ex, "The response headers were modified while IAST was reading them.");
-            value = null!;
+            value = null;
             return false;
         }
     }
@@ -298,7 +300,7 @@ internal static class ReturnedHeadersAnalyzer
         }
     }
 
-    private static void LaunchXContentTypeOptionsVulnerability(IntegrationId integrationId, string serviceName, string contentTypeValue, string contentOptionValue)
+    private static void LaunchXContentTypeOptionsVulnerability(IntegrationId integrationId, string serviceName, string? contentTypeValue, string? contentOptionValue)
     {
         if (!string.IsNullOrEmpty(contentTypeValue) && !IsNoSniffContentOptions(contentOptionValue))
         {
@@ -306,7 +308,7 @@ internal static class ReturnedHeadersAnalyzer
         }
     }
 
-    private static void LaunchStrictTransportSecurity(IntegrationId integrationId, string serviceName, string strictTransportSecurityValue, string xForwardedProtoValue, string protocol)
+    private static void LaunchStrictTransportSecurity(IntegrationId integrationId, string serviceName, string? strictTransportSecurityValue, string? xForwardedProtoValue, string protocol)
     {
         if (!string.Equals(protocol, "https", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(xForwardedProtoValue, "https", StringComparison.OrdinalIgnoreCase))
@@ -322,9 +324,9 @@ internal static class ReturnedHeadersAnalyzer
 
     // Strict-Transport-Security has a valid value when it starts with max-age followed by a positive number (>0),
     // it can finish there or continue with a semicolon ; and more content.
-    private static bool IsValidStrictTransportSecurityValue(string strictTransportSecurityValue)
+    private static bool IsValidStrictTransportSecurityValue(string? strictTransportSecurityValue)
     {
-        if (string.IsNullOrEmpty(strictTransportSecurityValue) || !strictTransportSecurityValue.StartsWith(MaxAgeConst, StringComparison.OrdinalIgnoreCase))
+        if (StringUtil.IsNullOrEmpty(strictTransportSecurityValue) || !strictTransportSecurityValue.StartsWith(MaxAgeConst, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -337,9 +339,9 @@ internal static class ReturnedHeadersAnalyzer
         return ulong.TryParse(maxAge, out var maxAgeInt) && maxAgeInt > 0;
     }
 
-    private static bool IsHtmlResponse(string contentTypeValue)
+    private static bool IsHtmlResponse(string? contentTypeValue)
     {
-        if (string.IsNullOrEmpty(contentTypeValue))
+        if (StringUtil.IsNullOrEmpty(contentTypeValue))
         {
             return false;
         }
@@ -352,7 +354,7 @@ internal static class ReturnedHeadersAnalyzer
 #endif
     }
 
-    private static bool IsNoSniffContentOptions(string contentOptionValue)
+    private static bool IsNoSniffContentOptions(string? contentOptionValue)
     {
         return string.Equals(contentOptionValue, "nosniff", StringComparison.OrdinalIgnoreCase);
     }
@@ -385,7 +387,7 @@ internal static class ReturnedHeadersAnalyzer
             IastModule.OnExecutedSinkTelemetry(IastVulnerabilityType.UnvalidatedRedirect);
 
             if (TryReadHeader(responseHeaders, Location, out var location)
-                && !string.IsNullOrEmpty(location))
+                && !StringUtil.IsNullOrEmpty(location))
             {
                 IastModule.OnUnvalidatedRedirect(location, integrationId);
             }
