@@ -7,8 +7,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.OpenTelemetry;
+using Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Implementation.ExportClient;
+using Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Implementation.ExportClient.Grpc;
 using FluentAssertions;
 using Xunit;
 
@@ -78,6 +82,39 @@ public class OtlpHttpTransportTests
         handler.UseProxy.Should().Be(expectedUseProxy);
     }
 #endif
+
+    [Fact]
+    public void GetUnloggedHttpRequestException_ForHttpResponses_ReturnsExceptionOnlyForUnsuccessfulStatusCodes()
+    {
+        var exception = new HttpRequestException("Response status code does not indicate success");
+        using var failedResponse = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+
+        OtlpHttpTransport.GetUnloggedHttpRequestException(new ExportClientHttpResponse(success: false, default, failedResponse, exception))
+                         .Should().BeSameAs(exception);
+
+        // Without a response, the request failed to send, which the export client already logs
+        OtlpHttpTransport.GetUnloggedHttpRequestException(new ExportClientHttpResponse(success: false, default, response: null, exception))
+                         .Should().BeNull();
+        OtlpHttpTransport.GetUnloggedHttpRequestException(new ExportClientHttpResponse(success: true, default, response: null, exception: null))
+                         .Should().BeNull();
+        OtlpHttpTransport.GetUnloggedHttpRequestException(null).Should().BeNull();
+    }
+
+    [Fact]
+    public void GetUnloggedHttpRequestException_ForGrpcResponses_ReturnsExceptionOnlyForNonTransientHttpErrors()
+    {
+        var exception = new HttpRequestException("Response status code does not indicate success");
+
+        OtlpHttpTransport.GetUnloggedHttpRequestException(new ExportClientGrpcResponse(success: false, default, exception, status: null, grpcStatusDetailsHeader: null))
+                         .Should().BeSameAs(exception);
+
+        // Transient errors have a status, and the export client already logs them
+        var transientStatus = new Status(StatusCode.Unavailable, "Transient HTTP error - retryable");
+        OtlpHttpTransport.GetUnloggedHttpRequestException(new ExportClientGrpcResponse(success: false, default, exception, transientStatus, grpcStatusDetailsHeader: null))
+                         .Should().BeNull();
+        OtlpHttpTransport.GetUnloggedHttpRequestException(new ExportClientGrpcResponse(success: false, default, new InvalidOperationException(), status: null, grpcStatusDetailsHeader: null))
+                         .Should().BeNull();
+    }
 
     [Theory]
     [InlineData("http://localhost:4318")]

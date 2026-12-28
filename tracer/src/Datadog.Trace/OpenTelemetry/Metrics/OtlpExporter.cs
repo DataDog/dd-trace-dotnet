@@ -249,6 +249,7 @@ namespace Datadog.Trace.OpenTelemetry.Metrics
                                             otlpPayload.Length,
                                             default))
                                     .ConfigureAwait(false);
+                OtlpHttpTransport.LogFailedHttpRequest(resp, _endpoint);
                 return resp.Success;
             }
             catch (Exception ex)

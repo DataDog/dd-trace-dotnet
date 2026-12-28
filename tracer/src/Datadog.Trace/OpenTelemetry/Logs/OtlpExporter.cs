@@ -43,11 +43,12 @@ internal sealed class OtlpExporter : IOtlpExporter
     private readonly IReadOnlyDictionary<string, string> _headers;
     private readonly int _timeoutMs;
     private readonly OtlpProtocol _protocol;
+    private readonly Uri _endpoint;
     private OtlpLogsSerializer.ResourceTags _resourceTags;
 
     public OtlpExporter(TracerSettings settings, ExporterSettings exporterSettings, HttpClient? httpClient = null)
     {
-        var endpoint = exporterSettings.OtlpLogsEndpoint;
+        var endpoint = _endpoint = exporterSettings.OtlpLogsEndpoint;
         // TODO: Move the logs headers and timeout to ExporterSettings, like the metrics ones
         _headers = settings.OtlpLogsHeaders;
         _timeoutMs = settings.OtlpLogsTimeoutMs;
@@ -226,6 +227,7 @@ internal sealed class OtlpExporter : IOtlpExporter
                 contentLength,
                 deadline);
 
+            OtlpHttpTransport.LogFailedHttpRequest(resp, _endpoint);
             return Task.FromResult(resp is { Success: true });
         }
         catch (Exception ex)
@@ -256,6 +258,7 @@ internal sealed class OtlpExporter : IOtlpExporter
                 otlpPayload,
                 contentLength,
                 deadline);
+            OtlpHttpTransport.LogFailedHttpRequest(resp, _endpoint);
             return Task.FromResult(resp is { Success: true });
         }
         catch (Exception ex)

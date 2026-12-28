@@ -18,7 +18,6 @@ using Datadog.Trace.Util;
 #if NETCOREAPP3_1_OR_GREATER
 using Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Implementation.ExportClient.Grpc;
 #endif
-using Datadog.Trace.Vendors.Serilog.Events;
 
 namespace Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Implementation
 {
@@ -34,15 +33,12 @@ namespace Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Imp
 
         public static OpenTelemetryProtocolExporterEventSource Log { get; } = new OpenTelemetryProtocolExporterEventSource();
 
-        public bool IsEnabled(EventLevel level, EventKeywords keywords)
-            => DatadogLog.IsEnabled(level switch
-            {
-                EventLevel.Critical => LogEventLevel.Fatal,
-                EventLevel.Error => LogEventLevel.Error,
-                EventLevel.Warning => LogEventLevel.Warning,
-                EventLevel.Informational => LogEventLevel.Information,
-                _ => LogEventLevel.Verbose,
-            });
+        // The vendored export clients only use this to decide whether to read the response body of a failed
+        // request before calling HttpRequestFailed. That read isn't bounded by the export timeout (the HTTP
+        // client only reads the response headers within the timeout), so a stalled collector could block the
+        // export indefinitely. Instead, the exporters log these failures without the body, using
+        // OtlpHttpTransport.LogFailedHttpRequest.
+        public bool IsEnabled(EventLevel level, EventKeywords keywords) => false;
 
         public void FailedToReachCollector(Uri endpoint, Exception ex)
         {
@@ -116,18 +112,20 @@ namespace Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Imp
             DatadogLog.ErrorSkipTelemetry(ex, "Transient error sending OTLP request to {Endpoint}. " + TroubleshootingMessage, Clean(endpoint));
         }
 
+        // The vendored export clients never call this, because IsEnabled returns false; the exporters
+        // call it instead via OtlpHttpTransport.LogFailedHttpRequest, without a response body.
         public void HttpRequestFailed(Uri endpoint, string? response, Exception ex)
         {
 #if NET5_0_OR_GREATER
             if (ex is HttpRequestException { StatusCode: HttpStatusCode.BadRequest })
             {
                 // A 400 indicates a bug in our payload, so don't skip telemetry
-                DatadogLog.Error(ex, "OTLP request to {Endpoint} failed with Bad Request (400). Response: {Response}", Clean(endpoint), response);
+                DatadogLog.Error(ex, "OTLP request to {Endpoint} failed with Bad Request (400).", Clean(endpoint));
                 return;
             }
 #endif
 
-            DatadogLog.ErrorSkipTelemetry(ex, "OTLP request to {Endpoint} failed. Response: {Response}", Clean(endpoint), response);
+            DatadogLog.ErrorSkipTelemetry(ex, "OTLP request to {Endpoint} failed.", Clean(endpoint));
         }
 
         public void OperationUnexpectedlyCanceled(Uri endpoint, Exception ex)

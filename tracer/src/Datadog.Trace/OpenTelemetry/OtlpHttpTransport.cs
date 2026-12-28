@@ -17,6 +17,10 @@ using Datadog.Trace.Agent.StreamFactories;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Util;
+#if NETCOREAPP3_1_OR_GREATER
+using Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Implementation;
+using Datadog.Trace.Vendors.OpenTelemetry.Exporter.OpenTelemetryProtocol.Implementation.ExportClient;
+#endif
 
 namespace Datadog.Trace.OpenTelemetry;
 
@@ -75,6 +79,31 @@ internal static class OtlpHttpTransport
         // so that requests are rejected, instead of sending them to http://localhost over TCP
         => endpoint;
 #endif
+
+    /// <summary>
+    /// Logs the failed exports that the vendored export clients only log when
+    /// <see cref="OpenTelemetryProtocolExporterEventSource.IsEnabled"/> returns <c>true</c>: an unsuccessful
+    /// status code, or (for gRPC) a non-transient <see cref="HttpRequestException"/>.
+    /// </summary>
+    /// <param name="response">The response returned by the export client</param>
+    /// <param name="endpoint">The configured OTLP endpoint</param>
+    public static void LogFailedHttpRequest(ExportClientResponse? response, Uri endpoint)
+    {
+        if (GetUnloggedHttpRequestException(response) is { } exception)
+        {
+            OpenTelemetryProtocolExporterEventSource.Log.HttpRequestFailed(endpoint, response: null, exception);
+        }
+    }
+
+    internal static HttpRequestException? GetUnloggedHttpRequestException(ExportClientResponse? response)
+        => response switch
+        {
+            // The collector returned an unsuccessful status code (StatusCode is null when the request failed to send)
+            ExportClientHttpResponse { Success: false, StatusCode: not null, Exception: HttpRequestException ex } => ex,
+            // A non-transient HttpRequestException (transient errors have a Status, and are logged by the client)
+            ExportClientGrpcResponse { Success: false, Status: null, Exception: HttpRequestException ex } => ex,
+            _ => null,
+        };
 
     /// <summary>
     /// Creates an <see cref="HttpClient"/> for sending OTLP requests to <paramref name="endpoint"/>.
