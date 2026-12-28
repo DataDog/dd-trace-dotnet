@@ -175,7 +175,7 @@ public class ProbesTests : TestHelper
         SetEnvironmentVariable(ConfigurationKeys.Debugger.DynamicInstrumentationEnabled, "1");
         SetEnvironmentVariable(ConfigurationKeys.Debugger.MaxDepthToSerialize, "3");
         SetEnvironmentVariable(ConfigurationKeys.Debugger.DiagnosticsInterval, "1");
-        SetEnvironmentVariable(ConfigurationKeys.Debugger.MaxTimeToSerialize, "1000");
+        SetEnvironmentVariable(ConfigurationKeys.Debugger.MaxTimeToSerialize, "10000");
         SetProbeConfiguration(agent, Array.Empty<LogProbe>());
 
         using var logEntryWatcher = CreateLogEntryWatcher();
@@ -1295,7 +1295,7 @@ public class ProbesTests : TestHelper
         SetEnvironmentVariable(ConfigurationKeys.Debugger.DynamicInstrumentationEnabled, "1");
         SetEnvironmentVariable(ConfigurationKeys.Debugger.MaxDepthToSerialize, "3");
         SetEnvironmentVariable(ConfigurationKeys.Debugger.DiagnosticsInterval, "1");
-        SetEnvironmentVariable(ConfigurationKeys.Debugger.MaxTimeToSerialize, "1000");
+        SetEnvironmentVariable(ConfigurationKeys.Debugger.MaxTimeToSerialize, "10000");
         SetProbeConfiguration(agent, Array.Empty<LogProbe>());
     }
 

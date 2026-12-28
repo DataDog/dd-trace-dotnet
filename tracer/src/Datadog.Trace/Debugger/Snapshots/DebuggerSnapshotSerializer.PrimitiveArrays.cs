@@ -6,7 +6,6 @@
 #nullable enable
 
 using System;
-using System.Threading;
 using Datadog.Trace.Debugger.Expressions;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry.Metrics;
@@ -16,6 +15,10 @@ namespace Datadog.Trace.Debugger.Snapshots
 {
     internal static partial class DebuggerSnapshotSerializer
     {
+        // The clock is read only every few elements, to keep the cost per element low.
+        [TestingAndPrivateOnly]
+        internal const int ElementsPerClockRead = 16;
+
         // Cached so each check in TryWritePrimitiveArrayElements is a reference compare; on .NET Framework,
         // "runtimeType == typeof(X[])" is a type lookup and a call. GetType() returns one Type instance per type.
         private static readonly Type ByteArrayType = typeof(byte[]);
@@ -47,14 +50,15 @@ namespace Datadog.Trace.Debugger.Snapshots
 
         /// <summary>
         /// Writes the elements of a primitive or decimal T[] without boxing them or creating an enumerator,
-        /// with the same JSON as the generic enumerator loop in <see cref="SerializeEnumerable"/>.
+        /// with the same JSON as the generic enumerator loop in <see cref="SerializeEnumerable"/>,
+        /// except that it reads the clock every <see cref="ElementsPerClockRead"/> elements instead of before each one.
         /// </summary>
         /// <returns>false, having written nothing, when <paramref name="source"/> isn't such an array,
         /// its element type is redacted, or <see cref="PrimitiveArrayFastPathDisabled"/> is set.</returns>
         private static bool TryWritePrimitiveArrayElements(
             object source,
             JsonWriter jsonWriter,
-            CancellationTokenSource cts,
+            ref SerializationBudget budget,
             CaptureLimitInfo limitInfo,
             int currentDepth,
             out int enumeratedItemCount,
@@ -74,77 +78,77 @@ namespace Datadog.Trace.Debugger.Snapshots
             var runtimeType = source.GetType();
             if (ReferenceEquals(runtimeType, ByteArrayType))
             {
-                return TryWriteElements((byte[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((byte[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, Int32ArrayType))
             {
-                return TryWriteElements((int[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((int[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, Int64ArrayType))
             {
-                return TryWriteElements((long[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((long[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, DoubleArrayType))
             {
-                return TryWriteElements((double[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((double[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, CharArrayType))
             {
-                return TryWriteElements((char[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((char[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, BooleanArrayType))
             {
-                return TryWriteElements((bool[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((bool[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, SingleArrayType))
             {
-                return TryWriteElements((float[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((float[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, DecimalArrayType))
             {
-                return TryWriteElements((decimal[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((decimal[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, Int16ArrayType))
             {
-                return TryWriteElements((short[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((short[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, UInt32ArrayType))
             {
-                return TryWriteElements((uint[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((uint[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, UInt64ArrayType))
             {
-                return TryWriteElements((ulong[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((ulong[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, UInt16ArrayType))
             {
-                return TryWriteElements((ushort[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((ushort[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, SByteArrayType))
             {
-                return TryWriteElements((sbyte[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((sbyte[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, IntPtrArrayType))
             {
-                return TryWriteElements((IntPtr[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((IntPtr[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             if (ReferenceEquals(runtimeType, UIntPtrArrayType))
             {
-                return TryWriteElements((UIntPtr[])source, jsonWriter, cts, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
+                return TryWriteElements((UIntPtr[])source, jsonWriter, ref budget, limitInfo, currentDepth, out enumeratedItemCount, out stoppedByTimeout, ref incompleteReasons);
             }
 
             return false;
@@ -153,7 +157,7 @@ namespace Datadog.Trace.Debugger.Snapshots
         private static bool TryWriteElements<T>(
             T[] array,
             JsonWriter jsonWriter,
-            CancellationTokenSource cts,
+            ref SerializationBudget budget,
             CaptureLimitInfo limitInfo,
             int currentDepth,
             out int enumeratedItemCount,
@@ -176,7 +180,7 @@ namespace Datadog.Trace.Debugger.Snapshots
             {
                 while (enumeratedItemCount < count)
                 {
-                    if (cts.IsCancellationRequested)
+                    if (enumeratedItemCount % ElementsPerClockRead == 0 && budget.TimedOutNow())
                     {
                         stoppedByTimeout = true;
                         break;
@@ -196,15 +200,8 @@ namespace Datadog.Trace.Debugger.Snapshots
             catch (Exception e)
             {
                 // Like a failed element in the generic loop: stop, and let the caller still write the reason.
-                // For an OperationCanceledException the generic path reports Timeout and RuntimeError and writes a null value.
                 Log.Error<string, int, int>(e, "Error serializing {ElementType} array element {Index} Depth={CurrentDepth}", elementTypeName, enumeratedItemCount - 1, currentDepth);
-                if (e is OperationCanceledException)
-                {
-                    DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Timeout);
-                }
-
                 DebuggerGuardrailMetrics.MarkCaptureIncomplete(ref incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.RuntimeError);
-                stoppedByTimeout = cts.IsCancellationRequested;
             }
 
             return true;

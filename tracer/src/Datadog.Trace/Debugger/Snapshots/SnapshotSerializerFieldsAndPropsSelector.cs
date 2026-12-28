@@ -7,7 +7,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
 
 namespace Datadog.Trace.Debugger.Snapshots
 {
@@ -38,24 +37,27 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal virtual IEnumerable<MemberInfo> GetFieldsAndProps(
             Type type,
             object source,
-            CancellationTokenSource cts)
+            SerializationBudget budget)
         {
-            return GetAllFields(type, cts).ToArray();
+            return GetAllFields(type, budget).ToArray();
         }
 
         /// <summary>
         /// Gets all fields and auto properties e.g. property with a backing field
         /// </summary>
         /// <param name="type">Object type</param>
-        /// <param name="cts">Cancellation token source</param>
+        /// <param name="budget">A copy of the budget: a running copy has the same deadline.</param>
         /// <returns>Collection of fields and auto properties</returns>
-        private static IEnumerable<FieldInfo> GetAllFields(Type type, CancellationTokenSource cts)
+        private static IEnumerable<FieldInfo> GetAllFields(Type type, SerializationBudget budget)
         {
             int depth = 0;
             const int maxBaseClassesToExplore = 10;
             while (depth < maxBaseClassesToExplore && type != null && type != typeof(object))
             {
-                cts.Token.ThrowIfCancellationRequested();
+                if (budget.TimedOutNow())
+                {
+                    yield break;
+                }
 
                 foreach (var field in type.GetFields(Flags))
                 {
