@@ -42,7 +42,7 @@ namespace Datadog.Trace.Agent.StreamFactories
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "There was a problem connecting to the socket {Path}", _path);
+                Log.ErrorSkipTelemetry(ex, "There was a problem connecting to the socket {Path}", _path);
                 socket?.Dispose();
                 throw;
             }
@@ -60,7 +60,7 @@ namespace Datadog.Trace.Agent.StreamFactories
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "There was a problem connecting to the socket {Path}", _path);
+                Log.ErrorSkipTelemetry(ex, "There was a problem connecting to the socket {Path}", _path);
                 socket?.Dispose();
                 throw;
             }
