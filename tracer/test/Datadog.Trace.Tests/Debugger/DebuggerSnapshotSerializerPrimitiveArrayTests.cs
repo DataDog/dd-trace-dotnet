@@ -122,6 +122,11 @@ public class DebuggerSnapshotSerializerPrimitiveArrayTests : IDisposable
                 // Proves the failure happened: that element, or the one after a cancellation, isn't written.
                 var missingValue = failure == ElementFailure.Cancel ? failingElement + 1 : failingElement;
                 json.Should().NotContain($"\"value\":\"-{missingValue}\"");
+
+                if (failure == ElementFailure.ThrowCanceled && failingElement <= maxCollectionSize)
+                {
+                    json.Should().Contain("{\"type\":\"Int32\",\"value\":null,\"notCapturedReason\":\"timeout\"}");
+                }
             }
         }
     }
