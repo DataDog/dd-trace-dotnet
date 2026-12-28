@@ -4,7 +4,9 @@
 // </copyright>
 
 using System;
+using System.IO;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Telemetry;
@@ -21,5 +23,11 @@ public class ModuleInitializer
 
         TelemetryFactory.SetConfigForTesting(NullConfigurationTelemetry.Instance);
         TelemetryFactory.SetMetricsForTesting(NullMetricsTelemetryCollector.Instance);
+
+        // The build copies libddwaf into an arch folder on Windows, and next to the test assembly elsewhere
+        WafTestLibrary.Register(
+            RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                ? Path.Combine(AppContext.BaseDirectory, Environment.Is64BitProcess ? "win-x64" : "win-x86")
+                : AppContext.BaseDirectory);
     }
 }

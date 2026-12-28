@@ -89,8 +89,6 @@ partial class Build
 
     const string LibDdwafVersion = "2.0.1";
 
-    string[] OlderLibDdwafVersions = { "1.3.0", "1.10.0", "1.14.0", "1.16.0", "1.23.0", "1.30.0" };
-
     AbsolutePath LibDdwafDirectory(string libDdwafVersion = null) => (NugetPackageDirectory ?? RootDirectory / "packages") / $"libddwaf.{libDdwafVersion ?? LibDdwafVersion}";
 
     AbsolutePath SourceDirectory => TracerDirectory / "src";
@@ -855,7 +853,7 @@ partial class Build
                 .Unlisted()
                 .After(Clean)
                 .After(DownloadLibDdwaf)
-                .Executes(async () =>
+                .Executes(() =>
                 {
                     var project = Solution.GetProject(Projects.AppSecUnitTests);
                     var frameworks = project.TryGetTargetFrameworks();
@@ -865,55 +863,28 @@ partial class Build
                         frameworks = frameworks.Where(x => x == Framework).ToList();
                     }
 
-                    // dotnet test runs under x86 for net461, even on x64 platforms
-                    // so copy both, just to be safe
+                    // These managed-only tests run without the native tracer, so nothing rewrites the libddwaf
+                    // P/Invokes. On Windows the tests point the runtime at the arch folder of the process
+                    // (dotnet test runs net461 as x86, even on x64), elsewhere the default probing finds the
+                    // library next to Datadog.Trace.dll in the root bin folder.
                     if (IsWin)
                     {
-                        foreach (var olderLibDdwafVersion in OlderLibDdwafVersions)
+                        foreach (var arch in WindowsArchitectureFolders)
                         {
-                            var oldVersionTempPath = TempDirectory / $"libddwaf.{olderLibDdwafVersion}";
-                            await DownloadWafVersion(olderLibDdwafVersion, oldVersionTempPath);
-                            foreach (var arch in WindowsArchitectureFolders)
+                            foreach (var framework in frameworks)
                             {
-                                var oldVersionPath = oldVersionTempPath / "runtimes" / arch / "native" / "ddwaf.dll";
-                                var source = MonitoringHomeDirectory / arch;
-                                foreach (var framework in frameworks)
-                                {
-                                    var dest = GetProjectBinDirectory(project.Name, framework) / arch;
-                                    CopyDirectoryRecursively(source, dest, DirectoryExistsPolicy.Merge, FileExistsPolicy.Overwrite);
-                                    CopyFile(oldVersionPath, dest / $"ddwaf-{olderLibDdwafVersion}.dll", FileExistsPolicy.Overwrite);
-                                }
+                                var dest = GetProjectBinDirectory(project.Name, framework) / arch;
+                                CopyDirectoryRecursively(MonitoringHomeDirectory / arch, dest, DirectoryExistsPolicy.Merge, FileExistsPolicy.Overwrite);
                             }
                         }
                     }
                     else
                     {
                         var (arch, _) = GetUnixArchitectureAndExtension();
-                        var (archWaf, ext) = GetLibDdWafUnixArchitectureAndExtension();
-
-                        foreach (var olderLibDdwafVersion in OlderLibDdwafVersions)
+                        foreach (var framework in frameworks)
                         {
-                            var patchedArchWaf = (IsOsx && olderLibDdwafVersion == "1.3.0") ? archWaf + "-x64" : archWaf;
-                            var oldVersionTempPath = TempDirectory / $"libddwaf.{olderLibDdwafVersion}";
-                            var oldVersionPath = oldVersionTempPath / "runtimes" / patchedArchWaf / "native" / $"libddwaf.{ext}";
-                            await DownloadWafVersion(olderLibDdwafVersion, oldVersionTempPath);
-                            {
-                                foreach (var framework in frameworks)
-                                {
-                                    // We have to copy into the _root_ test bin folder here, not the arch sub-folder.
-                                    // This is because these tests try to load the WAF.
-                                    // Loading the WAF requires using the native tracer as a proxy, which means either
-                                    // - The native tracer must be loaded first, so it can rewrite the PInvoke calls
-                                    // - The native tracer must be side-by-side with the running dll
-                                    // As this is a managed-only unit test, the native tracer _must_ be in the root folder
-                                    // For simplicity, we just copy all the native dlls there
-                                    var dest = GetProjectBinDirectory(project.Name, framework);
-
-                                    // use the files from the monitoring native folder
-                                    CopyDirectoryRecursively(MonitoringHomeDirectory / (IsOsx ? "osx" : arch), dest, DirectoryExistsPolicy.Merge, FileExistsPolicy.Overwrite);
-                                    CopyFile(oldVersionPath, dest / $"libddwaf-{olderLibDdwafVersion}.{ext}", FileExistsPolicy.Overwrite);
-                                }
-                            }
+                            var dest = GetProjectBinDirectory(project.Name, framework);
+                            CopyDirectoryRecursively(MonitoringHomeDirectory / (IsOsx ? "osx" : arch), dest, DirectoryExistsPolicy.Merge, FileExistsPolicy.Overwrite);
                         }
                     }
                 });
@@ -2847,12 +2818,6 @@ partial class Build
        .Executes(async () =>
        {
            var knownPatterns = new List<Regex>();
-
-           if (IsAlpine)
-           {
-               // AppSec complains about not loading initially on alpine, but can be ignored
-               knownPatterns.Add(new(@".*'dddlopen' dddlerror returned: Library linux-vdso\.so\.1 is not already loaded", RegexOptions.Compiled));
-           }
 
            var isAzureFunctionsScenario = SmokeTestCategory is SmokeTests.SmokeTestCategory.LinuxAzureFunctionsNuGet or SmokeTests.SmokeTestCategory.WindowsAzureFunctionsNuGet;
            if (isAzureFunctionsScenario)

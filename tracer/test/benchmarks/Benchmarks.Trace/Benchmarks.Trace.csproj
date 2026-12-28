@@ -77,6 +77,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\Datadog.Trace.Security.Unit.Tests\IAST\CustomSettingsForTests.cs" Link="Iast\CustomSettingsForTests.cs" />
+    <Compile Include="..\..\Datadog.Trace.Security.Unit.Tests\Utils\WafTestLibrary.cs" Link="Asm\WafTestLibrary.cs" />
   </ItemGroup>
 
   <ItemGroup>

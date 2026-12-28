@@ -790,7 +790,6 @@
       <type fullname="System.IO.IOException" />
       <type fullname="System.IO.MemoryStream" />
       <type fullname="System.IO.Path" />
-      <type fullname="System.IO.PathTooLongException" />
       <type fullname="System.IO.SearchOption" />
       <type fullname="System.IO.SeekOrigin" />
       <type fullname="System.IO.Stream" />
