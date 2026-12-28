@@ -95,7 +95,11 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             {
                 // Requests over UDS connect to the socket and should ignore proxy settings, so test that
                 // adding a proxy doesn't affect the HTTP message
-                SetEnvironmentVariable("HTTP_PROXY", "http://proxy.invalid:3128");
+                const string proxy = "http://proxy.invalid:3128";
+                SetEnvironmentVariable("HTTP_PROXY", proxy);
+                SetEnvironmentVariable("http_proxy", proxy);
+                SetEnvironmentVariable("NO_PROXY", string.Empty);
+                SetEnvironmentVariable("no_proxy", string.Empty);
             }
 
             using var process = await RunSampleAndWaitForExit(agent);
