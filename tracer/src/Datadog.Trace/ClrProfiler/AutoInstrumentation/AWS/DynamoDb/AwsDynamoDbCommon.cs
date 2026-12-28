@@ -45,8 +45,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.DynamoDb
                 scope = tracer.StartActiveInternal(DynamoDbOperationName, parent: parentContext, tags: tags, serviceName: serviceName, serviceNameSource: serviceNameSource);
                 var span = scope.Span;
 
-                // This is needed to showcase the DynamoDB action in the
-                // span details. This will also cause to repeat an HTTP span.
+                // This is needed to showcase the DynamoDB action in the span details
                 span.Type = SpanTypes.DynamoDb;
                 span.ResourceName = $"{DynamoDbServiceName}.{operation}";
 

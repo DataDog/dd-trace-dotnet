@@ -110,7 +110,7 @@ internal readonly partial struct SecurityCoordinator
                 args[AddressesConstants.UserSessionId] = sessionId!;
             }
 
-            var samplingDecision = _security.ApiSecurity.GetSamplingDecision(lastWafCall, _localRootSpan, args, _httpTransport.StatusCode, _httpTransport.RouteData, _appsecRequestContext.BlockRequested);
+            var samplingDecision = _security.ApiSecurity.GetSamplingDecision(lastWafCall, _localRootSpan, args, _httpTransport, _appsecRequestContext.BlockRequested);
 
             // run the WAF and execute the results
             var outcome = WafOutcome.Success;

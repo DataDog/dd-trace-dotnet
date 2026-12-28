@@ -44,6 +44,9 @@ partial class Build : NukeBuild
     [Parameter("The TargetFramework to execute when running or building a sample app, or linux integration tests")]
     readonly TargetFramework Framework;
 
+    [Parameter("Run prebuilt managed unit-test assemblies for --framework without rebuilding or restoring packages. Defaults to false.")]
+    readonly bool RunManagedUnitTestsFromArtifacts;
+
     [Parameter("Should all versions of integration NuGet packages be tested")]
     readonly bool TestAllPackageVersions;
 
@@ -118,15 +121,18 @@ partial class Build : NukeBuild
     [Parameter("Should we build native binaries as Universal. Default to false, so we can still build native libs outside of docker.")]
     readonly bool AsUniversal = false;
 
-    [Parameter("Link against a frozen glibc 2.17 sysroot. Set by ubuntu.dockerfile's ENV var.")]
-    readonly bool UseGlibc217Sysroot = false;
+    [Parameter("Link against the harvested sysroot: musl on Alpine, glibc 2.17 elsewhere. Set by the ENV var of alpine.dockerfile and ubuntu.dockerfile.")]
+    readonly bool UseHarvestedSysroot = false;
 
     // Mirrors how CompileNativeWrapper threads -DCMAKE_TOOLCHAIN_FILE= for AsUniversal.
     // Uses an absolute path (CMake resolves relative paths against its own cwd, not RootDirectory).
-    // No -DUSE_GLIBC217_SYSROOT needed — the toolchain file defines it itself.
-    // Arm64 uses Glibc217.cmake.aarch64 (devtoolset-10); x64 uses Glibc217.cmake.x86_64.
-    string Glibc217SysrootCMakeArgs =>
-        UseGlibc217Sysroot ? $" -DCMAKE_TOOLCHAIN_FILE={RootDirectory / "build" / "cmake" / $"Glibc217.cmake.{(IsArm64 ? "aarch64" : "x86_64")}"}" : "";
+    // No -DUSE_GLIBC217_SYSROOT / -DUSE_MUSL_SYSROOT needed — the toolchain file defines it itself.
+    // Alpine uses Musl.cmake.<arch>, others Glibc217.cmake.<arch> (aarch64: devtoolset-10, x86_64: devtoolset-11).
+    // universal.dockerfile sets IsAlpine but not UseHarvestedSysroot, so the Universal build gets no toolchain here.
+    string SysrootCMakeArgs =>
+        UseHarvestedSysroot
+            ? $" -DCMAKE_TOOLCHAIN_FILE={RootDirectory / "build" / "cmake" / $"{(IsAlpine ? "Musl" : "Glibc217")}.cmake.{(IsArm64 ? "aarch64" : "x86_64")}"}"
+            : "";
 
     AbsolutePath GetUncompressedDdDotnetPath(string rid) => ArtifactsDirectory / "dd-dotnet-uncompressed" / rid / "dd-dotnet";
 
@@ -472,14 +478,28 @@ partial class Build : NukeBuild
             // So we publish to a different folder than copy only the executable
             var publishFolder = ArtifactsDirectory / "dd-dotnet" / rid;
 
-            var useGlibc217Sysroot = UseGlibc217Sysroot && IsLinux && !IsAlpine;
+            var useGlibc217Sysroot = UseHarvestedSysroot && IsLinux && !IsAlpine;
+            var useMuslSysroot = UseHarvestedSysroot && IsAlpine;
+            var useSysroot = useGlibc217Sysroot || useMuslSysroot;
 
-            // Must match the defaults in build/cmake/Glibc217.cmake.*, which NativeAOT publishing doesn't read.
-            AbsolutePath sysrootDirectory = (AbsolutePath)$"/sysroot/{(IsArm64 ? "aarch64" : "x86_64")}-glibc217";
-            AbsolutePath toolchainLibDirectory = sysrootDirectory / (IsArm64 ? "devtoolset10" : "devtoolset11") / "lib";
+            // Must match the defaults in build/cmake/Glibc217.cmake.* and Musl.cmake.*, which NativeAOT publishing doesn't read.
+            var arch = IsArm64 ? "aarch64" : "x86_64";
+            AbsolutePath sysrootDirectory = useMuslSysroot
+                                                ? (AbsolutePath)$"/sysroot/{arch}-musl"
+                                                : (AbsolutePath)$"/sysroot/{arch}-glibc217";
+            // glibc only: the Developer Toolset folder is outside clang's GCC search path. The musl sysroot keeps Alpine's layout.
+            AbsolutePath glibc217ToolchainLibDirectory = sysrootDirectory / (IsArm64 ? "devtoolset10" : "devtoolset11") / "lib";
             if (useGlibc217Sysroot)
             {
-                Assert.DirectoryExists(toolchainLibDirectory, "The harvested glibc 2.17 sysroot is missing. It is provided by ubuntu.dockerfile.");
+                Assert.DirectoryExists(glibc217ToolchainLibDirectory, "The harvested glibc 2.17 sysroot is missing. It is provided by ubuntu.dockerfile.");
+            }
+
+            // alpine.dockerfile creates the folder even with SkipMuslSysrootFetch=true: check a link input.
+            if (useMuslSysroot)
+            {
+                Assert.FileExists(
+                    sysrootDirectory / "usr" / "lib" / "libc.so",
+                    $"The harvested musl sysroot is missing. alpine.dockerfile provides it, or bind-mount it at {sysrootDirectory} when the image was built with SkipMuslSysrootFetch=true.");
             }
 
             DotNetPublish(x => x
@@ -489,11 +509,12 @@ partial class Build : NukeBuild
                 .SetRuntime(rid)
                 .SetConfiguration(BuildConfiguration)
                 .SetOutput(publishFolder)
-                .When(useGlibc217Sysroot, o => o
+                .When(useSysroot, o => o
                     .SetProperty("SysRoot", sysrootDirectory)
-                    .SetProperty("Glibc217ToolchainLibPath", toolchainLibDirectory)
-                    // Only the glibc 2.17 validation needs the decompressed copy; Alpine and ordinary publishes must not run upx -d.
-                    .SetProperty("UncompressedNativeBinaryPath", GetUncompressedDdDotnetPath(rid))));
+                    // Only the sysroot validations need the decompressed copy; ordinary publishes must not run upx -d.
+                    .SetProperty("UncompressedNativeBinaryPath", GetUncompressedDdDotnetPath(rid)))
+                .When(useGlibc217Sysroot, o => o
+                    .SetProperty("Glibc217ToolchainLibPath", glibc217ToolchainLibDirectory)));
 
             var file = IsWin ? "dd-dotnet.exe" : "dd-dotnet";
             CopyFileToDirectory(publishFolder / file, MonitoringHomeDirectory / rid, FileExistsPolicy.Overwrite);

@@ -1,0 +1,53 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "parent_pipeline"'
+
+.windows-unit-test:
+  stage: test
+  timeout: 1h
+  tags: ["windows-v2:2022"]
+  needs:
+    - pipeline: "$PARENT_PIPELINE_ID"
+      job: build-windows
+      artifacts: true
+  hooks:
+    pre_get_sources_script:
+      - git config --system core.longpaths true
+  script:
+    - |
+      $env:WINDOWS_BUILD_IMAGE = & .gitlab/get-windows-build-image.ps1
+      New-Item -ItemType Directory -Force artifacts/build_data/infra_logs | Out-Null
+
+      Write-Output "Running managed unit tests for $env:FRAMEWORK with $env:WINDOWS_BUILD_IMAGE"
+
+      $containerEnvironment = @(
+        'DD_LOGGER_ENABLED=true',
+        'DD_LOGGER_DD_API_KEY',
+        'DD_STS_OIDC_TOKEN',
+        'DD_TEST_LOG_ROUTINE_EVENTS=false',
+        'DD_LOGGER_DD_SERVICE=dd-trace-dotnet',
+        'DD_LOGGER_DD_TRACE_LOG_PATH=c:\mnt\artifacts\build_data\infra_logs\ci-visibility.log',
+        "DD_LOGGER_DD_TAGS=test.configuration.job:$env:CI_JOB_NAME",
+        'GITLAB_CI',
+        "CI_REPOSITORY_URL=${env:CI_PROJECT_URL}.git"
+      )
+      & .gitlab/run-windows-container.ps1 -Image $env:WINDOWS_BUILD_IMAGE -MemoryLimitBytes 20GB `
+        -Environment $containerEnvironment -Command @(
+          'ConfigureGitlabCiVisibility', 'RunManagedUnitTests', '--framework', $env:FRAMEWORK,
+          '--RunManagedUnitTestsFromArtifacts', 'true', '--NugetPackageDirectory', 'c:\mnt\packages'
+        )
+      if ($LASTEXITCODE -ne 0) {
+        throw "Managed unit tests for $env:FRAMEWORK exited with code $LASTEXITCODE"
+      }
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    name: "managed-unit-tests-$FRAMEWORK"
+    paths:
+      - artifacts/build_data/results
+      - artifacts/build_data/logs
+      - artifacts/build_data/infra_logs
+      - artifacts/build_data/dumps
+  id_tokens:
+    DD_STS_OIDC_TOKEN:
+      aud: dd-sts

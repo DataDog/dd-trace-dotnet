@@ -38,6 +38,11 @@ namespace Datadog.Trace.Activity.Handlers
             _disabledActivitySources = disabledActivitySources;
         }
 
+        // Disabled sources don't get an ActivityListener at all
+        public bool SampleActivities => false;
+
+        public bool HandlesActivityStopped => false;
+
         public void ActivityStarted<T>(string sourceName, T activity)
             where T : IActivity5
         {

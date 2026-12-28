@@ -312,15 +312,9 @@ namespace shared
         }
     };
 
-    inline bool IsRunningOnAlpine()
-    {
-#if LINUX
-        std::error_code ec; // fs::exists might throw if no error_code parameter is provided
-        return fs::exists("/etc/alpine-release", ec);
-#else
-        return false;
-#endif
-    }
+    // Returns true if the current process runs on musl libc (e.g. Alpine), which means the linux-musl-* native
+    // binaries must be used instead of the glibc linux-* ones. The result is cached.
+    bool IsRunningOnMusl();
 
 
 

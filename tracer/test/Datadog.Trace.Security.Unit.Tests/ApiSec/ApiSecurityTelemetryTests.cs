@@ -11,6 +11,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.AppSec;
+using Datadog.Trace.AppSec.Coordinator;
 using Datadog.Trace.AppSec.Waf;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
@@ -97,6 +98,9 @@ public class ApiSecurityTelemetryTests
 
     private static async Task<List<(string Name, string[] Tags)>> SampleAsync(string? route, int statusCode, string? component = "aspnet_core", bool blocked = false, bool lastWafCall = true, int samplingPriority = SamplingPriorityValues.AutoKeep, IResult? result = null, bool blockRequested = false)
     {
+        var transport = new Mock<HttpTransportBase>();
+        transport.SetupGet(t => t.StatusCode).Returns(statusCode);
+
         var config = new Dictionary<string, object> { { ConfigurationKeys.AppSec.ApiSecurityEnabled, true } };
         await using var tracer = TracerHelper.Create(TracerSettings.Create(config));
         var apiSecurity = new ApiSecurity(new SecuritySettings(new CustomSettingsForTests(config), new NullConfigurationTelemetry()));
@@ -109,7 +113,7 @@ public class ApiSecurityTelemetryTests
         }
 
         var collector = new MetricsTelemetryCollector(Timeout.InfiniteTimeSpan);
-        var decision = apiSecurity.GetSamplingDecision(lastWafCall, span, new Dictionary<string, object>(), statusCode, routeValues: null, blockRequested);
+        var decision = apiSecurity.GetSamplingDecision(lastWafCall, span, new Dictionary<string, object>(), transport.Object, blockRequested);
         ApiSecurity.RecordSamplingTelemetry(decision, result, span, collector);
         return await GetMetricsAsync(collector);
     }

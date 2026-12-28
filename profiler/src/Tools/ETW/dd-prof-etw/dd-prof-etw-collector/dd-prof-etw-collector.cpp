@@ -44,7 +44,7 @@ bool IsSuccessResponse(IpcClient* client)
         return false;
     }
 
-    return (response.ResponseCode == (uint8_t)ResponseId::OK);
+    return (response.CommandIdOrResponseCode == (uint8_t)ResponseId::OK);
 }
 
 void SendClrEvents(PTP_CALLBACK_INSTANCE instance, PVOID context)
@@ -151,14 +151,14 @@ void CALLBACK CommandCallback(PTP_CALLBACK_INSTANCE instance, PVOID context)
         }
 
         // check the expected commands
-        if (message->CommandId == Commands::Register)
+        if (message->CommandIdOrResponseCode == Commands::Register)
         {
             std::cout << "pid " << message->Pid << " has been registered\n";
 
             SendClrEventsAsync(message->Pid);
         }
         else
-        if (message->CommandId == Commands::Unregister)
+        if (message->CommandIdOrResponseCode == Commands::Unregister)
         {
             unregisteredPid = message->Pid;
             std::cout << "pid " << unregisteredPid << " has been unregistered\n";
@@ -166,7 +166,7 @@ void CALLBACK CommandCallback(PTP_CALLBACK_INSTANCE instance, PVOID context)
         }
         else
         {
-            std::cout << "Invalid command (" << message->CommandId << ")...\n";
+            std::cout << "Invalid command (" << message->CommandIdOrResponseCode << ")...\n";
 
             // TODO: don't exit but send an error response
             break;

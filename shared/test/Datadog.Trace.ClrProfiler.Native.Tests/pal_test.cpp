@@ -33,6 +33,19 @@ TEST(pal, EnvironmentVariables)
     }
 }
 
+#if LINUX
+TEST(pal, IsRunningOnMuslMatchesLibc)
+{
+    // The tests are built against the libc of the machine running them, so the
+    // compile-time libc tells us what the runtime check should find
+#if defined(__GLIBC__)
+    EXPECT_FALSE(IsRunningOnMusl());
+#else
+    EXPECT_TRUE(IsRunningOnMusl());
+#endif
+}
+#endif
+
 struct Dummy
 {
 #ifdef _WIN32

@@ -26,6 +26,7 @@ namespace Datadog.Trace.RuntimeMetrics
         public const string ContentionCount = "runtime.dotnet.threads.contention_count";
 
         public const string ThreadPoolWorkersCount = "runtime.dotnet.threads.workers_count";
+        public const string ThreadPoolQueueLength = "runtime.dotnet.threads.queue_length";
 
         public const string ThreadsCount = "runtime.dotnet.threads.count";
 

@@ -84,14 +84,14 @@ inline bool IsRunningOnIIS()
     return process_name == WStr("w3wp.exe") || process_name == WStr("iisexpress.exe");
 }
 
-inline std::string GetCurrentOsArch(bool isRunningOnAlpine)
+inline std::string GetCurrentOsArch(bool isRunningOnMusl)
 {
 #if AMD64
 
 #if _WINDOWS
     return "win-x64";
 #elif LINUX
-    return isRunningOnAlpine ? "linux-musl-x64" : "linux-x64";
+    return isRunningOnMusl ? "linux-musl-x64" : "linux-x64";
 #elif MACOS
     return "osx-x64";
 #else
@@ -103,7 +103,7 @@ inline std::string GetCurrentOsArch(bool isRunningOnAlpine)
 #if _WINDOWS
     return "win-x86";
 #elif LINUX
-    return isRunningOnAlpine ? "linux-musl-x86" : "linux-x86";
+    return isRunningOnMusl ? "linux-musl-x86" : "linux-x86";
 #elif MACOS
     return "osx-x86";
 #else
@@ -115,7 +115,7 @@ inline std::string GetCurrentOsArch(bool isRunningOnAlpine)
 #if _WINDOWS
     return "win-arm64";
 #elif LINUX
-    return isRunningOnAlpine ? "linux-musl-arm64" : "linux-arm64";
+    return isRunningOnMusl ? "linux-musl-arm64" : "linux-arm64";
 #elif MACOS
     return "osx-arm64";
 #else
@@ -127,7 +127,7 @@ inline std::string GetCurrentOsArch(bool isRunningOnAlpine)
 #if _WINDOWS
     return "win-arm";
 #elif LINUX
-    return isRunningOnAlpine ? "linux-musl-arm" : "linux-arm";
+    return isRunningOnMusl ? "linux-musl-arm" : "linux-arm";
 #elif MACOS
     return "osx-arm";
 #else

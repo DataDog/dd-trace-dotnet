@@ -8,4 +8,3 @@ steps:
   parameters:
     artifact: ${{ parameters.artifact }}
     path: $(System.DefaultWorkingDirectory)
-    retryCountOnTaskFailure: 5

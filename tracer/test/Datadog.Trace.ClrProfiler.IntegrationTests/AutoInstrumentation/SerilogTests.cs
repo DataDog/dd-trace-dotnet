@@ -81,7 +81,6 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             await DirectlyShipsLogsBase(packageVersion, loadFromConfig, enable128BitInjection);
         }
 
-#if NETFRAMEWORK
         [SkippableTheory]
         [CombinatorialOrPairwiseData]
         [Trait("Category", "EndToEnd")]
@@ -92,8 +91,8 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
             bool enableLogShipping,
             bool enable128BitInjection)
         {
-            // loadFromConfig = true and false are covered in 2.12.0 and later
-            // loadFromConfig = false needs to be covered for anything below 2.12.0 - that is what this does
+            // Older versions of Serilog.Settings.Configuration have bugs. LatestSpecific
+            // includes versions on both sides of 2.12.0 to cover code configuration and appsettings.
             await InjectsLogsWhenEnabledBase(packageVersion, enableLogShipping, loadFromConfig: false, enable128BitInjection);
         }
 
@@ -121,7 +120,6 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         {
             await DirectlyShipsLogsBase(packageVersion, loadFromConfig: false, enable128BitInjection);
         }
-#endif
 
         private async Task InjectsLogsWhenEnabledBase(string packageVersion, bool enableLogShipping, bool loadFromConfig, bool enable128BitInjection)
         {

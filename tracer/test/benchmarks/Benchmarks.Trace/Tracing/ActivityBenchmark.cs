@@ -3,8 +3,7 @@ using System;
 using System.Diagnostics;
 using BenchmarkDotNet.Attributes;
 using Datadog.Trace.Activity;
-using Datadog.Trace.Activity.DuckTypes;
-using Datadog.Trace.DuckTyping;
+using Datadog.Trace.Activity.Handlers;
 using ActivityIdFormat = System.Diagnostics.ActivityIdFormat;
 using ActivityListener = System.Diagnostics.ActivityListener;
 using ActivitySamplingResult = System.Diagnostics.ActivitySamplingResult;
@@ -36,14 +35,13 @@ public class ActivityBenchmark
 
         ActivitySource.AddActivityListener(_activityListener);
 
-        // Register the source against the handler chain (resolves to DefaultActivityHandler), the
-        // same way ActivityListenerHandler.OnActivitySourceShouldListenTo would be called from the
-        // emitted ShouldListenTo delegate during real initialization.
-        ActivityListenerHandler.OnActivitySourceShouldListenTo(_source.DuckCast<IActivitySource>());
+        // Bind to the handler the source resolves to (DefaultActivityHandler), the same way
+        // Initialize() binds each listener to its handler.
+        var handler = ActivityHandlersRegister.GetHandler(SourceName, version: null)!;
 
         // Benchmarks.Trace references DiagnosticSource 6.0+, which Initialize() maps to the Activity6 shape
-        _onStarted = (Action<Activity>)ActivityListenerDelegatesBuilder.CreateOnActivityStartedDelegate(typeof(Activity), ActivityShape.Activity6);
-        _onStopped = (Action<Activity>)ActivityListenerDelegatesBuilder.CreateOnActivityStoppedDelegate(typeof(Activity), ActivityShape.Activity6);
+        _onStarted = (Action<Activity>)ActivityListenerDelegatesBuilder.CreateOnActivityStartedDelegate(typeof(Activity), ActivityShape.Activity6, handler);
+        _onStopped = (Action<Activity>)ActivityListenerDelegatesBuilder.CreateOnActivityStoppedDelegate(typeof(Activity), ActivityShape.Activity6, handler);
     }
 
     [GlobalCleanup]

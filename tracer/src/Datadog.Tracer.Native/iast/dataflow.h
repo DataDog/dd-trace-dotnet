@@ -2,8 +2,11 @@
 #include "../../../../shared/src/native-src/pal.h"
 #include "iast_util.h"
 #include "aspect.h"
+#include "../clr_helpers.h"
 #include "../rejit_handler.h"
 #include "../rejit_preprocessor.h"
+
+#include <optional>
 
 namespace trace
 {
@@ -66,6 +69,8 @@ namespace iast
         std::map<AppDomainID, AppDomainInfo*> _appDomains;
 
         void LoadSecurityControls();
+        ModuleInfo* CreateModuleInfo(ModuleID id, const WSTRING& path, AssemblyID assemblyId, const WSTRING& name,
+                                     AppDomainID appDomainId);
     protected:
         bool _setILOnJit = false;
 
@@ -83,6 +88,10 @@ namespace iast
 
         std::vector<DataflowAspectReference*> GetAspects(ModuleInfo* module);
         static bool InstrumentInstruction(DataflowContext& context, std::vector<DataflowAspectReference*>& aspects);
+
+        // Datadog.Trace.dll's module info as captured in its ModuleLoadFinished; nullopt for any other module.
+        virtual std::optional<trace::ModuleInfo> GetProfilerAssemblyLoadInfo(ModuleID moduleId);
+        ModuleInfo* ResolveAspectsModule(ModuleID moduleId);
 
     public:
         HRESULT AppDomainShutdown(AppDomainID appDomainId);

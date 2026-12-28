@@ -26,23 +26,44 @@ project("Datadog.APM.Native" VERSION ${DD_VERSION})
 option(UNIVERSAL "Build as Universal binary" ON)
 message(STATUS "Building Native Loader and Wrapper as Universal binary: " ${UNIVERSAL})
 
-# UNIVERSAL (musl) and USE_GLIBC217_SYSROOT are mutually exclusive.
-if (UNIVERSAL AND USE_GLIBC217_SYSROOT)
-    message(FATAL_ERROR "UNIVERSAL and USE_GLIBC217_SYSROOT are mutually exclusive: the "
-                        "Universal build targets musl, the glibc217 sysroot build targets "
-                        "glibc 2.17. Pick one - drop -DUNIVERSAL=ON to build the native "
-                        "loader/wrapper against the glibc 2.17 sysroot, or drop "
-                        "-DCMAKE_TOOLCHAIN_FILE=build/cmake/Glibc217.cmake.x86_64 to build "
-                        "them as Universal/musl binaries.")
+# The sysroot toolchain files set their own flag: Glibc217.cmake.* sets USE_GLIBC217_SYSROOT,
+# Musl.cmake.* sets USE_MUSL_SYSROOT. USE_HARVESTED_SYSROOT covers both; the code below that
+# does not depend on the libc only checks it.
+if (USE_GLIBC217_SYSROOT OR USE_MUSL_SYSROOT)
+    set(USE_HARVESTED_SYSROOT ON)
 endif()
 
-# Centralized C++ stdlib flag. Empty under USE_GLIBC217_SYSROOT (Glibc217.cmake.x86_64
-# already controls header search and linking; -stdlib=libstdc++ on top triggers warnings).
-if (USE_GLIBC217_SYSROOT)
+# A single toolchain file sets at most one sysroot flag, and the Universal build uses its own
+# musl toolchain: reject any other combination.
+if ((USE_GLIBC217_SYSROOT AND USE_MUSL_SYSROOT) OR (UNIVERSAL AND USE_HARVESTED_SYSROOT))
+    message(FATAL_ERROR "UNIVERSAL, USE_GLIBC217_SYSROOT, and USE_MUSL_SYSROOT are mutually "
+                        "exclusive: the Universal build uses its own musl toolchain, the "
+                        "Glibc217.cmake.* toolchain targets glibc 2.17, and the Musl.cmake.* "
+                        "toolchain targets the musl sysroot. Pick one - drop -DUNIVERSAL=ON, "
+                        "or use a single -DCMAKE_TOOLCHAIN_FILE.")
+endif()
+
+# libdatadog, the profiler and the Linux API wrapper choose musl or glibc from the IsAlpine
+# environment variable (set by alpine.dockerfile and universal.dockerfile): it must match the
+# sysroot toolchain, or a musl build would link the glibc libdatadog (and the reverse).
+if (DEFINED ENV{IsAlpine} AND "$ENV{IsAlpine}" MATCHES "true")
+    set(_dd_is_alpine_env ON)
+else()
+    set(_dd_is_alpine_env OFF)
+endif()
+if ((USE_MUSL_SYSROOT AND NOT _dd_is_alpine_env) OR (USE_GLIBC217_SYSROOT AND _dd_is_alpine_env))
+    message(FATAL_ERROR "The sysroot toolchain does not match the IsAlpine environment variable "
+                        "(IsAlpine='$ENV{IsAlpine}'): set IsAlpine=true with Musl.cmake.*, and "
+                        "unset it with Glibc217.cmake.*.")
+endif()
+
+# Centralized C++ stdlib flag. Empty under USE_HARVESTED_SYSROOT (the toolchain files already
+# control header search and linking; -stdlib=libstdc++ on top triggers warnings).
+if (USE_HARVESTED_SYSROOT)
     set(DD_CXX_STDLIB_COMPILE_OPTIONS "")
-    # Developer Toolset 10/11 provide std::filesystem in libstdc++.a. Do not
+    # Developer Toolset 10/11 and gcc 12 provide std::filesystem in libstdc++.a. Do not
     # request the legacy libstdc++fs.a: it is not harvested and the linker could
-    # silently fall back to the Ubuntu host toolchain's archive.
+    # silently fall back to the build image's own archive.
     set(DD_CXX_FILESYSTEM_LIBRARIES "")
 else()
     set(DD_CXX_STDLIB_COMPILE_OPTIONS -stdlib=libstdc++)
@@ -57,13 +78,14 @@ endif()
 
 # Detect stale build directory: CMake only sources a toolchain file on first configure.
 # Re-running with -DCMAKE_TOOLCHAIN_FILE on an existing cache silently ignores it.
-if (CMAKE_TOOLCHAIN_FILE MATCHES "Glibc217" AND NOT USE_GLIBC217_SYSROOT)
+if ((CMAKE_TOOLCHAIN_FILE MATCHES "Glibc217" AND NOT USE_GLIBC217_SYSROOT)
+    OR (CMAKE_TOOLCHAIN_FILE MATCHES "Musl[.]cmake" AND NOT USE_MUSL_SYSROOT))
     message(FATAL_ERROR
         "CMAKE_TOOLCHAIN_FILE is set to '${CMAKE_TOOLCHAIN_FILE}' but that file was never "
-        "sourced, so NONE of its glibc-2.17 compile/link flags are in effect. This happens "
+        "sourced, so NONE of its sysroot compile/link flags are in effect. This happens "
         "when a toolchain file is added to a build directory that was already configured "
         "without one - CMake accepts the variable but silently ignores the file. Left "
-        "unchecked this produces a binary that links against the build host's own glibc and "
+        "unchecked this produces a binary that links against the build host's own libc and "
         "still builds successfully, so delete the build directory (${CMAKE_BINARY_DIR}) and "
         "configure it again from scratch.")
 endif()
@@ -76,6 +98,18 @@ if (USE_GLIBC217_SYSROOT)
             "The glibc 2.17 build can see <sys/single_threaded.h>, which was introduced "
             "after glibc 2.17. CMAKE_SYSROOT must resolve C headers exclusively from the "
             "harvested CentOS 7 SDK.")
+    endif()
+endif()
+
+# Same guard for musl: Alpine's clang adds <sysroot>/usr/include/fortify to the include path, and
+# build-base installs fortify-headers on the Alpine 3.24 host, but the harvested sysroot has none.
+if (USE_MUSL_SYSROOT)
+    include(CheckIncludeFileCXX)
+    check_include_file_cxx("fortify-headers.h" MUSL_SYSROOT_HAS_FORTIFY_HEADERS)
+    if (MUSL_SYSROOT_HAS_FORTIFY_HEADERS)
+        message(FATAL_ERROR
+            "The musl build can see <fortify-headers.h>, which only exists on the Alpine 3.24 host. "
+            "CMAKE_SYSROOT must resolve C headers exclusively from the harvested musl sysroot.")
     endif()
 endif()
 

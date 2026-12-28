@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Sampling;
+using Datadog.Trace.Tagging;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Util;
 using FluentAssertions;
@@ -179,6 +180,59 @@ namespace Datadog.Trace.ClrProfiler.Managed.Tests
                     }
                 }
             }
+        }
+
+        [Theory]
+        [InlineData(nameof(AwsDynamoDbTags), SpanTypes.DynamoDb)]
+        [InlineData(nameof(AwsEventBridgeTags), SpanTypes.Http)]
+        [InlineData(nameof(AwsKinesisTags), SpanTypes.Http)]
+        [InlineData(nameof(AwsS3Tags), SpanTypes.Http)]
+        [InlineData(nameof(AwsSnsTags), SpanTypes.Http)]
+        [InlineData(nameof(AwsSqsTags), SpanTypes.Http)]
+        [InlineData(nameof(AwsStepFunctionsTags), SpanTypes.Http)]
+        public async Task CreateOutboundHttpScope_DoesNotCreateScopeWhenAwsSdkSpanIsActive(string tagsType, string spanType)
+        {
+            var settings = new TracerSettings();
+            var writerMock = new Mock<IAgentWriter>();
+            var samplerMock = new Mock<ITraceSampler>();
+            await using var tracer = TracerHelper.Create(settings, writerMock.Object, samplerMock.Object);
+
+            AwsSdkTags tags = tagsType switch
+            {
+                nameof(AwsDynamoDbTags) => new AwsDynamoDbTags(),
+                nameof(AwsEventBridgeTags) => new AwsEventBridgeTags(SpanKinds.Producer),
+                nameof(AwsKinesisTags) => new AwsKinesisTags(SpanKinds.Producer),
+                nameof(AwsS3Tags) => new AwsS3Tags(SpanKinds.Client),
+                nameof(AwsSnsTags) => new AwsSnsTags(SpanKinds.Producer),
+                nameof(AwsSqsTags) => new AwsSqsTags(SpanKinds.Producer),
+                nameof(AwsStepFunctionsTags) => new AwsStepFunctionsTags(SpanKinds.Producer),
+                _ => throw new ArgumentOutOfRangeException(nameof(tagsType), tagsType, null),
+            };
+
+            using var awsScope = tracer.StartActiveInternal("aws.request", tags: tags);
+            awsScope.Span.Type = spanType;
+
+            using var httpMessageHandlerScope = ScopeFactory.CreateOutboundHttpScope(tracer, "POST", new Uri("https://aws.example.com/"), IntegrationId.HttpMessageHandler, out _);
+            using var webRequestScope = ScopeFactory.CreateOutboundHttpScope(tracer, "POST", new Uri("https://aws.example.com/"), IntegrationId.WebRequest, out _);
+
+            httpMessageHandlerScope.Should().BeNull();
+            webRequestScope.Should().BeNull();
+        }
+
+        [Fact]
+        public async Task CreateOutboundHttpScope_CreatesScopeWhenNonAwsClientSpanIsActive()
+        {
+            var settings = new TracerSettings();
+            var writerMock = new Mock<IAgentWriter>();
+            var samplerMock = new Mock<ITraceSampler>();
+            await using var tracer = TracerHelper.Create(settings, writerMock.Object, samplerMock.Object);
+
+            using var sqlScope = tracer.StartActiveInternal("sql.query", tags: new SqlTags());
+            sqlScope.Span.Type = SpanTypes.Sql;
+
+            using var httpScope = ScopeFactory.CreateOutboundHttpScope(tracer, "POST", new Uri("https://example.com/"), IntegrationId.HttpMessageHandler, out _);
+
+            httpScope.Should().NotBeNull();
         }
     }
 }

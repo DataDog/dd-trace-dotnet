@@ -12,6 +12,8 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Datadog.Trace.AppSec;
+using Datadog.Trace.AppSec.Coordinator;
+using Datadog.Trace.AppSec.Waf;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.Security.Unit.Tests.Iast;
@@ -34,8 +36,11 @@ public class ApiSecurityTests
     [InlineData(true, true, true, SamplingPriorityValues.AutoKeep, false, null)]
     [InlineData(true, false, true, SamplingPriorityValues.AutoReject, true, "route2")]
     [InlineData(true, false, false, SamplingPriorityValues.AutoKeep, false, "route3")]
+    [InlineData(false, true, true, SamplingPriorityValues.AutoKeep, false, "route6")]
     public async Task ApiSecurityTest(bool enable, bool apmTracingEnabled, bool lastCall, int samplingPriority, bool expectedResult, string route)
     {
+        var transport = new Mock<HttpTransportBase>();
+
         var config = new Dictionary<string, object>
         {
             { Configuration.ConfigurationKeys.AppSec.ApiSecurityEnabled, enable },
@@ -51,12 +56,14 @@ public class ApiSecurityTests
         var span = new Span(new SpanContext(SpanContext.None, tc, "Test"), DateTimeOffset.Now);
         span.SetTag(Tags.HttpRoute, route);
         var statusCode = 200;
+        transport.SetupGet(t => t.StatusCode).Returns(statusCode);
+
         span.SetTag(Tags.HttpStatusCode, statusCode.ToString()); // TODO: We may need to test that setting http.response.status_code succeeds too
         span.SetTag(Tags.HttpMethod, "GET");
-        var res = apiSec.ShouldAnalyzeSchema(lastCall, span, dic, statusCode, new Dictionary<string, object>());
+        var res = apiSec.ShouldAnalyzeSchema(lastCall, span, dic, transport.Object);
         if (res)
         {
-            var res2 = apiSec.ShouldAnalyzeSchema(lastCall, span, dic, statusCode, new Dictionary<string, object>());
+            var res2 = apiSec.ShouldAnalyzeSchema(lastCall, span, dic, transport.Object);
             // less than 30 sec for same route, statuscode, method
             res2.Should().Be(false);
         }
@@ -66,11 +73,45 @@ public class ApiSecurityTests
         {
             dic.Should().ContainKey(AddressesConstants.WafContextProcessor);
         }
+
+        if (enable && lastCall && (!apmTracingEnabled || SamplingPriorityValues.IsKeep(samplingPriority)))
+        {
+            transport.VerifyGet(t => t.RouteData, route is null ? Times.Never() : Times.AtLeastOnce());
+            transport.VerifyGet(t => t.StatusCode, Times.AtLeastOnce);
+        }
+        else
+        {
+            transport.VerifyGet(t => t.RouteData, Times.Never);
+            transport.VerifyGet(t => t.StatusCode, Times.Never);
+        }
+    }
+
+    [Fact]
+    public async Task GivenARouteDataReadThatBlocks_WhenSampling_ThenTheBlockExceptionPropagates()
+    {
+        var transport = new Mock<HttpTransportBase>();
+        transport.SetupGet(t => t.StatusCode).Returns(200);
+        transport.SetupGet(t => t.RouteData).Throws(new BlockException(new Mock<IResult>().Object));
+
+        var config = new Dictionary<string, object> { { Configuration.ConfigurationKeys.AppSec.ApiSecurityEnabled, true } };
+        await using var tracer = TracerHelper.Create(TracerSettings.Create(config));
+        var apiSec = new ApiSecurity(new SecuritySettings(new CustomSettingsForTests(config), new NullConfigurationTelemetry()));
+        var tc = new TraceContext(tracer, new TraceTagCollection());
+        tc.SetSamplingPriority(SamplingPriorityValues.AutoKeep);
+        var span = new Span(new SpanContext(SpanContext.None, tc, "Test"), DateTimeOffset.Now);
+        span.SetTag(Tags.HttpRoute, "route");
+        span.SetTag(Tags.HttpMethod, "GET");
+
+        var sample = () => apiSec.ShouldAnalyzeSchema(lastWafCall: true, span, new Dictionary<string, object>(), transport.Object);
+
+        sample.Should().Throw<BlockException>();
     }
 
     [Fact]
     public async Task ApiSecurityTestMaxRoutes()
     {
+        var transport = new Mock<HttpTransportBase>();
+
         var maxRouteSize = 50;
         var config = new Dictionary<string, object> { { Configuration.ConfigurationKeys.AppSec.ApiSecurityEnabled, true } };
         await using var tracer = TracerHelper.Create(TracerSettings.Create(config));
@@ -87,6 +128,8 @@ public class ApiSecurityTests
             var route = $"route{i}";
             var method = $"GET{i}";
             var statusCode = i;
+            transport.SetupGet(t => t.StatusCode).Returns(statusCode);
+
             var resHash = ApiSecurity.CombineHashes(route, method, statusCode);
             queue.Enqueue(resHash);
             var dic = new Dictionary<string, object>();
@@ -97,7 +140,7 @@ public class ApiSecurityTests
             span.SetTag(Tags.HttpRoute, route);
             span.SetTag(Tags.HttpStatusCode, statusCode.ToString());
             span.SetTag(Tags.HttpMethod, method);
-            var res = apiSec.ShouldAnalyzeSchema(true, span, dic, statusCode, new Dictionary<string, object>());
+            var res = apiSec.ShouldAnalyzeSchema(true, span, dic, transport.Object);
             res.Should().BeTrue();
         }
 
@@ -111,10 +154,13 @@ public class ApiSecurityTests
     [Fact]
     public async Task ApiSecurityTestMultiThread()
     {
+        var transport = new Mock<HttpTransportBase>();
+
         var config = new Dictionary<string, object> { { Configuration.ConfigurationKeys.AppSec.ApiSecurityEnabled, true }, { Configuration.ConfigurationKeys.AppSec.ApiSecuritySampleDelay, 120 } };
         await using var tracer = TracerHelper.Create(TracerSettings.Create(config));
         var apiSec = new ApiSecurity(new SecuritySettings(new CustomSettingsForTests(config), new NullConfigurationTelemetry()));
         var dic = new Dictionary<string, object> { { "controller", "test" }, { "action", "test" } };
+        transport.SetupGet(t => t.RouteData).Returns(dic);
         var tc = new TraceContext(tracer, new TraceTagCollection());
         tc.SetSamplingPriority(SamplingPriorityValues.AutoKeep);
         var dt = DateTime.UtcNow;
@@ -130,7 +176,7 @@ public class ApiSecurityTests
             var thread = new Thread(
                 o =>
                 {
-                    results.Enqueue(apiSec.ShouldAnalyzeSchema(true, span, dic, null, dic));
+                    results.Enqueue(apiSec.ShouldAnalyzeSchema(true, span, dic, transport.Object));
                 });
             threads.Add(thread);
         }

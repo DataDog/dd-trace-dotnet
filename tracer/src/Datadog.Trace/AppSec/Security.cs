@@ -42,11 +42,6 @@ namespace Datadog.Trace.AppSec
         private readonly ConfigurationState _configurationState;
         private readonly IRcmSubscriptionManager _rcmSubscriptionManager;
         private readonly IDownstreamSampler? _downstreamSampler;
-
-        /// <summary>
-        /// _waf locker needs to have a longer lifecycle than the Waf object as it's used to dispose it as well
-        /// </summary>
-        private readonly Concurrency.ReaderWriterLock _activeAddressesLocker;
         private ISubscription? _rcmSubscription;
         private LibraryInitializationResult? _libraryInitializationResult;
         private IWaf? _waf;
@@ -57,7 +52,7 @@ namespace Datadog.Trace.AppSec
         private bool _spanMetaStructs;
         private string? _blockedHtmlTemplateCache;
         private string? _blockedJsonTemplateCache;
-        private HashSet<string>? _activeAddresses;
+        private AddressMask _activeAddresses = AddressMask.None;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="Security"/> class with default settings.
@@ -65,7 +60,6 @@ namespace Datadog.Trace.AppSec
         public Security(SecuritySettings? settings = null, IWaf? waf = null, IDownstreamSampler? downstreamSampler = null, IRcmSubscriptionManager? rcmSubscriptionManager = null, ConfigurationState? configurationState = null)
         {
             _rcmSubscriptionManager = rcmSubscriptionManager ?? RcmSubscriptionManager.Instance;
-            _activeAddressesLocker = new Concurrency.ReaderWriterLock();
             var telemetry = TelemetryFactory.Config;
 
             try
@@ -518,7 +512,6 @@ namespace Datadog.Trace.AppSec
         {
             _waf?.Dispose();
             Encoder.Dispose();
-            _activeAddressesLocker.Dispose();
         }
 
         private void SetRemoteConfigCapabilites()
@@ -710,56 +703,91 @@ namespace Datadog.Trace.AppSec
 
         private void UpdateActiveAddresses()
         {
+            var activeAddresses = AddressMask.None;
             if (_waf?.IsKnowAddressesSuported() is true)
             {
                 var addresses = _waf.GetKnownAddresses();
                 Log.Debug("Updating WAF active addresses to {Addresses}", addresses);
-                try
-                {
-                    _activeAddressesLocker.EnterWriteLock();
-                    _activeAddresses = [..addresses];
-                }
-                finally
-                {
-                    _activeAddressesLocker.ExitWriteLock();
-                }
+                activeAddresses = AddressMask.FromAddresses(addresses);
             }
-            else
-            {
-                try
-                {
-                    _activeAddressesLocker.EnterWriteLock();
-                    _activeAddresses = null;
-                }
-                finally
-                {
-                    _activeAddressesLocker.ExitWriteLock();
-                }
-            }
+
+            Volatile.Write(ref _activeAddresses, activeAddresses);
         }
 
         public bool AddressEnabled(string address)
         {
-            if (_waf?.IsKnowAddressesSuported() == true)
+            // without a WAF that reports its addresses, the WAF has to be called
+            if (_waf?.IsKnowAddressesSuported() != true)
             {
-                try
-                {
-                    _activeAddressesLocker.EnterReadLock();
-                    return _activeAddresses?.Contains(address) ?? false;
-                }
-                finally
-                {
-                    _activeAddressesLocker.ExitReadLock();
-                }
+                return true;
             }
 
-            // If we don't support knowAddresses, we will have to call the WAF
-            return true;
+            return Volatile.Read(ref _activeAddresses).IsEnabled(address);
         }
 
         public bool SampleDownstreamRequest(AppSecRequestContext context, ulong requestId)
         {
             return _downstreamSampler?.SampleHttpClientRequest(context, requestId) ?? false;
+        }
+
+        private sealed class AddressMask
+        {
+            public static readonly AddressMask None = new(0);
+
+            private readonly ulong _bits;
+
+            private AddressMask(ulong bits) => _bits = bits;
+
+            public static AddressMask FromAddresses(string[] addresses)
+            {
+                ulong bits = 0;
+                foreach (var address in addresses)
+                {
+                    bits |= AddressBit(address);
+                }
+
+                return new AddressMask(bits);
+            }
+
+            public bool IsEnabled(string address) => (_bits & AddressBit(address)) != 0;
+
+            private static ulong AddressBit(string? address) => address switch
+            {
+                AddressesConstants.RequestUriRaw => 1UL << 0,
+                AddressesConstants.FileAccess => 1UL << 1,
+                AddressesConstants.DBStatement => 1UL << 2,
+                AddressesConstants.DBSystem => 1UL << 3,
+                AddressesConstants.ShellInjection => 1UL << 4,
+                AddressesConstants.CommandInjection => 1UL << 5,
+                AddressesConstants.RequestMethod => 1UL << 6,
+                AddressesConstants.RequestQuery => 1UL << 7,
+                AddressesConstants.RequestCookies => 1UL << 8,
+                AddressesConstants.RequestHeaderNoCookies => 1UL << 9,
+                AddressesConstants.RequestBody => 1UL << 10,
+                AddressesConstants.RequestBodyFileFieldNames => 1UL << 11,
+                AddressesConstants.RequestBodyFileNames => 1UL << 12,
+                AddressesConstants.RequestPathParams => 1UL << 13,
+                AddressesConstants.RequestBodyCombinedFileSize => 1UL << 14,
+                AddressesConstants.RequestClientIp => 1UL << 15,
+                AddressesConstants.ResponseStatus => 1UL << 16,
+                AddressesConstants.ResponseBody => 1UL << 17,
+                AddressesConstants.ResponseHeaderNoCookies => 1UL << 18,
+                AddressesConstants.DownstreamUrl => 1UL << 19,
+                AddressesConstants.DownstreamRequestHeaders => 1UL << 20,
+                AddressesConstants.DownstreamRequestMethod => 1UL << 21,
+                AddressesConstants.DownstreamRequestBody => 1UL << 22,
+                AddressesConstants.DownstreamResponseStatus => 1UL << 23,
+                AddressesConstants.DownstreamResponseHeaders => 1UL << 24,
+                AddressesConstants.DownstreamResponseBody => 1UL << 25,
+                AddressesConstants.UserId => 1UL << 26,
+                AddressesConstants.UserLogin => 1UL << 27,
+                AddressesConstants.UserSessionId => 1UL << 28,
+                AddressesConstants.UserBusinessLoginFailure => 1UL << 29,
+                AddressesConstants.UserBusinessLoginSuccess => 1UL << 30,
+                AddressesConstants.UserBusinessSignup => 1UL << 31,
+                AddressesConstants.WafContextProcessor => 1UL << 32,
+                _ => 0,
+            };
         }
     }
 }

@@ -58,7 +58,8 @@ public class ApplicationTelemetryCollectorTests
             data.ServiceVersion.Should().Be(serviceVersion);
             data.LanguageVersion.Should().Be(FrameworkDescription.Instance.ProductVersion);
             data.RuntimeName.Should().NotBeNullOrEmpty().And.Be(FrameworkDescription.Instance.Name);
-            data.RuntimeVersion.Should().Be(FrameworkDescription.Instance.RuntimeFileVersion);
+            data.RuntimeVersion.Should().Be(FrameworkDescription.Instance.ProductVersion);
+            data.RuntimePatches.Should().Be(FrameworkDescription.Instance.RuntimeFileVersion);
             data.CommitSha.Should().Be("mySha");
             data.RepositoryUrl.Should().Be("https://github.com/gitOrg/gitRepo");
         }
@@ -101,10 +102,34 @@ public class ApplicationTelemetryCollectorTests
             data.ServiceVersion.Should().Be(serviceVersion);
             data.LanguageVersion.Should().Be(FrameworkDescription.Instance.ProductVersion);
             data.RuntimeName.Should().NotBeNullOrEmpty().And.Be(FrameworkDescription.Instance.Name);
-            data.RuntimeVersion.Should().Be(FrameworkDescription.Instance.RuntimeFileVersion);
+            data.RuntimeVersion.Should().Be(FrameworkDescription.Instance.ProductVersion);
+            data.RuntimePatches.Should().Be(FrameworkDescription.Instance.RuntimeFileVersion);
             data.CommitSha.Should().BeNull();
             data.RepositoryUrl.Should().BeNull();
         }
+    }
+
+    [Fact]
+    public void RecordGitMetadataShouldPreserveRuntimeValues()
+    {
+        var settings = new TracerSettings(
+            new NameValueConfigurationSource(new NameValueCollection { { ConfigurationKeys.ServiceName, ServiceName } }),
+            new ConfigurationTelemetry(),
+            new OverrideErrorLog());
+
+        var collector = new ApplicationTelemetryCollector();
+        collector.RecordTracerSettings(settings);
+        collector.RecordGitMetadata(new GitMetadata("mySha", "https://github.com/gitOrg/gitRepo"));
+
+        var data = collector.GetApplicationData();
+        data.Should().NotBeNull();
+        data.CommitSha.Should().Be("mySha");
+        data.RepositoryUrl.Should().Be("https://github.com/gitOrg/gitRepo");
+        data.RuntimeVersion.Should().Be(FrameworkDescription.Instance.ProductVersion);
+        data.RuntimePatches.Should().Be(FrameworkDescription.Instance.RuntimeFileVersion);
+#if NETFRAMEWORK || NET5_0_OR_GREATER
+        data.RuntimePatches.Should().NotBeNull();
+#endif
     }
 
     [Fact]

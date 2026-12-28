@@ -221,6 +221,7 @@
     <ClInclude Include="ETW\IIpcLogger.h" />
     <ClInclude Include="ETW\INamedPipeHandler.h" />
     <ClInclude Include="ETW\IpcClient.h" />
+    <ClInclude Include="ETW\IpcHeader.h" />
     <ClInclude Include="ETW\IpcServer.h" />
     <ClInclude Include="ETW\ProfilerLogger.h" />
     <ClInclude Include="ETW\Protocol.h" />
