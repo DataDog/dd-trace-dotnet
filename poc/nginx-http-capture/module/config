@@ -1,0 +1,8 @@
+ngx_addon_name=ngx_http_dd_capture_module
+ngx_module_type=HTTP
+ngx_module_name=ngx_http_dd_capture_module
+ngx_module_srcs="$ngx_addon_dir/ngx_http_dd_capture_module.c"
+# The C++ core is a prebuilt static archive (position independent), so that NGINX's C flags never apply to C++.
+ngx_module_incs="$DDCAPTURE_ROOT/core"
+ngx_module_libs="$DDCAPTURE_CORE_LIB -Wl,-Bstatic -lstdc++ -Wl,-Bdynamic -lm -lcrypto"
+. auto/module
