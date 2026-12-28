@@ -469,7 +469,7 @@ namespace Datadog.Trace.Tools.Runner
 
         internal static bool IsAlpine()
         {
-            // RID-specific builds know their libc at compile time. See LinuxRuntimeIdentifierConstants.props
+            // The self-contained standalone build knows its libc at compile time. See LinuxRuntimeIdentifierConstants.props
 #if DD_RID_LINUX_MUSL
             return true;
 #elif DD_RID_LINUX_GLIBC
