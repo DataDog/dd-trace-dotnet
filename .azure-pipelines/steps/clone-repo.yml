@@ -32,20 +32,23 @@ steps:
       git config gc.auto 0
       git config http.maxRetries $(GIT_HTTP_MAX_RETRIES)
       git config http.retryAfter $(GIT_HTTP_RETRY_AFTER)
+      git config http.lowSpeedLimit $(GIT_LOW_SPEED_LIMIT_BYTES)
+      git config http.lowSpeedTime $(GIT_LOW_SPEED_TIME_SEC)
       git config --get-all http.$BUILD_REPOSITORY_URI.extraheader
       git config --get-all http.extraheader
       git config --get-regexp .*extraheader
       git config --get-all http.proxy
       git config http.version HTTP/1.1
 
-      # Attempt fetching and checking out
+      # Attempt fetching and checking out. A fetch can crawl along at a few KiB/s on a bad connection
+      # without ever failing, so http.lowSpeedLimit/lowSpeedTime abort it and we retry on a new connection
       for attempt in $(seq 1 $MAX_ATTEMPTS)
       do
         echo "Attempt $attempt/$MAX_ATTEMPTS: Fetching and checking out: ${{ parameters.targetBranch }} and $prBranch"
         git fetch --force --tags --prune --prune-tags --progress --no-recurse-submodules origin +refs/heads/${{ parameters.targetBranch }}:refs/remotes/origin/${{ parameters.targetBranch }} +refs/heads/$prBranch:refs/remotes/origin/$prBranch && git checkout --force $prBranch && break
 
         if [ $attempt -lt $MAX_ATTEMPTS ]; then
-          echo "Fetch and checkout failed, retrying in $RETRY_INTERVAL seconds"
+          echo "Fetch and checkout failed (or was too slow), retrying in $RETRY_INTERVAL seconds"
           sleep $RETRY_INTERVAL
         else
           echo "All attempts to fetch and checkout failed"
@@ -108,13 +111,16 @@ steps:
       git config gc.auto 0
       git config http.maxRetries $(GIT_HTTP_MAX_RETRIES)
       git config http.retryAfter $(GIT_HTTP_RETRY_AFTER)
+      git config http.lowSpeedLimit $(GIT_LOW_SPEED_LIMIT_BYTES)
+      git config http.lowSpeedTime $(GIT_LOW_SPEED_TIME_SEC)
       git config --get-all http.$repoUri.extraheader
       git config --get-all http.extraheader
       git config --get-regexp .*extraheader
       git config --get-all http.proxy
       git config http.version HTTP/1.1
 
-      # Attempt fetching and checking out
+      # Attempt fetching and checking out. A fetch can crawl along at a few KiB/s on a bad connection
+      # without ever failing, so http.lowSpeedLimit/lowSpeedTime abort it and we retry on a new connection
       $retryInterval=$(GIT_RETRY_INTERVAL_SEC)
       $maxAttempts=$(GIT_RETRY_MAX_ATTEMPTS)
       for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
@@ -126,7 +132,7 @@ steps:
         }
 
         if ($attempt -lt $maxAttempts) {
-          echo "Fetch and checkout failed, retrying in $retryInterval seconds"
+          echo "Fetch and checkout failed (or was too slow), retrying in $retryInterval seconds"
           Start-Sleep -Seconds $retryInterval
         } else {
           echo "All attempts to fetch and checkout failed"
