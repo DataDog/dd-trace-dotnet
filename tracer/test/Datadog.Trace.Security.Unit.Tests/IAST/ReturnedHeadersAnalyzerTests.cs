@@ -39,6 +39,7 @@ public class ReturnedHeadersAnalyzerTests
 {
     private const string TaintedValue = "tainted-value";
 
+#if !NETFRAMEWORK
     [Theory]
     [InlineData("content-type")]
     [InlineData("x-content-type-options")]
@@ -71,8 +72,12 @@ public class ReturnedHeadersAnalyzerTests
 
         reported.Should().Equal(expected);
     }
+#endif
 
     [Theory]
+#if NETFRAMEWORK
+    [InlineData(typeof(InvalidOperationException))]
+#endif
     [InlineData(typeof(NotSupportedException))]
     [InlineData(typeof(ObjectDisposedException))]
     public async Task GivenAnUnexpectedException_WhenAnalyzing_ItIsLoggedAsError(Type exceptionType)

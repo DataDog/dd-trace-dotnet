@@ -48,12 +48,15 @@ internal static class ReturnedHeadersAnalyzer
         AnalyzeHeaderInjectionVulnerability(responseHeaders, integrationId);
     }
 
-    // On ASP.NET Core, the application can modify the headers while we read them, so InvalidOperationException is expected here.
 #if NETFRAMEWORK
     private static bool TryReadHeader(NameValueCollection headers, string name, out string? value)
+    {
+        value = headers[name];
+        return true;
+    }
 #else
+    // The application can modify the headers while we read them, so InvalidOperationException is expected here.
     private static bool TryReadHeader(IHeaderDictionary headers, string name, out string? value)
-#endif
     {
         try
         {
@@ -68,7 +71,6 @@ internal static class ReturnedHeadersAnalyzer
         }
     }
 
-#if !NETFRAMEWORK
     private static bool TryReadNextHeader(IEnumerator<KeyValuePair<string, StringValues>> enumerator, out KeyValuePair<string, StringValues> header)
     {
         try
