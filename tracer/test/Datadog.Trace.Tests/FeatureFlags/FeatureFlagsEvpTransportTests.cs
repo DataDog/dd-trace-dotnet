@@ -735,7 +735,7 @@ public class FeatureFlagsEvpTransportTests
 
     [Theory]
     [InlineData(400)]
-    [InlineData(403)]
+    [InlineData(413)]
     [InlineData(429)]
     [InlineData(500)]
     public async Task DirectTerminalFailureLogsSafeErrorContextWithoutRetry(int status)
@@ -748,13 +748,70 @@ public class FeatureFlagsEvpTransportTests
 
         await transport.SendAsync(new { Secret = "secret-payload" }, FeatureFlagsEvpTransport.ExposureIntakePath, SerializerSettings);
 
-        var log = logger.Invocations.Should().ContainSingle().Which;
+        var log = logger.Invocations.Where(i => i.Method.Name != nameof(IDatadogLogger.Debug)).Should().ContainSingle().Which;
         log.Method.Name.Should().Be(status == 400 ? "Error" : "ErrorSkipTelemetry");
         log.Arguments[0].Should().BeOfType<string>().Which.Should().Contain("after 1 attempt").And.Contain("will not be replayed").And.NotContain("secret");
         log.Arguments[1].Should().Be(FeatureFlagsEvpTransport.ExposureIntakePath);
         log.Arguments[2].Should().Be(status);
         direct.RequestsSent.Should().ContainSingle();
         local.RequestsSent.Should().BeEmpty();
+    }
+
+    [Theory]
+    [CombinatorialData]
+    public async Task CredentialRejectionWarnsOnceWithoutErrorTelemetry([CombinatorialValues(401, 403, 407)] int status, bool useLocalRoute)
+    {
+        var logger = new Mock<IDatadogLogger>();
+        var local = CreateFactory(
+            "http://agent:8126/",
+            uri => new TestApiRequest(uri, statusCode: status),
+            uri => new TestApiRequest(uri, statusCode: status));
+        var direct = CreateFactory(
+            "https://secret@event-platform-intake.datadoghq.com/",
+            uri => new TestApiRequest(uri, statusCode: status, responseContent: "secret-response"),
+            uri => new TestApiRequest(uri, statusCode: status, responseContent: "secret-response"));
+        // Remote Configuration always uses the Agent route. Agentless without a compatible proxy goes direct.
+        using var transport = new FeatureFlagsEvpTransport(
+            useLocalRoute ? FeatureFlagsSource.RemoteConfig : FeatureFlagsSource.Agentless, local, direct, NullDiscoveryService.Instance, logger: logger.Object);
+
+        await transport.SendAsync(new { Secret = "secret-payload" }, FeatureFlagsEvpTransport.ExposureIntakePath, SerializerSettings);
+        await transport.SendFlagEvaluationsAsync(new ArraySegment<byte>([1]));
+
+        var warning = logger.Invocations.Should().ContainSingle(i => i.Method.Name == nameof(IDatadogLogger.Warning)).Which;
+        warning.Arguments[0].Should().BeOfType<string>().Which.Should().Contain(useLocalRoute ? "Agent uses" : "DD_API_KEY").And.NotContain("secret");
+        warning.Arguments[1].Should().Be(FeatureFlagsEvpTransport.ExposureIntakePath);
+        if (useLocalRoute)
+        {
+            warning.Arguments[2].Should().Be(status);
+        }
+        else
+        {
+            warning.Arguments[2].Should().Be("event-platform-intake.datadoghq.com");
+            warning.Arguments[3].Should().Be(status);
+        }
+
+        logger.Invocations.Should().NotContain(i => i.Method.Name == nameof(IDatadogLogger.Error) || i.Method.Name == nameof(IDatadogLogger.ErrorSkipTelemetry));
+        logger.Invocations.Should().Contain(i => i.Method.Name == nameof(IDatadogLogger.Debug) && i.Arguments.Contains(FeatureFlagsEvpTransport.FlagEvaluationIntakePath));
+        logger.Invocations.SelectMany(i => i.Arguments).OfType<string>().Should().NotContain(a => a.Contains("secret"));
+        (useLocalRoute ? local : direct).RequestsSent.Should().HaveCount(2);
+        (useLocalRoute ? direct : local).RequestsSent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DirectRouteChoiceIsLoggedOnceAtDebug()
+    {
+        var logger = new Mock<IDatadogLogger>();
+        var local = CreateFactory("http://agent:8126/");
+        var direct = CreateFactory("https://event-platform-intake.datadoghq.com/");
+        using var transport = new FeatureFlagsEvpTransport(
+            FeatureFlagsSource.Agentless, local, direct, NullDiscoveryService.Instance, logger: logger.Object);
+
+        await transport.SendAsync(new object(), FeatureFlagsEvpTransport.ExposureIntakePath, SerializerSettings);
+        await transport.SendAsync(new object(), FeatureFlagsEvpTransport.ExposureIntakePath, SerializerSettings);
+
+        logger.Invocations.Should().ContainSingle(i => i.Method.Name == nameof(IDatadogLogger.Debug) && i.Arguments.Contains("event-platform-intake.datadoghq.com"))
+              .Which.Arguments[0].Should().BeOfType<string>().Which.Should().Contain("no compatible Agent EVP proxy");
+        direct.RequestsSent.Should().HaveCount(2);
     }
 
     [Theory]

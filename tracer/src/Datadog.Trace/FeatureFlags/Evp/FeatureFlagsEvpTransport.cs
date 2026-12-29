@@ -58,6 +58,8 @@ internal sealed class FeatureFlagsEvpTransport : IDisposable
     private int _directIsSticky;
     private int _disposed;
     private int _unavailableWarningLogged;
+    private int _directCredentialWarningLogged;
+    private int _localCredentialWarningLogged;
 
     internal FeatureFlagsEvpTransport(TracerSettings settings, IDiscoveryService discoveryService, Action<string>? warningSink = null)
     {
@@ -236,8 +238,15 @@ internal sealed class FeatureFlagsEvpTransport : IDisposable
         || exception.ErrorCode == 2 // ENOENT for a missing Unix domain socket
         || exception.ErrorCode == 10061; // WSAECONNREFUSED
 
+    // A 401, 403 or 407 means the API key, the site or a network proxy refused the request. That is
+    // customer configuration, so it is not a rejection of the payload.
+    private static bool IsCredentialRejection(int statusCode)
+        => statusCode is 401 or 403 or 407;
+
+    // These rejections go to error telemetry. Telemetry keeps only the message template, so each
+    // rejection cause that we must tell apart has its own text.
     private static bool IsEvaluationRejection(int statusCode)
-        => statusCode is >= 400 and < 500 and not (404 or 405 or 408 or 429);
+        => statusCode is >= 400 and < 500 and not (404 or 405 or 408 or 429) && !IsCredentialRejection(statusCode);
 
     private static NetworkFailure ClassifyNetworkFailure(Exception exception)
     {
@@ -407,7 +416,11 @@ internal sealed class FeatureFlagsEvpTransport : IDisposable
 
         if (_source == FeatureFlagsSource.Agentless && _directRequestFactory is not null)
         {
-            Interlocked.Exchange(ref _directIsSticky, 1);
+            if (Interlocked.Exchange(ref _directIsSticky, 1) == 0)
+            {
+                _log.Debug<string>("Feature Flags: no compatible Agent EVP proxy was found; sending events directly to {Host}", _directRequestFactory.GetEndpoint(intakePath).Host);
+            }
+
             await SendDirectAsync(intakePath, sendAsync).ConfigureAwait(false);
             return;
         }
@@ -578,13 +591,38 @@ internal sealed class FeatureFlagsEvpTransport : IDisposable
 
     private void LogLocalRejection(string intakePath, int statusCode)
     {
-        if (intakePath != FlagEvaluationIntakePath)
+        if (IsCredentialRejection(statusCode))
+        {
+            if (Interlocked.Exchange(ref _localCredentialWarningLogged, 1) == 0)
+            {
+                _log.Warning<string, int>(
+                    "Feature Flags {IntakePath} events sent through the Datadog Agent were rejected with HTTP status code {StatusCode}. Check the API key, the site and any proxy that the Agent uses. Batches sent through the Agent are dropped until this is fixed. See https://docs.datadoghq.com/feature_flags/",
+                    intakePath,
+                    statusCode);
+            }
+            else
+            {
+                _log.Debug<string, int>("Feature Flags: {IntakePath} batch dropped: the Agent EVP proxy returned HTTP {StatusCode}", intakePath, statusCode);
+            }
+        }
+        else if (intakePath != FlagEvaluationIntakePath)
         {
             _log.Warning<int>("Feature Flags local EVP request failed with HTTP status code {StatusCode}; the batch will not be replayed", statusCode);
         }
         else if (IsEvaluationRejection(statusCode))
         {
-            _log.Error<int>("FeatureFlags flagevaluation Agent request rejected with HTTP status {StatusCode}; dropping this batch without retry.", statusCode);
+            switch (statusCode)
+            {
+                case 400:
+                    _log.Error<int>("FeatureFlags flagevaluation Agent request rejected as invalid with HTTP status {StatusCode}; dropping this batch without retry.", statusCode);
+                    break;
+                case 413:
+                    _log.Error<int>("FeatureFlags flagevaluation Agent request rejected as too large with HTTP status {StatusCode}; dropping this batch without retry.", statusCode);
+                    break;
+                default:
+                    _log.Error<int>("FeatureFlags flagevaluation Agent request rejected with HTTP status {StatusCode}; dropping this batch without retry.", statusCode);
+                    break;
+            }
         }
         else
         {
@@ -638,15 +676,7 @@ internal sealed class FeatureFlagsEvpTransport : IDisposable
             }
             else
             {
-                const string Message = "Feature Flags direct EVP request to {Endpoint} failed with HTTP status code {StatusCode} after 1 attempt; the batch will not be replayed. See https://docs.datadoghq.com/feature_flags/";
-                if (response.StatusCode == 400 || (intakePath == FlagEvaluationIntakePath && IsEvaluationRejection(response.StatusCode)))
-                {
-                    _log.Error<string, int>(Message, intakePath, response.StatusCode);
-                }
-                else
-                {
-                    _log.ErrorSkipTelemetry<string, int>(Message, intakePath, response.StatusCode);
-                }
+                LogDirectRejection(intakePath, endpoint, response.StatusCode);
             }
         }
         catch (Exception ex)
@@ -660,6 +690,48 @@ internal sealed class FeatureFlagsEvpTransport : IDisposable
             {
                 _log.ErrorSkipTelemetry(ex, "Feature Flags direct EVP request failed; delivery is unconfirmed and the batch will not be replayed");
             }
+        }
+    }
+
+    private void LogDirectRejection(string intakePath, Uri endpoint, int statusCode)
+    {
+        if (IsCredentialRejection(statusCode))
+        {
+            if (Interlocked.Exchange(ref _directCredentialWarningLogged, 1) == 0)
+            {
+                _log.Warning<string, string, int>(
+                    "Feature Flags {IntakePath} events were rejected by {Host} with HTTP status code {StatusCode}. Check DD_API_KEY and DD_SITE, and allow outbound HTTPS to this host. Events are dropped until this is fixed. See https://docs.datadoghq.com/feature_flags/",
+                    intakePath,
+                    endpoint.Host,
+                    statusCode);
+            }
+            else
+            {
+                _log.Debug<string, int>("Feature Flags: {IntakePath} batch dropped: the Datadog intake returned HTTP {StatusCode}", intakePath, statusCode);
+            }
+
+            return;
+        }
+
+        const string InvalidMessage = "Feature Flags direct EVP request to {IntakePath} was rejected as invalid with HTTP status code {StatusCode} after 1 attempt; the batch will not be replayed. See https://docs.datadoghq.com/feature_flags/";
+        const string TooLargeMessage = "Feature Flags direct EVP request to {IntakePath} was rejected as too large with HTTP status code {StatusCode} after 1 attempt; the batch will not be replayed. See https://docs.datadoghq.com/feature_flags/";
+        // Keeps the earlier text and placeholder name, so existing Error Tracking groups stay the same.
+        const string FailedMessage = "Feature Flags direct EVP request to {Endpoint} failed with HTTP status code {StatusCode} after 1 attempt; the batch will not be replayed. See https://docs.datadoghq.com/feature_flags/";
+        if (statusCode == 400)
+        {
+            _log.Error<string, int>(InvalidMessage, intakePath, statusCode);
+        }
+        else if (intakePath == FlagEvaluationIntakePath && statusCode == 413)
+        {
+            _log.Error<string, int>(TooLargeMessage, intakePath, statusCode);
+        }
+        else if (intakePath == FlagEvaluationIntakePath && IsEvaluationRejection(statusCode))
+        {
+            _log.Error<string, int>(FailedMessage, intakePath, statusCode);
+        }
+        else
+        {
+            _log.ErrorSkipTelemetry<string, int>(FailedMessage, intakePath, statusCode);
         }
     }
 
