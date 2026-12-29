@@ -65,7 +65,7 @@ internal static class ReturnedHeadersAnalyzer
         }
         catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
         {
-            Log.Debug(ex, "The response headers were modified while IAST was reading them.");
+            Log.Debug(ex, "IAST could not read the response header {HeaderName}. The headers may have been modified concurrently.", name);
             value = null;
             return false;
         }
@@ -83,7 +83,7 @@ internal static class ReturnedHeadersAnalyzer
         }
         catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
         {
-            Log.Debug(ex, "The response headers were modified while IAST was enumerating them.");
+            Log.Debug(ex, "IAST could not enumerate the response headers. They may have been modified concurrently.");
         }
 
         header = default;
