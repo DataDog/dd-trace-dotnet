@@ -1885,8 +1885,10 @@ namespace Datadog.Trace.Tests.Debugger
             Assert.True(compiled.Errors == null || compiled.Errors.Length == 0);
         }
 
-        [Fact]
-        public void ProbeExpressionParser_DictionaryIteratorValue_DoesNotCallUnsafeKeyToString()
+        [Theory]
+        [InlineData("SafeDictionaryLocal")]
+        [InlineData("StackTraceKeyDictionaryLocal")]
+        public void ProbeExpressionParser_DictionaryIteratorValue_DoesNotCallUnsafeKeyToString(string dictionaryLocal)
         {
             var scopeMembers = CreateScopeMembers();
             scopeMembers.AddMember(new ScopeMember(
@@ -1897,15 +1899,23 @@ namespace Datadog.Trace.Tests.Debugger
                     { new ThrowsOnToStringKey(), "hello" },
                 },
                 ScopeMemberKind.Local));
+            scopeMembers.AddMember(new ScopeMember(
+                "StackTraceKeyDictionaryLocal",
+                typeof(Hashtable),
+                new Hashtable
+                {
+                    { new StackTrace(new ThrowsOnGetMethodStackFrame()), "hello" },
+                },
+                ScopeMemberKind.Local));
 
-            const string json = """
-                                {
-                                  "any": [
-                                    { "ref": "SafeDictionaryLocal" },
-                                    { "eq": [ "@value", "hello" ] }
-                                  ]
-                                }
-                                """;
+            var json = $$"""
+                         {
+                           "any": [
+                             { "ref": "{{dictionaryLocal}}" },
+                             { "eq": [ "@value", "hello" ] }
+                           ]
+                         }
+                         """;
 
             var compiled = ProbeExpressionParser<bool>.ParseExpression(json, scopeMembers);
             var result = EvaluateCompiled(compiled, scopeMembers);
@@ -3327,6 +3337,17 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Theory]
+        [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri=System.Object, _stackTrace=System.Object")]
+        [InlineData(@"{""getmember"":[{""ref"":""HolderLocal""},""_stackTrace""]}", "System.Diagnostics.StackTrace")]
+        public void ProbeExpressionEvaluator_TemplateDump_DoesNotFormatStackTraceWithCustomerFrame(string json, string expectedTemplate)
+        {
+            var result = EvaluateAllowedToStringTypesTemplate(json, uri: null, new StackTrace(new ThrowsOnGetMethodStackFrame()));
+
+            result.Template.Should().Be(expectedTemplate);
+            result.Errors.Should().BeNullOrEmpty();
+        }
+
+        [Theory]
         [InlineData(@"{""ref"":""HolderLocal""}", "_uri={0}, _stackTrace={1}")]
         [InlineData(@"{""ref"":""ObjectHolderLocal""}", "_uri={0}, _stackTrace={1}")]
         [InlineData(@"{""ref"":""ObjectListLocal""}", "[{0}, {1}]")]
@@ -4377,6 +4398,14 @@ namespace Datadog.Trace.Tests.Debugger
             public override string ToString()
             {
                 throw new InvalidOperationException("Dictionary key ToString should not be called.");
+            }
+        }
+
+        private sealed class ThrowsOnGetMethodStackFrame : StackFrame
+        {
+            public override MethodBase GetMethod()
+            {
+                throw new InvalidOperationException("StackFrame.GetMethod should not be called.");
             }
         }
 

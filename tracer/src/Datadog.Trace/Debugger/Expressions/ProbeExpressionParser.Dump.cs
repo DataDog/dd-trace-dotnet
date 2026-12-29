@@ -70,9 +70,9 @@ internal partial class ProbeExpressionParser<T>
                 return Expression.Call(expression, toStringMethod);
             }
 
-            // Uri and StackTrace are not sealed, so a subclass gets its declared type name instead of a ToString call.
-            // Read the value once so the type check and the ToString call see the same object.
+            // Uri and StackTrace are not sealed, so the value decides. Read it once so the check and the ToString call see the same object.
             var value = Expression.Variable(expression.Type, "allowedTypeValue");
+            var isValueSafeToCallToStringMethod = GetMethodByReflection(typeof(Redaction), nameof(Redaction.IsValueSafeToCallToString), [typeof(object)]);
             return Expression.Block(
                 [value],
                 Expression.Assign(value, expression),
@@ -80,7 +80,7 @@ internal partial class ProbeExpressionParser<T>
                     Expression.ReferenceEqual(value, Expression.Constant(null)),
                     Expression.Constant("null"),
                     Expression.Condition(
-                        Expression.TypeEqual(value, expression.Type),
+                        Expression.Call(isValueSafeToCallToStringMethod, value),
                         Expression.Call(value, toStringMethod),
                         Expression.Constant(expression.Type.FullName))));
         }

@@ -339,15 +339,18 @@ namespace Datadog.Trace.Tests.Debugger
         }
 
         [Fact]
-        public void Policy_StackTraceSubclass_DoesNotInvokeToString()
+        public void Policy_StackTraceSubclassOrCustomerFrame_DoesNotRunCustomerCode()
         {
             var subclass = new ToStringSpyStackTrace();
+            var frame = new GetMethodSpyStackFrame();
 
-            var fields = GetLocalToken(new StackTraceFieldsHolder(subclass))["fields"];
+            var fields = GetLocalToken(new StackTraceFieldsHolder(subclass, new StackTrace(frame)))["fields"];
 
             subclass.ToStringCallCount.Should().Be(0);
+            frame.GetMethodCallCount.Should().Be(0);
             AssertCapturedByFields(fields["Subclass"], nameof(ToStringSpyStackTrace));
             AssertCapturedByFields(fields["SubclassAsObject"], nameof(ToStringSpyStackTrace));
+            AssertCapturedByFields(fields["CustomerFrameAsObject"], nameof(StackTrace));
             var plain = fields["Plain"];
             plain.Should().NotBeNull();
             plain["value"].Should().NotBeNull();
@@ -1497,6 +1500,17 @@ namespace Datadog.Trace.Tests.Debugger
             }
         }
 
+        private sealed class GetMethodSpyStackFrame : StackFrame
+        {
+            public int GetMethodCallCount { get; private set; }
+
+            public override MethodBase GetMethod()
+            {
+                GetMethodCallCount++;
+                return base.GetMethod();
+            }
+        }
+
         private sealed class UriFieldsHolder(Uri subclass)
         {
             public Uri Plain { get; } = new("https://example.com/plain");
@@ -1506,13 +1520,15 @@ namespace Datadog.Trace.Tests.Debugger
             public object SubclassAsObject { get; } = subclass;
         }
 
-        private sealed class StackTraceFieldsHolder(StackTrace subclass)
+        private sealed class StackTraceFieldsHolder(StackTrace subclass, StackTrace customerFrameTrace)
         {
             public StackTrace Plain { get; } = new();
 
             public StackTrace Subclass { get; } = subclass;
 
             public object SubclassAsObject { get; } = subclass;
+
+            public object CustomerFrameAsObject { get; } = customerFrameTrace;
         }
 
         private sealed class AllowedValuesBehindObjectAndInterface
