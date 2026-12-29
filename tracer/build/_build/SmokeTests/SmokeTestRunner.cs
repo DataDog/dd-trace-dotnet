@@ -248,6 +248,11 @@ public static partial class SmokeTestRunner
             $"dockerTag={imageTag}",
         };
 
+        // The default WAF timeout (100ms) can be exceeded on slow CI agents, which adds an
+        // unexpected _dd.appsec.waf.timeouts metric and fails snapshot verification.
+        // Use the same large timeout as the integration tests (10s, in microseconds).
+        AddIfNotConfigured("DD_APPSEC_WAF_TIMEOUT", "10000000");
+
         if (isWindowsScenario)
         {
             AddIfNotConfigured("COMPlus_DbgEnableMiniDump", "1");
