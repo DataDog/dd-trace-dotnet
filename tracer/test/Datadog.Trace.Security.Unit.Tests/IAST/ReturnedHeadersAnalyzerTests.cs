@@ -55,17 +55,19 @@ public class ReturnedHeadersAnalyzerTests
     }
 
     [Theory]
-    [InlineData("x-content-type-options", VulnerabilityTypeUtils.HstsHeaderMissing)]
-    [InlineData("strict-transport-security", VulnerabilityTypeUtils.XContentTypeHeaderMissing)]
-    [InlineData("x-forwarded-proto", VulnerabilityTypeUtils.XContentTypeHeaderMissing, VulnerabilityTypeUtils.HstsHeaderMissing)]
-    [InlineData("x-not-read", VulnerabilityTypeUtils.XContentTypeHeaderMissing, VulnerabilityTypeUtils.HstsHeaderMissing)]
-    public async Task GivenAHeaderModifiedWhileRead_WhenAnalyzing_OnlyChecksWithSuccessfulReadsReportMissingHeaders(string failingHeader, params string[] expected)
+    [InlineData("https", "x-content-type-options", VulnerabilityTypeUtils.HstsHeaderMissing)]
+    [InlineData("https", "strict-transport-security", VulnerabilityTypeUtils.XContentTypeHeaderMissing)]
+    [InlineData("https", "x-forwarded-proto", VulnerabilityTypeUtils.XContentTypeHeaderMissing, VulnerabilityTypeUtils.HstsHeaderMissing)]
+    [InlineData("https", "x-not-read", VulnerabilityTypeUtils.XContentTypeHeaderMissing, VulnerabilityTypeUtils.HstsHeaderMissing)]
+    [InlineData("http", "x-forwarded-proto", VulnerabilityTypeUtils.XContentTypeHeaderMissing)]
+    [InlineData("http", "x-not-read", VulnerabilityTypeUtils.XContentTypeHeaderMissing, VulnerabilityTypeUtils.HstsHeaderMissing)]
+    public async Task GivenAHeaderModifiedWhileRead_WhenAnalyzing_OnlyChecksWithSuccessfulReadsReportMissingHeaders(string protocol, string failingHeader, params string[] expected)
     {
         var headers = CreateHeaders(failingHeader, new InvalidOperationException());
 
         // The service name is part of the process-wide deduplication hash
         var serviceName = Guid.NewGuid().ToString();
-        var (reported, _) = await RunAsync(_ => ReturnedHeadersAnalyzer.Analyze(headers, IntegrationId.AspNetCore, serviceName, 200, "https"));
+        var (reported, _) = await RunAsync(_ => ReturnedHeadersAnalyzer.Analyze(headers, IntegrationId.AspNetCore, serviceName, 200, protocol));
 
         reported.Should().Equal(expected);
     }
@@ -131,10 +133,11 @@ public class ReturnedHeadersAnalyzerTests
     private static HeaderCollection CreateHeaders(string failingHeader, Exception exception)
     {
 #if NETFRAMEWORK
-        return new ThrowingHeaders(failingHeader, exception) { { "content-type", "text/html" } };
+        return new ThrowingHeaders(failingHeader, exception) { { "content-type", "text/html" }, { "x-forwarded-proto", "https" } };
 #else
         var headers = new Mock<IHeaderDictionary>();
         headers.Setup(x => x["content-type"]).Returns("text/html");
+        headers.Setup(x => x["x-forwarded-proto"]).Returns("https");
         headers.Setup(x => x[failingHeader]).Throws(exception);
         headers.Setup(x => x.GetEnumerator()).Returns(() => Enumerable.Empty<KeyValuePair<string, StringValues>>().GetEnumerator());
         return headers.Object;
