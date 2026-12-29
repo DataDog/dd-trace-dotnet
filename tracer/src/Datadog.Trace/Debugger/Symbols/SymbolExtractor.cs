@@ -1077,19 +1077,20 @@ namespace Datadog.Trace.Debugger.Symbols
                 return null;
             }
 
-            var baseTypeName = type.BaseType.FullName(MetadataReader);
-            var objectTypeFullName = typeof(object).FullName;
-            if (baseTypeName.Equals(objectTypeFullName))
+            var classNames = new List<string>();
+            while (!baseType.IsNil)
             {
-                return [baseTypeName];
-            }
+                if (baseType.Kind == HandleKind.TypeSpecification)
+                {
+                    baseType = ((TypeSpecificationHandle)baseType).GetGenericTypeDefinition(MetadataReader);
+                }
 
-            var classNames = new List<string> { baseTypeName };
+                classNames.Add(baseType.FullName(MetadataReader));
 
-            while (!(baseType = baseType.GetBaseTypeHandle(MetadataReader)).IsNil && !baseTypeName.Equals(objectTypeFullName))
-            {
-                classNames.Add(baseTypeName);
-                baseTypeName = baseType.FullName(MetadataReader);
+                // The bases of a type from another assembly aren't in this assembly's metadata
+                baseType = baseType.Kind == HandleKind.TypeDefinition
+                               ? MetadataReader.GetTypeDefinition((TypeDefinitionHandle)baseType).BaseType
+                               : default;
             }
 
             return classNames.ToArray();

@@ -18,10 +18,6 @@ namespace Datadog.Trace.Debugger.Symbols;
 
 internal static class SymbolsExtensions
 {
-    private static readonly EntityHandle _nilEntityHandle;
-
-    internal static ref readonly EntityHandle NilEntityHandle => ref _nilEntityHandle;
-
     internal static bool IsHidden(this SymbolSequencePoint sq)
     {
         return sq is { Line: 0xFEEFEE, EndLine: 0xFEEFEE };
@@ -90,26 +86,11 @@ internal static class SymbolsExtensions
         return (method.Attributes & System.Reflection.MethodAttributes.Static) > 0;
     }
 
-    internal static EntityHandle GetBaseTypeHandle(this EntityHandle typeHandle, MetadataReader metadataReader)
+    internal static EntityHandle GetGenericTypeDefinition(this TypeSpecificationHandle typeSpecHandle, MetadataReader metadataReader)
     {
-        switch (typeHandle)
-        {
-            case { Kind: HandleKind.TypeDefinition }:
-                {
-                    var typeDef = metadataReader.GetTypeDefinition((TypeDefinitionHandle)typeHandle);
-                    return typeDef.BaseType;
-                }
-
-            case { Kind: HandleKind.TypeReference }:
-                {
-                    var typeRef = metadataReader.GetTypeReference((TypeReferenceHandle)typeHandle);
-                    return typeRef.ResolutionScope.Kind == HandleKind.TypeReference ? typeRef.ResolutionScope : NilEntityHandle;
-                }
-
-            default:
-                {
-                    return NilEntityHandle;
-                }
-        }
+        var signature = metadataReader.GetBlobReader(metadataReader.GetTypeSpecification(typeSpecHandle).Signature);
+        return signature.ReadSignatureTypeCode() == SignatureTypeCode.GenericTypeInstance && signature.ReadSignatureTypeCode() == SignatureTypeCode.TypeHandle
+                   ? signature.ReadTypeHandle()
+                   : default;
     }
 }
