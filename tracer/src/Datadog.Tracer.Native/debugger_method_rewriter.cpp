@@ -668,16 +668,6 @@ HRESULT DebuggerMethodRewriter::ApplyMethodProbe(
 
     rewriterWrapper.SetILPosition(beforeLineProbe);
 
-    const auto& branchTargets = GetBranchTargets(rewriterWrapper.GetILRewriter());
-
-    for (const auto& branchInstr : branchTargets)
-    {
-        if (branchInstr->m_pTarget == beforeLineProbe)
-        {
-            branchInstr->m_pTarget = nullptr;
-        }
-    }
-
     const auto tryInstruction = beforeLineProbe->m_pPrev;
 
     const auto instrumentationVersion = ProbesMetadataTracker::Instance()->GetNextInstrumentationVersion();
@@ -803,14 +793,6 @@ HRESULT DebuggerMethodRewriter::ApplyMethodProbe(
     hr = debuggerTokens->WriteBeginMethod_EndMarker(&rewriterWrapper, &beginCallInstruction, probeType);
 
     IfFailRet(hr);
-
-    for (const auto& branchInstr : branchTargets)
-    {
-        if (branchInstr->m_pTarget == nullptr)
-        {
-            branchInstr->m_pTarget = tryInstruction->m_pNext;
-        }
-    }
 
     ILInstr* pStateLeaveToBeginOriginalMethodInstr = rewriterWrapper.CreateInstr(CEE_LEAVE_S);
 
