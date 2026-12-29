@@ -15,6 +15,9 @@ using System.Reflection.Emit;
 #if NETFRAMEWORK
 using System.Runtime.Serialization;
 #endif
+#if NETCOREAPP
+using System.Text.Json;
+#endif
 using Datadog.Trace.AppSec.Waf;
 using Datadog.Trace.AppSec.WafEncoding;
 using Datadog.Trace.Logging;
@@ -483,6 +486,19 @@ namespace Datadog.Trace.AppSec
                 return value;
             }
 
+#if NETCOREAPP
+            // [FromBody] object and [FromBody] JsonElement bind the body to a JsonElement, whose content isn't in its properties
+            if (value is JsonElement jsonElement)
+            {
+                return ExtractJsonElement(jsonElement, depth);
+            }
+
+            if (value is JsonDocument jsonDocument)
+            {
+                return ExtractJsonElement(jsonDocument.RootElement, depth);
+            }
+#endif
+
             if (itemType.IsArray || (itemType.IsGenericType && itemType.GetGenericTypeDefinition() == typeof(List<>)))
             {
                 return ExtractListOrArray(value, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat);
@@ -834,6 +850,116 @@ namespace Datadog.Trace.AppSec
                 (enumerator as IDisposable)?.Dispose();
             }
         }
+
+#if NETCOREAPP
+        // The parser accepts strings and numbers it can't convert, such as a lone escaped surrogate or a number out of the
+        // double range: their raw text keeps them visible to the WAF without failing the extraction of the rest of the body
+        private static object? ExtractJsonElement(JsonElement element, int depth)
+            => element.ValueKind switch
+            {
+                JsonValueKind.Object => ExtractJsonObject(element, depth),
+                JsonValueKind.Array => ExtractJsonArray(element, depth),
+                JsonValueKind.String => ExtractJsonString(element),
+                JsonValueKind.Number => ExtractJsonNumber(element),
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => null,
+            };
+
+        private static string? ExtractJsonString(JsonElement element)
+        {
+            try
+            {
+                return element.GetString();
+            }
+            catch (InvalidOperationException)
+            {
+                return element.GetRawText();
+            }
+        }
+
+        private static object ExtractJsonNumber(JsonElement element)
+        {
+            if (element.TryGetInt64(out var signed))
+            {
+                return signed;
+            }
+
+            if (element.TryGetUInt64(out var unsigned))
+            {
+                return unsigned;
+            }
+
+            return element.TryGetDouble(out var number) && double.IsFinite(number) ? number : element.GetRawText();
+        }
+
+        private static object ExtractJsonObject(JsonElement element, int depth)
+        {
+            depth++;
+            if (depth >= WafConstants.MaxContainerDepth)
+            {
+                return EmptyDictionary;
+            }
+
+            // counting the properties only walks the parsed document, unlike a customer collection
+            var count = 0;
+            foreach (var unused in element.EnumerateObject())
+            {
+                count++;
+            }
+
+            var items = CreateDictionary(count);
+            var enumerator = element.EnumerateObject();
+            var read = 0;
+            while (items.Count < WafConstants.MaxContainerSize && enumerator.MoveNext())
+            {
+                read++;
+                var property = enumerator.Current;
+                items[ExtractJsonName(property)] = ExtractJsonElement(property.Value, depth);
+            }
+
+            return CompleteDictionary(items, enumerator, count, read);
+        }
+
+        private static string ExtractJsonName(JsonProperty property)
+        {
+            try
+            {
+                return property.Name;
+            }
+            catch (InvalidOperationException)
+            {
+                // the raw text of the property starts with its escaped name, which ends at the first unescaped quote
+                var raw = property.ToString();
+                var end = 1;
+                while (end < raw.Length && raw[end] != '"')
+                {
+                    end += raw[end] == '\\' ? 2 : 1;
+                }
+
+                return raw.Substring(1, Math.Min(end, raw.Length) - 1);
+            }
+        }
+
+        private static List<object?> ExtractJsonArray(JsonElement element, int depth)
+        {
+            depth++;
+            if (depth >= WafConstants.MaxContainerDepth)
+            {
+                return [];
+            }
+
+            var count = element.GetArrayLength();
+            var items = CreateList(count);
+            var enumerator = element.EnumerateArray();
+            while (items.Count < WafConstants.MaxContainerSize && enumerator.MoveNext())
+            {
+                items.Add(ExtractJsonElement(enumerator.Current, depth));
+            }
+
+            return CompleteList(items, enumerator, count, items.Count);
+        }
+#endif
 
         private static int? GetCount(object value)
         {
