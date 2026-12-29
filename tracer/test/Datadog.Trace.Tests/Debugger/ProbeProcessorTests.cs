@@ -425,7 +425,7 @@ public class ProbeProcessorTests
     }
 
     [Fact]
-    public void Process_EvaluationTimeout_FailsOpenOnceThenRecordsSkipped()
+    public void Process_ConditionEvaluationTimeout_RecordsSkippedOnEveryHit()
     {
         using var metricsScope = DebuggerGuardrailMetricTestHelpers.OverrideMetrics(out var collector);
         var probe = CreateConditionalLogProbe("timeout-probe", @"{ ""eq"": [1, 1] }", captureSnapshot: true);
@@ -435,20 +435,16 @@ public class ProbeProcessorTests
         using var firstSnapshotCreator = CreateSnapshotCreator(processor, in probeData);
         var firstCaptureInfo = CreateAsyncEvaluateCaptureInfo();
 
-        var firstResult = processor.Process(ref firstCaptureInfo, firstSnapshotCreator, in probeData);
-
-        // The first event survives so the snapshot can carry the evaluation error to the customer.
-        Assert.True(firstResult);
-        collector.AssertDoesNotHave("events.skipped");
+        // The first hit emits the error-only snapshot.
+        processor.Process(ref firstCaptureInfo, firstSnapshotCreator, in probeData).Should().BeTrue();
 
         using var secondSnapshotCreator = CreateSnapshotCreator(processor, in probeData);
         var secondCaptureInfo = CreateAsyncEvaluateCaptureInfo();
 
-        var secondResult = processor.Process(ref secondCaptureInfo, secondSnapshotCreator, in probeData);
+        // The second hit is dropped by the five-minute error snapshot limit.
+        processor.Process(ref secondCaptureInfo, secondSnapshotCreator, in probeData).Should().BeFalse();
 
-        // Further timeout diagnostics in the five-minute window are skipped.
-        Assert.False(secondResult);
-        collector.AssertHasCount("events.skipped", "reason:evaluationTimeout", "event_type:snapshot");
+        collector.AssertHasCount("events.skipped", "reason:evaluationTimeout", "event_type:snapshot", expected: 2);
     }
 
     private static ProbeProcessor CreateConditionalProbeProcessor()
