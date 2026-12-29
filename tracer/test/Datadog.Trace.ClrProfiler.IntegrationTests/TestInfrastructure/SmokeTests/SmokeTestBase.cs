@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Datadog.Trace.TestHelpers;
+using Datadog.Trace.TestHelpers.AutoInstrumentation.Containers;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -45,6 +46,19 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.SmokeTests
         protected void SetEnvironmentVariable(string key, string value)
         {
             EnvironmentHelper.CustomEnvironmentVariables.Add(key, value);
+        }
+
+        protected void ConfigureContainers(params ContainerFixture[] containers)
+        {
+            foreach (var container in containers)
+            {
+                container.SkipIfUnavailable();
+
+                foreach (var variable in container.GetEnvironmentVariables())
+                {
+                    SetEnvironmentVariable(variable.Key, variable.Value);
+                }
+            }
         }
 
         /// <summary>
