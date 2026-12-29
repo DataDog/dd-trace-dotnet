@@ -85,6 +85,12 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Helpers
     }
 
     [CollectionDefinition(Name, DisableParallelization = true)]
+    public class CosmosDbVnextCollection : ICollectionFixture<CosmosDbVnextFixture>
+    {
+        public const string Name = "CosmosDbVnext";
+    }
+
+    [CollectionDefinition(Name, DisableParallelization = true)]
     public class AzuriteCollection : ICollectionFixture<AzuriteFixture>
     {
         public const string Name = "Azurite";
