@@ -3,33 +3,36 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
-#if !NETFRAMEWORK
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Iast;
-using Datadog.Trace.Logging;
+using Datadog.Trace.Telemetry;
+using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Vendors.Newtonsoft.Json.Linq;
-using Datadog.Trace.Vendors.Serilog;
-using Datadog.Trace.Vendors.Serilog.Core;
-using Datadog.Trace.Vendors.Serilog.Events;
 using FluentAssertions;
+#if !NETFRAMEWORK
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
+#endif
 using Moq;
 using Xunit;
+#if NETFRAMEWORK
+using HeaderCollection = System.Collections.Specialized.NameValueCollection;
+#else
+using HeaderCollection = Microsoft.AspNetCore.Http.IHeaderDictionary;
+#endif
 using IastInstance = Datadog.Trace.Iast.Iast;
 using Range = Datadog.Trace.Iast.Range;
 
 namespace Datadog.Trace.Security.Unit.Tests.IAST;
 
 [Collection(nameof(SecuritySequentialTests))]
+[TracerRestorer]
 public class ReturnedHeadersAnalyzerTests
 {
     private const string TaintedValue = "tainted-value";
@@ -40,13 +43,13 @@ public class ReturnedHeadersAnalyzerTests
     [InlineData("strict-transport-security")]
     [InlineData("x-forwarded-proto")]
     [InlineData("Location")]
-    public async Task GivenAHeaderModifiedWhileRead_WhenAnalyzing_ItIsLoggedAsDebug(string failingHeader)
+    public async Task GivenAHeaderModifiedWhileRead_WhenAnalyzing_NoErrorIsLogged(string failingHeader)
     {
         var headers = CreateHeaders(failingHeader, new InvalidOperationException());
 
-        var (_, logs) = await RunAsync(_ => Analyze(headers));
+        var (_, errorLogs) = await RunAsync(_ => Analyze(headers));
 
-        logs.Should().NotBeEmpty().And.OnlyContain(x => x.Level == LogEventLevel.Debug && x.Exception is InvalidOperationException);
+        errorLogs.Should().Be(0);
     }
 
     [Theory]
@@ -62,31 +65,47 @@ public class ReturnedHeadersAnalyzerTests
         reported.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(typeof(NotSupportedException))]
+    [InlineData(typeof(ObjectDisposedException))]
+    public async Task GivenAnUnexpectedException_WhenAnalyzing_ItIsLoggedAsError(Type exceptionType)
+    {
+        var headers = CreateHeaders("Location", (Exception)Activator.CreateInstance(exceptionType, "headers"));
+
+        var (_, errorLogs) = await RunAsync(_ => Analyze(headers));
+
+        errorLogs.Should().Be(1);
+    }
+
+#if !NETFRAMEWORK
     [Fact]
     public async Task GivenHeadersModifiedWhileEnumerated_WhenAnalyzing_HeadersAlreadyReadAreReported()
     {
         var headers = new Mock<IHeaderDictionary>();
         headers.Setup(x => x.GetEnumerator()).Returns(EnumerateWhileModifying);
 
-        var (reported, logs) = await RunAsync(
-                                   context =>
-                                   {
-                                       context.GetTaintedObjects().Taint(TaintedValue, [new Range(0, 1, new Source(SourceType.RequestParameterValue, "param", TaintedValue))]);
-                                       Analyze(headers.Object);
-                                   });
+        var (reported, errorLogs) = await RunAsync(
+                                        context =>
+                                        {
+                                            context.GetTaintedObjects().Taint(TaintedValue, [new Range(0, 1, new Source(SourceType.RequestParameterValue, "param", TaintedValue))]);
+                                            Analyze(headers.Object);
+                                        });
 
         reported.Should().Equal(VulnerabilityTypeUtils.HeaderInjection);
-        logs.Should().ContainSingle().Which.Level.Should().Be(LogEventLevel.Debug);
+        errorLogs.Should().Be(0);
     }
 
     [Fact]
-    public async Task GivenAnUnexpectedException_WhenAnalyzing_ItIsLoggedAsError()
+    public async Task GivenDisposedHeadersWhileEnumerated_WhenAnalyzing_ItIsLoggedAsError()
     {
-        var headers = CreateHeaders("Location", new NotSupportedException());
+        var enumerator = new Mock<IEnumerator<KeyValuePair<string, StringValues>>>();
+        enumerator.Setup(x => x.MoveNext()).Throws(new ObjectDisposedException("headers"));
+        var headers = new Mock<IHeaderDictionary>();
+        headers.Setup(x => x.GetEnumerator()).Returns(enumerator.Object);
 
-        var (_, logs) = await RunAsync(_ => Analyze(headers));
+        var (_, errorLogs) = await RunAsync(_ => Analyze(headers.Object));
 
-        logs.Should().ContainSingle().Which.Level.Should().Be(LogEventLevel.Error);
+        errorLogs.Should().Be(1);
     }
 
     private static IEnumerator<KeyValuePair<string, StringValues>> EnumerateWhileModifying()
@@ -98,47 +117,49 @@ public class ReturnedHeadersAnalyzerTests
             headers["X-Other"] = "value";
         }
     }
+#endif
 
-    private static void Analyze(IHeaderDictionary headers)
+    private static void Analyze(HeaderCollection headers)
         => ReturnedHeadersAnalyzer.Analyze(headers, IntegrationId.AspNetCore, "service", 200, "https");
 
-    private static IHeaderDictionary CreateHeaders(string failingHeader, Exception exception)
+    private static HeaderCollection CreateHeaders(string failingHeader, Exception exception)
     {
+#if NETFRAMEWORK
+        return new ThrowingHeaders(failingHeader, exception) { { "content-type", "text/html" } };
+#else
         var headers = new Mock<IHeaderDictionary>();
         headers.Setup(x => x["content-type"]).Returns("text/html");
         headers.Setup(x => x[failingHeader]).Throws(exception);
         headers.Setup(x => x.GetEnumerator()).Returns(() => Enumerable.Empty<KeyValuePair<string, StringValues>>().GetEnumerator());
         return headers.Object;
+#endif
     }
 
-    private static async Task<(string[] Reported, List<LogEvent> Logs)> RunAsync(Action<IastRequestContext> analyze)
+    private static async Task<(string[] Reported, int ErrorLogs)> RunAsync(Action<IastRequestContext> analyze)
     {
         var settings = IastInstance.Instance.Settings;
         var previousEnabled = settings.Enabled;
-        var previousTracer = Tracer.Instance;
-        var previousTracerManager = previousTracer.TracerManager;
+        var previousMetrics = TelemetryFactory.Metrics;
 
-        var logs = new List<LogEvent>();
-        var sink = new Mock<ILogEventSink>();
-        // The underlying logger is shared by every class
-        sink.Setup(x => x.Emit(It.Is<LogEvent>(e => e.Exception != null && e.Exception.StackTrace.Contains(nameof(ReturnedHeadersAnalyzer) + "."))))
-            .Callback<LogEvent>(logs.Add);
-        var log = typeof(ReturnedHeadersAnalyzer).GetField("Log", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null);
-        var innerLogger = typeof(DatadogSerilogLogger).GetField("_logger", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var previousLogger = innerLogger.GetValue(log);
+        var errorLogs = 0;
+        var threadId = Environment.CurrentManagedThreadId;
+        var metrics = new Mock<IMetricsTelemetryCollector>();
+        // Background threads share the logger
+        metrics.Setup(x => x.RecordCountLogCreated(MetricTags.LogLevel.Error, It.IsAny<int>()))
+               .Callback(() => errorLogs += Environment.CurrentManagedThreadId == threadId ? 1 : 0);
 
         await using var tracer = TracerHelper.CreateWithFakeAgent();
         try
         {
             settings.Enabled = true;
             TracerRestorerAttribute.SetTracer(tracer);
-            innerLogger.SetValue(log, new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink.Object).CreateLogger());
 
             using var scope = (Scope)tracer.StartActive("web.request");
             scope.Span.Type = SpanTypes.Web;
             var traceContext = scope.Span.Context.TraceContext;
             traceContext.EnableIastInRequest();
 
+            TelemetryFactory.SetMetricsForTesting(metrics.Object);
             analyze(traceContext.IastRequestContext);
             traceContext.IastRequestContext.AddIastVulnerabilitiesToSpan(scope.Span);
 
@@ -146,16 +167,20 @@ public class ReturnedHeadersAnalyzerTests
             settings.Enabled = previousEnabled;
 
             var json = scope.Span.GetTag(Tags.IastJson);
-            var reported = json is null ? [] : JObject.Parse(json)["vulnerabilities"]!.Select(x => (string)x["type"]).ToArray();
-            return (reported, logs);
+            var reported = json is null ? [] : JObject.Parse(json)["vulnerabilities"].Select(x => (string)x["type"]).ToArray();
+            return (reported, errorLogs);
         }
         finally
         {
             settings.Enabled = previousEnabled;
-            innerLogger.SetValue(log, previousLogger);
-            TracerRestorerAttribute.SetTracer(previousTracer, previousTracerManager);
+            TelemetryFactory.SetMetricsForTesting(previousMetrics);
         }
     }
-}
 
+#if NETFRAMEWORK
+    private sealed class ThrowingHeaders(string failingHeader, Exception exception) : HeaderCollection
+    {
+        public override string Get(string name) => name == failingHeader ? throw exception : base.Get(name);
+    }
 #endif
+}
