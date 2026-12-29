@@ -65,6 +65,16 @@ public class ReturnedHeadersAnalyzerTests
         reported.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task GivenReadableHeaders_WhenAnalyzingHsts_MissingHeaderIsReported()
+    {
+        var headers = CreateHeaders("x-not-read", new InvalidOperationException());
+
+        var (reported, _) = await RunAsync(_ => ReturnedHeadersAnalyzer.AnalyzeStrictTransportSecurity(headers, IntegrationId.AspNetCore, "readable-headers", 200, "https"));
+
+        reported.Should().Equal(VulnerabilityTypeUtils.HstsHeaderMissing);
+    }
+
     [Theory]
     [InlineData(typeof(NotSupportedException))]
     [InlineData(typeof(ObjectDisposedException))]
