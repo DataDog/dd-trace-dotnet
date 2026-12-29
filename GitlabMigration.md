@@ -1,6 +1,6 @@
 # GitLab CI migration plan and findings
 
-Last updated: 2026-12-23
+Last updated: 2026-12-29
 
 ## Purpose
 
@@ -48,7 +48,8 @@ PR #9512 has merged into `master`. The experimental branch reuses its image help
 - Managed unit tests execute producer-built binaries. Intermediate reference assemblies remain in experimental producer artifacts for integration consumers that still build tests and samples.
 - Windows retains the IIS-enabled ASP.NET base, updated to .NET Framework 4.8.1, and its integration dependencies (IIS Express, LocalDB, MSMQ, and Functions tools). Selenium remains disabled pending investigation of a supported container-based setup.
 - Image availability checks are read-only. Missing images require reviewed manual publication through the root image jobs before consumers can run; see [Windows image updates](tracer/build/_build/docker/gitlab/UPDATING_IMAGE.md) and [Linux image updates](docs/development/CI/UpdatingGitLabLinuxImages.md).
-- The experimental root still generates integration and macOS matrices through its existing generator. Consolidating that selection with master's focused generator remains follow-up work. A new complete CI run is required to validate this merge; prior green runs do not validate the updated images and toolchains.
+- The experimental root reuses master's runner-side Git diff collection and NUKE unit-test generator, with integration/macOS generation explicitly enabled. NUKE selects frameworks and reuses Azure's CODEOWNERS/common-change and per-area force rules for ASM, CI Visibility, and Debugger; Tracer and Docker cells remain unconditional as in Azure. The comparison branch follows NUKE's version-to-release mapping unless an MR target is supplied. `run_all_test_frameworks` expands TFMs without forcing unrelated areas. Validate ordinary, broad-impact, mainline, scheduled, and per-area forced selections before extracting the integration-test PR; prior green runs do not validate this wiring.
+- Local selection validation: the NUKE build, 16 generated-matrix scenarios, YAML artifact/template checks, and mocked Windows wrapper checks pass. Actual GitLab execution of the consolidated generator remains pending.
 
 ### Status at a glance
 

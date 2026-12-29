@@ -186,81 +186,15 @@ generate-unit-tests-pipelines:
       - $DEPLOY_TO_REL_ENV == "true"
       - $CI_COMMIT_TAG
   stage: build
-  timeout: 15m
+  timeout: 30m
   tags: ["windows-v2:2022"]
+  variables:
+    GIT_DEPTH: "0"
   hooks:
     pre_get_sources_script:
       - git config --system core.longpaths true
   script:
-    - |
-      $env:WINDOWS_BUILD_IMAGE = & .gitlab/get-windows-build-image.ps1
-
-      docker manifest inspect $env:WINDOWS_BUILD_IMAGE
-      if ($LASTEXITCODE -ne 0) {
-        throw "Windows build image not found at $env:WINDOWS_BUILD_IMAGE"
-      }
-
-      $targetBranch = if ($env:CI_MERGE_REQUEST_TARGET_BRANCH_NAME) {
-        $env:CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-      } else {
-        $env:CI_DEFAULT_BRANCH
-      }
-
-      if (-not $targetBranch) {
-        throw "Unable to determine the target branch for GitLab matrix generation"
-      }
-
-      # Mirror NUKE's thorough-testing checks before passing the decision to the
-      # focused child-pipeline generator in the Windows image.
-      git fetch --no-tags origin "+refs/heads/${targetBranch}:refs/remotes/origin/${targetBranch}"
-      if ($LASTEXITCODE -ne 0) {
-        throw "Failed to fetch target branch '$targetBranch' for matrix generation"
-      }
-
-      $changedFiles = @(git diff --name-only "origin/${targetBranch}...HEAD")
-      if ($LASTEXITCODE -ne 0) {
-        throw "Failed to find changes relative to '$targetBranch' for matrix generation"
-      }
-
-      $hasIntegrationChanges = $changedFiles | Where-Object {
-        $path = $_.Replace('\', '/')
-        $path -like "tracer/src/Datadog.Trace/Generated/*/Datadog.Trace.SourceGenerators/Datadog.Trace.SourceGenerators.InstrumentationDefinitions.InstrumentationDefinitionsGenerator*" `
-          -or $path -like "tracer/src/Datadog.Trace/Generated/*/Datadog.Trace.SourceGenerators/AspectsDefinitionsGenerator*" `
-          -or $path -like "tracer/src/Datadog.Trace/ClrProfiler/AutoInstrumentation/*" `
-          -or $path -like "tracer/src/Datadog.Trace/Iast/Aspects/*"
-      }
-      $snapshotChangeCount = @($changedFiles | Where-Object { $_ -like "*verified.txt" }).Count
-
-      $forceAllFrameworks = $env:run_all_test_frameworks -eq "true" -or $env:RUN_ALL_TEST_FRAMEWORKS -eq "true"
-      $isMainlineBranch = $env:CI_COMMIT_BRANCH -in @("master", "main") `
-                       -or $env:CI_COMMIT_BRANCH -like "release/*" `
-                       -or $env:CI_COMMIT_BRANCH -like "hotfix/*"
-      $includeAllFrameworks = $forceAllFrameworks `
-                           -or ($isMainlineBranch -and $env:CI_PIPELINE_SOURCE -ne "schedule") `
-                           -or [bool]$hasIntegrationChanges `
-                           -or $snapshotChangeCount -gt 100
-
-      Write-Output "Generating unit-test and integration-test child pipelines (target=$targetBranch, includeAll=$includeAllFrameworks)"
-      docker run --rm -m 20480M `
-        -v "$(Get-Location):c:\mnt" `
-        -e CI=true `
-        -e GITLAB_CI `
-        -e CI_JOB_ID `
-        -e CI_COMMIT_BRANCH `
-        -e CI_MERGE_REQUEST_SOURCE_BRANCH_NAME `
-        -e CI_PROJECT_NAME `
-        -e CI_JOB_NAME_SLUG `
-        -e AWS_NETWORKING=true `
-        -e WINDOWS_BUILDER=true `
-        -e NUGET_CERT_REVOCATION_MODE=offline `
-        -e CI_IDENTITIES_GITLAB_ID_TOKEN `
-        --entrypoint cmd.exe `
-        $env:WINDOWS_BUILD_IMAGE `
-        /d /s /c `
-        "c:\entrypoint.bat GenerateGitlabWindowsUnitTestsPipeline GenerateGitlabLinuxUnitTestsPipeline GenerateGitlabLinuxArm64UnitTestsPipeline GenerateGitlabMacosUnitTestsPipeline GenerateGitlabLinuxIntegrationTestsPipeline GenerateGitlabLinuxArm64IntegrationTestsPipeline GenerateGitlabWindowsIntegrationTestsPipeline --IncludeAllTestFrameworks $includeAllFrameworks"
-      if ($LASTEXITCODE -ne 0) {
-        throw "GitLab child-pipeline generation exited with code $LASTEXITCODE"
-      }
+    - '& .gitlab/generate-unit-tests-pipelines.ps1 -IncludeIntegrationTests'
   artifacts:
     expire_in: 2 weeks
     paths:

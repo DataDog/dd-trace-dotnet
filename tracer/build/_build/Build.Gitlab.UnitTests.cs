@@ -57,6 +57,22 @@ partial class Build
             Logger.Information("CI Visibility API key configured using dd-sts");
         });
 
+    Target GenerateGitlabIntegrationTestsPipelines => _ => _
+        .Unlisted()
+        .Requires(() => GitlabChangedFiles)
+        .Executes(() =>
+        {
+            var changedFiles = JsonConvert.DeserializeObject<string[]>(File.ReadAllText(GitlabChangedFiles))
+                            ?? throw new InvalidOperationException("The GitLab changed-file list is missing");
+            var includeAll = IncludeAllTestFrameworks || RequiresThoroughTesting(changedFiles);
+            GenerateConditionVariables(changedFiles, publishToAzure: false);
+
+            WriteGitlabMacosUnitTestsPipeline(GetTestingFrameworks(PlatformFamily.OSX, isArm64: false, includeAllFrameworks: includeAll));
+            WriteGitlabWindowsIntegrationTestsPipeline(GetTestingFrameworks(PlatformFamily.Windows, isArm64: false, includeAllFrameworks: includeAll));
+            WriteGitlabLinuxIntegrationTestsPipeline(GetLinuxX64IntegrationTestPlatformMatrix(includeAll));
+            WriteGitlabLinuxIntegrationTestsPipeline(GetLinuxArm64IntegrationTestPlatformMatrix(includeAll), isArm64: true);
+        });
+
     Target WriteGitlabUnitTestsBaseBranch => _ => _
         .Unlisted()
         .Executes(() =>

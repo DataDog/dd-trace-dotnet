@@ -78,28 +78,6 @@ partial class Build : NukeBuild
                     isArm64: false,
                     includeAllFrameworks: IncludeAllTestFrameworks)));
 
-    Target GenerateGitlabLinuxIntegrationTestsPipeline
-        => _ => _
-           .Unlisted()
-           .Executes(() => WriteGitlabLinuxIntegrationTestsPipeline(
-                GetLinuxX64IntegrationTestPlatformMatrix(IncludeAllTestFrameworks)));
-
-    Target GenerateGitlabLinuxArm64IntegrationTestsPipeline
-        => _ => _
-           .Unlisted()
-           .Executes(() => WriteGitlabLinuxIntegrationTestsPipeline(
-                GetLinuxArm64IntegrationTestPlatformMatrix(IncludeAllTestFrameworks),
-                isArm64: true));
-
-    Target GenerateGitlabWindowsIntegrationTestsPipeline
-        => _ => _
-           .Unlisted()
-           .Executes(() => WriteGitlabWindowsIntegrationTestsPipeline(
-                GetTestingFrameworks(
-                    PlatformFamily.Windows,
-                    isArm64: false,
-                    includeAllFrameworks: IncludeAllTestFrameworks)));
-
     void WriteGitlabWindowsUnitTestsPipeline(IEnumerable<TargetFramework> frameworks)
     {
         var yaml = new StringBuilder(
@@ -145,12 +123,17 @@ partial class Build : NukeBuild
         {
             foreach (var targetPlatform in targetPlatforms)
             {
-                AppendWindowsJob($"integration-tests-windows-{targetPlatform}:{framework}:tracer", framework, targetPlatform, "integration", TracerArea);
-                AppendWindowsJob($"integration-tests-windows-{targetPlatform}:{framework}:asm", framework, targetPlatform, "integration", AsmArea);
-                AppendWindowsJob($"integration-tests-windows-{targetPlatform}:{framework}:ci-visibility", framework, targetPlatform, "integration", CiVisibilityArea);
+                foreach (var (area, suffix) in new[] { (TracerArea, "tracer"), (AsmArea, "asm"), (CiVisibilityArea, "ci-visibility") })
+                {
+                    if (ShouldBeIncluded(area))
+                    {
+                        AppendWindowsJob($"integration-tests-windows-{targetPlatform}:{framework}:{suffix}", framework, targetPlatform, "integration", area);
+                    }
+                }
 
-                // These combinations fail in Azure because the x86 apphost is unavailable.
-                if (targetPlatform == "x86" && (framework.Equals(TargetFramework.NETCOREAPP3_1) || framework.Equals(TargetFramework.NET6_0)))
+                // Match Azure's Debugger area gate and exclusions for unavailable x86 apphosts.
+                if (!ShouldBeIncluded("Debugger") ||
+                    (targetPlatform == "x86" && (framework.Equals(TargetFramework.NETCOREAPP3_1) || framework.Equals(TargetFramework.NET6_0))))
                 {
                     continue;
                 }
@@ -175,7 +158,10 @@ partial class Build : NukeBuild
             foreach (var targetPlatform in targetPlatforms)
             {
                 AppendWindowsJob($"integration-tests-windows-iis-{targetPlatform}:net48:tracer", TargetFramework.NET48, targetPlatform, "iis", TracerArea);
-                AppendWindowsJob($"integration-tests-windows-iis-{targetPlatform}:net48:asm", TargetFramework.NET48, targetPlatform, "iis", AsmArea);
+                if (ShouldBeIncluded(AsmArea))
+                {
+                    AppendWindowsJob($"integration-tests-windows-iis-{targetPlatform}:net48:asm", TargetFramework.NET48, targetPlatform, "iis", AsmArea);
+                }
             }
         }
 
@@ -349,9 +335,13 @@ partial class Build : NukeBuild
             var producerSuffix = baseImage == "alpine" ? "-musl" : string.Empty;
             var architecture = isArm64 ? "arm64" : "x64";
 
-            AppendLinuxJob($"integration-tests-{artifactSuffix}:{framework}:tracer", "integration", TracerArea);
-            AppendLinuxJob($"integration-tests-{artifactSuffix}:{framework}:asm", "integration", AsmArea);
-            AppendLinuxJob($"integration-tests-{artifactSuffix}:{framework}:ci-visibility", "integration", CiVisibilityArea);
+            foreach (var (area, suffix) in new[] { (TracerArea, "tracer"), (AsmArea, "asm"), (CiVisibilityArea, "ci-visibility") })
+            {
+                if (ShouldBeIncluded(area))
+                {
+                    AppendLinuxJob($"integration-tests-{artifactSuffix}:{framework}:{suffix}", "integration", area);
+                }
+            }
 
             if (isArm64)
             {
@@ -365,10 +355,13 @@ partial class Build : NukeBuild
                 }
             }
 
-            foreach (var optimize in new[] { true, false })
+            if (ShouldBeIncluded("Debugger"))
             {
-                var optimization = optimize ? "optimized" : "unoptimized";
-                AppendLinuxJob($"integration-tests-{artifactSuffix}:{framework}:debugger-{optimization}", "debugger", optimize: optimize);
+                foreach (var optimize in new[] { true, false })
+                {
+                    var optimization = optimize ? "optimized" : "unoptimized";
+                    AppendLinuxJob($"integration-tests-{artifactSuffix}:{framework}:debugger-{optimization}", "debugger", optimize: optimize);
+                }
             }
 
             void AppendLinuxJob(string name, string testSuite, string area = null, int? dockerGroup = null, bool? optimize = null)
@@ -461,6 +454,136 @@ partial class Build : NukeBuild
         }
     }
 
+    static bool CommonTracerChanges(string[] changedFiles, CodeOwnersParser codeOwners)
+    {
+        // These folders are owned by @DataDog/tracing-dotnet but changes should not affect ASM functionality
+        string[] nonCommonDirectories = new[]
+        {
+            "tracer/test/",
+            "tracer/src/Datadog.Trace/ClrProfiler/AutoInstrumentation/",
+            "tracer/src/Datadog.Trace.", // Does not match the main tracer project
+            "tracer/src/Datadog.Trace/Agent/",
+            "tracer/src/Datadog.Trace/ContinuousProfiler/",
+            "tracer/src/Datadog.Trace/Generated/",
+            "tracer/src/Datadog.Trace/Logging/",
+            "tracer/src/Datadog.Trace/OpenTelemetry/",
+            "tracer/src/Datadog.Trace/PDBs/",
+            "tracer/src/Datadog.Trace/LibDatadog/",
+            "tracer/src/Datadog.Trace/FaultTolerant/",
+            "tracer/src/Datadog.Trace/DogStatsd/",
+        };
+
+        // Directories that are not explicitelly owned by ASM but are common to both teams
+        string[] commonDirectories = new[]
+        {
+            "tracer/test/Datadog.Trace.TestHelpers/",
+            "tracer/test/Datadog.Trace.TestHelpers.AutoInstrumentation/",
+            "tracer/test/Datadog.Trace.TestHelpers.SharedSource/",
+        };
+
+        foreach (var file in changedFiles)
+        {
+            if (commonDirectories.Any(x => file.StartsWith(x, StringComparison.OrdinalIgnoreCase)) ||
+                ((codeOwners.Match("/" + file)?.Owners.Contains(TracingDotnet) is true) &&
+                 !nonCommonDirectories.Any(x => file.StartsWith(x, StringComparison.OrdinalIgnoreCase))))
+            {
+                Logger.Information($"File {file} was detected as common.");
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    void GenerateConditionVariables(string[] changedFiles = null, bool publishToAzure = true)
+    {
+        CodeOwnersParser codeOwners = new(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "CodeOwners", "CODEOWNERS"));
+
+        foreach(var changedTeamValue in _changedTeamValue)
+        {
+            GenerateConditionVariableBasedOnGitChange(changedTeamValue, codeOwners);
+        }
+
+        void GenerateConditionVariableBasedOnGitChange(ChangedTeamValue changedTeamValue, CodeOwnersParser codeOwners)
+        {
+            var baseBranch = TestComparisonBranch;
+            bool isChanged = false;
+            var forceExplorationTestsWithVariableName = $"force_run_tests_with_{changedTeamValue.VariableName}";
+
+            if (Environment.GetEnvironmentVariable("BUILD_REASON") == "Schedule" && bool.Parse(Environment.GetEnvironmentVariable("isMainBranch") ?? "false"))
+            {
+                Logger.Information("Running scheduled build on master, forcing all tests to run regardless of whether there has been a change.");
+                isChanged = true;
+            }
+            else if (bool.Parse(Environment.GetEnvironmentVariable(forceExplorationTestsWithVariableName) ?? "false"))
+            {
+                Logger.Information($"{forceExplorationTestsWithVariableName} was set - forcing exploration tests");
+                isChanged = true;
+            }
+            else if(IsGitBaseBranch(baseBranch))
+            {
+                // on master, treat everything as having changed
+                Logger.Information($"All tests will be launched (master branch).");
+                isChanged = true;
+            }
+            else
+            {
+                var files = changedFiles ?? GetGitChangedFiles(baseBranch);
+                // Choose changedFiles that meet any of the filters => Choose changedFiles that DON'T meet any of the exclusion filters
+
+                if ((changedTeamValue.TeamName == ASMDotnet || changedTeamValue.TeamName == CiAppLibrariesDotnet)
+                 && CommonTracerChanges(files, codeOwners))
+                {
+                    isChanged = true;
+                    Logger.Information($"{changedTeamValue.VariableName} tests will be launched based on common changes.");
+                }
+                else
+                {
+                    foreach (var changedFile in files)
+                    {
+                        if ((changedTeamValue.TeamName == TracingDotnet &&
+                             changedFile.StartsWith("tracer/test/", StringComparison.OrdinalIgnoreCase)) ||
+                            codeOwners.Match("/" + changedFile)?.Owners.Contains(changedTeamValue.TeamName) == true)
+                        {
+                            Logger.Information($"File {changedFile} affects {changedTeamValue.VariableName}");
+                            isChanged = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            Logger.Information($"{changedTeamValue.VariableName} - {isChanged}");
+            var variableValue = isChanged.ToString();
+            EnvironmentInfo.SetVariable(changedTeamValue.VariableName, variableValue);
+            if (publishToAzure)
+            {
+                AzurePipelines.Instance.SetOutputVariable(changedTeamValue.VariableName, variableValue);
+            }
+            changedTeamValue.IsChanged = isChanged;
+        }
+    }
+
+    bool ShouldBeIncluded(string area)
+    {
+        if (area == AsmArea)
+        {
+            return _changedTeamValue.First(x => x.TeamName == ASMDotnet).IsChanged;
+        }
+
+        if (area == CiVisibilityArea)
+        {
+            return _changedTeamValue.First(x => x.TeamName == CiAppLibrariesDotnet).IsChanged;
+        }
+
+        if (area == "Debugger")
+        {
+            return _changedTeamValue.First(x => x.TeamName == DebuggerDotnet).IsChanged;
+        }
+
+        return true;
+    }
+
     Target GenerateVariables
         => _ =>
         {
@@ -478,113 +601,6 @@ partial class Build : NukeBuild
                        GenerateSmokeTestsMatrices();
                        GenerateIntegrationTestsDebuggerArm64Matrices();
                    });
-
-            bool CommonTracerChanges(string[] changedFiles, CodeOwnersParser codeOwners)
-            {
-                // These folders are owned by @DataDog/tracing-dotnet but changes should not affect ASM functionality
-                string[] nonCommonDirectories = new[]
-                {
-                    "tracer/test/",
-                    "tracer/src/Datadog.Trace/ClrProfiler/AutoInstrumentation/",
-                    "tracer/src/Datadog.Trace.", // Does not match the main tracer project
-                    "tracer/src/Datadog.Trace/Agent/",
-                    "tracer/src/Datadog.Trace/ContinuousProfiler/",
-                    "tracer/src/Datadog.Trace/Generated/",
-                    "tracer/src/Datadog.Trace/Logging/",
-                    "tracer/src/Datadog.Trace/OpenTelemetry/",
-                    "tracer/src/Datadog.Trace/PDBs/",
-                    "tracer/src/Datadog.Trace/LibDatadog/",
-                    "tracer/src/Datadog.Trace/FaultTolerant/",
-                    "tracer/src/Datadog.Trace/DogStatsd/",
-                };
-
-                // Directories that are not explicitelly owned by ASM but are common to both teams
-                string[] commonDirectories = new[]
-                {
-                    "tracer/test/Datadog.Trace.TestHelpers/",
-                    "tracer/test/Datadog.Trace.TestHelpers.AutoInstrumentation/",
-                    "tracer/test/Datadog.Trace.TestHelpers.SharedSource/",
-                };
-
-                foreach (var file in changedFiles)
-                {
-                    if (commonDirectories.Any(x => file.StartsWith(x, StringComparison.OrdinalIgnoreCase)) ||
-                        ((codeOwners.Match("/" + file)?.Owners.Contains(TracingDotnet) is true) &&
-                         !nonCommonDirectories.Any(x => file.StartsWith(x, StringComparison.OrdinalIgnoreCase))))
-                    {
-                        Logger.Information($"File {file} was detected as common.");
-                        return true;
-                    }
-                }
-
-                return false;
-            }
-
-            void GenerateConditionVariables()
-            {
-                CodeOwnersParser codeOwners = new(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "CodeOwners", "CODEOWNERS"));
-
-                foreach(var changedTeamValue in _changedTeamValue)
-                {
-                    GenerateConditionVariableBasedOnGitChange(changedTeamValue, codeOwners);
-                }
-
-                void GenerateConditionVariableBasedOnGitChange(ChangedTeamValue changedTeamValue, CodeOwnersParser codeOwners)
-                {
-                    var baseBranch = TestComparisonBranch;
-                    bool isChanged = false;
-                    var forceExplorationTestsWithVariableName = $"force_run_tests_with_{changedTeamValue.VariableName}";
-
-                    if (Environment.GetEnvironmentVariable("BUILD_REASON") == "Schedule" && bool.Parse(Environment.GetEnvironmentVariable("isMainBranch") ?? "false"))
-                    {
-                        Logger.Information("Running scheduled build on master, forcing all tests to run regardless of whether there has been a change.");
-                        isChanged = true;
-                    }
-                    else if (bool.Parse(Environment.GetEnvironmentVariable(forceExplorationTestsWithVariableName) ?? "false"))
-                    {
-                        Logger.Information($"{forceExplorationTestsWithVariableName} was set - forcing exploration tests");
-                        isChanged = true;
-                    }
-                    else if(IsGitBaseBranch(baseBranch))
-                    {
-                        // on master, treat everything as having changed
-                        Logger.Information($"All tests will be launched (master branch).");
-                        isChanged = true;
-                    }
-                    else
-                    {
-                        var changedFiles = GetGitChangedFiles(baseBranch);
-                        // Choose changedFiles that meet any of the filters => Choose changedFiles that DON'T meet any of the exclusion filters
-
-                        if ((changedTeamValue.TeamName == ASMDotnet || changedTeamValue.TeamName == CiAppLibrariesDotnet)
-                         && CommonTracerChanges(changedFiles, codeOwners))
-                        {
-                            isChanged = true;
-                            Logger.Information($"{changedTeamValue.VariableName} tests will be launched based on common changes.");
-                        }
-                        else
-                        {
-                            foreach (var changedFile in changedFiles)
-                            {
-                                if ((changedTeamValue.TeamName == TracingDotnet &&
-                                     changedFile.StartsWith("tracer/test/", StringComparison.OrdinalIgnoreCase)) ||
-                                    codeOwners.Match("/" + changedFile)?.Owners.Contains(changedTeamValue.TeamName) == true)
-                                {
-                                    Logger.Information($"File {changedFile} affects {changedTeamValue.VariableName}");
-                                    isChanged = true;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    Logger.Information($"{changedTeamValue.VariableName} - {isChanged}");
-                    var variableValue = isChanged.ToString();
-                    EnvironmentInfo.SetVariable(changedTeamValue.VariableName, variableValue);
-                    AzurePipelines.Instance.SetOutputVariable(changedTeamValue.VariableName, variableValue);
-                    changedTeamValue.IsChanged = isChanged;
-                }
-            }
 
             void GenerateSmokeTestInputsChanged()
             {
@@ -649,22 +665,6 @@ partial class Build : NukeBuild
                     AzurePipelines.Instance.SetOutputVariable($"unit_tests_linux_{platform}_matrix", JsonConvert.SerializeObject(matrix, Formatting.None));
                 }
 
-            }
-
-            // We only call this method for the tracer, ASM, and CI Visibility areas
-            bool ShouldBeIncluded(string area)
-            {
-                if (area == AsmArea)
-                {
-                    return _changedTeamValue.First(x => x.TeamName == ASMDotnet).IsChanged;
-                }
-
-                if (area == CiVisibilityArea)
-                {
-                    return _changedTeamValue.First(x => x.TeamName == CiAppLibrariesDotnet).IsChanged;
-                }
-
-                return true;
             }
 
             void GenerateIntegrationTestsWindowsMatrices()

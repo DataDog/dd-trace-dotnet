@@ -236,12 +236,23 @@ partial class Build
 
     bool RequiresThoroughTesting(string[] changedFiles = null)
     {
-        // GitLab computes this from the complete runner checkout before entering any
-        // test container. The mounted checkout may use an alternates path from the
-        // runner's Git cache that is intentionally unavailable inside the container.
-        if (IsGitlab)
+        // Test containers reuse the generator's decision when they cannot read the
+        // runner's Git alternates. Generators supply the changed files explicitly.
+        if (IsGitlab && changedFiles is null)
         {
             return IncludeAllTestFrameworks;
+        }
+
+        if (IsGitlab && Environment.GetEnvironmentVariable("CI_PIPELINE_SOURCE") != "schedule")
+        {
+            // Mirrors Azure's IncludeAllTestFrameworks branch policy.
+            var branch = Environment.GetEnvironmentVariable("CI_COMMIT_BRANCH");
+            if (branch is "master" or "main" ||
+                branch?.StartsWith("release/", StringComparison.Ordinal) == true ||
+                branch?.StartsWith("hotfix/", StringComparison.Ordinal) == true)
+            {
+                return true;
+            }
         }
 
         if (IsLocalBuild && !IsGitlab)
