@@ -41,11 +41,17 @@ steps:
       git config http.version HTTP/1.1
 
       # Attempt fetching and checking out. A fetch can crawl along at a few KiB/s on a bad connection
-      # without ever failing, so http.lowSpeedLimit/lowSpeedTime abort it and we retry on a new connection
+      # without ever failing, so http.lowSpeedLimit/lowSpeedTime abort it and we retry on a new connection.
+      # The final attempt disables the abort, so a fetch that is only ever slow still gets a chance to finish.
       for attempt in $(seq 1 $MAX_ATTEMPTS)
       do
         echo "Attempt $attempt/$MAX_ATTEMPTS: Fetching and checking out: ${{ parameters.targetBranch }} and $prBranch"
-        git fetch --force --tags --prune --prune-tags --progress --no-recurse-submodules origin +refs/heads/${{ parameters.targetBranch }}:refs/remotes/origin/${{ parameters.targetBranch }} +refs/heads/$prBranch:refs/remotes/origin/$prBranch && git checkout --force $prBranch && break
+        lowSpeedArgs=""
+        if [ $attempt -eq $MAX_ATTEMPTS ]; then
+          echo "Final attempt, disabling the low-speed abort"
+          lowSpeedArgs="-c http.lowSpeedLimit=0"
+        fi
+        git $lowSpeedArgs fetch --force --tags --prune --prune-tags --progress --no-recurse-submodules origin +refs/heads/${{ parameters.targetBranch }}:refs/remotes/origin/${{ parameters.targetBranch }} +refs/heads/$prBranch:refs/remotes/origin/$prBranch && git checkout --force $prBranch && break
 
         if [ $attempt -lt $MAX_ATTEMPTS ]; then
           echo "Fetch and checkout failed (or was too slow), retrying in $RETRY_INTERVAL seconds"
@@ -120,12 +126,18 @@ steps:
       git config http.version HTTP/1.1
 
       # Attempt fetching and checking out. A fetch can crawl along at a few KiB/s on a bad connection
-      # without ever failing, so http.lowSpeedLimit/lowSpeedTime abort it and we retry on a new connection
+      # without ever failing, so http.lowSpeedLimit/lowSpeedTime abort it and we retry on a new connection.
+      # The final attempt disables the abort, so a fetch that is only ever slow still gets a chance to finish.
       $retryInterval=$(GIT_RETRY_INTERVAL_SEC)
       $maxAttempts=$(GIT_RETRY_MAX_ATTEMPTS)
       for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         echo "Attempt $attempt/${maxAttempts}: Fetching and checking out: ${{ parameters.targetBranch }} and $prBranch"
-        git fetch --force --tags --prune --prune-tags --progress --no-recurse-submodules origin +refs/heads/${{ parameters.targetBranch }}:refs/remotes/origin/${{ parameters.targetBranch }} +refs/heads/${prBranch}:refs/remotes/origin/${prBranch}
+        $lowSpeedArgs = @()
+        if ($attempt -eq $maxAttempts) {
+          echo "Final attempt, disabling the low-speed abort"
+          $lowSpeedArgs = @('-c', 'http.lowSpeedLimit=0')
+        }
+        git @lowSpeedArgs fetch --force --tags --prune --prune-tags --progress --no-recurse-submodules origin +refs/heads/${{ parameters.targetBranch }}:refs/remotes/origin/${{ parameters.targetBranch }} +refs/heads/${prBranch}:refs/remotes/origin/${prBranch}
         if ($LASTEXITCODE -eq 0) {
           git checkout --force $prBranch
           if ($LASTEXITCODE -eq 0) { break }
@@ -182,7 +194,31 @@ steps:
     displayName: clean
     condition: and(succeeded(), eq(variables['Agent.OS'], 'Windows_NT'))
 
+  # The built-in checkout doesn't take git options, but it runs git as the agent user, so it picks up global config.
+  # This aborts a fetch that crawls along (seen taking over an hour at ~100 KiB/s) so the checkout's own retry can
+  # reconnect, which typically runs at tens of MiB/s. It's removed again after checkout, as agents are reused.
+  - script: |
+      git config --global http.lowSpeedLimit $(GIT_LOW_SPEED_LIMIT_BYTES)
+      git config --global http.lowSpeedTime $(GIT_LOW_SPEED_TIME_SEC)
+    displayName: Configure git low-speed abort
+
   # The built-in checkout retries the fetch itself, but only briefly; retry the whole step to ride out longer outages
   - checkout: self
     clean: true
     retryCountOnTaskFailure: 3
+
+  # Never fail here: a failed step would mark the job SucceededWithIssues, which download-artifact.yml treats as
+  # "the first download attempt failed"
+  - bash: |
+      git config --global --unset-all http.lowSpeedLimit
+      git config --global --unset-all http.lowSpeedTime
+      exit 0
+    displayName: Remove git low-speed abort
+    condition: and(always(), not(eq(variables['Agent.OS'], 'Windows_NT')))
+
+  - powershell: |
+      git config --global --unset-all http.lowSpeedLimit
+      git config --global --unset-all http.lowSpeedTime
+      exit 0
+    displayName: Remove git low-speed abort
+    condition: and(always(), eq(variables['Agent.OS'], 'Windows_NT'))
