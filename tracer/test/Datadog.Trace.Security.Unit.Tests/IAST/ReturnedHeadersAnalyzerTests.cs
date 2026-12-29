@@ -53,16 +53,16 @@ public class ReturnedHeadersAnalyzerTests
     }
 
     [Theory]
-    [InlineData("strict-transport-security", false)]
-    [InlineData("x-forwarded-proto", false)]
-    [InlineData("x-not-read", true)]
-    public async Task GivenAHeaderModifiedWhileRead_WhenAnalyzingHsts_MissingHeaderIsReportedOnlyIfAllReadsSucceed(string failingHeader, bool isReported)
+    [InlineData("x-content-type-options", VulnerabilityTypeUtils.HstsHeaderMissing)]
+    [InlineData("strict-transport-security", VulnerabilityTypeUtils.XContentTypeHeaderMissing)]
+    [InlineData("x-forwarded-proto", VulnerabilityTypeUtils.XContentTypeHeaderMissing)]
+    [InlineData("x-not-read", VulnerabilityTypeUtils.XContentTypeHeaderMissing, VulnerabilityTypeUtils.HstsHeaderMissing)]
+    public async Task GivenAHeaderModifiedWhileRead_WhenAnalyzing_OnlyChecksWithSuccessfulReadsReportMissingHeaders(string failingHeader, params string[] expected)
     {
         var headers = CreateHeaders(failingHeader, new InvalidOperationException());
-        string[] expected = isReported ? [VulnerabilityTypeUtils.HstsHeaderMissing] : [];
 
         // The service name is part of the deduplication hash
-        var (reported, _) = await RunAsync(_ => ReturnedHeadersAnalyzer.AnalyzeStrictTransportSecurity(headers, IntegrationId.AspNetCore, failingHeader, 200, "https"));
+        var (reported, _) = await RunAsync(_ => ReturnedHeadersAnalyzer.Analyze(headers, IntegrationId.AspNetCore, failingHeader, 200, "https"));
 
         reported.Should().Equal(expected);
     }
