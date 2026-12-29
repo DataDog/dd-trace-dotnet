@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Docker.DotNet;
@@ -247,6 +248,11 @@ public static partial class SmokeTestRunner
             $"DD_TRACE_AGENT_URL=http://{TestAgentAlias}:8126",
             $"dockerTag={imageTag}",
         };
+
+        // The default WAF timeout (100ms) can be exceeded on slow CI agents, which adds an
+        // unexpected _dd.appsec.waf.timeouts metric and fails snapshot verification.
+        // Use the same large timeout as the integration tests (10s, in microseconds).
+        AddIfNotConfigured("DD_APPSEC_WAF_TIMEOUT", "10000000");
 
         if (isWindowsScenario)
         {
@@ -497,6 +503,8 @@ public static partial class SmokeTestRunner
         Logger.Information("The test agent received {Count} profile(s)", profiles);
     }
 
+    static readonly TimeSpan CrashTestTimeout = TimeSpan.FromMinutes(4);
+
     static async Task RunCrashTestAsync(
         string imageTag,
         string networkName,
@@ -506,7 +514,7 @@ public static partial class SmokeTestRunner
         Action<string> onContainerStarted)
     {
         LogSection("Running crash test");
-        using var crashCts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        using var crashCts = new CancellationTokenSource(CrashTestTimeout);
         var ct = crashCts.Token;
 
         var containerParams = BuildSmokeTestAppContainerParams(
@@ -524,7 +532,21 @@ public static partial class SmokeTestRunner
         onContainerStarted(containerId);
 
         // Wait for the container to exit (non-zero exit is expected)
-        var statusCode = await DockerService.WaitForContainerAsync("Crash test", containerId, ct);
+        long statusCode;
+        try
+        {
+            statusCode = await DockerService.WaitForContainerAsync("Crash test", containerId, ct);
+        }
+        catch (OperationCanceledException) when (crashCts.IsCancellationRequested)
+        {
+            // The crashed app occasionally never terminates, even after the crash report was sent.
+            // Capture what it's doing before the container is removed, so we can find out why.
+            await CaptureHungCrashTestDiagnosticsAsync(containerId);
+            throw new TimeoutException(
+                $"The crash test container did not exit within {CrashTestTimeout.TotalMinutes} minutes. "
+              + "See the thread states above and the coredump.hung.* dump in the dumps artifact (if captured).");
+        }
+
         if (statusCode == 0)
         {
             throw new InvalidOperationException($"Crash test container unexpectedly exited with code {statusCode}");
@@ -546,6 +568,48 @@ public static partial class SmokeTestRunner
         }
     }
 
+
+    static async Task CaptureHungCrashTestDiagnosticsAsync(string containerId)
+    {
+        Logger.Error("The crash test container did not exit, capturing diagnostics of the hung process...");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        var ct = cts.Token;
+
+        await DockerService.LogContainerThreadsAsync("crash-test", containerId, ct);
+
+        // Get the (container) pid of the crashed app and the path to createdump from the dd-dotnet output
+        string logs;
+        try
+        {
+            logs = await DockerService.ReadContainerLogsAsync(containerId, ct);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Failed to read the crash test container logs, not capturing a dump");
+            return;
+        }
+
+        var pid = Regex.Match(logs, @"Generating crash report for pid (\d+)");
+        var createdump = Regex.Match(logs, @"(/\S+/createdump)(?=\s|$)");
+        if (!pid.Success || !createdump.Success)
+        {
+            Logger.Warning("Couldn't find the crashed process id or the createdump path in the crash test logs, not capturing a dump");
+            return;
+        }
+
+        // /dumps is mounted from the dumps directory, which is published as a CI artifact.
+        // Run as root: some images (e.g. chiseled) run as a non-root user, which doesn't get the container's
+        // SYS_PTRACE capability, so with ptrace_scope=1 it can't attach to a process it didn't start
+        await DockerService.ExecInContainerAsync(
+            "createdump",
+            containerId,
+            [createdump.Groups[1].Value, "--withheap", "-f", "/dumps/coredump.hung.%p", pid.Groups[1].Value],
+            user: "0",
+            ct: ct);
+
+        // Log the threads again, in case createdump changed their state (e.g. a stopped process)
+        await DockerService.LogContainerThreadsAsync("crash-test", containerId, ct);
+    }
 
     static async Task DumpContainerLogsAsync(string name, string containerId)
     {
