@@ -123,11 +123,15 @@ variables:
   CURL_RETRY_FLAGS: '--retry 5 --retry-delay 2 --retry-connrefused --connect-timeout 30 --max-time 120'
   GIT_HTTP_MAX_RETRIES: 5
   GIT_HTTP_RETRY_AFTER: 2
-  # Abort a git transfer that stays below 256 KiB/s for 60s, so the retry loops reconnect instead of
-  # crawling until the job times out (healthy fetches run at several MiB/s). Don't name these
-  # GIT_HTTP_LOW_SPEED_*: git reads those from the environment, overriding every step's own settings.
+  # Git checkouts and clones occasionally crawl along at ~100 KiB/s for an hour or more without ever failing,
+  # so a retry never kicks in. A retry on a fresh connection typically runs at tens of MiB/s, so abort any
+  # transfer that stays below 256 KiB/s for 2 min. The window is long enough that slow server-side pack
+  # preparation (which sends almost no data; ~5s seen at worst) doesn't trip it. Used by clone-repo.yml
+  # (both the PR fetch loops and the built-in checkout) and git-clone.yml, so all paths behave the same.
+  # Don't name these GIT_HTTP_LOW_SPEED_*: git reads those from the environment, overriding every step's own settings.
   GIT_LOW_SPEED_LIMIT_BYTES: 262144
-  GIT_LOW_SPEED_TIME_SEC: 60
+  GIT_LOW_SPEED_TIME_SEC: 120
+  GIT_LOW_SPEED_CONFIG: '-c http.lowSpeedLimit=$(GIT_LOW_SPEED_LIMIT_BYTES) -c http.lowSpeedTime=$(GIT_LOW_SPEED_TIME_SEC)'
   GIT_RETRY_CONFIG: '-c http.maxRetries=$(GIT_HTTP_MAX_RETRIES) -c http.retryAfter=$(GIT_HTTP_RETRY_AFTER) -c http.lowSpeedLimit=$(GIT_LOW_SPEED_LIMIT_BYTES) -c http.lowSpeedTime=$(GIT_LOW_SPEED_TIME_SEC)'
   GIT_RETRY_MAX_ATTEMPTS: 5
   GIT_RETRY_INTERVAL_SEC: 10

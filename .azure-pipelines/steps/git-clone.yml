@@ -24,14 +24,7 @@ steps:
     do
       rm -rf "$CLONE_DIRECTORY"
       echo "Attempt $attempt/$MAX_ATTEMPTS: Cloning $CLONE_REPOSITORY ($CLONE_BRANCH) into $CLONE_DIRECTORY"
-      # GIT_RETRY_CONFIG aborts slow transfers so we can retry on a new connection. The final attempt disables
-      # that (a later -c wins), so a clone whose pack takes a while to prepare still gets a chance to finish.
-      lowSpeedArgs=""
-      if [ $attempt -eq $MAX_ATTEMPTS ]; then
-        echo "Final attempt, disabling the low-speed abort"
-        lowSpeedArgs="-c http.lowSpeedLimit=0"
-      fi
-      git $(GIT_RETRY_CONFIG) $lowSpeedArgs clone ${{ parameters.cloneArgs }} --branch "$CLONE_BRANCH" "$CLONE_REPOSITORY" "$CLONE_DIRECTORY" && exit 0
+      git $(GIT_RETRY_CONFIG) clone ${{ parameters.cloneArgs }} --branch "$CLONE_BRANCH" "$CLONE_REPOSITORY" "$CLONE_DIRECTORY" && exit 0
 
       if [ $attempt -lt $MAX_ATTEMPTS ]; then
         echo "Clone failed, retrying in $RETRY_INTERVAL seconds"
