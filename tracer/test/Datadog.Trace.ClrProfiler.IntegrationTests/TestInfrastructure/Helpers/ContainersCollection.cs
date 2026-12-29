@@ -91,6 +91,12 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Helpers
     }
 
     [CollectionDefinition(Name, DisableParallelization = true)]
+    public class LocalStackCollection : ICollectionFixture<LocalStackFixture>
+    {
+        public const string Name = "LocalStack";
+    }
+
+    [CollectionDefinition(Name, DisableParallelization = true)]
     public class AzuriteCollection : ICollectionFixture<AzuriteFixture>
     {
         public const string Name = "Azurite";
