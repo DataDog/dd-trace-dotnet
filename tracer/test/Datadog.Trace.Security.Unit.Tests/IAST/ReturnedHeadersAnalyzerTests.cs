@@ -57,14 +57,15 @@ public class ReturnedHeadersAnalyzerTests
     [Theory]
     [InlineData("x-content-type-options", VulnerabilityTypeUtils.HstsHeaderMissing)]
     [InlineData("strict-transport-security", VulnerabilityTypeUtils.XContentTypeHeaderMissing)]
-    [InlineData("x-forwarded-proto", VulnerabilityTypeUtils.XContentTypeHeaderMissing)]
+    [InlineData("x-forwarded-proto", VulnerabilityTypeUtils.XContentTypeHeaderMissing, VulnerabilityTypeUtils.HstsHeaderMissing)]
     [InlineData("x-not-read", VulnerabilityTypeUtils.XContentTypeHeaderMissing, VulnerabilityTypeUtils.HstsHeaderMissing)]
     public async Task GivenAHeaderModifiedWhileRead_WhenAnalyzing_OnlyChecksWithSuccessfulReadsReportMissingHeaders(string failingHeader, params string[] expected)
     {
         var headers = CreateHeaders(failingHeader, new InvalidOperationException());
 
-        // The service name is part of the deduplication hash
-        var (reported, _) = await RunAsync(_ => ReturnedHeadersAnalyzer.Analyze(headers, IntegrationId.AspNetCore, failingHeader, 200, "https"));
+        // The service name is part of the process-wide deduplication hash
+        var serviceName = Guid.NewGuid().ToString();
+        var (reported, _) = await RunAsync(_ => ReturnedHeadersAnalyzer.Analyze(headers, IntegrationId.AspNetCore, serviceName, 200, "https"));
 
         reported.Should().Equal(expected);
     }
@@ -114,7 +115,7 @@ public class ReturnedHeadersAnalyzerTests
 
     private static IEnumerator<KeyValuePair<string, StringValues>> EnumerateWhileModifying()
     {
-        var headers = new Dictionary<string, StringValues> { ["X-Modified-While-Read"] = TaintedValue };
+        var headers = new Dictionary<string, StringValues> { [$"X-Modified-While-Read-{Guid.NewGuid()}"] = TaintedValue };
         foreach (var header in headers)
         {
             yield return header;
@@ -123,8 +124,9 @@ public class ReturnedHeadersAnalyzerTests
     }
 #endif
 
+    // x-forwarded-proto is only read when the protocol is not https
     private static void Analyze(HeaderCollection headers)
-        => ReturnedHeadersAnalyzer.Analyze(headers, IntegrationId.AspNetCore, "service", 200, "https");
+        => ReturnedHeadersAnalyzer.Analyze(headers, IntegrationId.AspNetCore, "service", 200, "http");
 
     private static HeaderCollection CreateHeaders(string failingHeader, Exception exception)
     {
@@ -141,7 +143,8 @@ public class ReturnedHeadersAnalyzerTests
 
     private static async Task<(string[] Reported, int ErrorLogs)> RunAsync(Action<IastRequestContext> analyze)
     {
-        var settings = IastInstance.Instance.Settings;
+        var previousIast = IastInstance.Instance;
+        var settings = previousIast.Settings;
         var previousEnabled = settings.Enabled;
         var previousMetrics = TelemetryFactory.Metrics;
 
@@ -155,6 +158,8 @@ public class ReturnedHeadersAnalyzerTests
         await using var tracer = TracerHelper.Create(agentWriter: Mock.Of<IAgentWriter>(), discoveryService: NullDiscoveryService.Instance);
         try
         {
+            // IastModule caches the settings, so the new instance has to share them
+            IastInstance.Instance = new IastInstance(settings, NullDiscoveryService.Instance);
             settings.Enabled = true;
             TracerRestorerAttribute.SetTracer(tracer);
 
@@ -177,6 +182,7 @@ public class ReturnedHeadersAnalyzerTests
         finally
         {
             settings.Enabled = previousEnabled;
+            IastInstance.Instance = previousIast;
             TelemetryFactory.SetMetricsForTesting(previousMetrics);
         }
     }

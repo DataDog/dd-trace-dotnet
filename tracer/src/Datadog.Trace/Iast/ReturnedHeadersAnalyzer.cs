@@ -285,13 +285,19 @@ internal static class ReturnedHeadersAnalyzer
                 return;
             }
 
-            if (!TryReadHeader(responseHeaders, StrictTransportSecurity, out var strictTransportSecurityValue)
-                || !TryReadHeader(responseHeaders, XForwardedProto, out var xForwardedProtoValue))
+            if (!TryReadHeader(responseHeaders, StrictTransportSecurity, out var strictTransportSecurityValue))
             {
                 return;
             }
 
-            LaunchStrictTransportSecurity(integrationId, serviceName, strictTransportSecurityValue, xForwardedProtoValue, protocol);
+            if (!string.Equals(protocol, "https", StringComparison.OrdinalIgnoreCase)
+                && (!TryReadHeader(responseHeaders, XForwardedProto, out var xForwardedProtoValue)
+                    || !string.Equals(xForwardedProtoValue, "https", StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            LaunchStrictTransportSecurity(integrationId, serviceName, strictTransportSecurityValue);
         }
         catch (Exception error)
         {
@@ -307,14 +313,8 @@ internal static class ReturnedHeadersAnalyzer
         }
     }
 
-    private static void LaunchStrictTransportSecurity(IntegrationId integrationId, string serviceName, string? strictTransportSecurityValue, string? xForwardedProtoValue, string protocol)
+    private static void LaunchStrictTransportSecurity(IntegrationId integrationId, string serviceName, string? strictTransportSecurityValue)
     {
-        if (!string.Equals(protocol, "https", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(xForwardedProtoValue, "https", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
         if (!IsValidStrictTransportSecurityValue(strictTransportSecurityValue))
         {
             IastModule.OnStrictTransportSecurityHeaderMissing(integrationId, serviceName);
