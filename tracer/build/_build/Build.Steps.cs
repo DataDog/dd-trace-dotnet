@@ -847,7 +847,8 @@ partial class Build
 
     Target CopyNativeFilesForTests => _ => _
         .Unlisted()
-        .After(Clean, BuildTracerHome)
+        // Copy stripped binaries when extraction is selected, not debug-heavy copies into every test output.
+        .After(Clean, BuildTracerHome, ExtractDebugInfoLinux)
         .Before(RunIntegrationTests, RunManagedUnitTests, RunDebuggerIntegrationTests, RunWindowsTracerIisIntegrationTests)
         .Executes(() =>
         {
