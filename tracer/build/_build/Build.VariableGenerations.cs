@@ -308,30 +308,18 @@ partial class Build : NukeBuild
         IEnumerable<(TargetFramework Framework, string BaseImage, string ArtifactSuffix)> configurations,
         bool isArm64 = false)
     {
-        var configurationList = configurations.ToList();
         var yaml = new StringBuilder(
             """
             include:
               - local: .gitlab/linux-integration-tests-child.yml
 
             stages:
-              - build
               - test
 
             """);
 
-        foreach (var framework in configurationList.Select(x => x.Framework).Distinct())
+        foreach (var (framework, baseImage, artifactSuffix) in configurations)
         {
-            var sampleJob = $"build-samples-multi-version:{framework}";
-            yaml.AppendLine($"\"{sampleJob}\":");
-            yaml.AppendLine("  extends: .windows-integration-sample-build");
-            yaml.AppendLine("  variables:");
-            yaml.AppendLine($"    FRAMEWORK: \"{framework}\"");
-        }
-
-        foreach (var (framework, baseImage, artifactSuffix) in configurationList)
-        {
-            var sampleJob = $"build-samples-multi-version:{framework}";
             var producerSuffix = baseImage == "alpine" ? "-musl" : string.Empty;
             var architecture = isArm64 ? "arm64" : "x64";
 
@@ -369,8 +357,7 @@ partial class Build : NukeBuild
                 yaml.AppendLine($"\"{name}\":");
                 yaml.AppendLine($"  extends: .linux-integration-test-{architecture}");
                 yaml.AppendLine("  needs:");
-                yaml.AppendLine($"    - job: \"{sampleJob}\"");
-                yaml.AppendLine("      artifacts: true");
+                AppendParentArtifactNeed($"build-samples-multi-version: [{framework}]");
                 AppendParentArtifactNeed($"build-linux-tracer-{architecture}{producerSuffix}");
                 AppendParentArtifactNeed($"build-linux-profiler-{architecture}{producerSuffix}");
                 AppendParentArtifactNeed($"build-linux-universal-{architecture}");

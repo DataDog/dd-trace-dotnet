@@ -670,6 +670,23 @@ build:
         throw "Windows build image not found at $env:WINDOWS_BUILD_IMAGE"
       }
 
+build-samples-multi-version:
+  extends: .windows-sample-build
+  parallel:
+    matrix:
+      # Keep aligned with build_samples.multi_version in .azure-pipelines/ultimate-pipeline.yml.
+      - FRAMEWORK: [net48, netcoreapp2.1, netcoreapp3.0, netcoreapp3.1, net5.0, net6.0, net7.0, net8.0, net9.0, net10.0, net11.0]
+  script:
+    - .gitlab/build-multi-version-samples.ps1
+  artifacts:
+    when: always
+    expire_in: 2 weeks
+    name: "samples-multi-version-$FRAMEWORK"
+    paths:
+      - artifacts/publish
+      - artifacts/build_data/logs
+      - artifacts/build_data/dumps
+
 build-samples-standalone:
   extends: .windows-sample-build
   script:
@@ -789,6 +806,8 @@ integration-tests-linux-x64:
       artifacts: false
     - job: build-samples-standalone
       artifacts: false
+    - job: build-samples-multi-version
+      artifacts: false
     - job: generate-unit-tests-pipelines
       artifacts: false
   trigger:
@@ -799,7 +818,6 @@ integration-tests-linux-x64:
   variables:
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
     SHADOW_LINUX_CI_IMAGE_BASE: $LINUX_CI_IMAGE_BASE
-    SHADOW_WINDOWS_BUILD_IMAGE_BASE: $WINDOWS_BUILD_IMAGE_BASE
 
 integration-tests-linux-arm64:
   except:
@@ -820,6 +838,8 @@ integration-tests-linux-arm64:
       artifacts: false
     - job: build-samples-standalone
       artifacts: false
+    - job: build-samples-multi-version
+      artifacts: false
     - job: generate-unit-tests-pipelines
       artifacts: false
   trigger:
@@ -830,7 +850,6 @@ integration-tests-linux-arm64:
   variables:
     PARENT_PIPELINE_ID: $CI_PIPELINE_ID
     SHADOW_LINUX_CI_IMAGE_BASE: $LINUX_CI_IMAGE_BASE
-    SHADOW_WINDOWS_BUILD_IMAGE_BASE: $WINDOWS_BUILD_IMAGE_BASE
 
 unit-tests-linux-arm64:
   except:

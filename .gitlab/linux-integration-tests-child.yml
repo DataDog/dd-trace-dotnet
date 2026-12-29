@@ -1,32 +1,6 @@
 include:
   - local: .gitlab/linux-build-common.yml
 
-.windows-integration-sample-build:
-  stage: build
-  timeout: 60m
-  tags: ["windows-v2:2022"]
-  needs: []
-  hooks:
-    pre_get_sources_script:
-      - git config --system core.longpaths true
-  before_script:
-    - |
-      $env:WINDOWS_BUILD_IMAGE = & .gitlab/get-windows-build-image.ps1
-      docker manifest inspect $env:WINDOWS_BUILD_IMAGE
-      if ($LASTEXITCODE -ne 0) {
-        throw "Windows build image not found at $env:WINDOWS_BUILD_IMAGE"
-      }
-  script:
-    - .gitlab/build-multi-version-samples.ps1
-  artifacts:
-    when: always
-    expire_in: 2 weeks
-    name: "samples-multi-version-$FRAMEWORK"
-    paths:
-      - artifacts/publish
-      - artifacts/build_data/logs
-      - artifacts/build_data/dumps
-
 .linux-integration-test-x64:
   extends: .linux-docker
   stage: test
