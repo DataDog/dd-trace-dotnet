@@ -160,14 +160,17 @@ public class RaspRunFailureTelemetryTests : WafLibraryRequiredTest
     }
 
     [Fact]
-    public async Task GivenARecycledContext_WhenARaspRunHappens_ThenNoRaspErrorIsReported()
+    public void GivenARequest_WhenARaspRunHappens_ThenTheResponseAndRouteDataAreNotRead()
     {
         using var security = new AppSec.Security(waf: CreateWaf(ruleFile: "rasp-rule-set.json").Waf!);
-        var coordinator = CreateCoordinator(security, RecycledHttpContext.Create(RouteDataFailure.ContextDisposed));
+        var context = new Mock<HttpContext>();
+        var coordinator = CreateCoordinator(security, context.Object);
 
-        var metrics = await RecordAsync(() => coordinator.RunWaf(VulnerableArgs, runWithEphemeral: true, raspAddress: AddressesConstants.DBStatement).Should().NotBeNull());
+        coordinator.RunWaf(VulnerableArgs, runWithEphemeral: true, raspAddress: AddressesConstants.DBStatement).Should().NotBeNull();
 
-        metrics.Should().NotContain(m => m.Name == "rasp.error");
+        context.VerifyGet(c => c.Response, Times.Never());
+        // the route data is read through the features
+        context.VerifyGet(c => c.Features, Times.Never());
     }
 
     private static SecurityCoordinator CreateCoordinator(AppSec.Security security, HttpContext? httpContext = null)

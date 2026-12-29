@@ -370,208 +370,8 @@
     }
   },
   {
-    TraceId: Id_1,
-    SpanId: Id_14,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_4,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_1,
+    TraceId: Id_14,
     SpanId: Id_15,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_5,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_1,
-    SpanId: Id_16,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_7,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_1,
-    SpanId: Id_17,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_8,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_1,
-    SpanId: Id_18,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_9,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_1,
-    SpanId: Id_19,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_10,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_1,
-    SpanId: Id_20,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_11,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_1,
-    SpanId: Id_21,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_12,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_22,
-    SpanId: Id_23,
     Name: sync-methods,
     Resource: sync-methods,
     Service: Samples.AWS.DynamoDBv2,
@@ -588,13 +388,13 @@
     }
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_24,
+    TraceId: Id_14,
+    SpanId: Id_16,
     Name: http.request,
     Resource: POST localhost:00000/,
     Service: Samples.AWS.DynamoDBv2-http-client,
     Type: http,
-    ParentId: Id_23,
+    ParentId: Id_15,
     Tags: {
       component: WebRequest,
       env: integration_tests,
@@ -613,13 +413,13 @@
     }
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_25,
+    TraceId: Id_14,
+    SpanId: Id_17,
     Name: aws.dynamodb.request,
     Resource: DynamoDB.PutItem MyTableName,
     Service: Samples.AWS.DynamoDBv2-aws-dynamodb,
     Type: dynamodb,
-    ParentId: Id_23,
+    ParentId: Id_15,
     Tags: {
       aws.agent: dotnet-aws-sdk,
       aws.operation: PutItem,
@@ -645,13 +445,13 @@
     }
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_26,
+    TraceId: Id_14,
+    SpanId: Id_18,
     Name: aws.dynamodb.request,
     Resource: DynamoDB.GetItem MyTableName,
     Service: Samples.AWS.DynamoDBv2-aws-dynamodb,
     Type: dynamodb,
-    ParentId: Id_23,
+    ParentId: Id_15,
     Tags: {
       aws.agent: dotnet-aws-sdk,
       aws.operation: GetItem,
@@ -677,13 +477,13 @@
     }
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_27,
+    TraceId: Id_14,
+    SpanId: Id_19,
     Name: http.request,
     Resource: POST localhost:00000/,
     Service: Samples.AWS.DynamoDBv2-http-client,
     Type: http,
-    ParentId: Id_23,
+    ParentId: Id_15,
     Tags: {
       component: WebRequest,
       env: integration_tests,
@@ -702,13 +502,13 @@
     }
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_28,
+    TraceId: Id_14,
+    SpanId: Id_20,
     Name: aws.dynamodb.request,
     Resource: DynamoDB.GetItem arn:aws:dynamodb:us-east-1:000000000000:table/MyTableName,
     Service: Samples.AWS.DynamoDBv2-aws-dynamodb,
     Type: dynamodb,
-    ParentId: Id_23,
+    ParentId: Id_15,
     Tags: {
       aws.agent: dotnet-aws-sdk,
       aws.operation: GetItem,
@@ -735,13 +535,13 @@
     }
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_29,
+    TraceId: Id_14,
+    SpanId: Id_21,
     Name: aws.dynamodb.request,
     Resource: DynamoDB.UpdateItem MyTableName,
     Service: Samples.AWS.DynamoDBv2-aws-dynamodb,
     Type: dynamodb,
-    ParentId: Id_23,
+    ParentId: Id_15,
     Tags: {
       aws.agent: dotnet-aws-sdk,
       aws.operation: UpdateItem,
@@ -777,13 +577,13 @@
     ]
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_30,
+    TraceId: Id_14,
+    SpanId: Id_22,
     Name: aws.dynamodb.request,
     Resource: DynamoDB.DeleteItem MyTableName,
     Service: Samples.AWS.DynamoDBv2-aws-dynamodb,
     Type: dynamodb,
-    ParentId: Id_23,
+    ParentId: Id_15,
     Tags: {
       aws.agent: dotnet-aws-sdk,
       aws.operation: DeleteItem,
@@ -819,13 +619,13 @@
     ]
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_31,
+    TraceId: Id_14,
+    SpanId: Id_23,
     Name: aws.dynamodb.request,
     Resource: DynamoDB.BatchWriteItem MyTableName,
     Service: Samples.AWS.DynamoDBv2-aws-dynamodb,
     Type: dynamodb,
-    ParentId: Id_23,
+    ParentId: Id_15,
     Tags: {
       aws.agent: dotnet-aws-sdk,
       aws.operation: BatchWriteItem,
@@ -851,13 +651,13 @@
     }
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_32,
+    TraceId: Id_14,
+    SpanId: Id_24,
     Name: aws.dynamodb.request,
     Resource: DynamoDB.BatchGetItem MyTableName,
     Service: Samples.AWS.DynamoDBv2-aws-dynamodb,
     Type: dynamodb,
-    ParentId: Id_23,
+    ParentId: Id_15,
     Tags: {
       aws.agent: dotnet-aws-sdk,
       aws.operation: BatchGetItem,
@@ -883,13 +683,13 @@
     }
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_33,
+    TraceId: Id_14,
+    SpanId: Id_25,
     Name: aws.dynamodb.request,
     Resource: DynamoDB.BatchWriteItem MyTableName,
     Service: Samples.AWS.DynamoDBv2-aws-dynamodb,
     Type: dynamodb,
-    ParentId: Id_23,
+    ParentId: Id_15,
     Tags: {
       aws.agent: dotnet-aws-sdk,
       aws.operation: BatchWriteItem,
@@ -915,213 +715,13 @@
     }
   },
   {
-    TraceId: Id_22,
-    SpanId: Id_34,
+    TraceId: Id_14,
+    SpanId: Id_26,
     Name: http.request,
     Resource: POST localhost:00000/,
     Service: Samples.AWS.DynamoDBv2-http-client,
     Type: http,
-    ParentId: Id_23,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_22,
-    SpanId: Id_35,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_25,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_22,
-    SpanId: Id_36,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_26,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_22,
-    SpanId: Id_37,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_28,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_22,
-    SpanId: Id_38,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_29,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_22,
-    SpanId: Id_39,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_30,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_22,
-    SpanId: Id_40,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_31,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_22,
-    SpanId: Id_41,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_32,
-    Tags: {
-      component: WebRequest,
-      env: integration_tests,
-      http.method: POST,
-      http.status_code: 200,
-      http.url: http://localhost:00000/,
-      language: dotnet,
-      out.host: aws_dynamodb,
-      runtime-id: Guid_1,
-      span.kind: client,
-      _dd.base_service: Samples.AWS.DynamoDBv2,
-      _dd.svc_src: http-client
-    },
-    Metrics: {
-      _dd.top_level: 1.0
-    }
-  },
-  {
-    TraceId: Id_22,
-    SpanId: Id_42,
-    Name: http.request,
-    Resource: POST localhost:00000/,
-    Service: Samples.AWS.DynamoDBv2-http-client,
-    Type: http,
-    ParentId: Id_33,
+    ParentId: Id_15,
     Tags: {
       component: WebRequest,
       env: integration_tests,

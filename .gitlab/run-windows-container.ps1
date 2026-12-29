@@ -48,7 +48,10 @@ $dockerArguments = @(
     '-e', 'CI_MERGE_REQUEST_IID',
     '-e', 'WINDOWS_BUILDER=true',
     '-e', 'AWS_NETWORKING=true',
-    '-e', 'NUGET_CERT_REVOCATION_MODE=offline'
+    '-e', 'NUGET_CERT_REVOCATION_MODE=offline',
+    # The test logger ignores .github/CODEOWNERS for GitLab repository URLs, so report against GitHub.
+    # The DD_LOGGER_ prefix applies the override to the logger only, not to the tests themselves.
+    '-e', 'DD_LOGGER_DD_GIT_REPOSITORY_URL=https://github.com/DataDog/dd-trace-dotnet.git'
 )
 if ($MemoryLimitBytes -gt 0) {
     $dockerArguments += @('-m', $MemoryLimitBytes.ToString([Globalization.CultureInfo]::InvariantCulture))

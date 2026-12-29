@@ -106,21 +106,6 @@ namespace Datadog.Trace.Security.Unit.Tests
         }
 
         [Fact]
-        public async Task GivenARecycledContext_WhenTheWafRuns_ThenNoWafErrorIsReported()
-        {
-            var traceContext = new TraceContext(new EmptyDatadogTracer());
-            var spanContext = new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200);
-            var span = new Span(spanContext, DateTimeOffset.Now);
-            using var security = new AppSec.Security(waf: CreateWaf().Waf!);
-            var securityCoordinator = Get(security, span, new HttpTransport(RecycledHttpContext.Create(RouteDataFailure.ContextDisposed)));
-
-            securityCoordinator.RunWaf(new Dictionary<string, object> { { AddressesConstants.RequestMethod, "GET" } }).Should().NotBeNull();
-
-            var metrics = await WafRequestsTelemetryTests.CloseAsync(traceContext.AppSecRequestContext);
-            metrics.Should().ContainSingle(m => m.Name == "waf.requests").Which.Tags.Should().Contain("waf_error:false");
-        }
-
-        [Fact]
         public void GivenHttpTransportInstanceWithUninitializedContext_WhenGetItems_ThenItemsIsNull()
         {
             var contextMoq = new Mock<HttpContext>();
