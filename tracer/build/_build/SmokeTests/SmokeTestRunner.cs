@@ -597,12 +597,15 @@ public static partial class SmokeTestRunner
             return;
         }
 
-        // /dumps is mounted from the dumps directory, which is published as a CI artifact
+        // /dumps is mounted from the dumps directory, which is published as a CI artifact.
+        // Run as root: some images (e.g. chiseled) run as a non-root user, which doesn't get the container's
+        // SYS_PTRACE capability, so with ptrace_scope=1 it can't attach to a process it didn't start
         await DockerService.ExecInContainerAsync(
             "createdump",
             containerId,
             [createdump.Groups[1].Value, "--withheap", "-f", "/dumps/coredump.hung.%p", pid.Groups[1].Value],
-            ct);
+            user: "0",
+            ct: ct);
 
         // Log the threads again, in case createdump changed their state (e.g. a stopped process)
         await DockerService.LogContainerThreadsAsync("crash-test", containerId, ct);

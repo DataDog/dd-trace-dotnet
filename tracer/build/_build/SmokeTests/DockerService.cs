@@ -466,14 +466,15 @@ public class DockerService
     /// <summary>
     /// Runs a command in a running container and logs its output. Failures are logged rather than thrown.
     /// </summary>
-    public static async Task ExecInContainerAsync(string description, string containerId, IList<string> command, CancellationToken ct = default)
+    /// <param name="user">The user to run the command as, or <c>null</c> to use the image's user</param>
+    public static async Task ExecInContainerAsync(string description, string containerId, IList<string> command, string user = null, CancellationToken ct = default)
     {
         try
         {
             using var client = CreateDockerClient();
             var exec = await client.Exec.ExecCreateContainerAsync(
                 containerId,
-                new ContainerExecCreateParameters { AttachStdout = true, AttachStderr = true, Cmd = command },
+                new ContainerExecCreateParameters { AttachStdout = true, AttachStderr = true, Cmd = command, User = user },
                 ct);
 
             using var stream = await client.Exec.StartAndAttachContainerExecAsync(exec.ID, tty: false, ct);
