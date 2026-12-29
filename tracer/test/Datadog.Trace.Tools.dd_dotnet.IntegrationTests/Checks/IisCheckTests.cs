@@ -42,7 +42,7 @@ public class IisCheckTests : TestHelper
 
         try
         {
-            await RunGacCommand("GacAdd");
+            await RunGacCommand(install: true);
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreInProcess);
 
@@ -65,7 +65,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            await RunGacCommand("GacRemove");
+            await RunGacCommand(install: false);
         }
     }
 
@@ -79,7 +79,7 @@ public class IisCheckTests : TestHelper
 
         try
         {
-            await RunGacCommand("GacAdd");
+            await RunGacCommand(install: true);
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreInProcess);
 
@@ -97,7 +97,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            await RunGacCommand("GacRemove");
+            await RunGacCommand(install: false);
         }
     }
 
@@ -109,7 +109,7 @@ public class IisCheckTests : TestHelper
 
         try
         {
-            await RunGacCommand("GacAdd");
+            await RunGacCommand(install: true);
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreOutOfProcess);
 
@@ -130,7 +130,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            await RunGacCommand("GacRemove");
+            await RunGacCommand(install: false);
         }
     }
 
@@ -142,7 +142,7 @@ public class IisCheckTests : TestHelper
 
         try
         {
-            await RunGacCommand("GacAdd");
+            await RunGacCommand(install: true);
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreOutOfProcess, sendRequest: false);
 
@@ -160,7 +160,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            await RunGacCommand("GacRemove");
+            await RunGacCommand(install: false);
         }
     }
 
@@ -269,11 +269,14 @@ public class IisCheckTests : TestHelper
         return registryService.Object;
     }
 
-    private async Task RunGacCommand(string target)
+    private async Task RunGacCommand(bool install)
     {
-        // GacFixture cannot register assemblies on .NET Core; use the NUKE target.
-        var buildPs1 = Path.Combine(EnvironmentTools.GetSolutionDirectory(), "tracer", "build.ps1");
-        var startInfo = new ProcessStartInfo("powershell", $"-NoProfile -ExecutionPolicy Bypass -File \"{buildPs1}\" {target} --framework net461")
+        // GacFixture is a no-op on .NET Core. Avoid nested NUKE processes sharing the parent build's log file.
+        var gacUtil = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft SDKs\Windows\v10.0A\bin\NETFX 4.8 Tools\gacutil.exe");
+        var arguments = install
+                            ? $"/i \"{Path.Combine(EnvironmentHelper.GetMonitoringHomePath(), "net461", "Datadog.Trace.dll")}\""
+                            : "/u Datadog.Trace";
+        var startInfo = new ProcessStartInfo(gacUtil, arguments)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -287,12 +290,12 @@ public class IisCheckTests : TestHelper
 
         if (process.ExitCode != 0)
         {
-            Output.WriteLine($"{target} failed with exit code {process.ExitCode}");
+            Output.WriteLine($"gacutil {arguments} failed with exit code {process.ExitCode}");
             Output.WriteLine(helper.StandardOutput);
             Output.WriteLine(helper.ErrorOutput);
         }
 
-        process.ExitCode.Should().Be(0, "{0} must succeed before continuing the IIS test", target);
+        process.ExitCode.Should().Be(0, "gacutil {0} must succeed before continuing the IIS test", arguments);
     }
 
     private async Task<IisFixture> StartIis(IisAppType appType, bool sendRequest = true)
