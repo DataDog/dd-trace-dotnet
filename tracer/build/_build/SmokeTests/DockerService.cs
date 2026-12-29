@@ -426,6 +426,67 @@ public class DockerService
         }
     }
 
+    /// <summary>
+    /// Logs every thread in the container with its state and kernel wait channel, e.g. to diagnose a hung process.
+    /// This uses "docker top", which runs ps on the Docker host, so it works for images without a shell (e.g. chiseled).
+    /// </summary>
+    public static async Task LogContainerThreadsAsync(string description, string containerId, CancellationToken ct = default)
+    {
+        try
+        {
+            using var client = CreateDockerClient();
+            var response = await client.Containers.ListProcessesAsync(
+                containerId,
+                new ContainerListProcessesParameters { PsArgs = "-eLo pid,lwp,stat,wchan:32,comm" },
+                ct);
+
+            var sb = new StringBuilder();
+            sb.AppendLine(string.Join('\t', response.Titles));
+            foreach (var process in response.Processes)
+            {
+                sb.AppendLine(string.Join('\t', process));
+            }
+
+            // Host PIDs are shown. A STAT of 'T' means the thread is stopped, 't' that it is stopped by a tracer
+            Logger.Information("Threads in {Description} container {Id}:\n{Threads}", description, containerId[..12], sb.ToString());
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Failed to list the threads of {Description} container {Id}", description, containerId[..12]);
+        }
+    }
+
+    /// <summary>
+    /// Runs a command in a running container and logs its output. Failures are logged rather than thrown.
+    /// </summary>
+    public static async Task ExecInContainerAsync(string description, string containerId, IList<string> command, CancellationToken ct = default)
+    {
+        try
+        {
+            using var client = CreateDockerClient();
+            var exec = await client.Exec.ExecCreateContainerAsync(
+                containerId,
+                new ContainerExecCreateParameters { AttachStdout = true, AttachStderr = true, Cmd = command },
+                ct);
+
+            using var stream = await client.Exec.StartAndAttachContainerExecAsync(exec.ID, tty: false, ct);
+            var (stdout, stderr) = await stream.ReadOutputToEndAsync(ct);
+            var result = await client.Exec.InspectContainerExecAsync(exec.ID, ct);
+
+            Logger.Information(
+                "{Description} in container {Id} exited with code {ExitCode}:\n{Stdout}\n{Stderr}",
+                description,
+                containerId[..12],
+                result.ExitCode,
+                stdout,
+                stderr);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Failed to run {Description} in container {Id}", description, containerId[..12]);
+        }
+    }
+
     static async Task<bool> CleanupContainerAsync(DockerClient client, string containerId)
     {
         if (containerId is null)
