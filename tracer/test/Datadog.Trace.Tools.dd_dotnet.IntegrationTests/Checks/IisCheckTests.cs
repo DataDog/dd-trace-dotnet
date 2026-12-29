@@ -40,12 +40,9 @@ public class IisCheckTests : TestHelper
 
         var siteName = mixedRuntimes ? "sample/mixed" : "sample";
 
-        var buildPs1 = Path.Combine(EnvironmentTools.GetSolutionDirectory(), "tracer", "build.ps1");
-
         try
         {
-            // GacFixture is not compatible with .NET Core, use the Nuke target instead
-            Process.Start("powershell", $"{buildPs1} GacAdd --framework net461").WaitForExit();
+            await RunGacCommand("GacAdd");
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreInProcess);
 
@@ -68,7 +65,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            Process.Start("powershell", $"{buildPs1} GacRemove --framework net461").WaitForExit();
+            await RunGacCommand("GacRemove");
         }
     }
 
@@ -80,12 +77,9 @@ public class IisCheckTests : TestHelper
 
         var siteName = "sample/nested/app";
 
-        var buildPs1 = Path.Combine(EnvironmentTools.GetSolutionDirectory(), "tracer", "build.ps1");
-
         try
         {
-            // GacFixture is not compatible with .NET Core, use the Nuke target instead
-            Process.Start("powershell", $"{buildPs1} GacAdd --framework net461").WaitForExit();
+            await RunGacCommand("GacAdd");
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreInProcess);
 
@@ -103,7 +97,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            Process.Start("powershell", $"{buildPs1} GacRemove --framework net461").WaitForExit();
+            await RunGacCommand("GacRemove");
         }
     }
 
@@ -113,12 +107,9 @@ public class IisCheckTests : TestHelper
     {
         EnsureWindowsAndX64();
 
-        var buildPs1 = Path.Combine(EnvironmentTools.GetSolutionDirectory(), "tracer", "build.ps1");
-
         try
         {
-            // GacFixture is not compatible with .NET Core, use the Nuke target instead
-            Process.Start("powershell", $"{buildPs1} GacAdd --framework net461").WaitForExit();
+            await RunGacCommand("GacAdd");
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreOutOfProcess);
 
@@ -139,7 +130,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            Process.Start("powershell", $"{buildPs1} GacRemove --framework net461").WaitForExit();
+            await RunGacCommand("GacRemove");
         }
     }
 
@@ -149,12 +140,9 @@ public class IisCheckTests : TestHelper
     {
         EnsureWindowsAndX64();
 
-        var buildPs1 = Path.Combine(EnvironmentTools.GetSolutionDirectory(), "tracer", "build.ps1");
-
         try
         {
-            // GacFixture is not compatible with .NET Core, use the Nuke target instead
-            Process.Start("powershell", $"{buildPs1} GacAdd --framework net461").WaitForExit();
+            await RunGacCommand("GacAdd");
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreOutOfProcess, sendRequest: false);
 
@@ -172,7 +160,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            Process.Start("powershell", $"{buildPs1} GacRemove --framework net461").WaitForExit();
+            await RunGacCommand("GacRemove");
         }
     }
 
@@ -279,6 +267,32 @@ public class IisCheckTests : TestHelper
             .Returns(EnvironmentHelper.GetNativeLoaderPath());
 
         return registryService.Object;
+    }
+
+    private async Task RunGacCommand(string target)
+    {
+        // GacFixture cannot register assemblies on .NET Core; use the NUKE target.
+        var buildPs1 = Path.Combine(EnvironmentTools.GetSolutionDirectory(), "tracer", "build.ps1");
+        var startInfo = new ProcessStartInfo("powershell", $"-NoProfile -ExecutionPolicy Bypass -File \"{buildPs1}\" {target} --framework net461")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        using var process = Process.Start(startInfo)!;
+        using var helper = new ProcessHelper(process);
+        await helper.Task;
+
+        if (process.ExitCode != 0)
+        {
+            Output.WriteLine($"{target} failed with exit code {process.ExitCode}");
+            Output.WriteLine(helper.StandardOutput);
+            Output.WriteLine(helper.ErrorOutput);
+        }
+
+        process.ExitCode.Should().Be(0, "{0} must succeed before continuing the IIS test", target);
     }
 
     private async Task<IisFixture> StartIis(IisAppType appType, bool sendRequest = true)

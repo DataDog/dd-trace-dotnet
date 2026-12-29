@@ -42,5 +42,6 @@ $env:DOTNET_CLI_UI_LANGUAGE="en"
 
 Write-Output "Microsoft (R) .NET SDK version $(& $env:DOTNET_EXE --version)"
 
-ExecSafe { & $env:DOTNET_EXE build $BuildProjectFile /nodeReuse:false /p:UseSharedCompilation=false -nologo -clp:NoSummary --verbosity quiet }
+# Keep the NUKE host output aligned with the path below, even inside a VS developer shell.
+ExecSafe { & $env:DOTNET_EXE build $BuildProjectFile --configuration Debug /p:Platform=AnyCPU /nodeReuse:false /p:UseSharedCompilation=false -nologo -clp:NoSummary --verbosity quiet }
 ExecSafe { & $env:DOTNET_EXE "$PSScriptRoot\build\_build\bin\Debug\_build.dll" $BuildArguments }
