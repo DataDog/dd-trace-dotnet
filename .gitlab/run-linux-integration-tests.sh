@@ -253,6 +253,9 @@ case "$test_suite" in
     trap cleanup_compose EXIT HUP INT TERM
 
     export baseImage="$BASE_IMAGE"
+    export dotnetCoreSdkLatestVersion="$LINUX_DOTNET_SDK_VERSION"
+    # Compose uses Azure's local image name; point it at the prepared GitLab tester.
+    docker tag "$tester_image" "dd-trace-dotnet/${baseImage}-tester:${dotnetCoreSdkLatestVersion}"
     export framework="$FRAMEWORK"
     export IncludeAllTestFrameworks="$include_all_test_frameworks"
     export IncludeMinorPackageVersions="$include_minor_package_versions"
