@@ -48,7 +48,7 @@ internal static class ReturnedHeadersAnalyzer
         AnalyzeHeaderInjectionVulnerability(responseHeaders, integrationId);
     }
 
-    // The application can modify the headers while we read them, so InvalidOperationException is expected here.
+    // On ASP.NET Core, the application can modify the headers while we read them, so InvalidOperationException is expected here.
 #if NETFRAMEWORK
     private static bool TryReadHeader(NameValueCollection headers, string name, out string? value)
 #else

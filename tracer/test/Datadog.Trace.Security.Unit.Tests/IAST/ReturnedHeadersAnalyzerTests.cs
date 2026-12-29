@@ -7,6 +7,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Datadog.Trace.Agent;
+using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Iast;
 using Datadog.Trace.Telemetry;
@@ -150,7 +152,7 @@ public class ReturnedHeadersAnalyzerTests
         metrics.Setup(x => x.RecordCountLogCreated(MetricTags.LogLevel.Error, It.IsAny<int>()))
                .Callback(() => errorLogs += Environment.CurrentManagedThreadId == threadId ? 1 : 0);
 
-        await using var tracer = TracerHelper.CreateWithFakeAgent();
+        await using var tracer = TracerHelper.Create(agentWriter: Mock.Of<IAgentWriter>(), discoveryService: NullDiscoveryService.Instance);
         try
         {
             settings.Enabled = true;
