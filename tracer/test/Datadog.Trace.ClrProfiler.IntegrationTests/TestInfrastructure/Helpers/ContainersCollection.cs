@@ -59,6 +59,12 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.Helpers
     {
         public const string Name = "Kafka";
     }
+
+    [CollectionDefinition(Name, DisableParallelization = true)]
+    public class AzuriteCollection : ICollectionFixture<AzuriteFixture>
+    {
+        public const string Name = "Azurite";
+    }
 }
 
 #pragma warning restore SA1649 // File name should match first type name
