@@ -14,6 +14,8 @@ namespace Datadog.Trace.TestHelpers;
 
 public class MockHttpRequest
 {
+    private byte[] _bodyBytes;
+
     public MockHeaders Headers { get; init; }
 
     public string Method { get; init; }
@@ -46,7 +48,10 @@ public class MockHttpRequest
         };
     }
 
-    internal byte[] ReadStreamBody()
+    // RequestReceived runs before the agent reads the same non-seekable stream for deserialization.
+    internal byte[] ReadStreamBody() => _bodyBytes ??= ReadStreamBodyCore();
+
+    private byte[] ReadStreamBodyCore()
     {
         var isGzip = Headers.TryGetValue("Content-Encoding", out var encoding) && encoding is "gzip";
 

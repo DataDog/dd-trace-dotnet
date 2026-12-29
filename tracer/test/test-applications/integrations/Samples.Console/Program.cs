@@ -36,7 +36,9 @@ namespace Samples.Console_
                     NativeCrash();
                 }
 
-                var exception = args[0] == "crash-datadog" ? (Exception)new BadImageFormatException("Expected") : new InvalidOperationException("Expected");
+                Exception exception = args[0] == "crash-datadog"
+                    ? new BadImageFormatException("CrashMarkerOuter7F31\nCrashMarkerSecondB942", new Exception("CrashMarkerInnerC258"))
+                    : new InvalidOperationException("Expected");
 
                 // Add an indirection to have a BCL type on the callstack, to properly test obfuscation
                 void DoCrash()

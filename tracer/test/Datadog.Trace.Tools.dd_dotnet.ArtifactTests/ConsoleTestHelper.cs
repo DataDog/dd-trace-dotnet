@@ -21,6 +21,8 @@ public abstract class ConsoleTestHelper : ToolTestHelper
     {
     }
 
+    protected Action<MockTracerAgent>? ConfigureAgent { get; set; }
+
     protected Task<CustomProcessHelper> StartConsole(bool enableProfiler, params (string Key, string Value)[] environmentVariables)
     {
         return StartConsole(EnvironmentHelper, enableProfiler, "wait", environmentVariables);
@@ -66,6 +68,7 @@ public abstract class ConsoleTestHelper : ToolTestHelper
         if (enableProfiler)
         {
             agent = MockTracerAgent.Create(Output, useTelemetry: true);
+            ConfigureAgent?.Invoke(agent);
 
             environmentHelper.SetEnvironmentVariables(
                 agent,
