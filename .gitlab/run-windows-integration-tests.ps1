@@ -41,7 +41,7 @@ switch ($testSuite) {
     'integration' {
         # LocalDB and GAC/IIS use dedicated jobs; Chrome and Docker coverage remain deferred.
         # MSMQ is available in the Windows build image.
-        $testFilter = '(RunOnWindows=True)&(LoadFromGAC!=True)&(IIS!=True)&(IISExpress!=True)&(Category!=AzureFunctions)&(SkipInCI!=True)&(RequiresDockerDependency!=true)&(RequiresLocalDb!=True)&(RequiresChrome!=True)'
+        $testFilter = '(RunOnWindows=True)&(LoadFromGAC!=True)&(IIS!=True)&(Category!=AzureFunctions)&(SkipInCI!=True)&(RequiresDockerDependency!=true)&(RequiresLocalDb!=True)&(RequiresChrome!=True)'
         if ($area -eq 'ASM') {
             # These ASM tests do not declare their LocalDB/IIS requirements as
             # traits, so keep them out of the dependency-free Windows slice.
