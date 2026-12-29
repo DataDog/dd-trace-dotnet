@@ -435,6 +435,13 @@ public class DockerService
         try
         {
             using var client = CreateDockerClient();
+
+            // ps args: -e = all processes, -L = one row per thread, -o = output columns:
+            //   pid      = process id
+            //   lwp      = thread id
+            //   stat     = state (R running, S sleeping, D uninterruptible wait, T stopped, t stopped by a tracer, Z zombie)
+            //   wchan:32 = the kernel function the thread is waiting in (32 chars wide), e.g. futex_wait or do_wait
+            //   comm     = command name
             var response = await client.Containers.ListProcessesAsync(
                 containerId,
                 new ContainerListProcessesParameters { PsArgs = "-eLo pid,lwp,stat,wchan:32,comm" },
@@ -447,7 +454,7 @@ public class DockerService
                 sb.AppendLine(string.Join('\t', process));
             }
 
-            // Host PIDs are shown. A STAT of 'T' means the thread is stopped, 't' that it is stopped by a tracer
+            // ps runs on the Docker host, so these are host PIDs, not the container's
             Logger.Information("Threads in {Description} container {Id}:\n{Threads}", description, containerId[..12], sb.ToString());
         }
         catch (Exception ex)
