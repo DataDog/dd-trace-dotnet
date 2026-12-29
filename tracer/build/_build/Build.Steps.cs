@@ -848,7 +848,7 @@ partial class Build
     Target CopyNativeFilesForTests => _ => _
         .Unlisted()
         .After(Clean, BuildTracerHome)
-        .Before(RunIntegrationTests, RunManagedUnitTests)
+        .Before(RunIntegrationTests, RunManagedUnitTests, RunDebuggerIntegrationTests, RunWindowsTracerIisIntegrationTests)
         .Executes(() =>
         {
             // Copy the native files to all the test projects for simplicity.

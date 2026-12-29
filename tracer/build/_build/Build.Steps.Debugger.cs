@@ -39,7 +39,8 @@ partial class Build
     Target BuildDebuggerIntegrationTests => _ => _
         .Unlisted()
         .Description("Builds the debugger integration tests")
-        .DependsOn(CompileDebuggerIntegrationTests);
+        .DependsOn(CompileDebuggerIntegrationTests)
+        .DependsOn(CopyNativeFilesForTests);
 
     Target CompileDebuggerIntegrationTests => _ => _
         .Unlisted()

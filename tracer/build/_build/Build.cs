@@ -353,7 +353,8 @@ partial class Build : NukeBuild
         .Description("Builds the ASP.NET integration tests for Windows")
         .DependsOn(CompileManagedTestHelpers)
         .DependsOn(PublishIisSamples)
-        .DependsOn(CompileIntegrationTests);
+        .DependsOn(CompileIntegrationTests)
+        .DependsOn(CopyNativeFilesForTests);
 
     Target BuildWindowsRegressionTests => _ => _
         .Unlisted()
