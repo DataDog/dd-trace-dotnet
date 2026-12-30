@@ -34,8 +34,7 @@ internal static class NuGetPackageInspector
 
     /// <summary>
     /// Maps the instrumentation's assembly bounds to published NuGet releases, or returns null
-    /// when no release contains a supported assembly. An upper package bound is recorded only
-    /// when a later, incompatible release actually exists.
+    /// when no release contains a supported assembly.
     /// </summary>
     public static async Task<string?> GetSupportRange(string packageName, AssemblyRange definition)
     {
@@ -117,9 +116,7 @@ internal static class NuGetPackageInspector
 
         async Task<IEnumerable<Version>> GetSupportedAssemblyVersions(NuGetVersion version)
         {
-            // Separate attribute ranges often inspect the same release. Cache the resolved
-            // assemblies, including absent ones, so that wrapper dependency graphs are
-            // inspected only once per release.
+            // Cache resolved assemblies, including absent ones, across ranges for the same package.
             var assemblyVersions = await AssemblyVersionCache.GetOrAdd(
                 $"{packageName}/{version.ToNormalizedString()}/{definition.AssemblyName}",
                 _ => GetAssemblyVersions(packageName, version, definition.AssemblyName, new HashSet<string>(StringComparer.OrdinalIgnoreCase)));

@@ -19,8 +19,7 @@ using Nuke.Common.Tooling;
 namespace SupportedVersions;
 
 /// <summary>
-/// Reads the package versions that samples use when built with their defaults,
-/// which is what CI jobs that don't run every package version test.
+/// Reads the default package versions used by standalone samples, including those run by Windows CI jobs.
 /// </summary>
 internal sealed class SamplePackages
 {

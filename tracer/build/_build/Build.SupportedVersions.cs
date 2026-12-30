@@ -12,29 +12,31 @@ using Logger = Serilog.Log;
 partial class Build
 {
     Target GenerateSupportedVersions => _ => _
-       .Description("Generate the local integration support inventory")
+       .Description("Regenerate the portal integration support inventory")
        .Executes(async () =>
        {
-           // The CI jobs that run Datadog.Trace.ClrProfiler.IntegrationTests on master, with the
-           // filters RunIntegrationTests applies. Only the Linux Test and DockerTest jobs run every
-           // package version.
-           var linux = GetTestingFrameworks(PlatformFamily.Linux);
+           // Linux Test and DockerTest use LatestSpecific in regular CI. Windows and
+           // Serverless jobs use each sample's default package versions.
+           var linux = GetTestingFrameworks(PlatformFamily.Linux, isArm64: false, includeAllFrameworks: true);
            var jobs = new List<CiTestJob>
            {
                new("integration_tests_linux", $"{LinuxIntegrationTestsFilter}&(RequiresDockerDependency!=true)", linux, IsWindows: false, AllPackageVersions: true),
                // The Serverless job runs the default filter from docker-compose.yml, on the
                // frameworks in its ultimate-pipeline.yml matrix.
                new("integration_tests_serverless", "(Category=Lambda)&(SkipInCI!=True)",
-                   new[] { TargetFramework.NET6_0, TargetFramework.NET7_0, TargetFramework.NET8_0, TargetFramework.NET9_0, TargetFramework.NET10_0 },
+                   [TargetFramework.NET6_0, TargetFramework.NET7_0, TargetFramework.NET8_0, TargetFramework.NET9_0, TargetFramework.NET10_0],
                    IsWindows: false, AllPackageVersions: false),
-               new("integration_tests_windows", WindowsIntegrationTestsFilter, GetTestingFrameworks(PlatformFamily.Windows), IsWindows: true, AllPackageVersions: false),
-               new("integration_tests_windows_iis", WindowsIisIntegrationTestsFilter, new[] { TargetFramework.NET48 }, IsWindows: true, AllPackageVersions: false),
-               new("msi_integration_tests_windows", WindowsMsiIntegrationTestsFilter, new[] { TargetFramework.NET48 }, IsWindows: true, AllPackageVersions: false),
-               new("integration_tests_azure_functions", WindowsAzureFunctionsTestsFilter, AzureFunctionsTestingFrameworks, IsWindows: true, AllPackageVersions: false),
+               new("integration_tests_windows", WindowsIntegrationTestsFilter, GetTestingFrameworks(PlatformFamily.Windows, isArm64: false, includeAllFrameworks: true),
+                   IsWindows: true, AllPackageVersions: false),
+               new("integration_tests_windows_iis", WindowsIisIntegrationTestsFilter, [TargetFramework.NET48], IsWindows: true, AllPackageVersions: false),
+               new("msi_integration_tests_windows", WindowsMsiIntegrationTestsFilter, [TargetFramework.NET48], IsWindows: true, AllPackageVersions: false),
+               new("integration_tests_azure_functions", WindowsAzureFunctionsTestsFilter,
+                   [TargetFramework.NET6_0, TargetFramework.NET7_0, TargetFramework.NET8_0, TargetFramework.NET9_0, TargetFramework.NET10_0],
+                   IsWindows: true, AllPackageVersions: false),
            };
 
            // The DockerTest jobs pass their DockerGroup as the filter, which replaces the default filter.
-           jobs.AddRange(LinuxDockerTestGroups.Select(group => new CiTestJob(
+           jobs.AddRange(new[] { 1, 2 }.Select(group => new CiTestJob(
                $"integration_tests_linux_docker_group{group}", $"(DockerGroup={group})&(SkipInCI!=True)&(RequiresDockerDependency=true)", linux, IsWindows: false, AllPackageVersions: true)));
 
            var outputPath = string.IsNullOrEmpty(OutputPath) ? (RootDirectory / "supported_versions.json").ToString() : OutputPath;

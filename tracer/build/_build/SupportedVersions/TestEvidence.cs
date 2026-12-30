@@ -18,8 +18,9 @@ using static SupportedVersions.InstrumentationSupport;
 namespace SupportedVersions;
 
 /// <summary>
-/// A CI job that runs the integration tests, with its default trait filter. Jobs that
-/// don't run every package version build each sample with its default package version.
+/// A CI integration test job and its trait filter. In regular CI, jobs that run the package
+/// matrix use <c>PackageVersionsLatestSpecific</c>. Windows and other standalone-sample jobs
+/// use the sample's default package versions.
 /// </summary>
 internal sealed record CiTestJob(string Name, string Filter, TargetFramework[] Frameworks, bool IsWindows, bool AllPackageVersions);
 
@@ -32,8 +33,8 @@ internal sealed record TestRun(CiTestJob Job, string Framework);
 /// </summary>
 internal sealed class TestEvidence
 {
-    private static readonly string[] NetFrameworkVersions = { "20", "30", "35", "40", "45", "451", "452", "46", "461", "462", "47", "471", "472", "48" };
-    private static readonly Version[] NetCoreAppVersions = { new(1, 0), new(1, 1), new(2, 0), new(2, 1), new(2, 2), new(3, 0), new(3, 1) };
+    // These legacy thresholds still appear in integration test preprocessor directives.
+    private static readonly Version[] NetCoreAppVersions = { new(2, 1), new(3, 0), new(3, 1) };
     private static readonly Regex DeclaredClass = new(@"\bclass\s+(\w+)", RegexOptions.Compiled);
 
     private readonly HashSet<string> _declared = new();
@@ -88,7 +89,7 @@ internal sealed class TestEvidence
 
     private static IEnumerable<string> GetSymbols(string framework, bool allPackageVersions)
     {
-        // The SDK's implicit symbols for a Release build, plus DEFAULT_SAMPLES, which
+        // Include the SDK symbols relevant to the tests and DEFAULT_SAMPLES, which
         // Datadog.Trace.ClrProfiler.IntegrationTests.csproj defines without TestAllPackageVersions.
         yield return "TRACE";
         yield return "RELEASE";
@@ -100,12 +101,10 @@ internal sealed class TestEvidence
         var (runtime, version) = GetRuntime(framework);
         if (runtime == Runtimes.NetFramework)
         {
+            var frameworkSymbol = framework.ToUpperInvariant();
             yield return "NETFRAMEWORK";
-            yield return framework.ToUpperInvariant();
-            foreach (var orGreater in NetFrameworkVersions.Take(Array.IndexOf(NetFrameworkVersions, framework.Substring(3)) + 1))
-            {
-                yield return $"NET{orGreater}_OR_GREATER";
-            }
+            yield return frameworkSymbol;
+            yield return $"{frameworkSymbol}_OR_GREATER";
 
             yield break;
         }

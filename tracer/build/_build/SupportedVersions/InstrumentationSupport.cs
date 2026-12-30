@@ -56,7 +56,7 @@ internal static class InstrumentationSupport
 
     /// <summary>
     /// Gets why a PackageVersionsGeneratorDefinitions.json matrix provides no coverage, or null
-    /// when it does. Every other matrix declares the integration it tests in TestedIntegrationName.
+    /// when it does.
     /// </summary>
     public static string? GetMatrixExclusionReason(string matrix) => matrix switch
     {
@@ -82,38 +82,32 @@ internal static class InstrumentationSupport
     };
 
     /// <summary>
-    /// Gets the version of a runtime-provided assembly on a .NET runtime, or null when
-    /// it doesn't track the runtime version: before .NET 5, or 3.0 for ASP.NET Core.
-    /// </summary>
-    public static Version? GetRuntimeAssemblyVersion(string assembly, Version runtime)
-        => runtime.Major >= 5 || (runtime.Major == 3 && IsAspNetCore(assembly)) ? new Version(runtime.Major, runtime.Minor, 0) : null;
-
-    /// <summary>
-    /// Gets the test classes whose CI runs are evidence for an integration that has no package
-    /// version matrix, such as runtime-provided assemblies and packages pinned by a sample.
+    /// Gets the test classes whose CI runs provide evidence for runtime-provided assemblies
+    /// or packages pinned by a sample.
     /// The matrices for an integration count as evidence too.
     /// </summary>
     public static string[] GetTestClasses(string integration) => integration switch
     {
-        "AdoNet" => new[] { "FakeCommandTests" },
-        "AspNet" => new[] { "AspNetMvc4Tests", "AspNetMvc5Tests", "AspNetWebApi2Tests", "AspNetWebFormsTests", "OwinIisWebApi2Tests" },
-        "AspNetCore" => new[]
-        {
+        "AdoNet" => ["FakeCommandTests"],
+        "AspNet" => ["AspNetMvc4Tests", "AspNetMvc5Tests", "AspNetWebApi2Tests", "AspNetWebFormsTests", "OwinIisWebApi2Tests"],
+        "AspNetCore" =>
+        [
             "AspNetCoreMvc21Tests", "AspNetCoreMvc30Tests", "AspNetCoreMvc31Tests", "AspNetCoreMinimalApisTests",
             "AspNetCoreIisMvc21Tests", "AspNetCoreIisMvc30Tests", "AspNetCoreIisMvc31Tests", "AspNetCoreIisMinimalApisTests",
-        },
-        "AspNetMvc" => new[] { "AspNetMvc4Tests", "AspNetMvc5Tests" },
-        "AspNetWebApi2" => new[] { "AspNetWebApi2Tests", "OwinIisWebApi2Tests", "OwinWebApi2Tests" },
+        ],
+        "AspNetMvc" => ["AspNetMvc4Tests", "AspNetMvc5Tests"],
+        "AspNetWebApi2" => ["AspNetWebApi2Tests", "OwinIisWebApi2Tests", "OwinWebApi2Tests"],
+        "GraphQL" => ["GraphQL2Tests", "GraphQL3Tests"],
         // Hangfire's tests don't consume its matrix, so they run the sample's default version.
-        "Hangfire" => new[] { "HangfireTests" },
-        "HttpMessageHandler" => new[] { "HttpMessageHandlerTests" },
-        "ILogger" => new[] { "ILoggerTests" },
-        "Msmq" => new[] { "MsmqTests" },
-        "Oracle" => new[] { "OracleTests" },
-        "Process" => new[] { "ProcessStartTests", "ProcessStartCommandsCollectionTests" },
-        "Remoting" => new[] { "RemotingTests" },
-        "Wcf" => new[] { "WcfTests" },
-        "WebRequest" => new[] { "WebRequestTests", "WebRequest20Tests" },
+        "Hangfire" => ["HangfireTests"],
+        "HttpMessageHandler" => ["HttpMessageHandlerTests"],
+        "ILogger" => ["ILoggerTests"],
+        "Msmq" => ["MsmqTests"],
+        "Oracle" => ["OracleTests"],
+        "Process" => ["ProcessStartTests", "ProcessStartCommandsCollectionTests"],
+        "Remoting" => ["RemotingTests"],
+        "Wcf" => ["WcfTests"],
+        "WebRequest" => ["WebRequestTests", "WebRequest20Tests"],
         _ => Array.Empty<string>(),
     };
 
@@ -133,7 +127,7 @@ internal static class InstrumentationSupport
         return assembly switch
         {
             "Datadog.FeatureFlags.OpenFeature" => Array.Empty<string>(),
-            "System.Web.Http" => new[] { "Microsoft.AspNet.WebApi.Core" },
+            "System.Web.Http" => ["Microsoft.AspNet.WebApi.Core"],
             "Oracle.ManagedDataAccess" => packages.Append("Oracle.ManagedDataAccess.Core").Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             "Microsoft.VisualStudio.TestPlatform.TestFramework" => packages.Append("MSTest.TestFramework").Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             _ => packages,

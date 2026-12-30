@@ -20,7 +20,12 @@ namespace SupportedVersions;
 
 internal static class SupportedVersionsGenerator
 {
-    public static async Task<int> Generate(string buildDirectory, string testDirectory, string testApplicationsDirectory, IReadOnlyCollection<CiTestJob> jobs, string outputPath)
+    public static async Task<int> Generate(
+        string buildDirectory,
+        string testDirectory,
+        string testApplicationsDirectory,
+        IReadOnlyCollection<CiTestJob> jobs,
+        string outputPath)
     {
         var definitions = PackageVersionEntry.LoadDefinitions(buildDirectory);
         var entries = new Dictionary<(string, string), Library>();
@@ -35,11 +40,6 @@ internal static class SupportedVersionsGenerator
 
             if (GetRuntimeProvider(support.AssemblyName) is { } runtimes)
             {
-                if (GetTestClasses(support.IntegrationName).Length == 0 && definitions.All(d => d.TestedIntegrationName != support.IntegrationName))
-                {
-                    throw new InvalidOperationException($"{support.IntegrationName}/{support.AssemblyName}: runtime-provided assembly has no test evidence. Declare its test classes in InstrumentationSupport.GetTestClasses or exclude the integration.");
-                }
-
                 // Runtime-provided assemblies have no package releases to inspect, so the
                 // attribute range is the supported range, in assembly versions.
                 AddRange(support.AssemblyName, support.IntegrationName, support.AssemblyVersionRange, runtimes);
@@ -68,19 +68,33 @@ internal static class SupportedVersionsGenerator
             throw new InvalidOperationException($"{unsupported}: no published release matches any attribute range. Check the assembly-to-package mapping in InstrumentationSupport.");
         }
 
-        // Quartz uses DiagnosticSource/Activity listeners, with events from 3.1
-        // and no listener version cap. It is absent from the CallTarget inventory.
-        AddRange("Quartz", "Quartz", "[3.1.0,)", runtimes: null);
+        // Quartz uses listeners, so it has no CallTarget version range. Use the test
+        // matrix's minimum. The listeners have no upper version bound.
+        var quartz = definitions.Single(d => d.IntegrationName == "Quartz");
+        AddRange(quartz.NugetPackageSearchName, quartz.IntegrationName, $"[{quartz.MinVersion},)", runtimes: null);
+
+        var matrixIntegrations = ResolveMatrixIntegrations(definitions, entries.Keys);
+        foreach (var entry in entries.Values.Where(e => e.Runtimes is not null))
+        {
+            if (GetTestClasses(entry.IntegrationName).Length == 0 && !matrixIntegrations.ContainsValue(entry.IntegrationName))
+            {
+                throw new InvalidOperationException($"{entry.IntegrationName}/{entry.LibraryName}: runtime-provided assembly has no test evidence. Declare its test classes in InstrumentationSupport.GetTestClasses or exclude the integration.");
+            }
+        }
 
         var evidence = TestEvidence.Load(testDirectory, jobs);
         var samples = new SamplePackages(testApplicationsDirectory);
         var coverage = new Coverage();
-        AddMatrixCoverage(coverage, testDirectory, definitions, entries.Keys.ToHashSet(), evidence, samples);
-        AddTestClassCoverage(coverage, entries.Values, definitions, evidence, samples);
+        AddMatrixCoverage(coverage, testDirectory, matrixIntegrations, evidence, samples);
+        AddTestClassCoverage(coverage, entries.Values, matrixIntegrations, evidence, samples);
         await coverage.ResolveDefaults();
 
         var output = entries.Values.OrderBy(e => e.IntegrationName, StringComparer.Ordinal).ThenBy(e => e.LibraryName, StringComparer.Ordinal)
-                            .Select(e => new SupportedLibrary(e.LibraryName, e.IntegrationName, true, GetVersionGroups(e, coverage.Get(Key(e.LibraryName, e.IntegrationName)))))
+                            .Select(e => new SupportedLibrary(
+                                e.LibraryName,
+                                e.IntegrationName,
+                                true,
+                                GetVersionGroups(e, coverage.Get(Key(e.LibraryName, e.IntegrationName)))))
                             .Where(l => l.Versions.Count > 0)
                             .ToArray();
         if (output.Length == 0)
@@ -96,52 +110,74 @@ internal static class SupportedVersionsGenerator
             => entries.GetOrAdd(Key(package, integration), _ => new Library(package, integration, runtimes)).Ranges.Add(range);
     }
 
-    private static void AddMatrixCoverage(
-        Coverage coverage,
-        string testDirectory,
-        PackageVersionEntry[] definitions,
-        HashSet<(string, string)> exported,
-        TestEvidence evidence,
-        SamplePackages samples)
+    private static Dictionary<PackageVersionEntry, string?> ResolveMatrixIntegrations(
+        IEnumerable<PackageVersionEntry> definitions,
+        IEnumerable<(string Package, string Integration)> exported)
     {
-        // Reuse the updater's reader. Sample names cannot identify matrices because
-        // several package definitions can share a sample project.
-        var matrices = new[] { "LatestMinors", "LatestSpecific" }
-                      .Select(strategy => new XUnitFileGenerator(Path.Combine(testDirectory, $"PackageVersions{strategy}.g.cs"), $"PackageVersions{strategy}").LoadExistingVersions())
-                      .ToArray();
+        var integrationsByPackage = exported.ToLookup(key => key.Package, key => key.Integration, StringComparer.OrdinalIgnoreCase);
+        var matrixIntegrations = new Dictionary<PackageVersionEntry, string?>();
         foreach (var definition in definitions)
         {
             if (GetMatrixExclusionReason(definition.IntegrationName) is { } reason)
             {
                 Logger.Debug("Excluding the {Matrix} matrix: {Reason}", definition.IntegrationName, reason);
+                matrixIntegrations.Add(definition, null);
                 continue;
             }
 
-            // Matrix names identify test data, not necessarily instrumentation integrations.
-            // Require an explicit association so packages shared by multiple integrations
-            // (for example Google.Protobuf under Protobuf and Grpc) cannot share coverage.
-            var key = Key(definition.NugetPackageSearchName, definition.TestedIntegrationName ?? string.Empty);
-            if (!exported.Contains(key))
+            var candidates = integrationsByPackage[definition.NugetPackageSearchName].ToArray();
+            if (candidates.Contains(definition.IntegrationName, StringComparer.Ordinal))
             {
-                throw new InvalidOperationException($"{definition.IntegrationName}/{definition.NugetPackageSearchName}: TestedIntegrationName must identify an exported package/integration pair in PackageVersionsGeneratorDefinitions.json.");
+                matrixIntegrations.Add(definition, definition.IntegrationName);
+            }
+            else if (candidates is [var integration])
+            {
+                matrixIntegrations.Add(definition, integration);
+            }
+            else
+            {
+                var names = candidates.Length == 0 ? "(none)" : string.Join(", ", candidates);
+                throw new InvalidOperationException($"{definition.IntegrationName}/{definition.NugetPackageSearchName}: could not identify an exported integration. Candidate integrations: {names}.");
+            }
+        }
+
+        return matrixIntegrations;
+    }
+
+    private static void AddMatrixCoverage(
+        Coverage coverage,
+        string testDirectory,
+        IReadOnlyDictionary<PackageVersionEntry, string?> matrixIntegrations,
+        TestEvidence evidence,
+        SamplePackages samples)
+    {
+        // Regular CI uses LatestSpecific.
+        const string matrixName = "PackageVersionsLatestSpecific";
+        var matrix = new XUnitFileGenerator(Path.Combine(testDirectory, $"{matrixName}.g.cs"), matrixName).LoadExistingVersions();
+        foreach (var (definition, integration) in matrixIntegrations)
+        {
+            if (integration is null)
+            {
+                continue;
             }
 
-            var rows = matrices.SelectMany(matrix => matrix.TryGetValue(definition.IntegrationName, out var frameworks)
-                                                         ? frameworks
-                                                         : throw new InvalidOperationException($"{definition.IntegrationName}: missing generated test matrix. Run GeneratePackageVersions."))
-                               .ToArray();
+            var key = Key(definition.NugetPackageSearchName, integration);
 
-            // Jobs that run every package version run the generated rows for their framework.
+            if (!matrix.TryGetValue(definition.IntegrationName, out var rows))
+            {
+                throw new InvalidOperationException($"{definition.IntegrationName}: missing generated test matrix. Run GeneratePackageVersions.");
+            }
+
+            // Jobs with TestAllPackageVersions use the selected rows for their framework.
             // The other jobs build the sample with its default $(ApiVersion) (DEFAULT_SAMPLES).
             foreach (var runs in evidence.GetMatrixRuns(definition.IntegrationName).GroupBy(r => r.Framework))
             {
                 if (runs.Any(r => r.Job.AllPackageVersions))
                 {
                     coverage.Tested(key, runs.Key).UnionWith(rows.Where(r => (string)r.Framework == runs.Key).SelectMany(r => r.Versions));
-                    continue;
                 }
 
-                foreach (var windows in runs.Select(r => r.Job.IsWindows).Distinct())
+                foreach (var windows in runs.Where(r => !r.Job.AllPackageVersions).Select(r => r.Job.IsWindows).Distinct())
                 {
                     coverage.AddDefault(key, runs.Key, samples.GetApiVersion(definition.SampleProjectName, runs.Key, windows));
                 }
@@ -149,7 +185,12 @@ internal static class SupportedVersionsGenerator
         }
     }
 
-    private static void AddTestClassCoverage(Coverage coverage, IEnumerable<Library> entries, PackageVersionEntry[] definitions, TestEvidence evidence, SamplePackages samples)
+    private static void AddTestClassCoverage(
+        Coverage coverage,
+        IEnumerable<Library> entries,
+        IReadOnlyDictionary<PackageVersionEntry, string?> matrixIntegrations,
+        TestEvidence evidence,
+        SamplePackages samples)
     {
         foreach (var entry in entries)
         {
@@ -161,8 +202,8 @@ internal static class SupportedVersionsGenerator
                 // of the integration's tests, on a runtime that provides it, is evidence. Its
                 // tested set stays empty.
                 var runs = testClasses.SelectMany(evidence.GetClassRuns)
-                                      .Concat(definitions.Where(d => d.TestedIntegrationName == entry.IntegrationName)
-                                                         .SelectMany(d => evidence.GetMatrixRuns(d.IntegrationName)));
+                                      .Concat(matrixIntegrations.Where(pair => pair.Value == entry.IntegrationName)
+                                                                .SelectMany(pair => evidence.GetMatrixRuns(pair.Key.IntegrationName)));
                 foreach (var framework in runs.Select(r => r.Framework).Distinct().Where(f => runtimes.HasFlag(GetRuntime(f).Runtime)))
                 {
                     coverage.Tested(key, framework);
@@ -177,7 +218,7 @@ internal static class SupportedVersionsGenerator
             {
                 var sample = evidence.GetSampleProject(testClass, samples.Exists)
                           ?? throw new InvalidOperationException($"{testClass}: no sample project found. Update the test classes in InstrumentationSupport.");
-                var usesApiVersion = definitions.Any(d => d.SampleProjectName == sample && string.Equals(d.NugetPackageSearchName, entry.LibraryName, StringComparison.OrdinalIgnoreCase));
+                var usesApiVersion = matrixIntegrations.Keys.Any(d => d.SampleProjectName == sample && string.Equals(d.NugetPackageSearchName, entry.LibraryName, StringComparison.OrdinalIgnoreCase));
                 foreach (var (framework, windows) in evidence.GetClassRuns(testClass).Where(r => r.Job.IsWindows || !IsWindowsOnly(entry.LibraryName))
                                                              .Select(r => (r.Framework, r.Job.IsWindows)).Distinct())
                 {
@@ -191,14 +232,14 @@ internal static class SupportedVersionsGenerator
 
     private static List<SupportedVersion> GetVersionGroups(Library entry, Dictionary<string, SortedSet<Version>> recorded)
     {
-        var groups = new List<SupportedVersion>();
+        var coverageByFramework = new Dictionary<string, (List<VersionRange> Ranges, SortedSet<Version> Tested)>();
         foreach (var rangeText in entry.Ranges)
         {
             var range = VersionRange.Parse(rangeText);
             var tested = entry.Runtimes is null
                              ? recorded.Select(f => KeyValuePair.Create(f.Key, new SortedSet<Version>(f.Value.Where(v => range.Satisfies(new NuGetVersion(v))))))
                                        .Where(f => f.Value.Count > 0).ToArray()
-                             : recorded.Where(f => IsProvidedInRange(entry.LibraryName, range, f.Key)).ToArray();
+                             : recorded.ToArray();
             if (tested.Length == 0)
             {
                 // The one-pipeline contract requires tested runtimes for every range and
@@ -207,30 +248,54 @@ internal static class SupportedVersionsGenerator
                 continue;
             }
 
-            // Share runtimes only when their complete package sets match. Unioning
-            // frameworks and versions independently would invent tested combinations.
-            groups.AddRange(tested.GroupBy(f => string.Join(",", f.Value)).OrderBy(g => g.Key, StringComparer.Ordinal).Select(group => new SupportedVersion(
-                rangeText,
-                group.First().Value.Select(v => v.ToString()).ToArray(),
-                group.Select(f => GetRuntime(f.Key))
-                     .GroupBy(r => r.Runtime == Runtimes.NetFramework ? ".NET Framework" : ".NET")
-                     .OrderBy(r => r.Key, StringComparer.Ordinal)
-                     .ToDictionary(r => r.Key, r => r.Select(v => v.Version).Distinct().OrderBy(v => v).Select(v => v.ToString()).ToArray()))));
+            foreach (var (framework, versions) in tested)
+            {
+                var (supportedRanges, testedVersions) = coverageByFramework.GetOrAdd(framework, static _ => (new List<VersionRange>(), new SortedSet<Version>()));
+                supportedRanges.Add(range);
+                testedVersions.UnionWith(versions);
+            }
         }
 
-        return groups;
+        // The portal stores one range per runtime. Group runtimes only when both
+        // their combined support range and their complete tested package sets match.
+        return coverageByFramework
+              .GroupBy(f => (Range: MergeRanges(f.Value.Ranges), Tested: string.Join(",", f.Value.Tested)))
+              .OrderBy(g => g.Key.Range, StringComparer.Ordinal)
+              .ThenBy(g => g.Key.Tested, StringComparer.Ordinal)
+              .Select(group => new SupportedVersion(
+                  group.Key.Range,
+                  group.First().Value.Tested.Select(v => v.ToString()).ToArray(),
+                  group.Select(f => GetRuntime(f.Key))
+                       .GroupBy(r => r.Runtime == Runtimes.NetFramework ? ".NET Framework" : ".NET")
+                       .OrderBy(r => r.Key, StringComparer.Ordinal)
+                       .ToDictionary(r => r.Key, r => r.Select(v => v.Version).Distinct().OrderBy(v => v).Select(v => v.ToString()).ToArray())))
+              .ToList();
     }
 
-    /// <summary>
-    /// Checks that the attribute range includes a runtime-provided assembly's version on a
-    /// runtime, where that version is known.
-    /// </summary>
-    private static bool IsProvidedInRange(string assembly, VersionRange range, string framework)
+    private static string MergeRanges(List<VersionRange> ranges)
     {
-        var (runtime, version) = GetRuntime(framework);
-        return runtime != Runtimes.Net
-            || GetRuntimeAssemblyVersion(assembly, version) is not { } assemblyVersion
-            || range.Satisfies(new NuGetVersion(assemblyVersion));
+        var merged = new List<VersionRange>();
+        foreach (var range in ranges.OrderBy(r => r.MinVersion).ThenByDescending(r => r.IsMinInclusive))
+        {
+            if (merged.Count == 0)
+            {
+                merged.Add(range);
+                continue;
+            }
+
+            var previous = merged[^1];
+            if (previous.MaxVersion is { } maximum && range.MinVersion is { } minimum
+             && (minimum > maximum || (minimum == maximum && !previous.IsMaxInclusive && !range.IsMinInclusive)))
+            {
+                merged.Add(range);
+            }
+            else
+            {
+                merged[^1] = VersionRange.Combine([previous, range]);
+            }
+        }
+
+        return string.Join(" || ", merged.Select(r => $"{(r.IsMinInclusive ? '[' : '(')}{r.MinVersion?.ToNormalizedString()},{r.MaxVersion?.ToNormalizedString()}{(r.IsMaxInclusive ? ']' : ')')}"));
     }
 
     private static (string Package, string Integration) Key(string package, string integration) => (package.ToUpperInvariant(), integration);
