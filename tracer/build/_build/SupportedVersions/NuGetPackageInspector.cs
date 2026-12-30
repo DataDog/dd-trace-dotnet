@@ -20,7 +20,6 @@ using Honeypot;
 using NuGet.Common;
 using NuGet.Packaging;
 using NuGet.Packaging.Core;
-using NuGet.Protocol;
 using NuGet.Protocol.Core.Types;
 using NuGet.Versioning;
 using Logger = Serilog.Log;
@@ -29,7 +28,6 @@ namespace SupportedVersions;
 
 internal static class NuGetPackageInspector
 {
-    private static readonly SourceRepository PackageRepository = Repository.Factory.GetCoreV3("https://api.nuget.org/v3/index.json");
     private static readonly ConcurrentDictionary<string, Task<NuGetVersion[]>> AvailableVersions = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Task<PackageContents>> PackageCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Task<Version[]>> AssemblyVersionCache = new(StringComparer.OrdinalIgnoreCase);
@@ -145,7 +143,7 @@ internal static class NuGetPackageInspector
 
         // Some existing mappings name a wrapper package, e.g. HotChocolate.AspNetCore.
         // Resolve its instrumented dependencies using NuGet's lowest applicable version.
-        var resource = await PackageRepository.GetResourceAsync<FindPackageByIdResource>();
+        var resource = await NuGetPackageHelper.PackageRepository.GetResourceAsync<FindPackageByIdResource>();
         using var cache = new SourceCacheContext();
         var providers = InstrumentationSupport.GetPackages(assemblyName);
         var prefix = assemblyName.Split('.')[0];
@@ -175,7 +173,7 @@ internal static class NuGetPackageInspector
 
     private static async Task<PackageContents> ReadPackage(string packageName, NuGetVersion version)
     {
-        var resource = await PackageRepository.GetResourceAsync<FindPackageByIdResource>();
+        var resource = await NuGetPackageHelper.PackageRepository.GetResourceAsync<FindPackageByIdResource>();
         // Published package contents are immutable; refresh version lists normally
         // while reusing the downloaded contents of each specific release.
         using var cache = new SourceCacheContext { MaxAge = DateTimeOffset.MinValue };
