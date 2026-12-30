@@ -10,11 +10,12 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Threading;
 using System.Threading.Tasks;
 using GeneratePackageVersions;
 using Honeypot;
-using Mono.Cecil;
 using NuGet.Common;
 using NuGet.Packaging;
 using NuGet.Packaging.Core;
@@ -177,7 +178,15 @@ internal static class NuGetPackageInspector
         // Published package contents are immutable; refresh version lists normally
         // while reusing the downloaded contents of each specific release.
         using var cache = new SourceCacheContext { MaxAge = DateTimeOffset.MinValue };
-        using var stream = new MemoryStream();
+        // Package archives can be large. Keep the download off the managed heap
+        // and delete the temporary file when inspection finishes or fails.
+        using var stream = new FileStream(
+            Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()),
+            FileMode.CreateNew,
+            FileAccess.ReadWrite,
+            FileShare.None,
+            bufferSize: 4096,
+            FileOptions.DeleteOnClose);
         if (!await resource.CopyNupkgToStreamAsync(packageName, version, stream, cache, NullLogger.Instance, CancellationToken.None))
         {
             // The download looks the release up in the package's version index, which
@@ -185,6 +194,7 @@ internal static class NuGetPackageInspector
             // index was cached are missing from it, so retry with a refreshed index.
             using var refreshed = cache.WithRefreshCacheTrue();
             stream.SetLength(0);
+            stream.Position = 0;
             if (!await resource.CopyNupkgToStreamAsync(packageName, version, stream, refreshed, NullLogger.Instance, CancellationToken.None))
             {
                 throw new InvalidOperationException($"Could not download {packageName} {version} to inspect its assemblies.");
@@ -199,13 +209,15 @@ internal static class NuGetPackageInspector
             var name = Path.GetFileNameWithoutExtension(file);
             if (IntegrationMap.NugetPackages.ContainsKey(name))
             {
-                // Cecil needs a seekable stream.
+                // Read only assembly metadata: parsing debug headers can allocate large
+                // buffers even though the support inventory only needs the version.
                 using var content = archive.GetStream(file);
                 using var buffer = new MemoryStream();
                 await content.CopyToAsync(buffer);
                 buffer.Position = 0;
-                using var assembly = AssemblyDefinition.ReadAssembly(buffer);
-                assemblies.Add((name, new Version(assembly.Name.Version.Major, assembly.Name.Version.Minor, assembly.Name.Version.Build)));
+                using var assembly = new PEReader(buffer, PEStreamOptions.PrefetchMetadata | PEStreamOptions.LeaveOpen);
+                var assemblyVersion = assembly.GetMetadataReader().GetAssemblyDefinition().Version;
+                assemblies.Add((name, new Version(assemblyVersion.Major, assemblyVersion.Minor, assemblyVersion.Build)));
             }
         }
 
