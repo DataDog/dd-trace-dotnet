@@ -21,6 +21,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Primitives;
 #endif
 using Moq;
 using Xunit;
@@ -30,6 +31,10 @@ namespace Datadog.Trace.Security.Unit.Tests
 {
     public class SecurityCoordinatorTests : WafLibraryRequiredTest
     {
+#if NETCOREAPP
+        private const string CfRayTag = "http.request.headers.cf-ray";
+
+#endif
         [Fact]
         public void DefaultBehavior()
         {
@@ -113,7 +118,7 @@ namespace Datadog.Trace.Security.Unit.Tests
             var rootTestScope = (Scope)tracer.StartActive("test.trace");
 
             var contextMoq = new Mock<HttpContext>();
-            contextMoq.Setup(x => x.Items).Throws(new NullReferenceException("Test exception"));
+            contextMoq.Setup(x => x.Request).Throws(new NullReferenceException("Test exception"));
             var context = contextMoq.Object;
             CoreHttpContextStore.Instance.Set(context);
 
@@ -173,6 +178,49 @@ namespace Datadog.Trace.Security.Unit.Tests
             var result = securityCoordinator.RunWaf(new Dictionary<string, object> { { AddressesConstants.RequestMethod, "GET" } }, runWithEphemeral: true, raspAddress: AddressesConstants.DBStatement);
             result.Should().NotBeNull();
         }
+
+        [Fact]
+        public void GivenTwoHttpContextsOnTheSameTrace_WhenOneIsBlocked_ThenBothAre()
+        {
+            using var security = new AppSec.Security();
+            var span = CreateSpan();
+            var first = Get(security, span, new Mock<HttpContext>().Object);
+            var second = Get(security, span, new Mock<HttpContext>().Object);
+            var result = new Mock<IResult>();
+            result.SetupGet(x => x.ShouldBlock).Returns(true);
+            second.IsBlocked.Should().BeFalse();
+
+            first.MarkBlockAndReport(result.Object, blocked: false);
+
+            first.IsBlocked.Should().BeTrue();
+            second.IsBlocked.Should().BeTrue();
+        }
+
+        [Fact]
+        public void GivenExternalWafHeadersAlreadyReported_WhenReportingAgain_ThenTheTagIsNotOverwritten()
+        {
+            using var security = new AppSec.Security();
+            var span = CreateSpan();
+
+            Get(security, span, CreateContextWithCfRay("first")).Reporter.TryReport(new Mock<IResult>().Object, blocked: false);
+            Get(security, span, CreateContextWithCfRay("second")).Reporter.TryReport(new Mock<IResult>().Object, blocked: false);
+
+            span.GetTag(CfRayTag).Should().Be("first");
+        }
+
+        [Fact]
+        public void GivenUnreadableRequestHeaders_WhenReportingAgain_ThenExternalWafHeadersAreStillReported()
+        {
+            using var security = new AppSec.Security();
+            var span = CreateSpan();
+            var disposedContext = new Mock<HttpContext>();
+            disposedContext.Setup(x => x.Request).Throws(new ObjectDisposedException(nameof(HttpContext)));
+
+            Get(security, span, disposedContext.Object).Reporter.TryReport(new Mock<IResult>().Object, blocked: false);
+            Get(security, span, CreateContextWithCfRay("first")).Reporter.TryReport(new Mock<IResult>().Object, blocked: false);
+
+            span.GetTag(CfRayTag).Should().Be("first");
+        }
 #endif
 
 #if NETFRAMEWORK
@@ -214,6 +262,23 @@ namespace Datadog.Trace.Security.Unit.Tests
 #endif
 
 #if NETCOREAPP
+        private static Span CreateSpan()
+        {
+            var traceContext = new TraceContext(new EmptyDatadogTracer());
+            var spanContext = new SpanContext(parent: null, traceContext, serviceName: "My Service Name", traceId: (TraceId)100, spanId: 200);
+            return new Span(spanContext, DateTimeOffset.Now);
+        }
+
+        private static HttpContext CreateContextWithCfRay(string value)
+        {
+            StringValues headerValue = value;
+            var headers = new Mock<IHeaderDictionary>();
+            headers.Setup(x => x.TryGetValue("CF-ray", out headerValue)).Returns(true);
+            var context = new Mock<HttpContext>();
+            context.Setup(x => x.Request.Headers).Returns(headers.Object);
+            return context.Object;
+        }
+
         private sealed class UnreadableHeaders : IEnumerable<KeyValuePair<string, string>>
         {
             public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => throw new InvalidOperationException("Collection was modified");

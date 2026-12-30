@@ -9,8 +9,6 @@ namespace Datadog.Trace.AppSec;
 
 internal sealed record BlockingAction
 {
-    public const string BlockDefaultActionName = "block";
-
     public const string BlockRequestType = "block_request";
 
     public const string RedirectRequestType = "redirect_request";

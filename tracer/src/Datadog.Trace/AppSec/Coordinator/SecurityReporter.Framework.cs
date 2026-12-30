@@ -52,12 +52,11 @@ internal partial class SecurityReporter
 
     internal Action<int?, bool> MakeReportingFunction(IResult result)
     {
-        var appSecRequestContext = AppSecRequestContext;
         return (status, blocked) =>
         {
             if (result.ShouldBlock)
             {
-                appSecRequestContext.MarkBlocked();
+                _appSecRequestContext.MarkBlocked();
             }
 
             TryReport(result, blocked, status);

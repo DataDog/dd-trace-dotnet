@@ -44,8 +44,7 @@ internal static class SecurityCoordinatorHelpers
         {
             if (security.AppsecEnabled && CoreHttpContextStore.Instance.Get() is { } httpContext)
             {
-                var transport = new SecurityCoordinator.HttpTransport(httpContext);
-                var securityCoordinator = SecurityCoordinator.Get(security, span, transport);
+                var securityCoordinator = SecurityCoordinator.Get(security, span, httpContext);
 
                 if (!securityCoordinator.IsBlocked)
                 {
@@ -131,8 +130,7 @@ internal static class SecurityCoordinatorHelpers
     {
         if (security.AppsecEnabled)
         {
-            var transport = new SecurityCoordinator.HttpTransport(context);
-            var securityCoordinator = SecurityCoordinator.Get(security, span, transport);
+            var securityCoordinator = SecurityCoordinator.Get(security, span, context);
 
             if (!securityCoordinator.IsBlocked)
             {
@@ -164,8 +162,7 @@ internal static class SecurityCoordinatorHelpers
     {
         if (security.AppsecEnabled && actionPathParams != null)
         {
-            var transport = new SecurityCoordinator.HttpTransport(context);
-            var securityCoordinator = SecurityCoordinator.Get(security, span, transport);
+            var securityCoordinator = SecurityCoordinator.Get(security, span, context);
 
             if (!securityCoordinator.IsBlocked)
             {
@@ -198,8 +195,7 @@ internal static class SecurityCoordinatorHelpers
             return null;
         }
 
-        var transport = new SecurityCoordinator.HttpTransport(context);
-        var securityCoordinator = SecurityCoordinator.Get(security, span, transport);
+        var securityCoordinator = SecurityCoordinator.Get(security, span, context);
 
         if (!securityCoordinator.IsBlocked)
         {

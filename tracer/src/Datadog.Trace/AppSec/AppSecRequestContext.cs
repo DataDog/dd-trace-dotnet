@@ -226,9 +226,10 @@ internal partial class AppSecRequestContext
 
     private IContext? _context;
 
+    // also true when the block failed, so that later WAF runs don't try to block again
     internal bool IsBlocked { get; private set; }
 
-    internal bool IsReportedExternalWafsRequestHeaders { get; private set; }
+    internal bool ExternalWafsRequestHeadersReported { get; private set; }
 
     internal static AppSecRequestContext CreateWithDisposedAdditiveContext()
         => new() { _isAdditiveContextDisposed = true };
@@ -238,9 +239,9 @@ internal partial class AppSecRequestContext
         IsBlocked = true;
     }
 
-    internal void MarkReportedExternalWafsRequestHeaders()
+    internal void MarkExternalWafsRequestHeadersReported()
     {
-        IsReportedExternalWafsRequestHeaders = true;
+        ExternalWafsRequestHeadersReported = true;
     }
 
     /// <summary>
