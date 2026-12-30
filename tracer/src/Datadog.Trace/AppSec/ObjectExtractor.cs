@@ -469,7 +469,28 @@ namespace Datadog.Trace.AppSec
             return null;
         }
 
+        // Extraction can run customer code, such as a lazy sequence: a value that throws must not lose the rest of the body
         private static object? ExtractType(
+            Type itemType,
+            object value,
+            int depth,
+            HashSet<object> visited,
+            ConcurrentDictionary<Type, MemberExtractor?[]> extractorCache,
+            Func<Type, MemberExtractor?[]> createExtractors,
+            bool useSimpleDictionaryFormat)
+        {
+            try
+            {
+                return ExtractTypeUnguarded(itemType, value, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Error extracting a value of type {Type}", itemType);
+                return null;
+            }
+        }
+
+        private static object? ExtractTypeUnguarded(
             Type itemType,
             object value,
             int depth,
