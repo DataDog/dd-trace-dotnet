@@ -224,27 +224,23 @@ internal partial class AppSecRequestContext
 
     private int _responseScanned;
 
-    private bool _isBlocked;
-
-    private bool _reportedExternalWafsRequestHeaders;
-
     private IContext? _context;
 
-    internal bool IsBlocked => _isBlocked;
+    internal bool IsBlocked { get; private set; }
 
-    internal bool IsReportedExternalWafsRequestHeaders => _reportedExternalWafsRequestHeaders;
+    internal bool IsReportedExternalWafsRequestHeaders { get; private set; }
 
     internal static AppSecRequestContext CreateWithDisposedAdditiveContext()
         => new() { _isAdditiveContextDisposed = true };
 
     internal void MarkBlocked()
     {
-        _isBlocked = true;
+        IsBlocked = true;
     }
 
     internal void MarkReportedExternalWafsRequestHeaders()
     {
-        _reportedExternalWafsRequestHeaders = true;
+        IsReportedExternalWafsRequestHeaders = true;
     }
 
     /// <summary>
