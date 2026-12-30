@@ -31,8 +31,8 @@ using FluentAssertions;
 #if NETCOREAPP
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Moq;
 #endif
+using Moq;
 using Xunit;
 
 namespace Datadog.Trace.Security.Unit.Tests;
@@ -163,12 +163,18 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
         body["Comment"].Should().Be("value");
     }
 
-    [Fact]
-    public void GivenABlockException_WhenExtracted_ThenExceptionIsRethrown()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivenABlockException_WhenExtracted_ThenExceptionIsRethrown(bool wrapped)
     {
-        var throwableProperty = Enumerable.Range(0, 1).Select<int, int>(_ => throw new BlockException(new Mock<IResult>().Object));
+        var blockException = new BlockException(new Mock<IResult>().Object);
+        Exception thrown = wrapped ? new InvalidOperationException("wrapper", blockException) : blockException;
+        var sequence = Enumerable.Range(0, 1).Select<int, int>(_ => throw thrown);
 
-        Assert.Throws<BlockException>(() => ObjectExtractor.Extract(throwableProperty));
+        var extract = () => ObjectExtractor.Extract(sequence);
+
+        extract.Should().Throw<Exception>().Which.Should().BeSameAs(thrown);
     }
 
     [SkippableTheory]

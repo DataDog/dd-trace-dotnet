@@ -483,7 +483,7 @@ namespace Datadog.Trace.AppSec
             {
                 return ExtractTypeUnguarded(itemType, value, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat);
             }
-            catch (Exception ex) when (ex is not BlockException)
+            catch (Exception ex) when (BlockException.GetBlockException(ex) is null)
             {
                 Log.Debug(ex, "Error extracting a value of type {Type}", itemType);
                 return null;
