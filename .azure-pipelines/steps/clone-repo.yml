@@ -38,14 +38,15 @@ steps:
       git config --get-all http.proxy
       git config http.version HTTP/1.1
 
-      # Attempt fetching and checking out
+      # Attempt fetching and checking out. GIT_LOW_SPEED_CONFIG aborts a crawling fetch so we retry it
+      # (see ultimate-pipeline.yml); it's passed per-command so it doesn't apply to later git calls in the job
       for attempt in $(seq 1 $MAX_ATTEMPTS)
       do
         echo "Attempt $attempt/$MAX_ATTEMPTS: Fetching and checking out: ${{ parameters.targetBranch }} and $prBranch"
-        git fetch --force --tags --prune --prune-tags --progress --no-recurse-submodules origin +refs/heads/${{ parameters.targetBranch }}:refs/remotes/origin/${{ parameters.targetBranch }} +refs/heads/$prBranch:refs/remotes/origin/$prBranch && git checkout --force $prBranch && break
+        git $(GIT_LOW_SPEED_CONFIG) fetch --force --tags --prune --prune-tags --progress --no-recurse-submodules origin +refs/heads/${{ parameters.targetBranch }}:refs/remotes/origin/${{ parameters.targetBranch }} +refs/heads/$prBranch:refs/remotes/origin/$prBranch && git checkout --force $prBranch && break
 
         if [ $attempt -lt $MAX_ATTEMPTS ]; then
-          echo "Fetch and checkout failed, retrying in $RETRY_INTERVAL seconds"
+          echo "Fetch and checkout failed (or was too slow), retrying in $RETRY_INTERVAL seconds"
           sleep $RETRY_INTERVAL
         else
           echo "All attempts to fetch and checkout failed"
@@ -114,19 +115,20 @@ steps:
       git config --get-all http.proxy
       git config http.version HTTP/1.1
 
-      # Attempt fetching and checking out
+      # Attempt fetching and checking out. GIT_LOW_SPEED_CONFIG aborts a crawling fetch so we retry it
+      # (see ultimate-pipeline.yml); it's passed per-command so it doesn't apply to later git calls in the job
       $retryInterval=$(GIT_RETRY_INTERVAL_SEC)
       $maxAttempts=$(GIT_RETRY_MAX_ATTEMPTS)
       for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         echo "Attempt $attempt/${maxAttempts}: Fetching and checking out: ${{ parameters.targetBranch }} and $prBranch"
-        git fetch --force --tags --prune --prune-tags --progress --no-recurse-submodules origin +refs/heads/${{ parameters.targetBranch }}:refs/remotes/origin/${{ parameters.targetBranch }} +refs/heads/${prBranch}:refs/remotes/origin/${prBranch}
+        git $(GIT_LOW_SPEED_CONFIG) fetch --force --tags --prune --prune-tags --progress --no-recurse-submodules origin +refs/heads/${{ parameters.targetBranch }}:refs/remotes/origin/${{ parameters.targetBranch }} +refs/heads/${prBranch}:refs/remotes/origin/${prBranch}
         if ($LASTEXITCODE -eq 0) {
           git checkout --force $prBranch
           if ($LASTEXITCODE -eq 0) { break }
         }
 
         if ($attempt -lt $maxAttempts) {
-          echo "Fetch and checkout failed, retrying in $retryInterval seconds"
+          echo "Fetch and checkout failed (or was too slow), retrying in $retryInterval seconds"
           Start-Sleep -Seconds $retryInterval
         } else {
           echo "All attempts to fetch and checkout failed"
@@ -176,7 +178,25 @@ steps:
     displayName: clean
     condition: and(succeeded(), eq(variables['Agent.OS'], 'Windows_NT'))
 
+  # The built-in checkout doesn't take git options, but it runs git as the agent user, so it picks up global config.
+  # Apply the same low-speed abort as the PR path (see ultimate-pipeline.yml), so the checkout's own retry can
+  # reconnect. It's removed again after checkout so it doesn't apply to later git calls in the job.
+  - script: |
+      git config --global http.lowSpeedLimit $(GIT_LOW_SPEED_LIMIT_BYTES)
+      git config --global http.lowSpeedTime $(GIT_LOW_SPEED_TIME_SEC)
+    displayName: Configure git low-speed abort
+
   # The built-in checkout retries the fetch itself, but only briefly; retry the whole step to ride out longer outages
   - checkout: self
     clean: true
     retryCountOnTaskFailure: 3
+
+  # --unset-all exits 5 if the key isn't set (e.g. the configure step was skipped), and cleanup mustn't fail the
+  # job, hence the exit 0. Don't use continueOnError instead: the resulting SucceededWithIssues job status makes
+  # download-artifact.yml run its second download attempt.
+  - script: |
+      git config --global --unset-all http.lowSpeedLimit
+      git config --global --unset-all http.lowSpeedTime
+      exit 0
+    displayName: Remove git low-speed abort
+    condition: always()
