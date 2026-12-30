@@ -3,6 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2022 Datadog, Inc.
 // </copyright>
 
+using System.Text;
 using System.Text.Json;
 
 namespace ReferenceChainModel;
@@ -12,19 +13,16 @@ namespace ReferenceChainModel;
 /// </summary>
 public static class ReferenceTreeLoader
 {
-    /// <summary>
-    /// Parse a reference tree from a JSON string.
-    /// </summary>
-    // The native profiler's MaxTreeDepth is 128, so the JSON can nest deeper than
-    // the System.Text.Json default of 64. Use 256 to leave headroom.
-    private static readonly JsonDocumentOptions JsonOptions = new() { MaxDepth = 256 };
+    // Each level adds an object and a child array. The last expanded level
+    // (128) still emits its children, plus the document and roots array.
+    private static readonly JsonDocumentOptions JsonOptions = new() { MaxDepth = 512, AllowDuplicateProperties = false };
 
     /// <summary>
     /// Parse a reference tree from a JSON string.
     /// </summary>
     public static ReferenceTree Load(string jsonContent)
     {
-        var doc = JsonDocument.Parse(jsonContent, JsonOptions);
+        using var doc = JsonDocument.Parse(jsonContent, JsonOptions);
         return ParseDocument(doc);
     }
 
@@ -34,20 +32,18 @@ public static class ReferenceTreeLoader
     /// </summary>
     public static ReferenceTree LoadFromFile(string path)
     {
-        var header = new byte[4];
-        using (var fs = File.OpenRead(path))
+        using var fs = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[4];
+        var length = fs.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+        fs.Position = 0;
+        if (header[..length].SequenceEqual("DDRT"u8))
         {
-            if (fs.Read(header, 0, 4) == 4
-                && header[0] == 'D' && header[1] == 'D'
-                && header[2] == 'R' && header[3] == 'T')
-            {
-                fs.Position = 0;
-                return ReferenceTreeBinaryLoader.Load(fs);
-            }
+            return ReferenceTreeBinaryLoader.Load(fs);
         }
 
-        var jsonContent = File.ReadAllText(path);
-        return Load(jsonContent);
+        // Accept the UTF-8 preamble without switching to a replacement decoder.
+        using var reader = new StreamReader(fs, new UTF8Encoding(true, true), detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        return Load(reader.ReadToEnd());
     }
 
     private static ReferenceTree ParseDocument(JsonDocument doc)
@@ -70,12 +66,14 @@ public static class ReferenceTreeLoader
 
         // Parse the roots array ("r")
         var roots = new List<ReferenceRootNode>();
-        if (root.TryGetProperty("r", out var rProp))
+        if (!root.TryGetProperty("r", out var rProp))
         {
-            foreach (var rootElement in rProp.EnumerateArray())
-            {
-                roots.Add(ParseRootNode(rootElement));
-            }
+            throw new InvalidDataException("Missing reference tree roots.");
+        }
+
+        foreach (var rootElement in rProp.EnumerateArray())
+        {
+            roots.Add(ParseRootNode(rootElement));
         }
 
         return new ReferenceTree(version, typeTable, roots);
@@ -84,8 +82,13 @@ public static class ReferenceTreeLoader
     private static ReferenceRootNode ParseRootNode(JsonElement element)
     {
         int typeIndex = element.TryGetProperty("t", out var tProp) ? tProp.GetInt32() : -1;
-        string categoryCode = element.TryGetProperty("c", out var cProp) ? (cProp.GetString() ?? "?") : "?";
-        long instanceCount = element.TryGetProperty("ic", out var icProp) ? icProp.GetInt64() : 0;
+        if (!element.TryGetProperty("c", out var cProp) || cProp.GetString() is not { } categoryCode ||
+            !element.TryGetProperty("ic", out var icProp))
+        {
+            throw new InvalidDataException("Missing root category or instance count.");
+        }
+
+        long instanceCount = icProp.GetInt64();
         long totalSize = element.TryGetProperty("ts", out var tsProp) ? tsProp.GetInt64() : 0;
         string? fieldName = element.TryGetProperty("fn", out var fnProp) ? fnProp.GetString() : null;
 

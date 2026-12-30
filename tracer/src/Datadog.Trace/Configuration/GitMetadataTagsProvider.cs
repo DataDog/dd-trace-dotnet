@@ -5,11 +5,14 @@
 
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Threading;
 using Datadog.Trace.Configuration.Telemetry;
 using Datadog.Trace.ContinuousProfiler;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Pdb;
+using Datadog.Trace.Serverless;
+using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Util;
 
@@ -24,10 +27,18 @@ internal sealed class GitMetadataTagsProvider : IGitMetadataTagsProvider
     private readonly string? _gitCommitSha;
     private readonly string? _gitRepositoryUrl;
     private readonly IScopeManager _scopeManager;
+    private readonly AzureInfo _azureInfo;
+    private readonly Func<Assembly?> _getEntryAssembly;
     private GitMetadata? _cachedGitTags;
     private int _tryCount;
 
     public GitMetadataTagsProvider(TracerSettings immutableTracerSettings, MutableSettings settings, IScopeManager scopeManager, ITelemetryController telemetry)
+        : this(immutableTracerSettings, settings, scopeManager, telemetry, AzureInfo.Instance, EntryAssemblyLocator.GetEntryAssembly)
+    {
+    }
+
+    [TestingAndPrivateOnly]
+    internal GitMetadataTagsProvider(TracerSettings immutableTracerSettings, MutableSettings settings, IScopeManager scopeManager, ITelemetryController telemetry, AzureInfo azureInfo, Func<Assembly?> getEntryAssembly)
     {
         _immutableTracerSettings = immutableTracerSettings;
         // These never change, even though they are exposed on MutableSettings, so we can safely grab them once here
@@ -35,6 +46,8 @@ internal sealed class GitMetadataTagsProvider : IGitMetadataTagsProvider
         _gitRepositoryUrl = settings.GitRepositoryUrl;
         _scopeManager = scopeManager;
         _telemetry = telemetry;
+        _azureInfo = azureInfo;
+        _getEntryAssembly = getEntryAssembly;
     }
 
     private IDatadogLogger Log { get; } = DatadogLogging.GetLoggerFor(typeof(GitMetadataTagsProvider));
@@ -150,7 +163,14 @@ internal sealed class GitMetadataTagsProvider : IGitMetadataTagsProvider
     /// <returns>False if the method was called too early and should be called again later. Otherwise, true.</returns>
     private bool TryGetGitTagsFromSourceLink([NotNullWhen(true)] out GitMetadata? result)
     {
-        if (EntryAssemblyLocator.GetEntryAssembly() is not { } assembly)
+        if (_azureInfo.IsIsolatedFunctionHostProcess)
+        {
+            Log.Debug("Skipping SourceLink extraction: running in an isolated Azure Functions host process, whose entry assembly is the Functions host, not the application.");
+            result = GitMetadata.Empty;
+            return true;
+        }
+
+        if (_getEntryAssembly() is not { } assembly)
         {
             // Cannot determine the entry assembly. This may mean this method was called too early.
             // Return false to indicate that we should try again later.

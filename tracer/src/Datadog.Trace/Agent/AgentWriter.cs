@@ -15,6 +15,7 @@ using Datadog.Trace.Configuration;
 using Datadog.Trace.DogStatsd;
 using Datadog.Trace.Logging;
 using Datadog.Trace.OpenTelemetry.Traces;
+using Datadog.Trace.Processors;
 using Datadog.Trace.SourceGenerators;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Telemetry.Metrics;
@@ -49,6 +50,8 @@ namespace Datadog.Trace.Agent
         private readonly IKeepRateCalculator _traceKeepRateCalculator;
 
         private readonly IStatsAggregator _statsAggregator;
+        private readonly NormalizerTraceProcessor _normalizerProcessor = new();
+        private readonly bool _alwaysProcessTrace;
 
         private readonly bool _apmTracingEnabled;
 
@@ -119,6 +122,8 @@ namespace Datadog.Trace.Agent
             _statsAggregator = statsAggregator ?? new NullStatsAggregator();
 
             _api = api;
+            var isOtlp = api.TracesEncoding is TracesEncoding.OtlpJson or TracesEncoding.OtlpProtobuf;
+            _alwaysProcessTrace = apmTracingEnabled && isOtlp;
             _statsd = statsd;
             _batchInterval = batchInterval;
             _traceKeepRateCalculator = traceKeepRateCalculator;
@@ -143,10 +148,10 @@ namespace Datadog.Trace.Agent
             _statsd.SetRequired(StatsdConsumer.AgentWriter, initialTracerMetricsEnabled);
 
             _serializationTask = Task.Factory.StartNew(SerializeTracesLoop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            _serializationTask.ContinueWith(t => Log.Error(t.Exception, "Error in serialization task"), TaskContinuationOptions.OnlyOnFaulted);
+            _ = _serializationTask.ContinueWith(t => Log.Error(t.Exception, "Error in serialization task"), TaskContinuationOptions.OnlyOnFaulted);
 
             _flushTask = Task.Run(FlushBuffersTaskLoopAsync);
-            _flushTask.ContinueWith(t => Log.Error(t.Exception, "Error in flush task"), TaskContinuationOptions.OnlyOnFaulted);
+            _ = _flushTask.ContinueWith(t => Log.Error(t.Exception, "Error in flush task"), TaskContinuationOptions.OnlyOnFaulted);
         }
 
         private enum TraceDropReason
@@ -542,6 +547,19 @@ namespace Datadog.Trace.Agent
             }
         }
 
+        private SpanCollection NormalizeTrace(in SpanCollection trace)
+        {
+            try
+            {
+                return _normalizerProcessor.Process(in trace);
+            }
+            catch (Exception e)
+            {
+                Log.Error(e, "Error executing normalizer trace processor");
+                return trace;
+            }
+        }
+
         /// <summary>
         /// Serializes a trace chunk into the active buffer. Not thread safe: it mutates
         /// <see cref="_temporaryBuffer"/> and swaps <see cref="_activeBuffer"/>, so it must only
@@ -571,9 +589,13 @@ namespace Datadog.Trace.Agent
 
             int? chunkSamplingPriority = null;
             var chunk = spans;
-            if (CanComputeStats)
+            var canComputeStats = CanComputeStats;
+            if (canComputeStats || _alwaysProcessTrace)
             {
-                var keepState = _statsAggregator.ProcessTrace(ref chunk);
+                chunk = NormalizeTrace(in chunk);
+                var keepState = canComputeStats
+                                    ? _statsAggregator.ProcessTrace(ref chunk)
+                                    : SamplingHelpers.IsKeptBySamplingPriority(in chunk) ? TraceKeepState.AggregateAndExport : TraceKeepState.AggregateOnly;
 
                 // if the trace was _filtered_ then it should also be excluded from stats aggregation entirely
                 // and we can just stop before we go any further.
@@ -585,8 +607,10 @@ namespace Datadog.Trace.Agent
                     return;
                 }
 
-                // Trace wasn't filtered
-                _statsAggregator.AddRange(in chunk);
+                if (canComputeStats)
+                {
+                    _statsAggregator.AddRange(in chunk);
+                }
 
                 if (keepState == TraceKeepState.AggregateAndExport)
                 {
@@ -781,7 +805,7 @@ namespace Datadog.Trace.Agent
                         }
 
                         hasDequeuedTraces = true;
-                        SerializeTrace(item.Trace);
+                        SerializeTrace(in item.Trace);
                     }
                 }
                 catch (Exception ex)

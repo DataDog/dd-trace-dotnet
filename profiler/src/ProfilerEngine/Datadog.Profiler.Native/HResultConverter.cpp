@@ -11,6 +11,7 @@
 #include "corprof.h"
 // end
 
+const char* HResultConverter::hrCodeNameStr_CORPROF_E_FUNCTION_NOT_COMPILED = "CORPROF_E_FUNCTION_NOT_COMPILED";
 const char* HResultConverter::hrCodeNameStr_CORPROF_E_STACKSNAPSHOT_ABORTED = "CORPROF_E_STACKSNAPSHOT_ABORTED";
 const char* HResultConverter::hrCodeNameStr_CORPROF_E_STACKSNAPSHOT_INVALID_TGT_THREAD = "CORPROF_E_STACKSNAPSHOT_INVALID_TGT_THREAD";
 const char* HResultConverter::hrCodeNameStr_CORPROF_E_STACKSNAPSHOT_UNMANAGED_CTX = "CORPROF_E_STACKSNAPSHOT_UNMANAGED_CTX";
@@ -29,6 +30,9 @@ const char* HResultConverter::ToChars(HRESULT hr)
 {
     switch (hr)
     {
+        case CORPROF_E_FUNCTION_NOT_COMPILED:
+            return hrCodeNameStr_CORPROF_E_FUNCTION_NOT_COMPILED;
+
         case CORPROF_E_STACKSNAPSHOT_ABORTED:
             return hrCodeNameStr_CORPROF_E_STACKSNAPSHOT_ABORTED;
 

@@ -37,11 +37,13 @@ namespace Datadog.Trace.Pdb
         private const string Unknown = "UNKNOWN";
         private const string CompilerGeneratedAttribute = "System.Runtime.CompilerServices.CompilerGeneratedAttribute";
         private const string AsyncStateMachineAttribute = "System.Runtime.CompilerServices.AsyncStateMachineAttribute";
+        private const string IteratorStateMachineAttribute = "System.Runtime.CompilerServices.IteratorStateMachineAttribute";
+        private const string AsyncIteratorStateMachineAttribute = "System.Runtime.CompilerServices.AsyncIteratorStateMachineAttribute";
         private const int UnknownLocalLine = int.MaxValue;
-        private static readonly Guid SourceLink = new("CC110556-A091-4D38-9FEC-25AB9A351A6A");
-        private static readonly Guid EncLambdaAndClosureMap = new("A643004C-0240-496F-A783-30D64F4979DE");
-        private static readonly Guid EncLocalSlotMap = new("755F52A8-91C5-45BE-B4B8-209571E552BD");
-        private static readonly Guid StateMachineHoistedLocalScopes = new("6DA9A61E-F8C7-4874-BE62-68BC5630DF71");
+        private static readonly Guid SourceLink = new Guid(0xCC110556u, 0xA091, 0x4D38, 0x9F, 0xEC, 0x25, 0xAB, 0x9A, 0x35, 0x1A, 0x6A); // CC110556-A091-4D38-9FEC-25AB9A351A6A
+        private static readonly Guid EncLambdaAndClosureMap = new Guid(0xA643004Cu, 0x0240, 0x496F, 0xA7, 0x83, 0x30, 0xD6, 0x4F, 0x49, 0x79, 0xDE); // A643004C-0240-496F-A783-30D64F4979DE
+        private static readonly Guid EncLocalSlotMap = new Guid(0x755F52A8u, 0x91C5, 0x45BE, 0xB4, 0xB8, 0x20, 0x95, 0x71, 0xE5, 0x52, 0xBD); // 755F52A8-91C5-45BE-B4B8-209571E552BD
+        private static readonly Guid StateMachineHoistedLocalScopes = new Guid(0x6DA9A61Eu, 0xF8C7, 0x4874, 0xBE, 0x62, 0x68, 0xBC, 0x56, 0x30, 0xDF, 0x71); // 6DA9A61E-F8C7-4874-BE62-68BC5630DF71
         private static readonly IDatadogLogger Logger = DatadogLogging.GetLoggerFor<DatadogMetadataReader>();
         private readonly PEReader _peReader;
         private readonly MetadataReaderProvider? _pdbReaderProvider;
@@ -384,7 +386,7 @@ namespace Datadog.Trace.Pdb
                 MethodDebugInformation methodDebugInformation = PdbReader.GetMethodDebugInformation(methodDefHandle.ToDebugInformationHandle());
                 if (methodDebugInformation.SequencePointsBlob.IsNil && searchMoveNext)
                 {
-                    var moveNext = GetMoveNextMethod(methodDefHandle, methodDef);
+                    var moveNext = GetMoveNextMethod(methodDefHandle, methodDef, includeIteratorStateMachines: false);
                     if (moveNext.IsNil)
                     {
                         return null;
@@ -450,7 +452,7 @@ namespace Datadog.Trace.Pdb
                 MethodDebugInformation methodDebugInformation = PdbReader.GetMethodDebugInformation(methodDefHandle.ToDebugInformationHandle());
                 if (methodDebugInformation.SequencePointsBlob.IsNil && searchMoveNext)
                 {
-                    var moveNext = GetMoveNextMethod(methodDefHandle, methodDef);
+                    var moveNext = GetMoveNextMethod(methodDefHandle, methodDef, includeIteratorStateMachines: false);
                     if (moveNext.IsNil)
                     {
                         return null;
@@ -481,7 +483,23 @@ namespace Datadog.Trace.Pdb
             return null;
         }
 
-        private MethodDefinitionHandle GetMoveNextMethod(MethodDefinitionHandle methodDefHandle, MethodDefinition methodDef)
+        /// <summary>
+        /// Gets the MoveNext method of the state machine the compiler generated for an async, iterator or async iterator method.
+        /// </summary>
+        /// <param name="methodToken">The kickoff method token</param>
+        /// <returns>The MoveNext method handle, or a nil handle when the method is not a state machine kickoff method</returns>
+        internal MethodDefinitionHandle GetStateMachineMoveNextMethod(int methodToken)
+        {
+            var methodDefHandle = GetMethodDefHandle(methodToken);
+            if (methodDefHandle.IsNil)
+            {
+                return default;
+            }
+
+            return GetMoveNextMethod(methodDefHandle, GetMethodDef(methodDefHandle), includeIteratorStateMachines: true);
+        }
+
+        private MethodDefinitionHandle GetMoveNextMethod(MethodDefinitionHandle methodDefHandle, MethodDefinition methodDef, bool includeIteratorStateMachines)
         {
             if (methodDef.GetDeclaringType().IsNil)
             {
@@ -498,7 +516,9 @@ namespace Datadog.Trace.Pdb
                     continue;
                 }
 
-                if (GetAttributeName(attributeHandle) != AsyncStateMachineAttribute)
+                var attributeName = GetAttributeName(attributeHandle);
+                if (attributeName != AsyncStateMachineAttribute
+                 && (!includeIteratorStateMachines || (attributeName != IteratorStateMachineAttribute && attributeName != AsyncIteratorStateMachineAttribute)))
                 {
                     continue;
                 }
@@ -720,7 +740,7 @@ namespace Datadog.Trace.Pdb
 
             if (localsCount == 0 && searchMoveNext)
             {
-                var moveNext = GetMoveNextMethod(methodDefHandle, method);
+                var moveNext = GetMoveNextMethod(methodDefHandle, method, includeIteratorStateMachines: false);
                 if (!moveNext.IsNil)
                 {
                     return GetLocalVariableNames(MetadataTokens.GetToken(moveNext), false);
@@ -1015,7 +1035,7 @@ namespace Datadog.Trace.Pdb
 
                 if (localScopes.Count == 0 && searchMoveNext)
                 {
-                    var moveNext = GetMoveNextMethod(methodDefHandle, method);
+                    var moveNext = GetMoveNextMethod(methodDefHandle, method, includeIteratorStateMachines: false);
                     return GetLocalSymbols(MetadataTokens.GetToken(moveNext), sequencePoints, false);
                 }
             }
@@ -1075,7 +1095,7 @@ namespace Datadog.Trace.Pdb
             internal bool StateMachineHoistedLocal;
             internal int StateMachineKickoffMethodToken;
 
-            internal bool IsNil => LocalSlot == false && EncLambdaAndClosureMap == false && StateMachineHoistedLocal == false;
+            internal readonly bool IsNil => LocalSlot == false && EncLambdaAndClosureMap == false && StateMachineHoistedLocal == false;
         }
 
         internal record struct DatadogLocal

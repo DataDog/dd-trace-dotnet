@@ -106,7 +106,7 @@ bool SendRegistrationCommand(IpcClient* pClient, int pid, bool add)
     code = pClient->Read(&response, sizeof(response));
     if (code == NamedPipesCode::Success)
     {
-        bool success = (response.ResponseCode == (uint8_t)ResponseId::OK);
+        bool success = (response.CommandIdOrResponseCode == (uint8_t)ResponseId::OK);
         if (add)
         {
             if (success)

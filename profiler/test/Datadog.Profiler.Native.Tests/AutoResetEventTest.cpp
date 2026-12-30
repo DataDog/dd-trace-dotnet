@@ -17,7 +17,8 @@
 #define ASSERT_DURATION_GE(timeout, stmt) \
     ASSERT_FALSE(RunInThread([=] { stmt; })->WaitForCompletion(timeout));
 
-
+namespace
+{
 struct ThreadInfo
 {
 public:
@@ -97,6 +98,7 @@ std::shared_ptr<ThreadInfo> RunInThread(std::function<void()> callback)
     waitReady.wait();
     return result;
 }
+} // namespace
 
 TEST(AutoResetEventTest, EnsureWaitInstantlyReturnTrueIfInitialValueIsTrue)
 {

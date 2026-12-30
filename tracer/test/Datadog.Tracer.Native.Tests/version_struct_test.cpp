@@ -2,109 +2,70 @@
 
 #include "../../src/Datadog.Tracer.Native/integration.h"
 
+#include <ostream>
+#include <string>
+
+#ifndef INSTANTIATE_TEST_SUITE_P
+#define INSTANTIATE_TEST_SUITE_P INSTANTIATE_TEST_CASE_P
+#endif
+
 using namespace trace;
 
-TEST(VersionStructTest, Major2GreaterThanMajor1) {
-  const auto v1 = Version(1, 0, 0, 0);
-  const auto v2 = Version(2, 0, 0, 0);
-  ASSERT_TRUE(v2 > v1) << "Expected v2 to be greater than v1.";
-}
-
-TEST(VersionStructTest, Minor2GreaterThanMinor1) {
-  const auto v0_1 = Version(0, 1, 0, 0);
-  const auto v0_2 = Version(0, 2, 0, 0);
-  ASSERT_TRUE(v0_2 > v0_1) << "Expected v0_2 to be greater than v0_1.";
-}
-
-TEST(VersionStructTest, Build1GreaterThanBuild0) {
-  const auto v0_0_0 = Version(0, 0, 0, 0);
-  const auto v0_0_1 = Version(0, 0, 1, 0);
-  ASSERT_TRUE(v0_0_1 > v0_0_0) << "Expected v0_0_1 to be greater than v0_0_0.";
-}
-
-TEST(VersionStructTest, Major2GreaterThanOrEqualMajor1)
+namespace
 {
-    const auto v1 = Version(1, 0, 0, 0);
-    const auto v2 = Version(2, 0, 0, 0);
-    ASSERT_TRUE(v2 >= v1) << "Expected v2 to be greater than or equal to v1.";
-}
-
-TEST(VersionStructTest, Minor2GreaterThanOrEqualMinor1)
+struct VersionComparisonCase
 {
-    const auto v0_1 = Version(0, 1, 0, 0);
-    const auto v0_2 = Version(0, 2, 0, 0);
-    ASSERT_TRUE(v0_2 >= v0_1) << "Expected v0_2 to be greater than or equal to v0_1.";
-}
+    const char* name;
+    Version lhs;
+    Version rhs;
+    bool expected_eq;
+    bool expected_ne;
+    bool expected_lt;
+    bool expected_le;
+    bool expected_gt;
+    bool expected_ge;
+};
 
-TEST(VersionStructTest, Build1GreaterThanOrEqualBuild0)
+std::ostream& operator<<(std::ostream& os, const VersionComparisonCase& test_case)
 {
-    const auto v0_0_0 = Version(0, 0, 0, 0);
-    const auto v0_0_1 = Version(0, 0, 1, 0);
-    ASSERT_TRUE(v0_0_1 >= v0_0_0) << "Expected v0_0_1 to be greater than or equal to v0_0_0.";
+    return os << test_case.name << " (" << shared::ToString(test_case.lhs.str()) << " vs "
+              << shared::ToString(test_case.rhs.str()) << ")";
 }
 
-TEST(VersionStructTest, Major1LessThanMajor2) {
-  const auto v1 = Version(1, 0, 0, 0);
-  const auto v2 = Version(2, 0, 0, 0);
-  ASSERT_TRUE(v1 < v2) << "Expected v1 to be less than v2.";
-}
-
-TEST(VersionStructTest, Minor1LessThanMinor2) {
-  const auto v0_1 = Version(0, 1, 0, 0);
-  const auto v0_2 = Version(0, 2, 0, 0);
-  ASSERT_TRUE(v0_1 < v0_2) << "Expected v0_1 to be less than v0_2.";
-}
-
-TEST(VersionStructTest, Build0LessThanBuild1) {
-  const auto v0_0_0 = Version(0, 0, 0, 0);
-  const auto v0_0_1 = Version(0, 0, 1, 0);
-  ASSERT_TRUE(v0_0_0 < v0_0_1) << "Expected v0_0_0 to be less than v0_0_1.";
-}
-
-TEST(VersionStructTest, Major1LessThanOrEqualMajor2)
+class VersionComparisonTest : public ::testing::TestWithParam<VersionComparisonCase>
 {
-    const auto v1 = Version(1, 0, 0, 0);
-    const auto v2 = Version(2, 0, 0, 0);
-    ASSERT_TRUE(v1 <= v2) << "Expected v1 to be less than or equal to v2.";
-}
+};
+} // namespace
 
-TEST(VersionStructTest, Minor1LessThanOrEqualMinor2)
+TEST_P(VersionComparisonTest, ComparesVersions)
 {
-    const auto v0_1 = Version(0, 1, 0, 0);
-    const auto v0_2 = Version(0, 2, 0, 0);
-    ASSERT_TRUE(v0_1 <= v0_2) << "Expected v0_1 to be less than or equal to v0_2.";
+    const auto& param = GetParam();
+
+    EXPECT_EQ(param.expected_eq, param.lhs == param.rhs);
+    EXPECT_EQ(param.expected_ne, param.lhs != param.rhs);
+    EXPECT_EQ(param.expected_lt, param.lhs < param.rhs);
+    EXPECT_EQ(param.expected_le, param.lhs <= param.rhs);
+    EXPECT_EQ(param.expected_gt, param.lhs > param.rhs);
+    EXPECT_EQ(param.expected_ge, param.lhs >= param.rhs);
 }
 
-TEST(VersionStructTest, Build0LessThanOrEqualBuild1)
+INSTANTIATE_TEST_SUITE_P(
+    VersionStructTest,
+    VersionComparisonTest,
+    ::testing::Values(
+        VersionComparisonCase{"Major2VsMajor1", Version(2, 0, 0, 0), Version(1, 0, 0, 0), false, true, false, false, true, true},
+        VersionComparisonCase{"Major1VsMajor2", Version(1, 0, 0, 0), Version(2, 0, 0, 0), false, true, true, true, false, false},
+        VersionComparisonCase{"Minor2VsMinor1", Version(0, 2, 0, 0), Version(0, 1, 0, 0), false, true, false, false, true, true},
+        VersionComparisonCase{"Minor1VsMinor2", Version(0, 1, 0, 0), Version(0, 2, 0, 0), false, true, true, true, false, false},
+        VersionComparisonCase{"Build1VsBuild0", Version(0, 0, 1, 0), Version(0, 0, 0, 0), false, true, false, false, true, true},
+        VersionComparisonCase{"Build0VsBuild1", Version(0, 0, 0, 0), Version(0, 0, 1, 0), false, true, true, true, false, false},
+        VersionComparisonCase{"Revision5VsRevision4", Version(1, 2, 3, 5), Version(1, 2, 3, 4), false, true, false, true, false, true},
+        VersionComparisonCase{"Revision4VsRevision5", Version(1, 2, 3, 4), Version(1, 2, 3, 5), false, true, false, true, false, true},
+        VersionComparisonCase{"EqualVersions", Version(1, 2, 3, 4), Version(1, 2, 3, 4), true, false, false, true, false, true}),
+    [](const ::testing::TestParamInfo<VersionComparisonCase>& info) { return std::string(info.param.name); });
+
+TEST(VersionStructTest, ToString)
 {
-    const auto v0_0_0 = Version(0, 0, 0, 0);
-    const auto v0_0_1 = Version(0, 0, 1, 0);
-    ASSERT_TRUE(v0_0_0 <= v0_0_1) << "Expected v0_0_0 to be less than or equal to v0_0_1.";
-}
-
-TEST(VersionStructTest, RevisionDoesNotAffectComparison) {
-  const auto v1_2_3_4 = Version(1, 2, 3, 4);
-  const auto v1_2_3_5 = Version(1, 2, 3, 5);
-  ASSERT_FALSE(v1_2_3_5 > v1_2_3_4)
-      << "Expected v1_2_3_5 to not be greater than v1_2_3_4.";
-  ASSERT_FALSE(v1_2_3_4 < v1_2_3_5)
-      << "Expected v1_2_3_4 to not be less than v1_2_3_5.";
-}
-
-TEST(VersionStructTest, RevisionAffectsEquality)
-{
-    const auto v1_2_3_4 = Version(1, 2, 3, 4);
-    const auto v1_2_3_5 = Version(1, 2, 3, 5);
-    ASSERT_FALSE(v1_2_3_5 == v1_2_3_4) << "Expected v1_2_3_5 to not be equal to v1_2_3_4.";
-}
-
-TEST(VersionStructTest, Equality)
-{
-    const auto v1_2_3_4a = Version(1, 2, 3, 4);
-    const auto v1_2_3_4b = Version(1, 2, 3, 4);
-    ASSERT_TRUE(v1_2_3_4a == v1_2_3_4b) << "Expected v1_2_3_4 to be equal to v1_2_3_4.";
-    ASSERT_TRUE(v1_2_3_4a <= v1_2_3_4b) << "Expected v1_2_3_4 to be equal to v1_2_3_4.";
-    ASSERT_TRUE(v1_2_3_4a >= v1_2_3_4b) << "Expected v1_2_3_4 to be equal to v1_2_3_4.";
-    ASSERT_FALSE(v1_2_3_4a < v1_2_3_4b) << "Expected v1_2_3_4 to be equal to v1_2_3_4.";
-    ASSERT_FALSE(v1_2_3_4a > v1_2_3_4b) << "Expected v1_2_3_4 to be equal to v1_2_3_4.";
+    EXPECT_EQ(WStr("0.0.0.0"), Version().str());
+    EXPECT_EQ(WStr("1.2.3.4"), Version(1, 2, 3, 4).str());
 }

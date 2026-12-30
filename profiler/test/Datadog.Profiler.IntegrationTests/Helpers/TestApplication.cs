@@ -19,5 +19,7 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
         HttpRequest,
         FileAccess,
         WebsiteAspNet,
+        Computer01RuntimeAsync,
+        BuggyBitsRuntimeAsync,
     }
 }

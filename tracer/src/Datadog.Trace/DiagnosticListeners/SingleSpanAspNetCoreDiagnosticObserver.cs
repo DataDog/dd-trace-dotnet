@@ -9,6 +9,7 @@
 using System;
 using System.Reflection;
 using Datadog.Trace.AppSec;
+using Datadog.Trace.AppSec.ApiSec;
 using Datadog.Trace.AppSec.Coordinator;
 using Datadog.Trace.ClrProfiler.AutoInstrumentation.Http;
 using Datadog.Trace.Configuration;
@@ -288,6 +289,11 @@ namespace Datadog.Trace.DiagnosticListeners
                     }
 
                     tags.AspNetCoreRoute = normalizedRoute;
+
+                    if (NormalizedRouteBuilder.IsEnabledFor(_security))
+                    {
+                        rootSpan.SetTag(Tags.AppSecNormalizedRoute, AspNetCoreNormalizedRoute.FromRoutePattern(routeEndpoint.Value.RoutePattern, routeValues, request.PathBase.Value, httpContext.Request.Path.Value));
+                    }
                 }
 
                 // We check appsec enabled in here, but this avoids the method call if it's not needed

@@ -10,9 +10,16 @@
     <ProjectReference Include="../../src/Datadog.FeatureFlags.OpenFeature/Datadog.FeatureFlags.OpenFeature.csproj" />
     <ProjectReference Include="../../src/Datadog.Trace/Datadog.Trace.csproj" Aliases="Tracer" />
   </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net9.0'">
+    <!-- The provider builds against OpenFeature 2.3.0; net9.0 runs the same tests on a newer OpenFeature,
+         whose hook order and metadata pass-through the deferred exposure commit relies on. -->
+    <PackageReference Include="OpenFeature" Version="2.14.1" />
+  </ItemGroup>
   <ItemGroup>
     <!-- Link the canonical snapshot already used by FeatureFlagsEvaluatorTests; do not copy it. -->
     <EmbeddedResource Include="../Datadog.Trace.Tests/FeatureFlags/ffe-system-test-data/ufc-config.json" LogicalName="Fixtures.ufc-config.json" />
     <EmbeddedResource Include="../Datadog.Trace.Tests/FeatureFlags/ffe-system-test-data/evaluation-cases/*.json" LogicalName="Fixtures.evaluation-cases.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../Datadog.Trace.Tests/FeatureFlags/ffe-system-test-data/evaluation-suites/scale/ufc-config.json" LogicalName="Fixtures.scale.ufc-config.json" />
+    <EmbeddedResource Include="../Datadog.Trace.Tests/FeatureFlags/ffe-system-test-data/evaluation-suites/scale/cases/*.json" LogicalName="Fixtures.scale.cases.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

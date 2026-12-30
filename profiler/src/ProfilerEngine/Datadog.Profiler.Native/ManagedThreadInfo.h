@@ -48,7 +48,21 @@ enum class ContentionType {
 struct ManagedThreadInfo : public IThreadInfo
 {
 private:
-    ManagedThreadInfo(ThreadID clrThreadId, ICorProfilerInfo4* pCorProfilerInfo, DWORD osThreadId, HANDLE osThreadHandle, shared::WSTRING pThreadName);
+#if defined(_WINDOWS) && defined(BIT64)
+    class ThreadAPI
+    {
+    public:
+        virtual ~ThreadAPI() = default;
+        virtual DWORD Suspend(HANDLE thread) const = 0;
+        virtual DWORD Resume(HANDLE thread) const = 0;
+        virtual BOOL GetContext(HANDLE thread, CONTEXT* context) const = 0;
+    };
+
+    friend class MockWindowsThread;
+    static const ThreadAPI& GetDefaultThreadAPI();
+    ManagedThreadInfo(ThreadID clrThreadId, ICorProfilerInfo4* pCorProfilerInfo, const ThreadAPI& threadAPI);
+#endif
+
     static std::uint32_t GenerateProfilerThreadInfoId();
 
 public:
@@ -83,6 +97,11 @@ public:
                                   std::uint64_t* deadlockDetectionsInAggregationPeriodCount,
                                   std::uint64_t* usedDeadlockDetectionsAggregationPeriodIndex) const;
 
+#if defined(_WINDOWS) && defined(BIT64)
+    bool Suspend();
+    HRESULT Resume();
+#endif
+
     inline bool IsDestroyed();
     inline void SetThreadDestroyed();
     inline std::pair<uint64_t, shared::WSTRING> SetBlockingThread(uint64_t osThreadId, shared::WSTRING name);
@@ -102,6 +121,8 @@ public:
     inline int32_t SetTimerId(int32_t timerId);
     inline int32_t GetTimerId() const;
     inline bool CanBeInterrupted() const;
+    inline void DisableSignalProfiling();
+    inline bool IsSignalProfilingDisabled() const;
     inline void SetStackBounds(std::uintptr_t stackBase, std::uintptr_t stackEnd);
     inline std::pair<std::uintptr_t, std::uintptr_t> GetStackBounds() const;
 #endif
@@ -155,6 +176,12 @@ private:
     std::uint64_t _deadlockInPeriodCount;
     std::uint64_t _deadlockDetectionPeriod;
 
+#if defined(_WINDOWS) && defined(BIT64)
+    const ThreadAPI& _threadAPI;
+    // The handle used for the suspend increment we still need to release.
+    HANDLE _suspendedThreadHandle{nullptr};
+#endif
+
     bool _isThreadDestroyed;
 
     TraceContextTrackingInfo _traceContext;
@@ -172,6 +199,7 @@ private:
     // doing a syscalls.
     volatile int* _sharedMemoryArea;
     std::int32_t _timerId;
+    bool _isSignalProfilingDisabled{false};
     std::uintptr_t _stackBase = 0;
     std::uintptr_t _stackEnd = 0;
 #endif
@@ -407,7 +435,17 @@ inline bool ManagedThreadInfo::HasTraceContext() const
 
 inline bool ManagedThreadInfo::CanBeInterrupted() const
 {
-    return _sharedMemoryArea == nullptr;
+    return !_isSignalProfilingDisabled && (_sharedMemoryArea == nullptr);
+}
+
+inline void ManagedThreadInfo::DisableSignalProfiling()
+{
+    _isSignalProfilingDisabled = true;
+}
+
+inline bool ManagedThreadInfo::IsSignalProfilingDisabled() const
+{
+    return _isSignalProfilingDisabled;
 }
 
 // This method is called by the signal handler, when the thread has already been interrupted.

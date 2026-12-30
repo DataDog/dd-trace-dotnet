@@ -160,6 +160,10 @@ internal sealed partial class NullMetricsTelemetryCollector
     {
     }
 
+    public void RecordCountActivityCreated(Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityIdType tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityDefaultIdType tag2, Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityShape tag3, Datadog.Trace.Telemetry.Metrics.MetricTags.ActivityHandling tag4, int increment = 1)
+    {
+    }
+
     public void RecordCountDebuggerMemoryPressureTransitions(Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureState tag1, Datadog.Trace.Telemetry.Metrics.MetricTags.DebuggerMemoryPressureTrigger tag2, int increment = 1)
     {
     }
@@ -248,6 +252,18 @@ internal sealed partial class NullMetricsTelemetryCollector
     {
     }
 
+    public void RecordCountApiSecMissingRoute(Datadog.Trace.Telemetry.Metrics.MetricTags.ApiSecFramework tag, int increment = 1)
+    {
+    }
+
+    public void RecordCountApiSecRequestSchema(Datadog.Trace.Telemetry.Metrics.MetricTags.ApiSecFramework tag, int increment = 1)
+    {
+    }
+
+    public void RecordCountApiSecRequestNoSchema(Datadog.Trace.Telemetry.Metrics.MetricTags.ApiSecFramework tag, int increment = 1)
+    {
+    }
+
     public void RecordCountIastExecutedSources(Datadog.Trace.Telemetry.Metrics.MetricTags.IastSourceType tag, int increment = 1)
     {
     }
@@ -289,6 +305,14 @@ internal sealed partial class NullMetricsTelemetryCollector
     }
 
     public void RecordCountFlagEvaluationHookErrors(int increment = 1)
+    {
+    }
+
+    public void RecordCountFlagSelectionDropped(Datadog.Trace.Telemetry.Metrics.MetricTags.FlagSelectionDroppedReason tag, int increment = 1)
+    {
+    }
+
+    public void RecordCountFlagSelectionIgnored(Datadog.Trace.Telemetry.Metrics.MetricTags.FlagSelectionIgnoredReason tag, int increment = 1)
     {
     }
 }

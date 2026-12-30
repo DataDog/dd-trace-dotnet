@@ -31,7 +31,6 @@ public:
     void Stop();
 
 private:
-    IpcServer();
     IpcServer(std::shared_ptr<IIpcLogger> pLogger,
               const std::string& portName,
               INamedPipeHandler* pHandler,

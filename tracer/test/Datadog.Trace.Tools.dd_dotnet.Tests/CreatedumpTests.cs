@@ -18,7 +18,7 @@ public class CreatedumpTests
     [InlineData("10", true, 10, null, null, null, null)]
     public void ParseCommandLine(string commandLine, bool expectedResult, int expectedPid, int? expectedSignal, int? expectedSignalCode, int? expectedCrashThread, uint? expectedExceptionCode)
     {
-        var result = CreatedumpCommand.ParseArguments(commandLine.Split(' '), out var pid, out var signal, out var signalCode, out var crashThread, out var exceptionCode);
+        var result = CreatedumpCommand.ParseArguments(commandLine.Split(' '), out var pid, out var signal, out var signalCode, out _, out var crashThread, out var exceptionCode);
 
         result.Should().Be(expectedResult);
 
@@ -39,13 +39,28 @@ public class CreatedumpTests
         var currentPid = Process.GetCurrentProcess().Id;
         var commandLine = $"999999 999998 {currentPid} 999997";
 
-        var result = CreatedumpCommand.ParseArguments(commandLine.Split(' '), out var pid, out var signal, out var signalCode, out var crashThread, out var exceptionCode);
+        var result = CreatedumpCommand.ParseArguments(commandLine.Split(' '), out var pid, out var signal, out var signalCode, out var signalAddress, out var crashThread, out var exceptionCode);
 
         result.Should().Be(true);
         pid.Should().Be(currentPid);
         signal.Should().BeNull();
         signalCode.Should().BeNull();
+        signalAddress.Should().BeNull();
         crashThread.Should().BeNull();
         exceptionCode.Should().BeNull();
+    }
+
+    [SkippableTheory]
+    [InlineData("--signal 11 --code 1 --address 4660 10", 0x1234UL)]
+    [InlineData("--signal 11 --code 1 --address -4096 10", 0xFFFFFFFFFFFFF000UL)] // The CLR prints si_addr as a signed integer
+    [InlineData("--signal 11 --code 1 10", null)] // Not passed before .NET 6.0.16 and 7.0.5
+    [InlineData("--signal 11 --code 1 --address invalid 10", null)]
+    public void ParseSignalAddress(string commandLine, ulong? expectedAddress)
+    {
+        var result = CreatedumpCommand.ParseArguments(commandLine.Split(' '), out var pid, out _, out _, out var signalAddress, out _, out _);
+
+        result.Should().BeTrue();
+        pid.Should().Be(10);
+        signalAddress.Should().Be(expectedAddress);
     }
 }

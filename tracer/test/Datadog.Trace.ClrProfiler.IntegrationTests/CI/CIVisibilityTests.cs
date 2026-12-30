@@ -102,6 +102,10 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.CI
         [InlineData(@"C:\path\to\repo", "repo")]
         [InlineData("", "")]
         [InlineData("%^&*", "")]
+        [InlineData("https://github.com/org/My_Repo-1.0.git", "My_Repo-1.0")]
+        [InlineData("https://host/path:repo", "repo")]
+        [InlineData("https://github.com/org/repo.git\n", "repo")] // trailing whitespace is ignored
+        [InlineData("https://github.com/org/repo/ \r\n", "repo")]
         public void GetServiceNameFromRepository(string repository, string serviceName)
         {
             Assert.Equal(serviceName, TracerManagement.GetServiceNameFromRepository(repository));

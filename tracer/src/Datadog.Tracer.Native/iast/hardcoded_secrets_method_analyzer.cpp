@@ -3,9 +3,26 @@
 #include "iast_util.h"
 #include "method_info.h"
 #include "module_info.h"
+#include <iterator>
 
 namespace iast
 {
+namespace
+{
+// Logging allocates and can throw again under memory exhaustion; nothing may escape the JIT callback
+template <typename... Args>
+void SafeLogError(const Args&... args) noexcept
+{
+    try
+    {
+        trace::Logger::Error(args...);
+    }
+    catch (...)
+    {
+    }
+}
+} // namespace
+
 HardcodedSecretsMethodAnalyzer* HardcodedSecretsMethodAnalyzer::Instance = nullptr;
 
 HardcodedSecretsMethodAnalyzer::HardcodedSecretsMethodAnalyzer()
@@ -19,47 +36,78 @@ HardcodedSecretsMethodAnalyzer::~HardcodedSecretsMethodAnalyzer()
 
 bool HardcodedSecretsMethodAnalyzer::ProcessMethod(MethodInfo* method)
 {
-    std::vector<UserString> userStrings;
-    ILRewriter* rewriter;
-    HRESULT hr = method->GetILRewriter(&rewriter);
-    if (SUCCEEDED(hr))
+    if (IsFull())
     {
-        shared::WSTRING methodName;
-        auto module = method->GetModuleInfo();
-        bool written = false;
-        for (ILInstr* pInstr = rewriter->GetILList()->m_pNext; pInstr != rewriter->GetILList();
-             pInstr = pInstr->m_pNext)
-        {
-            if (pInstr->m_opcode == CEE_LDSTR)
-            {
-                // Retrieve String
-                auto userString = module->GetUserString(pInstr->m_Arg32);
-                if (userString.size() < 10)
-                {
-                    continue;
-                }
-                if (methodName.size() == 0)
-                {
-                    methodName = method->GetFullName();
-                }
-                UserString str = {methodName, userString};
-                userStrings.push_back(str);
-            }
-        }
-        hr = method->CommitILRewriter(true);
+        return false;
     }
 
-    if (userStrings.size() > 0)
+    try
     {
-        CSGUARD(_cs);
-        _userStrings.reserve(_userStrings.size() + userStrings.size());
-        for (auto userString : userStrings)
+        std::vector<UserString> userStrings;
+        ILRewriter* rewriter;
+        HRESULT hr = method->GetILRewriter(&rewriter);
+        if (SUCCEEDED(hr))
         {
-            _userStrings.push_back(userString);
+            shared::WSTRING methodName;
+            auto module = method->GetModuleInfo();
+            for (ILInstr* pInstr = rewriter->GetILList()->m_pNext; pInstr != rewriter->GetILList();
+                 pInstr = pInstr->m_pNext)
+            {
+                if (pInstr->m_opcode == CEE_LDSTR)
+                {
+                    // Retrieve String
+                    auto userString = module->GetUserString(pInstr->m_Arg32);
+                    if (userString.size() < 10)
+                    {
+                        continue;
+                    }
+                    if (methodName.size() == 0)
+                    {
+                        methodName = method->GetFullName();
+                    }
+                    userStrings.push_back({methodName, std::move(userString)});
+                }
+            }
+            hr = method->CommitILRewriter(true);
         }
+
+        AddUserStrings(std::move(userStrings));
+    }
+    catch (const std::exception& e)
+    {
+        method->CommitILRewriter(true);
+        SafeLogError("HardcodedSecretsMethodAnalyzer::ProcessMethod -> Exception: ", e.what());
+    }
+    catch (...)
+    {
+        method->CommitILRewriter(true);
+        SafeLogError("HardcodedSecretsMethodAnalyzer::ProcessMethod -> Unknown exception");
     }
 
     return false;
+}
+
+void HardcodedSecretsMethodAnalyzer::AddUserStrings(std::vector<UserString>&& userStrings)
+{
+    if (userStrings.empty())
+    {
+        return;
+    }
+
+    CSGUARD(_cs);
+    size_t available = _userStrings.size() < MaxPendingUserStrings ? MaxPendingUserStrings - _userStrings.size() : 0;
+    size_t count = userStrings.size() < available ? userStrings.size() : available;
+    _userStrings.insert(_userStrings.end(), std::make_move_iterator(userStrings.begin()),
+                        std::make_move_iterator(userStrings.begin() + count));
+    bool isFull = _userStrings.size() >= MaxPendingUserStrings;
+    _isFull.store(isFull, std::memory_order_relaxed);
+
+    if (isFull && !_maxPendingUserStringsReached)
+    {
+        _maxPendingUserStringsReached = true;
+        trace::Logger::Warn("HardcodedSecretsMethodAnalyzer -> Pending user strings limit reached (",
+                            MaxPendingUserStrings, "). New strings will be discarded until they are consumed.");
+    }
 }
 
 int HardcodedSecretsMethodAnalyzer::GetUserStrings(int arrSize, UserStringInterop* arr)
@@ -77,6 +125,7 @@ int HardcodedSecretsMethodAnalyzer::GetUserStrings(int arrSize, UserStringIntero
         arr[x].value = str->value.c_str();
         x++;
     }
+    _isFull.store(_userStrings.size() >= MaxPendingUserStrings, std::memory_order_relaxed);
 
     return x;
 }

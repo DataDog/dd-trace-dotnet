@@ -24,16 +24,7 @@
     <ClCompile Include="HResultConverterTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
-    <ClCompile Include="IMetricsSenderFactoryTest.cpp">
-      <Filter>Tests</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native\DogstatsdService.cpp">
-      <Filter>Referenced from: Datadog.Profiler.Native</Filter>
-    </ClCompile>
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native\HResultConverter.cpp">
-      <Filter>Referenced from: Datadog.Profiler.Native</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native\IMetricsSenderFactory.cpp">
       <Filter>Referenced from: Datadog.Profiler.Native</Filter>
     </ClCompile>
     <ClCompile Include="ProfilerMockedInterface.cpp">
@@ -60,6 +51,9 @@
       <Filter>Helpers</Filter>
     </ClCompile>
     <ClCompile Include="LogTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="CorProfilerArrayTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
     <ClCompile Include="ManagedCodeCacheTest.cpp">
@@ -93,6 +87,9 @@
       <Filter>Helpers</Filter>
     </ClCompile>
     <ClCompile Include="AdaptiveSamplerTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="AllocationsProviderTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
     <ClCompile Include="OpSysToolsTest.cpp">
@@ -137,6 +134,18 @@
     <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\WindowsThreadInfo.cpp">
       <Filter>External Sources</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\WindowsThreadsCpuManager.cpp">
+      <Filter>External Sources</Filter>
+    </ClCompile>
+    <ClCompile Include="FrameStoreTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="StackSamplerLoopManagerTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="StackSamplerLoopTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="EnabledProfilersTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
@@ -147,6 +156,9 @@
       <Filter>Tests</Filter>
     </ClCompile>
     <ClCompile Include="TagsTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="TimerCreateCpuProfilerTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
     <ClCompile Include="ExporterTest.cpp">
@@ -164,6 +176,9 @@
       <Filter>Helpers</Filter>
     </ClCompile>
     <ClCompile Include="LinkedListTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="LiveObjectsProviderTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
     <ClCompile Include="CallstackTest.cpp">
@@ -196,7 +211,13 @@
     <ClCompile Include="ChronoHelperTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="AgentReplyTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="CpuSampleProviderTest.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="GarbageCollectionProvidersTest.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
     <ClCompile Include="CoreLibModuleProviderTest.cpp">
@@ -252,6 +273,9 @@
     <ClInclude Include="RuntimeInfoHelper.h">
       <Filter>Helpers</Filter>
     </ClInclude>
+    <ClInclude Include="ScopedSampleValuesCount.h">
+      <Filter>Helpers</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\src\ProfilerEngine\Datadog.Profiler.Native.Windows\SecurityDescriptorHelpers.h" />
     <ClInclude Include="FakeSamples.h">
       <Filter>Helpers</Filter>
@@ -260,6 +284,9 @@
       <Filter>Helpers</Filter>
     </ClInclude>
     <ClInclude Include="MockProfilerInfo.h">
+      <Filter>Helpers</Filter>
+    </ClInclude>
+    <ClInclude Include="MockWindowsThread.h">
       <Filter>Helpers</Filter>
     </ClInclude>
     <ClInclude Include="resource.h" />

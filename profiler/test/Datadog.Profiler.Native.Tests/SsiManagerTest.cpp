@@ -15,202 +15,146 @@
 
 #include "SsiManager.h"
 
+#include <atomic>
 #include <chrono>
+#include <thread>
 
 using ::testing::Return;
 using namespace std::chrono_literals;
 
-// With the introduction of Stable Configuration, the enablement is by default in Standby
-// So, it is needed to do some tests with and without Stable Configuration.
-//
-TEST(SsiManagerTest, Should_NotSendProfile_When_ShortLived)
+namespace {
+void WaitForLongLived(const SsiManager& manager, std::chrono::milliseconds timeout = 2000ms)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(200'000ms)); // simulate shortlive
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::ManuallyDisabled));
-    EXPECT_CALL(mockConfiguration, GetUploadInterval()).WillRepeatedly(Return(10s));
+    auto const deadline = std::chrono::steady_clock::now() + timeout;
+    while (!manager.IsLongLived() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(2ms);
+    }
 
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.ProcessStart();
-    manager.OnSpanCreated();
-    manager.ProcessEnd();
-
-    ASSERT_EQ(manager.GetSkipProfileHeuristic(), SkipProfileHeuristicType::ShortLived);
+    ASSERT_TRUE(manager.IsLongLived());
 }
 
-TEST(SsiManagerTest, Should_NotSendProfile_When_NoSpan_And_Auto_Enabled)
+const char* EnablementStatusName(EnablementStatus status)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms)); // simulate long lived
-    EXPECT_CALL(mockConfiguration, GetUploadInterval()).WillRepeatedly(Return(10s));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Auto));
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    // but no span created
-    manager.ProcessStart();
-    manager.ProcessEnd();
-
-    // wait for the timer to finish
-    std::this_thread::sleep_for(100ms);
-    ASSERT_EQ(manager.GetSkipProfileHeuristic(), SkipProfileHeuristicType::NoSpan);
+    switch (status)
+    {
+        case EnablementStatus::NotSet:
+            return "NotSet";
+        case EnablementStatus::ManuallyEnabled:
+            return "ManuallyEnabled";
+        case EnablementStatus::ManuallyDisabled:
+            return "ManuallyDisabled";
+        case EnablementStatus::Auto:
+            return "Auto";
+        case EnablementStatus::Standby:
+            return "Standby";
+        default:
+            return "Unknown";
+    }
 }
 
-TEST(SsiManagerTest, Should_StartAsSSI_When_DeployedAsSSI)
+// With Stable Configuration, enablement starts in Standby until the managed layer sets it.
+class SsiManagerTestFixture : public ::testing::Test
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms)); // simulate long lived
+protected:
+    SsiManager CreateManager(
+        DeploymentMode deploymentMode,
+        EnablementStatus enablementStatus = EnablementStatus::NotSet,
+        std::chrono::milliseconds longLivedThreshold = 25s)
+    {
+        SetEnablementStatus(enablementStatus);
+        EXPECT_CALL(_mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(deploymentMode));
+        EXPECT_CALL(_mockConfiguration, GetEnablementStatus()).WillRepeatedly([this]() {
+            return _enablementStatus.load(std::memory_order_relaxed);
+        });
+        EXPECT_CALL(_mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(longLivedThreshold));
 
-    SsiLifetimeForTest lifetime;
+        return SsiManager(&_mockConfiguration, &_lifetime);
+    }
 
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.ProcessStart();
+    void SetEnablementStatus(EnablementStatus enablementStatus)
+    {
+        _enablementStatus.store(enablementStatus, std::memory_order_relaxed);
+    }
 
-    // wait for the timer to finish
-    std::this_thread::sleep_for(100ms);
-    // check that short lived timer has been started in ProcessStart
-    ASSERT_EQ(manager.GetSkipProfileHeuristic(), SkipProfileHeuristicType::NoSpan);
-}
+    testing::NiceMock<MockConfiguration> _mockConfiguration;
+    SsiLifetimeForTest _lifetime;
 
-TEST(SsiManagerTest, Should_StartAsSSI_When_DeployedAsSSI_WithStableConfiguration)
+private:
+    std::atomic<EnablementStatus> _enablementStatus{EnablementStatus::NotSet};
+};
+
+struct ActivationScenario
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms)); // simulate long lived
+    const char* Name;
+    DeploymentMode Mode;
+    EnablementStatus Status;
+    bool CallProcessStart;
+    bool CallOnSpanCreated;
+    bool ExpectedEnabled;
+    bool ExpectedStarted;
+};
 
-    // with Stable Configuration (which is the default)
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.ProcessStart();
-
-    // wait for the timer to finish
-    std::this_thread::sleep_for(100ms);
-
-    // check that short lived timer has been started in ProcessStart even with Stable Configuration when deployed via SSI
-    ASSERT_EQ(manager.GetSkipProfileHeuristic(), SkipProfileHeuristicType::NoSpan);
-}
-
-TEST(SsiManagerTest, Should_StartAsManual_When_NotDeployedAsSSI)
-{
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::Manual));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms)); // simulate long lived
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::ManuallyEnabled));
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.ProcessStart();
-
-    ASSERT_EQ(manager.IsProfilerEnabled(), true);
-    ASSERT_EQ(manager.IsProfilerStarted(), true);
-}
-
-TEST(SsiManagerTest, Should_NotBeStarted_When_DelayedStartFailed_And_ManuallyEnabled)
-{
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::Manual));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::ManuallyEnabled));
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.ProcessStart();
-    ASSERT_EQ(manager.IsProfilerStarted(), true);
-    ASSERT_EQ(manager.IsProfilingPermanentlyDisabled(), false);
-
-    manager.OnDelayedStartFailed();
-
-    ASSERT_EQ(manager.IsProfilingPermanentlyDisabled(), true);
-
-    // still enabled by configuration, but the services are stopped: no sample must be created anymore
-    ASSERT_EQ(manager.IsProfilerEnabled(), true);
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
-}
-
-TEST(SsiManagerTest, Should_NotBeStarted_When_DelayedStartFailed_And_HeuristicsTriggered)
-{
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms)); // simulate long lived
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Auto));
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.ProcessStart();
-    manager.OnSpanCreated();
-
-    // wait for the timer to finish
-    std::this_thread::sleep_for(100ms);
-    ASSERT_EQ(manager.IsProfilerStarted(), true);
-    ASSERT_EQ(manager.IsProfilingPermanentlyDisabled(), false);
-
-    manager.OnDelayedStartFailed();
-
-    ASSERT_EQ(manager.IsProfilingPermanentlyDisabled(), true);
-
-    // the heuristics are still triggered, but the services are stopped: no sample must be created anymore
-    ASSERT_EQ(manager.GetSkipProfileHeuristic(), SkipProfileHeuristicType::AllTriggered);
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
-}
-
-TEST(SsiManagerTest, Should_StayNotStarted_When_OnDelayedStartFailed_IsCalledSeveralTimes)
-{
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::Manual));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::ManuallyEnabled));
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.ProcessStart();
-
-    // the latch is one-way: no later event can ever bring the profiler back to "started"
-    manager.OnDelayedStartFailed();
-    manager.OnDelayedStartFailed();
-    manager.OnSpanCreated();
-
-    ASSERT_EQ(manager.IsProfilingPermanentlyDisabled(), true);
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
-}
-
-class SsiManagerDelayedStartFailureTest : public ::testing::TestWithParam<EnablementStatus>
+class SsiManagerActivationScenarioTest
+    : public SsiManagerTestFixture,
+      public ::testing::WithParamInterface<ActivationScenario>
 {
 };
 
-// whatever the reason the profiler was considered started, a failed delayed start means the services
-// are stopped for good: IsProfilerStarted() must never return true again
+TEST_P(SsiManagerActivationScenarioTest, Should_MatchExpectedEnablementAndActivationState)
+{
+    auto const& scenario = GetParam();
+    auto manager = CreateManager(scenario.Mode, scenario.Status);
+
+    if (scenario.CallProcessStart)
+    {
+        manager.ProcessStart();
+    }
+
+    if (scenario.CallOnSpanCreated)
+    {
+        manager.OnSpanCreated();
+    }
+
+    ASSERT_EQ(manager.IsProfilerEnabled(), scenario.ExpectedEnabled);
+    ASSERT_EQ(manager.IsProfilerStarted(), scenario.ExpectedStarted);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    NonTimerScenarios,
+    SsiManagerActivationScenarioTest,
+    ::testing::Values(
+        ActivationScenario{"Manual_ManuallyEnabled", DeploymentMode::Manual, EnablementStatus::ManuallyEnabled, true, false, true, true},
+        ActivationScenario{"Manual_Standby", DeploymentMode::Manual, EnablementStatus::Standby, true, false, false, false},
+        ActivationScenario{"Manual_ManuallyDisabled", DeploymentMode::Manual, EnablementStatus::ManuallyDisabled, false, false, false, false},
+        ActivationScenario{"Ssi_NotSet", DeploymentMode::SingleStepInstrumentation, EnablementStatus::NotSet, false, false, false, false},
+        ActivationScenario{"Ssi_Standby", DeploymentMode::SingleStepInstrumentation, EnablementStatus::Standby, false, false, false, false},
+        ActivationScenario{"Ssi_ManuallyDisabled", DeploymentMode::SingleStepInstrumentation, EnablementStatus::ManuallyDisabled, false, false, false, false},
+        ActivationScenario{"Ssi_Auto_NotStarted", DeploymentMode::SingleStepInstrumentation, EnablementStatus::Auto, false, false, true, false},
+        ActivationScenario{"Ssi_Auto_SpanOnly", DeploymentMode::SingleStepInstrumentation, EnablementStatus::Auto, true, true, true, false},
+        ActivationScenario{"Ssi_Standby_SpanOnly", DeploymentMode::SingleStepInstrumentation, EnablementStatus::Standby, true, true, false, false}),
+    [](const ::testing::TestParamInfo<ActivationScenario>& info) { return info.param.Name; });
+
+class SsiManagerDelayedStartFailureTest
+    : public SsiManagerTestFixture,
+      public ::testing::WithParamInterface<EnablementStatus>
+{
+};
+
+// Whatever the reason the profiler was considered started, a failed delayed start means the services
+// are stopped for good: IsProfilerStarted() must never return true again.
 TEST_P(SsiManagerDelayedStartFailureTest, Should_NotBeStarted_When_DelayedStartFailed)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms)); // simulate long lived
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(GetParam()));
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
+    auto manager = CreateManager(DeploymentMode::SingleStepInstrumentation, GetParam(), 1ms);
     manager.ProcessStart();
     manager.OnSpanCreated();
 
-    // wait for the timer to finish
-    std::this_thread::sleep_for(100ms);
+    WaitForLongLived(manager);
 
     manager.OnDelayedStartFailed();
 
-    ASSERT_EQ(manager.IsProfilingPermanentlyDisabled(), true);
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
+    ASSERT_TRUE(manager.IsProfilingPermanentlyDisabled());
+    ASSERT_FALSE(manager.IsProfilerStarted());
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -221,102 +165,148 @@ INSTANTIATE_TEST_SUITE_P(
         EnablementStatus::ManuallyEnabled,
         EnablementStatus::ManuallyDisabled,
         EnablementStatus::Auto,
-        EnablementStatus::Standby));
+        EnablementStatus::Standby),
+    [](const ::testing::TestParamInfo<EnablementStatus>& info) { return EnablementStatusName(info.param); });
 
-TEST(SsiManagerTest, Should_NotStart_When_NotDeployAsSSI_WithStableConfiguration)
+TEST_F(SsiManagerTestFixture, Should_NotSendProfile_When_ShortLived)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::Manual));
-    // with Stable Configuration (which is default)
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Standby));
-    SsiLifetimeForTest lifetime;
+    auto manager = CreateManager(DeploymentMode::SingleStepInstrumentation, EnablementStatus::ManuallyDisabled);
+    manager.ProcessStart();
+    manager.OnSpanCreated();
+    manager.ProcessEnd();
 
-    SsiManager manager(configuration.get(), &lifetime);
+    ASSERT_EQ(manager.GetSkipProfileHeuristic(), SkipProfileHeuristicType::ShortLived);
+}
+
+TEST_F(SsiManagerTestFixture, Should_NotSendProfile_When_NoSpan_And_Auto_Enabled)
+{
+    auto manager = CreateManager(DeploymentMode::SingleStepInstrumentation, EnablementStatus::Auto, 1ms);
     manager.ProcessStart();
 
-    ASSERT_EQ(manager.IsProfilerEnabled(), false);
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
+    WaitForLongLived(manager);
+    manager.ProcessEnd();
+
+    ASSERT_EQ(manager.GetSkipProfileHeuristic(), SkipProfileHeuristicType::NoSpan);
+    ASSERT_FALSE(manager.IsProfilerStarted());
 }
 
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_NotDeployedAsSSI)
+TEST_F(SsiManagerTestFixture, Should_StartAsSSI_When_DeployedAsSSI)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::Manual));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::ManuallyDisabled));
+    auto manager = CreateManager(DeploymentMode::SingleStepInstrumentation, EnablementStatus::NotSet, 1ms);
+    manager.ProcessStart();
 
-    SsiLifetimeForTest lifetime;
+    WaitForLongLived(manager);
 
-    SsiManager manager(configuration.get(), &lifetime);
-
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
+    ASSERT_EQ(manager.GetSkipProfileHeuristic(), SkipProfileHeuristicType::NoSpan);
+    ASSERT_FALSE(manager.IsProfilerStarted());
 }
 
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_DeployedAsSSI)
+TEST_F(SsiManagerTestFixture, Should_StartAsSSI_When_DeployedAsSSI_WithStableConfiguration)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::NotSet));
+    auto manager = CreateManager(DeploymentMode::SingleStepInstrumentation, EnablementStatus::Standby, 1ms);
+    manager.ProcessStart();
 
-    SsiLifetimeForTest lifetime;
+    WaitForLongLived(manager);
 
-    SsiManager manager(configuration.get(), &lifetime);
-
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
+    ASSERT_EQ(manager.GetSkipProfileHeuristic(), SkipProfileHeuristicType::NoSpan);
+    ASSERT_FALSE(manager.IsProfilerStarted());
 }
 
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_DeployedAsSSI_WithStableConfiguration)
+TEST_F(SsiManagerTestFixture, Should_NotBeStarted_When_DelayedStartFailed_And_ManuallyEnabled)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Standby));
+    auto manager = CreateManager(DeploymentMode::Manual, EnablementStatus::ManuallyEnabled, 1ms);
+    manager.ProcessStart();
+    ASSERT_TRUE(manager.IsProfilerStarted());
+    ASSERT_FALSE(manager.IsProfilingPermanentlyDisabled());
 
-    SsiLifetimeForTest lifetime;
+    manager.OnDelayedStartFailed();
 
-    SsiManager manager(configuration.get(), &lifetime);
+    ASSERT_TRUE(manager.IsProfilingPermanentlyDisabled());
 
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
+    // Still enabled by configuration, but the services are stopped: no sample must be created anymore.
+    ASSERT_TRUE(manager.IsProfilerEnabled());
+    ASSERT_FALSE(manager.IsProfilerStarted());
 }
 
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_DeployedAsSSIAndDisabled)
+TEST_F(SsiManagerTestFixture, Should_NotBeStarted_When_DelayedStartFailed_And_HeuristicsTriggered)
 {
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::ManuallyDisabled));
+    auto manager = CreateManager(DeploymentMode::SingleStepInstrumentation, EnablementStatus::Auto, 1ms);
+    manager.ProcessStart();
+    manager.OnSpanCreated();
 
-    SsiLifetimeForTest lifetime;
+    WaitForLongLived(manager);
+    ASSERT_TRUE(manager.IsProfilerStarted());
+    ASSERT_FALSE(manager.IsProfilingPermanentlyDisabled());
 
-    SsiManager manager(configuration.get(), &lifetime);
+    manager.OnDelayedStartFailed();
 
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
+    ASSERT_TRUE(manager.IsProfilingPermanentlyDisabled());
+
+    // The heuristics are still triggered, but the services are stopped: no sample must be created anymore.
+    ASSERT_EQ(manager.GetSkipProfileHeuristic(), SkipProfileHeuristicType::AllTriggered);
+    ASSERT_FALSE(manager.IsProfilerStarted());
 }
 
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_DeployedAsSSIAndEvenWithInjectionContainsProfiler)
+TEST_F(SsiManagerTestFixture, Should_StayNotStarted_When_OnDelayedStartFailed_IsCalledSeveralTimes)
+{
+    auto manager = CreateManager(DeploymentMode::Manual, EnablementStatus::ManuallyEnabled, 1ms);
+    manager.ProcessStart();
+
+    // The latch is one-way: no later event can ever bring the profiler back to "started".
+    manager.OnDelayedStartFailed();
+    manager.OnDelayedStartFailed();
+    manager.OnSpanCreated();
+
+    ASSERT_TRUE(manager.IsProfilingPermanentlyDisabled());
+    ASSERT_FALSE(manager.IsProfilerStarted());
+}
+
+TEST_F(SsiManagerTestFixture, Should_ProfilerBeActivated_When_DeployedAsSSIAndSpanAndLongLived_AndAutoEnabled)
+{
+    auto manager = CreateManager(DeploymentMode::SingleStepInstrumentation, EnablementStatus::Auto, 1ms);
+    manager.OnSpanCreated();
+    manager.ProcessStart();
+
+    WaitForLongLived(manager);
+
+    ASSERT_TRUE(manager.IsProfilerStarted());
+    ASSERT_TRUE(manager.IsProfilerEnabled());
+}
+
+TEST_F(SsiManagerTestFixture, Should_ProfilerBeNotActivated_When_DeployedAsSSIAndSpanAndLongLived_AndAutoEnabled_WithStableConfiguration)
+{
+    auto manager = CreateManager(DeploymentMode::SingleStepInstrumentation, EnablementStatus::Standby, 1ms);
+    manager.OnSpanCreated();
+    manager.ProcessStart();
+
+    WaitForLongLived(manager);
+
+    ASSERT_FALSE(manager.IsProfilerStarted());
+    ASSERT_FALSE(manager.IsProfilerEnabled());
+}
+
+TEST_F(SsiManagerTestFixture, Should_ProfilerNotBeActivated_When_DeployedAsSSIAndEvenWithInjectionContainsProfiler)
 {
     EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr("profiler"));
     EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
     auto configuration = Configuration{};
 
-    SsiLifetimeForTest lifetime;
+    SsiManager manager(&configuration, &_lifetime);
 
-    SsiManager manager(&configuration, &lifetime);
-
-    ASSERT_EQ(manager.IsProfilerEnabled(), false);
+    ASSERT_FALSE(manager.IsProfilerEnabled());
 }
 
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_DeployedAsSSIAndEvenWithInjectionContainsProfiler_WithStableConfiguration)
+TEST_F(SsiManagerTestFixture, Should_ProfilerNotBeActivated_When_DeployedAsSSIAndEvenWithInjectionContainsProfiler_WithStableConfiguration)
 {
     EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::SsiDeployed, WStr("profiler"));
-    // with Stable Configuration (which is default)
     auto configuration = Configuration{};
 
-    SsiLifetimeForTest lifetime;
+    SsiManager manager(&configuration, &_lifetime);
 
-    SsiManager manager(&configuration, &lifetime);
-
-    ASSERT_EQ(manager.IsProfilerEnabled(), false);
+    ASSERT_FALSE(manager.IsProfilerEnabled());
 }
 
-TEST(SsiManagerTest, Should_ProfilerBeActivated_When_NotDeployedAsSSIAndEnabled)
+TEST_F(SsiManagerTestFixture, Should_ProfilerBeActivated_When_NotDeployedAsSSIAndEnabled)
 {
 #ifdef ARM64
     EnvironmentHelper::EnvironmentVariable arArm64(EnvironmentVariables::EnableProfilerArchitectureArm64, WStr("1"));
@@ -325,156 +315,43 @@ TEST(SsiManagerTest, Should_ProfilerBeActivated_When_NotDeployedAsSSIAndEnabled)
     EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
     auto configuration = Configuration{};
 
-    SsiLifetimeForTest lifetime;
+    SsiManager manager(&configuration, &_lifetime);
 
-    SsiManager manager(&configuration, &lifetime);
-
-    ASSERT_EQ(manager.IsProfilerStarted(), true);
+    ASSERT_TRUE(manager.IsProfilerStarted());
 }
 
 #ifdef ARM64
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_EnableProfilerArchitectureArm64IsZero)
+TEST_F(SsiManagerTestFixture, Should_ProfilerNotBeActivated_When_EnableProfilerArchitectureArm64IsZero)
 {
     EnvironmentHelper::EnvironmentVariable arArm64(EnvironmentVariables::EnableProfilerArchitectureArm64, WStr("0"));
     EnvironmentHelper::EnvironmentVariable arProfiler(EnvironmentVariables::ProfilerEnabled, WStr("1"));
     EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
     auto configuration = Configuration{};
 
-    SsiLifetimeForTest lifetime;
+    SsiManager manager(&configuration, &_lifetime);
 
-    SsiManager manager(&configuration, &lifetime);
-
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
+    ASSERT_FALSE(manager.IsProfilerStarted());
 }
 
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_EnableProfilerArchitectureArm64NotSet)
+TEST_F(SsiManagerTestFixture, Should_ProfilerNotBeActivated_When_EnableProfilerArchitectureArm64NotSet)
 {
     EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ProfilerEnabled, WStr("1"));
     EnvironmentHelper::EnvironmentVariable ar2(EnvironmentVariables::ManagedActivationEnabled, WStr("0"));
     auto configuration = Configuration{};
 
-    SsiLifetimeForTest lifetime;
+    SsiManager manager(&configuration, &_lifetime);
 
-    SsiManager manager(&configuration, &lifetime);
-
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
+    ASSERT_FALSE(manager.IsProfilerStarted());
 }
 #endif
 
-TEST(SsiManagerTest, Should_ProfilerBeNotActivated_When_NotDeployedAsSSIAndEnabled_WithStableConfiguration)
+TEST_F(SsiManagerTestFixture, Should_ProfilerBeNotActivated_When_NotDeployedAsSSIAndEnabled_WithStableConfiguration)
 {
     EnvironmentHelper::EnvironmentVariable ar(EnvironmentVariables::ProfilerEnabled, WStr("1"));
-    // with Stable Configuration (which is default)
     auto configuration = Configuration{};
 
-    SsiLifetimeForTest lifetime;
+    SsiManager manager(&configuration, &_lifetime);
 
-    SsiManager manager(&configuration, &lifetime);
-
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
+    ASSERT_FALSE(manager.IsProfilerStarted());
 }
-
-TEST(SsiManagerTest, Should_ProfilerBeActivated_When_DeployedAsSSIAndSpanAndLongLived_AndAutoEnabled)
-{
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Auto));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms));  // simulate long lived
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.OnSpanCreated();
-    manager.ProcessStart();
-
-    // wait for the timer to finish
-    std::this_thread::sleep_for(100ms);
-
-    ASSERT_EQ(manager.IsProfilerStarted(), true);
-    ASSERT_EQ(manager.IsProfilerEnabled(), true);
-}
-
-TEST(SsiManagerTest, Should_ProfilerBeNotActivated_When_DeployedAsSSIAndSpanAndLongLived_AndAutoEnabled_WithStableConfiguration)
-{
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    // with Stable Configuration should be in Standby mode
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Standby));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms));  // simulate long lived
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.OnSpanCreated();
-    manager.ProcessStart();
-
-    // wait for the timer to finish
-    std::this_thread::sleep_for(100ms);
-
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
-    ASSERT_EQ(manager.IsProfilerEnabled(), false);
-}
-
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_DeployedAsSSIAndSpanOnly)
-{
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Auto));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(200'000ms));
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.ProcessStart();
-    manager.OnSpanCreated();
-
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
-    ASSERT_EQ(manager.IsProfilerEnabled(), true);
-}
-
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_DeployedAsSSIAndSpanOnly_WithStableConfiguration)
-{
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Standby));
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(200'000ms));
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-    manager.ProcessStart();
-    manager.OnSpanCreated();
-
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
-    ASSERT_EQ(manager.IsProfilerEnabled(), false);
-}
-
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_DeployedAsSSIAndLongLivedOnly)
-{
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Auto));
-    // long lived
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms));
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
-}
-
-TEST(SsiManagerTest, Should_ProfilerNotBeActivated_When_DeployedAsSSIAndLongLivedOnly_WithStableConfiguration)
-{
-    auto [configuration, mockConfiguration] = CreateConfiguration();
-    EXPECT_CALL(mockConfiguration, GetDeploymentMode()).WillRepeatedly(Return(DeploymentMode::SingleStepInstrumentation));
-    EXPECT_CALL(mockConfiguration, GetEnablementStatus()).WillRepeatedly(Return(EnablementStatus::Standby));
-    // long lived
-    EXPECT_CALL(mockConfiguration, GetSsiLongLivedThreshold()).WillRepeatedly(Return(1ms));
-
-    SsiLifetimeForTest lifetime;
-
-    SsiManager manager(configuration.get(), &lifetime);
-
-    ASSERT_EQ(manager.IsProfilerStarted(), false);
-}
+} // namespace

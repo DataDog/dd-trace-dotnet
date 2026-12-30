@@ -210,6 +210,11 @@ internal enum Count
     /// </summary>
     [TelemetryMetric<MetricTags.ApiError>("direct_log_api.errors", isCommon: false)] DirectLogApiErrors,
 
+    /// <summary>
+    /// The number of Activities observed by the Activity listener, tagged by the ID format of the Activity (`id_type`), the value of `Activity.DefaultIdFormat` as of when the most recent Activity source was first listened to (`default_id_type`), and the duck-type shape used to access it (`activity_shape`), and whether it was converted to a span or ignored by source or operation name (`handling`)
+    /// </summary>
+    [TelemetryMetric<MetricTags.ActivityIdType, MetricTags.ActivityDefaultIdType, MetricTags.ActivityShape, MetricTags.ActivityHandling>("activity_created", isCommon: false)] ActivityCreated,
+
 #endregion
 #region Debugger Namespace
 
@@ -326,6 +331,21 @@ internal enum Count
     /// </summary>
     [TelemetryMetric<UserEventSdk>("sdk.event", isCommon: true, NS.ASM)] UserEventSdk,
 
+    /// <summary>
+    /// Counts the requests for which API Security could not get the route, so could not consider them for schema extraction
+    /// </summary>
+    [TelemetryMetric<MetricTags.ApiSecFramework>("api_security.missing_route", isCommon: true, NS.ASM)] ApiSecMissingRoute,
+
+    /// <summary>
+    /// Counts the requests sampled by API Security for which at least one schema was extracted
+    /// </summary>
+    [TelemetryMetric<MetricTags.ApiSecFramework>("api_security.request.schema", isCommon: true, NS.ASM)] ApiSecRequestSchema,
+
+    /// <summary>
+    /// Counts the requests sampled by API Security for which no schema was extracted
+    /// </summary>
+    [TelemetryMetric<MetricTags.ApiSecFramework>("api_security.request.no_schema", isCommon: true, NS.ASM)] ApiSecRequestNoSchema,
+
 #endregion
 #region Iast Namespace
 
@@ -374,5 +394,11 @@ internal enum Count
 
     /// <summary>Unexpected hook errors isolated from customer evaluations.</summary>
     [TelemetryMetric("flagevaluation.hook.errors", isCommon: true)] FlagEvaluationHookErrors,
+
+    /// <summary>Flag selections the SDK did not send, once per process per reason.</summary>
+    [TelemetryMetric<MetricTags.FlagSelectionDroppedReason>("flag_selection.dropped", isCommon: true)] FlagSelectionDropped,
+
+    /// <summary>Flag selections the server ignored, once per process per reason.</summary>
+    [TelemetryMetric<MetricTags.FlagSelectionIgnoredReason>("flag_selection.ignored", isCommon: true)] FlagSelectionIgnored,
 #endregion
 }

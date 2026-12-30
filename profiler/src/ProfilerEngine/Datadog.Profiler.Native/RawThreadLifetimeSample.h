@@ -17,7 +17,7 @@ enum class ThreadEventKind
 class RawThreadLifetimeSample : public RawSample
 {
 public:
-    ThreadEventKind Kind;
+    ThreadEventKind Kind{};
 
 public:
     // Inherited via RawSample

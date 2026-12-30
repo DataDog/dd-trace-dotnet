@@ -19,8 +19,11 @@ public static class Symbols
         using var muslStream = assembly.GetManifestResourceStream("NativeValidation.alpine3_14_Musl1_2_2.txt");
         using var libgccStream = assembly.GetManifestResourceStream("NativeValidation.alpine3_14_Libgcc10_3_1.txt");
 
-        var hashset = new HashSet<string>(1850); // we know how many there should be
-        AddSymbols(hashset, muslStream);
+        var musl = new HashSet<string>();
+        AddSymbols(musl, muslStream);
+        Alpine3_14Musl = musl;
+
+        var hashset = new HashSet<string>(musl, musl.Comparer);
         AddSymbols(hashset, libgccStream);
         Alpine3_14 = hashset;
 
@@ -41,6 +44,15 @@ public static class Symbols
                 if (index >= 0 && index + 1 < span.Length)
                 {
                     var symbol = span.Slice(index + 1).ToString();
+                    // Strip ELF symbol version tags (e.g. @GCC_3.3 or @GLIBC_2.0)
+                    // so the allowlist uses unversioned names, matching the output of
+                    // nm --without-symbol-versions used by ValidateNativeSymbols.
+                    var at = symbol.IndexOf('@');
+                    if (at >= 0)
+                    {
+                        symbol = symbol.Substring(0, at);
+                    }
+
                     set.Add(symbol);
                 }
             }
@@ -64,4 +76,9 @@ public static class Symbols
     /// - alpine3_14_Libgcc10_3_1.txt
     /// </remarks>
     public static HashSet<string> Alpine3_14 { get; }
+
+    /// <summary>
+    /// The musl 1.2.2 symbols only (alpine3_14_Musl1_2_2.txt), for executables that depend on libc alone (dd-dotnet).
+    /// </summary>
+    public static HashSet<string> Alpine3_14Musl { get; }
 }

@@ -448,6 +448,7 @@ void DebuggerProbesInstrumentationRequester::RemoveProbes(debugger::DebuggerRemo
                         continue;
                     }
 
+                    const auto appliedSpanProbe = debuggerMethodHandler->GetAppliedSpanProbe();
                     if (!debuggerMethodHandler->RemoveProbe(probeIdToRemove))
                     {
                         Logger::Error("Could not remove from the method handler Probe Id: ", probeIdToRemove);
@@ -456,6 +457,17 @@ void DebuggerProbesInstrumentationRequester::RemoveProbes(debugger::DebuggerRemo
                     else
                     {
                         Logger::Debug("Removed from the method handler Probe Id: ", probeIdToRemove);
+                    }
+
+                    // The next span probe is applied now. Lift its error here: its rewrite waits for the next call.
+                    if (appliedSpanProbe != nullptr && appliedSpanProbe->probeId == probeIdToRemove)
+                    {
+                        const auto nextSpanProbe = debuggerMethodHandler->GetAppliedSpanProbe();
+                        if (nextSpanProbe != nullptr)
+                        {
+                            ProbesMetadataTracker::Instance()->ClearErrorProbeStatus(nextSpanProbe->probeId,
+                                                                                     span_probe_already_on_method);
+                        }
                     }
 
                     revertRequests.emplace(module, method.methodToken);
@@ -857,19 +869,8 @@ int DebuggerProbesInstrumentationRequester::GetProbesStatuses(WCHAR** probeIds, 
         }
 
         const auto& probeId = shared::WSTRING(probeIds[probeIndex]);
-        std::shared_ptr<ProbeMetadata> probeMetadata;
-        if (ProbesMetadataTracker::Instance()->TryGetMetadata(probeId, probeMetadata))
+        if (ProbesMetadataTracker::Instance()->TryGetProbeStatus(probeId, probeStatuses[probeStatusesCount]))
         {
-            if (probeMetadata->status == ProbeStatus::_ERROR)
-            {
-                probeStatuses[probeStatusesCount] = {probeMetadata->probeId.c_str(),
-                                                     probeMetadata->errorMessage.c_str(), probeMetadata->status};
-            }
-            else
-            {
-                probeStatuses[probeStatusesCount] = {probeMetadata->probeId.c_str(), /* errorMessage */ nullptr,
-                                                     probeMetadata->status};
-            }
             probeStatusesCount++;
         }
         else

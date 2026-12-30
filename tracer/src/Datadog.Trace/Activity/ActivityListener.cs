@@ -6,6 +6,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Threading;
@@ -26,12 +27,16 @@ namespace Datadog.Trace.Activity
 
         private static int _initializationRetries = 5;
 
-        private static object? _activityListenerInstance;
+        private static object[]? _activityListenerInstances;
         private static Func<object>? _getCurrentActivity;
-        private static Action<object, int>? _setKindProperty;
 
         private static int _initialized;
         private static int _stopped;
+
+        // Set once in Initialize() and never reset, so GetCurrentActivity() keeps working after StopListeners()
+        private static ActivityShape _shape;
+
+        internal static ActivityShape Shape => _shape;
 
         public static bool IsRunning
         {
@@ -65,27 +70,13 @@ namespace Datadog.Trace.Activity
                 return null;
             }
 
-            return activity.DuckAs<IActivity6>() ??
-                   activity.DuckAs<IActivity5>() ??
-                   activity.DuckAs<IW3CActivity>() ??
-                   activity.DuckAs<IActivity>();
-        }
-
-        public static void SetActivityKind(IActivity5 activity, ActivityKind activityKind)
-        {
-            if (activity.Instance is null)
+            return _shape switch
             {
-                return;
-            }
-
-            try
-            {
-                _setKindProperty?.Invoke(activity.Instance, (int)activityKind);
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "Error calling Activity.SetKindProperty");
-            }
+                ActivityShape.Activity6 => activity.DuckAs<IActivity6>(),
+                ActivityShape.Activity5 => activity.DuckAs<IActivity5>(),
+                ActivityShape.Legacy => activity.DuckAs<IActivity>(),
+                _ => null,
+            };
         }
 
         public static void Initialize() => Initialize(CancellationToken.None);
@@ -105,7 +96,7 @@ namespace Datadog.Trace.Activity
                 // For this case we are going to do some retries with a back-off.
                 if (Interlocked.Decrement(ref _initializationRetries) > 0)
                 {
-                    Task.Delay(InitializationBackoffPerRetry, cancellationToken).ContinueWith(
+                    _ = Task.Delay(InitializationBackoffPerRetry, cancellationToken).ContinueWith(
                         _ =>
                     {
                         if (cancellationToken.IsCancellationRequested)
@@ -140,18 +131,22 @@ namespace Datadog.Trace.Activity
                     return;
                 }
 
+                // Set before the Activity.Current delegate, so a failure later in Initialize() cannot leave the delegate without a shape
+                var shape = version.Major switch
+                {
+                    >= 6 => ActivityShape.Activity6,
+                    5 => ActivityShape.Activity5,
+                    _ => ActivityShape.Legacy,
+                };
+                _shape = shape;
+
                 CreateCurrentActivityDelegates(activityType);
                 ChangeActivityDefaultFormat(activityType);
 
-                if (version.Major >= 5)
+                if (shape != ActivityShape.Legacy)
                 {
                     // if Version >= 5 loaded (Uses ActivityListener implementation)
-                    CreateActivityListenerInstance(activityType);
-                    var activityKindType = Type.GetType("System.Diagnostics.ActivityKind, System.Diagnostics.DiagnosticSource", throwOnError: false);
-                    if (activityKindType is not null)
-                    {
-                        CreateActivityKindSetter(activityType);
-                    }
+                    CreateActivityListenerInstance(activityType, shape);
                 }
                 else
                 {
@@ -185,12 +180,17 @@ namespace Datadog.Trace.Activity
 
             static void ChangeActivityDefaultFormat(Type activityType)
             {
-                // Instantiate an (unused) Activity object so we can use DuckTyping to update the static property Activity.DefaultIdFormat, changing the default ID format to W3C (so traceid and spanid gets populated).
-                // Note: We're specifically passing in a non-empty string parameter to the Activity constructor because the constructor may throw an exception if the string is null or empty.
-                if (Activator.CreateInstance(activityType, "operationName").TryDuckCast<IActivityFormat>(out var activityFormat))
+                // Change the default ID format to W3C (so traceid and spanid gets populated)
+                var proxyResult = DuckType.GetOrCreateProxyType(typeof(IActivityFormat), activityType);
+                if (!proxyResult.Success)
                 {
-                    activityFormat.DefaultIdFormat = ActivityIdFormat.W3C;
+                    Log.Error("Unable to create a duck type proxy to access Activity.DefaultIdFormat on {ActivityType}", activityType.AssemblyQualifiedName ?? "(null)");
+                    return;
                 }
+
+                var activityFormat = proxyResult.CreateInstance<IActivityFormat>(null);
+                activityFormat.DefaultIdFormat = ActivityIdFormat.W3C;
+                ActivityHandlerCommon.SetActivityFormat(activityFormat);
             }
         }
 
@@ -198,20 +198,20 @@ namespace Datadog.Trace.Activity
         {
             ActivityHandlerCommon.StopReconciliationLoop();
 
-            // If there's an activity listener instance we dispose the instance and clear it.
-            if (_activityListenerInstance is IDisposable disposableListener)
+            // If there are activity listener instances we dispose the instances and clear them. There are none on the
+            // DiagnosticListener path, or if the listeners were already stopped.
+            if (Interlocked.Exchange(ref _activityListenerInstances, null) is { } listeners)
             {
-                _activityListenerInstance = null;
-                disposableListener.Dispose();
+                foreach (var listener in listeners)
+                {
+                    (listener as IDisposable)?.Dispose();
+                }
+
                 Interlocked.Exchange(ref _stopped, 1);
-            }
-            else
-            {
-                Log.Error("ActivityListener cannot be cast as IDisposable.");
             }
         }
 
-        private static void CreateActivityListenerInstance(Type activityType)
+        private static void CreateActivityListenerInstance(Type activityType, ActivityShape shape)
         {
             var activityListenerType = Type.GetType("System.Diagnostics.ActivityListener, System.Diagnostics.DiagnosticSource", throwOnError: true)!;
             var activitySourceType = Type.GetType("System.Diagnostics.ActivitySource, System.Diagnostics.DiagnosticSource", throwOnError: true)!;
@@ -220,27 +220,11 @@ namespace Datadog.Trace.Activity
             var activityContextType = Type.GetType("System.Diagnostics.ActivityContext, System.Diagnostics.DiagnosticSource", throwOnError: true)!;
             var sampleActivityType = Type.GetType("System.Diagnostics.SampleActivity`1, System.Diagnostics.DiagnosticSource", throwOnError: true)!;
 
-            var onActivityStartedMethodInfo = typeof(ActivityListenerHandler).GetMethod("OnActivityStarted", BindingFlags.Static | BindingFlags.Public)!;
-            var onActivityStoppedMethodInfo = typeof(ActivityListenerHandler).GetMethod("OnActivityStopped", BindingFlags.Static | BindingFlags.Public)!;
-            var onSampleMethodInfo = typeof(ActivityListenerHandler).GetMethod("OnSample", BindingFlags.Static | BindingFlags.Public)!;
-            var onSampleUsingParentIdMethodInfo = typeof(ActivityListenerHandler).GetMethod("OnSampleUsingParentId", BindingFlags.Static | BindingFlags.Public)!;
-            var onShouldListenToMethodInfo = typeof(ActivityListenerHandler).GetMethod("OnShouldListenTo", BindingFlags.Static | BindingFlags.Public)!;
+            var onSampleMethodInfo = typeof(ActivityListenerHandler).GetMethod(nameof(ActivityListenerHandler.OnSample), BindingFlags.Static | BindingFlags.Public)!;
+            var onSampleUsingParentIdMethodInfo = typeof(ActivityListenerHandler).GetMethod(nameof(ActivityListenerHandler.OnSampleUsingParentId), BindingFlags.Static | BindingFlags.Public)!;
+            var onShouldListenToMethodInfo = typeof(ActivityListenerHandler).GetMethod(nameof(ActivityListenerHandler.OnActivitySourceShouldListenTo), BindingFlags.Static | BindingFlags.Public)!;
 
             Log.Information("Activity listener: {ActivityListenerType}", activityListenerType!.AssemblyQualifiedName ?? "(null)");
-
-            // Create the ActivityListener instance
-            var activityListener = Activator.CreateInstance(activityListenerType);
-            var activityListenerProxy = activityListener.DuckCast<IActivityListener>();
-            if (activityListenerProxy is null)
-            {
-                ThrowHelper.ThrowNullReferenceException($"Resulting proxy type after ducktyping {activityListenerType} is null");
-            }
-
-            activityListenerProxy.ActivityStarted = ActivityListenerDelegatesBuilder.CreateOnActivityStartedDelegate(activityType, onActivityStartedMethodInfo);
-            activityListenerProxy.ActivityStopped = ActivityListenerDelegatesBuilder.CreateOnActivityStoppedDelegate(activityType, onActivityStoppedMethodInfo);
-            activityListenerProxy.Sample = ActivityListenerDelegatesBuilder.CreateOnSampleDelegate(activitySamplingResultType, activityCreationOptionsType, activityContextType, sampleActivityType, onSampleMethodInfo);
-            activityListenerProxy.SampleUsingParentId = ActivityListenerDelegatesBuilder.CreateOnSampleUsingParentIdDelegate(activitySamplingResultType, activityCreationOptionsType, sampleActivityType, onSampleUsingParentIdMethodInfo);
-            activityListenerProxy.ShouldListenTo = ActivityListenerDelegatesBuilder.CreateOnShouldListenToDelegate(activitySourceType, onShouldListenToMethodInfo);
 
             var addActivityListenerMethodInfo = activitySourceType!.GetMethod("AddActivityListener", BindingFlags.Static | BindingFlags.Public);
             if (addActivityListenerMethodInfo is null)
@@ -248,10 +232,63 @@ namespace Datadog.Trace.Activity
                 ThrowHelper.ThrowNullReferenceException("ActivitySource.AddActivityListener method cannot be found.");
             }
 
-            addActivityListenerMethodInfo.Invoke(null, new[] { activityListener });
+            // Each method is emitted once, then bound to each listener's handler
+            var onStartedMethod = ActivityListenerDelegatesBuilder.CreateOnActivityStartedMethod(activityType, shape);
+            var onStoppedMethod = ActivityListenerDelegatesBuilder.CreateOnActivityStoppedMethod(activityType, shape);
+            var onShouldListenToMethod = ActivityListenerDelegatesBuilder.CreateOnShouldListenToMethod(activitySourceType, onShouldListenToMethodInfo);
+            var sampleDelegate = ActivityListenerDelegatesBuilder.CreateOnSampleDelegate(activitySamplingResultType, activityCreationOptionsType, activityContextType, sampleActivityType, onSampleMethodInfo);
+            var sampleUsingParentIdDelegate = ActivityListenerDelegatesBuilder.CreateOnSampleUsingParentIdDelegate(activitySamplingResultType, activityCreationOptionsType, sampleActivityType, onSampleUsingParentIdMethodInfo);
+
+            // One ActivityListener per handler (disabled sources aren't listened to at all). The runtime only invokes
+            // the listeners that claimed a source in ShouldListenTo, and each source is claimed by at most one of
+            // them, so callbacks go straight to the right handler, and each handler can choose how it's sampled.
+            var listeners = new List<object>(ActivityHandlersRegister.Handlers.Length);
+            try
+            {
+                foreach (var handler in ActivityHandlersRegister.Handlers)
+                {
+                    if (handler is DisableActivityHandler)
+                    {
+                        continue;
+                    }
+
+                    var activityListener = Activator.CreateInstance(activityListenerType)!;
+                    listeners.Add(activityListener);
+
+                    var activityListenerProxy = activityListener.DuckCast<IActivityListener>()!;
+                    activityListenerProxy.ActivityStarted = ActivityListenerDelegatesBuilder.BindActivityCallback(onStartedMethod, activityType, handler);
+
+                    if (handler.HandlesActivityStopped)
+                    {
+                        activityListenerProxy.ActivityStopped = ActivityListenerDelegatesBuilder.BindActivityCallback(onStoppedMethod, activityType, handler);
+                    }
+
+                    // A listener without sample callbacks contributes ActivitySamplingResult.None, so it never causes
+                    // an Activity to be created, but still observes it if another listener does
+                    if (handler.SampleActivities)
+                    {
+                        activityListenerProxy.Sample = sampleDelegate;
+                        activityListenerProxy.SampleUsingParentId = sampleUsingParentIdDelegate;
+                    }
+
+                    activityListenerProxy.ShouldListenTo = ActivityListenerDelegatesBuilder.BindShouldListenTo(onShouldListenToMethod, activitySourceType, handler);
+
+                    addActivityListenerMethodInfo.Invoke(null, [activityListener]);
+                }
+            }
+            catch
+            {
+                // Don't leave a partially-wired set of listeners behind
+                foreach (var listener in listeners)
+                {
+                    (listener as IDisposable)?.Dispose();
+                }
+
+                throw;
+            }
 
             // Set the global field after calling the `AddActivityListener` method
-            _activityListenerInstance = activityListener;
+            _activityListenerInstances = listeners.ToArray();
         }
 
         private static void CreateDiagnosticSourceListenerInstance(Type diagnosticListenerType)
@@ -314,38 +351,6 @@ namespace Datadog.Trace.Activity
             onNextMethodIl.Emit(OpCodes.Ret);
 
             return typeBuilder.CreateTypeInfo()?.AsType();
-        }
-
-        private static void CreateActivityKindSetter(Type activityType)
-        {
-            var activityKindProperty = activityType.GetProperty("Kind");
-            if (activityKindProperty is null)
-            {
-                Log.Warning("Activity Kind property was not found.");
-                return;
-            }
-
-            if (activityKindProperty?.SetMethod == null)
-            {
-                Log.Warning("ActivityKind did not have a setter.");
-                return;
-            }
-
-            // Create dynamic method: (object activity, int kind) => activity.Kind = kind
-            var dynMethod = new DynamicMethod(
-                "ActivityKindSetter",
-                null,
-                [typeof(object), typeof(int)],
-                typeof(DuckType).Module,
-                skipVisibility: true);
-
-            var il = dynMethod.GetILGenerator();
-            il.Emit(OpCodes.Ldarg_0);                  // Load activity object
-            il.Emit(OpCodes.Castclass, activityType);  // Cast to Activity type
-            il.Emit(OpCodes.Ldarg_1);                  // Load kind int
-            il.Emit(OpCodes.Call, activityKindProperty.SetMethod); // Call Kind property setter
-            il.Emit(OpCodes.Ret);
-            _setKindProperty = (Action<object, int>)dynMethod.CreateDelegate(typeof(Action<object, int>));
         }
     }
 }

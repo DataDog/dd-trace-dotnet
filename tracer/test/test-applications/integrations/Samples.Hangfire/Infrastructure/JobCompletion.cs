@@ -24,24 +24,15 @@ public static class JobCompletion
     private static readonly ConcurrentDictionary<string, TaskCompletionSource<JobResult>> _waiters
         = new(StringComparer.Ordinal);
 
+    // The job can complete before the caller registers (the id is only known after Enqueue returns),
+    // so whichever side arrives first creates the TCS; a completion is never dropped.
     public static Task<JobResult> Register(string jobId, CancellationToken ct = default)
     {
-        var tcs = new TaskCompletionSource<JobResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs = GetOrAdd(jobId);
 
-        if (!_waiters.TryAdd(jobId, tcs))
+        if (ct.CanBeCanceled && !tcs.Task.IsCompleted)
         {
-            return _waiters[jobId].Task;
-        }
-
-        if (ct.CanBeCanceled)
-        {
-            ct.Register(() =>
-            {
-                if (_waiters.TryRemove(jobId, out var w))
-                {
-                    w.TrySetCanceled(ct);
-                }
-            });
+            ct.Register(() => tcs.TrySetCanceled(ct));
         }
 
         return tcs.Task;
@@ -49,20 +40,21 @@ public static class JobCompletion
 
     internal static void TryComplete(string jobId, JobResult result)
     {
-        if (_waiters.TryRemove(jobId, out var tcs))
+        var tcs = GetOrAdd(jobId);
+        if (result.Succeeded)
         {
-            if (result.Succeeded)
-            {
-                tcs.TrySetResult(result);
-            }
-            else if (result.Error is not null)
-            {
-                tcs.TrySetException(result.Error);
-            }
-            else
-            {
-                tcs.TrySetResult(result); // e.g., deleted without an exception
-            }
+            tcs.TrySetResult(result);
+        }
+        else if (result.Error is not null)
+        {
+            tcs.TrySetException(result.Error);
+        }
+        else
+        {
+            tcs.TrySetResult(result); // e.g., deleted without an exception
         }
     }
+
+    private static TaskCompletionSource<JobResult> GetOrAdd(string jobId)
+        => _waiters.GetOrAdd(jobId, _ => new TaskCompletionSource<JobResult>(TaskCreationOptions.RunContinuationsAsynchronously));
 }

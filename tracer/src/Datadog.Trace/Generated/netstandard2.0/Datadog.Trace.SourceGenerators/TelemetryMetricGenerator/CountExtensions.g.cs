@@ -12,7 +12,7 @@ internal static partial class CountExtensions
     /// <summary>
     /// The number of separate metrics in the <see cref="Datadog.Trace.Telemetry.Metrics.Count" /> metric.
     /// </summary>
-    public const int Length = 70;
+    public const int Length = 76;
 
     /// <summary>
     /// Gets the metric name for the provided metric
@@ -59,6 +59,7 @@ internal static partial class CountExtensions
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiRequests => "direct_log_api.requests",
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiResponses => "direct_log_api.responses",
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiErrors => "direct_log_api.errors",
+            Datadog.Trace.Telemetry.Metrics.Count.ActivityCreated => "activity_created",
             Datadog.Trace.Telemetry.Metrics.Count.DebuggerMemoryPressureTransitions => "memory_pressure.transitions",
             Datadog.Trace.Telemetry.Metrics.Count.DebuggerMemoryPressureDisabled => "memory_pressure.disabled",
             Datadog.Trace.Telemetry.Metrics.Count.DebuggerMemoryPressureMemoryUsagePct => "memory_pressure.memory_usage_pct",
@@ -81,6 +82,9 @@ internal static partial class CountExtensions
             Datadog.Trace.Telemetry.Metrics.Count.MissingUserId => "instrum.user_auth.missing_user_id",
             Datadog.Trace.Telemetry.Metrics.Count.MissingUserLogin => "instrum.user_auth.missing_user_login",
             Datadog.Trace.Telemetry.Metrics.Count.UserEventSdk => "sdk.event",
+            Datadog.Trace.Telemetry.Metrics.Count.ApiSecMissingRoute => "api_security.missing_route",
+            Datadog.Trace.Telemetry.Metrics.Count.ApiSecRequestSchema => "api_security.request.schema",
+            Datadog.Trace.Telemetry.Metrics.Count.ApiSecRequestNoSchema => "api_security.request.no_schema",
             Datadog.Trace.Telemetry.Metrics.Count.IastExecutedSources => "executed.source",
             Datadog.Trace.Telemetry.Metrics.Count.IastExecutedPropagations => "executed.propagation",
             Datadog.Trace.Telemetry.Metrics.Count.IastExecutedSinks => "executed.sink",
@@ -92,6 +96,8 @@ internal static partial class CountExtensions
             Datadog.Trace.Telemetry.Metrics.Count.FlagEvaluationContextTruncated => "flagevaluation.context.truncated",
             Datadog.Trace.Telemetry.Metrics.Count.FlagEvaluationTargetingKeyOmitted => "flagevaluation.targeting_key.omitted",
             Datadog.Trace.Telemetry.Metrics.Count.FlagEvaluationHookErrors => "flagevaluation.hook.errors",
+            Datadog.Trace.Telemetry.Metrics.Count.FlagSelectionDropped => "flag_selection.dropped",
+            Datadog.Trace.Telemetry.Metrics.Count.FlagSelectionIgnored => "flag_selection.ignored",
             _ => null!,
         };
 
@@ -109,6 +115,7 @@ internal static partial class CountExtensions
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiRequests => false,
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiResponses => false,
             Datadog.Trace.Telemetry.Metrics.Count.DirectLogApiErrors => false,
+            Datadog.Trace.Telemetry.Metrics.Count.ActivityCreated => false,
             _ => true,
         };
 
@@ -152,6 +159,9 @@ internal static partial class CountExtensions
             Datadog.Trace.Telemetry.Metrics.Count.MissingUserId => "appsec",
             Datadog.Trace.Telemetry.Metrics.Count.MissingUserLogin => "appsec",
             Datadog.Trace.Telemetry.Metrics.Count.UserEventSdk => "appsec",
+            Datadog.Trace.Telemetry.Metrics.Count.ApiSecMissingRoute => "appsec",
+            Datadog.Trace.Telemetry.Metrics.Count.ApiSecRequestSchema => "appsec",
+            Datadog.Trace.Telemetry.Metrics.Count.ApiSecRequestNoSchema => "appsec",
             Datadog.Trace.Telemetry.Metrics.Count.IastExecutedSources => "iast",
             Datadog.Trace.Telemetry.Metrics.Count.IastExecutedPropagations => "iast",
             Datadog.Trace.Telemetry.Metrics.Count.IastExecutedSinks => "iast",

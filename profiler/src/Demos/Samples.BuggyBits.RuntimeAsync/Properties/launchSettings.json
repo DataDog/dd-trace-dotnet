@@ -1,0 +1,65 @@
+{
+  "profiles": {
+    "BuggyBits RuntimeAsync": {
+      "commandName": "Project",
+      "commandLineArgs": "--scenario 8",
+      "applicationUrl": "http://127.0.0.1:5501",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    },
+    "Tracer+Profiler": {
+      "commandName": "Project",
+      "commandLineArgs": "--scenario 32767 --timeout 300",
+      "applicationUrl": "http://127.0.0.1:5501",
+      "environmentVariables": {
+        "CORECLR_ENABLE_PROFILING": "1",
+        "CORECLR_PROFILER": "{846F5F1C-F9AE-4B07-969E-05C26BC060D8}",
+        "CORECLR_PROFILER_PATH_64": "../../../../artifacts/monitoring-home/win-x64/Datadog.Trace.ClrProfiler.Native.dll",
+        "CORECLR_PROFILER_PATH_32": "../../../../artifacts/monitoring-home/win-x86/Datadog.Trace.ClrProfiler.Native.dll",
+        "DD_DOTNET_TRACER_HOME": "../../../../artifacts/monitoring-home",
+        "COMPlus_EnableDiagnostics": "1",
+        "ASPNETCORE_ENVIRONMENT": "Development",
+
+        "DD_PROFILING_MANAGED_ACTIVATION_ENABLED": "0",
+        "DD_PROFILING_ENABLED": "1",
+        "DD_PROFILING_CPU_ENABLED": "1",
+        "DD_PROFILING_WALLTIME_ENABLED": "1",
+        "DD_PROFILING_EXCEPTION_ENABLED": "1",
+        "DD_PROFILING_LOCK_ENABLED": "1",
+        "DD_PROFILING_ALLOCATION_ENABLED": "0",
+        "DD_PROFILING_HEAP_ENABLED": "0",
+        "DD_INTERNAL_PROFILING_HTTP_ENABLED": "1",
+        "DD_INTERNAL_PROFILING_FORCE_HTTP_SAMPLING": "1",
+        "DD_PROFILING_HEAPSNAPSHOT_ENABLED": "0",
+        "DD_PROFILING_GC_ENABLED": "1",
+        "DD_INTERNAL_PROFILING_TIMESTAMPS_AS_LABEL_ENABLED": "1",
+        "DD_INTERNAL_PROFILING_OUTPUT_DIR": "$(PROGRAMDATA)\\Datadog-APM\\Pprof-files\\DotNet",
+        "DD_TRACE_DEBUG": "1",
+
+        "DD_RUNTIME_METRICS_ENABLED": "1",
+
+        "DD_ENV": "apm-profiling-local",
+        "DD_SERVICE": "buggybits-runtimeasync",
+
+        "DD_INTERNAL_USE_DEVELOPMENT_CONFIGURATION": "false"
+      }
+    },
+    "Tracer+Profiler (Linux x64)": {
+      "commandName": "Project",
+      "commandLineArgs": "--scenario 32767 --timeout 300",
+      "applicationUrl": "http://127.0.0.1:5501",
+      "environmentVariables": {
+        "CORECLR_ENABLE_PROFILING": "1",
+        "CORECLR_PROFILER": "{846F5F1C-F9AE-4B07-969E-05C26BC060D8}",
+        "CORECLR_PROFILER_PATH": "../../../../artifacts/monitoring-home/linux-x64/Datadog.Trace.ClrProfiler.Native.so",
+        "LD_PRELOAD": "../../../../artifacts/monitoring-home/linux-x64/Datadog.Linux.ApiWrapper.x64.so",
+        "DD_DOTNET_TRACER_HOME": "../../../../artifacts/monitoring-home",
+        "DD_PROFILING_ENABLED": "1",
+        "DD_PROFILING_MANAGED_ACTIVATION_ENABLED": "0",
+        "DD_ENV": "apm-profiling-local",
+        "DD_SERVICE": "buggybits-runtimeasync"
+      }
+    }
+  }
+}

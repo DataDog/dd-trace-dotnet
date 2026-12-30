@@ -262,7 +262,7 @@ namespace Datadog.Trace.Propagators
                 return false;
             }
 
-            if (header[0] < '0' || header[0] > 'f' || header[1] < '0' || header[1] > 'f')
+            if (!HexConverter.IsHexLowerChar(header[0]) || !HexConverter.IsHexLowerChar(header[1]))
             {
                 // invalid version value, must contain lower-case hexadecimal characters
                 return false;
@@ -546,9 +546,9 @@ namespace Datadog.Trace.Propagators
                        1 when samplingPriority[0] == '0' => 0,
                        2 when samplingPriority[0] == '-' && samplingPriority[1] == '1' => -1,
 #if NETCOREAPP
-                       _ => int.TryParse(samplingPriority, out var result) ? result : null,
+                       _ => int.TryParseInvariant(samplingPriority, out var result) ? result : null,
 #else
-                       _ => int.TryParse(samplingPriority.ToString(), out var result) ? result : null,
+                       _ => int.TryParseInvariant(samplingPriority.ToString(), out var result) ? result : null,
 #endif
                    };
         }

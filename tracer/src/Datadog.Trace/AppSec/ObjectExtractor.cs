@@ -8,6 +8,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -15,6 +16,7 @@ using System.Reflection.Emit;
 using System.Runtime.Serialization;
 #endif
 using Datadog.Trace.AppSec.Waf;
+using Datadog.Trace.AppSec.WafEncoding;
 using Datadog.Trace.Logging;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Serilog.Events;
@@ -27,6 +29,10 @@ namespace Datadog.Trace.AppSec
         private static readonly IReadOnlyDictionary<string, object?> EmptyDictionary = new ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(0));
 
         private static readonly ConcurrentDictionary<Type, MemberExtractor?[]> TypeToExtractorMap = new();
+
+        // Count of the collections that only expose it through ICollection<T> or IReadOnlyCollection<T>, such as HashSet<T>
+        private static readonly ConcurrentDictionary<Type, Func<object, int>?> GenericCountAccessors = new();
+        private static readonly Func<Type, Func<object, int>?> GenericCountAccessorFactory = CreateGenericCountAccessor;
 
         // Cached factory delegate for the default (non-DataContract) extractor.
         private static readonly Func<Type, MemberExtractor?[]> DefaultExtractorFactory = CreateDefaultExtractors;
@@ -121,9 +127,15 @@ namespace Datadog.Trace.AppSec
 
             for (var i = 0; i < memberExtractors.Length; i++)
             {
-                if (dict.Count >= WafConstants.MaxContainerSize || depth >= WafConstants.MaxContainerDepth)
+                if (depth >= WafConstants.MaxContainerDepth)
                 {
                     return dict;
+                }
+
+                if (dict.Count >= WafConstants.MaxContainerSize)
+                {
+                    var remaining = CountEmittedMembers(memberExtractors, i, body);
+                    return remaining > 0 ? new TruncatedDictionary(dict, dict.Count + remaining) : dict;
                 }
 
                 var memberExtractor = memberExtractors[i];
@@ -134,7 +146,7 @@ namespace Datadog.Trace.AppSec
 
                     // [DataMember(EmitDefaultValue = false)] means the serializer omits this member
                     // when its value is null/default — skip it to match the actual response body.
-                    if (!memberExtractor.EmitDefaultValue && memberExtractor.IsDefault(value))
+                    if (!memberExtractor.IsEmitted(value))
                     {
                         continue;
                     }
@@ -158,12 +170,31 @@ namespace Datadog.Trace.AppSec
             return dict;
         }
 
+        // Only the members the serializer would write count: an object whose remaining members are all
+        // omitted, by [DataMember(EmitDefaultValue = false)], isn't truncated
+        private static int CountEmittedMembers(MemberExtractor?[] memberExtractors, int start, object body)
+        {
+            var count = 0;
+            for (var i = start; i < memberExtractors.Length; i++)
+            {
+                // a member that is always emitted counts without reading it; only an EmitDefaultValue = false one, which
+                // the serializer reads too to decide whether to omit it, is read
+                if (memberExtractors[i] is { } memberExtractor
+                    && (memberExtractor.EmitDefaultValue || memberExtractor.IsEmitted(memberExtractor.Accessor.Invoke(body))))
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
         private static MemberExtractor?[] CreateDefaultExtractors(Type bodyType)
         {
             var fields = bodyType.GetFields(BindingFlags.Instance | BindingFlags.NonPublic);
             if (!bodyType.GetTypeInfo().IsAnonymous())
             {
-                fields = fields.Where(x => x.IsPrivate && x.Name.EndsWith("__BackingField")).ToArray();
+                fields = fields.Where(x => x.IsPrivate && x.Name.EndsWithOrdinal("__BackingField")).ToArray();
             }
 
             var fieldExtractors = new MemberExtractor[fields.Length];
@@ -187,7 +218,7 @@ namespace Datadog.Trace.AppSec
 #if NETFRAMEWORK
         private static MemberExtractor?[] CreateDataContractAwareExtractors(Type bodyType)
         {
-            return bodyType.GetCustomAttribute<DataContractAttribute>() is not null
+            return bodyType.HasCustomAttribute<DataContractAttribute>()
                 ? CreateDataContractExtractors(bodyType)
                 : CreateDataContractDefaultExtractors(bodyType);
         }
@@ -201,7 +232,7 @@ namespace Datadog.Trace.AppSec
             foreach (var property in bodyType.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
             {
                 if (property.GetIndexParameters().Length > 0
-                    || property.GetCustomAttribute<IgnoreDataMemberAttribute>() is not null
+                    || property.HasCustomAttribute<IgnoreDataMemberAttribute>()
                     || property.GetCustomAttribute<DataMemberAttribute>() is not { } dataMember
                     || property.GetGetMethod(nonPublic: true) is not { } getter)
                 {
@@ -214,7 +245,7 @@ namespace Datadog.Trace.AppSec
 
             foreach (var field in bodyType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
             {
-                if (field.GetCustomAttribute<IgnoreDataMemberAttribute>() is not null
+                if (field.HasCustomAttribute<IgnoreDataMemberAttribute>()
                     || field.GetCustomAttribute<DataMemberAttribute>() is not { } dataMember)
                 {
                     continue;
@@ -228,7 +259,7 @@ namespace Datadog.Trace.AppSec
             // Those are invisible to the non-DeclaredOnly queries above, so walk the hierarchy explicitly.
             for (var type = bodyType.BaseType; type is not null && type != typeof(object); type = type.BaseType)
             {
-                if (type.GetCustomAttribute<DataContractAttribute>() is null)
+                if (!type.HasCustomAttribute<DataContractAttribute>())
                 {
                     break;
                 }
@@ -238,7 +269,7 @@ namespace Datadog.Trace.AppSec
                     var getter = property.GetGetMethod(nonPublic: true);
                     if (getter?.IsPrivate is not true
                         || property.GetIndexParameters().Length > 0
-                        || property.GetCustomAttribute<IgnoreDataMemberAttribute>() is not null
+                        || property.HasCustomAttribute<IgnoreDataMemberAttribute>()
                         || property.GetCustomAttribute<DataMemberAttribute>() is not { } dataMember)
                     {
                         continue;
@@ -251,7 +282,7 @@ namespace Datadog.Trace.AppSec
                 foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                 {
                     if (!field.IsPrivate
-                        || field.GetCustomAttribute<IgnoreDataMemberAttribute>() is not null
+                        || field.HasCustomAttribute<IgnoreDataMemberAttribute>()
                         || field.GetCustomAttribute<DataMemberAttribute>() is not { } dataMember)
                     {
                         continue;
@@ -292,7 +323,7 @@ namespace Datadog.Trace.AppSec
             foreach (var property in bodyType.GetProperties(BindingFlags.Instance | BindingFlags.Public))
             {
                 if (property.GetIndexParameters().Length > 0
-                    || property.GetCustomAttribute<IgnoreDataMemberAttribute>() is not null
+                    || property.HasCustomAttribute<IgnoreDataMemberAttribute>()
                     || property.GetGetMethod() is not { } getter
                     || (property.GetSetMethod() is null && !IsCollectionType(property.PropertyType)))
                 {
@@ -308,7 +339,7 @@ namespace Datadog.Trace.AppSec
             // but NOT public readonly (IsInitOnly) fields.
             foreach (var field in bodyType.GetFields(BindingFlags.Instance | BindingFlags.Public))
             {
-                if (field.IsInitOnly || field.GetCustomAttribute<IgnoreDataMemberAttribute>() is not null)
+                if (field.IsInitOnly || field.HasCustomAttribute<IgnoreDataMemberAttribute>())
                 {
                     continue;
                 }
@@ -522,8 +553,8 @@ namespace Datadog.Trace.AppSec
                 // would be silently dropped (encoded as an empty string) by the modern WAF encoder.
                 var underlying = Enum.GetUnderlyingType(itemType);
                 return underlying == typeof(byte) || underlying == typeof(ushort) || underlying == typeof(uint) || underlying == typeof(ulong)
-                    ? (object)Convert.ToUInt64(value)
-                    : (object)Convert.ToInt64(value);
+                    ? (object)Convert.ToUInt64(value, CultureInfo.InvariantCulture)
+                    : (object)Convert.ToInt64(value, CultureInfo.InvariantCulture);
             }
 
 #if NETFRAMEWORK
@@ -581,43 +612,41 @@ namespace Datadog.Trace.AppSec
             var valueProp = tkvp.GetProperty("Value");
 
             var sourceDict = value as IEnumerable;
-
-            Dictionary<string, object?> items;
-            // some types, like System.Web.Routing.RouteValueDictionary don't inherit ICollection, but ICollection<,> which never inherits ICollection but IEnumerable instead.
-            if (value is ICollection sourceColl)
-            {
-                var dictSize = Math.Min(WafConstants.MaxContainerSize, sourceColl.Count);
-                items = new Dictionary<string, object?>(dictSize);
-            }
-            else
-            {
-                items = new Dictionary<string, object?>();
-            }
+            var count = GetCount(value);
+            var items = CreateDictionary(count);
 
             if (sourceDict is not null && keyProp is not null && valueProp is not null)
             {
-                foreach (var item in sourceDict)
+                var enumerator = sourceDict.GetEnumerator();
+                try
                 {
-                    var dictKey = keyProp.GetValue(item)?.ToString();
-                    var dictValue = valueProp.GetValue(item);
-
-                    if (dictKey is not null)
+                    var read = 0;
+                    while (items.Count < WafConstants.MaxContainerSize && enumerator.MoveNext())
                     {
-                        if (dictValue is null)
-                        {
-                            items.Add(dictKey, null);
-                        }
-                        else
-                        {
-                            var extractedvalue = ExtractType(dictValue.GetType(), dictValue, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat);
-                            items.Add(dictKey, extractedvalue);
-                        }
+                        read++;
+                        var item = enumerator.Current;
+                        var dictKey = keyProp.GetValue(item)?.ToString();
+                        var dictValue = valueProp.GetValue(item);
 
-                        if (items.Count >= WafConstants.MaxContainerSize)
+                        if (dictKey is not null)
                         {
-                            break;
+                            if (dictValue is null)
+                            {
+                                items.Add(dictKey, null);
+                            }
+                            else
+                            {
+                                var extractedvalue = ExtractType(dictValue.GetType(), dictValue, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat);
+                                items.Add(dictKey, extractedvalue);
+                            }
                         }
                     }
+
+                    return CompleteDictionary(items, enumerator, count, read);
+                }
+                finally
+                {
+                    (enumerator as IDisposable)?.Dispose();
                 }
             }
 
@@ -655,28 +684,33 @@ namespace Datadog.Trace.AppSec
             var valueProp = tkvp.GetProperty("Value");
 
             var sourceDict = value as IEnumerable;
-            var items = value is ICollection sourceColl
-                ? new List<object?>(Math.Min(WafConstants.MaxContainerSize, sourceColl.Count))
-                : new List<object?>();
+            var count = GetCount(value);
+            var items = CreateList(count);
 
             if (sourceDict is not null && keyProp is not null && valueProp is not null)
             {
-                foreach (var entry in sourceDict)
+                var enumerator = sourceDict.GetEnumerator();
+                try
                 {
-                    var dictKey = keyProp.GetValue(entry);
-                    var dictValue = valueProp.GetValue(entry);
-
-                    var pair = new Dictionary<string, object?>(2)
+                    while (items.Count < WafConstants.MaxContainerSize && enumerator.MoveNext())
                     {
-                        ["Key"] = dictKey is null ? null : ExtractType(dictKey.GetType(), dictKey, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat),
-                        ["Value"] = dictValue is null ? null : ExtractType(dictValue.GetType(), dictValue, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat),
-                    };
-                    items.Add(pair);
+                        var entry = enumerator.Current;
+                        var dictKey = keyProp.GetValue(entry);
+                        var dictValue = valueProp.GetValue(entry);
 
-                    if (items.Count >= WafConstants.MaxContainerSize)
-                    {
-                        break;
+                        var pair = new Dictionary<string, object?>(2)
+                        {
+                            ["Key"] = dictKey is null ? null : ExtractType(dictKey.GetType(), dictKey, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat),
+                            ["Value"] = dictValue is null ? null : ExtractType(dictValue.GetType(), dictValue, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat),
+                        };
+                        items.Add(pair);
                     }
+
+                    return CompleteList(items, enumerator, count, items.Count);
+                }
+                finally
+                {
+                    (enumerator as IDisposable)?.Dispose();
                 }
             }
 
@@ -694,7 +728,7 @@ namespace Datadog.Trace.AppSec
             Func<Type, MemberExtractor?[]> createExtractors,
             bool useSimpleDictionaryFormat)
         {
-            var capacity = Math.Min(WafConstants.MaxContainerSize, source.Count);
+            var count = source.Count;
 
             // Mirrors ExtractProperties: once the incremented depth reaches the limit, stop recursing
             // into children instead of descending unbounded (which previously risked a stack overflow).
@@ -708,10 +742,12 @@ namespace Datadog.Trace.AppSec
                     return EmptyDictionary;
                 }
 
-                var map = new Dictionary<string, object?>(capacity);
+                var map = CreateDictionary(count);
                 var mapEnumerator = source.GetEnumerator();
-                while (mapEnumerator.MoveNext())
+                var read = 0;
+                while (map.Count < WafConstants.MaxContainerSize && mapEnumerator.MoveNext())
                 {
+                    read++;
                     var entry = mapEnumerator.Entry;
                     var key = entry.Key?.ToString();
                     if (key is null)
@@ -720,13 +756,9 @@ namespace Datadog.Trace.AppSec
                     }
 
                     map[key] = entry.Value is null ? null : ExtractType(entry.Value.GetType(), entry.Value, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat);
-                    if (map.Count >= WafConstants.MaxContainerSize)
-                    {
-                        break;
-                    }
                 }
 
-                return map;
+                return CompleteDictionary(map, mapEnumerator, count, read);
             }
 
             if (!visited.Add(source) || depthExceeded)
@@ -734,9 +766,9 @@ namespace Datadog.Trace.AppSec
                 return new List<object?>();
             }
 
-            var items = new List<object?>(capacity);
+            var items = CreateList(count);
             var enumerator = source.GetEnumerator();
-            while (enumerator.MoveNext())
+            while (items.Count < WafConstants.MaxContainerSize && enumerator.MoveNext())
             {
                 var entry = enumerator.Entry;
                 items.Add(new Dictionary<string, object?>(2)
@@ -744,13 +776,9 @@ namespace Datadog.Trace.AppSec
                     ["Key"] = entry.Key is null ? null : ExtractType(entry.Key.GetType(), entry.Key, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat),
                     ["Value"] = entry.Value is null ? null : ExtractType(entry.Value.GetType(), entry.Value, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat),
                 });
-                if (items.Count >= WafConstants.MaxContainerSize)
-                {
-                    break;
-                }
             }
 
-            return items;
+            return CompleteList(items, enumerator, count, items.Count);
         }
 
         private static List<object?> ExtractListOrArray(
@@ -779,31 +807,169 @@ namespace Datadog.Trace.AppSec
                 return [];
             }
 
-            // Use ICollection for pre-sizing when available. Some types (e.g. HashSet<T>) implement
-            // ICollection<T> but not the non-generic ICollection, so fall back to default capacity.
-            var items = value is ICollection sourceColl
-                ? new List<object?>(Math.Min(WafConstants.MaxContainerSize, sourceColl.Count))
-                : new List<object?>();
+            var count = GetCount(value);
+            var items = CreateList(count);
 
-            foreach (var item in source)
+            var enumerator = source.GetEnumerator();
+            try
             {
-                if (item is null)
+                while (items.Count < WafConstants.MaxContainerSize && enumerator.MoveNext())
                 {
-                    items.Add(item);
-                }
-                else
-                {
-                    var extractedvalue = ExtractType(item.GetType(), item, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat);
-                    items.Add(extractedvalue);
+                    var item = enumerator.Current;
+                    if (item is null)
+                    {
+                        items.Add(item);
+                    }
+                    else
+                    {
+                        var extractedvalue = ExtractType(item.GetType(), item, depth, visited, extractorCache, createExtractors, useSimpleDictionaryFormat);
+                        items.Add(extractedvalue);
+                    }
                 }
 
-                if (items.Count >= WafConstants.MaxContainerSize)
-                {
-                    break;
-                }
+                return CompleteList(items, enumerator, count, items.Count);
+            }
+            finally
+            {
+                (enumerator as IDisposable)?.Dispose();
+            }
+        }
+
+        private static int? GetCount(object value)
+        {
+            if (value is ICollection collection)
+            {
+                return collection.Count;
             }
 
-            return items;
+            var type = value.GetType();
+#if NETCOREAPP3_1_OR_GREATER
+            // Caching a collectible type would keep its AssemblyLoadContext from unloading
+            if (type.IsCollectible)
+            {
+                return CreateGenericCountAccessor(type)?.Invoke(value);
+            }
+#endif
+            return GenericCountAccessors.GetOrAdd(type, GenericCountAccessorFactory)?.Invoke(value);
+        }
+
+        // A type with generic views of different element types, which can have different counts, has no count known to
+        // match its non-generic enumeration
+        private static Func<object, int>? CreateGenericCountAccessor(Type type)
+        {
+            Type? elementType = null;
+            PropertyInfo? countProperty = null;
+            foreach (var collectionType in type.GetInterfaces())
+            {
+                if (!collectionType.IsGenericType)
+                {
+                    continue;
+                }
+
+                var definition = collectionType.GetGenericTypeDefinition();
+                if (definition != typeof(ICollection<>) && definition != typeof(IReadOnlyCollection<>))
+                {
+                    continue;
+                }
+
+                var viewElementType = collectionType.GetGenericArguments()[0];
+                if (elementType is not null && elementType != viewElementType)
+                {
+                    return null;
+                }
+
+                elementType = viewElementType;
+                countProperty ??= collectionType.GetProperty(nameof(ICollection.Count));
+            }
+
+            return countProperty is null ? null : obj => (int)countProperty.GetValue(obj)!;
+        }
+
+        // A source whose count is known over the limit fills a container that can be marked as truncated without copying it
+        private static List<object?> CreateList(int? count)
+            => count > WafConstants.MaxContainerSize ? new TruncatedList() : new List<object?>(Math.Min(WafConstants.MaxContainerSize, count ?? 0));
+
+        private static Dictionary<string, object?> CreateDictionary(int? count)
+            => count > WafConstants.MaxContainerSize ? new TruncatedDictionary() : new Dictionary<string, object?>(Math.Min(WafConstants.MaxContainerSize, count ?? 0));
+
+        // A source with a known count over the limit was given a Truncated container, which is marked in place; one without a
+        // count is copied. Same for CompleteDictionary.
+        private static List<object?> CompleteList(List<object?> items, IEnumerator enumerator, int? count, int read)
+        {
+            if (GetCutCount(enumerator, count, read, items.Count) is not { } originalCount)
+            {
+                return items;
+            }
+
+            if (items is TruncatedList truncated)
+            {
+                truncated.OriginalCount = originalCount;
+                return truncated;
+            }
+
+            return new TruncatedList(items, originalCount);
+        }
+
+        private static Dictionary<string, object?> CompleteDictionary(Dictionary<string, object?> items, IEnumerator enumerator, int? count, int read)
+        {
+            if (GetCutCount(enumerator, count, read, items.Count) is not { } originalCount)
+            {
+                return items;
+            }
+
+            if (items is TruncatedDictionary truncated)
+            {
+                truncated.OriginalCount = originalCount;
+                return truncated;
+            }
+
+            return new TruncatedDictionary(items, originalCount);
+        }
+
+        // The original count of a source the extraction cut, null when it stopped with no source entries left. Keys can
+        // collapse when they're converted to strings, so a source over the limit isn't cut if all its entries fit. Without
+        // a count, the source has entries left if it has another one, which isn't read.
+        private static int? GetCutCount(IEnumerator enumerator, int? count, int read, int extracted)
+        {
+            if (extracted < WafConstants.MaxContainerSize)
+            {
+                return null;
+            }
+
+            if (count is { } sourceCount)
+            {
+                return read < sourceCount ? sourceCount : null;
+            }
+
+            return enumerator.MoveNext() ? WafConstants.MaxContainerSize + 1 : null;
+        }
+
+        private sealed class TruncatedList : List<object?>, ITruncatedContainer
+        {
+            public TruncatedList()
+                : base(WafConstants.MaxContainerSize)
+            {
+            }
+
+            public TruncatedList(List<object?> items, int originalCount)
+                : base(items) => OriginalCount = originalCount;
+
+            public int OriginalCount { get; set; }
+        }
+
+        // Created for a source over the limit before its keys are converted, so it stays unmarked, with OriginalCount 0,
+        // when they collapse under the limit
+        private sealed class TruncatedDictionary : Dictionary<string, object?>, ITruncatedContainer
+        {
+            public TruncatedDictionary()
+                : base(WafConstants.MaxContainerSize)
+            {
+            }
+
+            public TruncatedDictionary(Dictionary<string, object?> items, int originalCount)
+                : base(items) => OriginalCount = originalCount;
+
+            public int OriginalCount { get; set; }
         }
 
         private sealed class MemberExtractor
@@ -832,7 +998,9 @@ namespace Datadog.Trace.AppSec
 
             public bool EmitDefaultValue { get; }
 
-            public bool IsDefault(object? value)
+            public bool IsEmitted(object? value) => EmitDefaultValue || !IsDefault(value);
+
+            private bool IsDefault(object? value)
                 => value is null || (_valueTypeDefault is not null && value.Equals(_valueTypeDefault));
         }
     }

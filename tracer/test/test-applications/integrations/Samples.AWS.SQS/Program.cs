@@ -10,6 +10,10 @@ namespace Samples.AWS.SQS
     {
         private static async Task Main(string[] args)
         {
+            // This sample is short-lived, and the DSM writer only sends stats once agent discovery has
+            // confirmed DSM support, so make sure discovery has completed before we produce any data
+            await SampleHelpers.WaitForDiscoveryService();
+
             // Set up AmazonSQSConfig and redirect to the local message queue instance
             var sqsClient = GetAmazonSQSClient();
 

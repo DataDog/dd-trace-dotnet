@@ -5,6 +5,7 @@
 
 #if NETFRAMEWORK
 
+using System;
 using Datadog.Trace.RuntimeMetrics;
 using Datadog.Trace.TestHelpers.Stats;
 using Datadog.Trace.Vendors.StatsdClient;
@@ -22,12 +23,20 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
 
             using var listener = new MemoryMappedCounters(new TestStatsdManager(statsd.Object));
 
+            // Collections after construction must be included in the first report
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+
             listener.Refresh();
 
             statsd.Verify(s => s.Gauge(MetricsNames.Gen0HeapSize, It.Is<double>(v => v > 0), 1, null), Times.Once);
             statsd.Verify(s => s.Gauge(MetricsNames.Gen1HeapSize, It.Is<double>(v => v > 0), 1, null), Times.Once);
             statsd.Verify(s => s.Gauge(MetricsNames.Gen2HeapSize, It.Is<double>(v => v > 0), 1, null), Times.Once);
             statsd.Verify(s => s.Gauge(MetricsNames.LohSize, It.Is<double>(v => v > 0), 1, null), Times.Once);
+
+            statsd.Verify(s => s.Increment(MetricsNames.Gen0CollectionsCount, It.Is<int>(v => v >= 1), 1, null), Times.Once);
+            statsd.Verify(s => s.Increment(MetricsNames.Gen1CollectionsCount, It.Is<int>(v => v >= 1), 1, null), Times.Once);
+            statsd.Verify(s => s.Increment(MetricsNames.Gen2CollectionsCount, It.Is<int>(v => v >= 1), 1, null), Times.Once);
+            statsd.Verify(s => s.Counter(MetricsNames.ContentionCount, It.IsAny<double>(), 1, null), Times.Once);
 
             statsd.VerifyNoOtherCalls();
             statsd.Invocations.Clear();
@@ -39,7 +48,6 @@ namespace Datadog.Trace.Tests.RuntimeMetrics
             statsd.Verify(s => s.Gauge(MetricsNames.Gen2HeapSize, It.Is<double>(v => v > 0), 1, null), Times.Once);
             statsd.Verify(s => s.Gauge(MetricsNames.LohSize, It.Is<double>(v => v > 0), 1, null), Times.Once);
 
-            // Those metrics aren't pushed the first time (differential count)
             statsd.Verify(s => s.Increment(MetricsNames.Gen0CollectionsCount, It.IsAny<int>(), 1, null), Times.Once);
             statsd.Verify(s => s.Increment(MetricsNames.Gen1CollectionsCount, It.IsAny<int>(), 1, null), Times.Once);
             statsd.Verify(s => s.Increment(MetricsNames.Gen2CollectionsCount, It.IsAny<int>(), 1, null), Times.Once);

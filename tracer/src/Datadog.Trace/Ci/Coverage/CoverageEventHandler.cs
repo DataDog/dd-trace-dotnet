@@ -36,6 +36,17 @@ internal abstract class CoverageEventHandler
 
     public CoverageContextContainer GlobalContainer => _globalContainer;
 
+    /// <summary>
+    /// Gets the monitor of the assemblies that the coverage collector couldn't rewrite, or null to ignore them.
+    /// </summary>
+    internal UninstrumentedAssemblyMonitor? UninstrumentedAssemblies { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the process loaded an assembly that the coverage collector couldn't rewrite. Code
+    /// of that assembly runs without coverage probes, so sessions that end afterwards report no per-test coverage.
+    /// </summary>
+    internal bool HasLoadedUninstrumentedAssembly => UninstrumentedAssemblies?.HasLoadedUninstrumentedAssembly == true;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public CoverageSessionHandle StartSession(string? testingFramework = null)
     {
@@ -105,10 +116,27 @@ internal abstract class CoverageEventHandler
         }
 
         _contextDiagnostics.RecordClosed();
+        if (context.IsProbeDataIncomplete)
+        {
+            // Some of this test's code ran without coverage probes, and the global coverage is already marked
+            // incomplete. Report no coverage for the test, as for an aborted session, instead of a partial set that
+            // test impact analysis would rely on.
+            context.DisposeWhenExecutionContextsAreInactive(null, _recordContextDisposed, handle.Admission);
+            return null;
+        }
+
         var deferCompletion = false;
         try
         {
             var sessionEndData = OnSessionFinished(context, modules, out deferCompletion);
+            if (HasLoadedUninstrumentedAssembly)
+            {
+                // An assembly that the coverage collector couldn't rewrite was loaded before the test ended, so the test may
+                // have run code without probes. Its lines still count for the global coverage, which never had that
+                // assembly's files, but test impact analysis gets no partial set for the test.
+                return null;
+            }
+
             if (context.State is MetricTags.CIVisibilityTestFramework telemetryTestingFramework)
             {
                 TelemetryFactory.Metrics.RecordCountCIVisibilityCodeCoverageFinished(telemetryTestingFramework, MetricTags.CIVisibilityCoverageLibrary.Custom);
@@ -176,6 +204,8 @@ internal abstract class CoverageEventHandler
     {
         try
         {
+            // The failed probe ran in the current test's context, so that test's coverage misses lines too.
+            _asyncContext.Value?.MarkProbeDataIncomplete();
             MarkGlobalCoverageIncomplete(reason);
         }
         catch

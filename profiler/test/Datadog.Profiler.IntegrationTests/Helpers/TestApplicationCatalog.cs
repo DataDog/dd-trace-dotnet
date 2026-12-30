@@ -12,7 +12,9 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
         private static readonly Dictionary<TestApplication, TestApplicationDescriptor> ByApplication = new()
         {
             [TestApplication.Computer01] = Describe(TestApplication.Computer01, "Samples.Computer01", "Samples.Computer01"),
+            [TestApplication.Computer01RuntimeAsync] = Describe(TestApplication.Computer01RuntimeAsync, "Samples.Computer01.RuntimeAsync", "Samples.Computer01"),
             [TestApplication.BuggyBits] = Describe(TestApplication.BuggyBits, "Samples.BuggyBits", "Samples.BuggyBits"),
+            [TestApplication.BuggyBitsRuntimeAsync] = Describe(TestApplication.BuggyBitsRuntimeAsync, "Samples.BuggyBits.RuntimeAsync", "Samples.BuggyBits"),
             [TestApplication.ExceptionGenerator] = Describe(TestApplication.ExceptionGenerator, "Samples.ExceptionGenerator", "Samples.ExceptionGenerator"),
             [TestApplication.ParallelCountSites] = Describe(TestApplication.ParallelCountSites, "Samples.ParallelCountSites", "Samples.ParallelCountSites"),
             [TestApplication.WebsiteAspNetCore01] = Describe(TestApplication.WebsiteAspNetCore01, "Samples.Website-AspNetCore01", "Samples.Website-AspNetCore01"),

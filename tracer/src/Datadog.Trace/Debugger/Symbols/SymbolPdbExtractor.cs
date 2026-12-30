@@ -45,6 +45,128 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
         }
 
         ReadOnlySpan<DatadogMetadataReader.DatadogSequencePoint> sequencePoints = memory.Memory.Span.Slice(0, count);
+        SetSourceLocation(ref methodScope, sequencePoints);
+
+        var localScopes = GetLocalSymbols(methodHandle, method, sequencePoints, methodScope);
+        methodScope.Scopes = ConcatMethodScopes(methodScope.Scopes ?? null, localScopes);
+        return true;
+    }
+
+    protected override bool TryCreateLocalFunctionScope(TypeDefinition ownerType, MethodDefinitionHandle methodHandle, MethodDefinition method, string localFunctionName, bool declaredOnClosureClass, out Model.Scope methodScope)
+    {
+        if (!base.TryCreateLocalFunctionScope(ownerType, methodHandle, method, localFunctionName, declaredOnClosureClass, out methodScope))
+        {
+            return false;
+        }
+
+        // The code of an async or iterator local function lives in the MoveNext method of its state machine
+        var bodyHandle = DatadogMetadataReader.GetStateMachineMoveNextMethod(MetadataTokens.GetToken(methodHandle));
+        if (bodyHandle.IsNil)
+        {
+            bodyHandle = methodHandle;
+        }
+
+        using var memory = DatadogMetadataReader.GetMethodSequencePointsAsMemoryOwner(MetadataTokens.GetToken(bodyHandle), false, out var count);
+        if (memory is null || count == 0)
+        {
+            return true;
+        }
+
+        ReadOnlySpan<DatadogMetadataReader.DatadogSequencePoint> sequencePoints = memory.Memory.Span.Slice(0, count);
+        SetSourceLocation(ref methodScope, sequencePoints);
+        var localScopes = GetLocalSymbols(bodyHandle, MetadataReader.GetMethodDefinition(bodyHandle), sequencePoints, methodScope);
+        if (declaredOnClosureClass && !method.IsStaticMethod() && GetCapturedVariablesScope(ownerType, in methodScope, localScopes) is { } capturedVariablesScope)
+        {
+            localScopes = ConcatMethodScopes(localScopes, [capturedVariablesScope]);
+        }
+
+        methodScope.Scopes = localScopes;
+        return true;
+    }
+
+    private static Model.Scope CreateLocalScope(Symbol[] symbols, in Model.Scope methodScope)
+    {
+        var scope = new Model.Scope
+        {
+            ScopeType = ScopeType.Local,
+            Symbols = symbols,
+            StartLine = methodScope.StartLine,
+            EndLine = methodScope.EndLine,
+            SourceFile = methodScope.SourceFile,
+        };
+
+        if (methodScope.LanguageSpecifics is { } languageSpecifics)
+        {
+            scope.LanguageSpecifics = new LanguageSpecifics { StartColumn = languageSpecifics.StartColumn, EndColumn = languageSpecifics.EndColumn };
+        }
+
+        return scope;
+    }
+
+    private static bool IsArgumentOrLocal(Symbol[]? args, Model.Scope[]? localScopes, string name)
+    {
+        foreach (var arg in args ?? [])
+        {
+            if (arg.Name == name)
+            {
+                return true;
+            }
+        }
+
+        foreach (var localScope in localScopes ?? [])
+        {
+            foreach (var local in localScope.Symbols ?? [])
+            {
+                if (local.Name == name)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// A local function declared on a closure class runs with the closure as 'this' (for an async one, the 'this' of its kickoff method).
+    /// Its fields are the variables captured by the lambdas and local functions of that scope, and a probe reads them by their source name,
+    /// since a name that is neither an argument nor a local resolves to a member of 'this'. In an iterator 'this' is the iterator, so like
+    /// the iterator's hoisted locals they are listed but can't be read by name.
+    /// A field hidden by an argument or a local of the same name, whatever its type, can't be read by name either and is left out.
+    /// Fields named by the compiler (the user's 'this', the closure of a parent scope, cached delegates) are not variables of the user.
+    /// </summary>
+    private Model.Scope? GetCapturedVariablesScope(TypeDefinition closureType, in Model.Scope methodScope, Model.Scope[]? localScopes)
+    {
+        List<Symbol>? capturedVariables = null;
+        foreach (var fieldHandle in closureType.GetFields())
+        {
+            var field = MetadataReader.GetFieldDefinition(fieldHandle);
+            if (field.Name.IsNil)
+            {
+                continue;
+            }
+
+            var name = MetadataReader.GetString(field.Name);
+            if (name.IndexOf(GeneratedClassPrefix, StringComparison.Ordinal) >= 0)
+            {
+                continue;
+            }
+
+            var type = field.DecodeSignature(new TypeProvider(false), 0);
+            if (StringUtil.IsNullOrEmpty(type) || IsArgumentOrLocal(methodScope.Symbols, localScopes, name))
+            {
+                continue;
+            }
+
+            capturedVariables ??= [];
+            capturedVariables.Add(new Symbol { Name = name, Type = type, SymbolType = SymbolType.Local, Line = UnknownFieldAndArgLine });
+        }
+
+        return capturedVariables is null ? null : CreateLocalScope(capturedVariables.ToArray(), in methodScope);
+    }
+
+    private void SetSourceLocation(ref Model.Scope methodScope, ReadOnlySpan<DatadogMetadataReader.DatadogSequencePoint> sequencePoints)
+    {
         var sourcePdbInfo = GetSourceLocationInfo(sequencePoints);
         methodScope.StartLine = sourcePdbInfo.StartLine;
         methodScope.EndLine = sourcePdbInfo.EndLine;
@@ -68,10 +190,6 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
 
             methodScope.LanguageSpecifics = ls;
         }
-
-        var localScopes = GetLocalSymbols(methodHandle, method, sequencePoints, methodScope);
-        methodScope.Scopes = ConcatMethodScopes(methodScope.Scopes ?? null, localScopes);
-        return true;
     }
 
     internal static LineRange[]? BuildInjectibleLineRanges(ReadOnlySpan<DatadogMetadataReader.DatadogSequencePoint> sequencePoints)
@@ -175,6 +293,18 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
             return false;
         }
 
+        string? generatedMethodName = null;
+        if (MetadataReader.StringComparer.StartsWith(generatedMethod.Name, "<"))
+        {
+            generatedMethodName = MetadataReader.GetString(generatedMethod.Name);
+
+            // Local functions are surfaced as methods under their own name, not as closures of the containing method
+            if (IsLocalFunctionName(generatedMethodName))
+            {
+                return false;
+            }
+        }
+
         var methodToken = MetadataTokens.GetToken(generatedMethodHandle);
         if (!DatadogMetadataReader.HasSequencePoints(methodToken))
         {
@@ -191,8 +321,7 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
         }
         else
         {
-            var generatedMethodName = MetadataReader.GetString(generatedMethod.Name);
-            if (generatedMethodName[0] != '<')
+            if (generatedMethodName is null)
             {
                 return false;
             }
@@ -226,59 +355,15 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
             // may still have an instance 'this', but we don't want to surface that in symbols presented to users.
             if (method.IsStaticMethod())
             {
-                var thisIndex = -1;
-                for (var i = 0; i < symbols.Length; i++)
-                {
-                    if (symbols[i].SymbolType == SymbolType.Arg && symbols[i].Name == "this")
-                    {
-                        thisIndex = i;
-                        break;
-                    }
-                }
-
-                if (thisIndex < 0)
-                {
-                    // Nothing to remove
-                    return true;
-                }
-
-                if (symbols.Length == 1)
-                {
-                    closureMethodScope.Symbols = null;
-                    return true;
-                }
-
-                var newSymbols = new Symbol[symbols.Length - 1];
-                if (thisIndex > 0)
-                {
-                    Array.Copy(symbols, 0, newSymbols, 0, thisIndex);
-                }
-
-                if (thisIndex < symbols.Length - 1)
-                {
-                    Array.Copy(symbols, thisIndex + 1, newSymbols, thisIndex, symbols.Length - thisIndex - 1);
-                }
-
-                closureMethodScope.Symbols = newSymbols;
-
-                return true;
+                closureMethodScope.Symbols = ReplaceGeneratedThis(symbols, userTypeName: null);
             }
-
-            var declaringTypeName = method.GetDeclaringType().FullName(MetadataReader);
-            if (!string.IsNullOrEmpty(declaringTypeName))
+            else
             {
-                for (var i = 0; i < symbols.Length; i++)
+                var declaringTypeName = method.GetDeclaringType().FullName(MetadataReader);
+                if (!string.IsNullOrEmpty(declaringTypeName))
                 {
-                    if (symbols[i].SymbolType == SymbolType.Arg && symbols[i].Name == "this")
-                    {
-                        var updated = symbols[i];
-                        updated.Type = declaringTypeName;
-                        symbols[i] = updated;
-                        break;
-                    }
+                    closureMethodScope.Symbols = ReplaceGeneratedThis(symbols, declaringTypeName);
                 }
-
-                closureMethodScope.Symbols = symbols;
             }
         }
 
@@ -292,10 +377,10 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
 
         var methodToken = MetadataTokens.GetToken(methodHandle);
         if (DatadogMetadataReader.GetAsyncAndClosureCustomDebugInfo(methodToken).StateMachineHoistedLocal
-         && DatadogMetadataReader.IsCompilerGeneratedAttributeDefinedOnType(MetadataTokens.GetToken(methodDefinition.GetDeclaringType())))
+         && (DatadogMetadataReader.IsCompilerGeneratedAttributeDefinedOnType(MetadataTokens.GetToken(methodDefinition.GetDeclaringType()))
+          || IsNestedInCompilerGeneratedType(MetadataReader.GetTypeDefinition(methodDefinition.GetDeclaringType()))))
         {
             scopes = new List<Model.Scope>();
-            var scope = new Model.Scope();
             using var localsMemory = MemoryPool<Model.Symbol>.Shared.Rent();
             var localIndex = 0;
             var localSymbols = localsMemory.Memory.Span;
@@ -354,18 +439,7 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
                 localIndex++;
             }
 
-            scope.Symbols = localSymbols.Slice(0, localIndex).ToArray();
-            scope.ScopeType = ScopeType.Local;
-            scope.StartLine = methodScope.StartLine;
-            scope.EndLine = methodScope.EndLine;
-            scope.SourceFile = methodScope.SourceFile;
-            if (methodScope.LanguageSpecifics.HasValue)
-            {
-                var ls = new LanguageSpecifics { StartColumn = methodScope.LanguageSpecifics.Value.StartColumn, EndColumn = methodScope.LanguageSpecifics.Value.EndColumn };
-                scope.LanguageSpecifics = ls;
-            }
-
-            scopes.Add(scope);
+            scopes.Add(CreateLocalScope(localSymbols.Slice(0, localIndex).ToArray(), in methodScope));
         }
 
         var localScopes = DatadogMetadataReader.GetLocalSymbols(methodToken, sequencePoints, false);
@@ -377,7 +451,6 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
         scopes ??= new List<Model.Scope>(localScopes.Value.Length);
         foreach (var localScope in localScopes)
         {
-            var scope = new Model.Scope();
             using var localsMemory = MemoryPool<Model.Symbol>.Shared.Rent();
             var localSymbols = localsMemory.Memory.Span;
             int localIndex = 0;
@@ -492,18 +565,7 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
                 }
             }
 
-            scope.Symbols = localSymbols.Slice(0, localIndex).ToArray();
-            scope.ScopeType = ScopeType.Local;
-            scope.StartLine = methodScope.StartLine;
-            scope.EndLine = methodScope.EndLine;
-            scope.SourceFile = methodScope.SourceFile;
-            if (methodScope.LanguageSpecifics.HasValue)
-            {
-                var ls = new LanguageSpecifics { StartColumn = methodScope.LanguageSpecifics.Value.StartColumn, EndColumn = methodScope.LanguageSpecifics.Value.EndColumn };
-                scope.LanguageSpecifics = ls;
-            }
-
-            scopes.Add(scope);
+            scopes.Add(CreateLocalScope(localSymbols.Slice(0, localIndex).ToArray(), in methodScope));
         }
 
         return scopes?.ToArray();

@@ -371,13 +371,13 @@ private:
  // state for garbage collection details including Stop The World duration
 private:
     // set when GCSuspendEEBegin is received (usually no GC is known at that time)
-    std::chrono::nanoseconds _suspensionStart;
+    std::chrono::nanoseconds _suspensionStart{0};
 
     // for concurrent mode, a background GC could be started
-    GCDetails _currentBGC;
+    GCDetails _currentBGC{};
 
     // this is a foreground/non concurrent GC (could be triggered while a background GC is already running)
-    GCDetails _gcInProgress;
+    GCDetails _gcInProgress{};
 
 private:
     const int EVENT_ALLOCATION_TICK = 10;   // version 4 contains the size + reference

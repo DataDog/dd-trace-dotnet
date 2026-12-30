@@ -148,6 +148,33 @@ public class IastSettingsTests : SettingsTestsBase
     }
 
     [Theory]
+    [InlineData("MD5, SHA1", new[] { "MD5", "SHA1" })]
+    [InlineData(" MD5 ,SHA1 ", new[] { "MD5", "SHA1" })]
+    [InlineData("MD5,\tSHA1", new[] { "MD5", "SHA1" })]
+    [InlineData("MD5, ,SHA1,", new[] { "MD5", "SHA1" })]
+    [InlineData(" , ", new string[0])]
+    public void WeakHashAlgorithms_EntriesAreTrimmed(string value, string[] expected)
+    {
+        var source = CreateConfigurationSource((ConfigurationKeys.Iast.WeakHashAlgorithms, value));
+        var settings = new IastSettings(source, NullConfigurationTelemetry.Instance);
+
+        settings.WeakHashAlgorithmsArray.Should().Equal(expected);
+    }
+
+    [Theory]
+    [InlineData("DES, RC2", new[] { "DES", "RC2" })]
+    [InlineData(" DES ,TRIPLEDES ", new[] { "DES", "TRIPLEDES" })]
+    [InlineData("DES, ,RC2,", new[] { "DES", "RC2" })]
+    [InlineData(" , ", new string[0])]
+    public void WeakCipherAlgorithms_EntriesAreTrimmed(string value, string[] expected)
+    {
+        var source = CreateConfigurationSource((ConfigurationKeys.Iast.WeakCipherAlgorithms, value));
+        var settings = new IastSettings(source, NullConfigurationTelemetry.Instance);
+
+        settings.WeakCipherAlgorithmsArray.Should().Equal(expected);
+    }
+
+    [Theory]
     [MemberData(nameof(BooleanTestCases), false)]
     public void Enabled(string value, bool expected)
     {
@@ -180,5 +207,20 @@ public class IastSettingsTests : SettingsTestsBase
         var settings = new IastSettings(source, NullConfigurationTelemetry.Instance);
 
         settings.DataBaseRowsToTaint.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("0", 0)]
+    [InlineData("150", 150)]
+    [InlineData("-1", 200)]
+    [InlineData("invalid", 200)]
+    [InlineData(null, 200)]
+    [InlineData("", 200)]
+    public void RegexTimeout(string value, double expected)
+    {
+        var source = CreateConfigurationSource((ConfigurationKeys.Iast.RegexTimeout, value));
+        var settings = new IastSettings(source, new NullConfigurationTelemetry());
+
+        settings.RegexTimeout.Should().Be(expected);
     }
 }

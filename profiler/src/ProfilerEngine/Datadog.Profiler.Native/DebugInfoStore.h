@@ -34,7 +34,7 @@ public:
     // for Portable PDBs, we can use directly the RID from the methodDef token to lookup the debug info
     std::vector<SymbolDebugInfo> RidToDebugInfo;
 
-    SymbolLoadingState LoadingState;
+    SymbolLoadingState LoadingState = SymbolLoadingState::Unknown;
     bool ErrorLogged = false;
 
     // Calculate the total memory size of this debug info structure

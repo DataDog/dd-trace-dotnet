@@ -20,9 +20,9 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Shared;
 
 internal static class AwsMessageAttributesHeadersAdapters
 {
-    public static IBinaryHeadersCollection GetInjectionAdapter(StringBuilder carrier)
+    public static IBinaryHeadersCollection GetInjectionAdapter(StringBuilder carrier, bool legacyEncodingBehaviorEnabled)
     {
-        return new StringBuilderJsonAdapter(carrier);
+        return new StringBuilderJsonAdapter(carrier, legacyEncodingBehaviorEnabled);
     }
 
     public static IBinaryHeadersCollection GetExtractionAdapter(IDictionary? messageAttributes)
@@ -36,29 +36,33 @@ internal static class AwsMessageAttributesHeadersAdapters
     private readonly struct StringBuilderJsonAdapter : IBinaryHeadersCollection
     {
         private readonly StringBuilder _carrier;
+        private readonly bool _legacyEncodingBehaviorEnabled;
 
-        public StringBuilderJsonAdapter(StringBuilder carrier)
+        public StringBuilderJsonAdapter(StringBuilder carrier, bool legacyEncodingBehaviorEnabled)
         {
             _carrier = carrier;
+            _legacyEncodingBehaviorEnabled = legacyEncodingBehaviorEnabled;
         }
 
         public byte[] TryGetLastBytes(string name)
         {
-            throw new NotImplementedException("this adapter can only be use to write to a StringBuilder, not to read data");
+            throw new NotSupportedException("this adapter can only be used to write to a StringBuilder, not to read data");
         }
 
         public void Add(string key, byte[] value)
         {
-            // FIXME BREAKING CHANGE:
-            // We are preserving the existing bug with the extra Base64 layer on the Base64 pathway header
-            // We will address this as a follow up
             _carrier
                .Append(value: '"')
                .Append(key)
                .Append("\":\"")
-               .Append(Convert.ToBase64String(value))
+               .Append(ToJsonSafeString(key, value))
                .Append("\",");
         }
+
+        private string ToJsonSafeString(string key, byte[] value)
+            => key == DataStreamsPropagationHeaders.PropagationKeyBase64 && !_legacyEncodingBehaviorEnabled
+                   ? Encoding.ASCII.GetString(value)
+                   : Convert.ToBase64String(value);
     }
 
     /// <summary>
@@ -145,7 +149,7 @@ internal static class AwsMessageAttributesHeadersAdapters
 
         public void Add(string name, byte[] value)
         {
-            throw new NotImplementedException("this is meant to read attributes only, not write them");
+            throw new NotSupportedException("this is meant to read attributes only, not write them");
         }
 
         private static bool IsCompletePathwayEncoding(Span<byte> bytes)

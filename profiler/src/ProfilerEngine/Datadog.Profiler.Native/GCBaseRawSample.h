@@ -62,9 +62,9 @@ public:
     virtual void DoAdditionalTransform(std::shared_ptr<Sample> sample, std::vector<SampleValueTypeProvider::Offset> const& valueOffset) const = 0;
 
 public:
-    int32_t Number;
-    uint32_t Generation;
-    std::chrono::nanoseconds Duration;
+    int32_t Number = 0;
+    uint32_t Generation = 0;
+    std::chrono::nanoseconds Duration{0};
 
 private:
     inline static void AddGenerationLabel(std::shared_ptr<Sample>& sample, uint32_t generation)

@@ -4,12 +4,13 @@
 // </copyright>
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 
 namespace Datadog.Profiler.IntegrationTests.Helpers
 {
-    internal class StackTrace : IComparable<StackTrace>
+    internal class StackTrace : IComparable<StackTrace>, IEnumerable<StackFrame>
     {
         private readonly IReadOnlyList<StackFrame> _stackFrames;
 
@@ -28,13 +29,13 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
         public StackFrame this[int offset] => _stackFrames[offset];
 
         /// <summary>
-        /// Compares the leading frames of this stack to <paramref name="other"/> (prefix / "starts with" in list order).
+        /// Compares the leading frames of this stack to <paramref name="other"/> (prefix check).
         /// </summary>
-        public bool EndWith(StackTrace other) => EndWith(other, out _);
+        public bool StartsWith(StackTrace other) => StartsWith(other, out _);
 
-        /// <inheritdoc cref="EndWith(StackTrace)"/>
+        /// <inheritdoc cref="StartsWith(StackTrace)"/>
         /// <param name="failureMessage">When the method returns <see langword="false"/>, describes the first mismatch or too-short stack.</param>
-        public bool EndWith(StackTrace other, out string failureMessage)
+        public bool StartsWith(StackTrace other, out string failureMessage)
         {
             failureMessage = string.Empty;
 
@@ -50,9 +51,7 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
             for (int i = 0; i < other._stackFrames.Count; i++)
             {
-                var actualText = _stackFrames[i].ToString();
-                var expectedText = other._stackFrames[i].ToString();
-                if (actualText != expectedText)
+                if (!_stackFrames[i].Equals(other._stackFrames[i]))
                 {
                     failureMessage =
                         $"First mismatch at compared frame index {i}.\n\n" +
@@ -87,35 +86,78 @@ namespace Datadog.Profiler.IntegrationTests.Helpers
 
         public override string ToString() => string.Join(Environment.NewLine, _stackFrames);
 
-        public bool Contains(StackTrace other)
+        /// <summary>
+        /// Returns whether <paramref name="other"/> appears as a contiguous sequence of frames.
+        /// </summary>
+        public bool ContainsSequence(StackTrace other) => ContainsSequence(other, out _);
+
+        /// <inheritdoc cref="ContainsSequence(StackTrace)"/>
+        public bool ContainsSequence(StackTrace other, out string failureMessage)
         {
-            if (_stackFrames.Count < other._stackFrames.Count)
+            failureMessage = string.Empty;
+            if (other._stackFrames.Count == 0)
             {
+                return true;
+            }
+
+            var lastStart = _stackFrames.Count - other._stackFrames.Count;
+            if (lastStart < 0)
+            {
+                failureMessage = DescribeMissingSequence(other, -1, 0);
                 return false;
             }
 
-            int i = 0;
-            while (i < _stackFrames.Count && !_stackFrames[i].Equals(other._stackFrames[0]))
+            var bestStart = -1;
+            var bestMatch = -1;
+            for (var start = 0; start <= lastStart; start++)
             {
-                i++;
-            }
-
-            if (_stackFrames.Count - i + 1 < other._stackFrames.Count)
-            {
-                return false;
-            }
-
-            int j = 0;
-
-            for (; j < other._stackFrames.Count; i++, j++)
-            {
-                if (!_stackFrames[i].Equals(other._stackFrames[j]))
+                var matched = 0;
+                for (; matched < other._stackFrames.Count; matched++)
                 {
-                    return false;
+                    if (!_stackFrames[start + matched].Equals(other._stackFrames[matched]))
+                    {
+                        break;
+                    }
+                }
+
+                if (matched == other._stackFrames.Count)
+                {
+                    return true;
+                }
+
+                if (matched > bestMatch)
+                {
+                    bestMatch = matched;
+                    bestStart = start;
                 }
             }
 
-            return true;
+            failureMessage = DescribeMissingSequence(other, bestStart, bestMatch);
+            return false;
+        }
+
+        public IEnumerator<StackFrame> GetEnumerator() => _stackFrames.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        private string DescribeMissingSequence(StackTrace other, int start, int matched)
+        {
+            var expectedText = "Expected sequence (" + other._stackFrames.Count + " frames):\n" + other;
+            var actualText = "Actual stack (" + _stackFrames.Count + " frames):\n" + this;
+            if (start < 0)
+            {
+                return "Stack does not contain the expected contiguous frames.\n\n" +
+                       "The actual stack is shorter than the expected sequence.\n\n" +
+                       expectedText + "\n\n" +
+                       actualText;
+            }
+
+            return "Stack does not contain the expected contiguous frames.\n\n" +
+                   "First mismatch at expected frame index " + matched + " (actual frame index " + (start + matched) + ").\n\n" +
+                   "Expected frame:\n" + other._stackFrames[matched] + "\n\n" +
+                   "Actual frame:\n" + _stackFrames[start + matched] + "\n\n" +
+                   expectedText + "\n\n" +
+                   actualText;
         }
     }
 }

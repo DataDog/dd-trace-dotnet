@@ -1,14 +1,31 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <ApiVersion Condition="'$(ApiVersion)' == ''">2.0.4</ApiVersion>
+
     <!-- Required to build multiple projects with the same Configuration|Platform -->
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <!-- Ignore unnecessary warning: Found version-specific or distribution-specific runtime
+     identifier(s): alpine-x64. Affected libraries: SQLitePCLRaw.lib.e_sqlite3. In .NET 8.0 and higher,
+     assets for version-specific and distribution-specific runtime identifiers will not be found by default.  -->
+    <NoWarn>$(NoWarn);NETSDK1206</NoWarn>
+    <!-- With no PlatformTarget, the SDK infers win-x86 for a .NET Framework exe with native deps and copies only the
+     x86 e_sqlite3.dll, which then fails to load in a 64-bit process. AnyCPU (as used in CI) copies runtimes\win-*\native. -->
+    <PlatformTarget Condition="'$(PlatformTarget)' == '' and $(TargetFramework.StartsWith('net4'))">AnyCPU</PlatformTarget>
+    <!-- System.Data.SQLite 1.x on .NET Framework: include x86/x64 SQLite.Interop.dll as Content so they are published too -->
+    <ContentSQLiteInteropFiles>true</ContentSQLiteInteropFiles>
+    <CopySQLiteInteropFiles>false</CopySQLiteInteropFiles>
 
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.Data.SQLite.Core" Version="1.0.113.7" />
+    <PackageReference Include="System.Data.SQLite" Version="$(ApiVersion)" />
+  </ItemGroup>
+
+  <!-- System.Data.SQLite 2.x ships no native library; it P/Invokes e_sqlite3 -->
+  <ItemGroup Condition="!$(ApiVersion.StartsWith('1.'))">
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.11" />
   </ItemGroup>
 
   <ItemGroup>

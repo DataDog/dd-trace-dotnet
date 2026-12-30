@@ -110,27 +110,14 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
             _exceptionTrackManager?.Report(span, exception);
         }
 
-        internal void BeginRequest()
+        internal ShadowStackTree? BeginRequest()
         {
             if (_isDisabled)
             {
-                return;
+                return null;
             }
 
-            var tree = ShadowStackHolder.EnsureShadowStackEnabled();
-            tree.Clear();
-            tree.Init();
-            tree.IsInRequestContext = true;
-        }
-
-        internal void EndRequest()
-        {
-            if (_isDisabled)
-            {
-                return;
-            }
-
-            ShadowStackHolder.ShadowStack?.Clear();
+            return ShadowStackHolder.BeginRequest();
         }
 
         internal void AddSnapshot(string probeId, string snapshot)

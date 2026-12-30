@@ -228,6 +228,7 @@ namespace Datadog.Trace.TestHelpers
                 .Matches("component", "AzureServiceBus")
                 .IfPresentMatches("kind", "consumer")
                 .IsOptional("_dd.base_service")
+                .IfPresentMatches("_dd.sampling_priority_source", "span_link")
                 .IsOptional("_dd.tags.process")
                 .IsOptional("_dd.svc_src")
                 .Matches("span.kind", "consumer"));
@@ -402,6 +403,7 @@ namespace Datadog.Trace.TestHelpers
                 .Matches("component", "AzureEventHubs")
                 .IfPresentMatches("kind", "consumer")
                 .IsOptional("_dd.base_service")
+                .IfPresentMatches("_dd.sampling_priority_source", "span_link")
                 .IsOptional("_dd.tags.process")
                 .IsOptional("_dd.svc_src")
                 .Matches("span.kind", "consumer"));
@@ -439,6 +441,7 @@ namespace Datadog.Trace.TestHelpers
                 .IsOptional("messaging.message_id")
                 .Matches("component", "AzureEventGrid")
                 .IsOptional("_dd.base_service")
+                .IfPresentMatches("_dd.sampling_priority_source", "span_link")
                 .IsOptional("_dd.tags.process")
                 .IsOptional("_dd.svc_src")
                 .Matches("span.kind", "consumer"));
@@ -1077,6 +1080,7 @@ namespace Datadog.Trace.TestHelpers
                 .IsOptional("job.name")
                 .IsOptional("job.type")
                 .IsOptional("quartz.fire.instance.id")
+                .IsOptional("quartz.firing.origin")
                 .IsOptional("quartz.job.group")
                 .IsOptional("quartz.job.name")
                 .IsOptional("quartz.job.type")
@@ -1085,6 +1089,7 @@ namespace Datadog.Trace.TestHelpers
                 .IsOptional("quartz.scheduler.name")
                 .IsOptional("quartz.trigger.group")
                 .IsOptional("quartz.trigger.name")
+                .IsOptional("quartz.trigger.scheduled_fire_time")
                 .IsOptional("otel.library.name")
                 .IsOptional("otel.library.version")
                 .IsPresent("otel.trace_id")

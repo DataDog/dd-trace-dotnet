@@ -1,0 +1,64 @@
+﻿{
+  local0: {
+    fields: {
+      BaseTyped: {
+        fields: {
+          Name: {
+            type: String,
+            value: circle
+          },
+          Radius: {
+            type: Int32,
+            value: 3
+          }
+        },
+        type: CustomerCircle
+      },
+      CustomerObject: {
+        fields: {
+          X: {
+            type: Int32,
+            value: 1
+          },
+          Y: {
+            type: Int32,
+            value: 2
+          }
+        },
+        type: CustomerPoint
+      },
+      InterfaceTyped: {
+        fields: {
+          Amount: {
+            type: Int32,
+            value: 7
+          }
+        },
+        type: CustomerValue
+      },
+      NullableInt: {
+        type: Int32,
+        value: 5
+      },
+      NullNullableInt: {
+        isNull: true,
+        type: Nullable`1
+      },
+      ObjectList: {
+        elements: [
+          {
+            type: Int32,
+            value: 1
+          },
+          {
+            type: Int32,
+            value: 2
+          }
+        ],
+        size: 2,
+        type: List`1
+      }
+    },
+    type: MembersHoldingAnotherRuntimeType
+  }
+}

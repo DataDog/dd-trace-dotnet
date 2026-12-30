@@ -11,9 +11,11 @@ GarbageCollectionProvider::GarbageCollectionProvider(
     SampleValueTypeProvider& valueTypeProvider,
     RawSampleTransformer* rawSampleTransformer,
     MetricsRegistry& metricsRegistry,
+    bool shouldQueueSamples,
     shared::pmr::memory_resource* memoryResource)
     :
-    CollectorBase<RawGarbageCollectionSample>("GarbageCollectorProvider", valueTypeProvider.GetOrRegister(TimelineSampleType::Definitions), rawSampleTransformer, memoryResource)
+    CollectorBase<RawGarbageCollectionSample>("GarbageCollectorProvider", valueTypeProvider.GetOrRegister(TimelineSampleType::Definitions), rawSampleTransformer, memoryResource),
+    _shouldQueueSamples(shouldQueueSamples)
 {
 
     _gen0CountMetric = metricsRegistry.GetOrRegister<CounterMetric>("dotnet_gc_gen0");
@@ -97,6 +99,11 @@ void GarbageCollectionProvider::OnGarbageCollectionEnd(
     _gen2Size = gen2Size;
     _lohSize = lohSize;
     _pohSize = pohSize;
+
+    if (!_shouldQueueSamples)
+    {
+        return;
+    }
 
     RawGarbageCollectionSample rawSample;
     rawSample.Timestamp = std::chrono::nanoseconds(endTimestamp);

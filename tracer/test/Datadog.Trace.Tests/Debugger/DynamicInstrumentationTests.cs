@@ -113,6 +113,7 @@ public class DynamicInstrumentationTests
         var globalRateLimiter = new GlobalRateLimiterMock();
         var snapshotUploader = new SnapshotUploaderMock();
         var logUploader = new LogUploaderMock();
+        var probeStatusPoller = new ProbeStatusPollerMock();
         var debugger = new DynamicInstrumentation(
             settings,
             new DiscoveryServiceMock(),
@@ -121,15 +122,15 @@ public class DynamicInstrumentationTests
             snapshotUploader,
             logUploader,
             new UploaderMock(),
-            new ProbeStatusPollerMock(),
+            probeStatusPoller,
             ConfigurationUpdater.Create(string.Empty, string.Empty, 0, globalRateLimiter),
             NoOpStatsd.Instance,
             globalRateLimiter,
             memoryPressureMonitor);
         var captureLimit = new CaptureLimitInfo(1, 1, 1, 1);
-        var fullSnapshotProbe = new ExpressionProbeInfo("snapshot-probe", 0, ProbeType.Snapshot, ExpressionProbeLocation.Method, EvaluateAt.Exit, null, string.Empty, false, [], null, captureLimit);
-        var logProbe = new ExpressionProbeInfo("log-probe", 0, ProbeType.Log, ExpressionProbeLocation.Method, EvaluateAt.Entry, null, string.Empty, false, [], null, captureLimit);
-        var metricProbe = new ExpressionProbeInfo("metric-probe", 0, ProbeType.Metric, ExpressionProbeLocation.Method, EvaluateAt.Entry, MetricKind.COUNT, "metric", false, [], null, captureLimit);
+        var fullSnapshotProbe = new ExpressionProbeInfo("snapshot-probe", 1, ProbeType.Snapshot, ExpressionProbeLocation.Method, EvaluateAt.Exit, null, string.Empty, false, [], null, captureLimit);
+        var logProbe = new ExpressionProbeInfo("log-probe", 2, ProbeType.Log, ExpressionProbeLocation.Method, EvaluateAt.Entry, null, string.Empty, false, [], null, captureLimit);
+        var metricProbe = new ExpressionProbeInfo("metric-probe", 3, ProbeType.Metric, ExpressionProbeLocation.Method, EvaluateAt.Entry, MetricKind.COUNT, "metric", false, [], null, captureLimit);
 
         // Emit paths must not sample memory pressure. Sampling is driven once per probe activity
         // from ProbeProcessor via RefreshMemoryPressureIfStale(), not from each snapshot/log/metric.
@@ -139,6 +140,8 @@ public class DynamicInstrumentationTests
         memSource.SampleCount.Should().Be(0);
         snapshotUploader.IncompleteReasons.Should().Be(42);
         logUploader.IncompleteReasons.Should().Be(43);
+        probeStatusPoller.MarkedEmitting.Should().Equal("snapshot-probe:1", "log-probe:2", "metric-probe:3");
+        probeStatusPoller.UpdatedProbeStatuses.Should().BeEmpty();
 
         debugger.RefreshMemoryPressureIfStale();
         memSource.SampleCount.Should().Be(1);
@@ -1198,7 +1201,7 @@ public class DynamicInstrumentationTests
 
         public void Dispose()
         {
-            // Disabling DI keeps the probe processors and samplers registered, so clean the global registries here
+            // Tests that don't remove their probes leave the processors and samplers in the global registries, so clean them here
             foreach (var probeId in _probeIds)
             {
                 ProbeRateLimiter.Instance.ResetRate(probeId);
@@ -1238,7 +1241,7 @@ public class DynamicInstrumentationTests
         public void ReEnable_CachedProbeDataUsesTheRegisteredProcessorAndSampler()
         {
             // The instrumented code finds a probe's processor and sampler in ProbeDataCollection, by native index and probe ID.
-            // When DI is enabled again the native side usually gives the probe the same index, so the cached entry is used again.
+            // When DI is enabled again the native side usually gives the probe the same index, so disabling must clear the entry.
             const int probeMetadataIndex = 4096;
             var settings = CreateDebuggerSettings("true");
             var probe = new LogProbe { Id = NewProbeId(), Language = "dotnet", Where = new Where { TypeName = "Samples.Target", MethodName = "Method" }, CaptureSnapshot = true };
@@ -1250,6 +1253,7 @@ public class DynamicInstrumentationTests
                 ProbeDataCollection.Instance.TryCreateProbeDataIfNotExists(probeMetadataIndex, probe.Id).IsEmpty().Should().BeFalse("the first hit caches the probe data");
 
                 firstInstance.RemoveProbesAndDispose();
+                ProbeDataCollection.Instance.Get(probeMetadataIndex).Should().Be(default(ProbeData));
 
                 using var secondInstance = CreateDebugger(settings, new NativeInstrumentationRecorder(), out var secondUpdater);
                 secondUpdater.AcceptAdded(new ProbeConfiguration { LogProbes = [probe] });
@@ -1261,6 +1265,49 @@ public class DynamicInstrumentationTests
             finally
             {
                 ProbeDataCollection.Instance.Remove(probeMetadataIndex);
+            }
+        }
+
+        [Fact]
+        public void RemoteRemoval_ProbeAddedAgainWithTheSameIdGetsTheRegisteredProcessorAndSampler()
+        {
+            // Reusing the same index simulates the native side giving the freed index back to the probe added again
+            const int methodIndex = 4100;
+            const int overloadIndex = 4101; // a method probe gets one index per instrumented method
+            const int otherProbeIndex = 4102;
+            var settings = CreateDebuggerSettings("true");
+            var probe = new LogProbe { Id = NewProbeId(), Language = "dotnet", Where = new Where { TypeName = "Samples.Target", MethodName = "Method" }, CaptureSnapshot = true };
+            var otherProbe = new LogProbe { Id = NewProbeId(), Language = "dotnet", Where = new Where { TypeName = "Samples.Target", MethodName = "Other" }, CaptureSnapshot = true };
+
+            try
+            {
+                var nativeRequests = new NativeInstrumentationRecorder();
+                using var debugger = CreateDebugger(settings, nativeRequests, out var updater);
+                updater.AcceptAdded(new ProbeConfiguration { LogProbes = [probe, otherProbe] });
+                var removedProbeData = ProbeDataCollection.Instance.TryCreateProbeDataIfNotExists(methodIndex, probe.Id);
+                removedProbeData.IsEmpty().Should().BeFalse();
+                ProbeDataCollection.Instance.TryCreateProbeDataIfNotExists(overloadIndex, probe.Id).IsEmpty().Should().BeFalse();
+                ProbeDataCollection.Instance.TryCreateProbeDataIfNotExists(otherProbeIndex, otherProbe.Id).IsEmpty().Should().BeFalse();
+
+                updater.AcceptRemoved([RemoteConfigurationPath.FromPath($"employee/{RcmProducts.LiveDebugging}/logProbe_{probe.Id}/config")]);
+
+                nativeRequests.RevertedProbeIds.Should().Equal(probe.Id);
+                ProbeDataCollection.Instance.Get(methodIndex).Should().Be(default(ProbeData));
+                ProbeDataCollection.Instance.Get(overloadIndex).Should().Be(default(ProbeData));
+                ProbeDataCollection.Instance.Get(otherProbeIndex).ProbeId.Should().Be(otherProbe.Id);
+                ProbeDataCollection.Instance.TryCreateProbeDataIfNotExists(methodIndex, probe.Id).IsEmpty().Should().BeTrue();
+
+                updater.AcceptAdded(new ProbeConfiguration { LogProbes = [probe] });
+
+                var probeData = ProbeDataCollection.Instance.TryCreateProbeDataIfNotExists(methodIndex, probe.Id);
+                probeData.Processor.Should().BeSameAs(ProbeExpressionsProcessor.Instance.Get(probe.Id)).And.NotBeSameAs(removedProbeData.Processor);
+                probeData.Sampler.Should().BeSameAs(ProbeRateLimiter.Instance.GerOrAddSampler(probe.Id), "a disposed sampler never refills its budget").And.NotBeSameAs(removedProbeData.Sampler);
+            }
+            finally
+            {
+                ProbeDataCollection.Instance.Remove(methodIndex);
+                ProbeDataCollection.Instance.Remove(overloadIndex);
+                ProbeDataCollection.Instance.Remove(otherProbeIndex);
             }
         }
 
@@ -1661,10 +1708,13 @@ public class DynamicInstrumentationTests
     private class ProbeStatusPollerMock : IProbeStatusPoller
     {
         private readonly List<FetchProbeStatus> _updatedProbeStatuses = new();
+        private readonly List<string> _markedEmitting = new();
 
         internal bool Called { get; private set; }
 
         internal IReadOnlyList<FetchProbeStatus> UpdatedProbeStatuses => _updatedProbeStatuses;
+
+        internal IReadOnlyList<string> MarkedEmitting => _markedEmitting;
 
         public void StartPolling()
         {
@@ -1693,10 +1743,20 @@ public class DynamicInstrumentationTests
             _updatedProbeStatuses.Add(newProbeStatus);
         }
 
+        public void MarkEmitting(string probeId, int probeVersion)
+        {
+            Called = true;
+            _markedEmitting.Add($"{probeId}:{probeVersion}");
+        }
+
         public string[] GetBoundedProbes()
         {
             Called = true;
             return [];
+        }
+
+        public void ScheduleNextPollInOneSecond()
+        {
         }
 
         public void Dispose()
@@ -1715,6 +1775,10 @@ public class DynamicInstrumentationTests
         internal int SetRateCallCount { get; private set; }
 
         public bool ShouldSampleSnapshot(string probeId) => true;
+
+        public void CountSnapshot()
+        {
+        }
 
         public void Initialize()
         {

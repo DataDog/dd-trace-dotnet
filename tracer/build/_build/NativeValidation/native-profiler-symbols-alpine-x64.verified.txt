@@ -10,7 +10,6 @@ atexit
 atoi
 atoll
 bcmp
-bind
 blaze_read_elf_build_id
 btowc
 calloc
@@ -19,9 +18,16 @@ clock_gettime
 clock_nanosleep
 close
 closedir
-ddog_crasht_CrashInfo_upload_to_endpoint
+ddog_Error_drop
+ddog_Error_message
+ddog_MaybeError_drop
+ddog_StringWrapper_drop
+ddog_Vec_Tag_drop
+ddog_Vec_Tag_new
+ddog_Vec_Tag_push
 ddog_crasht_CrashInfoBuilder_build
 ddog_crasht_CrashInfoBuilder_new
+ddog_crasht_CrashInfoBuilder_with_file_and_contents
 ddog_crasht_CrashInfoBuilder_with_kind
 ddog_crasht_CrashInfoBuilder_with_message
 ddog_crasht_CrashInfoBuilder_with_metadata
@@ -30,7 +36,8 @@ ddog_crasht_CrashInfoBuilder_with_proc_info
 ddog_crasht_CrashInfoBuilder_with_sig_info
 ddog_crasht_CrashInfoBuilder_with_thread
 ddog_crasht_CrashInfoBuilder_with_timestamp_now
-ddog_crasht_demangle
+ddog_crasht_CrashInfo_drop
+ddog_crasht_CrashInfo_upload_to_endpoint
 ddog_crasht_StackFrame_new
 ddog_crasht_StackFrame_with_build_id
 ddog_crasht_StackFrame_with_build_id_type
@@ -44,11 +51,9 @@ ddog_crasht_StackFrame_with_symbol_address
 ddog_crasht_StackTrace_new
 ddog_crasht_StackTrace_push_frame
 ddog_crasht_StackTrace_set_complete
+ddog_crasht_demangle
 ddog_endpoint_drop
 ddog_endpoint_from_url
-ddog_Error_drop
-ddog_Error_message
-ddog_MaybeError_drop
 ddog_prof_EncodedProfile_bytes
 ddog_prof_EncodedProfile_drop
 ddog_prof_Endpoint_agent
@@ -64,10 +69,6 @@ ddog_prof_Profile_drop
 ddog_prof_Profile_new
 ddog_prof_Profile_serialize
 ddog_prof_Profile_set_endpoint
-ddog_StringWrapper_drop
-ddog_Vec_Tag_drop
-ddog_Vec_Tag_new
-ddog_Vec_Tag_push
 dl_iterate_phdr
 dladdr
 dlclose
@@ -107,8 +108,6 @@ getuid
 getwc
 gmtime
 gmtime_r
-htons
-inet_addr
 ioctl
 isalnum
 isalpha
@@ -185,7 +184,6 @@ readlink
 realloc
 remove
 rename
-sendto
 setenv
 setlocale
 setvbuf
@@ -198,7 +196,6 @@ siglongjmp
 sigprocmask
 sigsetjmp
 snprintf
-socket
 sprintf
 sscanf
 stat

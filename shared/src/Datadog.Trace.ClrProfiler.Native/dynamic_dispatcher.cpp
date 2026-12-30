@@ -80,8 +80,9 @@ namespace datadog::shared::nativeloader
         fs::path configFolder = fs::path(configFilePath).remove_filename();
         Log::Debug("DynamicDispatcherImpl::LoadConfiguration: Config Folder: ", configFolder);
 
-        const auto isRunningOnAlpine = ::shared::IsRunningOnAlpine();
-        const auto currentOsArch = GetCurrentOsArch(isRunningOnAlpine);
+        const auto isRunningOnMusl = ::shared::IsRunningOnMusl();
+        const auto currentOsArch = GetCurrentOsArch(isRunningOnMusl);
+        Log::Info("DynamicDispatcherImpl::LoadConfiguration: Current os/arch: ", currentOsArch);
 
         const std::string allOsArch[16] = {
             "win-x64", "linux-x64", "linux-musl-x64", "osx-x64",

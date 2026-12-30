@@ -70,7 +70,6 @@ namespace Datadog.Trace.Agent
 
         private readonly IApi _api;
         private readonly bool _isOtlp;
-        private readonly NormalizerTraceProcessor _normalizerProcessor;
         private readonly ObfuscatorTraceProcessor _obfuscatorProcessor;
 
         private readonly TaskCompletionSource<bool> _processExit;
@@ -109,7 +108,6 @@ namespace Datadog.Trace.Agent
             _processExit = new TaskCompletionSource<bool>();
             _bucketDuration = TimeSpan.FromSeconds(settings.StatsComputationInterval);
             _buffers = new StatsBuffer[BufferCount];
-            _normalizerProcessor = new NormalizerTraceProcessor();
             _obfuscatorProcessor = new ObfuscatorTraceProcessor();
 
             _prioritySampler = new PrioritySampler();
@@ -168,7 +166,7 @@ namespace Datadog.Trace.Agent
             }
 
             _flushTask = Task.Run(Flush);
-            _flushTask.ContinueWith(t => Log.Error(t.Exception, "Error in StatsAggregator"), TaskContinuationOptions.OnlyOnFaulted);
+            _ = _flushTask.ContinueWith(t => Log.Error(t.Exception, "Error in StatsAggregator"), TaskContinuationOptions.OnlyOnFaulted);
 
             if (_isOtlp)
             {
@@ -200,7 +198,8 @@ namespace Datadog.Trace.Agent
 
         public static IStatsAggregator Create(IApi api, TracerSettings settings, IDiscoveryService discoveryService, IStatsdManager statsd, bool isOtlp)
         {
-            return isOtlp || settings.StatsComputationEnabled ? new StatsAggregator(api, settings, discoveryService, statsd, isOtlp) : new NullStatsAggregator();
+            var enabled = isOtlp ? settings.OtelTracesSpanMetricsEnabled : settings.StatsComputationEnabled;
+            return enabled ? new StatsAggregator(api, settings, discoveryService, statsd, isOtlp) : new NullStatsAggregator();
         }
 
         public Task DisposeAsync()
@@ -233,10 +232,12 @@ namespace Datadog.Trace.Agent
             }
         }
 
+        /// <summary>Processes a trace whose spans have already been normalized.</summary>
+        /// <param name="spans">The normalized spans to filter, obfuscate, and sample.</param>
+        /// <returns>The keep state of the trace.</returns>
         public TraceKeepState ProcessTrace(ref SpanCollection spans)
         {
             // Follow the same processing steps as the Go tracer
-            spans = NormalizeTrace(in spans);
             if (ShouldFilterTrace(in spans))
             {
                 return TraceKeepState.Rejected;
@@ -267,21 +268,6 @@ namespace Datadog.Trace.Agent
                 {
                     span.ResourceName = resource;
                 }
-            }
-        }
-
-        [TestingAndPrivateOnly]
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal SpanCollection NormalizeTrace(in SpanCollection trace)
-        {
-            try
-            {
-                return _normalizerProcessor.Process(in trace);
-            }
-            catch (Exception e)
-            {
-                Log.Error(e, "Error executing normalizer trace processor");
-                return trace;
             }
         }
 
@@ -458,7 +444,7 @@ namespace Datadog.Trace.Agent
                 span.OperationName,
                 span.Type,
                 span.GetHttpStatusCode() ?? 0,
-                span.Context.Origin?.StartsWith("synthetics") == true,
+                span.Context.Origin?.StartsWithOrdinal("synthetics") == true,
                 spanKind,
                 _isOtlp ? span.Error : false,
                 _isOtlp ? span.IsTopLevel : false,

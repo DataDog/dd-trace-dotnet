@@ -155,12 +155,12 @@ public static class GenerateSupportMatrix
         public required string? MinVersionTestedInclusive { get; init; }
         
         /// <summary>
-        /// The maximum version of the NuGet package that is available
+        /// The maximum version of the NuGet package that we instrument
         /// </summary>
         public required string MaxVersionSupportedInclusive { get; init; }
 
         /// <summary>
-        /// The maximum version of the NuGet package that we instrument
+        /// The maximum version of the NuGet package that is available
         /// </summary>
         public required string MaxVersionAvailableInclusive { get; init; }
         

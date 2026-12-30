@@ -7,10 +7,10 @@ set(CMAKE_CXX_STANDARD 20)
 # Sets compiler options
 add_compile_options(-std=c++20 -fms-extensions)
 add_compile_options(-DPAL_STDCPP_COMPAT -DPLATFORM_UNIX -DUNICODE)
-add_compile_options(-Wno-invalid-noreturn -Wno-macro-redefined -Wc++20-extensions)
+add_compile_options(-Wno-invalid-noreturn -Wno-macro-redefined)
 
 if(ISLINUX)
-    add_compile_options(-stdlib=libstdc++ -DLINUX -Wno-pragmas)
+    add_compile_options(${DD_CXX_STDLIB_COMPILE_OPTIONS} -DLINUX -Wno-pragmas)
 endif()
 
 if (BIT64)
@@ -47,9 +47,10 @@ add_executable(${TEST_EXECUTABLE_NAME}
     environment_variable_wrapper.cpp
 )
 
+target_compile_options(${TEST_EXECUTABLE_NAME} PRIVATE -Wc++20-extensions)
+
 # Define directories includes
 target_include_directories(${TEST_EXECUTABLE_NAME}
-    PUBLIC ${googletest_SOURCE_DIR}/googlemock/include
     PUBLIC ${DOTNET_TRACER_REPO_ROOT_PATH}
 )
 
@@ -61,8 +62,7 @@ target_link_libraries(${TEST_EXECUTABLE_NAME}
   gtest_main
   -static-libgcc
   -static-libstdc++
-  -lstdc++fs
-  -Wc++20-extensions
+  ${DD_CXX_FILESYSTEM_LIBRARIES}
 )
 
 gtest_discover_tests(${TEST_EXECUTABLE_NAME})

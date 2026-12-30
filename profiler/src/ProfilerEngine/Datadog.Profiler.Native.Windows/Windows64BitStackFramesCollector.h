@@ -43,7 +43,6 @@ private:
 private:
     static bool ValidatePointerInStack(DWORD64 pointerValue, DWORD64 lowStackLimit, DWORD64 highStackLimit, const char* pointerMoniker);
     static bool TryGetThreadStackBoundaries(HANDLE threadHandle, DWORD64* pLowStackLimit, DWORD64* pHighStackLimit);
-    static BOOL EnsureThreadIsSuspended(HANDLE hThread);
 
     static NtQueryInformationThreadDelegate_t s_ntQueryInformationThreadDelegate;
 #else // #ifdef BIT64

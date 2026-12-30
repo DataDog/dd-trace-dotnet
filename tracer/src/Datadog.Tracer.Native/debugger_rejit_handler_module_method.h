@@ -30,6 +30,8 @@ public:
     bool RemoveProbe(const shared::WSTRING& probeId);
     std::vector<ProbeDefinition_S> GetProbes() const;
     bool HasProbes() const;
+    // The oldest span probe, the only one the rewriter applies, or null.
+    ProbeDefinition_S GetAppliedSpanProbe() const;
 };
 
 } // namespace debugger

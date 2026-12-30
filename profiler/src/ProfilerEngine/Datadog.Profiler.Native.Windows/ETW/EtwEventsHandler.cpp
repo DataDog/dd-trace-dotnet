@@ -94,12 +94,12 @@ void EtwEventsHandler::OnConnect(HANDLE hPipe)
         }
 
         // check the message based on the expected command
-        if (message->CommandId == Commands::IsAlive)
+        if (message->CommandIdOrResponseCode == Commands::IsAlive)
         {
             WriteSuccessResponse(hPipe);
         }
         else
-        if (message->CommandId == Commands::ClrEvents)
+        if (message->CommandIdOrResponseCode == Commands::ClrEvents)
         {
             // The bytes received might come from an untrusted client (any local process can connect to
             // the inbound pipe), so the embedded length fields must be validated against the bytes
@@ -166,7 +166,7 @@ void EtwEventsHandler::OnConnect(HANDLE hPipe)
         else
         {
             std::stringstream builder;
-            builder << "Invalid command (" << message->CommandId << ")...";
+            builder << "Invalid command (" << message->CommandIdOrResponseCode << ")...";
             _logger->Error(builder.str());
 
             // fire and forget so no need to answer

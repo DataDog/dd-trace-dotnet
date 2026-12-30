@@ -37,5 +37,5 @@ public:
         sample->AddValue(1, valueOffsets[1]);
     }
  
-    std::chrono::nanoseconds Duration;
+    std::chrono::nanoseconds Duration{0};
 };

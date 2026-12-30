@@ -40,7 +40,7 @@
     <PackageReference Include="Serilog.Sinks.Observable" Version="2.0.1" />
     <PackageReference Include="System.Reactive.Core" Version="3.1.1" />
     <PackageReference Include="System.Data.SqlClient" Version="4.8.2" />
-    <PackageReference Include="System.Data.SQLite.Core" Version="1.0.113.7" />
+    <PackageReference Include="System.Data.SQLite" Version="2.0.4" />
     <PackageReference Include="Google.Protobuf" Version="3.27.0" />
 
     <ProjectReference Include="..\..\src\Datadog.Trace.Manual\Datadog.Trace.Manual.csproj" Aliases="DatadogTraceManual" />
@@ -100,6 +100,7 @@
   <ItemGroup>
     <EmbeddedResource Include="FeatureFlags\ffe-system-test-data\ufc-config.json" />
     <EmbeddedResource Include="FeatureFlags\ffe-system-test-data\evaluation-cases\*.json" />
+    <EmbeddedResource Include="FeatureFlags\ffe-system-test-data\flag-selection\selection-vectors.json" />
     <None Remove="Telemetry\telemetry_*.json" />
     <EmbeddedResource Include="Telemetry\telemetry_*.json" />
     <None Remove="Telemetry\Metrics\*.json" />

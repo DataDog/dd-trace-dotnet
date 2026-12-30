@@ -105,9 +105,18 @@ const char* getLibraryPath()
     return NULL;
 }
 
-int isAlpine()
+int isMusl()
 {
+    // Standard Alpine images ship this marker file
     if (access("/etc/alpine-release", F_OK) == 0)
+    {
+        return 1;
+    }
+
+    // Some musl-based images don't ship /etc/alpine-release (e.g. the Alpine variants of Docker Hardened Images),
+    // so check the libc loaded in the process instead. glibc always exports gnu_get_libc_version and musl doesn't.
+    // Keep in sync with shared::IsRunningOnMusl() in shared/src/native-src/util.cpp
+    if (__dd_dlsym(RTLD_DEFAULT, "gnu_get_libc_version") == NULL)
     {
         return 1;
     }
@@ -137,7 +146,7 @@ char* getFolder(const char* path)
     char* lastSlash = strrchr(path, '/');
     if (lastSlash == NULL)
     {
-        return "";
+        return NULL;
     }
 
     // Copying the last subfolder to a new string
@@ -243,7 +252,7 @@ void initLibrary(void)
     if (libraryPath != NULL)
     {            
         // If the library is in linux-x64 or linux-musl-x64, we use that folder
-        // Otherwise, if the library is in continuousprofiler, we have to call isAlpine()
+        // Otherwise, if the library is in continuousprofiler, we have to call isMusl()
         // and use either ../linux-x64/ or ../linux-musl-x64/, or their ARM64 equivalent
         char* subFolder = getSubfolder(libraryPath);
 
@@ -271,7 +280,7 @@ void initLibrary(void)
                 {
                     const char* currentDdDotnetFolder;
 
-                    if (isAlpine() == 0)
+                    if (isMusl() == 0)
                     {
                         currentDdDotnetFolder = DdDotnetFolder;
                     }

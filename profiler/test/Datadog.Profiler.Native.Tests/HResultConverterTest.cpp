@@ -26,6 +26,7 @@ INSTANTIATE_TEST_SUITE_P(
     HResultConverterTests,
     HResultConverterParametersTests,
     ::testing::Values(
+        std::make_tuple(CORPROF_E_FUNCTION_NOT_COMPILED, HResultConverter::hrCodeNameStr_CORPROF_E_FUNCTION_NOT_COMPILED),
         std::make_tuple(CORPROF_E_STACKSNAPSHOT_ABORTED, HResultConverter::hrCodeNameStr_CORPROF_E_STACKSNAPSHOT_ABORTED),
         std::make_tuple(CORPROF_E_STACKSNAPSHOT_INVALID_TGT_THREAD, HResultConverter::hrCodeNameStr_CORPROF_E_STACKSNAPSHOT_INVALID_TGT_THREAD),
         std::make_tuple(CORPROF_E_STACKSNAPSHOT_UNMANAGED_CTX, HResultConverter::hrCodeNameStr_CORPROF_E_STACKSNAPSHOT_UNMANAGED_CTX),

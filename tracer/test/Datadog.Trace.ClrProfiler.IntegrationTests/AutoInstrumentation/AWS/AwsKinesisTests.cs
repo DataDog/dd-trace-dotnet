@@ -46,16 +46,19 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AWS
         {
             const string metadataSchemaVersion = "v0";
             var clientSpanServiceName = $"{EnvironmentHelper.FullSampleName}-aws-kinesis";
+            // From AWSSDK v4 on, the sample also puts records by stream ARN
+            var hasStreamArn = !string.IsNullOrEmpty(packageVersion) && new Version(packageVersion) >= new Version("4.0.0");
 
             using var telemetry = this.ConfigureTelemetry();
             using (var agent = EnvironmentHelper.GetMockAgent())
             using (await RunSampleAndWaitForExit(agent, packageVersion: packageVersion))
             {
 #if NETFRAMEWORK
-                var expectedCount = 12;
+                // The stream ARN lookup and two puts by stream ARN, sync and async
+                var expectedCount = hasStreamArn ? 18 : 12;
                 var frameworkName = "NetFramework";
 #else
-                var expectedCount = 7;
+                var expectedCount = hasStreamArn ? 10 : 7;
                 var frameworkName = "NetCore";
 #endif
                 var spans = await agent.WaitForSpansAsync(expectedCount);
@@ -68,7 +71,8 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.AWS
                 var host = Environment.GetEnvironmentVariable("AWS_SDK_HOST");
 
                 var settings = VerifyHelper.GetSpanVerifierSettings();
-                settings.UseFileName($"{nameof(AwsKinesisTests)}.{frameworkName}.Schema{metadataSchemaVersion.ToUpper()}");
+                var snapshotSuffix = hasStreamArn ? string.Empty : "_v3";
+                settings.UseFileName($"{nameof(AwsKinesisTests)}.{frameworkName}.Schema{metadataSchemaVersion.ToUpper()}{snapshotSuffix}");
                 settings.AddSimpleScrubber("out.host: localhost", "out.host: aws_kinesis");
                 settings.AddSimpleScrubber("out.host: localstack", "out.host: aws_kinesis");
                 settings.AddSimpleScrubber("out.host: localstack_arm64", "out.host: aws_kinesis");

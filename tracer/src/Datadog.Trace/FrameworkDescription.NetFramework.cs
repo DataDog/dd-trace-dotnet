@@ -39,6 +39,10 @@ namespace Datadog.Trace
                 Log.Error(ex, "Error getting framework description.");
             }
 
+#pragma warning disable RS0030 // FrameworkDescription is the cache for Environment.Version
+            runtimeVersion ??= Environment.Version;
+#pragma warning restore RS0030
+
             return new FrameworkDescription(
                 name: ".NET Framework",
                 productVersion: frameworkVersion,
@@ -46,9 +50,8 @@ namespace Datadog.Trace
                 osArchitecture: osArchitecture,
                 processArchitecture: processArchitecture,
                 osDescription: osDescription,
-#pragma warning disable RS0030 // FrameworkDescription is the cache for Environment.Version
-                runtimeVersion ?? Environment.Version);
-#pragma warning restore RS0030
+                runtimeVersion: runtimeVersion,
+                runtimeFileVersion: GetRuntimeFileVersion(RootAssembly, runtimeVersion));
         }
 
         public bool IsCoreClr()

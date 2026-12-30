@@ -72,6 +72,10 @@ namespace Datadog.Trace
                 Log.Error(ex, "Error getting framework description.");
             }
 
+#pragma warning disable RS0030 // FrameworkDescription is the cache for Environment.Version
+            runtimeVersion ??= Environment.Version;
+#pragma warning restore RS0030
+
             return new FrameworkDescription(
                 name: frameworkName,
                 productVersion: frameworkVersion,
@@ -79,9 +83,8 @@ namespace Datadog.Trace
                 osArchitecture: osArchitecture,
                 processArchitecture: processArchitecture,
                 osDescription: osDescription,
-#pragma warning disable RS0030 // FrameworkDescription is the cache for Environment.Version
-                runtimeVersion ?? Environment.Version);
-#pragma warning restore RS0030
+                runtimeVersion: runtimeVersion,
+                runtimeFileVersion: GetRuntimeFileVersion(RootAssembly, runtimeVersion));
         }
 
         public bool IsCoreClr()
@@ -254,7 +257,7 @@ namespace Datadog.Trace
 #else
             static bool TryGetFieldValue(string line, string prefix, ref string? value)
             {
-                if (!line.StartsWith(prefix))
+                if (!line.StartsWithOrdinal(prefix))
                 {
                     return false;
                 }

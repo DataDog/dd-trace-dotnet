@@ -4,16 +4,24 @@
 #pragma once
 
 #include "gmock/gmock.h"
+#include "gtest/gtest.h"
 
 #include "cor.h"
 #include "corprof.h"
 
 #include <atomic>
 
-// Mock ICorProfilerInfo4 with only 3 methods that ManagedCodeCache actually uses
-class MockProfilerInfo : public ICorProfilerInfo4 {
+// Mock ICorProfilerInfo12 for ManagedCodeCache and reference chain traversal.
+// Lifetime is owned by the test (stack or std::unique_ptr), never by COM Release():
+// _refCount starts at 1 for the test's own root reference, and any consumer AddRef()
+// must be balanced by a matching Release() before destruction.
+class MockProfilerInfo : public ICorProfilerInfo12
+{
 public:
-    virtual ~MockProfilerInfo() = default;
+    MockProfilerInfo() = default;
+    virtual ~MockProfilerInfo() {
+        EXPECT_EQ(_refCount.load(), 1u) << "MockProfilerInfo destroyed with unbalanced COM AddRef/Release";
+    }
 
     // IUnknown
     STDMETHOD(QueryInterface)(REFIID riid, void** ppvObject) override {
@@ -22,18 +30,17 @@ public:
             return E_POINTER;
         }
 
-        *ppvObject = static_cast<ICorProfilerInfo4*>(this);
-        AddRef();
-        return S_OK;
+        *ppvObject = nullptr;
+        return E_NOINTERFACE;
     }
     STDMETHOD_(ULONG, AddRef)() override { return ++_refCount; }
     STDMETHOD_(ULONG, Release)() override {
         ULONG count = --_refCount;
-        if (count == 0) delete this;
+        EXPECT_GE(count, 1u) << "MockProfilerInfo over-released";
         return count;
     }
 
-    // Mocked methods (3 total - only what ManagedCodeCache uses)
+    // Mocked methods (5 total - only what ManagedCodeCache uses)
     MOCK_METHOD(HRESULT, GetFunctionFromIP,
         (LPCBYTE ip, FunctionID* pFunctionId),
         (override, Calltype(STDMETHODCALLTYPE)));
@@ -47,6 +54,16 @@ public:
         (ModuleID moduleId, LPCBYTE* ppBaseLoadAddress, ULONG cchName,
          ULONG* pcchName, WCHAR szName[], AssemblyID* pAssemblyId,
          DWORD* pdwModuleFlags),
+        (override, Calltype(STDMETHODCALLTYPE)));
+
+    MOCK_METHOD(HRESULT, GetNativeCodeStartAddresses,
+        (FunctionID functionID, ReJITID reJitId, ULONG32 cCodeStartAddresses,
+         ULONG32* pcCodeStartAddresses, UINT_PTR codeStartAddresses[]),
+        (override, Calltype(STDMETHODCALLTYPE)));
+
+    MOCK_METHOD(HRESULT, GetCodeInfo4,
+        (UINT_PTR pNativeCodeStartAddress, ULONG32 cCodeInfos, ULONG32* pcCodeInfos,
+         COR_PRF_CODE_INFO codeInfos[]),
         (override, Calltype(STDMETHODCALLTYPE)));
 
     // All other ICorProfilerInfo4 methods - stub with E_NOTIMPL
@@ -131,6 +148,92 @@ public:
     STDMETHOD(GetILToNativeMapping2)(FunctionID functionId, ReJITID reJitId, ULONG32 cMap, ULONG32* pcMap, COR_DEBUG_IL_TO_NATIVE_MAP map[]) override { return E_NOTIMPL; }
     STDMETHOD(EnumJITedFunctions2)(ICorProfilerFunctionEnum** ppEnum) override { return E_NOTIMPL; }
     STDMETHOD(GetObjectSize2)(ObjectID objectId, SIZE_T* pcSize) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo5
+    STDMETHOD(GetEventMask2)(DWORD* pdwEventsLow, DWORD* pdwEventsHigh) override { return E_NOTIMPL; }
+    STDMETHOD(SetEventMask2)(DWORD dwEventsLow, DWORD dwEventsHigh) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo6
+    STDMETHOD(EnumNgenModuleMethodsInliningThisMethod)(ModuleID inlinersModuleId, ModuleID inlineeModuleId, mdMethodDef inlineeMethodId, BOOL* incompleteData, ICorProfilerMethodEnum** ppEnum) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo7
+    STDMETHOD(ApplyMetaData)(ModuleID moduleId) override { return E_NOTIMPL; }
+    STDMETHOD(GetInMemorySymbolsLength)(ModuleID moduleId, DWORD* pCountSymbolBytes) override { return E_NOTIMPL; }
+    STDMETHOD(ReadInMemorySymbols)(ModuleID moduleId, DWORD symbolsReadOffset, BYTE* pSymbolBytes, DWORD countSymbolBytes, DWORD* pCountSymbolBytesRead) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo8
+    STDMETHOD(IsFunctionDynamic)(FunctionID functionId, BOOL* isDynamic) override { return E_NOTIMPL; }
+    STDMETHOD(GetFunctionFromIP3)(LPCBYTE ip, FunctionID* functionId, ReJITID* pReJitId) override { return E_NOTIMPL; }
+    STDMETHOD(GetDynamicFunctionInfo)(FunctionID functionId, ModuleID* moduleId, PCCOR_SIGNATURE* ppvSig, ULONG* pbSig, ULONG cchName, ULONG* pcchName, WCHAR wszName[]) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo9
+    STDMETHOD(GetILToNativeMapping3)(UINT_PTR pNativeCodeStartAddress, ULONG32 cMap, ULONG32* pcMap, COR_DEBUG_IL_TO_NATIVE_MAP map[]) override { return E_NOTIMPL; }
+
+    // ICorProfilerInfo10
+    STDMETHOD(EnumerateObjectReferences)(ObjectID, ObjectReferenceCallback, void*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(IsFrozenObject)(ObjectID, BOOL*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(GetLOHObjectSizeThreshold)(DWORD*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(RequestReJITWithInliners)(DWORD, ULONG, ModuleID[], mdMethodDef[]) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(SuspendRuntime)() override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(ResumeRuntime)() override
+    {
+        return E_NOTIMPL;
+    }
+
+    // ICorProfilerInfo11
+    STDMETHOD(GetEnvironmentVariable)(const WCHAR*, ULONG, ULONG*, WCHAR[]) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(SetEnvironmentVariable)(const WCHAR*, const WCHAR*) override
+    {
+        return E_NOTIMPL;
+    }
+
+    // ICorProfilerInfo12
+    STDMETHOD(EventPipeStartSession)(UINT32, COR_PRF_EVENTPIPE_PROVIDER_CONFIG[], BOOL, EVENTPIPE_SESSION*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeAddProviderToSession)(EVENTPIPE_SESSION, COR_PRF_EVENTPIPE_PROVIDER_CONFIG) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeStopSession)(EVENTPIPE_SESSION) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeCreateProvider)(const WCHAR*, EVENTPIPE_PROVIDER*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeGetProviderInfo)(EVENTPIPE_PROVIDER, ULONG, ULONG*, WCHAR[]) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeDefineEvent)(EVENTPIPE_PROVIDER, const WCHAR*, UINT32, UINT64, UINT32, UINT32, UINT8, BOOL, UINT32, COR_PRF_EVENTPIPE_PARAM_DESC[], EVENTPIPE_EVENT*) override
+    {
+        return E_NOTIMPL;
+    }
+    STDMETHOD(EventPipeWriteEvent)(EVENTPIPE_EVENT, UINT32, COR_PRF_EVENT_DATA[], LPCGUID, LPCGUID) override
+    {
+        return E_NOTIMPL;
+    }
 
 private:
     std::atomic<ULONG> _refCount{1};

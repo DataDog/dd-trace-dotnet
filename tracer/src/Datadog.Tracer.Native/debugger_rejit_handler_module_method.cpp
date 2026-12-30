@@ -47,4 +47,19 @@ bool DebuggerRejitHandlerModuleMethod::HasProbes() const
     return !m_probes.empty();
 }
 
+ProbeDefinition_S DebuggerRejitHandlerModuleMethod::GetAppliedSpanProbe() const
+{
+    std::lock_guard lock(m_probes_lock);
+
+    for (const auto& probe : m_probes)
+    {
+        if (std::dynamic_pointer_cast<SpanProbeOnMethodDefinition>(probe) != nullptr)
+        {
+            return probe;
+        }
+    }
+
+    return nullptr;
+}
+
 } // namespace debugger

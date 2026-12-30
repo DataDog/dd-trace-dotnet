@@ -18,7 +18,6 @@
 
 #include "CounterMetric.h"
 #include "ICollector.h"
-#include "IMetricsSender.h"
 #include "IStackSamplerLoopManager.h"
 #include "Log.h"
 #include "MeanMaxMetric.h"
@@ -78,7 +77,6 @@ class StackSamplerLoopManager
 public:
     StackSamplerLoopManager(
         ICorProfilerInfo4* pCorProfilerInfo,
-        std::shared_ptr<IMetricsSender> metricsSender,
         IClrLifetime const* clrLifetime,
         IThreadsCpuManager* pThreadsCpuManager,
         StackFramesCollectorBase* pStackFramesCollector,
@@ -124,75 +122,6 @@ private:
     bool StopImpl() override;
 
 private:
-    static const std::chrono::nanoseconds StatisticAggregationPeriodNs;
-
-    class Statistics
-    {
-    public:
-        static inline const std::string MeanSuspensionTimeMetricName = "datadog.profiling.dotnet.operational.suspensions.time.mean";
-        static inline const std::string MaxSuspensionTimeMetricName = "datadog.profiling.dotnet.operational.suspensions.time.max";
-
-        static inline const std::string MeanCollectionTimeMetricName = "datadog.profiling.dotnet.operational.collections.time.mean";
-        static inline const std::string MaxCollectionTimeMetricName = "datadog.profiling.dotnet.operational.collections.time.max";
-
-        static inline const std::string TotalDeadlocksMetricName = "datadog.profiling.dotnet.operational.deadlocks";
-
-        Statistics() = default;
-
-        void AddSuspensionTime(std::uint64_t suspensionTime)
-        {
-            _totalSuspensionTime += suspensionTime;
-            _maxSuspensionTime = (std::max)(suspensionTime, _maxSuspensionTime);
-            _totalSuspensions++;
-        }
-        double GetMaxSuspensionTime() const
-        {
-            return (double)_maxSuspensionTime;
-        }
-        double GetMeanSuspensionTime() const
-        {
-            return (double)_totalSuspensionTime / _totalSuspensions;
-        }
-
-        void AddCollectionTime(std::uint64_t collectionTime)
-        {
-            _totalCollectionTime += collectionTime;
-            _maxCollectionTime = (std::max)(collectionTime, _maxCollectionTime);
-            _totalCollections++;
-        }
-        double GetMaxCollectionTime() const
-        {
-            return (double)_maxCollectionTime;
-        }
-        double GetMeanCollectionTime() const
-        {
-            return (double)_totalCollectionTime / _totalCollections;
-        }
-
-        void IncrDeadlockCount()
-        {
-            _totalDeadlocks++;
-        }
-
-        std::uint64_t GetTotalDeadlocks() const
-        {
-            return _totalDeadlocks;
-        }
-
-    private:
-        std::uint64_t _totalSuspensionTime;
-        std::uint64_t _maxSuspensionTime;
-        std::uint64_t _totalSuspensions;
-
-        std::uint64_t _totalCollectionTime;
-        std::uint64_t _maxCollectionTime;
-        std::uint64_t _totalCollections;
-
-        std::uint64_t _totalDeadlocks;
-    };
-
-private:
-    void SendStatistics();
     bool HasMadeProgress(FILETIME userTime, FILETIME kernelTime);
 
 private:
@@ -226,15 +155,6 @@ private:
     std::uint64_t _deadlocksInPeriod;
     std::uint64_t _totalDeadlockDetectionsCount;
 
-    // The stack sampler loop is filling up the Current statistics and
-    // when 10s elapsed, move them to the Ready statistics.
-    // The stack sampler manager will only look at the Ready statistics if not null.
-    // It means that there is no need to thread-synchronize the access to these fields
-    std::shared_ptr<IMetricsSender> _metricsSender;
-    std::int64_t _statisticCollectionStartNs;
-    std::int64_t _threadSuspensionStart;
-    std::unique_ptr<Statistics> _statisticsReadyToSend;
-    std::unique_ptr<Statistics> _currentStatistics;
     MetricsRegistry& _metricsRegistry;
     std::shared_ptr<CounterMetric> _deadlockCountMetric;
 };

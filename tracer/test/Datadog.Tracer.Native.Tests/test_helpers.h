@@ -11,7 +11,7 @@ using namespace shared;
 
 class CLRHelperTestBase : public ::testing::Test {
  protected:
-  IMetaDataDispenser* metadata_dispenser_;
+  IMetaDataDispenser* metadata_dispenser_ = nullptr;
   ComPtr<IMetaDataImport2> metadata_import_;
   ComPtr<IMetaDataEmit2> metadata_emit_;
   ComPtr<IMetaDataAssemblyImport> assembly_import_;
@@ -21,26 +21,35 @@ class CLRHelperTestBase : public ::testing::Test {
   std::vector<WSTRING> empty_sig_type_;
 
   void LoadMetadataDependencies() {
-    ICLRMetaHost* metahost = nullptr;
+    ComPtr<ICLRMetaHost> metahost;
     HRESULT hr = CLRCreateInstance(CLSID_CLRMetaHost, IID_ICLRMetaHost,
-                                   (void**)&metahost);
+                                   reinterpret_cast<void**>(metahost.GetAddressOf()));
     ASSERT_TRUE(SUCCEEDED(hr));
 
-    IEnumUnknown* runtimes = nullptr;
-    hr = metahost->EnumerateInstalledRuntimes(&runtimes);
+    ComPtr<IEnumUnknown> runtimes;
+    hr = metahost->EnumerateInstalledRuntimes(runtimes.GetAddressOf());
     ASSERT_TRUE(SUCCEEDED(hr));
 
-    ICLRRuntimeInfo* latest = nullptr;
-    ICLRRuntimeInfo* runtime = nullptr;
-    ULONG fetched = 0;
-    while ((hr = runtimes->Next(1, (IUnknown**)&runtime, &fetched)) == S_OK &&
-           fetched > 0) {
-      latest = runtime;
+    ComPtr<ICLRRuntimeInfo> latest;
+    while (true) {
+      ComPtr<IUnknown> runtime;
+      ULONG fetched = 0;
+      hr = runtimes->Next(1, runtime.GetAddressOf(), &fetched);
+      if (hr != S_OK || fetched == 0 || runtime.IsNull()) {
+        break;
+      }
+      latest = runtime.As<ICLRRuntimeInfo>(IID_ICLRRuntimeInfo);
+    }
+    ASSERT_FALSE(latest.IsNull());
+
+    if (metadata_dispenser_ != nullptr) {
+      metadata_dispenser_->Release();
+      metadata_dispenser_ = nullptr;
     }
 
     hr =
         latest->GetInterface(CLSID_CorMetaDataDispenser, IID_IMetaDataDispenser,
-                             (void**)&metadata_dispenser_);
+                             reinterpret_cast<void**>(&metadata_dispenser_));
     ASSERT_TRUE(SUCCEEDED(hr));
 
     ComPtr<IUnknown> metadataInterfaces;
@@ -60,6 +69,24 @@ class CLRHelperTestBase : public ::testing::Test {
   }
 
   void SetUp() override { LoadMetadataDependencies(); }
+
+  void TearDown() override {
+    metadata_import_.Reset();
+    metadata_emit_.Reset();
+    assembly_import_.Reset();
+    assembly_emit_.Reset();
+    if (metadata_dispenser_ != nullptr) {
+      metadata_dispenser_->Release();
+      metadata_dispenser_ = nullptr;
+    }
+  }
+
+  ~CLRHelperTestBase() override {
+    if (metadata_dispenser_ != nullptr) {
+      metadata_dispenser_->Release();
+      metadata_dispenser_ = nullptr;
+    }
+  }
 
   static Enumerator<mdMethodDef> EnumMethods(const ComPtr<IMetaDataImport2>& metadata_import,
                                              const mdToken& parent_token)

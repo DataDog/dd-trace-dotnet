@@ -37,9 +37,17 @@ internal static class SnapshotHelper
     }
 
     /// <summary>
+    /// Generate a debugger snapshot for a method that threw <paramref name="exception"/>.
+    /// </summary>
+    internal static string GenerateSnapshotForThrownException(Exception exception)
+    {
+        return GenerateSnapshot(instance: null, [], [], prettify: false, withProcessTags: false, exception);
+    }
+
+    /// <summary>
     /// Generate a debugger snapshot by simulating the same flow of method calls as our instrumentation produces for a method probe.
     /// </summary>
-    private static string GenerateSnapshot(object instance, object[] args, object[] locals, bool prettify, bool withProcessTags)
+    private static string GenerateSnapshot(object instance, object[] args, object[] locals, bool prettify, bool withProcessTags, Exception thrown = null)
     {
         var maxInfo = new CaptureLimitInfo(
             MaxReferenceDepth: DebuggerSettings.DefaultMaxDepthToSerialize,
@@ -67,6 +75,12 @@ internal static class SnapshotHelper
         {
             // method exit
             snapshotCreator.StartReturn();
+            if (thrown is not null)
+            {
+                snapshotCreator.CaptureException(thrown);
+                snapshotCreator.CaptureLocal(thrown, "@exception", thrown.GetType());
+            }
+
             for (var i = 0; i < locals.Length; i++)
             {
                 snapshotCreator.CaptureLocal(locals[i], "local" + i, locals[i]?.GetType() ?? typeof(object));

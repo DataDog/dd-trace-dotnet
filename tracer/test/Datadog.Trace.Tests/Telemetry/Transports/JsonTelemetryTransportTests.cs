@@ -108,7 +108,10 @@ namespace Datadog.Trace.Tests.Telemetry.Transports
                     runtimeVersion: "7.0.3",
                     commitSha: "testCommitSha",
                     repositoryUrl: "testRepositoryUrl",
-                    processTags: "entrypoint.basedir:Users,entrypoint.workdir:Downloads"),
+                    processTags: "entrypoint.basedir:Users,entrypoint.workdir:Downloads")
+                {
+                    RuntimePatches = "7.0.323.6910",
+                },
                 host: new HostTelemetryData(
                     hostname: "i-09ecf74c319c49be8",
                     os: "GNU/Linux",

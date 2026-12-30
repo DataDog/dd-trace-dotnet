@@ -33,6 +33,7 @@ namespace Datadog.Trace.Debugger
         public const int DefaultSymbolBatchSizeInBytes = 1 * 1024 * 1024; // 1 MB
         private const int DefaultDiagnosticsIntervalSeconds = 60 * 60; // 1 hour
         private const int DefaultUploadFlushIntervalMilliseconds = 0;
+        private const double MaxUploadIntervalSeconds = int.MaxValue / 1000.0;
         public const int DefaultCodeOriginExitSpanFrames = 8;
 
         public DebuggerSettings(IConfigurationSource? source, IConfigurationTelemetry telemetry)
@@ -117,10 +118,25 @@ namespace Datadog.Trace.Debugger
                                         .AsInt32(DefaultDiagnosticsIntervalSeconds, interval => interval > 0)
                                         .Value;
 
-            UploadFlushIntervalMilliseconds = config
-                                             .WithKeys(ConfigurationKeys.Debugger.UploadFlushInterval)
-                                             .AsInt32(DefaultUploadFlushIntervalMilliseconds, flushInterval => flushInterval >= 0)
-                                             .Value;
+            var uploadIntervalSeconds = config
+                                       .WithKeys(ConfigurationKeys.Debugger.UploadIntervalSeconds)
+                                       .AsDouble(seconds => seconds is >= 0 and <= MaxUploadIntervalSeconds);
+
+            if (uploadIntervalSeconds is { } intervalSeconds)
+            {
+                // 0 keeps its "dynamic" meaning; any other value is at least 1 ms so a tiny interval is not read as dynamic
+                UploadFlushIntervalMilliseconds = intervalSeconds == 0
+                                                      ? 0
+                                                      : Math.Max(1, (int)Math.Round(intervalSeconds * 1000, MidpointRounding.AwayFromZero));
+                telemetry.Record(ConfigurationKeys.Debugger.UploadFlushInterval, UploadFlushIntervalMilliseconds, ConfigurationOrigins.Calculated);
+            }
+            else
+            {
+                UploadFlushIntervalMilliseconds = config
+                                                 .WithKeys(ConfigurationKeys.Debugger.UploadFlushInterval)
+                                                 .AsInt32(DefaultUploadFlushIntervalMilliseconds, flushInterval => flushInterval >= 0)
+                                                 .Value;
+            }
 
             var redactedIdentifiers = config
                                  .WithKeys(ConfigurationKeys.Debugger.RedactedIdentifiers)

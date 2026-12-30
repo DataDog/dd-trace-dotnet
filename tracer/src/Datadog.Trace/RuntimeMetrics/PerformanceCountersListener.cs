@@ -32,6 +32,7 @@ namespace Datadog.Trace.RuntimeMetrics
         private readonly int _processId;
 
         private readonly IStatsdManager _statsd;
+        private readonly GcCollectionCountTracker _gcCollectionCounts;
 
         private string _instanceName;
         private PerformanceCounterCategory _memoryCategory;
@@ -43,10 +44,8 @@ namespace Datadog.Trace.RuntimeMetrics
         private PerformanceCounterWrapper _lohSize;
         private PerformanceCounterWrapper _contentionCount;
 
-        private int? _previousGen0Count;
-        private int? _previousGen1Count;
-        private int? _previousGen2Count;
-
+        // The contention counter is only available once the asynchronous initialization completes,
+        // so its baseline is set by the first Refresh() after that
         private double? _lastContentionCount;
 
         private Task _initializationTask;
@@ -59,11 +58,13 @@ namespace Datadog.Trace.RuntimeMetrics
 
             ProcessHelpers.GetCurrentProcessInformation(out _processName, out _, out _processId);
 
+            _gcCollectionCounts = new GcCollectionCountTracker();
+
             // To prevent a potential deadlock when hosted in a service, performance counter initialization must be asynchronous
             // That's because performance counters may rely on wmiApSrv being started,
             // and the windows service manager only allows one service at a time to be starting: https://docs.microsoft.com/en-us/windows/win32/services/service-startup
             _initializationTask = Task.Run(InitializePerformanceCounters);
-            _initializationTask.ContinueWith(t => Log.ErrorSkipTelemetry(t.Exception, "Error in performance counter initialization task"), TaskContinuationOptions.OnlyOnFaulted);
+            _ = _initializationTask.ContinueWith(t => Log.ErrorSkipTelemetry(t.Exception, "Error in performance counter initialization task"), TaskContinuationOptions.OnlyOnFaulted);
         }
 
         public Task WaitForInitialization() => _initializationTask;
@@ -101,28 +102,7 @@ namespace Datadog.Trace.RuntimeMetrics
 
             TryUpdateCounter(statsd, MetricsNames.ContentionCount, _contentionCount, ref _lastContentionCount);
 
-            var gen0 = GC.CollectionCount(0);
-            var gen1 = GC.CollectionCount(1);
-            var gen2 = GC.CollectionCount(2);
-
-            if (_previousGen0Count != null)
-            {
-                statsd.Increment(MetricsNames.Gen0CollectionsCount, gen0 - _previousGen0Count.Value);
-            }
-
-            if (_previousGen1Count != null)
-            {
-                statsd.Increment(MetricsNames.Gen1CollectionsCount, gen1 - _previousGen1Count.Value);
-            }
-
-            if (_previousGen2Count != null)
-            {
-                statsd.Increment(MetricsNames.Gen2CollectionsCount, gen2 - _previousGen2Count.Value);
-            }
-
-            _previousGen0Count = gen0;
-            _previousGen1Count = gen1;
-            _previousGen2Count = gen2;
+            _gcCollectionCounts.Report(statsd);
 
             if (statsd is not NoOpStatsd)
             {
@@ -192,11 +172,11 @@ namespace Datadog.Trace.RuntimeMetrics
 
         private Tuple<string, bool> GetInstanceName()
         {
-            var instanceNames = _memoryCategory.GetInstanceNames().Where(n => n.StartsWith(_processName)).ToArray();
+            var instanceNames = _memoryCategory.GetInstanceNames().Where(n => n.StartsWithOrdinal(_processName)).ToArray();
 
             // The instance can contain the pid, which will avoid looking through multiple processes that would have the same name
             // See https://docs.microsoft.com/en-us/dotnet/framework/debug-trace-profile/performance-counters-and-in-process-side-by-side-applications#performance-counters-for-in-process-side-by-side-applications
-            var fullName = instanceNames.FirstOrDefault(n => n.StartsWith($"{_processName}_p{_processId}_r"));
+            var fullName = instanceNames.FirstOrDefault(n => n.StartsWithOrdinal(StringUtil.Invariant($"{_processName}_p{_processId}_r")));
 
             if (fullName != null)
             {
@@ -213,7 +193,7 @@ namespace Datadog.Trace.RuntimeMetrics
 
         private string GetSimpleInstanceName()
         {
-            var instanceNames = _memoryCategory.GetInstanceNames().Where(n => n.StartsWith(_processName)).ToArray();
+            var instanceNames = _memoryCategory.GetInstanceNames().Where(n => n.StartsWithOrdinal(_processName)).ToArray();
 
             if (instanceNames.Length == 1)
             {

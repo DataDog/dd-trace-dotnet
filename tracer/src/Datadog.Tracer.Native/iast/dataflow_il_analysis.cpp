@@ -176,7 +176,7 @@ namespace iast
                _instruction->m_opcode == CEE_LDLOCA || _instruction->m_opcode == CEE_LDLOCA_S;
     }
 
-    void InstructionInfo::ConvertToNonAddressLoad()
+    bool InstructionInfo::ConvertToNonAddressLoad()
     {
         if (_instruction->m_opcode == CEE_LDARGA_S)
         {
@@ -194,6 +194,11 @@ namespace iast
         {
             _instruction->m_opcode = CEE_LDLOC;
         }
+        else
+        {
+            return false;
+        }
+        return true;
     }
 
     bool InstructionInfo::IsField() { return (_instructionFlags[_instruction->m_opcode] & OPCODEFLAGS_Field) == OPCODEFLAGS_Field; }

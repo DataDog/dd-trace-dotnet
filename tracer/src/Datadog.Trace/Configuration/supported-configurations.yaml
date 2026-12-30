@@ -454,6 +454,17 @@ supportedConfigurations:
     product: CIVisibility
     const_name: CodeCoveragePath
     documentation: Configuration key for setting the code coverage jsons destination path.
+  DD_CIVISIBILITY_CODE_COVERAGE_PORTABLE_PDB_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'true'
+    product: CIVisibility
+    const_name: CodeCoveragePortablePdbEnabled
+    documentation: |-
+      Configuration key for writing portable PDBs when the Code Coverage collector rewrites an assembly that has a Windows PDB.
+      When disabled, the collector keeps the Windows PDB format and writes those assemblies one at a time.
+      Default value is true.
   DD_CIVISIBILITY_CODE_COVERAGE_SNK_FILEPATH:
   - implementation: A
     scope: managed
@@ -708,6 +719,17 @@ supportedConfigurations:
     documentation: |-
       Enables data streams monitoring support
       <see cref="Datadog.Trace.Configuration.TracerSettings.IsDataStreamsMonitoringEnabled"/>
+  DD_DATA_STREAMS_LEGACY_ENCODING_BEHAVIOR_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'false'
+    product: DataStreamsMonitoring
+    const_name: LegacyEncodingBehaviorEnabled
+    documentation: |-
+      Configuration key for restoring the legacy double Base64 encoding of the Data Streams pathway context in SQS and SNS messages.
+      Enable while consumers still run a tracer version older than 3.55.0.
+      <see cref="Datadog.Trace.Configuration.TracerSettings.IsDataStreamsLegacyEncodingBehaviorEnabled"/>
   DD_DATA_STREAMS_LEGACY_HEADERS:
   - implementation: A
     scope: managed
@@ -739,6 +761,7 @@ supportedConfigurations:
       Configuration key for setting DBM propagation mode
       Default value is disabled, expected values are either: disabled, service, dynamic_service or full
       dynamic_service is equivalent to service with DD_DBM_INJECT_SQL_BASEHASH=true
+      For Oracle, dynamic_service writes the Base Hash to the session ACTION instead of injecting SQL comments
       <seealso cref="Datadog.Trace.Configuration.TracerSettings.DbmPropagationMode"/>
   DD_DBM_INJECT_SQL_BASEHASH:
   - implementation: A
@@ -748,6 +771,7 @@ supportedConfigurations:
     const_name: DbmInjectSqlBasehash
     documentation: |-
       Configuration key for enabling or disabling the injection of Base Hash in SQL Comments.
+      For Oracle in service mode, the Base Hash is written to the session ACTION instead of SQL comments.
       Default value is false (disabled).
       <seealso cref="Datadog.Trace.Configuration.TracerSettings.DbmInjectSqlBasehash"/>
   DD_DIAGNOSTIC_SOURCE_ENABLED:
@@ -962,6 +986,18 @@ supportedConfigurations:
     documentation: |-
       Configuration key for the interval (in milliseconds) between flushing statuses.
       Default value is 0 (dynamic).
+      Ignored when <see cref="ConfigurationKeys.Debugger.UploadIntervalSeconds"/> is set to a valid value.
+  DD_DYNAMIC_INSTRUMENTATION_UPLOAD_INTERVAL_SECONDS:
+  - implementation: D
+    scope: managed
+    type: decimal
+    default: null
+    product: Debugger
+    const_name: UploadIntervalSeconds
+    documentation: |-
+      Configuration key for the interval (in seconds) between flushing snapshots and statuses.
+      Accepts fractions of a second, for example 0.1. 0 means dynamic. Other values are clamped to 0.1-2 seconds.
+      Takes precedence over <see cref="ConfigurationKeys.Debugger.UploadFlushInterval"/>, which is used when this key is not set or invalid.
   DD_ENV:
   - implementation: B
     scope: managed, native
@@ -1311,10 +1347,10 @@ supportedConfigurations:
       Configuration key for specifying a custom regex to obfuscate source keys.
       Default value is in TracerSettings
   DD_IAST_REDACTION_VALUE_PATTERN:
-  - implementation: C
+  - implementation: J
     scope: managed
     type: string
-    default: (?i)(?:bearer\\s+[a-z0-9\\._\\-]+|glpat-[\\w\\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|ey[I-L][\\w=\\-]+\\.ey[I-L][\\w=\\-]+(?:\\.[\\w.+/=\\-]+)?|(?:[\\-]{5}BEGIN[a-z\\s]+PRIVATE\\sKEY[\\-]{5}[^\\-]+[\\-]{5}END[a-z\\s]+PRIVATE\\sKEY[\\-]{5}|ssh-rsa\\s*[a-z0-9/\\.+]{100,})|[\\w\\.-]+@[a-zA-Z\\d\\.-]+\\.[a-zA-Z]{2,})
+    default: (?:bearer\s+[a-z0-9\._\-]+|glpat-[\w\-]{20}|gh[opsu]_[0-9a-zA-Z]{36}|ey[I-L](?:(?!ey[I-L][\w=\-])[\w=\-])+\.ey[I-L][\w=\-]+(?:\.[\w.+/=\-]+)?|(?:[\-]{5}BEGIN[a-z\s]+PRIVATE\sKEY[\-]{5}[^\-]+[\-]{5}END[a-z\s]+PRIVATE\sKEY[\-]{5}|ssh-rsa\s*[a-z0-9/\.+]{100,})|(?<![\w\.-])[\w\.-]+@[a-zA-Z\d\.-]+\.[a-zA-Z]{2,})
     product: Iast
     const_name: RedactionValuesRegex
     documentation: |-
@@ -1618,14 +1654,6 @@ supportedConfigurations:
     product: Profiler
     documentation: |-
       Enables internal profiler metrics collection for observability of the profiler itself.
-  DD_INTERNAL_OPERATIONAL_METRICS_ENABLED:
-  - implementation: A
-    scope: native
-    type: boolean
-    default: 'false'
-    product: Profiler
-    documentation: |-
-      Enables operational metrics reporting for internal profiler health monitoring.
   DD_INTERNAL_PROFILING_ALLOCATION_RECORDER_ENABLED:
   - implementation: A
     scope: native
@@ -2849,6 +2877,18 @@ supportedConfigurations:
     documentation: |-
       Configuration key for toggling span pointers on AWS requests.
       Default value is true
+  DD_TRACE_AWS_LAMBDA_STRIP_CONTEXT_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'false'
+    product: Aws
+    const_name: LambdaStripContextEnabled
+    documentation: |-
+      When true, removes the _datadog trace-context carrier injected by Datadog
+      into AWS Lambda event payloads (EventBridge detail, SQS body, SNS Message)
+      before the customer handler reads them.
+      Default value is false.
   DD_TRACE_AZURE_EVENTGRID_BATCH_LINKS_ENABLED:
   - implementation: A
     scope: managed
@@ -2880,6 +2920,17 @@ supportedConfigurations:
     documentation: |-
       Controls whether Azure Functions instrumentation is enabled.
       Default is true.
+  DD_TRACE_AZURE_MESSAGING_SAMPLING_INHERITANCE_ENABLED:
+  - implementation: A
+    scope: managed
+    type: boolean
+    default: 'true'
+    const_name: AzureMessagingSamplingInheritanceEnabled
+    documentation: |-
+      Controls whether new Azure Service Bus, Event Hubs, and Event Grid receive traces inherit sampling decisions from linked producer spans.
+      Set to <c>false</c> to sample new receive traces locally while keeping span links.
+      Default value is <c>true</c>.
+      <seealso cref="Datadog.Trace.Configuration.TracerSettings.AzureMessagingSamplingInheritanceEnabled"/>
   DD_TRACE_AZURE_SERVICEBUS_BATCH_LINKS_ENABLED:
   - implementation: A
     scope: managed
@@ -3460,6 +3511,7 @@ supportedConfigurations:
       Enables publishing the active trace and span identifiers of each thread using the OpenTelemetry
       thread context protocol (OTEP 4947), so out-of-process readers such as the OpenTelemetry eBPF
       profiler can correlate their observations with the active trace. Linux x64 and arm64 only.
+      Enabled by default when <see cref="ConfigurationKeys.AppSec.Enabled"/> is enabled, except in serverless environments and Azure App Service.
       <seealso cref="Datadog.Trace.Configuration.TracerSettings.OtelThreadContextEnabled"/>
   DD_TRACE_OTEL_ENABLED:
   - implementation: B
@@ -4195,20 +4247,16 @@ supportedConfigurations:
       traces sampler.
       to false.
   OTEL_TRACES_SPAN_METRICS_ENABLED:
-  - implementation: A
+  - implementation: B
     scope: managed
     type: boolean
-    default: null
+    default: 'false'
     product: OpenTelemetry
     const_name: TracesSpanMetricsEnabled
     documentation: |-
-      Tri-state gate for OTLP span metrics export (traces.span.sdk.metrics.duration).
-      When unset, auto-enables iff OTEL_TRACES_EXPORTER=otlp and DD_METRICS_OTEL_ENABLED=true.
-      When true, enables span metrics export, unless traces aren't actually exported using
-      OTLP encoding, in which case the setting is forced back to false (with a warning
-      logged and the calculated value reported in telemetry), since OTLP span metrics
-      require OTLP trace export.
-      When false, always disables span metrics export.
+      Enables client-side APM RED metrics computation and export over OTLP.
+      Disabled by default. Requires OTLP trace export; otherwise the setting is forced
+      back to false, with a warning logged and the calculated value reported in telemetry.
   _DD_EXTENSION_ENDPOINT:
   - implementation: A
     scope: managed

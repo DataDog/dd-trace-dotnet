@@ -9,8 +9,11 @@
 #include "MetricsRegistry.h"
 #include "MockProfilerInfo.h"
 
+#include <algorithm>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <vector>
 
 using namespace testing;
 
@@ -52,7 +55,7 @@ constexpr const char* UnknownManagedFrameText =
 // reported as not resolved so RawSampleTransformer drops it from the sample.
 TEST(FrameStoreTest, GetFrame_NoCache_NativeIp_ReturnsNotResolvedAndDropped)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     EXPECT_CALL(mockProfiler, GetFunctionFromIP(_, _))
         .WillRepeatedly(Return(E_FAIL));
@@ -83,7 +86,7 @@ TEST(FrameStoreTest, GetFrame_NoCache_NativeIp_ReturnsNotResolvedAndDropped)
 // FrameStore was returning isResolved == true for InvalidFunctionId.
 TEST(FrameStoreTest, GetFrame_WithCache_NativeIp_ReturnsNotResolvedAndDropped)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     // Empty cache => any IP resolves to InvalidFunctionId (there are no registered
     // JIT ranges and no R2R modules), which is exactly the "native IP" case.
@@ -119,7 +122,7 @@ TEST(FrameStoreTest, GetFrame_WithCache_NativeIp_ReturnsNotResolvedAndDropped)
 // metadata token, so their name could never be resolved anyway.
 TEST(FrameStoreTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolvedAndDropped)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     const FunctionID dynamicFuncId = 0xD1;
     const uintptr_t codeStart = 0x20000;
@@ -164,7 +167,7 @@ TEST(FrameStoreTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolvedAndDropp
 // profiles.
 TEST(FrameStoreTest, GetFrame_FakeIps_ShortCircuitToResolvedPlaceholders)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::StrictMock<MockProfilerInfo> mockProfiler;
 
     // No call to GetFunctionFromIP is expected: the fake-IP branch short-circuits
     // before reaching the resolver. Setting a strict mock verifies this contract.
@@ -204,7 +207,7 @@ TEST(FrameStoreTest, GetFrame_FakeIps_ShortCircuitToResolvedPlaceholders)
 // and "cache returned InvalidFunctionId" (native, drop the frame).
 TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceholder)
 {
-    auto mockProfiler = MockProfilerInfo{};
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
 
     MetricsRegistry metricsRegistry;
     auto cache = std::make_unique<ManagedCodeCache>(&mockProfiler, metricsRegistry);
@@ -256,3 +259,89 @@ TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceho
 }
 #endif
 
+// ParseElementType keeps the bounds of an array in a 32-entry stack buffer (the CLR limit)
+// and switches to the heap above it. Parse an `int` array of the given rank where every
+// dimension has its own lower bound and size, to check that all the bounds are read.
+static void CheckArrayBoundsAreParsed(ULONG rank)
+{
+    ASSERT_LT(rank, 0x80u) << "values must fit in a 1-byte compressed integer";
+
+    std::vector<COR_SIGNATURE> signature = {ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, (COR_SIGNATURE)rank};
+    signature.push_back((COR_SIGNATURE)rank); // number of sizes
+    for (ULONG i = 0; i < rank; i++)
+    {
+        signature.push_back(1); // size
+    }
+    signature.push_back((COR_SIGNATURE)rank); // number of lower bounds
+    for (ULONG i = 0; i < rank; i++)
+    {
+        signature.push_back((COR_SIGNATURE)(i + 1)); // lower bound
+    }
+
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
+    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    std::vector<std::string> classTypeArgs;
+    ULONG elementType = 0;
+    std::stringstream builder;
+
+    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+
+    EXPECT_EQ(ELEMENT_TYPE_ARRAY, elementType);
+    // Consuming the whole signature means every size and lower bound was read. The text is not
+    // compared: only the shape is checked, the bounds format is fixed in a separate change.
+    EXPECT_EQ(signature.data() + signature.size(), end);
+    auto name = builder.str();
+    EXPECT_EQ(0u, name.rfind("int[", 0));
+    EXPECT_EQ(']', name.back());
+    EXPECT_EQ(rank - 1, static_cast<ULONG>(std::count(name.begin(), name.end(), ',')));
+}
+
+TEST(FrameStoreTest, ParseElementType_ArrayRank32_UsesStackBuffer)
+{
+    CheckArrayBoundsAreParsed(32);
+}
+
+TEST(FrameStoreTest, ParseElementType_ArrayRank33_UsesHeapBuffer)
+{
+    CheckArrayBoundsAreParsed(33);
+}
+
+TEST(FrameStoreTest, ParseElementType_ArrayRank100_UsesHeapBuffer)
+{
+    CheckArrayBoundsAreParsed(100);
+}
+
+// The array shape is read after the nested element type is parsed: check that nested arrays
+// (no sizes nor lower bounds) consume the whole signature and keep the dimensions in order.
+static void CheckNestedArrayIsParsed(std::vector<COR_SIGNATURE> signature, ULONG expectedElementType, const std::string& expectedName)
+{
+    testing::NiceMock<MockProfilerInfo> mockProfiler;
+    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    std::vector<std::string> classTypeArgs;
+    ULONG elementType = 0;
+    std::stringstream builder;
+
+    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+
+    EXPECT_EQ(expectedElementType, elementType);
+    EXPECT_EQ(signature.data() + signature.size(), end);
+    EXPECT_EQ(expectedName, builder.str());
+}
+
+TEST(FrameStoreTest, ParseElementType_ArrayOfArray_ParsesBothShapes)
+{
+    // int[,] used as the element type of a rank 3 array
+    CheckNestedArrayIsParsed(
+        {ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 2, 0, 0, 3, 0, 0},
+        ELEMENT_TYPE_ARRAY,
+        "int[,][,,]");
+}
+
+TEST(FrameStoreTest, ParseElementType_SzArrayOfArray_ParsesShape)
+{
+    // int[,] used as the element type of a single dimension array
+    CheckNestedArrayIsParsed(
+        {ELEMENT_TYPE_SZARRAY, ELEMENT_TYPE_ARRAY, ELEMENT_TYPE_I4, 2, 0, 0},
+        ELEMENT_TYPE_SZARRAY,
+        "int[,][]");
+}
