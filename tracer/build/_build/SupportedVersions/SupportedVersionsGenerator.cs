@@ -25,7 +25,8 @@ internal static class SupportedVersionsGenerator
         string testDirectory,
         string testApplicationsDirectory,
         IReadOnlyCollection<CiTestJob> jobs,
-        string outputPath)
+        string outputPath,
+        IReadOnlyDictionary<string, List<(TargetFramework Framework, IEnumerable<Version> Versions)>>? checkedInMatrix = null)
     {
         var definitions = PackageVersionEntry.LoadDefinitions(buildDirectory);
         var entries = new Dictionary<(string, string), Library>();
@@ -85,7 +86,7 @@ internal static class SupportedVersionsGenerator
         var evidence = TestEvidence.Load(testDirectory, jobs);
         var samples = new SamplePackages(testApplicationsDirectory);
         var coverage = new Coverage();
-        AddMatrixCoverage(coverage, testDirectory, matrixIntegrations, evidence, samples);
+        AddMatrixCoverage(coverage, testDirectory, matrixIntegrations, evidence, samples, checkedInMatrix);
         AddTestClassCoverage(coverage, entries.Values, matrixIntegrations, evidence, samples);
         await coverage.ResolveDefaults();
 
@@ -149,11 +150,12 @@ internal static class SupportedVersionsGenerator
         string testDirectory,
         IReadOnlyDictionary<PackageVersionEntry, string?> matrixIntegrations,
         TestEvidence evidence,
-        SamplePackages samples)
+        SamplePackages samples,
+        IReadOnlyDictionary<string, List<(TargetFramework Framework, IEnumerable<Version> Versions)>>? checkedInMatrix)
     {
-        // Regular CI uses LatestSpecific.
+        // Regular CI uses LatestSpecific. The caller can supply the matrix from before the package bump.
         const string matrixName = "PackageVersionsLatestSpecific";
-        var matrix = new XUnitFileGenerator(Path.Combine(testDirectory, $"{matrixName}.g.cs"), matrixName).LoadExistingVersions();
+        var matrix = checkedInMatrix ?? new XUnitFileGenerator(Path.Combine(testDirectory, $"{matrixName}.g.cs"), matrixName).LoadExistingVersions();
         foreach (var (definition, integration) in matrixIntegrations)
         {
             if (integration is null)

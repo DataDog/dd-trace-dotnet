@@ -3,6 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Nuke.Common;
@@ -11,6 +12,11 @@ using Logger = Serilog.Log;
 
 partial class Build
 {
+    [Parameter("Use LatestSpecific from before package version regeneration for the support inventory")]
+    readonly bool UseCheckedInSupportMatrix;
+
+    private IReadOnlyDictionary<string, List<(TargetFramework Framework, IEnumerable<Version> Versions)>> _checkedInSupportMatrix;
+
     Target GenerateSupportedVersions => _ => _
        .Description("Regenerate the portal integration support inventory")
        .Executes(async () =>
@@ -41,7 +47,7 @@ partial class Build
 
            var outputPath = string.IsNullOrEmpty(OutputPath) ? (RootDirectory / "supported_versions.json").ToString() : OutputPath;
            var count = await SupportedVersionsGenerator.Generate(
-               BuildDirectory, TestsDirectory / Projects.ClrProfilerIntegrationTests, TestsDirectory / "test-applications", jobs, outputPath);
+               BuildDirectory, TestsDirectory / Projects.ClrProfilerIntegrationTests, TestsDirectory / "test-applications", jobs, outputPath, _checkedInSupportMatrix);
            Logger.Information("Generated {OutputPath} with {Count} library/integration pairs", outputPath, count);
        });
 }

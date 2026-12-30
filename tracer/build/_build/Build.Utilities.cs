@@ -460,6 +460,10 @@ partial class Build
            // Pipeline A: generate .g.props/.g.cs files
            Logger.Information("Using package version cooldown of {Days} days", effectiveCooldownDays);
            var versionGenerator = new PackageVersionGenerator(TracerDirectory, testDir, getCooldownMode, effectiveCooldownDays);
+           if (UseCheckedInSupportMatrix)
+           {
+               _checkedInSupportMatrix = versionGenerator.PreviousLatestSpecificVersions;
+           }
 
            // Entries in the package versions JSON reference standalone sample projects, so they live in
            // SamplesSolution (the default Solution = Datadog.Trace.Build.g.sln excludes samples).

@@ -32,6 +32,9 @@ namespace GeneratePackageVersions
         /// </summary>
         public Dictionary<string, List<VersionWithDate>> QueriedVersions { get; } = new();
 
+        internal IReadOnlyDictionary<string, List<(TargetFramework Framework, IEnumerable<Version> Versions)>> PreviousLatestSpecificVersions
+            => _latestSpecific.FrozenVersions;
+
         /// <summary>
         /// Report of package versions bumped in this run and versions skipped by the cooldown filter.
         /// </summary>
@@ -473,7 +476,6 @@ namespace GeneratePackageVersions
         {
             private readonly MSBuildPropsFileGenerator _msBuildPropsFileGenerator;
             private readonly XUnitFileGenerator _xUnitFileGenerator;
-            private readonly Dictionary<string, List<(TargetFramework Framework, IEnumerable<Version> Versions)>> _frozenVersions;
 
             public PackageGroup(string propsDirectory, string testDirectoryPath, string postfix)
             {
@@ -485,14 +487,16 @@ namespace GeneratePackageVersions
                 _xUnitFileGenerator = new XUnitFileGenerator(xunitFilename, className);
 
                 // Load before Start() overwrites anything, so Freeze can recover the previous versions.
-                _frozenVersions = _xUnitFileGenerator.LoadExistingVersions();
+                FrozenVersions = _xUnitFileGenerator.LoadExistingVersions();
             }
+
+            public IReadOnlyDictionary<string, List<(TargetFramework Framework, IEnumerable<Version> Versions)>> FrozenVersions { get; }
 
             public bool TryGetFrozenVersions(
                 string integrationName,
                 out IEnumerable<(TargetFramework framework, IEnumerable<Version> versions)> versions)
             {
-                if (_frozenVersions.TryGetValue(integrationName, out var loaded))
+                if (FrozenVersions.TryGetValue(integrationName, out var loaded))
                 {
                     versions = loaded;
                     return true;

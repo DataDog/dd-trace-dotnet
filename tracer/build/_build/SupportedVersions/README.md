@@ -4,6 +4,9 @@
 after regenerating the test package matrices. The scheduled package bump can include inventory
 changes even when no test package version changes.
 
+Pass `--use-checked-in-support-matrix` to `GeneratePackageVersions` to export coverage from
+the `LatestSpecific` matrix on disk before regeneration.
+
 To refresh just the inventory, run `./tracer/build.ps1 GenerateSupportedVersions` (or
 `./tracer/build.sh GenerateSupportedVersions`) from the repository root. Generation needs access
 to NuGet.org to inspect published packages.
