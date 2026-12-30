@@ -92,7 +92,7 @@ For chunked requests the module has no declared length to read (`module/src/body
 
 ### 6. Where the records land
 
-Each request produces one JSON line in `C:\ProgramData\Datadog\HttpCapture\out\captures-<pid>.jsonl` (newline-terminated, under 800 KB per line). The Agent tails that folder via `agent/iis_http_capture.d/conf.yaml` (`service: iis-http-capture-poc`, `source: iis-http-capture`) and ships the lines to Datadog Logs; `scripts\check-lines.ps1` re-checks every line locally against the IIS W3C logs. To find the shipped records in Datadog, `scripts\search-logs.ps1` reads `DD_API_KEY`/`DD_APP_KEY` from the environment or 1Password references (`-ApiKeyRef`/`-AppKeyRef`) — pass `-Site poc-echo`, since its default site is the lab site.
+Each request produces one JSON line in `C:\ProgramData\Datadog\HttpCapture\out\captures-<pid>.jsonl` (newline-terminated, under 800 KB per line). The Agent tails that folder via `agent/iis_http_capture.d/conf.yaml` (`service: iis-http-capture-poc`, `source: iis-http-capture`) and ships the lines to Datadog Logs; `scripts\check-lines.ps1` re-checks every line locally against the IIS W3C logs. To find the shipped records in Datadog, `scripts\search-logs.ps1` reads `DD_API_KEY`/`DD_APP_KEY` from the environment or 1Password references (`-ApiKeyRef`/`-AppKeyRef`); it keys the search on the service name, so no site argument is needed (its declared `-Site` parameter is currently unused).
 
 A real record from the runs — a Content-Length 413 rejection, captured on the lab test site `tester-fw` rather than the workflow's `poc-echo` site (body abbreviated; it is 64 KiB of `A` characters):
 
