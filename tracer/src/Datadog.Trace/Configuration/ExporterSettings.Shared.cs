@@ -84,11 +84,31 @@ namespace Datadog.Trace.Configuration
         internal static bool IsValidAgentHost(string host)
             => Uri.CheckHostName(host) is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6;
 
+        /// <summary>
+        /// Wraps a bare IPv6 address such as <c>::1</c> in brackets, so it can be used as the host of a URI.
+        /// Other hosts, including already-bracketed IPv6 addresses, are returned unchanged.
+        /// </summary>
+        internal static string FormatHostForUri(string host)
+            => host.Length > 0 && host[0] != '[' && Uri.CheckHostName(host) == UriHostNameType.IPv6 ? $"[{host}]" : host;
+
         private static string GetDefaultOtlpBaseUri(OtlpProtocol protocol, string? agentHost)
         {
-            var defaultHost = string.IsNullOrEmpty(agentHost) ? DefaultOtlpHost : agentHost;
+            var defaultHost = string.IsNullOrEmpty(agentHost) ? DefaultOtlpHost : FormatHostForUri(agentHost!);
             var defaultPort = protocol == OtlpProtocol.Grpc ? DefaultOtlpGrpcPort : DefaultOtlpHttpPort;
             return StringUtil.Invariant($"http://{defaultHost}:{defaultPort}");
+        }
+
+        private static bool TryCreateDefaultOtlpUri(OtlpProtocol protocol, string signal, string? agentHost, [NotNullWhen(true)] out Uri? uri)
+        {
+            var baseUri = GetDefaultOtlpBaseUri(protocol, agentHost);
+            var url = protocol switch
+            {
+                OtlpProtocol.Grpc => baseUri,
+                OtlpProtocol.HttpProtobuf or OtlpProtocol.HttpJson => $"{baseUri}/v1/{signal}",
+                _ => throw new ArgumentException($"Invalid protocol: {protocol}", nameof(protocol)),
+            };
+
+            return Uri.TryCreate(url, UriKind.Absolute, out uri);
         }
 
         private static string AppendOtlpSignalPath(string endpoint, string signal)
@@ -120,7 +140,7 @@ namespace Datadog.Trace.Configuration
                 RecordTraceTransport(nameof(TracesTransportType.WindowsNamedPipe), origin);
 
                 // The Uri isn't needed anymore in that case, just populating it for retro compatibility.
-                if (!Uri.TryCreate(StringUtil.Invariant($"http://{agentHost ?? DefaultAgentHost}:{agentPort ?? DefaultAgentPort}"), UriKind.Absolute, out var uri))
+                if (!Uri.TryCreate(StringUtil.Invariant($"http://{FormatHostForUri(agentHost ?? DefaultAgentHost)}:{agentPort ?? DefaultAgentPort}"), UriKind.Absolute, out var uri))
                 {
                     // fallback so AgentUri is always non-null
                     uri = CreateDefaultUri();
@@ -251,7 +271,7 @@ namespace Datadog.Trace.Configuration
 
         private bool TryGetAgentUriAndTransport(string host, int port, out TraceTransportSettings settings)
         {
-            return TryGetAgentUriAndTransport(StringUtil.Invariant($"http://{host}:{port}"), ConfigurationOrigins.Default, out settings); // default because only called from constructor
+            return TryGetAgentUriAndTransport(StringUtil.Invariant($"http://{FormatHostForUri(host)}:{port}"), ConfigurationOrigins.Default, out settings); // default because only called from constructor
         }
 
         private bool TryGetAgentUriAndTransport(string url, ConfigurationOrigins origin, out TraceTransportSettings settings)
@@ -385,13 +405,16 @@ namespace Datadog.Trace.Configuration
 
         private Uri CreateDefaultOtlpUri(OtlpProtocol protocol, string signal, string? agentHost)
         {
-            var baseUri = GetDefaultOtlpBaseUri(protocol, agentHost);
-            return protocol switch
+            if (TryCreateDefaultOtlpUri(protocol, signal, agentHost, out var uri))
             {
-                OtlpProtocol.Grpc => new Uri(baseUri),
-                OtlpProtocol.HttpProtobuf or OtlpProtocol.HttpJson => new Uri($"{baseUri}/v1/{signal}"),
-                _ => throw new ArgumentException($"Invalid protocol: {protocol}", nameof(protocol)),
-            };
+                return uri;
+            }
+
+            // The agent host passed validation but still can't be used in a URI, so don't let it break the settings
+            ValidationWarnings.Add($"The agent host '{agentHost}' can't be used to build the default OTLP endpoint for {signal}. Using '{DefaultOtlpHost}' instead.");
+            return TryCreateDefaultOtlpUri(protocol, signal, agentHost: null, out uri)
+                       ? uri
+                       : throw new InvalidOperationException($"Unable to build the default OTLP endpoint for {signal}");
         }
 
         private readonly record struct TraceTransportSettings(TracesTransportType Transport, Uri AgentUri, string? UdsPath = null, string? PipeName = null);

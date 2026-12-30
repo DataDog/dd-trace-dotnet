@@ -481,6 +481,7 @@ namespace Datadog.Trace.Tests.Configuration
         [Theory]
         [InlineData(null, null, null, "http/protobuf", ConfigurationOrigins.Default, "http://localhost:4318/", ConfigurationOrigins.Default)]
         [InlineData(null, null, "agent", "http/protobuf", ConfigurationOrigins.Default, "http://agent:4318/", ConfigurationOrigins.Default)]
+        [InlineData(null, null, "::1", "http/protobuf", ConfigurationOrigins.Default, "http://[::1]:4318/", ConfigurationOrigins.Default)]
         [InlineData("grpc", null, null, "grpc", ConfigurationOrigins.Code, "http://localhost:4317/", ConfigurationOrigins.Default)]
         [InlineData("invalid", null, null, "http/protobuf", ConfigurationOrigins.Default, "http://localhost:4318/", ConfigurationOrigins.Default)]
         [InlineData("http/json", "http://base:4333/mycollector", null, "http/json", ConfigurationOrigins.Code, "http://base:4333/mycollector", ConfigurationOrigins.Code)]
@@ -542,6 +543,35 @@ namespace Datadog.Trace.Tests.Configuration
             entries.Should().Contain(e => e.StringValue == agentHost && e.Error == TelemetryErrorCode.FailedValidation);
             entries.Last().StringValue.Should().Be(ExporterSettings.DefaultAgentHost);
             entries.Last().Origin.Should().Be(ConfigurationOrigins.Default);
+        }
+
+        [Theory]
+        [InlineData("::1", "http/protobuf", "http://[::1]:4318/v1/traces")]
+        [InlineData("::1", "grpc", "http://[::1]:4317")]
+        [InlineData("[::1]", "http/protobuf", "http://[::1]:4318/v1/traces")]
+        public void AgentHost_IPv6_UsedInDefaultOtlpEndpoint(string agentHost, string protocol, string expectedEndpoint)
+        {
+            var settings = Setup(BuildSource($"DD_AGENT_HOST:{agentHost}", $"OTEL_EXPORTER_OTLP_PROTOCOL:{protocol}"), NoFile());
+
+            settings.OtlpTracesEndpoint.Should().Be(new Uri(expectedEndpoint));
+            settings.ValidationWarnings.Should().NotContain(w => w.Contains("can't be used to build the default OTLP endpoint"));
+        }
+
+        [Fact]
+        public void AgentHost_IPv6WithZoneId_DoesNotThrow()
+        {
+            var settings = Setup(BuildSource("DD_AGENT_HOST:fe80::1%eth0"), NoFile());
+
+            settings.AgentUri.Should().NotBeNull();
+            settings.OtlpTracesEndpoint.Should().NotBeNull();
+        }
+
+        [Fact]
+        public void AgentHost_IPv6_MetricsHostnameIsNotBracketed()
+        {
+            var settings = Setup(BuildSource("DD_AGENT_HOST:::1"), NoFile());
+
+            AssertMetricsUdpIsConfigured(settings, "::1");
         }
 
         [Fact]
