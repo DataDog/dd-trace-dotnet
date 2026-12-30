@@ -39,6 +39,7 @@ bool Open(const char** error)
 bool WriteLine(const std::string& line)
 {
     const char* error = nullptr;
+    const char* errorType = "output";
     bool ok = false;
     {
         // One WriteFile per line under the lock; no allocation happens while it is held.
@@ -58,9 +59,14 @@ bool WriteLine(const std::string& line)
                     error = "DatadogHttpCapture: writing a capture record failed; the record is dropped.";
                 }
             }
+            else
+            {
+                errorType = "output_cap";
+                error = "DatadogHttpCapture: the capture output file reached its size cap; the record is dropped.";
+            }
         }
     }
-    if (error != nullptr) ReportErrorOnce("output", error); // outside the lock
+    if (error != nullptr) ReportErrorOnce(errorType, error); // outside the lock
     return ok;
 }
 }
