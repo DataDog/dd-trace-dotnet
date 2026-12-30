@@ -28,7 +28,7 @@ Most changes to an existing integration, such as bug fixes, new tags, and new su
 
 The schema doesn't check these rules:
 
-- **Location**: put the manifest next to the integration's source, usually in `tracer/src/Datadog.Trace/ClrProfiler/AutoInstrumentation/<Area>/`.
+- **Location**: put the manifest next to the integration's source, usually in `tracer/src/Datadog.Trace/ClrProfiler/AutoInstrumentation/<IntegrationName>/`.
 - **`name`**: use the exact [`IntegrationId`](../../tracer/src/Datadog.Trace/Configuration/IntegrationId.cs) member, and use the same value for `<Name>` in the file name. Some members don't need a manifest: those that another manifest covers (`HttpMessageHandler` covers `HttpSocketsHandler`), security-only members such as `Ssrf`, tracer features such as `TraceAnnotations`, and members that instrument Datadog's own assemblies, such as `DatadogTraceManual`.
 - **`display_name`**: use the official product name, such as `Amazon S3`, not the `IntegrationId` spelling.
 - **`packages`**: list the NuGet packages that provide the instrumented assemblies, including any metapackage that users install to get them (`Grpc` for `Grpc.Core`). Leave out assemblies that are instrumented only for security features. [`IntegrationGroups.cs`](../../tracer/build/_build/Honeypot/IntegrationGroups.cs) is a good starting point, but check its mappings against NuGet. Use `[]` when the assemblies come only with .NET or .NET Framework, such as `System.Web`.
