@@ -8,9 +8,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using CodeGenerators;
 using GeneratePackageVersions;
 using Nuke.Common.IO;
-using PrepareRelease;
 using UpdateVendors;
 
 namespace Honeypot
@@ -33,46 +33,24 @@ namespace Honeypot
             File.WriteAllText(honeypotProject, honeypotProjTemplate);
         }
 
-        public static async Task<List<IntegrationMap>> BuildDistinctIntegrationMaps(
-            List<InstrumentedAssembly> targets,
+        internal static async Task<List<IntegrationMap>> BuildDistinctIntegrationMaps(
+            IReadOnlyCollection<AssemblyRange> targets,
             List<PackageVersionGenerator.TestedPackage> testedVersions,
             Func<string, bool> shouldQueryNuGet,
             Dictionary<(string AssemblyName, string PackageName), GeneratePackageVersions.GenerateSupportMatrix.SupportedNuGetPackage> previousSupportedVersions)
         {
             var distinctIntegrations = new List<IntegrationMap>();
 
-            foreach (var tg in targets.GroupBy(t => t.TargetAssembly))
+            foreach (var assembly in targets.GroupBy(t => t.AssemblyName))
             {
-                var maxVersionTarget =
-                    tg
-                        .OrderByDescending(a => a.TargetMaximumMajor)
-                        .ThenByDescending(a => a.TargetMaximumMinor)
-                        .ThenByDescending(a => a.TargetMaximumPatch)
-                        .First();
-                var minVersionTarget =
-                    tg
-                        .OrderBy(a => a.TargetMinimumMajor)
-                        .ThenBy(a => a.TargetMinimumMinor)
-                        .ThenBy(a => a.TargetMinimumPatch)
-                        .First();
-                var minSupportedVersion =
-                    new Version(
-                        minVersionTarget.TargetMinimumMajor,
-                        minVersionTarget.TargetMinimumMinor,
-                        minVersionTarget.TargetMinimumPatch);
-                var maxSupportedVersion =
-                    new Version(
-                        maxVersionTarget.TargetMaximumMajor,
-                        maxVersionTarget.TargetMaximumMinor,
-                        maxVersionTarget.TargetMaximumPatch);
-
+                var maxVersionTarget = assembly.MaxBy(t => t.Maximum);
                 distinctIntegrations.Add(
                     await IntegrationMap.Create(
-                        name: tg.Key,
+                        name: assembly.Key,
                         integrationId: maxVersionTarget.IntegrationName,
-                        assemblyName: maxVersionTarget.TargetAssembly,
-                        minSupportedVersion,
-                        maxSupportedVersion,
+                        assemblyName: assembly.Key,
+                        minimumVersion: assembly.Min(t => t.Minimum),
+                        maximumVersion: maxVersionTarget.Maximum,
                         testedVersions,
                         shouldQueryNuGet,
                         previousSupportedVersions));

@@ -14,6 +14,7 @@ using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Threading;
 using System.Threading.Tasks;
+using CodeGenerators;
 using GeneratePackageVersions;
 using Honeypot;
 using NuGet.Common;
@@ -38,7 +39,7 @@ internal static class NuGetPackageInspector
     /// when no release contains a supported assembly. An upper package bound is recorded only
     /// when a later, incompatible release actually exists.
     /// </summary>
-    public static async Task<string?> GetSupportRange(string packageName, InstrumentationSupport.AssemblyRange definition)
+    public static async Task<string?> GetSupportRange(string packageName, AssemblyRange definition)
     {
         var versions = await AvailableVersions.GetOrAdd(packageName, LoadVersions);
         if (versions.Length == 0)

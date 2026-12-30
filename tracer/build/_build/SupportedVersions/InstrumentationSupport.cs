@@ -9,9 +9,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using CodeGenerators;
 using Honeypot;
-using Newtonsoft.Json;
-using static CodeGenerators.CallTargetsGenerator;
 
 namespace SupportedVersions;
 
@@ -22,24 +21,22 @@ internal static class InstrumentationSupport
 {
     public static List<AssemblyRange> LoadDefinitions(string buildDirectory)
     {
-        var definitions = JsonConvert.DeserializeObject<CallTargetDefinitionSource[]>(File.ReadAllText(Path.Combine(buildDirectory, FileNames.DefinitionsJson)))!;
+        var definitions = CallTargetInventory.LoadAssemblyRanges(Path.Combine(buildDirectory, FileNames.DefinitionsJson));
         var result = new List<AssemblyRange>();
         foreach (var group in definitions.GroupBy(d => (d.IntegrationName, d.AssemblyName)))
         {
             // Combine overlapping method definitions, keeping integration identities
             // and gaps between assembly ranges.
             var first = result.Count;
-            foreach (var definition in group.OrderBy(d => d.MinimumVersion))
+            foreach (var definition in group.OrderBy(d => d.Minimum))
             {
-                var minimum = new Version(definition.MinimumVersion.Major, definition.MinimumVersion.Minor, definition.MinimumVersion.Patch);
-                var maximum = new Version(definition.MaximumVersion.Major, definition.MaximumVersion.Minor, definition.MaximumVersion.Patch);
-                if (result.Count > first && minimum <= result[^1].Maximum)
+                if (result.Count > first && definition.Minimum <= result[^1].Maximum)
                 {
-                    result[^1] = result[^1] with { Maximum = maximum > result[^1].Maximum ? maximum : result[^1].Maximum };
+                    result[^1] = result[^1] with { Maximum = definition.Maximum > result[^1].Maximum ? definition.Maximum : result[^1].Maximum };
                 }
                 else
                 {
-                    result.Add(new AssemblyRange(group.Key.IntegrationName, group.Key.AssemblyName, minimum, maximum));
+                    result.Add(definition);
                 }
             }
         }
@@ -177,36 +174,5 @@ internal static class InstrumentationSupport
     {
         NetFramework = 1,
         Net = 2,
-    }
-
-    internal sealed record AssemblyRange(string IntegrationName, string AssemblyName, Version Minimum, Version Maximum)
-    {
-        /// <summary>
-        /// Gets how many leading components of the maximum are fixed: 0 for an
-        /// uncapped "*.*.*", 1 for "X.*.*", 2 for "X.Y.*", and 3 for "X.Y.Z".
-        /// </summary>
-        public int CapPrecision => Maximum switch
-        {
-            { Major: ushort.MaxValue } => 0,
-            { Minor: ushort.MaxValue } => 1,
-            { Build: ushort.MaxValue } => 2,
-            _ => 3,
-        };
-
-        /// <summary>
-        /// Gets the lowest version above the maximum, or null when uncapped.
-        /// </summary>
-        public string? ExclusiveBound => CapPrecision switch
-        {
-            0 => null,
-            1 => $"{Maximum.Major + 1}.0.0",
-            2 => $"{Maximum.Major}.{Maximum.Minor + 1}.0",
-            _ => $"{Maximum.Major}.{Maximum.Minor}.{Maximum.Build + 1}",
-        };
-
-        /// <summary>
-        /// Gets the range in assembly versions, for assemblies that have no package releases.
-        /// </summary>
-        public string AssemblyVersionRange => $"[{Minimum},{ExclusiveBound})";
     }
 }

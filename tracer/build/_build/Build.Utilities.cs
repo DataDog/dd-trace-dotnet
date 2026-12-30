@@ -12,6 +12,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Amazon.SimpleSystemsManagement.Model;
+using CodeGenerators;
 using DiffMatchPatch;
 using GenerateSpanDocumentation;
 using GeneratePackageVersions;
@@ -398,7 +399,7 @@ partial class Build
 
     Target GeneratePackageVersions => _ => _
        .Description("Regenerate the PackageVersions props and .cs files")
-       .DependsOn(Restore, CreateRequiredDirectories, CompileManagedSrc, PublishManagedTracer)
+       .DependsOn(Restore, CreateRequiredDirectories, CompileManagedSrc)
        .Executes(async () =>
        {
            if (IncludePackages is not null)
@@ -552,12 +553,7 @@ partial class Build
                }
            }
 
-           var assemblies = MonitoringHomeDirectory
-                           .GlobFiles("**/Datadog.Trace.dll")
-                           .Select(x => x.ToString())
-                           .ToList();
-
-           var integrations = GenerateIntegrationDefinitions.GetAllIntegrations(assemblies, definitionsFile);
+           var integrations = CallTargetInventory.LoadAssemblyRanges(definitionsFile);
 
            // Pipeline B: generate supported_versions.json
            // TestedVersions are cooldown-filtered but the previous max pins prevent downgrades,
