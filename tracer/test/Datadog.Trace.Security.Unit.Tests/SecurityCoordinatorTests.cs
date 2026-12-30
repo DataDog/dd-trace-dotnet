@@ -106,16 +106,6 @@ namespace Datadog.Trace.Security.Unit.Tests
         }
 
         [Fact]
-        public void GivenHttpTransportInstanceWithUninitializedContext_WhenGetItems_ThenItemsIsNull()
-        {
-            var contextMoq = new Mock<HttpContext>();
-            contextMoq.Setup(x => x.Items).Throws(new NullReferenceException("Test exception"));
-            var context = contextMoq.Object;
-            HttpTransport transport = new(context);
-            transport.ReportedExternalWafsRequestHeaders.Should().BeFalse();
-        }
-
-        [Fact]
         public async Task GivenHttpTransportInstanceWithUninitializedContext_WhenRunWaf_ThenResultIsNull()
         {
             var settings = TracerSettings.Create(new Dictionary<string, object>());

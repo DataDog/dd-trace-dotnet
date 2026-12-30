@@ -20,17 +20,6 @@ namespace Datadog.Trace.Security.Unit.Tests;
 
 public class HttpTransportTests
 {
-    [Fact]
-    public void Given_http_transport()
-    {
-        // Arrange
-        var httpContext = CreateContext();
-        var transport = new HttpTransport(httpContext);
-        transport.IsBlocked.Should().BeFalse();
-        transport.MarkBlocked();
-        transport.IsBlocked.Should().BeTrue();
-    }
-
 #if NETCOREAPP
     [Fact]
     public void GivenAContextWhoseResponseIsDisposed_WhenTheStatusCodeIsRead_ThenItIsUnknown()
@@ -61,7 +50,6 @@ public class HttpTransportTests
         var context = new Mock<HttpContext>();
         context.Setup(c => c.Items).Throws(new NullReferenceException());
         var transport = new HttpTransport(context.Object);
-        transport.IsBlocked.Should().BeFalse();
 
         transport.StatusCode.Should().BeNull();
         transport.RouteData.Should().BeNull();

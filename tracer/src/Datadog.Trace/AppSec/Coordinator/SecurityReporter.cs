@@ -77,7 +77,10 @@ internal sealed partial class SecurityReporter
     {
         _span = isRoot ? span : SecurityCoordinator.TryGetRoot(span);
         _httpTransport = httpTransport;
+        AppSecRequestContext = _span.Context.TraceContext.AppSecRequestContext;
     }
+
+    public AppSecRequestContext AppSecRequestContext { get; }
 
     internal static void LogAddressIfDebugEnabled(IDictionary<string, object> args)
     {
@@ -192,13 +195,13 @@ internal sealed partial class SecurityReporter
     internal void TryReport(IResult result, bool blocked, int? status = null)
     {
         IHeadersCollection? headers = null;
-        if (_httpTransport is { ReportedExternalWafsRequestHeaders: false, IsHttpContextDisposed: false })
+        if (!_httpTransport.IsHttpContextDisposed && !AppSecRequestContext.IsReportedExternalWafsRequestHeaders)
         {
             headers = _httpTransport.GetRequestHeaders();
             if (headers is not null)
             {
                 AddHeaderTags(_span, headers, ExternalWafsRequestHeaders, SpanContextPropagator.HttpRequestHeadersTagPrefix);
-                _httpTransport.ReportedExternalWafsRequestHeaders = true;
+                AppSecRequestContext.MarkReportedExternalWafsRequestHeaders();
             }
         }
 

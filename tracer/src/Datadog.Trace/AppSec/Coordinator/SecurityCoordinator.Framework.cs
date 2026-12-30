@@ -557,21 +557,11 @@ internal readonly partial struct SecurityCoordinator
 
         private static bool _canReadHttpResponseHeaders = true;
 
-        internal override bool IsBlocked => Context.Items[BlockingAction.BlockDefaultActionName] is true;
-
         internal override int? StatusCode => Context.Response.StatusCode;
 
         public override HttpContext Context { get; } = context;
 
         internal override IDictionary<string, object>? RouteData => Context.Request.RequestContext.RouteData?.Values;
-
-        internal override bool ReportedExternalWafsRequestHeaders
-        {
-            get => Context.Items[ReportedExternalWafsRequestHeadersStr] is true;
-            set => Context.Items[ReportedExternalWafsRequestHeadersStr] = value;
-        }
-
-        internal override void MarkBlocked() => Context.Items[BlockingAction.BlockDefaultActionName] = true;
 
         internal override IHeadersCollection GetRequestHeaders() => new NameValueHeadersCollection(Context.Request.Headers);
 

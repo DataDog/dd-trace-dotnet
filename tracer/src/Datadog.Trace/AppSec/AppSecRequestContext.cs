@@ -224,10 +224,28 @@ internal partial class AppSecRequestContext
 
     private int _responseScanned;
 
+    private bool _isBlocked;
+
+    private bool _reportedExternalWafsRequestHeaders;
+
     private IContext? _context;
+
+    internal bool IsBlocked => _isBlocked;
+
+    internal bool IsReportedExternalWafsRequestHeaders => _reportedExternalWafsRequestHeaders;
 
     internal static AppSecRequestContext CreateWithDisposedAdditiveContext()
         => new() { _isAdditiveContextDisposed = true };
+
+    internal void MarkBlocked()
+    {
+        _isBlocked = true;
+    }
+
+    internal void MarkReportedExternalWafsRequestHeaders()
+    {
+        _reportedExternalWafsRequestHeaders = true;
+    }
 
     /// <summary>
     /// The WAF keeps the addresses it was given for the whole life of the context, so the request address
