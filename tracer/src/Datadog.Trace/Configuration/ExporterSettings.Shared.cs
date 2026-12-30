@@ -77,6 +77,13 @@ namespace Datadog.Trace.Configuration
                 _ => null,
             };
 
+        /// <summary>
+        /// Returns true if <paramref name="host"/> is a hostname, IPv4 address, or IPv6 address (bracketed or not),
+        /// rejecting values such as <c>host:8126</c> or <c>http://host</c> that can't be used as a host in a URI.
+        /// </summary>
+        internal static bool IsValidAgentHost(string host)
+            => Uri.CheckHostName(host) is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6;
+
         private static string GetDefaultOtlpBaseUri(OtlpProtocol protocol, string? agentHost)
         {
             var defaultHost = string.IsNullOrEmpty(agentHost) ? DefaultOtlpHost : agentHost;

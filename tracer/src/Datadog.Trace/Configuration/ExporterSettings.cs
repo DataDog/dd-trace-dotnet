@@ -420,7 +420,7 @@ namespace Datadog.Trace.Configuration
             }
             else if (dogStatsdPort > 0 || agentHost != null)
             {
-                var hostSource = agentHost is null ? ConfigurationKeys.AgentHost : null;
+                var hostSource = agentHost is null ? null : ConfigurationKeys.AgentHost;
                 SetUdp(
                     hostname: agentHost ?? DefaultDogstatsdHostname,
                     hostnameSource: hostSource,
@@ -606,11 +606,11 @@ namespace Datadog.Trace.Configuration
                 TracesPipeName = config.WithKeys(ConfigurationKeys.TracesPipeName).AsString()?.Trim();
                 TracesUnixDomainSocketPath = config.WithKeys(ConfigurationKeys.TracesUnixDomainSocketPath).AsString()?.Trim();
 
-                // Pre-record the default like AsString(defaultValue) does, as TraceAgentHost must stay null when unset
-                telemetry.Record(ConfigurationKeys.AgentHost, DefaultAgentHost, recordValue: true, ConfigurationOrigins.Default);
+                // TraceAgentHost must stay null when unset or invalid, but telemetry should still report the default
                 TraceAgentHost = config
                                .WithKeys(ConfigurationKeys.AgentHost)
-                               .AsString()?.Trim();
+                               .AsStringResult(validator: IsValidAgentHost, converter: static value => ParsingResult<string>.Success(value.Trim()))
+                               .WithDefault(new DefaultResult<string>(null!, DefaultAgentHost));
 
                 TraceAgentPort = config
                                .WithKeys(ConfigurationKeys.AgentPort)

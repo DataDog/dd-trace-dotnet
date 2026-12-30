@@ -8,6 +8,7 @@ using System.Linq;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Telemetry;
+using Datadog.Trace.Telemetry;
 using FluentAssertions;
 using Xunit;
 using MetricsTransportType = Datadog.Trace.Vendors.StatsdClient.Transport.TransportType;
@@ -506,6 +507,7 @@ namespace Datadog.Trace.Tests.Configuration
         [Theory]
         [InlineData(null, "localhost", ConfigurationOrigins.Default)]
         [InlineData("agent", "agent", ConfigurationOrigins.Code)]
+        [InlineData(" agent ", " agent ", ConfigurationOrigins.Code)] // telemetry records the configured value
         public void AgentHostTelemetry(string agentHost, string expectedAgentHost, ConfigurationOrigins expectedOrigin)
         {
             var source = new NameValueConfigurationSource(new() { { ConfigurationKeys.AgentHost, agentHost } });
@@ -516,6 +518,41 @@ namespace Datadog.Trace.Tests.Configuration
             var entry = LastEntry(telemetry, ConfigurationKeys.AgentHost);
             entry.StringValue.Should().Be(expectedAgentHost);
             entry.Origin.Should().Be(expectedOrigin);
+        }
+
+        [Theory]
+        [InlineData("some invalid host")]
+        [InlineData("host:8126")]
+        [InlineData("[::1]:8126")]
+        [InlineData("http://foo")]
+        [InlineData("   ")]
+        public void InvalidAgentHost_IsIgnored(string agentHost)
+        {
+            var source = new NameValueConfigurationSource(new() { { ConfigurationKeys.AgentHost, agentHost } });
+            var telemetry = new ConfigurationTelemetry();
+
+            var settings = new ExporterSettings(source, NoFile(), telemetry);
+
+            settings.RawSettings.TraceAgentHost.Should().BeNull();
+            settings.AgentUri.Should().Be(new Uri("http://127.0.0.1:8126"));
+            settings.OtlpTracesEndpoint.Should().Be(new Uri("http://localhost:4318/v1/traces"));
+            AssertMetricsUdpIsConfigured(settings);
+
+            var entries = telemetry.GetQueueForTesting().Where(e => e.Key == ConfigurationKeys.AgentHost).OrderBy(e => e.SeqId).ToList();
+            entries.Should().Contain(e => e.StringValue == agentHost && e.Error == TelemetryErrorCode.FailedValidation);
+            entries.Last().StringValue.Should().Be(ExporterSettings.DefaultAgentHost);
+            entries.Last().Origin.Should().Be(ConfigurationOrigins.Default);
+        }
+
+        [Fact]
+        public void AgentHost_IsTrimmed()
+        {
+            var settings = Setup(BuildSource("DD_AGENT_HOST: my-agent "), NoFile());
+
+            settings.RawSettings.TraceAgentHost.Should().Be("my-agent");
+            settings.AgentUri.Should().Be(new Uri("http://my-agent:8126"));
+            settings.OtlpTracesEndpoint.Should().Be(new Uri("http://my-agent:4318/v1/traces"));
+            AssertMetricsUdpIsConfigured(settings, "my-agent");
         }
 
         [Theory]
