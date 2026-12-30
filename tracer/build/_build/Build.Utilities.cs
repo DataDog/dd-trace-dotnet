@@ -398,8 +398,9 @@ partial class Build
         });
 
     Target GeneratePackageVersions => _ => _
-       .Description("Regenerate the PackageVersions props and .cs files")
+       .Description("Regenerate the test package matrices and integration support inventory")
        .DependsOn(Restore, CreateRequiredDirectories, CompileManagedSrc)
+       .Triggers(GenerateSupportedVersions)
        .Executes(async () =>
        {
            if (IncludePackages is not null)
@@ -459,6 +460,7 @@ partial class Build
            // Pipeline A: generate .g.props/.g.cs files
            Logger.Information("Using package version cooldown of {Days} days", effectiveCooldownDays);
            var versionGenerator = new PackageVersionGenerator(TracerDirectory, testDir, getCooldownMode, effectiveCooldownDays);
+
            // Entries in the package versions JSON reference standalone sample projects, so they live in
            // SamplesSolution (the default Solution = Datadog.Trace.Build.g.sln excludes samples).
            var testedVersions = await versionGenerator.GenerateVersions(SamplesSolution);

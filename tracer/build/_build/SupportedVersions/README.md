@@ -1,9 +1,17 @@
 # Integration support inventory
 
-Run `./tracer/build.ps1 GenerateSupportedVersions` (or `./tracer/build.sh GenerateSupportedVersions`)
-from the repository root to generate the ignored root `supported_versions.json`. In CI,
-one-pipeline runs `.gitlab/generate-supported-versions.sh` on every pipeline, validates the
-file, and publishes it nightly from master and for each release tag.
+`GeneratePackageVersions` refreshes the checked-in [`supported_versions.json`](../../../../supported_versions.json)
+after regenerating the test package matrices. The scheduled package bump can include inventory
+changes even when no test package version changes.
+
+To refresh just the inventory, run `./tracer/build.ps1 GenerateSupportedVersions` (or
+`./tracer/build.sh GenerateSupportedVersions`) from the repository root. Generation needs access
+to NuGet.org to inspect published packages.
+
+One Pipeline validates the checked-in file and publishes it to the Integrations Portal's S3
+bucket on pushes to `master`, nightly `master` builds, and stable release tags. The snapshot is
+stored under `master` or the release tag. One Pipeline skips the upload when the stored file
+has identical contents.
 
 ## Supported ranges
 

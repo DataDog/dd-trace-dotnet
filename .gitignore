@@ -386,9 +386,6 @@ datadog-coverage-*
 # nuke
 .nuke/build.schema.json
 
-# Generated integration support artifact for one-pipeline
-/supported_versions.json
-
 # Claude Code
 .claude/*.local.*
 .claude/worktrees
