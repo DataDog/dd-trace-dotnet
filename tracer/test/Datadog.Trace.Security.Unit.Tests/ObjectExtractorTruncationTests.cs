@@ -164,8 +164,7 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [CombinatorialData]
     public void GivenABlockException_WhenExtracted_ThenExceptionIsRethrown(bool wrapped)
     {
         var blockException = new BlockException(new Mock<IResult>().Object);

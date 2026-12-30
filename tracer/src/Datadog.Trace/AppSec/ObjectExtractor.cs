@@ -469,7 +469,7 @@ namespace Datadog.Trace.AppSec
             return null;
         }
 
-        // Extraction can run customer code, such as a lazy sequence: a value that throws must not lose the rest of the body
+        // Extraction can run customer code, such as a lazy sequence: on failure, drop only the innermost value being extracted
         private static object? ExtractType(
             Type itemType,
             object value,
