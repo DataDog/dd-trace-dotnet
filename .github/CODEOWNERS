@@ -383,3 +383,6 @@ Directory.Build.props                     @DataDog/apm-dotnet
 
 # Instrumentation manifests
 /tracer/src/Datadog.Trace/**/*.manifest.yaml @DataDog/apm-idm-dotnet
+
+# POC records (draft, never merged)
+/poc/                                     @anna-git
