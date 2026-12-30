@@ -8,7 +8,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using Newtonsoft.Json;
 using NuGet.Versioning;
 using Nuke.Common.IO;
 using Nuke.Common.ProjectModel;
@@ -19,7 +18,7 @@ namespace GeneratePackageVersions
     public class PackageVersionGenerator
     {
         private readonly Func<string, CooldownMode> _getCooldownMode;
-        private readonly AbsolutePath _definitionsFilePath;
+        private readonly PackageVersionEntry[] _definitions;
         private readonly PackageGroup _latestMinors;
         private readonly PackageGroup _latestMajors;
         private readonly PackageGroup _latestSpecific;
@@ -49,24 +48,15 @@ namespace GeneratePackageVersions
             _cutoffDate = DateTimeOffset.UtcNow.AddDays(-cooldownDays);
             BumpReport = new PackageBumpReport(cooldownDays);
             var propsDirectory = tracerDirectory / "build";
-            _definitionsFilePath = tracerDirectory / "build" / "PackageVersionsGeneratorDefinitions.json";
             _latestMinors = new PackageGroup(propsDirectory, testProjectDirectory, "LatestMinors");
             _latestMajors = new PackageGroup(propsDirectory, testProjectDirectory, "LatestMajors");
             _latestSpecific = new PackageGroup(propsDirectory, testProjectDirectory, "LatestSpecific");
             _strategyGenerator = new XunitStrategyFileGenerator(testProjectDirectory / "PackageVersions.g.cs");
-
-            if (!File.Exists(_definitionsFilePath))
-            {
-                throw new Exception($"Definitions file {_definitionsFilePath} does not exist. Exiting.");
-            }
+            _definitions = PackageVersionEntry.LoadDefinitions(propsDirectory);
         }
 
-        public async Task<List<TestedPackage>> GenerateVersions(Solution solution)
-        {
-            var definitions = File.ReadAllText(_definitionsFilePath);
-            var entries = JsonConvert.DeserializeObject<PackageVersionEntry[]>(definitions);
-            return await RunFileGeneratorWithPackageEntries(entries, solution);
-        }
+        public Task<List<TestedPackage>> GenerateVersions(Solution solution)
+            => RunFileGeneratorWithPackageEntries(_definitions, solution);
 
         private async Task<List<TestedPackage>> RunFileGeneratorWithPackageEntries(IEnumerable<PackageVersionEntry> entries, Solution solution)
         {

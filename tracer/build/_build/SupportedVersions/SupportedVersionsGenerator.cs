@@ -12,10 +12,8 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using GeneratePackageVersions;
-using Newtonsoft.Json;
 using NuGet.Versioning;
 using static SupportedVersions.InstrumentationSupport;
-using JsonSerializer = System.Text.Json.JsonSerializer;
 using Logger = Serilog.Log;
 
 namespace SupportedVersions;
@@ -24,7 +22,7 @@ internal static class SupportedVersionsGenerator
 {
     public static async Task<int> Generate(string buildDirectory, string testDirectory, string testApplicationsDirectory, IReadOnlyCollection<CiTestJob> jobs, string outputPath)
     {
-        var definitions = JsonConvert.DeserializeObject<PackageVersionEntry[]>(File.ReadAllText(Path.Combine(buildDirectory, "PackageVersionsGeneratorDefinitions.json")))!;
+        var definitions = PackageVersionEntry.LoadDefinitions(buildDirectory);
         var entries = new Dictionary<(string, string), Library>();
         var expected = new HashSet<(string, string)>();
         foreach (var support in LoadDefinitions(buildDirectory))
