@@ -27,6 +27,49 @@ GitLab CI configuration for the benchmarks that run on the
 - `dotnet-aspnet-realworld-parallel` stages: included in the root `.gitlab-ci.yml` from
   [apm-sdks-benchmarks](https://github.com/DataDog/apm-sdks-benchmarks/tree/main/.gitlab).
     - Change them there.
+- Speedlab macrobenchmarks: included in the root `.gitlab-ci.yml` from
+  [speedlab](https://gitlab.ddbuild.io/DataDog/apm-reliability/speedlab), see below.
+
+## Macrobenchmarks: Speedlab
+
+The root `.gitlab-ci.yml` includes the Speedlab macrobenchmark jobs from
+[`DataDog/apm-reliability/speedlab`](https://gitlab.ddbuild.io/DataDog/apm-reliability/speedlab)
+in the `benchmarks` stage, next to the suites above. They measure this pipeline's commit:
+`speedlab-dotnet-azdo-build` waits for the Azure DevOps build of `CI_COMMIT_SHA`, each
+benchmark job runs the workload against that build on its own EC2 host, and its convert job
+turns the results into Benchmarking Platform format.
+
+| Include | Workload |
+| --- | --- |
+| `ci-sdk-dotnet-aspnet-realworld.yml` | ASP.NET realworld app: baseline, tracing and tracing with the bridge API |
+| `ci-sdk-dotnet-aspnet-simplecontroller-tracer.yml` | ASP.NET simple controller with tracer configurations (baseline, calltarget NGEN, single span, trace stats, manual and manual plus automatic instrumentation, tracer disabled) |
+| `ci-sdk-dotnet-aspnet-simplecontroller-profiler.yml` | ASP.NET simple controller with profiler configurations (profiler, walltime, exceptions, CPU) |
+| `ci-sdk-dotnet-kafka-dsm.yml` | Kafka throughput with and without Data Streams Monitoring |
+
+The jobs are allowed to fail. Setting `SPEEDLAB_RUN=true` on a pipeline starts
+them; `SPEEDLAB_RUN_JOBS`, a job-name regex, limits that to matching benchmark jobs and
+leaves the others manual (`speedlab-dotnet-azdo-build` starts either way). The
+`workflow:rules` in `.gitlab-ci.yml` set these variables per pipeline:
+
+| Pipeline | Benchmark jobs started |
+| --- | --- |
+| `master`, "Benchmark nightly run" schedule (`BENCHMARK_RUN=true`, 22:00 UTC) | all |
+| `release/*` and `hotfix/*` branches | all |
+| `master`, any other pipeline (e.g. push, other schedules) | `speedlab-dotnet-aspnet-realworld` and `speedlab-dotnet-kafka-dsm` |
+| PRs and other branches, tags | none (manual) |
+
+Convert and check jobs run after their benchmark job succeeds.
+
+To start them on another pipeline, run it with the pipeline variable
+`SPEEDLAB_RUN=true`, optionally with `SPEEDLAB_RUN_JOBS=/regex/` to start only
+the matching jobs. Pipeline variables take precedence over the `workflow:rules`
+ones; on `master`, such a pipeline still gets the `SPEEDLAB_RUN_JOBS` subset above
+unless it also sets `SPEEDLAB_RUN_JOBS=/.*/`. To run one benchmark by hand on a
+manual pipeline, play `speedlab-dotnet-azdo-build` first: the benchmark jobs need it.
+
+`speedlab-check-dotnet-aspnet-realworld` compares the `datadog-tracing` condition
+with thresholds committed in Speedlab. Suites, conditions and thresholds are
+maintained in Speedlab; see its `docs/sdk-ci.md` and `docs/grid.md`.
 
 ## The "Benchmarks" PR comment
 
