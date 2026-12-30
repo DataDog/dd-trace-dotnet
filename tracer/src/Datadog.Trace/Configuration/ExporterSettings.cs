@@ -557,11 +557,18 @@ namespace Datadog.Trace.Configuration
                 }
                 else
                 {
-                    metricsHostname = hostname; // assumes that agentHost is a valid hostname or IP address, just warn if it's not
-                    if (hostnameSource is not null && Uri.CheckHostName(hostname) is not (UriHostNameType.IPv4 or UriHostNameType.IPv6 or UriHostNameType.Dns))
+                    // DD_AGENT_HOST is validated when it's read, but a host parsed from a Uri may still be unusable, so just warn if it's not valid
+                    metricsHostname = hostname;
+                    if (hostnameSource is not null && !IsValidAgentHost(hostname))
                     {
                         probablyValid = false;
                         ValidationWarnings.Add($"The provided agent host '{hostname}' in '{hostnameSource}' is not a valid hostname or IP address.");
+                    }
+                    else if (Uri.CheckHostName(hostname) == UriHostNameType.IPv6)
+                    {
+                        // The vendored DogStatsD client only sends over IPv4 UDP sockets, so sends to an IPv6 address fail silently
+                        probablyValid = false;
+                        ValidationWarnings.Add($"The DogStatsD host '{hostname}' is an IPv6 address, but DogStatsD over UDP only supports IPv4, so metrics won't be sent. Use an IPv4 address or hostname, or set {ConfigurationKeys.MetricsUri} to a unix:// socket.");
                     }
                 }
 

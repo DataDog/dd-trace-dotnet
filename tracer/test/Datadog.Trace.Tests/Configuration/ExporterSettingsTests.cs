@@ -574,6 +574,28 @@ namespace Datadog.Trace.Tests.Configuration
             AssertMetricsUdpIsConfigured(settings, "::1");
         }
 
+        [Theory]
+        [InlineData("DD_AGENT_HOST:::1", true)]
+        [InlineData("DD_TRACE_AGENT_URL:http://[::1]:8126", true)]
+        [InlineData("DD_DOGSTATSD_URL:udp://[::1]:8125", true)]
+        [InlineData("DD_AGENT_HOST:10.0.0.5", false)]
+        public void DogStatsdIPv6Host_Warns(string config, bool expectWarning)
+        {
+            const string warning = "DogStatsD over UDP only supports IPv4";
+
+            var settings = Setup(BuildSource(config), NoFile());
+
+            settings.MetricsTransport.Should().Be(MetricsTransportType.UDP);
+            if (expectWarning)
+            {
+                settings.ValidationWarnings.Should().Contain(w => w.Contains(warning), $"metrics to {settings.MetricsHostname} can't be sent over an IPv4 socket");
+            }
+            else
+            {
+                settings.ValidationWarnings.Should().NotContain(w => w.Contains(warning));
+            }
+        }
+
         [Fact]
         public void AgentHost_IsTrimmed()
         {
