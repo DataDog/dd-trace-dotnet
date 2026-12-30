@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using Datadog.Trace.Activity;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.AppSec;
@@ -63,7 +64,9 @@ namespace Datadog.Trace
                 dynamicConfigurationManager: null,
                 tracerFlareManager: null,
                 spanEventsManager: null,
-                featureFlags: null);
+                featureFlags: null,
+                // the setting is startup-only, and reusing it keeps the registrations of the Activities that are still running
+                activityLeakDetector: previous?.ActivityLeakDetector);
 
             tracer.Settings.Manager.SubscribeToChanges(changes =>
             {
@@ -109,7 +112,8 @@ namespace Datadog.Trace
             ITracerFlareManager tracerFlareManager,
             ISpanEventsManager spanEventsManager,
             FeatureFlagsModule featureFlags,
-            ServiceRemappingHash serviceRemappingHash = null)
+            ServiceRemappingHash serviceRemappingHash = null,
+            ActivityLeakDetector activityLeakDetector = null)
         {
             settings ??= TracerSettings.FromDefaultSourcesInternal();
             var result = GlobalConfigurationSource.CreationResult;
@@ -127,6 +131,9 @@ namespace Datadog.Trace
             runtimeMetrics ??= settings.RuntimeMetricsEnabled && !settings.OtlpRuntimeMetricsEnabled && !DistributedTracer.Instance.IsChildTracer
                                    ? new RuntimeMetricsWriter(statsd, TimeSpan.FromSeconds(10), settings.IsRunningInAzureAppService, settings.RuntimeMetricsDiagnosticsMetricsApiEnabled)
                                    : null;
+            activityLeakDetector ??= settings.IsActivityListenerEnabled && settings.IsActivityLeakDetectionEnabled
+                                         ? new ActivityLeakDetector()
+                                         : null;
 
             sampler ??= GetSampler(settings);
             agentWriter ??= GetAgentWriter(
@@ -211,7 +218,8 @@ namespace Datadog.Trace
                 tracerFlareManager,
                 spanEventsManager,
                 featureFlags,
-                serviceRemappingHash);
+                serviceRemappingHash,
+                activityLeakDetector);
         }
 
         protected virtual TelemetrySettings CreateTelemetrySettings(TracerSettings settings) =>
@@ -253,9 +261,10 @@ namespace Datadog.Trace
             ITracerFlareManager tracerFlareManager,
             ISpanEventsManager spanEventsManager,
             FeatureFlagsModule featureFlagsModule,
-            ServiceRemappingHash serviceRemappingHash)
+            ServiceRemappingHash serviceRemappingHash,
+            ActivityLeakDetector activityLeakDetector)
         {
-            return new TracerManager(settings, agentWriter, scopeManager, statsd, runtimeMetrics, logSubmissionManager, telemetry, discoveryService, dataStreamsManager, gitMetadataTagsProvider, traceSampler, spanSampler, remoteConfigurationManager, dynamicConfigurationManager, tracerFlareManager, spanEventsManager, featureFlagsModule, serviceRemappingHash);
+            return new TracerManager(settings, agentWriter, scopeManager, statsd, runtimeMetrics, logSubmissionManager, telemetry, discoveryService, dataStreamsManager, gitMetadataTagsProvider, traceSampler, spanSampler, remoteConfigurationManager, dynamicConfigurationManager, tracerFlareManager, spanEventsManager, featureFlagsModule, serviceRemappingHash, activityLeakDetector);
         }
 
         protected virtual ITraceSampler GetSampler(TracerSettings settings)
