@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{6B1E0F8A-3C4D-4F0B-9A55-1D0C7A2B9E41}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>DatadogHttpCapture</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(MSBuildThisFileDirectory)..\out\obj\bin\</OutDir>
+    <IntDir>$(MSBuildThisFileDirectory)..\out\obj\int\</IntDir>
+    <TargetName>DatadogHttpCapture</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <Optimization>MaxSpeed</Optimization>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(CaptureProbe)'=='true'">CAPTURE_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <ModuleDefinitionFile>DatadogHttpCapture.def</ModuleDefinitionFile>
+      <AdditionalDependencies>ws2_32.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="src\module.cpp" />
+    <ClCompile Include="src\probe.cpp" />
+    <ClInclude Include="src\probe.h" />
+    <ClCompile Include="src\snapshot.cpp" />
+    <ClCompile Include="src\child_status.cpp" />
+    <ClCompile Include="src\body.cpp" />
+    <ClCompile Include="src\writer.cpp" />
+    <ClCompile Include="src\eventlog.cpp" />
+    <ClCompile Include="src\rule_watch.cpp" />
+    <ClCompile Include="src\pipeline_mode.cpp" />
+    <ClCompile Include="src\core\filters.cpp" />
+    <ClCompile Include="src\core\json.cpp" />
+    <ClCompile Include="src\core\pipeline_map.cpp" />
+    <ClCompile Include="src\core\utf8.cpp" />
+    <ClCompile Include="src\core\sha256.cpp" />
+    <ClCompile Include="src\core\rf_status.cpp" />
+    <ClCompile Include="src\core\rule.cpp" />
+    <ClCompile Include="src\core\record.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
