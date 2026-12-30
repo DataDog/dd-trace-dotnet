@@ -1,8 +1,16 @@
+param ([switch]$IncludeIntegrationTests)
+
 $ErrorActionPreference = 'Stop'
 
 $containerEnvironment = @(
     'CI=true',
-    'GITLAB_CI'
+    'GITLAB_CI',
+    'CI_PIPELINE_SOURCE',
+    'force_run_tests_with_isAsmChanged',
+    'force_run_tests_with_isTracerChanged',
+    'force_run_tests_with_isDebuggerChanged',
+    'force_run_tests_with_isProfilerChanged',
+    'force_run_tests_with_isCiVisibilityChanged'
 )
 if ($env:CI_MERGE_REQUEST_TARGET_BRANCH_NAME) {
     $containerEnvironment += "TargetBranch=$($env:CI_MERGE_REQUEST_TARGET_BRANCH_NAME)"
@@ -28,10 +36,14 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to determine changed files' }
 
 $changedFilesPath = Join-Path (Get-Location) '.gitlab/generated/changed-files.json'
 [IO.File]::WriteAllText($changedFilesPath, (ConvertTo-Json -InputObject $changedFiles), (New-Object Text.UTF8Encoding $false))
-$includeAll = $env:SHADOW_ALL_TEST_FRAMEWORKS -eq 'true'
+$includeAll = $env:SHADOW_ALL_TEST_FRAMEWORKS -eq 'true' -or $env:run_all_test_frameworks -eq 'true'
+$targets = @('GenerateGitlabUnitTestsPipelines')
+if ($IncludeIntegrationTests) {
+    $targets += 'GenerateGitlabIntegrationTestsPipelines'
+}
 
 & "$PSScriptRoot/run-windows-container.ps1" -MemoryLimitBytes 20GB -Environment $containerEnvironment -Command (
-    @('GenerateGitlabUnitTestsPipelines', '--GitlabChangedFiles', 'c:\mnt\.gitlab\generated\changed-files.json') +
+    $targets + @('--GitlabChangedFiles', 'c:\mnt\.gitlab\generated\changed-files.json') +
     @('--IncludeAllTestFrameworks', $includeAll.ToString())
 )
-if ($LASTEXITCODE -ne 0) { throw "Unit-test matrix generation failed ($LASTEXITCODE)" }
+if ($LASTEXITCODE -ne 0) { throw "Test matrix generation failed ($LASTEXITCODE)" }

@@ -39,7 +39,8 @@ partial class Build
     Target BuildDebuggerIntegrationTests => _ => _
         .Unlisted()
         .Description("Builds the debugger integration tests")
-        .DependsOn(CompileDebuggerIntegrationTests);
+        .DependsOn(CompileDebuggerIntegrationTests)
+        .DependsOn(CopyNativeFilesForTests);
 
     Target CompileDebuggerIntegrationTests => _ => _
         .Unlisted()
@@ -51,7 +52,9 @@ partial class Build
         .Requires(() => MonitoringHomeDirectory != null)
         .Executes(() =>
         {
-            DotnetBuild(DebuggerIntegrationTests, framework: Framework);
+            // GitLab restores and builds in isolated containers, so the debugger
+            // test project may not have an assets file from an earlier build stage.
+            DotnetBuild(DebuggerIntegrationTests, framework: Framework, noRestore: !IsGitlab);
         });
 
     Target CompileDebuggerIntegrationTestsDependencies => _ => _

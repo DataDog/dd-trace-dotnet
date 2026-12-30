@@ -21,6 +21,7 @@ namespace Datadog.Trace.Tools.dd_dotnet.IntegrationTests.Checks;
 
 [SupportedOSPlatform("windows")]
 [Trait("Category", "LinuxUnsupported")]
+[Trait("IISExpress", "True")]
 [Collection(nameof(ConsoleTestsCollection))]
 public class IisCheckTests : TestHelper
 {
@@ -39,12 +40,9 @@ public class IisCheckTests : TestHelper
 
         var siteName = mixedRuntimes ? "sample/mixed" : "sample";
 
-        var buildPs1 = Path.Combine(EnvironmentTools.GetSolutionDirectory(), "tracer", "build.ps1");
-
         try
         {
-            // GacFixture is not compatible with .NET Core, use the Nuke target instead
-            Process.Start("powershell", $"{buildPs1} GacAdd --framework net461").WaitForExit();
+            await RunGacCommand(install: true);
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreInProcess);
 
@@ -67,7 +65,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            Process.Start("powershell", $"{buildPs1} GacRemove --framework net461").WaitForExit();
+            await RunGacCommand(install: false);
         }
     }
 
@@ -79,12 +77,9 @@ public class IisCheckTests : TestHelper
 
         var siteName = "sample/nested/app";
 
-        var buildPs1 = Path.Combine(EnvironmentTools.GetSolutionDirectory(), "tracer", "build.ps1");
-
         try
         {
-            // GacFixture is not compatible with .NET Core, use the Nuke target instead
-            Process.Start("powershell", $"{buildPs1} GacAdd --framework net461").WaitForExit();
+            await RunGacCommand(install: true);
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreInProcess);
 
@@ -102,7 +97,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            Process.Start("powershell", $"{buildPs1} GacRemove --framework net461").WaitForExit();
+            await RunGacCommand(install: false);
         }
     }
 
@@ -112,12 +107,9 @@ public class IisCheckTests : TestHelper
     {
         EnsureWindowsAndX64();
 
-        var buildPs1 = Path.Combine(EnvironmentTools.GetSolutionDirectory(), "tracer", "build.ps1");
-
         try
         {
-            // GacFixture is not compatible with .NET Core, use the Nuke target instead
-            Process.Start("powershell", $"{buildPs1} GacAdd --framework net461").WaitForExit();
+            await RunGacCommand(install: true);
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreOutOfProcess);
 
@@ -138,7 +130,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            Process.Start("powershell", $"{buildPs1} GacRemove --framework net461").WaitForExit();
+            await RunGacCommand(install: false);
         }
     }
 
@@ -148,12 +140,9 @@ public class IisCheckTests : TestHelper
     {
         EnsureWindowsAndX64();
 
-        var buildPs1 = Path.Combine(EnvironmentTools.GetSolutionDirectory(), "tracer", "build.ps1");
-
         try
         {
-            // GacFixture is not compatible with .NET Core, use the Nuke target instead
-            Process.Start("powershell", $"{buildPs1} GacAdd --framework net461").WaitForExit();
+            await RunGacCommand(install: true);
 
             using var iisFixture = await StartIis(IisAppType.AspNetCoreOutOfProcess, sendRequest: false);
 
@@ -171,7 +160,7 @@ public class IisCheckTests : TestHelper
         }
         finally
         {
-            Process.Start("powershell", $"{buildPs1} GacRemove --framework net461").WaitForExit();
+            await RunGacCommand(install: false);
         }
     }
 
@@ -278,6 +267,35 @@ public class IisCheckTests : TestHelper
             .Returns(EnvironmentHelper.GetNativeLoaderPath());
 
         return registryService.Object;
+    }
+
+    private async Task RunGacCommand(bool install)
+    {
+        // GacFixture is a no-op on .NET Core. Avoid nested NUKE processes sharing the parent build's log file.
+        var gacUtil = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft SDKs\Windows\v10.0A\bin\NETFX 4.8 Tools\gacutil.exe");
+        var arguments = install
+                            ? $"/i \"{Path.Combine(EnvironmentHelper.GetMonitoringHomePath(), "net461", "Datadog.Trace.dll")}\""
+                            : "/u Datadog.Trace";
+        var startInfo = new ProcessStartInfo(gacUtil, arguments)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        using var process = Process.Start(startInfo)!;
+        using var helper = new ProcessHelper(process);
+        await helper.Task;
+
+        if (process.ExitCode != 0)
+        {
+            Output.WriteLine($"gacutil {arguments} failed with exit code {process.ExitCode}");
+            Output.WriteLine(helper.StandardOutput);
+            Output.WriteLine(helper.ErrorOutput);
+        }
+
+        process.ExitCode.Should().Be(0, "gacutil {0} must succeed before continuing the IIS test", arguments);
     }
 
     private async Task<IisFixture> StartIis(IisAppType appType, bool sendRequest = true)

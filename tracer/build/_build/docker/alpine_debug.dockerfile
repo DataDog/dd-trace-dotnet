@@ -121,12 +121,14 @@ ENV IsAlpine=true \
     CXX=clang++ \
     CC=clang
 
-# Declared here, not at the top: changing the SDK version only invalidates the layers below.
+# Declared here so SDK updates retain the earlier dependency layers.
 ARG DOTNETSDK_VERSION
 ENV DOTNET_SDK_VERSION=$DOTNETSDK_VERSION
 
-# Install the .NET SDK, then the .NET Core runtimes (don't install 2.1 on ARM64, because it's not available)
-RUN curl -sSL https://github.com/dotnet/install-scripts/raw/2bdc7f2c6e00d60be57f552b8a8aab71512dbcb2/src/dotnet-install.sh --output dotnet-install.sh \
+# Install the .NET SDK. Validate the pinned download so an HTML outage response
+# cannot be executed, and fall back to Microsoft's official short URL.
+RUN { curl -fsSL https://github.com/dotnet/install-scripts/raw/2bdc7f2c6e00d60be57f552b8a8aab71512dbcb2/src/dotnet-install.sh --output dotnet-install.sh && bash -n dotnet-install.sh; } \
+    || { rm -f dotnet-install.sh; curl -fsSL https://dot.net/v1/dotnet-install.sh --output dotnet-install.sh && bash -n dotnet-install.sh; } \
     && chmod +x ./dotnet-install.sh \
     && ./dotnet-install.sh --version $DOTNETSDK_VERSION --install-dir /usr/share/dotnet \
     && ln -s /usr/share/dotnet/dotnet /usr/bin/dotnet \
