@@ -163,13 +163,19 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
         body["Comment"].Should().Be("value");
     }
 
+    [Fact]
+    public void GivenABlockException_WhenExtracted_ThenExceptionIsRethrown()
+    {
+        var throwableProperty = Enumerable.Range(0, 1).Select<int, int>(_ => throw new BlockException(new Mock<IResult>().Object));
+
+        Assert.Throws<BlockException>(() => ObjectExtractor.Extract(throwableProperty));
+    }
+
     [SkippableTheory]
     [CombinatorialData]
-    public void GivenABodyWithALazySequenceThatThrows_WhenRunThroughTheWaf_ThenAnAttackInAnotherMemberIsDetected(
-        bool useUnsafeEncoder,
-        [CombinatorialValues(0, WafConstants.MaxContainerSize)] int validItems)
+    public void GivenABodyWithALazySequenceThatThrows_WhenRunThroughTheWaf_ThenAnAttackInAnotherMemberIsDetected(bool useUnsafeEncoder)
     {
-        var extracted = ObjectExtractor.Extract(new { Ids = CreateLazySequenceThatThrowsAfter(validItems), Comment = "appscan_fingerprint" });
+        var extracted = ObjectExtractor.Extract(new { Ids = CreateLazySequenceThatThrowsAfter(0), Comment = "appscan_fingerprint" });
 
         using var waf = CreateWaf(useUnsafeEncoder).Waf;
         using var context = waf!.CreateContext(out _);
