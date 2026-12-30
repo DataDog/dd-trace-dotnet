@@ -35,7 +35,8 @@ internal sealed class VirusTotalScanResult(string name, string sha256)
 
 internal class VirusTotalException(string message) : Exception(message);
 
-internal sealed class VirusTotalBudgetExceededException(string message) : VirusTotalException(message);
+// Stops the whole scan (out of request budget or time), rather than failing a single file
+internal sealed class VirusTotalScanAbortedException(string message) : VirusTotalException(message);
 
 // A failure that may succeed if retried (network error, timeout, 429 or 5xx)
 internal sealed class VirusTotalTransientException(string message, TimeSpan backoff, bool isTimeout) : VirusTotalException(message)

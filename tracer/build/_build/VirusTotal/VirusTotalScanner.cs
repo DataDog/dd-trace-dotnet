@@ -28,6 +28,13 @@ internal sealed class VirusTotalScanner
     static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(60);
     const int MaxPolls = 8;
 
+    // Stop starting new requests after this long, so the report is written well within the scan-virustotal
+    // GitLab job's timeout (which also covers building _build), even if an upload is still in flight.
+    static readonly TimeSpan ScanDeadline = TimeSpan.FromMinutes(50);
+
+    // Allowed clock difference between us and VirusTotal when checking a report is from our upload
+    static readonly TimeSpan ClockSkewTolerance = TimeSpan.FromMinutes(5);
+
     // "" matches files without an extension, i.e. the Linux and macOS executables (e.g. dd-dotnet)
     static readonly HashSet<string> ScannableExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -60,12 +67,30 @@ internal sealed class VirusTotalScanner
     /// <returns><c>true</c> if every file was scanned and none were flagged</returns>
     public async Task<bool> Scan(IReadOnlyCollection<AbsolutePath> files, AbsolutePath reportPath)
     {
-        var targets = _expandDirectory is null
-                          ? files.Select(f => (Path: f, Name: f.Name)).ToList()
-                          : files.SelectMany(ExpandArchive).ToList();
-
-        using var client = new VirusTotalClient(_apiKey, _maxRequests);
         List<VirusTotalScanResult> results = [];
+        List<(AbsolutePath Path, string Name)> targets = [];
+        foreach (var file in files)
+        {
+            if (_expandDirectory is null)
+            {
+                targets.Add((file, file.Name));
+                continue;
+            }
+
+            try
+            {
+                targets.AddRange(ExpandArchive(file));
+            }
+            catch (Exception ex)
+            {
+                // Report the archive as an error rather than stopping before the report is written
+                var error = $"Could not extract the archive to scan its contents: {ex.Message}";
+                Logger.Error("{Name}: {Error}", file.Name, error);
+                results.Add(new VirusTotalScanResult(file.Name, GetSha256(file)) { Error = error });
+            }
+        }
+
+        using var client = new VirusTotalClient(_apiKey, _maxRequests, DateTimeOffset.UtcNow + ScanDeadline);
 
         Logger.Information("Scanning {Count} file(s) with a budget of {Budget} VirusTotal API requests", targets.Count, _maxRequests);
         try
@@ -76,7 +101,7 @@ internal sealed class VirusTotalScanner
                 Logger.Information("VirusTotal API requests used so far: {Requests}", client.Requests);
             }
         }
-        catch (VirusTotalBudgetExceededException ex)
+        catch (VirusTotalScanAbortedException ex)
         {
             Logger.Error(ex.Message);
             // Never report a file that wasn't scanned as clean
@@ -120,6 +145,7 @@ internal sealed class VirusTotalScanner
             }
             else
             {
+                var uploadStarted = DateTimeOffset.UtcNow;
                 var analysisId = await client.Upload(path);
                 Logger.Information("  Uploaded, analysis id: {AnalysisId}", analysisId);
 
@@ -139,13 +165,21 @@ internal sealed class VirusTotalScanner
 
                 result.Report = await client.GetFileReport(result.Sha256)
                              ?? throw new VirusTotalException("Analysis completed but VirusTotal has no file report");
+
+                // Make sure we classify the verdicts from our upload, not a previous (stale) analysis
+                var analysisDate = GetAnalysisDate(result.Report.Value);
+                if (analysisDate is null || analysisDate < uploadStarted - ClockSkewTolerance)
+                {
+                    throw new VirusTotalException(
+                        $"Analysis completed but VirusTotal's file report is from an earlier analysis ({analysisDate?.ToString("u") ?? "unknown date"})");
+                }
             }
 
             Classify(result);
         }
-        catch (Exception ex) when (ex is not VirusTotalBudgetExceededException)
+        catch (Exception ex) when (ex is not VirusTotalScanAbortedException)
         {
-            // Out of budget aborts the whole scan. Anything else (including unexpected errors,
+            // Running out of budget or time aborts the whole scan. Anything else (including unexpected errors,
             // so we still write the report) just fails this file
             result.Error = ex is VirusTotalException ? ex.Message : $"Unexpected error: {ex}";
         }
@@ -171,8 +205,12 @@ internal sealed class VirusTotalScanner
         return result;
 
         static bool IsRecent(JsonElement report)
+            => GetAnalysisDate(report) is { } date && DateTimeOffset.UtcNow - date < MaxAnalysisAge;
+
+        static DateTimeOffset? GetAnalysisDate(JsonElement report)
             => VirusTotalJson.GetAttribute(report, "last_analysis_date") is { ValueKind: JsonValueKind.Number } date
-            && DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeSeconds(date.GetInt64()) < MaxAnalysisAge;
+                   ? DateTimeOffset.FromUnixTimeSeconds(date.GetInt64())
+                   : null;
     }
 
     // Splits the engine verdicts into malicious/suspicious/ignored, in the same format as the datadog-agent's scan
@@ -237,14 +275,16 @@ internal sealed class VirusTotalScanner
 
             // Guard against zip-slip: never write outside the target directory
             var fullPath = Path.GetFullPath(Path.Combine(target, entry.FullName));
-            if (!fullPath.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (!fullPath.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             {
                 throw new Exception($"Refusing to extract {entry.FullName} from {archive.Name}: it would be written outside {target}");
             }
 
             var destination = (AbsolutePath)fullPath;
             EnsureExistingParentDirectory(destination);
-            entry.ExtractToFile(destination, overwrite: true);
+            // Two entries with the same path (e.g. differing only in case on Windows) would otherwise
+            // overwrite each other before they're scanned, so the first would never be scanned
+            entry.ExtractToFile(destination, overwrite: false);
             if (seen.Add(GetSha256(destination)))
             {
                 files.Add((destination, $"{archive.Name}/{entry.FullName}"));

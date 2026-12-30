@@ -418,8 +418,8 @@ scan-virustotal:
   stage: publish-artifacts
   # Overlapping master pipelines share the same key (and its per-minute quota), so only run one scan at a time
   resource_group: virustotal-scan
-  # Each package upload is ~5 requests; polls are deliberately slow to conserve the small daily quota.
-  # Worst case is ~10 minutes per new file (8 one-minute polls plus request pacing), on top of building _build.
+  # Requests are paced and polls are deliberately slow to conserve the small daily quota. The scan itself stops
+  # early enough to write its report within this timeout (see ScanDeadline in VirusTotalScanner.cs).
   timeout: 1h30m
   tags: ["windows-v2:2022"]
   rules:

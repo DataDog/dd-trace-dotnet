@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Nuke.Common.IO;
 using Logger = Serilog.Log;
@@ -23,16 +24,23 @@ internal sealed class VirusTotalClient : IDisposable
     const long MaxUploadSize = 650L * 1024 * 1024;
     const int MaxRetries = 3;
     static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(15); // stay under 4 requests/minute
+    static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(2);
+    static readonly TimeSpan UploadTimeout = TimeSpan.FromMinutes(15);
 
-    readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(30) };
+    // Timeouts are per request (see Send), so the client itself never times out
+    readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
     readonly string _apiKey;
     readonly int _maxRequests;
+    readonly DateTimeOffset _deadline;
     readonly Stopwatch _sinceLastRequest = new();
+    int _consecutiveRateLimits;
 
-    public VirusTotalClient(string apiKey, int maxRequests)
+    /// <param name="deadline">No new requests are started after this time, so the caller still has time to write its report</param>
+    public VirusTotalClient(string apiKey, int maxRequests, DateTimeOffset deadline)
     {
         _apiKey = apiKey;
         _maxRequests = maxRequests;
+        _deadline = deadline;
     }
 
     public int Requests { get; private set; }
@@ -70,15 +78,17 @@ internal sealed class VirusTotalClient : IDisposable
                 var response = await Send(
                     () => new HttpRequestMessage(HttpMethod.Post, url) { Content = CreateFileContent(path) },
                     $"upload of {path.Name}",
-                    retryTransientErrors: false);
-                return GetString(response!.Value.GetProperty("data"), "id");
+                    retryTransientErrors: false,
+                    timeout: UploadTimeout);
+                return GetString(GetData(response), "id");
             }
             catch (VirusTotalTransientException ex) when (!ex.IsTimeout && attempt < MaxRetries)
             {
                 // Don't retry after a timeout: VirusTotal may have received the file anyway,
                 // and re-sending a large package could take longer than the job has left
-                Logger.Warning("  {Error}, retrying in {Backoff}", ex.Message, ex.Backoff);
-                await Task.Delay(ex.Backoff);
+                var backoff = ex.Backoff * (attempt + 1);
+                Logger.Warning("  {Error}, retrying in {Backoff}", ex.Message, backoff);
+                await Task.Delay(backoff);
             }
         }
     }
@@ -112,15 +122,22 @@ internal sealed class VirusTotalClient : IDisposable
 
     // `description` is used in logs and errors instead of the URL, as upload URLs are one-time credentials.
     // When retryTransientErrors is false, transient failures throw VirusTotalTransientException so the caller can decide.
-    async Task<JsonElement?> Send(Func<HttpRequestMessage> createRequest, string description, bool allowNotFound = false, bool retryTransientErrors = true)
+    async Task<JsonElement?> Send(Func<HttpRequestMessage> createRequest, string description, bool allowNotFound = false, bool retryTransientErrors = true, TimeSpan? timeout = null)
     {
+        var requestTimeout = timeout ?? RequestTimeout;
         for (var attempt = 0; ; attempt++)
         {
             if (Requests >= _maxRequests)
             {
-                throw new VirusTotalBudgetExceededException(
+                throw new VirusTotalScanAbortedException(
                     $"Reached the budget of {_maxRequests} VirusTotal API requests; aborting so we don't exhaust the daily quota. " +
                     "Re-run with a larger --VirusTotalMaxRequests if this is expected");
+            }
+
+            if (DateTimeOffset.UtcNow >= _deadline)
+            {
+                throw new VirusTotalScanAbortedException(
+                    $"Reached the scan deadline of {_deadline:u}; aborting so the report is written before the job times out");
             }
 
             if (_sinceLastRequest.IsRunning && _sinceLastRequest.Elapsed < MinInterval)
@@ -138,12 +155,13 @@ internal sealed class VirusTotalClient : IDisposable
             HttpResponseMessage response;
             try
             {
-                response = await _http.SendAsync(request);
+                using var cts = new CancellationTokenSource(requestTimeout);
+                response = await _http.SendAsync(request, cts.Token);
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
                 var isTimeout = ex is TaskCanceledException;
-                var message = isTimeout ? $"{description} timed out after {_http.Timeout}" : $"{description} failed: {ex.Message}";
+                var message = isTimeout ? $"{description} timed out after {requestTimeout}" : $"{description} failed: {ex.Message}";
                 var backoff = TimeSpan.FromSeconds(30);
                 if (!retryTransientErrors)
                 {
@@ -163,6 +181,25 @@ internal sealed class VirusTotalClient : IDisposable
             using (response)
             {
                 var body = await response.Content.ReadAsStringAsync();
+                var detail = body.Length > 500 ? body[..500] : body;
+                var message = $"{description} failed with HTTP {(int)response.StatusCode}: {detail}";
+
+                // We pace requests to stay under the per-minute limit, so a second 429 in a row almost certainly
+                // means the daily quota is used up (VirusTotal returns the same error for both). Retrying would
+                // then just waste time until the scan deadline, so stop instead.
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    if (++_consecutiveRateLimits >= 2)
+                    {
+                        throw new VirusTotalScanAbortedException(
+                            $"{message}. VirusTotal rate-limited two requests in a row, so the daily quota is probably used up; aborting");
+                    }
+                }
+                else
+                {
+                    _consecutiveRateLimits = 0;
+                }
+
                 if (response.IsSuccessStatusCode)
                 {
                     try
@@ -181,8 +218,6 @@ internal sealed class VirusTotalClient : IDisposable
                     return null;
                 }
 
-                var detail = body.Length > 500 ? body[..500] : body;
-                var message = $"{description} failed with HTTP {(int)response.StatusCode}: {detail}";
                 // 429 = QuotaExceededError (per-minute) or TooManyRequests; 5xx = transient
                 if (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
                 {
