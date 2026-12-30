@@ -10,7 +10,7 @@ IIS Request Filtering rejects. Proof of concept, draft record only (never merged
 
 ## Run it end to end
 
-Prerequisites: Windows with IIS and the Datadog Agent installed, Visual Studio (MSBuild) for the build, and an elevated PowerShell for the install steps. All data in this workflow is synthetic.
+Prerequisites: Windows with IIS and the Datadog Agent installed and configured with the target org's `DD_API_KEY` (without it, records still land in the local jsonl files but nothing ships to Datadog), Visual Studio (MSBuild) for the build, and an elevated PowerShell for the install steps. All data in this workflow is synthetic.
 
 ### 1. Build the module
 
@@ -92,7 +92,7 @@ For chunked requests the module has no declared length to read (`module/src/body
 
 ### 6. Where the records land
 
-Each request produces one JSON line in `C:\ProgramData\Datadog\HttpCapture\out\captures-<pid>.jsonl` (newline-terminated, under 800 KB per line). The Agent tails that folder via `agent/iis_http_capture.d/conf.yaml` (`service: iis-http-capture-poc`, `source: iis-http-capture`) and ships the lines to Datadog Logs; `scripts\check-lines.ps1` re-checks every line locally against the IIS W3C logs, and `scripts\search-logs.ps1` finds the shipped records in Datadog.
+Each request produces one JSON line in `C:\ProgramData\Datadog\HttpCapture\out\captures-<pid>.jsonl` (newline-terminated, under 800 KB per line). The Agent tails that folder via `agent/iis_http_capture.d/conf.yaml` (`service: iis-http-capture-poc`, `source: iis-http-capture`) and ships the lines to Datadog Logs; `scripts\check-lines.ps1` re-checks every line locally against the IIS W3C logs. To find the shipped records in Datadog, `scripts\search-logs.ps1` reads `DD_API_KEY`/`DD_APP_KEY` from the environment or 1Password references (`-ApiKeyRef`/`-AppKeyRef`) — pass `-Site poc-echo`, since its default site is the lab site.
 
 A real record from the runs — a Content-Length 413 rejection, captured on the lab test site `tester-fw` rather than the workflow's `poc-echo` site (body abbreviated; it is 64 KiB of `A` characters):
 
