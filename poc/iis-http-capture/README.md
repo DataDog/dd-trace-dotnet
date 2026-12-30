@@ -1,7 +1,7 @@
 # IIS HTTP capture POC
 
 Native IIS module that captures request headers and bodies, including requests that
-IIS Request Filtering rejects. Proof of concept, local branch only, synthetic data only.
+IIS Request Filtering rejects. Proof of concept, draft record only (never merged), synthetic data only.
 
 ## Layout
 
