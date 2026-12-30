@@ -79,9 +79,11 @@ RUN $webConfigPath = 'C:\app\web.config'; \
 # The script waits (with a deadline) until service monitor has copied DD_TRACE_DEBUG (set by the ENV above) to the
 # app pool and W3SVC is running, before running the fleet installer and starting the app pool.
 # IIS applies applicationHost.config changes asynchronously, so the app pool's first worker process can start before IIS
-# has picked up the fleet installer's changes, and the app then fails to start with a 500.30. If that happens, the script
-# restarts only the app pool's worker processes (IIS itself keeps running, because the fleet installer shouldn't need an
-# IIS restart) and retries the request once.
+# has picked up the fleet installer's changes, and the app then fails to start (usually a 500.30, or a 503 if the worker
+# process fails to start). If the request returns any 5xx, the script restarts only the app pool's worker processes (IIS
+# itself keeps running, because the fleet installer shouldn't need an IIS restart) and retries, up to $maxAttempts times
+# in total. The status code decides this, not the response body, because the body isn't always readable (e.g. a custom
+# error page that PowerShell decodes as binary).
 # If anything goes wrong (including any final response other than the expected 404), it prints diagnostics and exits with 1,
 # instead of hanging until the smoke test runner times out.
 # Some non-obvious parts of the script:
@@ -147,8 +149,11 @@ RUN $f = 'C:\app\entrypoint.ps1'; \
     ('if ($fleetInstallerExitCode -ne 0) { throw \"Fleet installer failed with exit code $fleetInstallerExitCode\" }') >> $f; \
     ('Start-Pool') >> $f; \
     ('$statusCode = Send-Request') >> $f; \
-    ('if ($statusCode -eq 500 -and $responseBody -match \"500\.30\") {') >> $f; \
-    ('  Write-Host \"Got a 500.30 response, so the app failed to start. The worker process may have started before IIS applied the fleet installer changes, so restarting the $pool worker processes and retrying once\"') >> $f; \
+    ('$maxAttempts = 3') >> $f; \
+    ('$attempt = 1') >> $f; \
+    ('while ($statusCode -ge 500 -and $attempt -lt $maxAttempts) {') >> $f; \
+    ('  $attempt++') >> $f; \
+    ('  Write-Host \"Got a $statusCode response, so the app failed to start. The worker process may have started before IIS applied the fleet installer changes, so restarting the $pool worker processes and retrying (attempt $attempt of $maxAttempts)\"') >> $f; \
     ('  try { Stop-WebAppPool -Name $pool } catch { Write-Host \"Stop-WebAppPool failed, continuing: $_\" }') >> $f; \
     ('  $deadline = (Get-Date).AddMinutes(2)') >> $f; \
     ('  while ((Get-WebAppPoolState -Name $pool).Value -ne \"Stopped\") { if ((Get-Date) -gt $deadline) { throw \"Timed out waiting for $pool to stop\" }; Start-Sleep -Milliseconds 500 }') >> $f; \
