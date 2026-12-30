@@ -1,0 +1,7 @@
+# Datadog Agent log configuration for the IIS HTTP capture POC (synthetic data only).
+# Installed to C:\ProgramData\Datadog\conf.d\iis_http_capture.d\conf.yaml by scripts\install-module.ps1.
+logs:
+  - type: file
+    path: C:\ProgramData\Datadog\HttpCapture\out\*.jsonl
+    service: iis-http-capture-poc
+    source: iis-http-capture
