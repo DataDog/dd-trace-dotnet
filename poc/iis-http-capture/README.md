@@ -28,8 +28,15 @@ Builds `DatadogHttpCapture.dll` (Release, x64) into `out\bin\<short commit>\`, t
 Import-Module WebAdministration
 New-AppPool poc-echo
 New-Website -Name poc-echo -Port 19102 -PhysicalPath C:\inetpub\poc-echo -ApplicationPool poc-echo
+New-Item -ItemType Directory -Force C:\inetpub\poc-echo\bin | Out-Null
 & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:library `
     /r:System.Web.dll /out:C:\inetpub\poc-echo\bin\CaptureEcho.dll .\echo\EchoHandler.cs
+```
+
+Then apply the test-site overlay, which sets the Request Filtering limits the rejection examples rely on (it also recompiles the handler into `bin` and adds `echo.ashx`):
+
+```powershell
+.\scripts\capturetest-overlay.ps1 -SiteName poc-echo
 ```
 
 With `C:\inetpub\poc-echo\web.config` registering the handler:
@@ -63,6 +70,8 @@ The JSON rule file drives what is captured: `path_prefix` and `status_min` selec
 
 ### 5. Send requests
 
+The rejections in these examples come from the Request Filtering limits the step-2 overlay applies to the site: an `X-Limited` header over 100 bytes returns 431.0 (`header_too_large`), and a body over `maxAllowedContentLength` (1 MiB) returns 413.1 (`content_length_too_large`); the overlay also caps query strings at 100 characters.
+
 ```powershell
 # normal request: 200, empty body
 curl.exe --http1.1 -D - http://localhost:19102/echo.ashx
@@ -85,7 +94,7 @@ For chunked requests the module has no declared length to read (`module/src/body
 
 Each request produces one JSON line in `C:\ProgramData\Datadog\HttpCapture\out\captures-<pid>.jsonl` (newline-terminated, under 800 KB per line). The Agent tails that folder via `agent/iis_http_capture.d/conf.yaml` (`service: iis-http-capture-poc`, `source: iis-http-capture`) and ships the lines to Datadog Logs; `scripts\check-lines.ps1` re-checks every line locally against the IIS W3C logs, and `scripts\search-logs.ps1` finds the shipped records in Datadog.
 
-A real record from the runs — a Content-Length 413 rejection (body abbreviated; it is 64 KiB of `A` characters):
+A real record from the runs — a Content-Length 413 rejection, captured on the lab test site `tester-fw` rather than the workflow's `poc-echo` site (body abbreviated; it is 64 KiB of `A` characters):
 
 ```json
 {"message":"http capture: POST /echo.ashx -> 413","timestamp":"2026-12-24T17:32:56.364Z","capture":{"schema":"poc.v3","source":"iis-module","rule_id":"poc-1","site_id":5,"app_pool":"tester-fw","pipeline":"classic","pid":10916,"request_id":"18374686502220202530","rejected_by":"request_filtering","reason":"content_length_too_large"},"network":{"client":{"ip":"::1","port":58035}},"http":{"method":"POST","url":"/echo.ashx","version":"1.1","tls":false,"status_code":413,"substatus":1,"request":{"headers":[{"name":"Content-Length","value":"2097152","size":7},{"name":"Content-Type","value":"application/x-www-form-urlencoded","size":33},{"name":"Accept","value":"*/*","size":3},{"name":"Expect","value":"100-continue","size":12},{"name":"Host","value":"localhost:19101","size":15},{"name":"User-Agent","value":"curl/8.22.0","size":11},{"name":"X-Test-Case","value":"poc-ac7-body2mib","size":16}],"headers_total_bytes":216,"headers_truncated":false,"body":"AAAA … (65536 chars) …","body_declared_size":2097152,"body_captured_size":65536,"body_truncated":true,"body_lossy_utf8":false,"body_sha256":"156c38442089c1323d3e3ba549a6ac24341c47e8b6367bec4740c9b8c865826e"},"response":{"headers":[{"name":"Server","value":"Microsoft-IIS/10.0","size":18}]}}}
