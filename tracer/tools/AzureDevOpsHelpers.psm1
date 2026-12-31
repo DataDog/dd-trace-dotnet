@@ -15,6 +15,7 @@
 # Organization and project constants
 $script:AzDevOpsOrg = 'https://dev.azure.com/datadoghq'
 $script:AzDevOpsProject = 'dd-trace-dotnet'
+$script:AzDevOpsProjectId = 'a51c4863-3eb4-4c5d-878a-58b41a049e4e'
 $script:UseAzDevOpsFallbackHost = $false
 
 function Invoke-AzDevOpsApi {
@@ -212,10 +213,17 @@ function Get-AzDevOpsBuildIdFromUrl {
         return $null
     }
 
-    $hostName = $parsed.Host.ToLowerInvariant()
-    $isAzDevOpsHost = ($hostName -eq 'dev.azure.com') -or
-        ($hostName -match '^[a-z0-9-]+\.visualstudio\.com$' -and $hostName -ne 'marketplace.visualstudio.com')
-    if (-not $isAzDevOpsHost) {
+    $orgUri = [System.Uri]$script:AzDevOpsOrg
+    $orgPath = $orgUri.AbsolutePath.TrimEnd('/')
+    $legacyHost = "$($orgPath.TrimStart('/')).visualstudio.com"
+    $projectName = [regex]::Escape($script:AzDevOpsProject)
+    $projectId = [regex]::Escape($script:AzDevOpsProjectId)
+    $projectSegment = "(?:$projectName|$projectId)"
+    $modernPath = "^$([regex]::Escape($orgPath))/$projectSegment/"
+    $legacyPath = "^/(?:DefaultCollection/)?$projectSegment/"
+    $isProjectUrl = ($parsed.Host -eq $orgUri.Host -and $parsed.AbsolutePath -match $modernPath) -or
+        ($parsed.Host -eq $legacyHost -and $parsed.AbsolutePath -match $legacyPath)
+    if (-not $isProjectUrl) {
         return $null
     }
 
@@ -304,7 +312,9 @@ function Invoke-AzDevOpsHttpGet {
         }
         $errorMessage = $_.Exception.Message
         $failedUri = $targetUri
-        $isHttpReadError = $_.Exception.GetType().FullName -eq 'System.Net.Http.HttpIOException'
+        $isHttpReadError = ($_.Exception.GetType().FullName -eq 'System.Net.Http.HttpIOException') -or
+            ($_.Exception.GetBaseException() -is [System.Net.Sockets.SocketException]) -or
+            (-not $OutFile)
         $isLocalIoError = ($_.Exception -is [System.IO.IOException]) -and -not $isHttpReadError
         $isRetryable = ($statusCode -in 502, 503, 504) -or ($null -eq $statusCode -and -not $isLocalIoError)
         $fallbackUrl = if ($targetUri -ne $Uri) {
