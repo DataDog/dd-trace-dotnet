@@ -1,0 +1,104 @@
+﻿[
+  {
+    EdgeTags: [
+      direction:out,
+      topic:dsm-pull-orders,
+      type:servicebus
+    ],
+    Hash: 2858693916822150871,
+    PathwayLatency: /w==,
+    EdgeLatency: /w==,
+    PayloadSize: /w==,
+    TimestampType: current
+  },
+  {
+    EdgeTags: [
+      direction:out,
+      topic:dsm-pull-orders,
+      type:servicebus
+    ],
+    Hash: 2858693916822150871,
+    PathwayLatency: /w==,
+    EdgeLatency: /w==,
+    PayloadSize: /w==,
+    TimestampType: origin
+  },
+  {
+    EdgeTags: [
+      direction:in,
+      topic:dsm-pull-orders,
+      type:servicebus
+    ],
+    Hash: 12674343853348916988,
+    ParentHash: 2858693916822150871,
+    PathwayLatency: /w==,
+    EdgeLatency: /w==,
+    PayloadSize: /w==,
+    TimestampType: current
+  },
+  {
+    EdgeTags: [
+      direction:in,
+      topic:dsm-pull-orders,
+      type:servicebus
+    ],
+    Hash: 12674343853348916988,
+    ParentHash: 2858693916822150871,
+    PathwayLatency: /w==,
+    EdgeLatency: /w==,
+    PayloadSize: /w==,
+    TimestampType: origin
+  },
+  {
+    EdgeTags: [
+      direction:out,
+      topic:dsm-pull-notify,
+      type:servicebus
+    ],
+    Hash: 8407462778333332225,
+    ParentHash: 12674343853348916988,
+    PathwayLatency: /w==,
+    EdgeLatency: /w==,
+    PayloadSize: /w==,
+    TimestampType: current
+  },
+  {
+    EdgeTags: [
+      direction:out,
+      topic:dsm-pull-notify,
+      type:servicebus
+    ],
+    Hash: 8407462778333332225,
+    ParentHash: 12674343853348916988,
+    PathwayLatency: /w==,
+    EdgeLatency: /w==,
+    PayloadSize: /w==,
+    TimestampType: origin
+  },
+  {
+    EdgeTags: [
+      direction:in,
+      topic:dsm-pull-notify,
+      type:servicebus
+    ],
+    Hash: 7107993770822986190,
+    ParentHash: 8407462778333332225,
+    PathwayLatency: /w==,
+    EdgeLatency: /w==,
+    PayloadSize: /w==,
+    TimestampType: current
+  },
+  {
+    EdgeTags: [
+      direction:in,
+      topic:dsm-pull-notify,
+      type:servicebus
+    ],
+    Hash: 7107993770822986190,
+    ParentHash: 8407462778333332225,
+    PathwayLatency: /w==,
+    EdgeLatency: /w==,
+    PayloadSize: /w==,
+    TimestampType: origin
+  }
+]

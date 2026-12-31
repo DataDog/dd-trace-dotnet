@@ -83,6 +83,12 @@ public sealed class ServiceBusReceiverReceiveMessagesAsyncIntegration
             ReinjectContextIntoMessages(tracer, scope, messagesList);
         }
 
+        if (scope?.Span is { } span && !isProcessorReceive && messagesList != null)
+        {
+            SetConsumeCheckpoints(span, instance.EntityPath, messagesList);
+            AzureServiceBusCommon.RememberPullConsumePathway(instance.Connection, span.Context.PathwayContext);
+        }
+
         if (scope != null)
         {
             scope.Dispose();
@@ -108,6 +114,23 @@ public sealed class ServiceBusReceiverReceiveMessagesAsyncIntegration
     // does not depend on reinjection. Do not re-enable it for that case.
     internal static bool ShouldReinjectContext(bool isProcessorReceive, bool isIsolatedFunctionHostProcess, ExtractBehavior extractionBehavior)
         => !isProcessorReceive || isIsolatedFunctionHostProcess || extractionBehavior != ExtractBehavior.Continue;
+
+    private static void SetConsumeCheckpoints(Span span, string? entityPath, System.Collections.IList messagesList)
+    {
+        var dataStreamsManager = Tracer.Instance.TracerManager.DataStreamsManager;
+        if (!dataStreamsManager.IsEnabled)
+        {
+            return;
+        }
+
+        foreach (var message in messagesList)
+        {
+            if (message?.TryDuckCast<IServiceBusReceivedMessage>(out var serviceBusMessage) == true)
+            {
+                AzureServiceBusCommon.SetConsumeCheckpoint(dataStreamsManager, span, serviceBusMessage, entityPath);
+            }
+        }
+    }
 
     private static List<SpanLink>? ExtractSpanLinksFromMessages(Tracer tracer, System.Collections.IList? messagesList)
     {

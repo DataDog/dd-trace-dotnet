@@ -35,7 +35,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
         private static readonly EdgeTags DefaultProduceEdgeTags = new(["direction:out", "type:servicebus"]);
 
         internal static CallTargetState OnMethodBegin<TTarget, TOperation>(TTarget instance, IEnumerable messages, string activityName, TOperation operation)
-            where TTarget : ITransportSender, IDuckType
+            where TTarget : IServiceBusSender, IDuckType
         {
             var tracer = Tracer.Instance;
             var dataStreamsManager = tracer.TracerManager.DataStreamsManager;
@@ -45,6 +45,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Azure.ServiceBus
                 && tracer.InternalActiveScope?.Span is Span span
                 && messages is not null)
             {
+                AzureServiceBusCommon.RestoreLastPullConsumePathway(tracer, instance.Connection);
                 var entityPath = instance.EntityPath;
                 var edgeTags = string.IsNullOrEmpty(entityPath)
                     ? DefaultProduceEdgeTags
