@@ -268,6 +268,7 @@ Debugger code runs inside customer processes while inspecting live customer obje
 
 **Development guides:**
 - `docs/development/AutomaticInstrumentation.md` — Creating integrations
+- `docs/development/IntegrationManifests.md` — Adding, updating, and validating `<Name>.manifest.yaml` files against the public JSON Schema
 - `docs/development/InstrumentationGenerator.md` — GUI and CLI instrumentation generator tools
 - `docs/development/for-ai/InstrumentationGenerator-CLI.md` — LLM reference for the CLI (commands, JSON schemas, error handling)
 - `docs/development/DuckTyping.md` — Duck typing guide
