@@ -137,6 +137,16 @@
     ]
   },
   {
+    "IntegrationName": "AwsEventBridgeV2",
+    "SampleProjectName": "Samples.AWS.EventBridgeV2",
+    "NugetPackageSearchName": "AWSSDK.EventBridgeV2",
+    "MinVersion": "4.0.100",
+    "MaxVersionExclusive": "5.0.0",
+    "SpecificVersions": [
+      "4.*.*"
+    ]
+  },
+  {
     "IntegrationName": "AwsS3",
     "SampleProjectName": "Samples.AWS.S3",
     "NugetPackageSearchName": "AWSSDK.S3",

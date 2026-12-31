@@ -1,0 +1,48 @@
+// <copyright file="PutEventsIntegration.cs" company="Datadog">
+// Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
+// </copyright>
+
+#nullable enable
+
+using System;
+using System.ComponentModel;
+using Datadog.Trace.ClrProfiler.CallTarget;
+using Datadog.Trace.DuckTyping;
+
+namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2;
+
+/// <summary>
+/// AWSSDK.EventBridgeV2 PutEvents CallTarget instrumentation
+/// </summary>
+[InstrumentMethod(
+    AssemblyName = AwsEventBridgeV2Common.AssemblyName,
+    TypeName = AwsEventBridgeV2Common.ClientTypeName,
+    MethodName = "PutEvents",
+    ReturnTypeName = "Amazon.EventBridgeV2.Model.PutEventsResponse",
+    ParameterTypeNames = ["Amazon.EventBridgeV2.Model.PutEventsRequest"],
+    MinimumVersion = AwsEventBridgeV2Common.MinimumVersion,
+    MaximumVersion = AwsEventBridgeV2Common.MaximumVersion,
+    IntegrationName = AwsEventBridgeV2Common.IntegrationName)]
+[Browsable(false)]
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class PutEventsIntegration
+{
+    internal static CallTargetState OnMethodBegin<TTarget, TPutEventsRequest>(TTarget instance, TPutEventsRequest request)
+        where TPutEventsRequest : IAmazonEventBridgeV2RequestWithEventBusArn, IDuckType
+    {
+        if (request.Instance is null)
+        {
+            return CallTargetState.GetDefault();
+        }
+
+        var scope = AwsEventBridgeV2Common.CreateScope(Tracer.Instance, AwsEventBridgeV2Common.PutEventsOperation, request.EventBusArn, out _);
+        return new CallTargetState(scope);
+    }
+
+    internal static CallTargetReturn<TResponse> OnMethodEnd<TTarget, TResponse>(TTarget instance, TResponse response, Exception exception, in CallTargetState state)
+    {
+        state.Scope.DisposeWithException(exception);
+        return new CallTargetReturn<TResponse>(response);
+    }
+}

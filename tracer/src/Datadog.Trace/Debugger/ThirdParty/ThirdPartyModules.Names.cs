@@ -396,6 +396,7 @@ internal static partial class ThirdPartyModules
         "AWSSDK.EMRContainers",
         "AWSSDK.EMRServerless",
         "AWSSDK.EventBridge",
+        "AWSSDK.EventBridgeV2",
         "AWSSDK.Extensions.CrtIntegration",
         "AWSSDK.Extensions.NETCore.Setup",
         "AWSSDK.Finspace",

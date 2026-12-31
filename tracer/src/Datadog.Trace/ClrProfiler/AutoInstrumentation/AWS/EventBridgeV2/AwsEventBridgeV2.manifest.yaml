@@ -1,0 +1,11 @@
+_v: 1
+name: AwsEventBridgeV2
+display_name: Amazon EventBridge V2
+description: Instruments Amazon EventBridgeV2 client operations through the AWS SDK for .NET.
+packages:
+- name: AWSSDK.EventBridgeV2
+category:
+- messaging.producer
+systems:
+- aws.eventbridgev2
+creation_date: '2026-12-07'

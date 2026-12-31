@@ -68,6 +68,38 @@ public class PeerServiceHelpersTests
 
     [Theory]
     [PairwiseData]
+    public void DerivePeerServiceEventBridgeV2(bool isAwsLambda)
+    {
+        var tags = new AwsEventBridgeV2Tags();
+        tags.Service = "EventBridgeV2";
+        tags.Region = "us-east-1";
+        tags.EventBusName = "example-bus";
+        PeerServiceHelpers.DerivePeerService(tags, isAwsLambda);
+        if (isAwsLambda)
+        {
+            tags.PeerService.Should().Be("eventsv2.us-east-1.amazonaws.com");
+            tags.PeerServiceSource.Should().Be("peer.service");
+        }
+        else
+        {
+            tags.PeerService.Should().Be("example-bus");
+            tags.PeerServiceSource.Should().Be("aws.event_bus.name");
+        }
+    }
+
+    [Fact]
+    public void DerivePeerServiceEventBridgeV2WithoutBusName()
+    {
+        var tags = new AwsEventBridgeV2Tags();
+        tags.Service = "EventBridgeV2";
+        tags.Region = "us-east-1";
+        PeerServiceHelpers.DerivePeerService(tags, isAwsLambda: false);
+        tags.PeerService.Should().BeNull();
+        tags.PeerServiceSource.Should().BeNull();
+    }
+
+    [Theory]
+    [PairwiseData]
     public void DerivePeerServiceKinesis(bool isAwsLambda)
     {
         var tags = new AwsKinesisTags(SpanKinds.Client);

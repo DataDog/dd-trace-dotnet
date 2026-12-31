@@ -34,6 +34,9 @@ namespace Datadog.Trace.Util
                     case "EventBridge":
                         tags.PeerService = $"events.{region}.amazonaws.com";
                         break;
+                    case "EventBridgeV2":
+                        tags.PeerService = $"eventsv2.{region}.amazonaws.com";
+                        break;
                     case "Kinesis":
                         tags.PeerService = $"kinesis.{region}.amazonaws.com";
                         break;
@@ -81,6 +84,14 @@ namespace Datadog.Trace.Util
                         {
                             tags.PeerService = eventTags.RuleName;
                             tags.PeerServiceSource = Trace.Tags.RuleName;
+                        }
+
+                        break;
+                    case "EventBridgeV2":
+                        if (tags is AwsEventBridgeV2Tags eventBridgeV2Tags && eventBridgeV2Tags.EventBusName is not null)
+                        {
+                            tags.PeerService = eventBridgeV2Tags.EventBusName;
+                            tags.PeerServiceSource = Trace.Tags.AwsEventBusName;
                         }
 
                         break;

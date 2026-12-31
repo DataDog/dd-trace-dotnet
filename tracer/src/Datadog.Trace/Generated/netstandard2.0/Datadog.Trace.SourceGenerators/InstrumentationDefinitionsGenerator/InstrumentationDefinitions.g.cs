@@ -120,6 +120,11 @@ namespace Datadog.Trace.ClrProfiler
                 "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridge.PutEventsIntegration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridge.PutEventsAsyncIntegration"
                     => Datadog.Trace.Configuration.IntegrationId.AwsEventBridge,
+                "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.PutEventsIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.PutEventsAsyncIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.PutRawEventsIntegration"
+                    or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.EventBridgeV2.PutRawEventsAsyncIntegration"
+                    => Datadog.Trace.Configuration.IntegrationId.AwsEventBridgeV2,
                 "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis.GetRecordsIntegration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis.GetRecordsAsyncIntegration"
                     or "Datadog.Trace.ClrProfiler.AutoInstrumentation.AWS.Kinesis.PutRecordIntegration"

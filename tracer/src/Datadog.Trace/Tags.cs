@@ -544,6 +544,21 @@ namespace Datadog.Trace
         internal const string AwsSqsQueueUrl = "aws.sqs.queue.url";
 
         /// <summary>
+        /// The AWS EventBridgeV2 event bus name
+        /// </summary>
+        internal const string AwsEventBusName = "aws.event_bus.name";
+
+        /// <summary>
+        /// The AWS EventBridgeV2 event bus ARN
+        /// </summary>
+        internal const string AwsEventBusArn = "aws.event_bus.arn";
+
+        /// <summary>
+        /// The AWS partition derived from the region (aws, aws-cn, aws-us-gov)
+        /// </summary>
+        internal const string AwsPartition = "aws.partition";
+
+        /// <summary>
         /// The rule name associated with the AWS EventBridge span.
         /// </summary>
         internal const string RuleName = "rulename";

@@ -45,6 +45,7 @@ namespace Honeypot
             NugetPackages.Add("AWSSDK.SQS", new [] { "AWSSDK.SQS" });
             NugetPackages.Add("AWSSDK.SimpleNotificationService", new [] { "AWSSDK.SimpleNotificationService" });
             NugetPackages.Add("AWSSDK.EventBridge", new [] { "AWSSDK.EventBridge" });
+            NugetPackages.Add("AWSSDK.EventBridgeV2", new [] { "AWSSDK.EventBridgeV2" });
             NugetPackages.Add("AWSSDK.StepFunctions", new [] { "AWSSDK.StepFunctions" });
             NugetPackages.Add("Microsoft.Azure.Cosmos.Client", new [] { "Microsoft.Azure.Cosmos" });
             NugetPackages.Add("Elasticsearch.Net", new [] { "Elasticsearch.Net" });

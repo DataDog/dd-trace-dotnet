@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- 4.0.100 is the first version of AWSSDK.EventBridgeV2 on NuGet -->
+    <ApiVersion Condition="'$(ApiVersion)' == ''">4.0.100</ApiVersion>
+
+    <!-- Required to build multiple projects with the same Configuration|Platform -->
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.EventBridgeV2" Version="$(ApiVersion)" />
+  </ItemGroup>
+
+</Project>
