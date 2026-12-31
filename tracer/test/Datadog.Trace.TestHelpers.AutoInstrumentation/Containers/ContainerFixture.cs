@@ -12,6 +12,7 @@ using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
 using Docker.DotNet;
+using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -24,11 +25,33 @@ public abstract class ContainerFixture : IAsyncLifetime
     private const int ContainerLogTailMaxCharacters = 4 * 1024;
     private const int MaxContainerStartAttempts = 3;
     private static readonly TimeSpan ContainerStartRetryDelay = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan DefaultWaitStrategyTimeout = TimeSpan.FromMinutes(5);
 
     private readonly string _fixtureRunId = Guid.NewGuid().ToString("N");
     private readonly Dictionary<string, object> _resources = new();
     private readonly List<KeyValuePair<string, object>> _resourcesForDisposal = [];
     private string? _initializationSkipReason;
+
+    static ContainerFixture()
+    {
+        // Testcontainers waits up to one hour for a container to become ready, which outlasts the CI job timeout,
+        // so a stuck container would never reach the log dump in InitializeAsync. Wait strategies read this default
+        // when they are created, so setting it here also bounds the waits built into module builders such as
+        // KafkaBuilder. Waits that configure their own timeout, and the TESTCONTAINERS_WAIT_STRATEGY_TIMEOUT
+        // environment variable, take precedence.
+        TestcontainersSettings.WaitStrategyTimeout ??= DefaultWaitStrategyTimeout;
+    }
+
+    protected ContainerFixture()
+    {
+        Logger = ContainerFixtureLogger.Create(GetType().Name);
+    }
+
+    /// <summary>
+    /// Gets the logger that every container and network builder in the fixture must use (<c>.WithLogger(Logger)</c>),
+    /// so Testcontainers output reaches the test run output instead of the discarded console.
+    /// </summary>
+    protected ILogger Logger { get; }
 
     public async Task InitializeAsync()
     {
@@ -118,6 +141,11 @@ public abstract class ContainerFixture : IAsyncLifetime
 
     private void RegisterResource(string key, object resource)
     {
+        if (resource is IContainer container && !ReferenceEquals(container.Logger, Logger))
+        {
+            throw new InvalidOperationException($"Container resource '{key}' in {GetType().Name} must be built with .WithLogger(Logger) so its output reaches the test log.");
+        }
+
         _resources.Add(key, resource);
         _resourcesForDisposal.Add(new(key, resource));
     }

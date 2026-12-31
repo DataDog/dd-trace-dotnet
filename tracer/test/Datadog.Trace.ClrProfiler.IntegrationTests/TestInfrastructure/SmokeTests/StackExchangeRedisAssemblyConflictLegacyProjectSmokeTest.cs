@@ -5,6 +5,7 @@
 
 using System.Threading.Tasks;
 using Datadog.Trace.ClrProfiler.IntegrationTests.TestCollections;
+using Datadog.Trace.TestHelpers.AutoInstrumentation.Containers;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -14,12 +15,13 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests.SmokeTests
     [Collection(nameof(StackExchangeRedisTestCollection))]
     public class StackExchangeRedisAssemblyConflictLegacyProjectSmokeTest : SmokeTestBase
     {
-        public StackExchangeRedisAssemblyConflictLegacyProjectSmokeTest(ITestOutputHelper output)
+        public StackExchangeRedisAssemblyConflictLegacyProjectSmokeTest(ITestOutputHelper output, StackExchangeRedisFixture redisFixture)
             : base(output, "StackExchange.Redis.AssemblyConflict.LegacyProject", maxTestRunSeconds: 30)
         {
+            ConfigureContainers(redisFixture);
         }
 
-        [Fact]
+        [SkippableFact]
         [Trait("Category", "Smoke")]
         [Trait("SkipInCI", "True")] // .NET Framework test, but cannot run on Windows in CI because it requires Redis
         public async Task NoExceptions()

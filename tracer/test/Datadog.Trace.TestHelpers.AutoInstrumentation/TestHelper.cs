@@ -394,7 +394,7 @@ namespace Datadog.Trace.TestHelpers
             EnvironmentHelper.CustomEnvironmentVariables[key] = value;
         }
 
-        public Task ConfigureContainers(params ContainerFixture[] containers)
+        public void ConfigureContainers(params ContainerFixture[] containers)
         {
             foreach (var container in containers)
             {
@@ -405,8 +405,6 @@ namespace Datadog.Trace.TestHelpers
                     SetEnvironmentVariable(variable.Key, variable.Value);
                 }
             }
-
-            return Task.CompletedTask;
         }
 
         public void ConfigureOtlpExport(OtlpTestAgentSession otlpSession, string protocol = "http/protobuf")

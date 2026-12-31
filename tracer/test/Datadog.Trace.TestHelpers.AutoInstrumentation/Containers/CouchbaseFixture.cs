@@ -48,6 +48,7 @@ public class CouchbaseFixture : ContainerFixture
         var useHostNetwork = RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
                           && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONTAINER_HOSTNAME"));
         var builder = new ContainerBuilder(Image)
+                     .WithLogger(Logger)
                      // Resolve the host after container creation, but configure it before Couchbase starts.
                      // Renaming a running node leaves its old leader lease active for up to 15 seconds.
                      .WithEntrypoint("/bin/sh", "-c")
