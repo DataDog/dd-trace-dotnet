@@ -129,7 +129,7 @@ build-benchmark-ci-images:
 
 .benchmarks-linux:
   stage: benchmarks
-  tags: ["runner:apm-k8s-same-cpu"]
+  tags: ["runner:apm-k8s-m7i-metal"]
   needs: ["check-azure-pipeline"]
   timeout: 2h
   retry:
