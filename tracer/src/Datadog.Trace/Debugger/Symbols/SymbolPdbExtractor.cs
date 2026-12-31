@@ -381,10 +381,10 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
           || IsNestedInCompilerGeneratedType(MetadataReader.GetTypeDefinition(methodDefinition.GetDeclaringType()))))
         {
             scopes = new List<Model.Scope>();
-            using var localsMemory = MemoryPool<Model.Symbol>.Shared.Rent();
+            var fields = MetadataReader.GetTypeDefinition(methodDefinition.GetDeclaringType()).GetFields();
+            using var localsMemory = MemoryPool<Model.Symbol>.Shared.Rent(fields.Count);
             var localIndex = 0;
             var localSymbols = localsMemory.Memory.Span;
-            var fields = MetadataReader.GetTypeDefinition(methodDefinition.GetDeclaringType()).GetFields();
             foreach (var fieldHandle in fields)
             {
                 var field = MetadataReader.GetFieldDefinition(fieldHandle);
@@ -451,8 +451,7 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
         scopes ??= new List<Model.Scope>(localScopes.Value.Length);
         foreach (var localScope in localScopes)
         {
-            using var localsMemory = MemoryPool<Model.Symbol>.Shared.Rent();
-            var localSymbols = localsMemory.Memory.Span;
+            var localSymbols = ArrayPool<Symbol>.Shared.Rent(localScope.Locals.Length);
             int localIndex = 0;
             foreach (var local in localScope.Locals)
             {
@@ -539,33 +538,32 @@ internal sealed class SymbolPdbExtractor : SymbolExtractor
                                 }
 
                                 added[addedIndex] = fieldName;
-                                localSymbols[localIndex] = new Symbol
+                                AddToPooledArray(ref localSymbols, ref localIndex, new Symbol
                                 {
                                     Name = fieldName,
                                     Type = type,
                                     SymbolType = SymbolType.Local,
                                     Line = local.Line
-                                };
+                                });
                                 addedIndex++;
-                                localIndex++;
                             }
                         }
                     }
                 }
                 else
                 {
-                    localSymbols[localIndex] = new Symbol
+                    AddToPooledArray(ref localSymbols, ref localIndex, new Symbol
                     {
                         Name = local.Name,
                         Type = local.Type,
                         SymbolType = SymbolType.Local,
                         Line = local.Line
-                    };
-                    localIndex++;
+                    });
                 }
             }
 
-            scopes.Add(CreateLocalScope(localSymbols.Slice(0, localIndex).ToArray(), in methodScope));
+            scopes.Add(CreateLocalScope(localSymbols.AsSpan(0, localIndex).ToArray(), in methodScope));
+            ArrayPool<Symbol>.Shared.Return(localSymbols, clearArray: true);
         }
 
         return scopes?.ToArray();

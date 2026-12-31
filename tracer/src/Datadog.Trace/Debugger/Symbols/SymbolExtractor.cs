@@ -149,20 +149,20 @@ namespace Datadog.Trace.Debugger.Symbols
             return length > 0 && methodName.Slice(start, length).IndexOfAny('<', '>') < 0;
         }
 
-        private static void AddScope(ref Model.Scope[] scopes, ref int index, in Model.Scope scope)
+        protected static void AddToPooledArray<T>(ref T[] items, ref int index, in T item)
         {
-            if (index >= scopes.Length)
+            if (index >= items.Length)
             {
-                var newScopes = ArrayPool<Model.Scope>.Shared.Rent(Math.Max(scopes.Length * 2, 4));
-                Array.Copy(scopes, 0, newScopes, 0, index);
+                var newItems = ArrayPool<T>.Shared.Rent(Math.Max(items.Length * 2, 4));
+                Array.Copy(items, 0, newItems, 0, index);
 
                 // Clear only the used portion to avoid keeping references alive via the pool
-                Array.Clear(scopes, 0, index);
-                ArrayPool<Model.Scope>.Shared.Return(scopes);
-                scopes = newScopes;
+                Array.Clear(items, 0, index);
+                ArrayPool<T>.Shared.Return(items);
+                items = newItems;
             }
 
-            scopes[index] = scope;
+            items[index] = item;
             index++;
         }
 
@@ -464,7 +464,7 @@ namespace Datadog.Trace.Debugger.Symbols
                     // types nested in a compiler-generated type are rejected by TryGetClassSymbols
                     if (TryGetClassSymbols(typeHandle, out var nestedClassScope))
                     {
-                        AddScope(ref scopes, ref index, in nestedClassScope);
+                        AddToPooledArray(ref scopes, ref index, in nestedClassScope);
                     }
                 }
                 catch (Exception e)
@@ -488,7 +488,7 @@ namespace Datadog.Trace.Debugger.Symbols
                     var method = MetadataReader.GetMethodDefinition(methodHandle);
                     if (TryGetLocalFunctionScope(closureType, methodHandle, method, declaredOnClosureClass: true, out var localFunctionScope))
                     {
-                        AddScope(ref scopes, ref index, in localFunctionScope);
+                        AddToPooledArray(ref scopes, ref index, in localFunctionScope);
                     }
                 }
                 catch (Exception e)
@@ -641,7 +641,7 @@ namespace Datadog.Trace.Debugger.Symbols
                     {
                         if (TryGetLocalFunctionScope(type, methodDefHandle, methodDef, declaredOnClosureClass: false, out methodScope))
                         {
-                            AddScope(ref classMethods, ref index, in methodScope);
+                            AddToPooledArray(ref classMethods, ref index, in methodScope);
                         }
 
                         continue;
@@ -691,7 +691,7 @@ namespace Datadog.Trace.Debugger.Symbols
                         }
                     }
 
-                    AddScope(ref classMethods, ref index, in methodScope);
+                    AddToPooledArray(ref classMethods, ref index, in methodScope);
                 }
                 catch (Exception e)
                 {
@@ -1001,7 +1001,7 @@ namespace Datadog.Trace.Debugger.Symbols
                 if (TryCreateMethodScopeForGeneratedMethod(methodDefHandle, methodDef, generatedMethodHandle, generatedMethod, ownerType, out var closureMethodScope))
                 {
                     // This can exceed our initial heuristic, so the pooled buffer grows on-demand to avoid dropping closure methods.
-                    AddScope(ref closureMethods!, ref index, in closureMethodScope);
+                    AddToPooledArray(ref closureMethods!, ref index, in closureMethodScope);
                 }
             }
         }
