@@ -31,8 +31,8 @@ using FluentAssertions;
 #if NETCOREAPP
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Moq;
 #endif
+using Moq;
 using Xunit;
 
 namespace Datadog.Trace.Security.Unit.Tests;
@@ -151,6 +151,44 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
                  .Which.OriginalCount.Should().Be(exposesCount ? ThrowingPastTheLimitEnumerable.Size : WafConstants.MaxContainerSize + 1);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(WafConstants.MaxContainerSize)]
+    public void GivenALazySequenceThatThrows_WhenExtracted_ThenTheOtherMembersAreKept(int validItems)
+    {
+        var extracted = ObjectExtractor.Extract(new { Ids = CreateLazySequenceThatThrowsAfter(validItems), Comment = "value" });
+
+        var body = extracted.Should().BeAssignableTo<IReadOnlyDictionary<string, object?>>().Subject;
+        body.Should().ContainKey("Ids").WhoseValue.Should().BeNull();
+        body["Comment"].Should().Be("value");
+    }
+
+    [Theory]
+    [CombinatorialData]
+    public void GivenABlockException_WhenExtracted_ThenExceptionIsRethrown(bool wrapped)
+    {
+        var blockException = new BlockException(new Mock<IResult>().Object);
+        Exception thrown = wrapped ? new InvalidOperationException("wrapper", blockException) : blockException;
+        var sequence = Enumerable.Range(0, 1).Select<int, int>(_ => throw thrown);
+
+        var extract = () => ObjectExtractor.Extract(sequence);
+
+        extract.Should().Throw<Exception>().Which.Should().BeSameAs(thrown);
+    }
+
+    [SkippableTheory]
+    [CombinatorialData]
+    public void GivenABodyWithALazySequenceThatThrows_WhenRunThroughTheWaf_ThenAnAttackInAnotherMemberIsDetected(bool useUnsafeEncoder)
+    {
+        var extracted = ObjectExtractor.Extract(new { Ids = CreateLazySequenceThatThrowsAfter(0), Comment = "appscan_fingerprint" });
+
+        using var waf = CreateWaf(useUnsafeEncoder).Waf;
+        using var context = waf!.CreateContext(out _);
+        var result = context!.Run(new Dictionary<string, object> { { AddressesConstants.RequestBody, extracted! } }, TimeoutMicroSeconds);
+
+        result!.ReturnCode.Should().Be(WafReturnCode.Match);
+    }
+
 #if NETFRAMEWORK
     [Theory]
     [CombinatorialData]
@@ -257,6 +295,9 @@ public class ObjectExtractorTruncationTests : WafLibraryRequiredTest
         return new WeakReference(type);
     }
 #endif
+
+    private static IEnumerable<int> CreateLazySequenceThatThrowsAfter(int validItems)
+        => Enumerable.Range(1, validItems).Select(i => i.ToString()).Concat(["malformed"]).Select(int.Parse);
 
     private static TruncationInfo ExtractAndEncode(bool useUnsafeEncoder, object body)
     {
