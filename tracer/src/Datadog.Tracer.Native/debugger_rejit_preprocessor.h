@@ -8,6 +8,11 @@ using namespace trace;
 
 namespace debugger
 {
+// Names the type a CLASS or VALUETYPE signature element points to as Type.FullName does: a nested type
+// joined to its enclosing types by '+' (Ns.Outer+Inner). A TypeSpec, or metadata it can't walk, gets
+// the name that the one-argument GetTypeTokName gives it.
+shared::WSTRING GetTypeFullName(const ComPtr<IMetaDataImport2>& metadataImport, mdToken token);
+
 /// <summary>
 /// DebuggerRejitPreprocessor
 /// </summary>
