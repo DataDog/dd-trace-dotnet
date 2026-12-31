@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Nuke.Common;
 using Nuke.Common.ProjectModel;
@@ -80,6 +81,16 @@ partial class Build
             // Samples are not in the build-stage Restore (which is scoped to Build.g.sln); restore on demand.
             DotnetBuild(DebuggerSamples, framework: Framework, noRestore: false);
 
+            // On .NET 11+, build the samples again with the async test methods compiled as runtime-async.
+            // DD_RuntimeAsync gives this build its own artifacts pivot (see Samples.Probes.TestRuns.csproj)
+            var buildRuntimeAsyncSamples = Framework.IsGreaterThanOrEqualTo(TargetFramework.NET11_0);
+            var runtimeAsyncProperties = new Dictionary<string, object> { ["DD_RuntimeAsync"] = "true" };
+            if (buildRuntimeAsyncSamples)
+            {
+                DotnetBuild(DebuggerSamplesTestRuns, framework: Framework, noRestore: false, properties: runtimeAsyncProperties);
+                DotnetBuild(DebuggerSamples, framework: Framework, noRestore: false, properties: runtimeAsyncProperties);
+            }
+
             if (ExceptionReplaySamples.TryGetTargetFrameworks().Contains(Framework))
             {
                 DotnetBuild(ExceptionReplaySamples, framework: Framework, noRestore: false);
@@ -94,6 +105,16 @@ partial class Build
                     .SetConfiguration(BuildConfiguration)
                     .SetNoWarnDotNetCore3()
                     .SetProject(DebuggerSamples));
+
+                if (buildRuntimeAsyncSamples)
+                {
+                    DotNetPublish(x => x
+                                      .SetFramework(Framework)
+                                      .SetConfiguration(BuildConfiguration)
+                                      .SetNoWarnDotNetCore3()
+                                      .SetProperty("DD_RuntimeAsync", "true")
+                                      .SetProject(DebuggerSamples));
+                }
 
                 if (ExceptionReplaySamples.TryGetTargetFrameworks().Contains(Framework))
                 {

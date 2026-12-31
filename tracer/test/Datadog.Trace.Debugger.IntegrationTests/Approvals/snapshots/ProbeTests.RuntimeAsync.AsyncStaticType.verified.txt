@@ -1,0 +1,80 @@
+[
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "lastName": {
+                "type": "String",
+                "value": "Last name"
+              }
+            },
+            "staticFields": {
+              "_staticField": {
+                "notCapturedReason": "typeInitializer",
+                "type": "String"
+              },
+              "StaticProperty": {
+                "notCapturedReason": "typeInitializer",
+                "type": "String"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "lastName": {
+                "type": "String",
+                "value": "Last name"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "String",
+                "value": "Last name"
+              }
+            },
+            "staticFields": {
+              "_staticField": {
+                "notCapturedReason": "typeInitializer",
+                "type": "String"
+              },
+              "StaticProperty": {
+                "notCapturedReason": "typeInitializer",
+                "type": "String"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "Method",
+            "type": "Samples.Probes.TestRuns.SmokeTests.AsyncStaticType+StaticTypeInner"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Method",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncStaticType+StaticTypeInner",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  }
+]

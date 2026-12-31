@@ -4,6 +4,12 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <!-- Opt-in second build with the async methods compiled as .NET 11 runtime-async, output side by side with the default build -->
+  <PropertyGroup Condition="'$(DD_RuntimeAsync)'=='true'">
+    <ArtifactsPivots>$(Configuration.ToLowerInvariant())_$(TargetFramework.ToLowerInvariant())_runtime_async</ArtifactsPivots>
+    <Features>$(Features);runtime-async=on</Features>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Samples.Probes.External\Samples.Probes.External.csproj" />
     <ProjectReference Include="..\..\..\..\..\src\Datadog.Trace.Manual\Datadog.Trace.Manual.csproj" />

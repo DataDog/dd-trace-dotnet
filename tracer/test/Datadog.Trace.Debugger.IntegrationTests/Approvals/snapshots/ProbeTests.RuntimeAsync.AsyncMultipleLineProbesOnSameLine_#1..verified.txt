@@ -1,0 +1,552 @@
+[
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "num": {
+                "type": "Int32",
+                "value": "2"
+              },
+              "this": {
+                "type": "AsyncMultipleLineProbesOnSameLine"
+              }
+            },
+            "staticFields": {
+              "ConditionEvaluatesToFalseJson": {
+                "type": "String",
+                "value": "{\r\n    \"gt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+              },
+              "ConditionEvaluatesToTrueJson": {
+                "type": "String",
+                "value": "{\r\n    \"lt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+              },
+              "KeptProbeId": {
+                "type": "String",
+                "value": "6472b5e1-0002-4c7e-9a52-3d6f1c2e8a02"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "num": {
+                "type": "Int32",
+                "value": "2"
+              },
+              "this": {
+                "type": "AsyncMultipleLineProbesOnSameLine"
+              }
+            },
+            "locals": {
+              "@return": {
+                "type": "Int32",
+                "value": "7"
+              },
+              "a": {
+                "type": "Int32",
+                "value": "7"
+              },
+              "i": {
+                "type": "Int32",
+                "value": "3"
+              }
+            },
+            "staticFields": {
+              "ConditionEvaluatesToFalseJson": {
+                "type": "String",
+                "value": "{\r\n    \"gt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+              },
+              "ConditionEvaluatesToTrueJson": {
+                "type": "String",
+                "value": "{\r\n    \"lt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+              },
+              "KeptProbeId": {
+                "type": "String",
+                "value": "6472b5e1-0002-4c7e-9a52-3d6f1c2e8a02"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "Compute",
+            "type": "Samples.Probes.TestRuns.SmokeTests.AsyncMultipleLineProbesOnSameLine"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Compute",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncMultipleLineProbesOnSameLine",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "lines": {
+            "47": {
+              "arguments": {
+                "num": {
+                  "type": "Int32",
+                  "value": "2"
+                },
+                "this": {
+                  "type": "AsyncMultipleLineProbesOnSameLine"
+                }
+              },
+              "locals": {
+                "a": {
+                  "type": "Int32",
+                  "value": "4"
+                },
+                "i": {
+                  "type": "Int32",
+                  "value": "0"
+                }
+              },
+              "staticFields": {
+                "ConditionEvaluatesToFalseJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"gt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "ConditionEvaluatesToTrueJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"lt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "KeptProbeId": {
+                  "type": "String",
+                  "value": "6472b5e1-0002-4c7e-9a52-3d6f1c2e8a02"
+                }
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "file": "AsyncMultipleLineProbesOnSameLine.cs",
+            "lines": [
+              "47"
+            ]
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Compute",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncMultipleLineProbesOnSameLine",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "lines": {
+            "47": {
+              "arguments": {
+                "num": {
+                  "type": "Int32",
+                  "value": "2"
+                },
+                "this": {
+                  "type": "AsyncMultipleLineProbesOnSameLine"
+                }
+              },
+              "locals": {
+                "a": {
+                  "type": "Int32",
+                  "value": "4"
+                },
+                "i": {
+                  "type": "Int32",
+                  "value": "0"
+                }
+              },
+              "staticFields": {
+                "ConditionEvaluatesToFalseJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"gt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "ConditionEvaluatesToTrueJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"lt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "KeptProbeId": {
+                  "type": "String",
+                  "value": "6472b5e1-0002-4c7e-9a52-3d6f1c2e8a02"
+                }
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "file": "AsyncMultipleLineProbesOnSameLine.cs",
+            "lines": [
+              "47"
+            ]
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Compute",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncMultipleLineProbesOnSameLine",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "lines": {
+            "47": {
+              "arguments": {
+                "num": {
+                  "type": "Int32",
+                  "value": "2"
+                },
+                "this": {
+                  "type": "AsyncMultipleLineProbesOnSameLine"
+                }
+              },
+              "locals": {
+                "a": {
+                  "type": "Int32",
+                  "value": "5"
+                },
+                "i": {
+                  "type": "Int32",
+                  "value": "1"
+                }
+              },
+              "staticFields": {
+                "ConditionEvaluatesToFalseJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"gt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "ConditionEvaluatesToTrueJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"lt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "KeptProbeId": {
+                  "type": "String",
+                  "value": "6472b5e1-0002-4c7e-9a52-3d6f1c2e8a02"
+                }
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "file": "AsyncMultipleLineProbesOnSameLine.cs",
+            "lines": [
+              "47"
+            ]
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Compute",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncMultipleLineProbesOnSameLine",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "lines": {
+            "47": {
+              "arguments": {
+                "num": {
+                  "type": "Int32",
+                  "value": "2"
+                },
+                "this": {
+                  "type": "AsyncMultipleLineProbesOnSameLine"
+                }
+              },
+              "locals": {
+                "a": {
+                  "type": "Int32",
+                  "value": "5"
+                },
+                "i": {
+                  "type": "Int32",
+                  "value": "1"
+                }
+              },
+              "staticFields": {
+                "ConditionEvaluatesToFalseJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"gt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "ConditionEvaluatesToTrueJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"lt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "KeptProbeId": {
+                  "type": "String",
+                  "value": "6472b5e1-0002-4c7e-9a52-3d6f1c2e8a02"
+                }
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "file": "AsyncMultipleLineProbesOnSameLine.cs",
+            "lines": [
+              "47"
+            ]
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Compute",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncMultipleLineProbesOnSameLine",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "lines": {
+            "47": {
+              "arguments": {
+                "num": {
+                  "type": "Int32",
+                  "value": "2"
+                },
+                "this": {
+                  "type": "AsyncMultipleLineProbesOnSameLine"
+                }
+              },
+              "locals": {
+                "a": {
+                  "type": "Int32",
+                  "value": "6"
+                },
+                "i": {
+                  "type": "Int32",
+                  "value": "2"
+                }
+              },
+              "staticFields": {
+                "ConditionEvaluatesToFalseJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"gt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "ConditionEvaluatesToTrueJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"lt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "KeptProbeId": {
+                  "type": "String",
+                  "value": "6472b5e1-0002-4c7e-9a52-3d6f1c2e8a02"
+                }
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "file": "AsyncMultipleLineProbesOnSameLine.cs",
+            "lines": [
+              "47"
+            ]
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Compute",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncMultipleLineProbesOnSameLine",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  },
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "lines": {
+            "47": {
+              "arguments": {
+                "num": {
+                  "type": "Int32",
+                  "value": "2"
+                },
+                "this": {
+                  "type": "AsyncMultipleLineProbesOnSameLine"
+                }
+              },
+              "locals": {
+                "a": {
+                  "type": "Int32",
+                  "value": "6"
+                },
+                "i": {
+                  "type": "Int32",
+                  "value": "2"
+                }
+              },
+              "staticFields": {
+                "ConditionEvaluatesToFalseJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"gt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "ConditionEvaluatesToTrueJson": {
+                  "type": "String",
+                  "value": "{\r\n    \"lt\": [\r\n      {\"ref\": \"num\"},\r\n      {\"ref\": \"a\"}\r\n    ]\r\n}"
+                },
+                "KeptProbeId": {
+                  "type": "String",
+                  "value": "6472b5e1-0002-4c7e-9a52-3d6f1c2e8a02"
+                }
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "file": "AsyncMultipleLineProbesOnSameLine.cs",
+            "lines": [
+              "47"
+            ]
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "Compute",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncMultipleLineProbesOnSameLine",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  }
+]

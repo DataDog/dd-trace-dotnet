@@ -1,0 +1,70 @@
+[
+  {
+    "dd.span_id": "ScrubbedValue",
+    "dd.trace_id": "ScrubbedValue",
+    "ddsource": "dd_debugger",
+    "debugger": {
+      "snapshot": {
+        "captures": {
+          "entry": {
+            "arguments": {
+              "this": {
+                "type": "AsyncVoid"
+              }
+            }
+          },
+          "return": {
+            "arguments": {
+              "this": {
+                "type": "AsyncVoid"
+              }
+            },
+            "locals": {
+              "CS$<>8__locals0": {
+                "fields": {
+                  "<>4__this": {
+                    "type": "AsyncVoid"
+                  },
+                  "methodName": {
+                    "type": "String",
+                    "value": "VoidTaskMethod"
+                  }
+                },
+                "type": "<>c__DisplayClass1_0"
+              },
+              "e": {
+                "isNull": "true",
+                "type": "AccessViolationException"
+              }
+            }
+          }
+        },
+        "duration": "ScrubbedValue",
+        "id": "ScrubbedValue",
+        "language": "dotnet",
+        "probe": {
+          "id": "ScrubbedValue",
+          "location": {
+            "method": "VoidTaskMethod",
+            "type": "Samples.Probes.TestRuns.SmokeTests.AsyncVoid"
+          },
+          "version": 0
+        },
+        "stack": "ScrubbedValue",
+        "timestamp": "ScrubbedValue"
+      }
+    },
+    "debugger.product": "di",
+    "debugger.type": "snapshot",
+    "logger": {
+      "method": "VoidTaskMethod",
+      "name": "Samples.Probes.TestRuns.SmokeTests.AsyncVoid",
+      "thread_id": "ScrubbedValue",
+      "thread_name": "ScrubbedValue",
+      "version": "2"
+    },
+    "message": "ScrubbedValue",
+    "service": "probes",
+    "timestamp": "ScrubbedValue"
+  }
+]
