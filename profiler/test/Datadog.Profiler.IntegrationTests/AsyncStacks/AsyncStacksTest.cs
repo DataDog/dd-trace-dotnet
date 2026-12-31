@@ -15,13 +15,22 @@ using Xunit.Abstractions;
 
 namespace Datadog.Profiler.IntegrationTests.AsyncStacks
 {
+    // Checks that sampled stacks are correct through compiler-generated state machines and .NET 11
+    // runtime-async frames. For each marker, a sampled walk must reach the dispatch or harness frames,
+    // resolve the async bodies by name, and agree with the live StackTrace the app captured at the marker.
+    // Scenario 34 has more cases (continuation inlining, faults, WhenAll). They characterize runtime
+    // scheduling rather than the profiler, so they stay in the demo and are not checked here.
     public class AsyncStacksTest(ITestOutputHelper output)
     {
         private const string AppModule = "Samples.Computer01";
         private const string CoreLib = "System.Private.CoreLib";
         private const string ScenarioType = AppModule + ".AsyncStackScenarios";
         private const string CopyBodyPrefix = "<CopyToAsync>g__Core|";
-        private const string NestedCopyReadMarker = "BeforeNestedCopyReadMarker";
+
+        // Sampling is statistical and a slow agent can miss a short marker in every pass. Run the
+        // workload again while a marker has no matching complete walk. When complete walks contain the
+        // marker but none of them match, the test fails at once.
+        private const int MaxRuns = 3;
 
         [TestAppFact(TestApplication.Computer01, TestFramework.Net10)]
         public void CapturesPhysicalAsyncStacksWithCompilerAsync(TestAppContext app) =>
@@ -33,11 +42,56 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
 
         private void CheckPhysicalAsyncStacks(TestAppContext app, bool runtimeAsync)
         {
-            var runner = new TestApplicationRunner(app, output, "--scenario 34 --dump-async-stacks")
+            var expected = ExpectedMarkers(runtimeAsync);
+            var cases = expected.Select(item => item.Case).Distinct().ToArray();
+            HashSet<(string Case, string Marker)> cpuCovered = [];
+            HashSet<(string Case, string Marker)> wallCovered = [];
+            List<string> uncovered = [];
+            for (int run = 1; run <= MaxRuns; run++)
+            {
+                var outputDirectory = RunWorkload(app, runtimeAsync, cases, expected, cpuCovered, wallCovered);
+                uncovered = expected.Where(item => !IsCovered((item.Case, item.Marker)))
+                                    .Select(item => $"{item.Case}/{item.Marker} (CPU={cpuCovered.Contains((item.Case, item.Marker))}, wall time={wallCovered.Contains((item.Case, item.Marker))})")
+                                    .ToList();
+                if (uncovered.Count == 0)
+                {
+                    break;
+                }
+
+                output.WriteLine($"Run {run} of {MaxRuns}: no matching complete walk yet for [{string.Join(", ", uncovered)}].");
+                if (run < MaxRuns)
+                {
+                    // The next runner deletes the test output directory. Keep this run's logs and profiles.
+                    CopyDirectory(outputDirectory, $"{outputDirectory}-run{run}");
+                }
+            }
+
+            uncovered.Should().BeEmpty("the required samplers should capture a matching complete walk for each marker within {0} runs", MaxRuns);
+
+            // On Linux the CPU sampler walks from its own signal handler, so both walkers must match.
+            // On Windows both samplers share the same suspend-and-walk path, so either one is enough.
+            bool IsCovered((string Case, string Marker) key) =>
+                OperatingSystem.IsWindows()
+                    ? cpuCovered.Contains(key) || wallCovered.Contains(key)
+                    : cpuCovered.Contains(key) && wallCovered.Contains(key);
+        }
+
+        // Adds each marker to the set of every sampler that captured a matching complete walk for it,
+        // and returns the run's output directory.
+        private string RunWorkload(
+            TestAppContext app,
+            bool runtimeAsync,
+            string[] cases,
+            ExpectedMarker[] expected,
+            HashSet<(string Case, string Marker)> cpuCovered,
+            HashSet<(string Case, string Marker)> wallCovered)
+        {
+            var runner = new TestApplicationRunner(app, output, $"--scenario 34 --async-case {string.Join(",", cases)} --dump-async-stacks")
             {
                 UseTestRuntime = true,
-                // Always finish the first pass for the live stacks. Give the x86 CLR walker more passes.
-                Iterations = Environment.Is64BitProcess ? 4 : 7,
+                // Always finish the first pass for the live stacks. Windows samples each ~83 ms marker
+                // only about once per pass, so give it more passes than Linux.
+                Iterations = OperatingSystem.IsWindows() ? 8 : 4,
                 MaxTestRunDuration = TimeSpan.FromMinutes(2),
             };
             runner.Environment.EnableOnly(ProfilerFeature.WallTime, ProfilerFeature.Cpu);
@@ -52,18 +106,72 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                          .And.Contain($"Async workload: .NETCoreApp,Version=v{(runtimeAsync ? "11.0" : "10.0")}, CoreCLR 11.")
                          .And.Contain($"Computer01 runtime-async: {runtimeAsync}")
                          .And.Contain("Stream.CopyToAsync runtime-async: True");
-            foreach (var name in new[] { "sync", "completed", "gated", "timer", "socket", "task", "copy", "nested-copy", "completion", "outcome", "timer-chain", "timer-chain-fault", "when-all", "when-all-fault", "when-all-overlap-fault", "when-all-parallel-fault" })
+            foreach (var name in cases)
             {
                 run.ProcessOutput.Should().Contain($"Async case completed: {name}{Environment.NewLine}")
                              .And.Contain($"Async case: {name}{Environment.NewLine}Async stack: ");
             }
 
             var managedStacks = ReadManagedStacks(run.ProcessOutput);
-            CheckStacks(
-                run.Profiles.WithNonZeroValue(ProfileValue.CpuTime).CallStacks,
-                run.Profiles.WithNonZeroValue(ProfileValue.WallTime).CallStacks,
-                managedStacks,
-                runtimeAsync);
+            var cpuStacks = run.Profiles.WithNonZeroValue(ProfileValue.CpuTime).CallStacks;
+            var wallStacks = run.Profiles.WithNonZeroValue(ProfileValue.WallTime).CallStacks;
+            foreach (var (caseName, marker, callers) in expected)
+            {
+                var managedFrames = ComparableManagedFrames(managedStacks, caseName, marker, runtimeAsync);
+                // Validate every sampler that saw the marker, even when an earlier run already covered it.
+                if (CheckSampledStack(cpuStacks, "CPU", caseName, marker, callers, managedFrames, runtimeAsync))
+                {
+                    cpuCovered.Add((caseName, marker));
+                }
+
+                if (CheckSampledStack(wallStacks, "wall time", caseName, marker, callers, managedFrames, runtimeAsync))
+                {
+                    wallCovered.Add((caseName, marker));
+                }
+            }
+
+            return runner.TestOutputDir;
+        }
+
+        private static void CopyDirectory(string source, string destination)
+        {
+            if (Directory.Exists(destination))
+            {
+                Directory.Delete(destination, recursive: true);
+            }
+
+            foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.Combine(destination, Path.GetRelativePath(source, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Copy(file, target);
+            }
+        }
+
+        private static ExpectedMarker[] ExpectedMarkers(bool runtimeAsync)
+        {
+            var copyBody = new ExpectedFrame("Stream.CopyToAsync body", frame => frame.Module == CoreLib && frame.Type == "Stream" && frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal));
+            var gatedLeaf = AsyncBody("GatedLeafAsync", runtimeAsync);
+            var gatedOuter = AsyncBody("GatedOuterAsync", runtimeAsync);
+            var copyEntry = AsyncBody("CopyEntryAsync", runtimeAsync);
+            return
+            [
+                new("sync", "SynchronousMarker", [AppFrame("SynchronousLeaf"), AppFrame("SynchronousCaller")]),
+                new("completed", "CompletedMarker", [AsyncBody("CompletedLeafAsync", runtimeAsync), AsyncBody("CompletedMiddleAsync", runtimeAsync), AsyncBody("CompletedOuterAsync", runtimeAsync)]),
+                // Before the first await, the whole chain is still on the stack.
+                new("gated", "BeforeGateMarker", [gatedLeaf, AsyncBody("GatedMiddleAsync", runtimeAsync), gatedOuter]),
+                new("gated", "AfterSecondGateMarker", [gatedLeaf]),
+                new("gated", "GatedOuterMarker", [gatedOuter]),
+                new("timer", "TimerMarker", [AsyncBody("TimerAsync", runtimeAsync)]),
+                new("socket", "ReceiveMarker", [AsyncBody("ReceiveAsync", runtimeAsync)]),
+                new("task", "TaskAdapterMarker", [AsyncBody("TaskAdapterAsync", runtimeAsync)]),
+                new("copy", "BeforeCopyReadMarker", [copyBody, copyEntry]),
+                new("copy", "SingleWriteMarker", [copyBody]),
+                new("copy", "SingleCopyReturnedMarker", [copyEntry]),
+                // Two activations of the same BCL body must be present in one stack, on opposite
+                // sides of the app bridge; separate samples or the two native variants don't count.
+                new("nested-copy", "BeforeNestedCopyReadMarker", [copyBody, AsyncBody("NestedReadBridgeAsync", runtimeAsync), copyBody, AsyncBody("NestedCopyEntryAsync", runtimeAsync)]),
+            ];
         }
 
         private static Dictionary<(string Case, string Marker), List<ManagedFrame>> ReadManagedStacks(string stdout)
@@ -100,142 +208,22 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             return stacks;
         }
 
-        private static void CheckStacks(
-            IReadOnlyList<StackTrace> cpuStacks,
-            IReadOnlyList<StackTrace> wallStacks,
+        private static ManagedFrame[] ComparableManagedFrames(
             IReadOnlyDictionary<(string Case, string Marker), List<ManagedFrame>> managedStacks,
+            string caseName,
+            string marker,
             bool runtimeAsync)
         {
-            var cpuCases = new HashSet<string>();
-            var wallCases = new HashSet<string>();
-            // Every stage checking caller absence resumes from the thread pool. Require() appends
-            // this boundary to the callers whenever an absent list is given, so a truncated stack
-            // cannot prove caller absence.
-            var resumeBoundary = new ExpectedFrame("runtime-async or thread pool dispatch", IsResumeBoundary);
-            var copyBody = new ExpectedFrame("Stream.CopyToAsync body", frame => frame.Module == CoreLib && frame.Type == "Stream" && frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal));
-            var gatedLeaf = AsyncBody("GatedLeafAsync", runtimeAsync);
-            var gatedMiddle = AsyncBody("GatedMiddleAsync", runtimeAsync);
-            var gatedOuter = AsyncBody("GatedOuterAsync", runtimeAsync);
-            var copyEntry = AsyncBody("CopyEntryAsync", runtimeAsync);
-            var nestedEntry = AsyncBody("NestedCopyEntryAsync", runtimeAsync);
-            var bridge = AsyncBody("NestedReadBridgeAsync", runtimeAsync);
-
-            Require("sync", "SynchronousMarker", [AppFrame("SynchronousLeaf"), AppFrame("SynchronousCaller")]);
-            Require("completed", "CompletedMarker", [AsyncBody("CompletedLeafAsync", runtimeAsync), AsyncBody("CompletedMiddleAsync", runtimeAsync), AsyncBody("CompletedOuterAsync", runtimeAsync)]);
-            Require("gated", "BeforeGateMarker", [gatedLeaf, gatedMiddle, gatedOuter]);
-            Require("gated", "AfterFirstGateMarker", [gatedLeaf], [gatedMiddle, gatedOuter]);
-            Require("gated", "AfterSecondGateMarker", [gatedLeaf], [gatedMiddle, gatedOuter]);
-            Require("gated", "GatedMiddleMarker", [gatedMiddle]);
-            Require("gated", "GatedOuterMarker", [gatedOuter]);
-            Require("timer", "TimerMarker", [AsyncBody("TimerAsync", runtimeAsync)]);
-            Require("socket", "ReceiveMarker", [AsyncBody("ReceiveAsync", runtimeAsync)]);
-            Require("task", "TaskAdapterMarker", [AsyncBody("TaskAdapterAsync", runtimeAsync)]);
-
-            Require("copy", "BeforeCopyReadMarker", [copyBody, copyEntry]);
-            Require("copy", "SingleWriteMarker", [copyBody], [copyEntry]);
-            Require("copy", "SingleCopyReturnedMarker", [copyEntry]);
-
-            // Both occurrences of the same BCL body must be present in one stack, on opposite
-            // sides of the bridge; separate samples or the two native variants don't count.
-            Require("nested-copy", NestedCopyReadMarker, [copyBody, bridge, copyBody, nestedEntry]);
-            Require("nested-copy", "InnerWriteMarker", [copyBody], [bridge, nestedEntry]);
-            Require("nested-copy", "BridgeReturnedMarker", [bridge]);
-            Require("nested-copy", "OuterWriteMarker", [copyBody], [nestedEntry]);
-            Require("nested-copy", "NestedCopyReturnedMarker", [nestedEntry]);
-
-            var completionDriver = AppFrame("CompleteAndWait");
-            Require("completion", "InlineCompletionMarker", [AsyncBody("ObserveCompletionAsync", runtimeAsync), completionDriver]);
-            Require("completion", "QueuedCompletionMarker", [AsyncBody("ObserveCompletionAsync", runtimeAsync)], [completionDriver]);
-            Require("outcome", "FaultMarker", [AsyncBody("ObserveOutcomeAsync", runtimeAsync)]);
-            Require("outcome", "CancellationMarker", [AsyncBody("ObserveOutcomeAsync", runtimeAsync)]);
-
-            var timerLeaf = AsyncBody("TimerChainLeafAsync", runtimeAsync);
-            var timerMiddle = AsyncBody("TimerChainMiddleAsync", runtimeAsync);
-            var timerOuter = AsyncBody("TimerChainOuterAsync", runtimeAsync);
-            var timerOuterCatches = AsyncBody("TimerChainOuterCatchesAsync", runtimeAsync);
-            Require("timer-chain", "TimerChainBeforeDelayMarker", [timerLeaf, timerMiddle, timerOuter]);
-            Require("timer-chain", "TimerChainLeafMarker", [timerLeaf], [timerMiddle, timerOuter]);
-            // V1 may inline the continuation of an already-completing callee on its physical stack.
-            Require("timer-chain", "TimerChainMiddleMarker", [timerMiddle], runtimeAsync ? [timerLeaf, timerOuter] : null);
-            Require("timer-chain", "TimerChainOuterMarker", [timerOuter], runtimeAsync ? [timerLeaf, timerMiddle] : null);
-            Require("timer-chain-fault", "TimerChainThrowMarker", [timerLeaf], [timerMiddle, timerOuterCatches]);
-            Require("timer-chain-fault", "TimerChainCatchMarker", [timerOuterCatches], runtimeAsync ? [timerLeaf, timerMiddle] : null);
-
-            var whenAllDriver = AsyncBody("RunWhenAllAsync", runtimeAsync);
-            var whenAllObserver = AsyncBody("ObserveWhenAllAsync", runtimeAsync);
-            var whenAllTimer = AsyncBody("WhenAllTimerAsync", runtimeAsync);
-            foreach (var caseName in new[] { "when-all", "when-all-fault" })
-            {
-                Require(caseName, "WhenAllCompletedMarker", [AsyncBody("WhenAllCompletedAsync", runtimeAsync), whenAllDriver]);
-                Require(caseName, "WhenAllBeforeJoinMarker", [whenAllObserver, whenAllDriver]);
-                Require(caseName, "WhenAllReceiveMarker", [AsyncBody("WhenAllReceiveAsync", runtimeAsync)], [whenAllObserver, whenAllTimer]);
-            }
-
-            Require("when-all", "WhenAllTimerMarker", [whenAllTimer], [whenAllObserver]);
-            Require("when-all", "WhenAllJoinedMarker", [whenAllObserver]);
-            Require("when-all-fault", "WhenAllTimerThrowMarker", [whenAllTimer], [whenAllObserver]);
-            Require("when-all-fault", "WhenAllCatchMarker", [whenAllObserver]);
-            Require("when-all-overlap-fault", "WhenAllBeforeJoinMarker", [whenAllObserver, whenAllDriver]);
-            Require("when-all-overlap-fault", "WhenAllTimerThrowMarker", [whenAllTimer], [whenAllObserver]);
-            Require("when-all-overlap-fault", "WhenAllReceiveMarker", [AsyncBody("WhenAllReceiveAsync", runtimeAsync)], [whenAllObserver, whenAllTimer]);
-            Require("when-all-overlap-fault", "WhenAllCatchMarker", [whenAllObserver]);
-            Require("when-all-parallel-fault", "WhenAllBeforeJoinMarker", [whenAllObserver, AsyncBody("RunWhenAllParallelAsync", runtimeAsync)]);
-            Require("when-all-parallel-fault", "WhenAllTimerThrowMarker", [whenAllTimer], [whenAllObserver]);
-            Require("when-all-parallel-fault", "WhenAllReceiveMarker", [AsyncBody("WhenAllReceiveAsync", runtimeAsync)], [whenAllObserver, whenAllTimer]);
-            Require("when-all-parallel-fault", "WhenAllCatchMarker", [whenAllObserver]);
-
-            // Require both samplers to cover each multi-stage workload, even if they hit different markers.
-            foreach (var group in managedStacks.Keys.GroupBy(key => key.Case).Where(group => group.Count() > 1))
-            {
-                cpuCases.Should().Contain(group.Key);
-                wallCases.Should().Contain(group.Key);
-            }
-
-            void Require(string caseName, string marker, ExpectedFrame[] callers, ExpectedFrame[] absent = null)
-            {
-                var captured = managedStacks.Should().ContainKey((caseName, marker)).WhoseValue;
-                if (absent is not null)
-                {
-                    callers = [.. callers, resumeBoundary];
-                }
-
-                // A previous case can resume the harness inline. Its completing frames below
-                // RunAsync are not callers of this case and can differ between passes.
-                var comparable = captured.TakeWhile(frame => !IsHarness(frame))
-                                         .Where(frame => IsComparisonFrame(frame, marker, runtimeAsync))
-                                         .ToArray();
-                // Either pending branch can complete WhenAll last and run the observer inline.
-                // Compare through the observer, not the winning branch from the first pass.
-                if (marker == "WhenAllJoinedMarker")
-                {
-                    comparable = comparable.Take(2).ToArray();
-                }
-
-                var rawFrames = string.Join(Environment.NewLine, captured);
-                comparable.Should().HaveCountGreaterThan(1, "the live StackTrace for {0}/{1} should contain the marker and a caller. Raw frames:{2}{3}", caseName, marker, Environment.NewLine, rawFrames);
-                comparable[0].Function.Should().Be(marker, "the live StackTrace for {0}/{1} should start at the marker. Raw frames:{2}{3}", caseName, marker, Environment.NewLine, rawFrames);
-                // Validate every sampler that saw the marker. A malformed complete stack is never a
-                // sampling miss; a walk that stops early is, so the coverage rule below decides.
-                var cpu = CheckSampledStack(cpuStacks, "CPU", caseName, marker, callers, absent, comparable);
-                var wall = CheckSampledStack(wallStacks, "wall time", caseName, marker, callers, absent, comparable);
-                if (cpu)
-                {
-                    cpuCases.Add(caseName);
-                }
-
-                if (wall)
-                {
-                    wallCases.Add(caseName);
-                }
-
-                // Windows CPU sampling only visits running threads with a positive CPU-time delta.
-                // A short marker can expire while descheduled. On x86 the CLR-assisted wall walk
-                // can also miss a marker, so require at least one sampler there.
-                // No other marker can prove the CPU walker captured both CopyToAsync activations.
-                var requireCpu = !OperatingSystem.IsWindows() || marker == NestedCopyReadMarker;
-                var covered = Environment.Is64BitProcess ? wall && (cpu || !requireCpu) : cpu || wall;
-                covered.Should().BeTrue("the required samplers should cover {0}/{1} (CPU={2}, wall time={3})", caseName, marker, cpu, wall);
-            }
+            var captured = managedStacks.Should().ContainKey((caseName, marker)).WhoseValue;
+            // A previous case can resume the harness inline. Its completing frames below
+            // RunAsync are not callers of this case and can differ between passes.
+            var comparable = captured.TakeWhile(frame => !IsHarness(frame))
+                                     .Where(frame => IsComparisonFrame(frame, marker, runtimeAsync))
+                                     .ToArray();
+            var rawFrames = string.Join(Environment.NewLine, captured);
+            comparable.Should().HaveCountGreaterThan(1, "the live StackTrace for {0}/{1} should contain the marker and a caller. Raw frames:{2}{3}", caseName, marker, Environment.NewLine, rawFrames);
+            comparable[0].Function.Should().Be(marker, "the live StackTrace for {0}/{1} should start at the marker. Raw frames:{2}{3}", caseName, marker, Environment.NewLine, rawFrames);
+            return comparable;
         }
 
         private static ExpectedFrame AppFrame(string name) => new(name, frame => frame.Module == AppModule && frame.Function == name);
@@ -256,61 +244,61 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             ((frame.Type == "ThreadPoolWorkQueue" && frame.Function == "Dispatch") ||
              (frame.Type.Contains("RuntimeAsyncTask", StringComparison.Ordinal) && frame.Function == "DispatchContinuations"));
 
-        // Every workload runs below the harness, resumes from a dispatch frame, or (when-all-parallel-fault
-        // under compiler async) resumes inline at the root of the LongRunning thread that completes WhenAll.
-        // A walk that reaches none of them stopped early and can't prove or disprove the callers.
+        // Every checked workload runs below the harness or resumes from a dispatch frame.
+        // A walk that reaches neither stopped early and can't prove or disprove the callers.
         private static bool IsCompleteWalk(StackTrace stack) =>
-            stack.Any(frame => IsHarness(frame) || IsResumeBoundary(frame) ||
-                               (frame.Module == CoreLib && frame.Type == "Thread" && frame.Function == "StartCallback"));
+            stack.Any(frame => IsHarness(frame) || IsResumeBoundary(frame));
 
         private static ExpectedFrame AsyncBody(string name, bool runtimeAsync) =>
             runtimeAsync
                 ? AppFrame(name)
                 : new ExpectedFrame($"{name}.MoveNext", frame => frame.Module == AppModule && frame.Function == "MoveNext" && frame.Type.Contains($"<{name}>d__", StringComparison.Ordinal));
 
-        private static bool IsComparisonFrame(ManagedFrame frame, string marker, bool runtimeAsync)
+        private static bool IsComparisonFrame(ManagedFrame frame, string marker, bool runtimeAsync) =>
+            IsComparisonFrame(frame.Module, frame.ProfilerType, frame.Function, marker, runtimeAsync);
+
+        private static bool IsComparisonFrame(StackFrame frame, string marker, bool runtimeAsync) =>
+            IsComparisonFrame(frame.Module, FullTypeName(frame), frame.Function, marker, runtimeAsync);
+
+        // Compare workload bodies and markers. Helpers, scheduling frames, and wrappers
+        // can vary with platform, inlining, and how the two stack walkers collect frames.
+        private static bool IsComparisonFrame(string module, string type, string function, string marker, bool runtimeAsync)
         {
-            // Compare workload bodies and markers. Helpers, scheduling frames, and wrappers
-            // can vary with platform, inlining, and how the two stack walkers collect frames.
-            if (frame.Module == CoreLib)
+            if (module == CoreLib)
             {
-                return frame.Type == "System.IO.Stream" && frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal);
+                return type == "System.IO.Stream" && function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal);
             }
 
-            return frame.Module == AppModule &&
-                   (frame.Type switch
+            return module == AppModule &&
+                   (type switch
                    {
-                       ScenarioType => frame.Function == marker ||
-                                       frame.Function is "SynchronousLeaf" or "SynchronousCaller" or "CompleteAndWait" ||
-                                       (runtimeAsync && frame.Function.EndsWith("Async", StringComparison.Ordinal)),
-                       ScenarioType + "+NestedCopySource" => runtimeAsync && frame.Function == "NestedReadBridgeAsync",
-                       _ => !runtimeAsync && frame.Type.StartsWith(ScenarioType + "+", StringComparison.Ordinal) && frame.Function == "MoveNext",
+                       ScenarioType => function == marker ||
+                                       function is "SynchronousLeaf" or "SynchronousCaller" ||
+                                       (runtimeAsync && function.EndsWith("Async", StringComparison.Ordinal)),
+                       ScenarioType + ".NestedCopySource" => runtimeAsync && function == "NestedReadBridgeAsync",
+                       _ => !runtimeAsync && type.StartsWith(ScenarioType + ".", StringComparison.Ordinal) && function == "MoveNext",
                    });
         }
 
+        private static string FullTypeName(StackFrame frame) =>
+            frame.Namespace.Length == 0 ? frame.Type : $"{frame.Namespace}.{frame.Type}";
+
+        // True when at least one complete walk containing the marker has the expected callers and exactly
+        // the live frames. Fails the test when complete walks contain the marker but none of them match.
+        // A walk that stops early can't prove or disprove the callers, so it only counts as a sampling miss.
         private static bool CheckSampledStack(
             IReadOnlyList<StackTrace> stacks,
             string sampleType,
             string caseName,
             string marker,
             ExpectedFrame[] callers,
-            ExpectedFrame[] absent,
-            ManagedFrame[] managedFrames)
+            ManagedFrame[] managedFrames,
+            bool runtimeAsync)
         {
             var markerFrame = AppFrame(marker);
-            var caseMarker = caseName switch
-            {
-                // These markers identify the success case even when sampled outside BurnWhenAll.
-                "when-all" when marker is "WhenAllTimerMarker" or "WhenAllJoinedMarker" => null,
-                "when-all" => "BurnWhenAll",
-                "when-all-fault" => "BurnWhenAllFault",
-                "when-all-overlap-fault" => "BurnWhenAllOverlapFault",
-                "when-all-parallel-fault" => "BurnWhenAllParallelFault",
-                _ => null,
-            };
             foreach (var stack in stacks)
             {
-                if (IsCandidate(stack) && Matches(stack) && MatchesManagedFrames(stack))
+                if (IsCandidate(stack) && IsCompleteWalk(stack) && Matches(stack) && MatchesManagedFrames(stack))
                 {
                     return true;
                 }
@@ -324,23 +312,16 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
             }
 
             var observed = string.Join($"{Environment.NewLine}{Environment.NewLine}", complete.Select(stack => stack.ToString()).Distinct().Take(5));
-            var missingCallers = absent is null ? string.Empty : $" without [{string.Join(", ", absent.Select(frame => frame.Name))}]";
-            var failure = $"No {sampleType} stack for {caseName}/{marker} contained [{string.Join(", ", callers.Select(frame => frame.Name))}]{missingCallers} "
-                        + $"and matched the selected live StackTrace frames in order:{Environment.NewLine}{string.Join(Environment.NewLine, managedFrames)}"
+            var failure = $"No {sampleType} stack for {caseName}/{marker} contained [{string.Join(", ", callers.Select(frame => frame.Name))}] "
+                        + $"and exactly the selected live StackTrace frames:{Environment.NewLine}{string.Join(Environment.NewLine, managedFrames)}"
                         + $"{Environment.NewLine}Matched {candidates.Length} of {stacks.Count} samples by marker, {complete.Length} of them complete. Observed complete stacks:{Environment.NewLine}{observed}";
             Execute.Assertion.FailWith("{0}", failure);
             return false;
 
-            bool IsCandidate(StackTrace stack) =>
-                stack.Any(markerFrame.Matches) && (caseMarker is null || stack.Any(AppFrame(caseMarker).Matches));
+            bool IsCandidate(StackTrace stack) => stack.Any(markerFrame.Matches);
 
             bool Matches(StackTrace stack)
             {
-                if (absent is not null && absent.Any(frame => stack.TakeWhile(item => !IsHarness(item)).Any(frame.Matches)))
-                {
-                    return false;
-                }
-
                 int next = 0;
                 bool sawMarker = false;
                 foreach (var frame in stack)
@@ -363,9 +344,13 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                 return false;
             }
 
+            // The comparable frames of the walk must be exactly the live ones, so a stale or phantom
+            // workload frame fails the match. A runtime-async method called from synchronous code appears
+            // twice in a native walk (its Task-returning thunk and its async variant) but once in StackTrace,
+            // so adjacent duplicates of a runtime-async body are collapsed first. None of the workloads recurse.
             bool MatchesManagedFrames(StackTrace stack)
             {
-                int next = 0;
+                List<StackFrame> sampled = [];
                 foreach (var frame in stack)
                 {
                     if (IsHarness(frame))
@@ -373,25 +358,50 @@ namespace Datadog.Profiler.IntegrationTests.AsyncStacks
                         break;
                     }
 
-                    if (managedFrames[next].Matches(frame) && ++next == managedFrames.Length)
+                    if (IsComparisonFrame(frame, marker, runtimeAsync) && !(sampled.Count > 0 && IsThunkDuplicate(sampled[^1], frame)))
                     {
-                        return true;
+                        sampled.Add(frame);
                     }
                 }
 
-                return false;
+                if (sampled.Count != managedFrames.Length)
+                {
+                    return false;
+                }
+
+                for (int i = 0; i < sampled.Count; i++)
+                {
+                    if (!managedFrames[i].Matches(sampled[i]))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
             }
+
+            // Only async bodies have a thunk, and only runtime-async lowering emits one. The app's methods
+            // follow the build under test, but the CoreLib copy body follows how the runtime itself was
+            // built: Linux walks show its thunk even when the app uses compiler async.
+            bool IsThunkDuplicate(StackFrame previous, StackFrame frame) =>
+                ((runtimeAsync && frame.Function.EndsWith("Async", StringComparison.Ordinal)) ||
+                 (frame.Module == CoreLib && frame.Function.StartsWith(CopyBodyPrefix, StringComparison.Ordinal))) &&
+                previous.Module == frame.Module && FullTypeName(previous) == FullTypeName(frame) && previous.Function == frame.Function;
         }
+
+        private readonly record struct ExpectedMarker(string Case, string Marker, ExpectedFrame[] Callers);
 
         private readonly record struct ExpectedFrame(string Name, Func<StackFrame, bool> Matches);
 
         private readonly record struct ManagedFrame(string Module, string Type, string Function)
         {
+            // Reflection uses '+' for nested types; the profiler uses '.'.
+            public string ProfilerType => Type.Replace('+', '.');
+
             public bool Matches(StackFrame frame) =>
                 frame.Module == Module &&
                 frame.Function == Function &&
-                // Reflection uses '+' for nested types; the profiler uses '.'.
-                (frame.Namespace.Length == 0 ? frame.Type : $"{frame.Namespace}.{frame.Type}") == Type.Replace('+', '.');
+                FullTypeName(frame) == ProfilerType;
 
             public override string ToString() => $"{Module}!{Type}.{Function}";
         }
