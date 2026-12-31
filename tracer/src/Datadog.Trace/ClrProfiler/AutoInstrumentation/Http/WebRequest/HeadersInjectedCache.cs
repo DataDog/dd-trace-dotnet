@@ -5,6 +5,10 @@
 
 #nullable enable
 
+#if NET6_0_OR_GREATER
+using System;
+using System.Threading;
+#endif
 using System.Net;
 using System.Runtime.CompilerServices;
 
@@ -28,4 +32,71 @@ internal static class HeadersInjectedCache
     {
         return Cache.TryGetValue(headers, out _);
     }
+
+#if NET6_0_OR_GREATER
+    public static bool HasUnbufferedRequest(WebHeaderCollection headers)
+    {
+        return Cache.TryGetValue(headers, out var value) && value is UnbufferedRequestState;
+    }
+
+    public static bool TrySetUnbufferedRequest(WebHeaderCollection headers, DateTimeOffset startTime, out UnbufferedRequestState? createdState)
+    {
+        if (Cache.TryGetValue(headers, out var existing) && existing is UnbufferedRequestState)
+        {
+            createdState = null;
+            return false;
+        }
+
+        var state = new UnbufferedRequestState(startTime);
+        Cache.AddOrUpdate(headers, state);
+        createdState = state;
+        return true;
+    }
+
+    public static bool TryTakeUnbufferedRequestStartTime(WebHeaderCollection headers, out DateTimeOffset startTime)
+    {
+        if (Cache.TryGetValue(headers, out var value)
+         && value is UnbufferedRequestState state
+         && state.TryConsume(out startTime))
+        {
+            return true;
+        }
+
+        startTime = default;
+        return false;
+    }
+
+    public static void ClearUnbufferedRequest(WebHeaderCollection headers, UnbufferedRequestState expectedState)
+    {
+        if (Cache.TryGetValue(headers, out var value) && ReferenceEquals(value, expectedState))
+        {
+            expectedState.TryConsume(out _);
+            Cache.AddOrUpdate(headers, InjectedValue);
+        }
+    }
+
+    internal sealed class UnbufferedRequestState
+    {
+        private int _consumed;
+
+        public UnbufferedRequestState(DateTimeOffset startTime)
+        {
+            StartTime = startTime;
+        }
+
+        private DateTimeOffset StartTime { get; }
+
+        public bool TryConsume(out DateTimeOffset startTime)
+        {
+            if (Interlocked.Exchange(ref _consumed, 1) == 0)
+            {
+                startTime = StartTime;
+                return true;
+            }
+
+            startTime = default;
+            return false;
+        }
+    }
+#endif
 }

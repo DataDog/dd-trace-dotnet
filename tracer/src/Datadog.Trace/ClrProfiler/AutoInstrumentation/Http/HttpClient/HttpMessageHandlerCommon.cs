@@ -5,12 +5,21 @@
 
 using System;
 using System.Linq;
+#if NET6_0_OR_GREATER
+using System.Net;
+#endif
+#if NETCOREAPP
+using System.Net.Http;
+#endif
 using System.Threading;
 using Datadog.Trace.AppSec.Rasp;
 using Datadog.Trace.ClrProfiler.CallTarget;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DataStreamsMonitoring;
 using Datadog.Trace.DataStreamsMonitoring.TransactionTracking;
+#if NET6_0_OR_GREATER
+using Datadog.Trace.DuckTyping;
+#endif
 using Datadog.Trace.OpenTelemetry;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Vendors.dnlib.DotNet;
@@ -19,6 +28,46 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
 {
     internal static class HttpMessageHandlerCommon
     {
+#if NET6_0_OR_GREATER
+        [ThreadStatic]
+        private static SuppressionScope _currentSuppressionScope;
+
+        internal static SuppressionScope PushSuppressionScope(HttpWebRequest request, object ownerState)
+        {
+            var scope = new SuppressionScope(request, ownerState, previous: _currentSuppressionScope);
+            _currentSuppressionScope = scope;
+            return scope;
+        }
+
+        internal static void PopSuppressionScope(SuppressionScope scope)
+        {
+            if (scope is null)
+            {
+                return;
+            }
+
+            if (ReferenceEquals(_currentSuppressionScope, scope))
+            {
+                _currentSuppressionScope = scope.Previous;
+                scope.Previous = null;
+                return;
+            }
+
+            var current = _currentSuppressionScope;
+            while (current is not null)
+            {
+                if (ReferenceEquals(current.Previous, scope))
+                {
+                    current.Previous = scope.Previous;
+                    scope.Previous = null;
+                    return;
+                }
+
+                current = current.Previous;
+            }
+        }
+#endif
+
 #if NETCOREAPP
         public static CallTargetState OnMethodBegin<TTarget, TRequest>(TTarget instance, TRequest request, CancellationToken cancellationToken, IntegrationId integrationId, IntegrationId? implementationIntegrationId)
 #else
@@ -27,7 +76,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
 #endif
         {
 #if NETCOREAPP
-            if (request is not System.Net.Http.HttpRequestMessage requestMessage)
+            if (request is not HttpRequestMessage requestMessage)
 #else
             if (requestMessage.Instance is null)
 #endif
@@ -38,7 +87,11 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
             var tracer = Tracer.Instance;
             var headers = requestMessage.Headers;
 
+#if NETCOREAPP
+            if (IsTracingEnabled(tracer, requestMessage, implementationIntegrationId))
+#else
             if (IsTracingEnabled(tracer, headers, implementationIntegrationId))
+#endif
             {
                 var scope = ScopeFactory.CreateOutboundHttpScope(
                     tracer,
@@ -118,7 +171,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
             try
             {
 #if NETCOREAPP
-                if (responseMessage is System.Net.Http.HttpResponseMessage response)
+                if (responseMessage is HttpResponseMessage response)
                 {
                     var statusCode = (int)response.StatusCode;
                     var protocolVersion = response.Version;
@@ -158,15 +211,26 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
         }
 
 #if NETCOREAPP
-        private static bool IsTracingEnabled(Tracer tracer, System.Net.Http.Headers.HttpRequestHeaders headers, IntegrationId? implementationIntegrationId)
+        private static bool IsTracingEnabled(Tracer tracer, HttpRequestMessage requestMessage, IntegrationId? implementationIntegrationId)
 #else
         private static bool IsTracingEnabled(Tracer tracer, IRequestHeaders headers, IntegrationId? implementationIntegrationId)
 #endif
         {
+#if NET6_0_OR_GREATER
+            if (_currentSuppressionScope is not null && TrySuppressCurrentRequest(requestMessage))
+            {
+                return false;
+            }
+#endif
+
             if (implementationIntegrationId != null && !tracer.CurrentTraceSettings.Settings.IsIntegrationEnabled(implementationIntegrationId.Value))
             {
                 return false;
             }
+
+#if NETCOREAPP
+            var headers = requestMessage.Headers;
+#endif
 
             if (headers.TryGetValues(HttpHeaderNames.TracingEnabled, out var headerValues))
             {
@@ -192,5 +256,61 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.HttpClient
 
             return true;
         }
+
+#if NET6_0_OR_GREATER
+        private static bool TrySuppressCurrentRequest(HttpRequestMessage requestMessage)
+        {
+            var scope = _currentSuppressionScope;
+            while (scope is not null)
+            {
+                if (scope.Matches(requestMessage))
+                {
+                    scope.WasSuppressed = true;
+                    return true;
+                }
+
+                scope = scope.Previous;
+            }
+
+            return false;
+        }
+
+        [DuckCopy]
+        internal struct HttpWebRequestSendMessageStruct
+        {
+            [DuckField(Name = "_sendRequestMessage")]
+            public HttpRequestMessage SendRequestMessage;
+        }
+
+        internal sealed class SuppressionScope
+        {
+            private readonly HttpWebRequest _request;
+
+            public SuppressionScope(HttpWebRequest request, object ownerState, SuppressionScope previous)
+            {
+                _request = request;
+                OwnerState = ownerState;
+                Previous = previous;
+            }
+
+            public object OwnerState { get; }
+
+            public SuppressionScope Previous { get; set; }
+
+            public bool WasSuppressed { get; set; }
+
+            public bool Matches(HttpRequestMessage requestMessage)
+            {
+                // Require exact object identity with HttpWebRequest._sendRequestMessage on .NET 9+,
+                // distinguishing this send from any unrelated same-thread HttpClient call regardless
+                // of propagation header configuration or copied headers.
+                return _request is not null
+                    && _request.TryDuckCast<HttpWebRequestSendMessageStruct>(out var sendMessage)
+                    && sendMessage.SendRequestMessage is not null
+                    && ReferenceEquals(requestMessage, sendMessage.SendRequestMessage);
+            }
+        }
+
+#endif
     }
 }
