@@ -210,20 +210,56 @@ namespace Datadog.Trace.Pdb
                 return cdiAsyncAndClosure;
             }
 
+            MethodDef? kickoffMethod = null;
             foreach (var methodCustomDebugInfo in method.CustomDebugInfos)
             {
                 if (methodCustomDebugInfo.Kind is PdbCustomDebugInfoKind.EditAndContinueLocalSlotMap)
                 {
                     cdiAsyncAndClosure.EncLambdaAndClosureMap = true;
                 }
-                else if (methodCustomDebugInfo.Kind is PdbCustomDebugInfoKind.AsyncMethod)
+                else if (methodCustomDebugInfo is PdbAsyncMethodCustomDebugInfo asyncMethod)
                 {
-                    cdiAsyncAndClosure.StateMachineHoistedLocal = true;
-                    cdiAsyncAndClosure.StateMachineKickoffMethodToken = ((PdbAsyncMethodCustomDebugInfo)methodCustomDebugInfo).KickoffMethod.MDToken.ToInt32();
+                    kickoffMethod = asyncMethod.KickoffMethod;
+                }
+                else if (methodCustomDebugInfo is PdbIteratorMethodCustomDebugInfo iteratorMethod)
+                {
+                    kickoffMethod = iteratorMethod.KickoffMethod;
                 }
             }
 
+            // dnlib creates the iterator CDI above only from portable PDBs. A Windows PDB links an iterator's
+            // MoveNext to its kickoff method only through a state machine type record on the kickoff method.
+            kickoffMethod ??= FindKickoffMethod(method);
+            if (kickoffMethod is not null)
+            {
+                cdiAsyncAndClosure.StateMachineHoistedLocal = true;
+                cdiAsyncAndClosure.StateMachineKickoffMethodToken = kickoffMethod.MDToken.ToInt32();
+            }
+
             return cdiAsyncAndClosure;
+
+            static MethodDef? FindKickoffMethod(MethodDef moveNext)
+            {
+                if (moveNext.Name != "MoveNext" || moveNext.DeclaringType is not { DeclaringType: { } enclosingType } stateMachineType)
+                {
+                    return null;
+                }
+
+                var candidates = enclosingType.Methods;
+                for (var i = 0; i < candidates.Count; i++)
+                {
+                    var customDebugInfos = candidates[i].CustomDebugInfos;
+                    for (var j = 0; j < customDebugInfos.Count; j++)
+                    {
+                        if (customDebugInfos[j] is PdbStateMachineTypeNameCustomDebugInfo { Type: { } type } && type == stateMachineType)
+                        {
+                            return candidates[i];
+                        }
+                    }
+                }
+
+                return null;
+            }
         }
 
         private int? GetContainingMethodTokenAndOffsetDnlib(string filePath, int line, int? column, out int? byteCodeOffset)
