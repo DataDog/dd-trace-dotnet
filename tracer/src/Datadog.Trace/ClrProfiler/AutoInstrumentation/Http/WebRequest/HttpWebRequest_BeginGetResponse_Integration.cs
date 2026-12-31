@@ -48,23 +48,14 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Http.WebRequest
                 // We may have already set headers
                 if (request.Headers.Get(HttpHeaderNames.TraceId) is null)
                 {
-                    var span = ScopeFactory.CreateInactiveOutboundHttpSpan(
-                        tracer,
-                        request.Method,
-                        request.RequestUri,
-                        WebRequestCommon.IntegrationId,
-                        out _,
-                        traceId: TraceId.Zero,
-                        spanId: 0,
-                        startTime: null,
-                        addToTraceContext: false);
+                    var reservedContext = ScopeFactory.CreateOutboundHttpContext(tracer, request.RequestUri, WebRequestCommon.IntegrationId);
 
                     // Add distributed tracing headers to the HTTP request.
                     // We don't want to set an active scope now, because it's possible that EndGetResponse will never be called.
                     // Instead, we generate a spancontext and inject it in the headers. EndGetResponse will fetch them and create an active scope with the right id.
                     // Additionally, add the request headers to a cache to indicate that distributed tracing headers were
                     // added by us, not the application
-                    var context = new PropagationContext(span?.Context, Baggage.Current);
+                    var context = new PropagationContext(reservedContext, Baggage.Current);
                     tracer.TracerManager.SpanContextPropagator.Inject(context, request.Headers.Wrap());
                     HeadersInjectedCache.SetInjectedHeaders(request.Headers);
                 }
