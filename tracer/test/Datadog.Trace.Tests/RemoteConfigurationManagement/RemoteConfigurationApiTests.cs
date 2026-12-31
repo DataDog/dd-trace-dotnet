@@ -11,7 +11,6 @@ using Datadog.Trace.RemoteConfigurationManagement;
 using Datadog.Trace.RemoteConfigurationManagement.Protocol;
 using Datadog.Trace.RemoteConfigurationManagement.Transport;
 using Datadog.Trace.TestHelpers.TransportHelpers;
-using Datadog.Trace.Tests.Agent;
 using Datadog.Trace.Util;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
 using FluentAssertions;
@@ -22,38 +21,10 @@ namespace Datadog.Trace.Tests.RemoteConfigurationManagement;
 public class RemoteConfigurationApiTests
 {
     [Fact]
-    public async Task WhenDiscoveryServiceDoesNotTriggerChange_GetConfigsReturnsNull()
+    public async Task GetConfigs_SendsJsonRequest()
     {
         var requestFactory = new TestRequestFactory();
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-
-        var result = await api.GetConfigs(GetRequest());
-
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task WhenDiscoveryServiceDoesNotIndicateRcmAvailable_GetConfigsReturnsNull()
-    {
-        var requestFactory = new TestRequestFactory();
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-
-        discoveryService.TriggerChange(configurationEndpoint: null);
-
-        var result = await api.GetConfigs(GetRequest());
-
-        result.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task WhenConfigEndpointAvailable_SendsRequestToGetConfig()
-    {
-        var requestFactory = new TestRequestFactory();
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-        discoveryService.TriggerChange();
+        var api = RemoteConfigurationApi.Create(requestFactory);
 
         var result = await api.GetConfigs(GetRequest());
 
@@ -79,9 +50,7 @@ public class RemoteConfigurationApiTests
     {
         var requestFactory = new TestRequestFactory(
             url => new TestApiRequest(url, statusCode: statusCode, responseContent: responseContent));
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-        discoveryService.TriggerChange();
+        var api = RemoteConfigurationApi.Create(requestFactory);
 
         var result = await api.GetConfigs(GetRequest());
 
@@ -96,9 +65,7 @@ public class RemoteConfigurationApiTests
     {
         var requestFactory = new TestRequestFactory(
             url => new TestApiRequest(url, statusCode: statusCode, responseContent: string.Empty));
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-        discoveryService.TriggerChange();
+        var api = RemoteConfigurationApi.Create(requestFactory);
 
         var result = await api.GetConfigs(GetRequest());
 
@@ -114,9 +81,7 @@ public class RemoteConfigurationApiTests
     {
         var requestFactory = new TestRequestFactory(
             url => new TestApiRequest(url, responseContent: responseContent));
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-        discoveryService.TriggerChange();
+        var api = RemoteConfigurationApi.Create(requestFactory);
 
         await api.Invoking(x => x.GetConfigs(GetRequest()))
                  .Should()
@@ -135,9 +100,7 @@ public class RemoteConfigurationApiTests
     {
         var requestFactory = new TestRequestFactory(
             url => new TestApiRequest(url, responseContent: responseContent));
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-        discoveryService.TriggerChange();
+        var api = RemoteConfigurationApi.Create(requestFactory);
 
         await api.Invoking(x => x.GetConfigs(GetRequest()))
                  .Should()
@@ -153,9 +116,7 @@ public class RemoteConfigurationApiTests
     {
         var requestFactory = new TestRequestFactory(
             url => new TestApiRequest(url, responseContent: responseContent));
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-        discoveryService.TriggerChange();
+        var api = RemoteConfigurationApi.Create(requestFactory);
 
         var result = await api.GetConfigs(GetRequest());
 
@@ -173,9 +134,7 @@ public class RemoteConfigurationApiTests
     {
         var requestFactory = new TestRequestFactory(
             url => new TestApiRequest(url, responseContent: responseContent));
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-        discoveryService.TriggerChange();
+        var api = RemoteConfigurationApi.Create(requestFactory);
 
         var result = await api.GetConfigs(GetRequest());
 
@@ -192,9 +151,7 @@ public class RemoteConfigurationApiTests
     {
         var requestFactory = new TestRequestFactory(
             url => new TestApiRequest(url, responseContent: responseContent));
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-        discoveryService.TriggerChange();
+        var api = RemoteConfigurationApi.Create(requestFactory);
 
         var result = await api.GetConfigs(GetRequest());
 
@@ -211,9 +168,7 @@ public class RemoteConfigurationApiTests
         var responseContent = RcmResponses.HugeConfig();
         var requestFactory = new TestRequestFactory(
             url => new TestApiRequest(url, responseContent: responseContent));
-        var discoveryService = new DiscoveryServiceMock();
-        var api = RemoteConfigurationApi.Create(requestFactory, discoveryService);
-        discoveryService.TriggerChange();
+        var api = RemoteConfigurationApi.Create(requestFactory);
 
         var result = await api.GetConfigs(GetRequest());
 
@@ -256,9 +211,7 @@ public class RemoteConfigurationApiTests
         };
 
         // make sure we test with something valid at least
-        var rcm = new RcmSubscriptionManager();
-        rcm.SetCapability(RcmCapabilitiesIndices.ApmTracingTracingEnabled, true);
-        var capabilities = rcm.GetCapabilities();
+        var capabilities = ManagedRemoteConfigClient.GetCapabilities(RcmCapabilitiesIndices.ApmTracingTracingEnabled);
 
         var client = new RcmClient(Guid.NewGuid().ToString(), state)
         {
