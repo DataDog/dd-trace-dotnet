@@ -18,6 +18,7 @@ using CodeGenerators;
 using GeneratePackageVersions;
 using Honeypot;
 using NuGet.Common;
+using NuGet.Frameworks;
 using NuGet.Packaging;
 using NuGet.Packaging.Core;
 using NuGet.Protocol.Core.Types;
@@ -28,7 +29,7 @@ namespace SupportedVersions;
 
 internal static class NuGetPackageInspector
 {
-    private static readonly ConcurrentDictionary<string, Task<NuGetVersion[]>> AvailableVersions = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Task<PackageRelease[]>> AvailableVersions = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Task<PackageContents>> PackageCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Task<Version[]>> AssemblyVersionCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -38,7 +39,8 @@ internal static class NuGetPackageInspector
     /// </summary>
     public static async Task<string?> GetSupportRange(string packageName, AssemblyRange definition)
     {
-        var versions = await AvailableVersions.GetOrAdd(packageName, LoadVersions);
+        var releases = await AvailableVersions.GetOrAdd(packageName, LoadVersions);
+        var versions = releases.Select(release => release.Version).ToArray();
         if (versions.Length == 0)
         {
             throw new InvalidOperationException($"No published releases found for {packageName}.");
@@ -124,6 +126,63 @@ internal static class NuGetPackageInspector
         }
     }
 
+    /// <summary>
+    /// Splits an assembly-derived package range at releases that are incompatible with the
+    /// target framework. Preserves the original bounds where compatible releases reach them.
+    /// </summary>
+    public static async Task<VersionRange[]> GetFrameworkRanges(
+        string packageName, VersionRange range, string targetFramework, IReadOnlyCollection<NuGetVersion> tested)
+    {
+        var framework = NuGetFramework.ParseFolder(targetFramework);
+        var available = await AvailableVersions.GetOrAdd(packageName, LoadVersions);
+        var releases = available.Where(release => range.Satisfies(release.Version))
+                                .Concat(tested.Select(version => new PackageRelease(version, [])))
+                                .DistinctBy(release => release.Version)
+                                .OrderBy(release => release.Version)
+                                .ToArray();
+        var compatible = new bool[releases.Length];
+        // Use the processor count to bound concurrent downloads and archive reads.
+        await Parallel.ForEachAsync(Enumerable.Range(0, releases.Length), async (index, _) =>
+        {
+            compatible[index] = await IsCompatible(releases[index]);
+        });
+
+        var result = new List<VersionRange>();
+        var first = Array.IndexOf(compatible, true);
+        while (first >= 0)
+        {
+            var next = Array.IndexOf(compatible, false, first);
+            result.Add(new VersionRange(
+                minVersion: first == 0 ? range.MinVersion : releases[first].Version,
+                includeMinVersion: first > 0 || range.IsMinInclusive,
+                maxVersion: next < 0 ? range.MaxVersion : releases[next].Version,
+                includeMaxVersion: next < 0 && range.IsMaxInclusive));
+            first = next < 0 ? -1 : Array.IndexOf(compatible, true, next);
+        }
+
+        return result.ToArray();
+
+        async Task<bool> IsCompatible(PackageRelease release)
+        {
+            // A CI-tested version may use fallback assets which regular framework
+            // matching would reject.
+            if (tested.Contains(release.Version) || HasCompatibleFramework(release.DependencyFrameworks))
+            {
+                return true;
+            }
+
+            // Registration metadata lists dependency groups. Packages may also
+            // have compatible assets for frameworks absent from those groups.
+            var key = $"{packageName}/{release.Version.ToNormalizedString()}";
+            var contents = await PackageCache.GetOrAdd(key, _ => ReadPackage(packageName, release.Version));
+            // Some packages leave the framework unspecified.
+            return contents.Frameworks.Length == 0 || HasCompatibleFramework(contents.Frameworks);
+        }
+
+        bool HasCompatibleFramework(NuGetFramework[] frameworks)
+            => frameworks.Any(candidate => DefaultCompatibilityProvider.Instance.IsCompatible(framework, candidate));
+    }
+
     private static async Task<Version[]> GetAssemblyVersions(string packageName, NuGetVersion version, string assemblyName, HashSet<string> visited)
     {
         var key = $"{packageName}/{version.ToNormalizedString()}";
@@ -200,7 +259,8 @@ internal static class NuGetPackageInspector
         stream.Position = 0;
         using var archive = new PackageArchiveReader(stream, leaveStreamOpen: true);
         var assemblies = new List<(string Name, Version Version)>();
-        foreach (var file in archive.GetFiles().Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && !f.StartsWith("ref/", StringComparison.OrdinalIgnoreCase)))
+        var assemblyFiles = archive.GetFiles().Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)).ToArray();
+        foreach (var file in assemblyFiles.Where(f => !f.StartsWith("ref/", StringComparison.OrdinalIgnoreCase)))
         {
             var name = Path.GetFileNameWithoutExtension(file);
             if (IntegrationMap.NugetPackages.ContainsKey(name))
@@ -217,18 +277,42 @@ internal static class NuGetPackageInspector
             }
         }
 
+        var dependencies = archive.GetPackageDependencies().ToArray();
+        var frameworks = archive.GetLibItems()
+                                .Where(group => group.Items.Any(file => file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)))
+                                .Select(group => group.TargetFramework)
+                                .Concat(assemblyFiles.Select(file => file.Split('/') is ["runtimes", _, "lib", var framework, ..]
+                                                                       ? NuGetFramework.ParseFolder(framework)
+                                                                       : NuGetFramework.UnsupportedFramework))
+                                .Where(framework => !framework.IsUnsupported)
+                                .Distinct()
+                                .ToArray();
+        if (frameworks.Length == 0)
+        {
+            // Meta-packages may contribute only dependencies for a framework.
+            frameworks = dependencies.Select(group => group.TargetFramework).Distinct().ToArray();
+        }
+
         return new PackageContents(
             assemblies.GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
                       .ToDictionary(g => g.Key, g => g.Select(a => a.Version).Distinct().ToArray(), StringComparer.OrdinalIgnoreCase),
-            archive.GetPackageDependencies().SelectMany(g => g.Packages).ToArray());
+            dependencies.SelectMany(g => g.Packages).ToArray(),
+            frameworks);
     }
 
-    private static async Task<NuGetVersion[]> LoadVersions(string package)
+    private static async Task<PackageRelease[]> LoadVersions(string package)
     {
         var metadata = await NuGetPackageHelper.GetPackageMetadatas(package);
-        return metadata.Where(p => p.Identity.HasVersion).Select(p => p.Identity.Version)
-                       .Distinct().OrderBy(v => v).ToArray();
+        return metadata.Where(p => p.Identity.HasVersion)
+                       .DistinctBy(p => p.Identity.Version)
+                       .OrderBy(p => p.Identity.Version)
+                       .Select(p => new PackageRelease(
+                           p.Identity.Version,
+                           p.DependencySets.Select(group => group.TargetFramework).Where(framework => !framework.IsUnsupported).ToArray()))
+                       .ToArray();
     }
 
-    private sealed record PackageContents(Dictionary<string, Version[]> Assemblies, PackageDependency[] Dependencies);
+    private sealed record PackageRelease(NuGetVersion Version, NuGetFramework[] DependencyFrameworks);
+
+    private sealed record PackageContents(Dictionary<string, Version[]> Assemblies, PackageDependency[] Dependencies, NuGetFramework[] Frameworks);
 }

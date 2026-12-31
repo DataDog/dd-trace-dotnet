@@ -25,6 +25,12 @@ release's assembly version tracks its package version. Otherwise the range ends 
 release, the highest bound the packages prove. Quartz has an open-ended listener range starting
 at the test matrix's `MinVersion`.
 
+For each tested runtime, the exporter narrows package ranges using NuGet target framework
+compatibility. It checks declared dependency frameworks and inspects package assets when
+the declarations do not establish a match. Unqualified dependency groups apply to any
+framework. Tested releases also count as compatible, since CI can exercise packages
+through framework fallback.
+
 The inventory reports runtime-provided assemblies, such as `System.Web` and `System.Net.Http`,
 under their assembly names. Their ranges use assembly versions and their `tested` package lists
 are empty. `testedRuntimes` lists the runtimes that provide the assembly and run the integration's
@@ -34,9 +40,9 @@ excludes IAST-only CallTargets and internal SDK hooks.
 Each library and integration has at most one `supportedRange` expression per runtime version.
 The generator merges overlapping intervals and intervals that meet at an endpoint included by at
 least one of them. For example, `[1.0.0,4.0.0)` and `[4.0.0,5.0.0)` become `[1.0.0,5.0.0)`.
-Disjoint intervals are joined with `||`. Runtime versions share a JSON row only when both the
-combined range and the full set of tested package versions match. The `testedRuntimes` map uses
-`.NET` and `.NET Framework` as runtime names.
+Disjoint intervals are joined with a comma, as required by the One Pipeline validator.
+Runtime versions share a JSON row only when both the combined range and the full set of tested
+package versions match. The `testedRuntimes` map uses `.NET` and `.NET Framework` as runtime names.
 
 ## Test evidence
 

@@ -90,22 +90,24 @@ internal static class SupportedVersionsGenerator
         AddTestClassCoverage(coverage, entries.Values, matrixIntegrations, evidence, samples);
         await coverage.ResolveDefaults();
 
-        var output = entries.Values.OrderBy(e => e.IntegrationName, StringComparer.Ordinal).ThenBy(e => e.LibraryName, StringComparer.Ordinal)
-                            .Select(e => new SupportedLibrary(
-                                e.LibraryName,
-                                e.IntegrationName,
-                                true,
-                                GetVersionGroups(e, coverage.Get(Key(e.LibraryName, e.IntegrationName)))))
-                            .Where(l => l.Versions.Count > 0)
-                            .ToArray();
-        if (output.Length == 0)
+        var output = new List<SupportedLibrary>();
+        foreach (var entry in entries.Values.OrderBy(e => e.IntegrationName, StringComparer.Ordinal).ThenBy(e => e.LibraryName, StringComparer.Ordinal))
+        {
+            var versions = await GetVersionGroups(entry, coverage.Get(Key(entry.LibraryName, entry.IntegrationName)));
+            if (versions.Count > 0)
+            {
+                output.Add(new SupportedLibrary(entry.LibraryName, entry.IntegrationName, true, versions));
+            }
+        }
+
+        if (output.Count == 0)
         {
             throw new InvalidOperationException("No library/integration pair has test evidence.");
         }
 
         var json = JsonSerializer.Serialize(output, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
         await File.WriteAllTextAsync(outputPath, json.Replace("\r\n", "\n") + "\n");
-        return output.Length;
+        return output.Count;
 
         void AddRange(string package, string integration, string range, Runtimes? runtimes)
             => entries.GetOrAdd(Key(package, integration), _ => new Library(package, integration, runtimes)).Ranges.Add(range);
@@ -232,29 +234,45 @@ internal static class SupportedVersionsGenerator
         }
     }
 
-    private static List<SupportedVersion> GetVersionGroups(Library entry, Dictionary<string, SortedSet<Version>> recorded)
+    private static async Task<List<SupportedVersion>> GetVersionGroups(Library entry, Dictionary<string, SortedSet<Version>> recorded)
     {
+        var isPackage = entry.Runtimes is null;
         var coverageByFramework = new Dictionary<string, (List<VersionRange> Ranges, SortedSet<Version> Tested)>();
         foreach (var rangeText in entry.Ranges)
         {
             var range = VersionRange.Parse(rangeText);
-            var tested = entry.Runtimes is null
-                             ? recorded.Select(f => KeyValuePair.Create(f.Key, new SortedSet<Version>(f.Value.Where(v => range.Satisfies(new NuGetVersion(v))))))
-                                       .Where(f => f.Value.Count > 0).ToArray()
-                             : recorded.ToArray();
-            if (tested.Length == 0)
+            var hasEvidence = false;
+            foreach (var (framework, recordedVersions) in recorded)
+            {
+                var tested = isPackage ? recordedVersions.Where(v => range.Satisfies(new NuGetVersion(v))).ToArray() : recordedVersions.ToArray();
+                if (isPackage && tested.Length == 0)
+                {
+                    continue;
+                }
+
+                var compatibleRanges = isPackage
+                                           ? await NuGetPackageInspector.GetFrameworkRanges(entry.LibraryName, range, framework, tested.Select(v => new NuGetVersion(v)).ToArray())
+                                           : new[] { range };
+                foreach (var compatibleRange in compatibleRanges)
+                {
+                    var versions = isPackage ? tested.Where(v => compatibleRange.Satisfies(new NuGetVersion(v))).ToArray() : tested;
+                    if (isPackage && versions.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    hasEvidence = true;
+                    var (supportedRanges, testedVersions) = coverageByFramework.GetOrAdd(framework, static _ => (new List<VersionRange>(), new SortedSet<Version>()));
+                    supportedRanges.Add(compatibleRange);
+                    testedVersions.UnionWith(versions);
+                }
+            }
+
+            if (!hasEvidence)
             {
                 // The one-pipeline contract requires tested runtimes for every range and
                 // cannot represent unknown coverage, so omit the range rather than invent evidence.
                 Logger.Information("Omitting {Library}/{Integration} {Range}: no test evidence", entry.LibraryName, entry.IntegrationName, rangeText);
-                continue;
-            }
-
-            foreach (var (framework, versions) in tested)
-            {
-                var (supportedRanges, testedVersions) = coverageByFramework.GetOrAdd(framework, static _ => (new List<VersionRange>(), new SortedSet<Version>()));
-                supportedRanges.Add(range);
-                testedVersions.UnionWith(versions);
             }
         }
 
@@ -297,7 +315,7 @@ internal static class SupportedVersionsGenerator
             }
         }
 
-        return string.Join(" || ", merged.Select(r => $"{(r.IsMinInclusive ? '[' : '(')}{r.MinVersion?.ToNormalizedString()},{r.MaxVersion?.ToNormalizedString()}{(r.IsMaxInclusive ? ']' : ')')}"));
+        return string.Join(",", merged.Select(r => $"{(r.IsMinInclusive ? '[' : '(')}{r.MinVersion?.ToNormalizedString()},{r.MaxVersion?.ToNormalizedString()}{(r.IsMaxInclusive ? ']' : ')')}"));
     }
 
     private static (string Package, string Integration) Key(string package, string integration) => (package.ToUpperInvariant(), integration);
