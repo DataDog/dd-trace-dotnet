@@ -56,7 +56,7 @@ internal partial class SecurityReporter
         {
             if (result.ShouldBlock)
             {
-                _appSecRequestContext.MarkBlocked();
+                _appSecRequestContext.MarkBlockAttempted();
             }
 
             TryReport(result, blocked, status);

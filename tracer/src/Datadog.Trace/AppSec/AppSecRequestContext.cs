@@ -226,16 +226,16 @@ internal partial class AppSecRequestContext
 
     private IContext? _context;
 
-    internal bool IsBlocked { get; private set; }
+    internal bool BlockAttempted { get; private set; }
 
     internal bool ExternalWafsRequestHeadersReported { get; private set; }
 
     internal static AppSecRequestContext CreateWithDisposedAdditiveContext()
         => new() { _isAdditiveContextDisposed = true };
 
-    internal void MarkBlocked()
+    internal void MarkBlockAttempted()
     {
-        IsBlocked = true;
+        BlockAttempted = true;
     }
 
     internal void MarkExternalWafsRequestHeadersReported()
