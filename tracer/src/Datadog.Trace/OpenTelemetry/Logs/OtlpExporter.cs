@@ -9,7 +9,6 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -44,11 +43,12 @@ internal sealed class OtlpExporter : IOtlpExporter
     private readonly IReadOnlyDictionary<string, string> _headers;
     private readonly int _timeoutMs;
     private readonly OtlpProtocol _protocol;
+    private readonly Uri _endpoint;
     private OtlpLogsSerializer.ResourceTags _resourceTags;
 
     public OtlpExporter(TracerSettings settings, ExporterSettings exporterSettings, HttpClient? httpClient = null)
     {
-        var endpoint = exporterSettings.OtlpLogsEndpoint;
+        var endpoint = _endpoint = exporterSettings.OtlpLogsEndpoint;
         // TODO: Move the logs headers and timeout to ExporterSettings, like the metrics ones
         _headers = settings.OtlpLogsHeaders;
         _timeoutMs = settings.OtlpLogsTimeoutMs;
@@ -62,13 +62,14 @@ internal sealed class OtlpExporter : IOtlpExporter
             }
         });
 
-        _httpClient = httpClient ?? CreateHttpClient(_timeoutMs, _headers);
+        _httpClient = httpClient ?? OtlpHttpTransport.CreateHttpClient(endpoint, TimeSpan.FromMilliseconds(_timeoutMs), _headers);
+        var requestEndpoint = OtlpHttpTransport.GetHttpClientRequestEndpoint(endpoint, _protocol, "/v1/logs");
 
         if (_protocol == OtlpProtocol.Grpc)
         {
             var opt = new OtlpExporterOptions
             {
-                Endpoint = endpoint,
+                Endpoint = requestEndpoint,
                 TimeoutMilliseconds = _timeoutMs,
                 Protocol = (OtlpExportProtocol)_protocol,
                 AppendSignalPathToEndpoint = true
@@ -86,7 +87,7 @@ internal sealed class OtlpExporter : IOtlpExporter
         {
             var opt = new OtlpExporterOptions
             {
-                Endpoint = endpoint,
+                Endpoint = requestEndpoint,
                 TimeoutMilliseconds = _timeoutMs,
                 Protocol = (OtlpExportProtocol)_protocol,
                 AppendSignalPathToEndpoint = false // HTTP endpoint already includes /v1/logs
@@ -158,35 +159,6 @@ internal sealed class OtlpExporter : IOtlpExporter
         }
     }
 
-    internal static HttpClient CreateHttpClient(int timeoutMs, IReadOnlyDictionary<string, string> headers)
-    {
-#if NET6_0_OR_GREATER
-        var tcpHandler = new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-        };
-
-        var httpClient = new HttpClient(tcpHandler)
-        {
-            Timeout = TimeSpan.FromMilliseconds(timeoutMs),
-        };
-#else
-        var httpClient = new HttpClient
-        {
-            Timeout = TimeSpan.FromMilliseconds(timeoutMs),
-        };
-#endif
-
-        foreach (var header in headers)
-        {
-            httpClient.DefaultRequestHeaders.Add(header.Key, header.Value);
-        }
-
-        httpClient.DefaultRequestHeaders.Add(HttpHeaderNames.TracingEnabled, "false");
-
-        return httpClient;
-    }
-
     private async Task<bool> SendOtlpRequest(IReadOnlyList<LogPoint> logs)
     {
         // For gRPC, reserve 5 bytes at the start for the frame header (added later).
@@ -255,6 +227,7 @@ internal sealed class OtlpExporter : IOtlpExporter
                 contentLength,
                 deadline);
 
+            OtlpHttpTransport.LogFailedHttpRequest(resp, _endpoint);
             return Task.FromResult(resp is { Success: true });
         }
         catch (Exception ex)
@@ -285,6 +258,7 @@ internal sealed class OtlpExporter : IOtlpExporter
                 otlpPayload,
                 contentLength,
                 deadline);
+            OtlpHttpTransport.LogFailedHttpRequest(resp, _endpoint);
             return Task.FromResult(resp is { Success: true });
         }
         catch (Exception ex)

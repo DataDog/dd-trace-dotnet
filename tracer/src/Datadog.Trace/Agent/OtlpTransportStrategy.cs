@@ -12,14 +12,13 @@ using Datadog.Trace.Agent.Transports;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.HttpOverStreams;
 using Datadog.Trace.Logging;
-using Datadog.Trace.Util;
+using Datadog.Trace.OpenTelemetry;
 
 namespace Datadog.Trace.Agent;
 
 internal static class OtlpTransportStrategy
 {
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor(typeof(OtlpTransportStrategy));
-    private static readonly Uri Localhost = new Uri("http://localhost");
 
     public static IApiRequestFactory GetTraces(ExporterSettings settings)
     {
@@ -42,14 +41,10 @@ internal static class OtlpTransportStrategy
     {
         var httpHeaderHelper = new OtlpHeaderHelper(signalHeaders);
 
-        if (signalEndpoint.OriginalString.StartsWith(ExporterSettings.UnixDomainSocketPrefix, StringComparison.OrdinalIgnoreCase))
+        if (OtlpHttpTransport.IsUnixDomainSocket(signalEndpoint))
         {
-            var socketPath = signalEndpoint.PathAndQuery;
-            var endpointPath = protocol switch
-            {
-                OtlpProtocol.HttpProtobuf or OtlpProtocol.HttpJson => UriHelpers.Combine(Localhost, signalPath),
-                _ => Localhost,
-            };
+            var socketPath = OtlpHttpTransport.GetUnixDomainSocketPath(signalEndpoint);
+            var endpointPath = OtlpHttpTransport.GetRequestEndpoint(signalEndpoint, protocol, signalPath);
 
 #if NET5_0_OR_GREATER
             Log.Information<string, string>("Using " + nameof(SocketHandlerRequestFactory) + " for {ProductName} transport, with Unix Domain Sockets path {Path}.", productName, socketPath);
