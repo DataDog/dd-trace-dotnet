@@ -70,6 +70,7 @@ class RawSampleTransformer;
 class RuntimeIdStore;
 class CpuSampleProvider;
 class ManagedCodeCache;
+class ManagedFrameRepository;
 class NetworkProvider;
 class IUnwinder;
 class UnwindingRecorderFactory;
@@ -271,6 +272,12 @@ private :
     mutable std::shared_mutex _engineLifetimeMutex;
     bool _isServicesShutdown = false;
 
+    // Destruction order: consumers, frame store, managed text, then the filenames it borrows.
+    std::unique_ptr<IDebugInfoStore> _pDebugInfoStore = nullptr;
+    std::unique_ptr<ManagedCodeCache> _managedCodeCache = nullptr;
+    std::unique_ptr<ManagedFrameRepository> _managedFrames = nullptr;
+    std::unique_ptr<IFrameStore> _pFrameStore = nullptr;
+
     // The pointer here are observable pointer which means that they are used only to access the data.
     // Their lifetime is managed by the _services vector.
     IThreadsCpuManager* _pThreadsCpuManager = nullptr;
@@ -316,14 +323,12 @@ private :
     std::shared_ptr<IConfiguration> _pConfiguration = nullptr;
     bool _IsManagedConfigurationSet = false; // profiler can't start before this becomes true
     std::unique_ptr<IAppDomainStore> _pAppDomainStore = nullptr;
-    std::unique_ptr<IFrameStore> _pFrameStore = nullptr;
     // shared by the components that need to resolve types defined in the core library
     std::unique_ptr<CoreLibModuleProvider> _pCoreLibModuleProvider = nullptr;
     std::unique_ptr<IRuntimeInfo> _pRuntimeInfo = nullptr;
     bool _isFrameworkVersionKnown = false;
     std::unique_ptr<IEnabledProfilers> _pEnabledProfilers = nullptr;
     std::unique_ptr<IAllocationsRecorder> _pAllocationsRecorder = nullptr;
-    std::unique_ptr<IDebugInfoStore> _pDebugInfoStore = nullptr;
 
     MetricsRegistry _metricsRegistry;
     std::shared_ptr<ProxyMetric> _managedThreadsMetric;
@@ -340,8 +345,6 @@ private :
 
     std::unique_ptr<ISsiManager> _pSsiManager = nullptr;
     std::unique_ptr<RawSampleTransformer> _rawSampleTransformer;
-
-    std::unique_ptr<ManagedCodeCache> _managedCodeCache = nullptr;
 
 private:
     static void ConfigureDebugLog();

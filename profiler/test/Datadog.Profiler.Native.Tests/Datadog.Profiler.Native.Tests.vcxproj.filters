@@ -261,6 +261,9 @@
     <ClInclude Include="FrameStoreHelper.h">
       <Filter>Helpers</Filter>
     </ClInclude>
+    <ClInclude Include="MockMetadataImport.h">
+      <Filter>Helpers</Filter>
+    </ClInclude>
     <ClInclude Include="AppDomainStoreHelper.h">
       <Filter>Helpers</Filter>
     </ClInclude>
