@@ -39,6 +39,13 @@ internal static partial class ConfigurationKeys
         public const string OtelSemanticsEnabled = "DD_TRACE_OTEL_SEMANTICS_ENABLED";
 
         /// <summary>
+        /// Configuration key for the delay between two consecutive OTLP logs exports, in milliseconds.
+        /// Must be positive; <c>0</c> is not supported. Default value is <c>1000</c>ms.
+        /// Ignored when <see cref="ConfigurationKeys.DirectLogSubmission.BatchPeriodSeconds"/> is set.
+        /// </summary>
+        public const string BlrpScheduleDelayMs = "OTEL_BLRP_SCHEDULE_DELAY";
+
+        /// <summary>
         /// Configuration key to set the OTLP endpoint URL (fallback for metrics-specific endpoint).
         /// Used when <see cref="ExporterOtlpMetricsEndpoint"/> is not set.
         /// Expects values like `unix:///path/to/socket.sock` for UDS, `\\.\pipename\` for Windows Named Pipes.
