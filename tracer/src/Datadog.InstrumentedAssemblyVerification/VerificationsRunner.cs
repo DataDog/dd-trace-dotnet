@@ -63,6 +63,7 @@ namespace Datadog.InstrumentedAssemblyVerification
                                                 new PrepareMethodVerification(_instrumentedModulePath, _methods, logger)));
                             break;
                         case Verification.PEVerify:
+                            // PEVerify checks every method of the module and reports errors our ILVerify run excludes (e.g. StackByRef)
                             if (AssemblyUtils.IsCoreClr())
                             {
                                 logger.Info(nameof(PeVerifyVerification) + ": verify .NET Framework assembly only");
@@ -73,14 +74,9 @@ namespace Datadog.InstrumentedAssemblyVerification
                                                 new PeVerifyVerification(_instrumentedModulePath, logger)));
                             break;
                         case Verification.ILVerify:
-                            if (!AssemblyUtils.IsCoreClr())
-                            {
-                                logger.Warn(nameof(ILVerifyVerification) + ": We can verify .NET Framework assembly but we must run from a .netcore app");
-                                break;
-                            }
                             errors.AddRange(VerifyOriginalAndInstrumentedAndReturnDiff(
-                                                new ILVerifyVerification(_originalModulePath, _methods, logger),
-                                                new ILVerifyVerification(_instrumentedModulePath, _methods, logger)));
+                                                new ILVerifyVerification(_originalModulePath, _originalModulePath, _methods, logger),
+                                                new ILVerifyVerification(_instrumentedModulePath, _originalModulePath, _methods, logger)));
                             break;
                         default:
                             throw new ArgumentOutOfRangeException();

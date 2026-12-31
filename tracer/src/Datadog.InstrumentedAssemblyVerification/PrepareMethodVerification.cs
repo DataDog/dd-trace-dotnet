@@ -25,9 +25,13 @@ namespace Datadog.InstrumentedAssemblyVerification
         private readonly List<Type> _exceptionsToConsider;
         private readonly List<string> _referencesLocations;
         private readonly List<string> _gacPaths;
-        private bool _isNetCore;
         private readonly List<string> _errors;
         private readonly List<(string type, string method)> _methods;
+
+        /// <summary>
+        /// Whether the verified assembly doesn't target .NET Framework, which picks the NuGet lib folder its missing references load from
+        /// </summary>
+        internal bool IsNetCore { get; private set; }
 
         /// <summary>
         /// Run <see cref="RuntimeHelpers.PrepareMethod(System.RuntimeMethodHandle)"/> on each method in the assembly, thus forcing the .NET JIT to compile the method
@@ -76,7 +80,7 @@ namespace Datadog.InstrumentedAssemblyVerification
                 _logger.Debug($"{nameof(PrepareMethodVerification)} Note that {nameof(PrepareMethodVerification)} wouldn't work in the case of R2R module");
 
                 asm = AssemblyUtils.LoadAssemblyFromAndLogFailure(_assemblyLocation, _logger);
-                _isNetCore = AssemblyUtils.IsNetFramework(asm);
+                IsNetCore = !AssemblyUtils.IsNetFramework(asm);
                 AppDomain.CurrentDomain.AssemblyResolve += CurrentDomain_AssemblyResolve;
 
 
@@ -84,7 +88,8 @@ namespace Datadog.InstrumentedAssemblyVerification
                 {
                     try
                     {
-                        var existingType = asm.GetType(type);
+                        // dnlib separates nested types with '/', reflection with '+'
+                        var existingType = asm.GetType(type.Replace('/', '+'));
                         if (existingType == null)
                         {
                             _logger.Warn($"{nameof(PrepareMethodVerification)} Type {type} not found in assembly {asm.FullName}");
@@ -356,7 +361,7 @@ namespace Datadog.InstrumentedAssemblyVerification
                 return gacAssembly;
             }
 
-            var nugetAssembly = AssemblyUtils.GetAssemblyFromNugetFolder(assemblyName.Name, assemblyName.Version, _isNetCore);
+            var nugetAssembly = AssemblyUtils.GetAssemblyFromNugetFolder(assemblyName.Name, assemblyName.Version, IsNetCore);
             if (nugetAssembly != null)
             {
                 return nugetAssembly;

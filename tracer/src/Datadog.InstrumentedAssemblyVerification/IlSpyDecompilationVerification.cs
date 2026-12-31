@@ -25,6 +25,8 @@ namespace Datadog.InstrumentedAssemblyVerification
             // It can be an issue but so far we have only encountered this in false alarm so we don't want to fail on this error
             // for example, when calling void __DDVoidMethodType__::__ddvoidmethodcall__ from ctor
             (": Stack underflow*/", null),
+            // Our instrumentation loads the method's token, which has no C# equivalent
+            ("OpCode not supported: LdMemberToken", null),
             // Specific for Serilog tests, there is no reason for this error there.
             ("Expected O, but got I4", "Serilog.LoggerConfiguration::CreateLogger()")
         };
