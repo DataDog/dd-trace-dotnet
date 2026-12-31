@@ -9,5 +9,5 @@ category:
 - messaging.consumer
 - messaging.producer
 systems:
-- servicebus
+- azure.servicebus
 creation_date: '2023-09-12'

@@ -6,7 +6,7 @@ description: Instruments AWS SDK calls that start asynchronous and synchronous A
 packages:
 - name: AWSSDK.StepFunctions
 category:
-- messaging.producer
+- workflow.durable_execution
 systems:
 - aws.step_functions
 creation_date: '2025-02-12'
