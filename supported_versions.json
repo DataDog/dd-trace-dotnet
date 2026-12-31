@@ -1,0 +1,2451 @@
+[
+  {
+    "libraryName": "System.Data.Common",
+    "integrationName": "AdoNet",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Aerospike.Client",
+    "integrationName": "Aerospike",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,6.0.0)",
+        "tested": [
+          "4.0.3",
+          "4.3.1",
+          "5.4.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.0.0,8.1.0)",
+        "tested": [
+          "4.0.3",
+          "4.3.1",
+          "5.4.1",
+          "7.4.0",
+          "8.0.2"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.0.0,9.0.0)",
+        "tested": [
+          "4.0.3",
+          "4.3.1",
+          "5.4.1",
+          "7.4.0",
+          "8.5.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Runtime.Serialization",
+    "integrationName": "AspNet",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,5.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Web",
+    "integrationName": "AspNet",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,5.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.AspNetCore.Authentication.Abstractions",
+    "integrationName": "AspNetCore",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.AspNetCore.Http",
+    "integrationName": "AspNetCore",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.AspNetCore.Http.Abstractions",
+    "integrationName": "AspNetCore",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.2.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.AspNetCore.Identity",
+    "integrationName": "AspNetCore",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.AspNetCore.Mvc.Core",
+    "integrationName": "AspNetCore",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.AspNetCore.Server.IIS",
+    "integrationName": "AspNetCore",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.AspNetCore.Server.Kestrel.Core",
+    "integrationName": "AspNetCore",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.AspNetCore.StaticFiles",
+    "integrationName": "AspNetCore",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.Extensions.Identity.Core",
+    "integrationName": "AspNetCore",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.AspNet.Mvc",
+    "integrationName": "AspNetMvc",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.20505,6.0.0)",
+        "tested": [
+          "4.0.40804.0",
+          "5.2.7"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.AspNet.WebApi.Core",
+    "integrationName": "AspNetWebApi2",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[5.1.0,6.0.0)",
+        "tested": [
+          "5.1.2",
+          "5.2.9"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "AWSSDK.DynamoDBv2",
+    "integrationName": "AwsDynamoDb",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.1.0,5.0.0)",
+        "tested": [
+          "3.3.106.47",
+          "3.7.513.4",
+          "4.1.0.7"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "AWSSDK.EventBridge",
+    "integrationName": "AwsEventBridge",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.3.100,5.0.0)",
+        "tested": [
+          "3.3.102.16",
+          "3.5.6.5",
+          "3.7.502.62",
+          "4.1.0.6"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "AWSSDK.Kinesis",
+    "integrationName": "AwsKinesis",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.1.0,5.0.0)",
+        "tested": [
+          "3.3.101.1",
+          "3.7.506.21",
+          "4.1.1.4"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Amazon.Lambda.RuntimeSupport",
+    "integrationName": "AwsLambda",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.4.0,2.0.0)",
+        "tested": [
+          "1.14.3"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.4.0,3.0.0)",
+        "tested": [
+          "2.1.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "AWSSDK.S3",
+    "integrationName": "AwsS3",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.3.0,5.0.0)",
+        "tested": [
+          "3.3.113.2",
+          "3.5.10.2",
+          "3.7.511.8",
+          "4.1.4.3"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "AWSSDK.SimpleNotificationService",
+    "integrationName": "AwsSns",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.1.0,5.0.0)",
+        "tested": [
+          "3.3.102.17",
+          "3.7.502.61",
+          "4.1.0.6"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "AWSSDK.SQS",
+    "integrationName": "AwsSqs",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.1.0,5.0.0)",
+        "tested": [
+          "3.3.103.26",
+          "3.7.502.57",
+          "4.1.0.6"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "AWSSDK.StepFunctions",
+    "integrationName": "AwsStepFunctions",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.3.0,5.0.0)",
+        "tested": [
+          "3.3.104.87",
+          "3.5.3.37",
+          "3.7.502.50",
+          "4.1.0.6"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Azure.Messaging.EventGrid",
+    "integrationName": "AzureEventGrid",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,6.0.0)",
+        "tested": [
+          "4.0.0",
+          "5.0.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Azure.Messaging.EventGrid.Namespaces",
+    "integrationName": "AzureEventGrid",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.0.0,2.0.0)",
+        "tested": [
+          "1.0.0",
+          "1.1.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Azure.Messaging.EventHubs",
+    "integrationName": "AzureEventHubs",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[5.9.2,6.0.0)",
+        "tested": [
+          "5.11.6",
+          "5.12.2"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.Azure.Functions.Worker.Extensions.DurableTask",
+    "integrationName": "AzureFunctions",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.1.0,2.0.0)",
+        "tested": [
+          "1.1.0",
+          "1.23.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Azure.Messaging.ServiceBus",
+    "integrationName": "AzureServiceBus",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[7.14.0,8.0.0)",
+        "tested": [
+          "7.18.4",
+          "7.21.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.Azure.Cosmos",
+    "integrationName": "CosmosDb",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.6.0,4.0.0)",
+        "tested": [
+          "3.12.0",
+          "3.28.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[3.6.0,4.0.0)",
+        "tested": [
+          "3.12.0",
+          "3.65.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "CouchbaseNetClient",
+    "integrationName": "Couchbase",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.2.8,4.0.0)",
+        "tested": [
+          "2.4.8",
+          "2.7.27",
+          "3.0.7",
+          "3.1.1",
+          "3.1.2",
+          "3.1.3",
+          "3.1.7",
+          "3.10.2"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.2.8,4.0.0)",
+        "tested": [
+          "2.4.8",
+          "2.7.27",
+          "3.0.7",
+          "3.1.1",
+          "3.1.2",
+          "3.1.3",
+          "3.1.7",
+          "3.2.5"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "coverlet.collector",
+    "integrationName": "DotnetTest",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.0.0,11.0.0)",
+        "tested": [
+          "3.2.0",
+          "6.0.4",
+          "8.0.1",
+          "10.1.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Elasticsearch.Net",
+    "integrationName": "ElasticsearchNet",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[5.0.0,8.0.0)",
+        "tested": [
+          "5.3.1",
+          "5.5.0",
+          "5.6.6",
+          "6.0.2",
+          "6.8.11",
+          "7.0.1",
+          "7.8.2",
+          "7.17.5"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "GraphQL",
+    "integrationName": "GraphQL",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.3.0,5.0.0)",
+        "tested": [
+          "2.3.0",
+          "3.3.2"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0"
+          ],
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.3.0,9.0.0)",
+        "tested": [
+          "2.3.0",
+          "3.3.2",
+          "4.1.0",
+          "4.3.0",
+          "4.8.0",
+          "5.2.0",
+          "5.4.0",
+          "7.9.0",
+          "8.2.1",
+          "8.8.5"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Grpc",
+    "integrationName": "Grpc",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.23.0,3.0.0)",
+        "tested": [
+          "2.29.0",
+          "2.30.0",
+          "2.45.0",
+          "2.46.6"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.23.0,3.0.0)",
+        "tested": [
+          "2.45.0"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Grpc.AspNetCore",
+    "integrationName": "Grpc",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.23.0,2.57.0)",
+        "tested": [
+          "2.29.0",
+          "2.30.0",
+          "2.43.0",
+          "2.56.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.23.0,2.76.0)",
+        "tested": [
+          "2.29.0",
+          "2.30.0",
+          "2.43.0",
+          "2.71.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.23.0,3.0.0)",
+        "tested": [
+          "2.29.0",
+          "2.30.0",
+          "2.43.0",
+          "2.85.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Hangfire.Core",
+    "integrationName": "Hangfire",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.7.0,2.0.0)",
+        "tested": [
+          "1.7.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ],
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "HotChocolate.AspNetCore",
+    "integrationName": "HotChocolate",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[11.0.0,12.15.3),[12.15.4,12.22.0)",
+        "tested": [
+          "11.3.8",
+          "12.18.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[11.0.0,15.0.0)",
+        "tested": [
+          "11.3.8",
+          "13.9.21",
+          "14.0.0",
+          "14.3.7"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[11.0.0,17.0.0)",
+        "tested": [
+          "11.3.8",
+          "13.9.21",
+          "14.3.7",
+          "15.1.22",
+          "16.1.3",
+          "16.8.2"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Ocelot",
+    "integrationName": "HttpMessageHandler",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[23.0.0,24.0.0)",
+        "tested": [
+          "23.0.0",
+          "23.4.0",
+          "23.4.3"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[23.0.0,26.0.0)",
+        "tested": [
+          "23.0.0",
+          "23.4.3",
+          "24.0.1",
+          "24.1.0",
+          "25.0.3"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Net.Http",
+    "integrationName": "HttpMessageHandler",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ],
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Net.Http.WinHttpHandler",
+    "integrationName": "HttpMessageHandler",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,12.0.0)",
+        "tested": [
+          "5.0.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ],
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Yarp.ReverseProxy",
+    "integrationName": "HttpMessageHandler",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.1.0,2.0.0)",
+        "tested": [
+          "1.1.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.1.0,3.0.0)",
+        "tested": [
+          "1.1.0",
+          "2.3.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.Extensions.Telemetry",
+    "integrationName": "ILogger",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[8.0.0,12.0.0)",
+        "tested": [
+          "8.0.0"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[8.0.0,12.0.0)",
+        "tested": [
+          "8.0.0",
+          "8.10.0",
+          "9.10.0",
+          "10.11.1",
+          "11.1.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[8.0.0,9.0.0)",
+        "tested": [
+          "8.0.0",
+          "8.10.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Confluent.Kafka",
+    "integrationName": "Kafka",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.4.0,3.0.0)",
+        "tested": [
+          "1.4.4",
+          "1.9.3",
+          "2.16.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "log4net",
+    "integrationName": "Log4Net",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.2.10,4.0.0)",
+        "tested": [
+          "1.2.11"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.0.6,4.0.0)",
+        "tested": [
+          "2.0.17",
+          "3.5.0",
+          "3.6.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "MongoDB.Driver",
+    "integrationName": "MongoDb",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.1.0,4.0.0)",
+        "tested": [
+          "2.30.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.1.0,4.0.0)",
+        "tested": [
+          "2.30.0",
+          "3.4.3",
+          "3.14.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "MSTest.TestFramework",
+    "integrationName": "MsTestV2",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.1.11,4.0.0)",
+        "tested": [
+          "2.0.0",
+          "2.2.10",
+          "3.11.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.1.11,4.0.0)",
+        "tested": [
+          "2.0.0",
+          "2.2.10",
+          "3.7.3",
+          "3.8.3",
+          "3.11.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.1.11,5.0.0)",
+        "tested": [
+          "2.0.0",
+          "2.2.10",
+          "3.7.3",
+          "3.8.3",
+          "3.11.1",
+          "4.0.0",
+          "4.3.3",
+          "4.4.0",
+          "4.5.3"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.0.0,5.0.0)",
+        "tested": [
+          "4.0.0",
+          "4.4.0"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Messaging",
+    "integrationName": "Msmq",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,5.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "MySql.Data",
+    "integrationName": "MySql",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[6.7.9,6.8.3),[6.10.4,27.0.0)",
+        "tested": [
+          "6.7.9",
+          "6.10.9",
+          "8.0.32.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[6.7.9,6.8.3),[6.10.4,27.0.0)",
+        "tested": [
+          "6.7.9",
+          "6.10.9",
+          "8.4.0",
+          "9.7.0",
+          "26.10.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "MySqlConnector",
+    "integrationName": "MySql",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[0.61.0,4.0.0)",
+        "tested": [
+          "0.61.0",
+          "2.6.2",
+          "3.0.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "NLog",
+    "integrationName": "NLog",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.0.0.505,5.0.0)",
+        "tested": [
+          "2.1.0"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.5.0,7.0.0)",
+        "tested": [
+          "4.7.15",
+          "5.5.1",
+          "6.0.0",
+          "6.2.2"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "NUnit",
+    "integrationName": "NUnit",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.6.0,4.0.0)",
+        "tested": [
+          "3.6.1",
+          "3.10.1",
+          "3.14.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[3.6.0,5.0.0)",
+        "tested": [
+          "3.6.1",
+          "3.10.1",
+          "3.14.0",
+          "4.6.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[3.6.0,6.0.0)",
+        "tested": [
+          "3.6.1",
+          "3.10.1",
+          "3.14.0",
+          "4.6.1",
+          "5.0.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Npgsql",
+    "integrationName": "Npgsql",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,10.0.0)",
+        "tested": [
+          "4.1.14",
+          "6.0.13"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.0.0,11.0.0)",
+        "tested": [
+          "4.1.14",
+          "6.0.13",
+          "10.0.4"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.0.0,12.0.0)",
+        "tested": [
+          "4.1.14",
+          "6.0.13",
+          "10.0.4",
+          "11.0.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.0.0,9.0.0)",
+        "tested": [
+          "4.1.14"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.0.0,9.0.0)",
+        "tested": [
+          "4.1.14",
+          "6.0.13"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "OpenTelemetry.Api",
+    "integrationName": "OpenTelemetry",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.0.1,1.22.0]",
+        "tested": [
+          "1.0.1",
+          "1.3.2",
+          "1.5.1",
+          "1.13.1",
+          "1.20.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "9.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.0.1,1.22.0]",
+        "tested": [
+          "1.0.1",
+          "1.3.2",
+          "1.5.1",
+          "1.13.1",
+          "1.21.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.0.1,1.22.0]",
+        "tested": [
+          "1.13.1"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System",
+    "integrationName": "Process",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Diagnostics.Process",
+    "integrationName": "Process",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Google.Protobuf",
+    "integrationName": "Protobuf",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.0.0,4.0.0)",
+        "tested": [
+          "3.12.4",
+          "3.37.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Quartz",
+    "integrationName": "Quartz",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.1.0,)",
+        "tested": [
+          "3.15.0",
+          "3.22.13",
+          "4.9.2"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[3.1.0,4.0.0)",
+        "tested": [
+          "3.15.0"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[3.1.0,4.0.0)",
+        "tested": [
+          "3.15.0",
+          "3.22.13"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "RabbitMQ.Client",
+    "integrationName": "RabbitMQ",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.6.9,8.0.0)",
+        "tested": [
+          "3.6.9",
+          "4.1.3",
+          "5.2.0",
+          "6.8.1",
+          "7.3.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Runtime.Remoting",
+    "integrationName": "Remoting",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,5.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Selenium.WebDriver",
+    "integrationName": "Selenium",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[3.6.0,4.44.0)",
+        "tested": [
+          "4.0.1",
+          "4.10.0",
+          "4.15.0",
+          "4.20.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Serilog",
+    "integrationName": "Serilog",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.0.1,5.0.0)",
+        "tested": [
+          "1.4.16"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.0.0,5.0.0)",
+        "tested": [
+          "2.0.0",
+          "2.12.0",
+          "3.0.1",
+          "4.0.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.0.0,5.0.0)",
+        "tested": [
+          "2.0.0",
+          "2.12.0",
+          "3.1.1",
+          "4.0.0",
+          "4.4.2"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "ServiceStack.Redis",
+    "integrationName": "ServiceStackRedis",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.2,10.0.0)",
+        "tested": [
+          "6.1.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.0.2,10.0.0)",
+        "tested": [
+          "6.11.0",
+          "8.10.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.0.2,10.6.0]",
+        "tested": [
+          "6.11.0",
+          "8.10.0",
+          "10.6.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.Data.SqlClient",
+    "integrationName": "SqlClient",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.0.19239.1,6.0.0)",
+        "tested": [
+          "1.1.4",
+          "2.0.1",
+          "4.1.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.0.19239.1,9.0.0)",
+        "tested": [
+          "1.1.4",
+          "2.0.1",
+          "4.1.1",
+          "6.1.8",
+          "7.1.2"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.0.19239.1,9.0.0)",
+        "tested": [
+          "1.1.4",
+          "2.0.1",
+          "4.1.1",
+          "6.1.8",
+          "7.1.2",
+          "8.0.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.0.19239.1,9.0.0)",
+        "tested": [
+          "2.0.1"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Data",
+    "integrationName": "SqlClient",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,5.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Data.SqlClient",
+    "integrationName": "SqlClient",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.1.0,5.0.0)",
+        "tested": [
+          "4.1.0",
+          "4.5.3",
+          "4.7.0",
+          "4.8.6"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.1.0,5.0.0)",
+        "tested": [
+          "4.1.0",
+          "4.5.3",
+          "4.7.0",
+          "4.8.6",
+          "4.9.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[4.1.0,5.0.0)",
+        "tested": [
+          "4.7.0"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "Microsoft.Data.Sqlite",
+    "integrationName": "Sqlite",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.0.0,11.0.0)",
+        "tested": [
+          "2.3.0",
+          "5.0.2",
+          "5.0.17",
+          "8.0.34",
+          "9.0.23",
+          "10.0.16"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.0.0,11.0.0)",
+        "tested": [
+          "5.0.2"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.0.0,12.0.0)",
+        "tested": [
+          "2.3.0",
+          "5.0.2",
+          "5.0.17",
+          "8.0.34",
+          "9.0.23",
+          "10.0.16",
+          "11.0.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Data.SQLite",
+    "integrationName": "Sqlite",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.0.109.1,3.0.0)",
+        "tested": [
+          "1.0.117",
+          "2.0.4",
+          "2.0.5"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.0.66.1,3.0.0)",
+        "tested": [
+          "2.0.4"
+        ],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "StackExchange.Redis",
+    "integrationName": "StackExchangeRedis",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.1.605,4.0.0)",
+        "tested": [
+          "1.2.6",
+          "2.13.23",
+          "3.5.0"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.1.605,4.0.0)",
+        "tested": [
+          "1.2.6",
+          "2.6.122"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.ServiceModel",
+    "integrationName": "Wcf",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,5.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System",
+    "integrationName": "WebRequest",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,5.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET Framework": [
+            "4.8"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "System.Net.Requests",
+    "integrationName": "WebRequest",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[4.0.0,12.0.0)",
+        "tested": [],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0",
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "xunit",
+    "integrationName": "XUnit",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[2.2.0,3.0.0)",
+        "tested": [
+          "2.2.0",
+          "2.4.2"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "3.0",
+            "3.1",
+            "5.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[2.2.0,3.0.0)",
+        "tested": [
+          "2.2.0",
+          "2.4.2",
+          "2.9.3"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0",
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "libraryName": "xunit.v3",
+    "integrationName": "XUnit",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.0.0,5.0.0)",
+        "tested": [
+          "2.0.3",
+          "3.2.2",
+          "4.0.4"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0",
+            "11.0"
+          ]
+        }
+      }
+    ]
+  }
+]

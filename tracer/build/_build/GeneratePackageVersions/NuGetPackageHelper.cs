@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using NuGet.Common;
-using NuGet.Configuration;
+using NuGet.Protocol;
 using NuGet.Protocol.Core.Types;
 using NuGet.Versioning;
 
@@ -16,6 +16,8 @@ namespace GeneratePackageVersions
 {
     public class NuGetPackageHelper
     {
+        internal static SourceRepository PackageRepository { get; } = Repository.Factory.GetCoreV3("https://api.nuget.org/v3/index.json");
+
         /// <summary>
         /// Returns all available versions for a package with their publish dates, unfiltered by version range.
         /// Suitable for caching since the result is independent of any specific entry's version bounds.
@@ -71,16 +73,9 @@ namespace GeneratePackageVersions
 
         public static async Task<IEnumerable<IPackageSearchMetadata>> GetPackageMetadatas(string packageName)
         {
-            var packageSource = new PackageSource("https://api.nuget.org/v3/index.json");
+            var packageMetadataResource = await PackageRepository.GetResourceAsync<PackageMetadataResource>();
 
-            var providers = new List<Lazy<INuGetResourceProvider>>();
-            providers.AddRange(Repository.Provider.GetCoreV3()); // Add v3 API support
-            // providers.AddRange(Repository.Provider.GetCoreV2()); // Add v2 API support
-
-            var sourceRepository = new SourceRepository(packageSource, providers);
-            var packageMetadataResource = await sourceRepository.GetResourceAsync<PackageMetadataResource>();
-
-            var sourceCacheContext = new SourceCacheContext();
+            using var sourceCacheContext = new SourceCacheContext();
             var logger = new Logger();
 
             var searchMetadata = await packageMetadataResource.GetMetadataAsync(

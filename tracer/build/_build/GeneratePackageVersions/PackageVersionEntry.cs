@@ -4,7 +4,8 @@
 // </copyright>
 
 using System;
-using System.Collections.Generic;
+using System.IO;
+using Newtonsoft.Json;
 
 namespace GeneratePackageVersions
 {
@@ -42,6 +43,13 @@ namespace GeneratePackageVersions
         public string[] SpecificVersions { get; set; } = Array.Empty<string>();
 
         public PackageVersionConditionEntry[] VersionConditions { get; set; } = Array.Empty<PackageVersionConditionEntry>();
+
+        internal static PackageVersionEntry[] LoadDefinitions(string buildDirectory)
+        {
+            var path = Path.Combine(buildDirectory, "PackageVersionsGeneratorDefinitions.json");
+            return JsonConvert.DeserializeObject<PackageVersionEntry[]>(File.ReadAllText(path))
+                ?? throw new InvalidDataException($"No package version definitions found in {path}.");
+        }
 
         public record PackageVersionConditionEntry
         {

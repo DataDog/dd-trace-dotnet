@@ -1,0 +1,184 @@
+// <copyright file="InstrumentationSupport.cs" company="Datadog">
+// Unless explicitly stated otherwise all files in this repository are licensed under the Apache 2 License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
+// </copyright>
+
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using CodeGenerators;
+using Honeypot;
+
+namespace SupportedVersions;
+
+/// <summary>
+/// The CallTarget inventory, and the declarations that scope it for export.
+/// </summary>
+internal static class InstrumentationSupport
+{
+    public static List<AssemblyRange> LoadDefinitions(string buildDirectory)
+    {
+        var definitions = CallTargetInventory.LoadAssemblyRanges(
+            Path.Combine(buildDirectory, FileNames.DefinitionsJson),
+            includeCategory: category => category != InstrumentationCategory.Iast);
+        var result = new List<AssemblyRange>();
+        foreach (var group in definitions.GroupBy(d => (d.IntegrationName, d.AssemblyName)))
+        {
+            // Combine overlapping method definitions, keeping integration identities
+            // and gaps between assembly ranges.
+            var first = result.Count;
+            foreach (var definition in group.OrderBy(d => d.Minimum))
+            {
+                if (result.Count > first && definition.Minimum <= result[^1].Maximum)
+                {
+                    result[^1] = result[^1] with { Maximum = definition.Maximum > result[^1].Maximum ? definition.Maximum : result[^1].Maximum };
+                }
+                else
+                {
+                    result.Add(definition);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Gets why an integration is outside the inventory, or null when it's included.
+    /// </summary>
+    public static string? GetExclusionReason(string integration) => integration switch
+    {
+        "DatadogTraceManual" or "DatadogTraceVersionConflict" or "ServerlessCompat" or "TestPlatformAssemblyResolver" => "internal SDK hook",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Gets why a PackageVersionsGeneratorDefinitions.json matrix provides no coverage, or null
+    /// when it does.
+    /// </summary>
+    public static string? GetMatrixExclusionReason(string matrix) => matrix switch
+    {
+        "AwsSdk" => "Samples.AWS.DynamoDBv2 references AWSSDK.DynamoDBv2 at $(ApiVersion), not the queried AWSSDK.Core",
+        "OpenFeature" => "the matrix exercises the provider bridge, which the inventory excludes",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Gets the runtimes that define an assembly's instrumented types, or null when packages
+    /// provide the assembly. Runtime-provided assemblies are reported under their own name.
+    /// </summary>
+    public static Runtimes? GetRuntimeProvider(string assembly) => assembly switch
+    {
+        // On .NET these are facades, and the instrumented types live in other assemblies.
+        "System" or "System.Data" or "System.Runtime.Serialization" => Runtimes.NetFramework,
+        "System.Messaging" or "System.Runtime.Remoting" or "System.ServiceModel" or "System.Web" => Runtimes.NetFramework,
+        "System.Data.Common" or "System.Diagnostics.Process" or "System.Net.Requests" => Runtimes.Net,
+        "System.Net.Http" => Runtimes.NetFramework | Runtimes.Net,
+        // NuGet packages for ASP.NET Core 2.x, which also runs on .NET Framework, then the shared framework.
+        _ when IsAspNetCore(assembly) => Runtimes.NetFramework | Runtimes.Net,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Gets the test classes whose CI runs provide evidence for runtime-provided assemblies
+    /// or packages pinned by a sample.
+    /// The matrices for an integration count as evidence too.
+    /// </summary>
+    public static string[] GetTestClasses(string integration) => integration switch
+    {
+        "AdoNet" => ["FakeCommandTests"],
+        "AspNet" => ["AspNetMvc4Tests", "AspNetMvc5Tests", "AspNetWebApi2Tests", "AspNetWebFormsTests", "OwinIisWebApi2Tests"],
+        "AspNetCore" =>
+        [
+            "AspNetCoreMvc21Tests", "AspNetCoreMvc30Tests", "AspNetCoreMvc31Tests", "AspNetCoreMinimalApisTests",
+            "AspNetCoreIisMvc21Tests", "AspNetCoreIisMvc30Tests", "AspNetCoreIisMvc31Tests", "AspNetCoreIisMinimalApisTests",
+        ],
+        "AspNetMvc" => ["AspNetMvc4Tests", "AspNetMvc5Tests"],
+        "AspNetWebApi2" => ["AspNetWebApi2Tests", "OwinIisWebApi2Tests", "OwinWebApi2Tests"],
+        "AwsLambda" => ["AwsLambdaTests"],
+        "GraphQL" => ["GraphQL2Tests", "GraphQL3Tests"],
+        // Hangfire's tests don't consume its matrix, so they run the sample's default version.
+        "Hangfire" => ["HangfireTests"],
+        "HttpMessageHandler" => ["HttpMessageHandlerTests"],
+        "ILogger" => ["ILoggerTests"],
+        "Msmq" => ["MsmqTests"],
+        "Oracle" => ["OracleTests"],
+        "Process" => ["ProcessStartTests", "ProcessStartCommandsCollectionTests"],
+        "Remoting" => ["RemotingTests"],
+        "Wcf" => ["WcfTests"],
+        "WebRequest" => ["WebRequestTests", "WebRequest20Tests"],
+        _ => Array.Empty<string>(),
+    };
+
+    /// <summary>
+    /// Gets the sample to attribute to a test class when its constructor names a different project.
+    /// </summary>
+    public static string? GetSampleProjectOverride(string testClass) => testClass switch
+    {
+        // The Serverless CI job runs RuntimeSupport in a sidecar invoked by Samples.AWS.Lambda.
+        "AwsLambdaTests" => "Samples.Amazon.Lambda.RuntimeSupport",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Gets whether a package only works on Windows, so that only Windows test runs exercise it.
+    /// </summary>
+    public static bool IsWindowsOnly(string package) => package is "System.Net.Http.WinHttpHandler";
+
+    public static string[] GetPackages(string assembly)
+    {
+        if (!IntegrationMap.NugetPackages.TryGetValue(assembly, out var packages))
+        {
+            throw new InvalidOperationException($"{assembly}: missing assembly-to-package mapping in IntegrationMap.NugetPackages.");
+        }
+
+        // Local corrections for the export, without changing the package updater's shared map.
+        return assembly switch
+        {
+            "Datadog.FeatureFlags.OpenFeature" => Array.Empty<string>(),
+            "System.Web.Http" => ["Microsoft.AspNet.WebApi.Core"],
+            "Oracle.ManagedDataAccess" => packages.Append("Oracle.ManagedDataAccess.Core").Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            "Microsoft.VisualStudio.TestPlatform.TestFramework" => packages.Append("MSTest.TestFramework").Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            _ => packages,
+        };
+    }
+
+    public static string GetNonPackageReason(string assembly) => assembly switch
+    {
+        "Datadog.FeatureFlags.OpenFeature" => "internal SDK bridge",
+        "netstandard" => "type-forwarding facade",
+        "Oracle.DataAccess" => "externally installed Oracle client",
+        "Microsoft.Azure.WebJobs.Script.Grpc" or "Microsoft.Azure.WebJobs.Script.WebHost" => "Azure Functions host assembly",
+        "dotnet" or "vstest.console" or "vstest.console.arm64" or "Microsoft.VisualStudio.TraceDataCollector" or "Microsoft.TestPlatform.CrossPlatEngine" => "test/SDK host assembly",
+        _ => throw new InvalidOperationException($"{assembly}: empty NuGet mapping needs an explicit scope declaration in InstrumentationSupport."),
+    };
+
+    /// <summary>
+    /// Gets the runtime that a test target framework runs on, and its version.
+    /// </summary>
+    public static (Runtimes Runtime, Version Version) GetRuntime(string framework)
+    {
+        if (framework.StartsWith("net4", StringComparison.Ordinal) && framework.Skip(3).All(char.IsDigit))
+        {
+            return (Runtimes.NetFramework, Version.Parse(string.Join(".", framework.Skip(3))));
+        }
+
+        var suffix = framework.StartsWith("netcoreapp", StringComparison.Ordinal) ? framework.Substring(10)
+                   : framework.StartsWith("net", StringComparison.Ordinal) ? framework.Substring(3)
+                   : string.Empty;
+        return Version.TryParse(suffix, out var version) ? (Runtimes.Net, version) : throw new InvalidOperationException($"Unknown test target framework: {framework}.");
+    }
+
+    private static bool IsAspNetCore(string assembly)
+        => assembly.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal) || assembly == "Microsoft.Extensions.Identity.Core";
+
+    [Flags]
+    internal enum Runtimes
+    {
+        NetFramework = 1,
+        Net = 2,
+    }
+}

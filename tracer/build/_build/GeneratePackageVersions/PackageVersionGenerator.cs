@@ -8,7 +8,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using Newtonsoft.Json;
 using NuGet.Versioning;
 using Nuke.Common.IO;
 using Nuke.Common.ProjectModel;
@@ -19,7 +18,7 @@ namespace GeneratePackageVersions
     public class PackageVersionGenerator
     {
         private readonly Func<string, CooldownMode> _getCooldownMode;
-        private readonly AbsolutePath _definitionsFilePath;
+        private readonly PackageVersionEntry[] _definitions;
         private readonly PackageGroup _latestMinors;
         private readonly PackageGroup _latestMajors;
         private readonly PackageGroup _latestSpecific;
@@ -32,6 +31,9 @@ namespace GeneratePackageVersions
         /// and so the caller can look up publish dates when logging version bumps.
         /// </summary>
         public Dictionary<string, List<VersionWithDate>> QueriedVersions { get; } = new();
+
+        internal IReadOnlyDictionary<string, List<(TargetFramework Framework, IEnumerable<Version> Versions)>> PreviousLatestSpecificVersions
+            => _latestSpecific.FrozenVersions;
 
         /// <summary>
         /// Report of package versions bumped in this run and versions skipped by the cooldown filter.
@@ -49,24 +51,15 @@ namespace GeneratePackageVersions
             _cutoffDate = DateTimeOffset.UtcNow.AddDays(-cooldownDays);
             BumpReport = new PackageBumpReport(cooldownDays);
             var propsDirectory = tracerDirectory / "build";
-            _definitionsFilePath = tracerDirectory / "build" / "PackageVersionsGeneratorDefinitions.json";
             _latestMinors = new PackageGroup(propsDirectory, testProjectDirectory, "LatestMinors");
             _latestMajors = new PackageGroup(propsDirectory, testProjectDirectory, "LatestMajors");
             _latestSpecific = new PackageGroup(propsDirectory, testProjectDirectory, "LatestSpecific");
             _strategyGenerator = new XunitStrategyFileGenerator(testProjectDirectory / "PackageVersions.g.cs");
-
-            if (!File.Exists(_definitionsFilePath))
-            {
-                throw new Exception($"Definitions file {_definitionsFilePath} does not exist. Exiting.");
-            }
+            _definitions = PackageVersionEntry.LoadDefinitions(propsDirectory);
         }
 
-        public async Task<List<TestedPackage>> GenerateVersions(Solution solution)
-        {
-            var definitions = File.ReadAllText(_definitionsFilePath);
-            var entries = JsonConvert.DeserializeObject<PackageVersionEntry[]>(definitions);
-            return await RunFileGeneratorWithPackageEntries(entries, solution);
-        }
+        public Task<List<TestedPackage>> GenerateVersions(Solution solution)
+            => RunFileGeneratorWithPackageEntries(_definitions, solution);
 
         private async Task<List<TestedPackage>> RunFileGeneratorWithPackageEntries(IEnumerable<PackageVersionEntry> entries, Solution solution)
         {
@@ -483,7 +476,6 @@ namespace GeneratePackageVersions
         {
             private readonly MSBuildPropsFileGenerator _msBuildPropsFileGenerator;
             private readonly XUnitFileGenerator _xUnitFileGenerator;
-            private readonly Dictionary<string, List<(TargetFramework Framework, IEnumerable<Version> Versions)>> _frozenVersions;
 
             public PackageGroup(string propsDirectory, string testDirectoryPath, string postfix)
             {
@@ -495,14 +487,16 @@ namespace GeneratePackageVersions
                 _xUnitFileGenerator = new XUnitFileGenerator(xunitFilename, className);
 
                 // Load before Start() overwrites anything, so Freeze can recover the previous versions.
-                _frozenVersions = _xUnitFileGenerator.LoadExistingVersions();
+                FrozenVersions = _xUnitFileGenerator.LoadExistingVersions();
             }
+
+            public IReadOnlyDictionary<string, List<(TargetFramework Framework, IEnumerable<Version> Versions)>> FrozenVersions { get; }
 
             public bool TryGetFrozenVersions(
                 string integrationName,
                 out IEnumerable<(TargetFramework framework, IEnumerable<Version> versions)> versions)
             {
-                if (_frozenVersions.TryGetValue(integrationName, out var loaded))
+                if (FrozenVersions.TryGetValue(integrationName, out var loaded))
                 {
                     versions = loaded;
                     return true;

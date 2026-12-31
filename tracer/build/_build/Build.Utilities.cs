@@ -12,6 +12,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Amazon.SimpleSystemsManagement.Model;
+using CodeGenerators;
 using DiffMatchPatch;
 using GenerateSpanDocumentation;
 using GeneratePackageVersions;
@@ -397,8 +398,9 @@ partial class Build
         });
 
     Target GeneratePackageVersions => _ => _
-       .Description("Regenerate the PackageVersions props and .cs files")
-       .DependsOn(Restore, CreateRequiredDirectories, CompileManagedSrc, PublishManagedTracer)
+       .Description("Regenerate the test package matrices and integration support inventory")
+       .DependsOn(Restore, CreateRequiredDirectories, CompileManagedSrc)
+       .Triggers(GenerateSupportedVersions)
        .Executes(async () =>
        {
            if (IncludePackages is not null)
@@ -458,6 +460,11 @@ partial class Build
            // Pipeline A: generate .g.props/.g.cs files
            Logger.Information("Using package version cooldown of {Days} days", effectiveCooldownDays);
            var versionGenerator = new PackageVersionGenerator(TracerDirectory, testDir, getCooldownMode, effectiveCooldownDays);
+           if (UseCheckedInSupportMatrix)
+           {
+               _checkedInSupportMatrix = versionGenerator.PreviousLatestSpecificVersions;
+           }
+
            // Entries in the package versions JSON reference standalone sample projects, so they live in
            // SamplesSolution (the default Solution = Datadog.Trace.Build.g.sln excludes samples).
            var testedVersions = await versionGenerator.GenerateVersions(SamplesSolution);
@@ -552,12 +559,7 @@ partial class Build
                }
            }
 
-           var assemblies = MonitoringHomeDirectory
-                           .GlobFiles("**/Datadog.Trace.dll")
-                           .Select(x => x.ToString())
-                           .ToList();
-
-           var integrations = GenerateIntegrationDefinitions.GetAllIntegrations(assemblies, definitionsFile);
+           var integrations = CallTargetInventory.LoadAssemblyRanges(definitionsFile);
 
            // Pipeline B: generate supported_versions.json
            // TestedVersions are cooldown-filtered but the previous max pins prevent downgrades,
