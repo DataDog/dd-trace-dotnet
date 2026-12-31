@@ -8,6 +8,32 @@ IIS Request Filtering rejects. Proof of concept, draft record only (never merged
 - `module/`   the native module (C++, x64): `DatadogHttpCapture.dll`
 - `scripts/`  `build.ps1`, `install-module.ps1`
 
+## How it works
+
+```mermaid
+flowchart LR
+    A[HTTP.sys accepts the request] --> B["DatadogHttpCapture module<br/>OnBeginRequest (first in pipeline)"]
+    B --> C["rule.json active?<br/>path prefix matches?"]
+    C -- no --> D[IIS pipeline continues<br/>Request Filtering / app]
+    C -- yes --> E["snapshot + body copy<br/>(before any rejection)"]
+    E --> D
+    D --> F["OnLogRequest:<br/>status/substatus + reason"]
+    F --> G["one JSON line per request<br/>captures-&lt;pid&gt;.jsonl"]
+    G --> H[Datadog Agent tails out\\*.jsonl]
+    H --> I[Datadog Logs]
+```
+
+One request walks through the system like this (every step cites the file it comes from):
+
+1. **The request arrives.** HTTP.sys accepts it and hands it to the site's worker process; the request enters the site's IIS pipeline.
+2. **The capture module runs first.** `DatadogHttpCapture` registers for the `RQ_BEGIN_REQUEST` and `RQ_LOG_REQUEST` notifications and pins `RQ_BEGIN_REQUEST` at the highest priority (`module/src/module.cpp:151-159`); the install step also puts the module first in each site's module list (`scripts/install-module.ps1`). At `OnBeginRequest` (`module/src/module.cpp:28`) it runs **before Request Filtering**, which is how rejected requests still get captured. Child requests (error pages, transfers) are skipped — only the original request is captured (`module/src/module.cpp:34`).
+3. **The rule decides whether to capture.** `CurrentRule()` (`module/src/rule_watch.cpp`) reads `C:\ProgramData\Datadog\HttpCapture\rule.json`, re-reading it when its modification time changed (checked at most every 2 s, `module/src/core/rule.cpp:305`). A missing or invalid file means capture off (with one event-log report, `module/src/rule_watch.cpp:52`); an expired rule (`expires_at`) is off (`module/src/rule_watch.cpp:103`); `max_records` stops the record count from growing past the cap (`module/src/rule_watch.cpp:107`). With no active rule the request passes through untouched.
+4. **The request is copied while it still exists.** If the rule's `path_prefix` matches (`module/src/module.cpp:44`), `TakeSnapshot` copies the request identity — site, app pool, pipeline mode, PID, request ID, HTTP version, TLS, client IP/port and all headers, with `mask_headers` values replaced by `<masked>` (`module/src/snapshot.cpp:61-93`, masking in `module/src/core/record.cpp:133-144`) — and `ReadBody` reads up to `max_body_bytes` of the body (`module/src/module.cpp:47`, chunked bodies handled in `module/src/body.cpp:15`).
+5. **Request Filtering does its thing.** After the module returns, the normal pipeline runs: Request Filtering may reject the request (431.0, 413.1, 404.x) or the app may handle it — the module sees both, because it already holds the copy.
+6. **The record is assembled at the end.** `OnLogRequest` (`module/src/module.cpp:57`) takes the final status and substatus, maps Request Filtering rejections to reason codes (`module/src/core/rf_status.cpp`), applies the `status_min` filter and the record cap (`module/src/module.cpp:66`), and `BuildRecordLine` renders one JSON line — headers, body (cut at the cap if needed), sizes, SHA-256 of the captured bytes (`module/src/core/record.cpp:57-129`).
+7. **The writer appends it.** `WriteLine` (`module/src/writer.cpp`) appends the line to `C:\ProgramData\Datadog\HttpCapture\out\captures-<pid>.jsonl` — one file per worker process, a 100 MiB size cap, one `WriteFile` per line under a lock, and each failure class reported to the Application event log once per process (`module/src/eventlog.cpp`).
+8. **The Agent ships it.** The Datadog Agent tails `out\*.jsonl` per `agent/iis_http_capture.d/conf.yaml` (`service: iis-http-capture-poc`, `source: iis-http-capture`) and the lines appear in Datadog Logs.
+
 ## Run it end to end
 
 Prerequisites: Windows with IIS and the Datadog Agent installed and configured with the target org's `DD_API_KEY` (without it, records still land in the local jsonl files but nothing ships to Datadog), Visual Studio (MSBuild) for the build, and an elevated PowerShell for the install steps. All data in this workflow is synthetic.
