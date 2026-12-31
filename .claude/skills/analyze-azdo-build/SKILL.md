@@ -33,8 +33,8 @@ See [scripts-reference.md](scripts-reference.md#prerequisites) for install instr
 **If the user does not have PowerShell installed**:
 1. Check for `pwsh` first: `pwsh -Version`
 2. If not found and on Windows, check for PowerShell 5.1: `powershell -NoProfile -Command '$PSVersionTable.PSVersion'`
-3. If neither found or version is too old, provide installation instructions from [scripts-reference.md](scripts-reference.md#prerequisites)
-4. Do NOT attempt to replicate the script functionality using bash/jq - the logic is too complex
+3. If neither is found in a headless Linux environment where PowerShell cannot be installed, query the public read-only Azure DevOps REST API directly with `curl` or `WebFetch` against `https://datadoghq.visualstudio.com/dd-trace-dotnet/_apis/build/...` (`builds/<BUILD_ID>?api-version=6.0`, `builds/<BUILD_ID>/timeline?api-version=6.0`, and `builds/<BUILD_ID>/logs/<LOG_ID>?api-version=6.0`). Prefer `datadoghq.visualstudio.com` if `dev.azure.com` returns proxy `502` errors.
+4. Otherwise, provide installation instructions from [scripts-reference.md](scripts-reference.md#prerequisites) and do not rewrite the full PowerShell analyzer in bash/jq.
 
 **Always prefer `pwsh` over `powershell.exe`** when both are available.
 

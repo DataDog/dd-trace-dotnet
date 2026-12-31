@@ -454,7 +454,7 @@ try {
 
                 try {
                     Write-Verbose "Downloading log: $($task.name) -> $logFileName"
-                    Invoke-RestMethod -Uri $task.log.url -OutFile $logFilePath -ErrorAction Stop
+                    $null = Invoke-AzDevOpsHttpGet -Uri $task.log.url -OutFile $logFilePath
                     $logFiles += $logFilePath
                 }
                 catch {

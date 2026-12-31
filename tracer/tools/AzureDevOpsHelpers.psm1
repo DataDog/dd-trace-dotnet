@@ -15,6 +15,8 @@
 # Organization and project constants
 $script:AzDevOpsOrg = 'https://dev.azure.com/datadoghq'
 $script:AzDevOpsProject = 'dd-trace-dotnet'
+$script:AzDevOpsProjectId = 'a51c4863-3eb4-4c5d-878a-58b41a049e4e'
+$script:UseAzDevOpsFallbackHost = $false
 
 function Invoke-AzDevOpsApi {
     <#
@@ -195,6 +197,170 @@ Azure DevOps API call failed
     return $output | ConvertFrom-Json
 }
 
+function Get-AzDevOpsBuildIdFromUrl {
+    param([string]$Url)
+
+    if (-not $Url) {
+        return $null
+    }
+
+    $parsed = $null
+    if (-not [System.Uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref]$parsed)) {
+        return $null
+    }
+
+    if ($parsed.Scheme -notin 'http', 'https') {
+        return $null
+    }
+
+    $orgUri = [System.Uri]$script:AzDevOpsOrg
+    $orgPath = $orgUri.AbsolutePath.TrimEnd('/')
+    $legacyHost = "$($orgPath.TrimStart('/')).visualstudio.com"
+    $projectName = [regex]::Escape($script:AzDevOpsProject)
+    $projectId = [regex]::Escape($script:AzDevOpsProjectId)
+    $projectSegment = "(?:$projectName|$projectId)"
+    $modernPath = "^$([regex]::Escape($orgPath))/$projectSegment/"
+    $legacyPath = "^/(?:DefaultCollection/)?$projectSegment/"
+    $isProjectUrl = ($parsed.Host -eq $orgUri.Host -and $parsed.AbsolutePath -match $modernPath) -or
+        ($parsed.Host -eq $legacyHost -and $parsed.AbsolutePath -match $legacyPath)
+    if (-not $isProjectUrl) {
+        return $null
+    }
+
+    if ($parsed.Query -match '(?:^|[?&])buildId=(\d+)(?:&|$)') {
+        return [int]$matches[1]
+    }
+
+    return $null
+}
+
+function ConvertTo-AzDevOpsFallbackUrl {
+    param([string]$Url)
+
+    if ($Url -match '^https://dev\.azure\.com/([^/]+)/(.*)$') {
+        return "https://$($matches[1]).visualstudio.com/$($matches[2])"
+    }
+
+    return $null
+}
+
+function Invoke-AzDevOpsHttpGet {
+    <#
+    .SYNOPSIS
+        Performs an HTTP GET against Azure DevOps with visualstudio.com fallback.
+
+    .DESCRIPTION
+        Calls Invoke-RestMethod for GET requests and retries once against the
+        equivalent <org>.visualstudio.com host on HTTP 502/503/504 or transport
+        errors. Once fallback succeeds, subsequent calls in the same session
+        target the fallback host directly.
+
+    .PARAMETER Uri
+        The Azure DevOps URL to request.
+
+    .PARAMETER ContentType
+        Optional Content-Type header value.
+
+    .PARAMETER OutFile
+        Optional file path to save the response body.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [string]$Uri,
+
+        [string]$ContentType = '',
+
+        [string]$OutFile = ''
+    )
+
+    $targetUri = $Uri
+    if ($script:UseAzDevOpsFallbackHost) {
+        $rewritten = ConvertTo-AzDevOpsFallbackUrl -Url $Uri
+        if ($rewritten) {
+            $targetUri = $rewritten
+        }
+    }
+
+    $params = @{
+        Uri         = $targetUri
+        Method      = 'Get'
+        ErrorAction = 'Stop'
+    }
+    if ($ContentType) {
+        $params['ContentType'] = $ContentType
+    }
+    if ($OutFile) {
+        $params['OutFile'] = $OutFile
+    }
+
+    Write-Verbose "HTTP GET: $targetUri"
+
+    try {
+        if ($OutFile) {
+            $null = Invoke-RestMethod @params
+            return
+        }
+        return Invoke-RestMethod @params
+    }
+    catch {
+        $statusCode = $null
+        if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) {
+            $statusCode = [int]$_.Exception.Response.StatusCode
+        }
+        elseif ($_.Exception.PSObject.Properties['StatusCode'] -and $null -ne $_.Exception.StatusCode) {
+            $statusCode = [int]$_.Exception.StatusCode
+        }
+        $errorMessage = $_.Exception.Message
+        $failedUri = $targetUri
+        $isHttpReadError = ($_.Exception.GetType().FullName -eq 'System.Net.Http.HttpIOException') -or
+            ($_.Exception.GetBaseException() -is [System.Net.Sockets.SocketException]) -or
+            (-not $OutFile)
+        $isLocalIoError = ($_.Exception -is [System.IO.IOException]) -and -not $isHttpReadError
+        $isRetryable = ($statusCode -in 502, 503, 504) -or ($null -eq $statusCode -and -not $isLocalIoError)
+        $fallbackUrl = if ($targetUri -ne $Uri) {
+            $Uri
+        }
+        else {
+            ConvertTo-AzDevOpsFallbackUrl -Url $targetUri
+        }
+
+        if ($isRetryable -and $fallbackUrl) {
+            $statusDetail = if ($null -ne $statusCode) { "status: $statusCode" } else { 'transport error' }
+            Write-Warning "Azure DevOps HTTP GET failed for $targetUri ($statusDetail); retrying via $fallbackUrl"
+            $params['Uri'] = $fallbackUrl
+            try {
+                if ($OutFile) {
+                    $null = Invoke-RestMethod @params
+                    $script:UseAzDevOpsFallbackHost = ($targetUri -eq $Uri)
+                    return
+                }
+                $response = Invoke-RestMethod @params
+                $script:UseAzDevOpsFallbackHost = ($targetUri -eq $Uri)
+                return $response
+            }
+            catch {
+                $failedUri = "$targetUri (fallback: $fallbackUrl)"
+                $statusCode = $null
+                if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) {
+                    $statusCode = [int]$_.Exception.Response.StatusCode
+                }
+                elseif ($_.Exception.PSObject.Properties['StatusCode'] -and $null -ne $_.Exception.StatusCode) {
+                    $statusCode = [int]$_.Exception.StatusCode
+                }
+                $errorMessage = $_.Exception.Message
+            }
+        }
+
+        throw @"
+Azure DevOps HTTP request failed
+  URL: $failedUri
+  Status: $statusCode
+  Error: $errorMessage
+  Tip: If this is a 401/403 error, the project may require authentication. Install the Azure CLI: https://aka.ms/azure-cli
+"@
+    }
+}
+
 function Invoke-AzDevOpsApiViaHttp {
     <#
     .SYNOPSIS
@@ -267,24 +433,7 @@ function Invoke-AzDevOpsApiViaHttp {
     }
     $url += "?$($queryParts -join '&')"
 
-    Write-Verbose "HTTP GET: $url"
-
-    try {
-        return Invoke-RestMethod -Uri $url -Method Get -ContentType 'application/json'
-    }
-    catch {
-        $statusCode = $null
-        if ($_.Exception.Response) {
-            $statusCode = [int]$_.Exception.Response.StatusCode
-        }
-        throw @"
-Azure DevOps HTTP request failed
-  URL: $url
-  Status: $statusCode
-  Error: $($_.Exception.Message)
-  Tip: If this is a 401/403 error, the project may require authentication. Install the Azure CLI: https://aka.ms/azure-cli
-"@
-    }
+    return Invoke-AzDevOpsHttpGet -Uri $url -ContentType 'application/json'
 }
 
 function Get-BuildIdFromPR {
@@ -341,20 +490,15 @@ function Get-BuildIdFromPRViaGh {
     }
 
     $checksJson = $checks | ConvertFrom-Json
-    # Find check with Azure DevOps URL (dev.azure.com)
-    $azureCheck = $checksJson | Where-Object { $_.link -like '*dev.azure.com*' } | Select-Object -First 1
-
-    if (-not $azureCheck) {
-        throw "No Azure DevOps check found for PR #$PRNumber"
+    foreach ($check in $checksJson) {
+        $buildId = Get-AzDevOpsBuildIdFromUrl -Url $check.link
+        if ($null -ne $buildId) {
+            Write-Verbose "Resolved build ID: $buildId from check: $($check.name)"
+            return $buildId
+        }
     }
 
-    if ($azureCheck.link -match 'buildId=(\d+)') {
-        $buildId = [int]$matches[1]
-        Write-Verbose "Resolved build ID: $buildId from check: $($azureCheck.name)"
-        return $buildId
-    }
-
-    throw "Could not extract build ID from URL: $($azureCheck.link)"
+    throw "No Azure DevOps check found for PR #$PRNumber"
 }
 
 function Get-BuildIdFromPRViaHttp {
@@ -397,20 +541,15 @@ function Get-BuildIdFromPRViaHttp {
         throw "Failed to get commit statuses from GitHub API: $($_.Exception.Message)"
     }
 
-    # Find status with Azure DevOps URL
-    $azureStatus = $statuses | Where-Object { $_.target_url -like '*dev.azure.com*' } | Select-Object -First 1
-
-    if (-not $azureStatus) {
-        throw "No Azure DevOps status found for PR #$PRNumber (SHA: $headSha)"
+    foreach ($status in $statuses) {
+        $buildId = Get-AzDevOpsBuildIdFromUrl -Url $status.target_url
+        if ($null -ne $buildId) {
+            Write-Verbose "Resolved build ID: $buildId from status: $($status.context)"
+            return $buildId
+        }
     }
 
-    if ($azureStatus.target_url -match 'buildId=(\d+)') {
-        $buildId = [int]$matches[1]
-        Write-Verbose "Resolved build ID: $buildId from status: $($azureStatus.context)"
-        return $buildId
-    }
-
-    throw "Could not extract build ID from URL: $($azureStatus.target_url)"
+    throw "No Azure DevOps status found for PR #$PRNumber (SHA: $headSha)"
 }
 
 function Test-Prerequisites {
@@ -588,4 +727,4 @@ function Get-PRNumberForCurrentBranch {
     return [int]$prs[0].number
 }
 
-Export-ModuleMember -Function Invoke-AzDevOpsApi, Get-BuildIdFromPR, Resolve-BuildId, Test-Prerequisites
+Export-ModuleMember -Function Invoke-AzDevOpsApi, Invoke-AzDevOpsHttpGet, Get-BuildIdFromPR, Resolve-BuildId, Test-Prerequisites
