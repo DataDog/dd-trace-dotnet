@@ -91,6 +91,17 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
 
             SetEnvironmentVariable("DD_TRACE_SPAN_ATTRIBUTE_SCHEMA", metadataSchemaVersion);
 
+            if (transportType == TestTransports.Uds)
+            {
+                // Requests over UDS connect to the socket and should ignore proxy settings, so test that
+                // adding a proxy doesn't affect the HTTP message
+                const string proxy = "http://proxy.invalid:3128";
+                SetEnvironmentVariable("HTTP_PROXY", proxy);
+                SetEnvironmentVariable("http_proxy", proxy);
+                SetEnvironmentVariable("NO_PROXY", string.Empty);
+                SetEnvironmentVariable("no_proxy", string.Empty);
+            }
+
             using var process = await RunSampleAndWaitForExit(agent);
 
             var spans = await agent.WaitForSpansAsync(expectedSpanCount, operationName: expectedOperationName, timeoutInMilliseconds: 40000);

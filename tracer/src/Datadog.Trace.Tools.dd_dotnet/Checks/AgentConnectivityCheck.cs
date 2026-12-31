@@ -108,6 +108,8 @@ namespace Datadog.Trace.Tools.dd_dotnet.Checks
                     {
                         var handler = new SocketsHttpHandler
                         {
+                            // Connections always use the ConnectCallback and should ignore proxy settings, so that a proxy doesn't change the HTTP message
+                            UseProxy = false,
                             ConnectCallback = async (context, token) =>
                             {
                                 var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.IP);
@@ -124,6 +126,8 @@ namespace Datadog.Trace.Tools.dd_dotnet.Checks
                     {
                         var handler = new SocketsHttpHandler
                         {
+                            // Connections always use the ConnectCallback and should ignore proxy settings, so that a proxy doesn't change the HTTP message
+                            UseProxy = false,
                             ConnectCallback = async (context, token) =>
                             {
                                 var pipeStream = new NamedPipeClientStream(".", settings.TracesPipeName!, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Anonymous);

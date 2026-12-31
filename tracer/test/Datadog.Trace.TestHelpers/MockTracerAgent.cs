@@ -514,6 +514,19 @@ namespace Datadog.Trace.TestHelpers
 
         private protected MockTracerResponse HandleHttpRequest(MockHttpRequest request)
         {
+            if (!request.PathAndQuery.StartsWith("/"))
+            {
+                // The agent is never a proxy, so requests should always use the origin form ("POST /v0.4/traces").
+                // Over TCP, requests may be sent through a proxy, but the proxy forwards them using the origin form.
+                // The absolute form ("POST http://localhost/v0.4/traces") is only used for requests sent to a proxy,
+                // so receiving it means the client used proxy settings while connecting directly to the agent,
+                // e.g. a UDS or named pipe client that didn't ignore HTTP_PROXY.
+                var message = $"Received a request for '{request.PathAndQuery}', but the request target must be a path (origin form). This means the client sent a proxy request directly to the agent, i.e. it used proxy settings while connecting directly.";
+                Output?.WriteLine($"[MockTracerAgent] {message}");
+                Exceptions.Add(new InvalidOperationException(message));
+                return new MockTracerResponse(message, statusCode: 400);
+            }
+
             string response = null;
             var responseType = MockTracerResponseType.Unknown;
 
