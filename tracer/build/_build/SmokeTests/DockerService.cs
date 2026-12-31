@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
@@ -298,6 +298,29 @@ public class DockerService
                 var hostPort = inspection.NetworkSettings.Ports[$"{containerPort}/tcp"][0].HostPort;
                 Logger.Information("{Alias} listening on host port {Port}", containerAlias, hostPort);
                 return $"http://localhost:{hostPort}";
+            },
+            RetryDelays,
+            ct);
+    }
+
+    /// <summary>
+    /// Returns the IP address of a container on the given network.
+    /// </summary>
+    public static Task<string> GetContainerIpAddressAsync(string containerId, string networkName, CancellationToken ct = default)
+    {
+        return RetryAsync(
+            $"Get container IP address for {containerId} on {networkName}",
+            async () =>
+            {
+                using var client = CreateDockerClient();
+                var inspection = await client.Containers.InspectContainerAsync(containerId, ct);
+                if (!inspection.NetworkSettings.Networks.TryGetValue(networkName, out var endpoint)
+                    || string.IsNullOrEmpty(endpoint?.IPAddress))
+                {
+                    throw new InvalidOperationException($"Container {containerId[..12]} has no IP address on network {networkName}");
+                }
+
+                return endpoint.IPAddress;
             },
             RetryDelays,
             ct);

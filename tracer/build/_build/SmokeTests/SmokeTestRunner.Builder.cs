@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Docker.DotNet.Models;
 using Nuke.Common.IO;
@@ -67,10 +68,25 @@ public static partial class SmokeTestRunner
             {
                 const string dockerfilePath = "build/_build/docker/smoke.dockerfile";
 
+                var runtimeImage = ImageDigests.GetImageWithDigest(scenario.RuntimeImage);
+                if (scenario is { Os: "centos", OsVersion: "7", InstallType: InstallType.TarArm64 })
+                {
+                    if (RuntimeInformation.OSArchitecture != Architecture.Arm64)
+                    {
+                        throw new PlatformNotSupportedException("The CentOS 7 ARM64 smoke test requires a native ARM64 host.");
+                    }
+
+                    var runtimeTag = scenario.DockerTag + "-runtime";
+                    await DockerService.BuildImageFromDockerfileAsync(
+                        tracerDir, "build/_build/docker/smoke.centos7-arm64.dockerfile", runtimeTag,
+                        new() { ["RUNTIME_IMAGE"] = runtimeImage }, artifactsDir: null);
+                    runtimeImage = runtimeTag;
+                }
+
                 var buildArgs = new Dictionary<string, string>
                 {
                     ["DOTNETSDK_VERSION"] = dotnetSdkVersion,
-                    ["RUNTIME_IMAGE"] = ImageDigests.GetImageWithDigest(scenario.RuntimeImage),
+                    ["RUNTIME_IMAGE"] = runtimeImage,
                     ["PUBLISH_FRAMEWORK"] = scenario.PublishFramework,
                     ["INSTALL_CMD"] = scenario.InstallCommand,
                 };

@@ -266,6 +266,17 @@ public static class SmokeTestScenarios
 
         static IEnumerable<IEnumerable<SmokeTestScenario>> LinuxArm64InstallerScenarios()
         {
+            // The published dotnet-centos images are x64-only. Use the pinned ASP.NET
+            // runtime as the source of /usr/share/dotnet for the CentOS 7 fixture.
+            yield return GetInstaller(
+                shortName: "centos7",
+                os: "centos",
+                installType: InstallType.TarArm64,
+                scenarios: new (string PublishFramework, string Image, string Tag, string OsVersion, bool RunCrashTest)[]
+                {
+                    (TargetFramework.NET8_0, "mcr.microsoft.com/dotnet/aspnet", "8.0-bookworm-slim", "7", true),
+                });
+
             // This is actually a mix of ubuntu and debian, but they're all in the same MS repository
             yield return GetInstaller(
                 shortName: "ubuntu",
