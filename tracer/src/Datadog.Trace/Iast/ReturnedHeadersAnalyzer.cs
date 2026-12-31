@@ -48,6 +48,49 @@ internal static class ReturnedHeadersAnalyzer
         AnalyzeHeaderInjectionVulnerability(responseHeaders, integrationId);
     }
 
+#if NETFRAMEWORK
+    private static bool TryReadHeader(NameValueCollection headers, string name, out string? value)
+    {
+        value = headers[name];
+        return true;
+    }
+#else
+    // The application can modify the headers while we read them, so InvalidOperationException is expected here.
+    private static bool TryReadHeader(IHeaderDictionary headers, string name, out string? value)
+    {
+        try
+        {
+            value = headers[name];
+            return true;
+        }
+        catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
+        {
+            Log.Debug(ex, "IAST could not read the response header {HeaderName}. The headers may have been modified concurrently.", name);
+            value = null;
+            return false;
+        }
+    }
+
+    private static bool TryReadNextHeader(IEnumerator<KeyValuePair<string, StringValues>> enumerator, out KeyValuePair<string, StringValues> header)
+    {
+        try
+        {
+            if (enumerator.MoveNext())
+            {
+                header = enumerator.Current;
+                return true;
+            }
+        }
+        catch (InvalidOperationException ex) when (ex is not ObjectDisposedException)
+        {
+            Log.Debug(ex, "IAST could not enumerate the response headers. They may have been modified concurrently.");
+        }
+
+        header = default;
+        return false;
+    }
+#endif
+
     // In header injections, we should exclude some headers to prevent false positives:
     // location: it is already reported in UNVALIDATED_REDIRECT vulnerability detection.
     // Sec-WebSocket-Location, Sec-WebSocket-Accept, Upgrade, Connection: Usually the framework gets info from request
@@ -84,10 +127,11 @@ internal static class ReturnedHeadersAnalyzer
                 var headerKey = responseHeaders.GetKey(i);
                 var headerValues = responseHeaders.GetValues(i);
 #else
-            foreach (var headerKeyValue in responseHeaders)
+            using var enumerator = responseHeaders.GetEnumerator();
+            while (TryReadNextHeader(enumerator, out var header))
             {
-                var headerKey = headerKeyValue.Key;
-                var headerValues = headerKeyValue.Value;
+                var headerKey = header.Key;
+                var headerValues = header.Value;
 #endif
                 if (string.IsNullOrWhiteSpace(headerKey) || IsHeaderInjectionException(headerKey))
                 {
@@ -203,10 +247,13 @@ internal static class ReturnedHeadersAnalyzer
                 return;
             }
 
-            string contentTypeValue = responseHeaders[ContentType];
-            string contentOptionValue = responseHeaders[XContentTypeOptions];
+            if (!TryReadHeader(responseHeaders, ContentType, out var contentTypeValue)
+                || !IsHtmlResponse(contentTypeValue))
+            {
+                return;
+            }
 
-            if (!IsHtmlResponse(contentTypeValue))
+            if (!TryReadHeader(responseHeaders, XContentTypeOptions, out var contentOptionValue))
             {
                 return;
             }
@@ -234,16 +281,25 @@ internal static class ReturnedHeadersAnalyzer
                 return;
             }
 
-            string contentTypeValue = responseHeaders[ContentType];
-            string strictTransportSecurityValue = responseHeaders[StrictTransportSecurity];
-            string xForwardedProtoValue = responseHeaders[XForwardedProto];
-
-            if (!IsHtmlResponse(contentTypeValue))
+            if (!TryReadHeader(responseHeaders, ContentType, out var contentTypeValue)
+                || !IsHtmlResponse(contentTypeValue))
             {
                 return;
             }
 
-            LaunchStrictTransportSecurity(integrationId, serviceName, strictTransportSecurityValue, xForwardedProtoValue, protocol);
+            if (!TryReadHeader(responseHeaders, StrictTransportSecurity, out var strictTransportSecurityValue))
+            {
+                return;
+            }
+
+            if (!string.Equals(protocol, "https", StringComparison.OrdinalIgnoreCase)
+                && (!TryReadHeader(responseHeaders, XForwardedProto, out var xForwardedProtoValue)
+                    || !string.Equals(xForwardedProtoValue, "https", StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            LaunchStrictTransportSecurity(integrationId, serviceName, strictTransportSecurityValue);
         }
         catch (Exception error)
         {
@@ -251,7 +307,7 @@ internal static class ReturnedHeadersAnalyzer
         }
     }
 
-    private static void LaunchXContentTypeOptionsVulnerability(IntegrationId integrationId, string serviceName, string contentTypeValue, string contentOptionValue)
+    private static void LaunchXContentTypeOptionsVulnerability(IntegrationId integrationId, string serviceName, string? contentTypeValue, string? contentOptionValue)
     {
         if (!string.IsNullOrEmpty(contentTypeValue) && !IsNoSniffContentOptions(contentOptionValue))
         {
@@ -259,14 +315,8 @@ internal static class ReturnedHeadersAnalyzer
         }
     }
 
-    private static void LaunchStrictTransportSecurity(IntegrationId integrationId, string serviceName, string strictTransportSecurityValue, string xForwardedProtoValue, string protocol)
+    private static void LaunchStrictTransportSecurity(IntegrationId integrationId, string serviceName, string? strictTransportSecurityValue)
     {
-        if (!string.Equals(protocol, "https", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(xForwardedProtoValue, "https", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
         if (!IsValidStrictTransportSecurityValue(strictTransportSecurityValue))
         {
             IastModule.OnStrictTransportSecurityHeaderMissing(integrationId, serviceName);
@@ -275,9 +325,9 @@ internal static class ReturnedHeadersAnalyzer
 
     // Strict-Transport-Security has a valid value when it starts with max-age followed by a positive number (>0),
     // it can finish there or continue with a semicolon ; and more content.
-    private static bool IsValidStrictTransportSecurityValue(string strictTransportSecurityValue)
+    private static bool IsValidStrictTransportSecurityValue(string? strictTransportSecurityValue)
     {
-        if (string.IsNullOrEmpty(strictTransportSecurityValue) || !strictTransportSecurityValue.StartsWith(MaxAgeConst, StringComparison.OrdinalIgnoreCase))
+        if (StringUtil.IsNullOrEmpty(strictTransportSecurityValue) || !strictTransportSecurityValue.StartsWith(MaxAgeConst, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -290,9 +340,9 @@ internal static class ReturnedHeadersAnalyzer
         return ulong.TryParse(maxAge, out var maxAgeInt) && maxAgeInt > 0;
     }
 
-    private static bool IsHtmlResponse(string contentTypeValue)
+    private static bool IsHtmlResponse(string? contentTypeValue)
     {
-        if (string.IsNullOrEmpty(contentTypeValue))
+        if (StringUtil.IsNullOrEmpty(contentTypeValue))
         {
             return false;
         }
@@ -305,7 +355,7 @@ internal static class ReturnedHeadersAnalyzer
 #endif
     }
 
-    private static bool IsNoSniffContentOptions(string contentOptionValue)
+    private static bool IsNoSniffContentOptions(string? contentOptionValue)
     {
         return string.Equals(contentOptionValue, "nosniff", StringComparison.OrdinalIgnoreCase);
     }
@@ -337,8 +387,8 @@ internal static class ReturnedHeadersAnalyzer
         {
             IastModule.OnExecutedSinkTelemetry(IastVulnerabilityType.UnvalidatedRedirect);
 
-            var location = responseHeaders[Location];
-            if (!string.IsNullOrEmpty(location))
+            if (TryReadHeader(responseHeaders, Location, out var location)
+                && !StringUtil.IsNullOrEmpty(location))
             {
                 IastModule.OnUnvalidatedRedirect(location, integrationId);
             }

@@ -870,7 +870,7 @@ internal static partial class IastModule
 
     // Evidence: If the customer application is setting the header with an invalid value, the evidence value should be the value that is set. If the header is missing, the evidence should not be sent.
     // hash('XCONTENTTYPE_HEADER_MISSING:<service-name>')
-    internal static IastModuleResponse OnXContentTypeOptionsHeaderMissing(IntegrationId integrationId, string headerValue, string serviceName)
+    internal static IastModuleResponse OnXContentTypeOptionsHeaderMissing(IntegrationId integrationId, string? headerValue, string serviceName)
     {
         string? evidence = string.IsNullOrEmpty(headerValue) ? null : headerValue;
         return AddWebVulnerability(evidence, integrationId, VulnerabilityTypeUtils.XContentTypeHeaderMissing, (VulnerabilityTypeUtils.XContentTypeHeaderMissing + ":" + serviceName).GetStaticHashCode());
