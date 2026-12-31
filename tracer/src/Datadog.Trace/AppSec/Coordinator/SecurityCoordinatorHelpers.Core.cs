@@ -28,10 +28,10 @@ internal static class SecurityCoordinatorHelpers
     {
         if (security.AppsecEnabled)
         {
-            var transport = new SecurityCoordinator.HttpTransport(context);
-            if (!transport.IsBlocked)
+            var securityCoordinator = SecurityCoordinator.Get(security, span, context);
+
+            if (!securityCoordinator.BlockAttempted)
             {
-                var securityCoordinator = SecurityCoordinator.Get(security, span, context);
                 var result = securityCoordinator.Scan();
                 securityCoordinator.BlockAndReport(result);
             }
@@ -44,10 +44,10 @@ internal static class SecurityCoordinatorHelpers
         {
             if (security.AppsecEnabled && CoreHttpContextStore.Instance.Get() is { } httpContext)
             {
-                var transport = new SecurityCoordinator.HttpTransport(httpContext);
-                if (!transport.IsBlocked)
+                var securityCoordinator = SecurityCoordinator.Get(security, span, httpContext);
+
+                if (!securityCoordinator.BlockAttempted)
                 {
-                    var securityCoordinator = SecurityCoordinator.Get(security, span, transport);
                     if (!securityCoordinator.ShouldScanResponse())
                     {
                         return;
@@ -76,7 +76,7 @@ internal static class SecurityCoordinatorHelpers
     {
         try
         {
-            if (securityCoordinator.IsBlocked)
+            if (securityCoordinator.BlockAttempted)
             {
                 return;
             }
@@ -130,10 +130,10 @@ internal static class SecurityCoordinatorHelpers
     {
         if (security.AppsecEnabled)
         {
-            var transport = new SecurityCoordinator.HttpTransport(context);
-            if (!transport.IsBlocked)
+            var securityCoordinator = SecurityCoordinator.Get(security, span, context);
+
+            if (!securityCoordinator.BlockAttempted)
             {
-                var securityCoordinator = SecurityCoordinator.Get(security, span, transport);
                 var args = new Dictionary<string, object> { { AddressesConstants.RequestPathParams, pathParams } };
                 IResult? result;
                 // we need to check context.Features.Get<ISessionFeature> as accessing the Session item if session has not been configured for the application is throwing InvalidOperationException
@@ -162,10 +162,10 @@ internal static class SecurityCoordinatorHelpers
     {
         if (security.AppsecEnabled && actionPathParams != null)
         {
-            var transport = new SecurityCoordinator.HttpTransport(context);
-            if (!transport.IsBlocked)
+            var securityCoordinator = SecurityCoordinator.Get(security, span, context);
+
+            if (!securityCoordinator.BlockAttempted)
             {
-                var securityCoordinator = SecurityCoordinator.Get(security, span, transport);
                 var pathParams = new Dictionary<string, object>(actionPathParams.Count);
                 for (var i = 0; i < actionPathParams.Count; i++)
                 {
@@ -195,10 +195,10 @@ internal static class SecurityCoordinatorHelpers
             return null;
         }
 
-        var transport = new SecurityCoordinator.HttpTransport(context);
-        if (!transport.IsBlocked)
+        var securityCoordinator = SecurityCoordinator.Get(security, span, context);
+
+        if (!securityCoordinator.BlockAttempted)
         {
-            var securityCoordinator = SecurityCoordinator.Get(security, span, transport);
             var keysAndValues = ObjectExtractor.Extract(body);
 
             if (keysAndValues is not null)

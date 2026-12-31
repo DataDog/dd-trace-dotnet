@@ -27,7 +27,6 @@ namespace Datadog.Trace.AppSec.Coordinator;
 /// </summary>
 internal readonly partial struct SecurityCoordinator
 {
-    private const string ReportedExternalWafsRequestHeadersStr = "ReportedExternalWafsRequestHeaders";
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<SecurityCoordinator>();
     private static bool _nullContextReported;
     private readonly Security _security;
@@ -35,7 +34,7 @@ internal readonly partial struct SecurityCoordinator
     private readonly HttpTransportBase _httpTransport;
     private readonly AppSecRequestContext _appsecRequestContext;
 
-    public bool IsBlocked => _httpTransport.IsBlocked;
+    public bool BlockAttempted => _appsecRequestContext.BlockAttempted;
 
     public SecurityReporter Reporter { get; }
 
@@ -51,7 +50,7 @@ internal readonly partial struct SecurityCoordinator
         if (result.ShouldBlock)
         {
             // even when the block failed, so that the following WAF runs don't try to block again
-            _httpTransport.MarkBlocked();
+            _appsecRequestContext.MarkBlockAttempted();
             if (!blocked)
             {
                 MarkBlockFailed();
@@ -175,7 +174,7 @@ internal readonly partial struct SecurityCoordinator
 
     public IResult? RunWafForUser(string? userId = null, string? userLogin = null, string? userSessionId = null, bool fromSdk = false, Dictionary<string, string>? otherTags = null)
     {
-        if (_httpTransport.IsBlocked)
+        if (_appsecRequestContext.BlockAttempted)
         {
             return null;
         }

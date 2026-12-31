@@ -72,11 +72,13 @@ internal sealed partial class SecurityReporter
     private static readonly Dictionary<string, string?> ResponseHeaders = new() { { "content-length", string.Empty }, { "content-type", string.Empty }, { "Content-Encoding", string.Empty }, { "Content-Language", string.Empty } };
     private readonly HttpTransportBase _httpTransport;
     private readonly Span _span;
+    private readonly AppSecRequestContext _appSecRequestContext;
 
     internal SecurityReporter(Span span, HttpTransportBase httpTransport, bool isRoot = false)
     {
         _span = isRoot ? span : SecurityCoordinator.TryGetRoot(span);
         _httpTransport = httpTransport;
+        _appSecRequestContext = _span.Context.TraceContext.AppSecRequestContext;
     }
 
     internal static void LogAddressIfDebugEnabled(IDictionary<string, object> args)
@@ -192,13 +194,13 @@ internal sealed partial class SecurityReporter
     internal void TryReport(IResult result, bool blocked, int? status = null)
     {
         IHeadersCollection? headers = null;
-        if (_httpTransport is { ReportedExternalWafsRequestHeaders: false, IsHttpContextDisposed: false })
+        if (!_httpTransport.IsHttpContextDisposed && !_appSecRequestContext.ExternalWafsRequestHeadersReported)
         {
             headers = _httpTransport.GetRequestHeaders();
             if (headers is not null)
             {
                 AddHeaderTags(_span, headers, ExternalWafsRequestHeaders, SpanContextPropagator.HttpRequestHeadersTagPrefix);
-                _httpTransport.ReportedExternalWafsRequestHeaders = true;
+                _appSecRequestContext.MarkExternalWafsRequestHeadersReported();
             }
         }
 
@@ -226,7 +228,7 @@ internal sealed partial class SecurityReporter
             var traceContext = _span.Context.TraceContext;
             if (result.Data != null)
             {
-                traceContext.AppSecRequestContext.AddWafSecurityEvents(result.Data);
+                _appSecRequestContext.AddWafSecurityEvents(result.Data);
             }
 
             var clientIp = _span.GetHttpClientIp();

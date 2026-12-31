@@ -20,19 +20,13 @@ internal abstract class HttpTransportBase
 {
     internal bool IsHttpContextDisposed { get; set; }
 
-    internal abstract bool IsBlocked { get; }
-
     internal abstract int? StatusCode { get; }
 
     internal abstract IDictionary<string, object>? RouteData { get; }
-
-    internal abstract bool ReportedExternalWafsRequestHeaders { get; set; }
 
     public abstract HttpContext Context { get; }
 
     internal abstract IHeadersCollection? GetRequestHeaders();
 
     internal abstract IHeadersCollection GetResponseHeaders();
-
-    internal abstract void MarkBlocked();
 }

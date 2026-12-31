@@ -170,39 +170,9 @@ internal readonly partial struct SecurityCoordinator
     {
         public override HttpContext Context { get; } = context;
 
-        internal override bool IsBlocked
-        {
-            get => GetItems()?.TryGetValue(BlockingAction.BlockDefaultActionName, out var value) == true && value is true;
-        }
-
         internal override int? StatusCode => TryReadContext(static context => context.Response.StatusCode, out var statusCode) ? statusCode : null;
 
         internal override IDictionary<string, object>? RouteData => TryReadContext(static context => context.GetRouteData()?.Values, out var values) ? values : null;
-
-        internal override bool ReportedExternalWafsRequestHeaders
-        {
-            get => GetItems()?.TryGetValue(ReportedExternalWafsRequestHeadersStr, out var value) == true && value is true;
-
-            set
-            {
-                var items = GetItems();
-                if (items is not null)
-                {
-                    items[ReportedExternalWafsRequestHeadersStr] = value;
-                }
-            }
-        }
-
-        private IDictionary<object, object>? GetItems() => TryReadContext(static context => context.Items, out var items) ? items : null;
-
-        internal override void MarkBlocked()
-        {
-            var items = GetItems();
-            if (items is not null)
-            {
-                items[BlockingAction.BlockDefaultActionName] = true;
-            }
-        }
 
         internal override IHeadersCollection? GetRequestHeaders() => TryReadContext(static context => context.Request.Headers, out var headers) ? new HeadersCollectionAdapter(headers) : null;
 

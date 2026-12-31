@@ -375,21 +375,13 @@ namespace Datadog.Trace.Security.Unit.Tests
 
             public override HttpContext Context => throw new System.NotImplementedException();
 
-            internal override bool IsBlocked => false;
-
             internal override int? StatusCode => null;
 
             internal override IDictionary<string, object>? RouteData => null;
 
-            internal override bool ReportedExternalWafsRequestHeaders { get; set; }
-
             internal override IHeadersCollection? GetRequestHeaders() => null;
 
             internal override IHeadersCollection GetResponseHeaders() => new NameValueHeadersCollection(_responseHeaders);
-
-            internal override void MarkBlocked()
-            {
-            }
         }
 
         private sealed class NoopHttpTransport : HttpTransportBase
@@ -401,21 +393,13 @@ namespace Datadog.Trace.Security.Unit.Tests
 
             public override HttpContext Context => throw new System.NotImplementedException();
 
-            internal override bool IsBlocked => false;
-
             internal override int? StatusCode => null;
 
             internal override IDictionary<string, object>? RouteData => null;
 
-            internal override bool ReportedExternalWafsRequestHeaders { get; set; }
-
             internal override IHeadersCollection? GetRequestHeaders() => null;
 
             internal override IHeadersCollection GetResponseHeaders() => throw new System.NotImplementedException();
-
-            internal override void MarkBlocked()
-            {
-            }
         }
 
         private sealed class SecurityInstanceOverride : System.IDisposable
