@@ -107,7 +107,7 @@ namespace Datadog.Trace.ClrProfiler.IntegrationTests
         private static void AddEndpointScrubbers(VerifyTests.VerifySettings settings, string host, ushort port, string normalizedHost)
         {
             var escapedHost = Regex.Escape(host);
-            var endpointWithPeerService = new Regex($@"out\.host: {escapedHost},\r?\n([ \t]+)out\.port: {port},\r?\n\1peer\.service: [^,\r\n]+,");
+            var endpointWithPeerService = new Regex($@"out\.host: {escapedHost},\r?\n([ \t]+)out\.port: {port},\r?\n\1peer\.service: {escapedHost},");
             var endpoint = new Regex($@"out\.host: {escapedHost},\r?\n([ \t]+)out\.port: {port},");
             settings.AddScrubber(
                 builder =>
