@@ -2,7 +2,6 @@
 #include <atomic>
 #include <corhlpr.h>
 #include <corprof.h>
-#include <memory>
 #include "../../../../shared/src/native-src/com_ptr.h"
 
 namespace instrumented_assembly_generator
@@ -12,14 +11,14 @@ class CorProfilerFunctionControl : public ICorProfilerFunctionControl
 private:
     std::atomic<int> m_refCount;
     ComPtr<ICorProfilerFunctionControl> m_pICorProfilerFunctionControl;
-    std::shared_ptr<ICorProfilerInfo12> m_corProfilerInfo;
+    ComPtr<ICorProfilerInfo12> m_corProfilerInfo;
     ModuleID m_moduleId;
     mdMethodDef m_methodId;
 
 public:
     CorProfilerFunctionControl(
         ICorProfilerFunctionControl* corProfilerFunctionControl, 
-        std::shared_ptr<ICorProfilerInfo12> corProfilerInfo12,
+        const ComPtr<ICorProfilerInfo12>& corProfilerInfo12,
         ModuleID moduleId,
         mdMethodDef methodId);
 

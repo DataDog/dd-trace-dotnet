@@ -6,7 +6,6 @@
 #include <corprof.h>
 #include <unordered_map>
 #include <mutex>
-#include <memory>
 
 #include "string.h"
 #include "runtimeid_store.h"
@@ -29,7 +28,7 @@ namespace datadog::shared::nativeloader
         ICorProfilerCallback10* m_customProfiler;
         RuntimeIdStore m_runtimeIdStore;
         ICorProfilerInfo4* m_info;
-        std::shared_ptr<ICorProfilerInfo12> m_writeToDiskCorProfilerInfo;
+        ComPtr<ICorProfilerInfo12> m_writeToDiskCorProfilerInfo;
 
         static std::string InspectRuntimeCompatibility(IUnknown* corProfilerInfoUnk);
         static RuntimeInformation GetRuntimeVersion(ICorProfilerInfo4* pCorProfilerInfo, const std::string& inferred_version);

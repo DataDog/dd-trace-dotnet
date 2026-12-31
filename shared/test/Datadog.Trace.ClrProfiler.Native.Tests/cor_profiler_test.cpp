@@ -1,4 +1,5 @@
 #include "../../src/Datadog.Trace.ClrProfiler.Native/cor_profiler.h"
+#include "environment_variable_wrapper.h"
 #include "test_cor_profiler.h"
 #include "test_dynamic_dispatcher.h"
 #include "test_dynamic_instance.h"
@@ -210,3 +211,92 @@ TEST_F(CorProfilerCallbackTest, ReJitAndDynamicMethodCallbacks)
                      &TestCorProfiler::m_DynamicMethodJITCompilationFinished);
     VerifyDispatched(cor_profiler->DynamicMethodUnloaded(0), &TestCorProfiler::m_DynamicMethodUnloaded);
 }
+
+#ifdef _WIN32 // Instrumentation Verification is only supported on Windows
+
+class RuntimeCorProfilerInfo : public TestCorProfilerInfo
+{
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override
+    {
+        if (riid != __uuidof(ICorProfilerInfo4))
+        {
+            return E_NOINTERFACE;
+        }
+
+        *ppvObject = this;
+        AddRef();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetEventMask(DWORD* pdwEvents) override
+    {
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetEventMask(DWORD dwEvents) override
+    {
+        return S_OK;
+    }
+};
+
+class RuntimeFunctionControl : public ICorProfilerFunctionControl
+{
+public:
+    ULONG m_Ref = 1;
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override
+    {
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override
+    {
+        return ++m_Ref;
+    }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        return --m_Ref;
+    }
+    HRESULT STDMETHODCALLTYPE SetCodegenFlags(DWORD flags) override
+    {
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetILFunctionBody(ULONG cbNewILMethodHeader, LPCBYTE pbNewILMethodHeader) override
+    {
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetILInstrumentedCodeMap(ULONG cILMapEntries, COR_IL_MAP rgILMapEntries[]) override
+    {
+        return S_OK;
+    }
+};
+
+TEST_F(CorProfilerCallbackTest, InstrumentationVerificationKeepsInterfacesAlive)
+{
+    EnvironmentVariable write_to_disk(WStr("DD_WRITE_INSTRUMENTATION_TO_DISK"), WStr("1"));
+    EnvironmentVariable log_directory(WStr("DD_TRACE_LOG_DIRECTORY"),
+                                      ::shared::ToWSTRING(::testing::TempDir() + "InstrumentationVerificationTest"));
+
+    RuntimeCorProfilerInfo runtime_info;
+    ASSERT_EQ(S_OK, cor_profiler->Initialize(&runtime_info));
+
+    IUnknown* tracer_info = test_instance_profiler2->m_InitializeCorProfilerInfo;
+    EXPECT_EQ(&runtime_info, test_instance_profiler1->m_InitializeCorProfilerInfo);
+
+    // The wrapper isn't initialized until a profiler queries it, which the Continuous Profiler never does
+    EXPECT_EQ(S_OK, cor_profiler->ModuleLoadFinished(0, S_OK));
+
+    // Probing for an interface must not destroy the wrapper
+    IUnknown* probe = nullptr;
+    ASSERT_EQ(S_OK, tracer_info->QueryInterface(__uuidof(ICorProfilerInfo4), (void**) &probe));
+    ASSERT_EQ(ULONG{1}, probe->Release());
+
+    // The runtime still uses its function control after GetReJITParameters returns
+    RuntimeFunctionControl function_control;
+    EXPECT_EQ(S_OK, cor_profiler->GetReJITParameters(0, mdMethodDefNil, &function_control));
+    EXPECT_EQ(ULONG{1}, function_control.m_Ref);
+
+    // What remains is the runtime's own reference and the ICorProfilerInfo4 that the loader never releases
+    cor_profiler.reset();
+    EXPECT_EQ(ULONG{2}, runtime_info.m_Ref);
+}
+
+#endif

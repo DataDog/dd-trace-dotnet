@@ -5,6 +5,8 @@
 class TestCorProfilerInfo : public ICorProfilerInfo4 
 {
 public:
+    ULONG m_Ref = 1;
+
     HRESULT STDMETHODCALLTYPE QueryInterface(const IID& riid, void** ppvObject) override
     {
         return E_FAIL;
@@ -12,12 +14,12 @@ public:
 
     ULONG STDMETHODCALLTYPE AddRef() override
     {
-        return 0;
+        return ++m_Ref;
     }
 
     ULONG STDMETHODCALLTYPE Release() override
     {
-        return 0;
+        return --m_Ref;
     }
 
     HRESULT STDMETHODCALLTYPE GetClassFromObject(ObjectID objectId, ClassID* pClassId) override

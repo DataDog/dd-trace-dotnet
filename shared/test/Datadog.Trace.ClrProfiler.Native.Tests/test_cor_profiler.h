@@ -104,6 +104,7 @@ public:
     ULONG m_DynamicMethodUnloaded = 0;
     ULONG m_EventPipeEventDelivered = 0;
     ULONG m_EventPipeProviderCreated = 0;
+    IUnknown* m_InitializeCorProfilerInfo = nullptr;
 
     virtual ~TestCorProfiler()
     {
@@ -133,6 +134,7 @@ public:
     HRESULT STDMETHODCALLTYPE Initialize(IUnknown* pICorProfilerInfoUnk) override
     {
         m_Initialize++;
+        m_InitializeCorProfilerInfo = pICorProfilerInfoUnk;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Shutdown() override
