@@ -9,7 +9,7 @@
     Tags: {
       env: integration_tests,
       language: dotnet,
-      otel-baggage: foo_case_sensitive_key=UNTOUCHED,
+      otel-baggage: foo_case_sensitive_key=value_to_be_replaced,
       version: 1.0.0
     }
   },
