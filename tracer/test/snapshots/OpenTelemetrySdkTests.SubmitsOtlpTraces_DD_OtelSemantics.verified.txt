@@ -1036,6 +1036,12 @@
               "endTimeUnixNano": "0",
               "attributes": [
                 {
+                  "key": "_sampling_priority_v1",
+                  "value": {
+                    "intValue": "1"
+                  }
+                },
+                {
                   "key": "_dd.p.dm",
                   "value": {
                     "stringValue": "-0"
@@ -1053,6 +1059,14 @@
               "kind": 1,
               "startTimeUnixNano": "0",
               "endTimeUnixNano": "0",
+              "attributes": [
+                {
+                  "key": "_dd.p.dm",
+                  "value": {
+                    "stringValue": "-0"
+                  }
+                }
+              ],
               "flags": 1
             },
             {

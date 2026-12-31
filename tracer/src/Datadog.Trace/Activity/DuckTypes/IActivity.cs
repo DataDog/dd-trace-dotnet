@@ -38,7 +38,11 @@ namespace Datadog.Trace.Activity.DuckTypes
 
         string? OperationName { get; }
 
-        ActivityParent? Parent { get; }
+        /// <summary>
+        /// Gets the in-process parent Activity, if any. Read its fields with <c>DuckCast&lt;ActivityParent&gt;()</c>,
+        /// which copies them by value rather than allocating a proxy.
+        /// </summary>
+        object? Parent { get; }
 
         DateTime StartTimeUtc { get; }
 

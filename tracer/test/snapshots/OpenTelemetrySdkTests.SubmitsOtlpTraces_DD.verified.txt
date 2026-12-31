@@ -3341,6 +3341,18 @@
                   }
                 },
                 {
+                  "key": "runtime-id",
+                  "value": {
+                    "stringValue": "Guid_1"
+                  }
+                },
+                {
+                  "key": "_sampling_priority_v1",
+                  "value": {
+                    "intValue": "1"
+                  }
+                },
+                {
                   "key": "_dd.p.dm",
                   "value": {
                     "stringValue": "-0"
@@ -3423,6 +3435,12 @@
                   "key": "span.type",
                   "value": {
                     "stringValue": "custom"
+                  }
+                },
+                {
+                  "key": "_dd.p.dm",
+                  "value": {
+                    "stringValue": "-0"
                   }
                 },
                 {

@@ -781,11 +781,18 @@ at Samples.OpenTelemetrySdk.Program.RunSpanUpdateMethods(TelemetrySpan span),
       otel.library.name: MyServiceName,
       otel.status_code: STATUS_CODE_UNSET,
       otel.trace_id: Guid_4,
+      runtime-id: Guid_2,
       service.instance.id: Guid_3,
       service.name: MyServiceName,
       service.version: 1.0.x,
       span.kind: internal,
       _dd.base_service: CustomServiceName
+    },
+    Metrics: {
+      process_id: 0,
+      _dd.top_level: 1.0,
+      _dd.tracer_kr: 1.0,
+      _sampling_priority_v1: 1.0
     }
   },
   {

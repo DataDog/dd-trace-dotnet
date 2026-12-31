@@ -7,6 +7,7 @@
 
 using System.Collections;
 using System.Collections.Generic;
+using Datadog.Trace.DuckTyping;
 
 namespace Datadog.Trace.Activity.DuckTypes
 {
@@ -30,6 +31,17 @@ namespace Datadog.Trace.Activity.DuckTypes
         /// </summary>
         IEnumerable Links { get; }
 
+        /// <summary>
+        /// Gets or sets the private dictionary backing <see cref="GetCustomProperty"/> and <see cref="SetCustomProperty"/>.
+        /// We install a <see cref="Handlers.ActivityScopeHolder"/> here to store the Activity's scope.
+        /// </summary>
+        [DuckField(Name = "_customProperties", FallbackToBaseTypes = true)]
+        object? CustomProperties { get; set; }
+
         object AddTag(string key, object value);
+
+        object? GetCustomProperty(string propertyName);
+
+        void SetCustomProperty(string propertyName, object? propertyValue);
     }
 }

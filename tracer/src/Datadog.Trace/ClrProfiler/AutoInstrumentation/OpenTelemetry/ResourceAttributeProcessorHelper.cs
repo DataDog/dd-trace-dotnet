@@ -22,14 +22,13 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.OpenTelemetry
             where TActivity : IActivity5
         {
             // Look up the span first, so Activities we aren't tracking return before any other work
-            var key = ActivityKey.From(activity);
-            if (!key.IsValid() || !ActivityHandlerCommon.ActivityMappingById.TryGetValue(key, out var activityMapping))
+            if (!ActivityScopeStore.TryGet(activity, out var scope))
             {
                 return;
             }
 
             // Racing threads would create equivalent instances, so there's no need to synchronize
-            (cache ??= ResourceTags.Create(processor)).ApplyTo(activityMapping.Scope.Span);
+            (cache ??= ResourceTags.Create(processor)).ApplyTo(scope.Span);
         }
     }
 }
