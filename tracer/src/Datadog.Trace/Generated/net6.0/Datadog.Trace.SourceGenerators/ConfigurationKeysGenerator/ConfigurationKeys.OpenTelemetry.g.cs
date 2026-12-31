@@ -39,6 +39,13 @@ internal static partial class ConfigurationKeys
         public const string OtelSemanticsEnabled = "DD_TRACE_OTEL_SEMANTICS_ENABLED";
 
         /// <summary>
+        /// Configuration key for the maximum time allowed for a single OTLP logs export, in milliseconds.
+        /// <c>0</c> means no limit. Each request is still bounded by <see cref="ExporterOtlpLogsTimeoutMs"/>.
+        /// Must not be negative. Default value is <c>30000</c>ms.
+        /// </summary>
+        public const string BlrpExportTimeoutMs = "OTEL_BLRP_EXPORT_TIMEOUT";
+
+        /// <summary>
         /// Configuration key to set the OTLP endpoint URL (fallback for metrics-specific endpoint).
         /// Used when <see cref="ExporterOtlpMetricsEndpoint"/> is not set.
         /// Expects values like `unix:///path/to/socket.sock` for UDS, `\\.\pipename\` for Windows Named Pipes.

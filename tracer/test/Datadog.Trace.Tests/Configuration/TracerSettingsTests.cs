@@ -1520,6 +1520,8 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData(null, 10000)]
         [InlineData("5000", 5000)]  // User custom value
         [InlineData("30000", 30000)]  // OTel spec default
+        [InlineData("0", 10000)]      // Non-positive values fall back to the default
+        [InlineData("-1", 10000)]
         public void OtlpLogsTimeoutMs(string logsTimeout, int expected)
         {
             var source = CreateConfigurationSource((ConfigurationKeys.OpenTelemetry.ExporterOtlpLogsTimeoutMs, logsTimeout));
@@ -1532,6 +1534,10 @@ namespace Datadog.Trace.Tests.Configuration
         [InlineData("5000", null, 5000)]   // Logs-specific value takes precedence
         [InlineData(null, "15000", 15000)] // Falls back to general timeout
         [InlineData(null, null, 10000)]    // Uses default
+        [InlineData("0", "15000", 15000)]  // Invalid logs value is ignored, general timeout applies
+        [InlineData("-1", "15000", 15000)]
+        [InlineData("abc", "15000", 15000)]
+        [InlineData("0", "0", 10000)]      // Both invalid, uses default
         public void OtlpLogsTimeoutMsFallback(string logsTimeout, string generalTimeout, int expected)
         {
             var source = CreateConfigurationSource(
@@ -1541,6 +1547,45 @@ namespace Datadog.Trace.Tests.Configuration
 
             settings.OtlpLogsTimeoutMs.Should().Be(expected);
         }
+
+        [Theory]
+        [InlineData("false", "500", 30_000)]
+#if NETCOREAPP3_1_OR_GREATER
+        [InlineData("true", "500", 500)]
+        [InlineData("true", "0", 0)]
+        [InlineData("true", null, 30_000)]
+        [InlineData("true", "", 30_000)]
+        [InlineData("true", "-1", 30_000)]
+        [InlineData("true", "abc", 30_000)]
+#else
+        [InlineData("true", "500", 30_000)]
+#endif
+        public void OtlpLogsExportTimeoutMs(string otelLogsEnabled, string exportTimeout, int expected)
+        {
+            var source = CreateConfigurationSource(
+                (ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled, otelLogsEnabled),
+                (ConfigurationKeys.OpenTelemetry.BlrpExportTimeoutMs, exportTimeout));
+            var settings = new TracerSettings(source);
+
+            settings.OtlpLogsExportTimeoutMs.Should().Be(expected);
+        }
+
+#if NETCOREAPP3_1_OR_GREATER
+        [Theory]
+        [InlineData("-1")]
+        [InlineData("abc")]
+        public void OtlpLogsExportTimeoutMsInvalid_LogsInvalidConfiguration(string exportTimeout)
+        {
+            var source = CreateConfigurationSource(
+                (ConfigurationKeys.FeatureFlags.OpenTelemetryLogsEnabled, "true"),
+                (ConfigurationKeys.OpenTelemetry.BlrpExportTimeoutMs, exportTimeout));
+            var errorLog = new OverrideErrorLog();
+
+            _ = new TracerSettings(source, NullConfigurationTelemetry.Instance, errorLog);
+
+            errorLog.ShouldHaveExpectedOtelMetric(Count.OpenTelemetryConfigInvalid, "unknown", "unknown");
+        }
+#endif
 
         [Theory]
         [MemberData(nameof(BooleanTestCases), true)]

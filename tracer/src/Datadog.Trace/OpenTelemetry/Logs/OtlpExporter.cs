@@ -51,7 +51,7 @@ internal sealed class OtlpExporter : IOtlpExporter
         var endpoint = exporterSettings.OtlpLogsEndpoint;
         // TODO: Move the logs headers and timeout to ExporterSettings, like the metrics ones
         _headers = settings.OtlpLogsHeaders;
-        _timeoutMs = settings.OtlpLogsTimeoutMs;
+        _timeoutMs = GetEffectiveTimeoutMs(settings.OtlpLogsTimeoutMs, settings.OtlpLogsExportTimeoutMs);
         _protocol = exporterSettings.OtlpLogsProtocol;
         UpdateResourceTags(settings.Manager.InitialMutableSettings);
         settings.Manager.SubscribeToChanges(changes =>
@@ -141,7 +141,7 @@ internal sealed class OtlpExporter : IOtlpExporter
     /// <summary>
     /// Releases the exporter's HTTP resources. The final flush already ran
     /// synchronously in the sink's DisposeAsync (bounded by the HTTP client
-    /// timeout, OTEL_EXPORTER_OTLP_TIMEOUT), so there is nothing further to wait on.
+    /// timeout, OTEL_EXPORTER_OTLP_LOGS_TIMEOUT capped by OTEL_BLRP_EXPORT_TIMEOUT), so there is nothing further to wait on.
     /// </summary>
     /// <returns>True if shutdown completed successfully</returns>
     public bool Shutdown()
@@ -157,6 +157,13 @@ internal sealed class OtlpExporter : IOtlpExporter
             return false;
         }
     }
+
+    /// <summary>
+    /// Each export sends a single request, so the export timeout (OTEL_BLRP_EXPORT_TIMEOUT)
+    /// caps the request timeout (OTEL_EXPORTER_OTLP_LOGS_TIMEOUT). An export timeout of 0 means no limit.
+    /// </summary>
+    internal static int GetEffectiveTimeoutMs(int requestTimeoutMs, int exportTimeoutMs)
+        => exportTimeoutMs > 0 ? Math.Min(requestTimeoutMs, exportTimeoutMs) : requestTimeoutMs;
 
     internal static HttpClient CreateHttpClient(int timeoutMs, IReadOnlyDictionary<string, string> headers)
     {
