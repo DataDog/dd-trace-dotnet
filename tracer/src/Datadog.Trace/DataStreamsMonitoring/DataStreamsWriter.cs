@@ -28,6 +28,8 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
     private const int DrainThreshold = 1_000;
     private const int DrainTimeoutMs = 500;
 
+    private static readonly TimeSpan DefaultSupportStateWaitTime = TimeSpan.FromSeconds(5);
+
     private static readonly IDatadogLogger Log = DatadogLogging.GetLoggerFor<DataStreamsWriter>();
 
     private readonly object _initLock = new();
@@ -42,8 +44,10 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
     private readonly IDiscoveryService _discoveryService;
     private readonly IDataStreamsApi _api;
     private readonly bool _isInDefaultState;
+    private readonly TimeSpan _supportStateWaitTime;
 
     private readonly TaskCompletionSource<bool> _processExit = new(TaskOptions);
+    private readonly TaskCompletionSource<bool> _supportStateKnown = new(TaskOptions);
     private readonly SemaphoreSlim _flushSemaphore = new(1, 1);
     private MemoryStream? _serializationBuffer;
     private long _pointsDropped;
@@ -60,7 +64,8 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
         DataStreamsAggregator aggregator,
         IDataStreamsApi api,
         long bucketDurationMs,
-        IDiscoveryService discoveryService)
+        IDiscoveryService discoveryService,
+        TimeSpan? supportStateWaitTime = null)
     {
         _isInDefaultState = settings.IsDataStreamsMonitoringInDefaultState;
         _aggregator = aggregator;
@@ -68,6 +73,7 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
         _discoveryService = discoveryService;
         _discoveryService.SubscribeToChanges(HandleConfigUpdate);
         _bucketDurationMs = bucketDurationMs;
+        _supportStateWaitTime = supportStateWaitTime ?? DefaultSupportStateWaitTime;
     }
 
     /// <summary>
@@ -192,7 +198,6 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
 
     public async Task DisposeAsync()
     {
-        _discoveryService.RemoveSubscription(HandleConfigUpdate);
 #if NETCOREAPP3_1_OR_GREATER
         if (_flushTimer != null)
         {
@@ -201,7 +206,9 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
 #else
         _flushTimer?.Dispose();
 #endif
+        await WaitForSupportStateAsync().ConfigureAwait(false);
         await FlushAndCloseAsync().ConfigureAwait(false);
+        _discoveryService.RemoveSubscription(HandleConfigUpdate);
 
         // We deliberately do NOT dispose _flushSemaphore or _drainSignal here.
         // FlushAndCloseAsync waits for the process/flush tasks to complete, but has a 1s
@@ -213,6 +220,20 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
         // Neither primitive's wait handle is ever materialized (we only use
         // WaitAsync/Wait/Release/Set/Reset/IsSet, never AvailableWaitHandle/WaitHandle), so
         // they hold no unmanaged resources and Dispose() is unnecessary here.
+    }
+
+    private async Task WaitForSupportStateAsync()
+    {
+        if (!Volatile.Read(ref _isInitialized) || Volatile.Read(ref _isSupported) != SupportState.Unknown)
+        {
+            return;
+        }
+
+        var completedTask = await Task.WhenAny(_supportStateKnown.Task, Task.Delay(_supportStateWaitTime)).ConfigureAwait(false);
+        if (completedTask != _supportStateKnown.Task)
+        {
+            Log.Debug("The Agent did not report data streams support before process exit, data streams stats will not be sent");
+        }
     }
 
     private async Task FlushAndCloseAsync()
@@ -446,7 +467,7 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
 
         if (isSupported != wasSupported)
         {
-            _isSupported = isSupported;
+            Volatile.Write(ref _isSupported, isSupported);
             if (isSupported == SupportState.Supported)
             {
                 Log.Information("Data streams monitoring supported, enabling flush");
@@ -465,6 +486,8 @@ internal sealed class DataStreamsWriter : IDataStreamsWriter
                 }
             }
         }
+
+        _supportStateKnown.TrySetResult(true);
     }
 
     private static class SupportState

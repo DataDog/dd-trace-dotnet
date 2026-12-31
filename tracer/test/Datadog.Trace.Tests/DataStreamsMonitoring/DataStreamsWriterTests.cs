@@ -414,6 +414,57 @@ public class DataStreamsWriterTests
         await writer.DisposeAsync();
     }
 
+    [Fact]
+    public async Task WhenSupportedUnknown_AndBecomesSupportedDuringDispose_WritesAStatsPoint_OnClose()
+    {
+        var api = new StubApi();
+        var writer = CreateWriter(api, out var discovery, bucketDurationMs: 100_000_000, supportStateWaitTime: TimeSpan.FromSeconds(30));
+
+        writer.Add(CreateStatsPoint());
+
+        var disposeTask = writer.DisposeAsync();
+        disposeTask.IsCompleted.Should().BeFalse();
+
+        TriggerSupportUpdate(discovery, isSupported: true);
+        await disposeTask;
+
+        api.Sent.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task WhenSupportedUnknown_AndBecomesUnsupportedDuringDispose_DoesNotWriteAStatsPoint_OnClose()
+    {
+        var api = new StubApi();
+        var writer = CreateWriter(api, out var discovery, bucketDurationMs: 100_000_000, supportStateWaitTime: TimeSpan.FromSeconds(30));
+
+        writer.Add(CreateStatsPoint());
+
+        var disposeTask = writer.DisposeAsync();
+        disposeTask.IsCompleted.Should().BeFalse();
+
+        TriggerSupportUpdate(discovery, isSupported: false);
+        await disposeTask;
+
+        api.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhenSupportedStaysUnknown_DisposeWaitsAtMostTheSupportStateWaitTime()
+    {
+        var api = new StubApi();
+        var writer = CreateWriter(api, out _, bucketDurationMs: 100_000_000, supportStateWaitTime: TimeSpan.FromMilliseconds(500));
+
+        writer.Add(CreateStatsPoint());
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        await writer.DisposeAsync();
+        stopwatch.Stop();
+
+        stopwatch.Elapsed.Should().BeGreaterOrEqualTo(TimeSpan.FromMilliseconds(400));
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+        api.Sent.Should().BeEmpty();
+    }
+
     private static void HasOneOrTwoPoints(StubApi api)
     {
         // The origin and current points _might_ be sent in separate payloads
@@ -423,7 +474,8 @@ public class DataStreamsWriterTests
     private static DataStreamsWriter CreateWriter(
         IDataStreamsApi stubApi,
         out DiscoveryServiceMock discoveryService,
-        int bucketDurationMs = BucketDurationMs)
+        int bucketDurationMs = BucketDurationMs,
+        TimeSpan? supportStateWaitTime = null)
     {
         discoveryService = new DiscoveryServiceMock();
         var settings = TracerSettings.Create(new()
@@ -438,7 +490,8 @@ public class DataStreamsWriterTests
                 bucketDurationMs),
             stubApi,
             bucketDurationMs: bucketDurationMs,
-            discoveryService);
+            discoveryService,
+            supportStateWaitTime ?? TimeSpan.FromMilliseconds(100));
     }
 
     private static void TriggerSupportUpdate(DiscoveryServiceMock discovery, bool? isSupported)
