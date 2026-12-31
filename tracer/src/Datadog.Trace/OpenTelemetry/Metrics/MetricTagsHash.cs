@@ -9,14 +9,14 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Runtime.InteropServices;
+using Datadog.Trace.OpenTelemetry.Common;
 using Datadog.Trace.Util;
 
 namespace Datadog.Trace.OpenTelemetry.Metrics;
 
 /// <summary>
-/// Computes an allocation-free 64-bit FNV hash of a set of metric attributes (tags), used as the
+/// Computes a 64-bit FNV hash of the OTLP types and values of a set of metric attributes (tags), used as the
 /// dictionary key that identifies a unique <see cref="MetricPoint"/> stream. Tags are sorted by
 /// key (ordinal) before hashing so that the same attribute set produces the same
 /// hash regardless of the order the attributes were supplied in.
@@ -27,6 +27,18 @@ internal static class MetricTagsHash
 
     private static readonly IComparer<KeyValuePair<string, object?>> KeyComparer =
         Comparer<KeyValuePair<string, object?>>.Create(static (a, b) => string.CompareOrdinal(a.Key, b.Key));
+
+    // These are the AnyValue oneof field numbers; zero represents an unset value.
+    private enum AnyValueType
+    {
+        Unset = 0,
+        String = 1,
+        Bool = 2,
+        Int = 3,
+        Double = 4,
+        Array = 5,
+        Bytes = 7,
+    }
 
     public static ulong Compute(ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
@@ -63,39 +75,16 @@ internal static class MetricTagsHash
         }
     }
 
-    [System.Runtime.CompilerServices.SkipLocalsInit] // avoid init the stackalloc buffer
     private static ulong HashPair(KeyValuePair<string, object?> tag, ulong hash)
+        => HashValue(tag.Value, HashChars(tag.Key, hash));
+
+    private static ulong HashValue(object? value, ulong hash, bool expandArrays = true)
     {
-        hash = HashChars(tag.Key, hash);
-
-        if (tag.Value is null)
-        {
-            // Treat this as identical to empty string, so just record the 0 length
-            return HashInt(0, hash);
-        }
-
-        // If we were targeting .NET 8, we could use IUtf8SpanFormattable to avoid the two steps but we aren't
-        if (tag.Value is ISpanFormattable spanFormattable)
-        {
-            // Format directly into a stack buffer to avoid the intermediate string allocation.
-            // Most tag values (numbers, bools, chars, enums) comfortably fit in this buffer.
-            Span<char> buffer = stackalloc char[128];
-
-            if (spanFormattable.TryFormat(buffer, out var written, format: default, provider: CultureInfo.InvariantCulture))
-            {
-                return HashChars(buffer.Slice(0, written), hash);
-            }
-
-            // Didn't fit; fall back to ToString()
-        }
-
-        var stringValue = tag.Value is IFormattable formattable
-                              ? formattable.ToString(format: null, CultureInfo.InvariantCulture)
-                              : tag.Value.ToString();
-
-        return string.IsNullOrEmpty(stringValue)
-                   ? HashInt(0, hash)
-                   : HashChars(stringValue, hash);
+        // Use the same dispatch as serialization, including its invariant string fallback and
+        // one-level array expansion. CLR types that encode identically must share an identity.
+        var sink = new AnyValueHashSink(hash);
+        OtlpAnyValueMapper.Write(ref sink, value, expandArrays);
+        return sink.Hash;
     }
 
     // The hash is only an in-process dictionary key for a MetricPoint stream; it is never persisted or
@@ -115,6 +104,62 @@ internal static class MetricTagsHash
         Span<byte> bytes = stackalloc byte[sizeof(int)];
         BitConverter.TryWriteBytes(bytes, value);
         return FnvHash64.GenerateHash(bytes, HashVersion, hash);
+    }
+
+    private static ulong HashLong(long value, ulong hash)
+    {
+        Span<byte> bytes = stackalloc byte[sizeof(long)];
+        BitConverter.TryWriteBytes(bytes, value);
+        return FnvHash64.GenerateHash(bytes, HashVersion, hash);
+    }
+
+    private struct AnyValueHashSink : IOtlpAnyValueSink
+    {
+        private readonly ulong _initialHash;
+
+        public AnyValueHashSink(ulong hash)
+        {
+            _initialHash = hash;
+            // The mapper writes nothing for null (or a fallback that returns null).
+            Hash = HashInt((int)AnyValueType.Unset, hash);
+        }
+
+        public ulong Hash { readonly get; private set; }
+
+        public void WriteString(string value)
+            => Hash = HashChars(value, HashInt((int)AnyValueType.String, _initialHash));
+
+        public void WriteChar(char value)
+        {
+            ReadOnlySpan<char> chars = [value];
+            Hash = HashChars(chars, HashInt((int)AnyValueType.String, _initialHash));
+        }
+
+        public void WriteBool(bool value)
+            => Hash = HashInt(value ? 1 : 0, HashInt((int)AnyValueType.Bool, _initialHash));
+
+        public void WriteInt(long value)
+            => Hash = HashLong(value, HashInt((int)AnyValueType.Int, _initialHash));
+
+        public void WriteDouble(double value)
+            => Hash = HashLong(BitConverter.DoubleToInt64Bits(value), HashInt((int)AnyValueType.Double, _initialHash));
+
+        public void WriteBytes(byte[] value)
+        {
+            var hash = HashInt(value.Length, HashInt((int)AnyValueType.Bytes, _initialHash));
+            Hash = FnvHash64.GenerateHash(value, HashVersion, hash);
+        }
+
+        public void WriteArray(Array value)
+        {
+            var hash = HashInt(value.Length, HashInt((int)AnyValueType.Array, _initialHash));
+            foreach (var item in value)
+            {
+                hash = HashValue(item, hash, expandArrays: false);
+            }
+
+            Hash = hash;
+        }
     }
 }
 #endif

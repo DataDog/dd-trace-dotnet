@@ -4,7 +4,6 @@
 // </copyright>
 
 using System;
-using System.Globalization;
 using Datadog.Trace.Agent;
 using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.OpenTelemetry.Common;
@@ -333,63 +332,13 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
         return writePosition;
     }
 
-    // Dispatch matches OpenTelemetry .NET SDK's TagWriter.TryWriteTag so that every supported
-    // primitive maps to the AnyValue oneof field the ProtobufOtlpTagWriter would have emitted.
-    // See https://github.com/open-telemetry/opentelemetry-dotnet/blob/main/src/Shared/TagWriter/TagWriter.cs
-    // and https://github.com/open-telemetry/opentelemetry-dotnet/blob/main/src/OpenTelemetry.Exporter.OpenTelemetryProtocol/Implementation/Serializer/ProtobufOtlpTagWriter.cs.
-    //
-    // Note on the integers: All integers are emitted as a protobuf int64 wire type.
-    // For unsigned integers, we expand them into ulong values.
-    // For signed integers, we first cast to long to sign-extend (to 64 bits) and then do an unchecked cast to ulong to preserve the bits.
-    //
-    // Example: (ulong)(long)(-5) sign-extends to -5L (0xFFFFFFFFFFFFFFFB) and then cast to ulong.
-    // WriteVarInt64 will then emit the 10-byte varint, which decodes back to -2147483648 as protobuf int64
-    //
-    // `expandArrays` is false when called per element from WriteArrayAnyValue, routing byte[] / Array
-    // to the stringify default — caps recursion depth at 1, matching WriteToArrayTypeChecked.
+    // The primitive -> AnyValue oneof dispatch lives in OtlpAnyValueMapper, shared with the metrics
+    // serializer. This method only supplies the protobuf writes for each case the mapper selects.
     private static int WriteAnyValue(byte[] bytes, int writePosition, object? value, bool expandArrays = true)
     {
-        switch (value)
-        {
-            case null:
-                return writePosition; // empty AnyValue
-            case char c:
-                Span<char> asSpan = [c];
-                return ProtobufSerializer.WriteStringWithTag(bytes, writePosition, AnyValue_String_Value, asSpan);
-            case string s:
-                return ProtobufSerializer.WriteStringWithTag(bytes, writePosition, AnyValue_String_Value, s);
-            case bool b:
-                return ProtobufSerializer.WriteBoolWithTag(bytes, writePosition, AnyValue_Bool_Value, b);
-            case byte u8:
-                return ProtobufSerializer.WriteInt64WithTag(bytes, writePosition, AnyValue_Int_Value, u8);
-            case sbyte i8:
-                return ProtobufSerializer.WriteInt64WithTag(bytes, writePosition, AnyValue_Int_Value, unchecked((ulong)(long)i8));
-            case short i16:
-                return ProtobufSerializer.WriteInt64WithTag(bytes, writePosition, AnyValue_Int_Value, unchecked((ulong)(long)i16));
-            case ushort u16:
-                return ProtobufSerializer.WriteInt64WithTag(bytes, writePosition, AnyValue_Int_Value, u16);
-            case int i32:
-                return ProtobufSerializer.WriteInt64WithTag(bytes, writePosition, AnyValue_Int_Value, unchecked((ulong)(long)i32));
-            case uint u32:
-                return ProtobufSerializer.WriteInt64WithTag(bytes, writePosition, AnyValue_Int_Value, u32);
-            case long i64:
-                return ProtobufSerializer.WriteInt64WithTag(bytes, writePosition, AnyValue_Int_Value, unchecked((ulong)i64));
-            case float f32:
-                return ProtobufSerializer.WriteDoubleWithTag(bytes, writePosition, AnyValue_Double_Value, f32);
-            case double f64:
-                return ProtobufSerializer.WriteDoubleWithTag(bytes, writePosition, AnyValue_Double_Value, f64);
-            case byte[] bytesValue when expandArrays:
-                return ProtobufSerializer.WriteByteArrayWithTag(bytes, writePosition, AnyValue_Bytes_Value, bytesValue);
-            case Array array when expandArrays:
-                return WriteArrayAnyValue(bytes, writePosition, array);
-            default:
-                // ulong, decimal, nint, nuint and unknown types stringify here — plus Array / byte[]
-                // when expandArrays is false. Matches OpenTelemetry's TagWriter.
-                var stringValue = Convert.ToString(value, CultureInfo.InvariantCulture);
-                return stringValue is null
-                    ? writePosition
-                    : ProtobufSerializer.WriteStringWithTag(bytes, writePosition, AnyValue_String_Value, stringValue);
-        }
+        var sink = new ProtobufAnyValueSink(bytes, writePosition);
+        OtlpAnyValueMapper.Write(ref sink, value, expandArrays);
+        return sink.WritePosition;
     }
 
     private static int WriteArrayAnyValue(byte[] bytes, int writePosition, Array array)
@@ -577,5 +526,45 @@ internal sealed class OtlpTracesProtobufSerializer : ISpanBufferSerializer
             Bytes = bytes;
             Position = position;
         }
+    }
+
+    /// <summary>
+    /// Writes the AnyValue oneof case chosen by <see cref="OtlpAnyValueMapper"/> into the span buffer.
+    /// </summary>
+    private struct ProtobufAnyValueSink : IOtlpAnyValueSink
+    {
+        public int WritePosition;
+
+        private readonly byte[] _bytes;
+
+        public ProtobufAnyValueSink(byte[] bytes, int writePosition)
+        {
+            _bytes = bytes;
+            WritePosition = writePosition;
+        }
+
+        public void WriteString(string value)
+            => WritePosition = ProtobufSerializer.WriteStringWithTag(_bytes, WritePosition, AnyValue_String_Value, value);
+
+        public void WriteChar(char value)
+        {
+            Span<char> asSpan = [value];
+            WritePosition = ProtobufSerializer.WriteStringWithTag(_bytes, WritePosition, AnyValue_String_Value, asSpan);
+        }
+
+        public void WriteBool(bool value)
+            => WritePosition = ProtobufSerializer.WriteBoolWithTag(_bytes, WritePosition, AnyValue_Bool_Value, value);
+
+        public void WriteInt(long value)
+            => WritePosition = ProtobufSerializer.WriteInt64WithTag(_bytes, WritePosition, AnyValue_Int_Value, unchecked((ulong)value));
+
+        public void WriteDouble(double value)
+            => WritePosition = ProtobufSerializer.WriteDoubleWithTag(_bytes, WritePosition, AnyValue_Double_Value, value);
+
+        public void WriteBytes(byte[] value)
+            => WritePosition = ProtobufSerializer.WriteByteArrayWithTag(_bytes, WritePosition, AnyValue_Bytes_Value, value);
+
+        public void WriteArray(Array value)
+            => WritePosition = WriteArrayAnyValue(_bytes, WritePosition, value);
     }
 }
