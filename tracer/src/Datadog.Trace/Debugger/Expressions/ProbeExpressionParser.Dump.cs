@@ -300,7 +300,7 @@ internal partial class ProbeExpressionParser<T>
         }
 
         return Redaction.IsValueSafeToCallToString(value) ?
-                   $"{name}{value.ToString()}" :
+                   $"{name}{TemplateLength.Truncate(value.ToString())}" :
                    $"{name}{type.FullName}";
     }
 

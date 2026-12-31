@@ -18,6 +18,8 @@ internal ref struct ExpressionEvaluationResult
 
     internal string? Template { get; set; }
 
+    internal bool IsTemplateTruncated { get; set; }
+
     internal bool? Condition { get; set; }
 
     internal double? Metric { get; set; }

@@ -269,7 +269,10 @@ internal sealed class ProbeExpressionEvaluator
 
                     if (IsLiteral(template) == true)
                     {
-                        resultBuilder.Append(template.Value.Str);
+                        if (!result.IsTemplateTruncated)
+                        {
+                            result.IsTemplateTruncated = !TemplateLength.AppendCapped(resultBuilder, template.Value.Str);
+                        }
                     }
                     else if (IsExpression(template) == true)
                     {
@@ -279,7 +282,12 @@ internal sealed class ProbeExpressionEvaluator
                             continue;
                         }
 
-                        resultBuilder.Append(compiledExpression.BudgetedDelegate(scopeMembers.InvocationTarget, scopeMembers.Return, scopeMembers.Duration, scopeMembers.Exception, scopeMembers.Members, ref result.EvaluationBudget));
+                        // After the cut, don't evaluate, but still report the errors found when the expression was parsed.
+                        if (!result.IsTemplateTruncated)
+                        {
+                            result.IsTemplateTruncated = !TemplateLength.AppendCapped(resultBuilder, compiledExpression.BudgetedDelegate(scopeMembers.InvocationTarget, scopeMembers.Return, scopeMembers.Duration, scopeMembers.Exception, scopeMembers.Members, ref result.EvaluationBudget));
+                        }
+
                         if (compiledExpression.Errors is { } errors)
                         {
                             (result.Errors ??= new List<EvaluationError>()).AddRange(errors);
@@ -459,6 +467,7 @@ internal sealed class ProbeExpressionEvaluator
                     var tagAndValues = tagsAndValues[j];
                     try
                     {
+                        var isCut = false;
                         for (int k = 0; k < tagAndValues.Value.Length; k++)
                         {
                             var compiledExpression = tagAndValues.Value[k];
@@ -466,7 +475,10 @@ internal sealed class ProbeExpressionEvaluator
                             {
                                 if (IsLiteral(compiledExpression))
                                 {
-                                    resultBuilder.Append(compiledExpression.RawExpression);
+                                    if (!isCut)
+                                    {
+                                        isCut = !TemplateLength.AppendCapped(resultBuilder, compiledExpression.RawExpression);
+                                    }
                                 }
                                 else if (IsExpression(compiledExpression))
                                 {
@@ -475,8 +487,13 @@ internal sealed class ProbeExpressionEvaluator
                                         continue;
                                     }
 
-                                    var value = compiledExpression.BudgetedDelegate(scopeMembers.InvocationTarget, scopeMembers.Return, scopeMembers.Duration, scopeMembers.Exception, scopeMembers.Members, ref result.EvaluationBudget);
-                                    resultBuilder.Append(value);
+                                    // After the cut, don't evaluate, but still report the errors found when the expression was parsed.
+                                    if (!isCut)
+                                    {
+                                        var value = compiledExpression.BudgetedDelegate(scopeMembers.InvocationTarget, scopeMembers.Return, scopeMembers.Duration, scopeMembers.Exception, scopeMembers.Members, ref result.EvaluationBudget);
+                                        isCut = !TemplateLength.AppendCapped(resultBuilder, value);
+                                    }
+
                                     if (compiledExpression.Errors != null)
                                     {
                                         (errors ??= new List<EvaluationError>()).AddRange(compiledExpression.Errors);

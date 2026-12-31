@@ -785,6 +785,30 @@ namespace Datadog.Trace.Tests.Debugger
             Assert.Equal(0, _staticCaptureInitializedCount);
         }
 
+        [Theory]
+        [InlineData(null, 1u << (int)MetricTags.DebuggerCaptureIncompleteReason.StringLength)]
+        [InlineData("error", 0u)] // The error message is sent instead of the cut template.
+        public void TruncatedTemplate_MarksCaptureIncompleteForStringLength(string errorMessage, uint expectedReasons)
+        {
+            var snapshotCreator = new DebuggerSnapshotCreator(
+                isFullSnapshot: false,
+                Datadog.Trace.Debugger.Expressions.ProbeLocation.Method,
+                hasCondition: false,
+                tags: [],
+                limitInfo: CreateCaptureLimitInfo(),
+                processTagsProvider: static () => null,
+                serviceNameProvider: static () => "test-service");
+            var evaluationResult = new ExpressionEvaluationResult
+            {
+                IsTemplateTruncated = true,
+                Errors = errorMessage is null ? null : [new EvaluationError { Message = errorMessage }]
+            };
+
+            snapshotCreator.SetEvaluationResult(ref evaluationResult);
+
+            snapshotCreator.IncompleteReasons.Should().Be(expectedReasons);
+        }
+
         [Fact]
         public void Message_UsesFirstEvaluationError()
         {

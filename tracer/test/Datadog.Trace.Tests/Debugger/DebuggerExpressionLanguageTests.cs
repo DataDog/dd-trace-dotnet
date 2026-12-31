@@ -3234,6 +3234,62 @@ namespace Datadog.Trace.Tests.Debugger
             result.Errors.Should().BeNullOrEmpty();
         }
 
+        [Theory]
+        [InlineData("bc", 0, "b")]
+        [InlineData("bc", 1, "b")] // The value fills the cap, so the cut falls on the literal after it.
+        [InlineData("😀", 0, "")] // The cap falls inside the surrogate pair, so the whole pair is dropped.
+        [InlineData("😀", 1, "")] // The pair is split across two segments at the cap, so the whole pair is dropped too.
+        public void ProbeExpressionEvaluator_Template_CutsALongValueAtTheCap(string tail, int tailCharsInNextSegment, string keptTail)
+        {
+            var prefix = new string('a', TemplateLength.MaxLength - 1);
+            var valueEnd = tail.Length - tailCharsInNextSegment;
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("LongStringLocal", typeof(string), prefix + tail.Substring(0, valueEnd), ScopeMemberKind.Local));
+            var evaluator = CreateEvaluator(
+                templates:
+                [
+                    new DebuggerExpression(string.Empty, @"{""ref"":""LongStringLocal""}", null),
+                    new DebuggerExpression(null, null, tail.Substring(valueEnd) + " after"),
+                    new DebuggerExpression(string.Empty, @"{""ref"":""MissingLocal""}", null)
+                ],
+                condition: null,
+                metric: null,
+                spanDecorations: null,
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            result.Template.Should().Be(prefix + keptTail + TemplateLength.TruncationMarker);
+            result.IsTemplateTruncated.Should().BeTrue();
+            result.Errors.Should().ContainSingle().Which.Expression.Should().Contain("MissingLocal");
+        }
+
+        [Theory]
+        [InlineData(2)] // The cut falls inside the value.
+        [InlineData(1)] // The value fills the cap, so the cut falls on the literal after it.
+        public void ProbeExpressionEvaluator_SpanDecoration_CutsALongValueAtTheCap(int capsInValue)
+        {
+            var scopeMembers = CreateScopeMembers();
+            scopeMembers.AddMember(new ScopeMember("LongStringLocal", typeof(string), new string('a', TemplateLength.MaxLength * capsInValue), ScopeMemberKind.Local));
+            var evaluator = CreateEvaluator(
+                templates: null,
+                condition: null,
+                metric: null,
+                spanDecorations:
+                [
+                    new KeyValuePair<DebuggerExpression?, KeyValuePair<string, DebuggerExpression?[]>[]>(
+                        null,
+                        [new KeyValuePair<string, DebuggerExpression?[]>("tag", [new DebuggerExpression(string.Empty, @"{""ref"":""LongStringLocal""}", null), new DebuggerExpression(null, null, " after"), new DebuggerExpression(string.Empty, @"{""ref"":""MissingLocal""}", null)])])
+                ],
+                captureExpressions: null);
+
+            var result = evaluator.Evaluate(scopeMembers);
+
+            var decoration = result.Decorations.Should().ContainSingle().Which;
+            decoration.Value.Should().Be(new string('a', TemplateLength.MaxLength) + TemplateLength.TruncationMarker);
+            decoration.Errors.Should().ContainSingle().Which.Expression.Should().Contain("MissingLocal");
+        }
+
         [Fact]
         public void ProbeExpressionEvaluator_TemplateDump_RedactsSensitiveRootTypeBeforeDispatch()
         {
@@ -3339,7 +3395,9 @@ namespace Datadog.Trace.Tests.Debugger
         public void ProbeExpressionEvaluator_TemplateDump_CallsToStringOfExactAllowedType(string json, string expectedTemplateFormat)
         {
             var uri = new Uri("https://example.com/path");
-            var stackTrace = new StackTrace(false);
+
+            // One frame: the full xUnit stack is longer than the template cap.
+            var stackTrace = new StackTrace(new StackFrame(false));
 
             var result = EvaluateAllowedToStringTypesTemplate(json, uri, stackTrace);
 
