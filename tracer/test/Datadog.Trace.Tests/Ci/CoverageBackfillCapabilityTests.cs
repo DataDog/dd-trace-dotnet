@@ -253,6 +253,67 @@ public class CoverageBackfillCapabilityTests : SettingsTestsBase
     }
 
     [Theory]
+    [InlineData("dotnet test --collect \"XPlat Code Coverage\" --filter FullyQualifiedName~Smoke")]
+    [InlineData("dotnet test --collect \"XPlat Code Coverage\" --treenode-filter /root/child")]
+    public void TestFilterCanBeAllowedForCoverageBackfill(string commandLine)
+    {
+        Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.TestSessionCommand, commandLine);
+        var settings = CreateSettings(
+            (ConfigurationKeys.CIVisibility.CodeCoveragePath, "/tmp/datadog-coverage"),
+            (ConfigurationKeys.CIVisibility.ItrCoverageBackfillAllowTestFilter, "true"));
+
+        CoverageBackfillCapability.IsCoverageBackfillRequired(settings).Should().BeTrue();
+        CoverageBackfillCapability.IsActiveCoverageModeBackfillable(settings, out var reason).Should().BeTrue();
+        reason.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void VstestEnvironmentFilterCanBeAllowedForCoverageBackfill()
+    {
+        Environment.SetEnvironmentVariable(PlatformKeys.VstestTestCaseFilter, "FullyQualifiedName~Smoke");
+        Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.TestSessionCommand, "dotnet test --collect \"XPlat Code Coverage\"");
+        var settings = CreateSettings(
+            (ConfigurationKeys.CIVisibility.CodeCoveragePath, "/tmp/datadog-coverage"),
+            (ConfigurationKeys.CIVisibility.ItrCoverageBackfillAllowTestFilter, "true"));
+
+        CoverageBackfillCapability.IsCoverageBackfillRequired(settings).Should().BeTrue();
+        CoverageBackfillCapability.IsActiveCoverageModeBackfillable(settings, out var reason).Should().BeTrue();
+        reason.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void RunSettingsTestCaseFilterCanBeAllowedForCoverageBackfill()
+    {
+        var runSettingsPath = WriteTempRunSettings("XPlat Code Coverage", testCaseFilter: "FullyQualifiedName~Smoke");
+        try
+        {
+            Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.TestSessionCommand, $"dotnet test --settings \"{runSettingsPath}\"");
+            var settings = CreateSettings(
+                (ConfigurationKeys.CIVisibility.CodeCoveragePath, "/tmp/datadog-coverage"),
+                (ConfigurationKeys.CIVisibility.ItrCoverageBackfillAllowTestFilter, "true"));
+
+            CoverageBackfillCapability.IsCoverageBackfillRequired(settings).Should().BeTrue();
+            CoverageBackfillCapability.IsActiveCoverageModeBackfillable(settings, out var reason).Should().BeTrue();
+            reason.Should().BeEmpty();
+        }
+        finally
+        {
+            File.Delete(runSettingsPath);
+        }
+    }
+
+    [Fact]
+    public void AllowingTestFiltersDoesNotAllowNonXmlMicrosoftCodeCoverage()
+    {
+        Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.TestSessionCommand, "dotnet test --collect \"Code Coverage\"");
+        var settings = CreateSettings((ConfigurationKeys.CIVisibility.ItrCoverageBackfillAllowTestFilter, "true"));
+
+        CoverageBackfillCapability.IsCoverageBackfillRequired(settings).Should().BeTrue();
+        CoverageBackfillCapability.IsActiveCoverageModeBackfillable(settings, out var reason).Should().BeFalse();
+        reason.Should().Contain("XML output");
+    }
+
+    [Theory]
     [InlineData("dotnet test --coverage --coverage-output /tmp/generated.xml --coverage-output-format cobertura -- --filter-class Sample.Tests")]
     [InlineData("dotnet test --coverage --coverage-output /tmp/generated.xml --coverage-output-format cobertura -- --filter-class=Sample.Tests")]
     [InlineData("dotnet test --coverage --coverage-output /tmp/generated.xml --coverage-output-format cobertura -- --filter-method Smoke")]

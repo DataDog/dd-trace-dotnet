@@ -151,6 +151,13 @@ internal static partial class ConfigurationKeys
         public const string ImpactedTestsDetectionEnabled = "DD_CIVISIBILITY_IMPACTED_TESTS_DETECTION_ENABLED";
 
         /// <summary>
+        /// Configuration key for allowing Intelligent Test Runner coverage backfill when a test filter is detected.
+        /// When enabled, coverage totals may include code covered by tests outside the filter.
+        /// Default value is false (disabled).
+        /// </summary>
+        public const string ItrCoverageBackfillAllowTestFilter = "DD_CIVISIBILITY_ITR_COVERAGE_BACKFILL_ALLOW_TEST_FILTER";
+
+        /// <summary>
         /// Configuration key for enabling or disabling Intelligent Test Runner in CI Visibility
         /// Default Value is false (disabled)
         /// </summary>
