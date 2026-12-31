@@ -16,7 +16,8 @@ Both scripts share common functions via the `AzureDevOpsHelpers.psm1` module (au
 
 | Function | Description |
 |----------|-------------|
-| `Invoke-AzDevOpsApi` | Calls Azure DevOps REST API. Tries `az devops invoke` first; falls back to direct HTTP (`Invoke-RestMethod`) for GET requests. PATCH/POST/PUT require `az`. |
+| `Invoke-AzDevOpsApi` | Calls Azure DevOps REST API. Tries `az devops invoke` first; falls back to `Invoke-AzDevOpsHttpGet` for GET requests. PATCH/POST/PUT require `az`. |
+| `Invoke-AzDevOpsHttpGet` | Performs direct HTTP GET (`Invoke-RestMethod`) with automatic `<org>.visualstudio.com` retry on 502/503/504 or transport errors (sticky for the session once fallback succeeds). |
 | `Get-BuildIdFromPR` | Resolves an Azure DevOps build ID from a GitHub PR number. Tries `gh pr checks` first; falls back to GitHub REST API (PR → commit statuses). |
 | `Resolve-BuildId` | Unified build ID resolution: accepts `ByBuildId` (passthrough), `ByPullRequest`, or `ByCurrentBranch`. Uses `gh` or GitHub REST API for PR/branch resolution. |
 
@@ -75,7 +76,7 @@ $buildId = Resolve-BuildId -ParameterSetName 'ByPullRequest' -PullRequest 8172
 
 **Note**: This script uses PowerShell-specific features (e.g., `HashSet<T>`, `Invoke-RestMethod`) that cannot be easily replicated in bash. Always prefer `pwsh` over `powershell.exe` when both are available.
 
-**HTTP Fallback**: When `az` or `gh` are not available (or fail), the module falls back to direct HTTP requests via `Invoke-RestMethod`. No authentication is needed for GET requests against the public `dd-trace-dotnet` project and repo. The fallback emits warnings indicating degraded mode. Stage retry (PATCH) has no HTTP fallback and requires a working `az` CLI.
+**HTTP Fallback**: When `az` or `gh` are not available (or fail), the module falls back to direct HTTP requests via `Invoke-RestMethod` (using `Invoke-AzDevOpsHttpGet` for Azure DevOps requests, which retries on `<org>.visualstudio.com` if `dev.azure.com` fails with HTTP 502/503/504 or a transport error). No authentication is needed for GET requests against the public `dd-trace-dotnet` project and repo. The fallback emits warnings indicating degraded mode. Stage retry (PATCH) has no HTTP fallback and requires a working `az` CLI.
 
 ### Parameters
 
@@ -235,7 +236,7 @@ Duplicates are removed using `HashSet<string>`.
 
 Logs are downloaded directly from `timeline.records[].log.url` (not via the broken `az devops invoke --resource logs` API which returns HTTP 500).
 
-Uses `Invoke-RestMethod -OutFile` for native PowerShell downloads.
+Uses `Invoke-AzDevOpsHttpGet -OutFile` (`Invoke-RestMethod -OutFile` with `<org>.visualstudio.com` fallback) for native PowerShell downloads.
 
 Non-fatal: Individual download failures emit warnings but don't stop execution.
 
