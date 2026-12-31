@@ -3,31 +3,44 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/). Copyright 2017 Datadog, Inc.
 // </copyright>
 
-using System;
 using Datadog.Trace.AppSec.Waf.NativeBindings;
-using Datadog.Trace.Configuration;
+using Datadog.Trace.Security.Unit.Tests.Utils;
 using FluentAssertions;
 using Xunit;
-
-using LoadStatus = Datadog.Trace.AppSec.Waf.Initialization.LibraryInitializationResult.LoadStatus;
 
 namespace Datadog.Trace.Security.Unit.Tests
 {
     [Collection(nameof(SecuritySequentialTests))]
     public class WafCompatibilityTests
     {
-        [SkippableTheory]
+        [Theory]
         [InlineData("1.3.0")]
         [InlineData("1.10.0")]
-        [InlineData("1.14.0")]
-        [InlineData("1.16.0")]
-        [InlineData("1.23.0")]
         [InlineData("1.30.0")]
-        public void ShouldNotInitialize(string version)
+        [InlineData("2")]
+        [InlineData("2.0")]
+        [InlineData("2.0.1.4")]
+        [InlineData("two.0.1")]
+        [InlineData("2.x.1")]
+        [InlineData("")]
+        [InlineData(null)]
+        public void RejectsUnsupportedVersions(string version)
+            => WafLibraryInvoker.IsVersionCompatible(version).Should().BeFalse();
+
+        [Theory]
+        [InlineData("2.0.0")]
+        [InlineData("2.0.1")]
+        [InlineData("3.1.0")]
+        public void AcceptsSupportedVersions(string version)
+            => WafLibraryInvoker.IsVersionCompatible(version).Should().BeTrue();
+
+        [Fact]
+        public void LoadsTheBundledLibrary()
         {
-            var libraryInitializationResult = WafLibraryInvoker.Initialize(null, null, version);
-            libraryInitializationResult.Success.Should().BeFalse();
-            libraryInitializationResult.WafLibraryInvoker.Should().BeNull();
+            var result = WafLibraryInvoker.Initialize();
+
+            result.Success.Should().BeTrue();
+            WafLibraryInvoker.IsVersionCompatible(result.WafLibraryInvoker.GetVersion()).Should().BeTrue();
         }
     }
 }

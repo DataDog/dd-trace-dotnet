@@ -557,7 +557,7 @@ namespace Datadog.Trace.AppSec
             // initialization of WafLibraryInvoker
             if (_libraryInitializationResult == null)
             {
-                _libraryInitializationResult = WafLibraryInvoker.Initialize(ddDotnetTracerHome: _settings.DdDotnetTracerHome, traceNativeEnginePath: _settings.InternalTraceNativeEnginePath);
+                _libraryInitializationResult = WafLibraryInvoker.Initialize();
                 if (!_libraryInitializationResult.Success)
                 {
                     _configurationState.AppsecEnabled = false;

@@ -187,14 +187,7 @@ namespace Datadog.Trace.AppSec
                         .AsBool();
 
             NoCustomLocalRules = Rules == null;
-            var envConfig = new ConfigurationBuilder(new EnvironmentConfigurationSource(), telemetry);
-            DdDotnetTracerHome = envConfig.WithKeys(ConfigurationKeys.DotNetTracerHome).AsString();
-            InternalTraceNativeEnginePath = envConfig.WithKeys(ConfigurationKeys.InternalTraceNativeEnginePath).AsString();
         }
-
-        public string? DdDotnetTracerHome { get; set; }
-
-        public string? InternalTraceNativeEnginePath { get; set; }
 
         public double ApiSecuritySampleDelay { get; set; }
 

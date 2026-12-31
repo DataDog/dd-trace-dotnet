@@ -13,7 +13,6 @@
 #include <cassert>
 
 #ifndef _WIN32
-#include <dlfcn.h>
 #undef EXTERN_C
 #define EXTERN_C extern "C" __attribute__((visibility("default")))
 #endif
@@ -333,38 +332,3 @@ EXTERN_C int STDAPICALLTYPE GetFileMetadataForPath(const WCHAR* path, const int 
     return 0;
 #endif
 }
-
-#ifndef _WIN32
-
-EXTERN_C void *dddlopen (const char *__file, int __mode)
-{
-    return dlopen(__file, __mode);
-}
-
-EXTERN_C char *dddlerror (void)
-{
-    return dlerror();
-}
-
-EXTERN_C void *dddlsym (void *__restrict __handle, const char *__restrict __name)
-{
-    return dlsym(__handle, __name);
-}
-
-EXTERN_C int dddlclose (void *handle)
-{
-#if LINUX
-    auto [is_buggy, glibc_version] = ::shared::HasBuggyDlclose();
-    if (is_buggy)
-    {
-        trace::Logger::Warn("Skipping dddlclose for handle '", handle,
-                      "' due to buggy dlclose implementation on this system.",
-                      "GLIBC version 2.34-2.36 has a TLS-reuse bug that can cause crashes when unloading"
-                      " shared libraries. Consider updating the installed version of glibc. Found GLIBC version: ", glibc_version);
-        return 1;
-    }
-#endif
-
-    return dlclose(handle);
-}
-#endif

@@ -719,6 +719,24 @@ std::string GetNativeLoaderFilePath()
     return native_loader_file_path.string();
 }
 
+// libddwaf ships next to the native tracer in every package layout
+std::string GetLibDdwafFilePath()
+{
+    auto libddwaf_filename =
+#ifdef LINUX
+        "libddwaf.so";
+#elif MACOS
+        "libddwaf.dylib";
+#else
+        "ddwaf.dll";
+#endif
+
+    auto module_file_path = fs::path(shared::GetCurrentModuleFileName());
+
+    auto libddwaf_file_path = module_file_path.parent_path() / libddwaf_filename;
+    return libddwaf_file_path.string();
+}
+
 std::string GetLibDatadogFilePath()
 {
     auto libdatadog_filename =
@@ -913,12 +931,21 @@ HRESULT CorProfiler::TryRejitModule(ModuleID module_id, std::vector<ModuleID>& m
         managedInternalModules_.push_back(module_id);
 
         RewritingPInvokeMaps(module_metadata, nativemethods_type);
-        RewritingPInvokeMaps(module_metadata, appsec_nativemethods_type);
         RewritingPInvokeMaps(module_metadata, debugger_nativemethods_type);
         RewritingPInvokeMaps(module_metadata, fault_tolerant_nativemethods_type);
 
-        auto libdatadog_library_path = GetLibDatadogFilePath();
         std::error_code ec;
+        auto libddwaf_library_path = GetLibDdwafFilePath();
+        if (fs::exists(libddwaf_library_path, ec))
+        {
+            RewritingPInvokeMaps(module_metadata, appsec_waf_nativemethods_type, shared::ToWSTRING(libddwaf_library_path));
+        }
+        else
+        {
+            Logger::Info("libddwaf library does not exist: ", libddwaf_library_path);
+        }
+
+        auto libdatadog_library_path = GetLibDatadogFilePath();
         if (fs::exists(libdatadog_library_path, ec))
         {
             auto libdatadog_filepath = shared::ToWSTRING(libdatadog_library_path);

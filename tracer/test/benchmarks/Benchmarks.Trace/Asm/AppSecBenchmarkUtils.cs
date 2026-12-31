@@ -8,6 +8,7 @@ using System.IO;
 using Datadog.Trace;
 using Datadog.Trace.AppSec.Waf.NativeBindings;
 using Datadog.Trace.Configuration;
+using Datadog.Trace.Security.Unit.Tests.Utils;
 
 namespace Benchmarks.Trace.Asm;
 
@@ -35,7 +36,6 @@ internal class AppSecBenchmarkUtils
     internal static void CleanupWafLibraryInvoker()
     {
         Environment.SetEnvironmentVariable("DD_TRACE_LOGGING_RATE", null);
-        Environment.SetEnvironmentVariable("DD_INTERNAL_TRACE_NATIVE_ENGINE_PATH", null);
     }
 
     internal static WafLibraryInvoker CreateWafLibraryInvoker()
@@ -75,7 +75,8 @@ internal class AppSecBenchmarkUtils
         }
 
         Environment.SetEnvironmentVariable("DD_TRACE_LOGGING_RATE", "60");
-        var libInitResult = WafLibraryInvoker.Initialize(ddDotnetTracerHome: path, traceNativeEnginePath: path);
+        WafTestLibrary.Register(path);
+        var libInitResult = WafLibraryInvoker.Initialize();
         if (!libInitResult.Success)
         {
             throw new ArgumentException("Waf could not load");
