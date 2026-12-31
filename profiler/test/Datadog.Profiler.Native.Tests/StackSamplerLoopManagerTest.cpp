@@ -8,6 +8,7 @@
 #include "gtest/gtest.h"
 
 #include "CallstackProvider.h"
+#include "CorProfilerCallback.h"
 #include "IThreadsCpuManager.h"
 #include "ManagedThreadList.h"
 #include "MemoryResourceManager.h"
@@ -524,4 +525,43 @@ TEST(StackSamplerLoopManagerTest, MainLoopExitsWithoutSamplingWhenShutdownReques
     EXPECT_EQ(firstSampleFuture.wait_for(0s), std::future_status::timeout);
 
     ASSERT_TRUE(manager.Stop());
+}
+
+TEST(StackSamplerLoopManagerTest, NeedsStackSamplerLoopOnlyWhenWallTimeOrManualCpuEnabled)
+{
+    auto makeConfig = [](bool wallTime, bool cpu, CpuProfilerType cpuType) {
+        auto config = std::make_unique<testing::NiceMock<MockConfiguration>>();
+        ON_CALL(*config, IsWallTimeProfilingEnabled()).WillByDefault(Return(wallTime));
+        ON_CALL(*config, IsCpuProfilingEnabled()).WillByDefault(Return(cpu));
+        ON_CALL(*config, GetCpuProfilerType()).WillByDefault(Return(cpuType));
+        return config;
+    };
+
+    EXPECT_FALSE(CorProfilerCallback::NeedsStackSamplerLoop(nullptr));
+
+    auto disabledManual = makeConfig(false, false, CpuProfilerType::ManualCpuTime);
+    EXPECT_FALSE(CorProfilerCallback::NeedsStackSamplerLoop(disabledManual.get()));
+
+    auto manualCpuOnly = makeConfig(false, true, CpuProfilerType::ManualCpuTime);
+    EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(manualCpuOnly.get()));
+
+    auto wallTimeOnly = makeConfig(true, false, CpuProfilerType::ManualCpuTime);
+    EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(wallTimeOnly.get()));
+
+    auto wallTimeAndManualCpu = makeConfig(true, true, CpuProfilerType::ManualCpuTime);
+    EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(wallTimeAndManualCpu.get()));
+
+#ifdef LINUX
+    auto disabledTimerCreate = makeConfig(false, false, CpuProfilerType::TimerCreate);
+    EXPECT_FALSE(CorProfilerCallback::NeedsStackSamplerLoop(disabledTimerCreate.get()));
+
+    auto timerCreateCpuOnly = makeConfig(false, true, CpuProfilerType::TimerCreate);
+    EXPECT_FALSE(CorProfilerCallback::NeedsStackSamplerLoop(timerCreateCpuOnly.get()));
+
+    auto wallTimeOnlyTimerCreate = makeConfig(true, false, CpuProfilerType::TimerCreate);
+    EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(wallTimeOnlyTimerCreate.get()));
+
+    auto wallTimeAndTimerCreate = makeConfig(true, true, CpuProfilerType::TimerCreate);
+    EXPECT_TRUE(CorProfilerCallback::NeedsStackSamplerLoop(wallTimeAndTimerCreate.get()));
+#endif
 }

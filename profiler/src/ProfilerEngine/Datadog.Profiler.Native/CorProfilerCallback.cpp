@@ -628,33 +628,40 @@ void CorProfilerCallback::InitializeServices()
     auto const& sampleTypeDefinitions = valueTypeProvider.GetValueTypes();
     Sample::ValuesCount = sampleTypeDefinitions.size();
 
-    // Stack frames collector is shared by StackSamplerLoopManager and StackSamplerLoop
-    //  (registered separately below), so it's constructed here rather than by either of them.
-    _callstackProvider = CallstackProvider(_memoryResourceManager.GetSynchronizedPool(100, Callstack::MaxSize));
-    _pStackFramesCollector = OsSpecificApi::CreateNewStackFramesCollectorInstance(
-        _pCorProfilerInfo, _pConfiguration.get(), &_callstackProvider, _metricsRegistry);
+    if (NeedsStackSamplerLoop(_pConfiguration.get()))
+    {
+        // Stack frames collector is shared by StackSamplerLoopManager and StackSamplerLoop
+        //  (registered separately below), so it's constructed here rather than by either of them.
+        _callstackProvider = CallstackProvider(_memoryResourceManager.GetSynchronizedPool(100, Callstack::MaxSize));
+        _pStackFramesCollector = OsSpecificApi::CreateNewStackFramesCollectorInstance(
+            _pCorProfilerInfo, _pConfiguration.get(), &_callstackProvider, _metricsRegistry);
 
-    _pStackSamplerLoopManager = RegisterService<StackSamplerLoopManager>(
-        _pCorProfilerInfo,
-        _pClrLifetime.get(),
-        _pThreadsCpuManager,
-        _pStackFramesCollector.get(),
-        _metricsRegistry,
-        _pConfiguration.get());
+        _pStackSamplerLoopManager = RegisterService<StackSamplerLoopManager>(
+            _pCorProfilerInfo,
+            _pClrLifetime.get(),
+            _pThreadsCpuManager,
+            _pStackFramesCollector.get(),
+            _metricsRegistry,
+            _pConfiguration.get());
 
-    _pStackSamplerLoop = RegisterService<StackSamplerLoop>(
-        _pCorProfilerInfo,
-        _pConfiguration.get(),
-        _pStackFramesCollector.get(),
-        _pStackSamplerLoopManager,
-        _pThreadsCpuManager,
-        _pManagedThreadList,
-        _pCodeHotspotsThreadList,
-        _pWallTimeProvider,
-        _pCpuTimeProvider,
-        _metricsRegistry);
+        _pStackSamplerLoop = RegisterService<StackSamplerLoop>(
+            _pCorProfilerInfo,
+            _pConfiguration.get(),
+            _pStackFramesCollector.get(),
+            _pStackSamplerLoopManager,
+            _pThreadsCpuManager,
+            _pManagedThreadList,
+            _pCodeHotspotsThreadList,
+            _pWallTimeProvider,
+            _pCpuTimeProvider,
+            _metricsRegistry);
 
-    _pStackSamplerLoopManager->SetStackSamplerLoop(_pStackSamplerLoop);
+        _pStackSamplerLoopManager->SetStackSamplerLoop(_pStackSamplerLoop);
+    }
+    else
+    {
+        Log::Info("Skipping StackSamplerLoop and StackSamplerLoopManager because both wall-time and manual CPU profiling are disabled.");
+    }
 
 #ifdef ARM64
     if (Log::IsDebugEnabled())
@@ -2007,8 +2014,14 @@ HRESULT STDMETHODCALLTYPE CorProfilerCallback::Shutdown()
     // The aggregator must be stopped before the provider, since it will call them to get the last samples
     // (StopServices() will also call Stop() on both of these again later, in the correct reverse-of-
     // registration order; both are one-shot services, so those later calls are guaranteed no-ops.)
-    _pStackSamplerLoop->Stop();
-    _pStackSamplerLoopManager->Stop();
+    if (_pStackSamplerLoop != nullptr)
+    {
+        _pStackSamplerLoop->Stop();
+    }
+    if (_pStackSamplerLoopManager != nullptr)
+    {
+        _pStackSamplerLoopManager->Stop();
+    }
 
 
 #ifdef LINUX
