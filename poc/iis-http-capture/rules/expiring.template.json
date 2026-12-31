@@ -1,0 +1,1 @@
+{"rule_id":"poc-exp","enabled":true,"expires_at":"<UTC time, e.g. 2026-12-31T23:59:59Z>","path_prefix":"/","status_min":0,"max_body_bytes":65536,"max_records":1000,"mask_headers":["authorization","cookie","set-cookie","proxy-authorization"]}

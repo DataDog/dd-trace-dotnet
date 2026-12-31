@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{2D7C4A90-5B1E-4E7A-8F63-9A0B1C2D3E4F}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>DatadogHttpCaptureTests</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(MSBuildThisFileDirectory)..\out\tests\bin\</OutDir>
+    <IntDir>$(MSBuildThisFileDirectory)..\out\tests\int\</IntDir>
+    <TargetName>DatadogHttpCapture.Tests</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+    <GtestId>Microsoft.googletest.v140.windesktop.msvcstl.static.rt-static</GtestId>
+    <GtestVersion>1.8.1.8</GtestVersion>
+    <!-- googletest comes from the same NuGet package as tracer/test/Datadog.Tracer.Native.Tests (packages.config).
+         build.ps1 restores it into out\packages when it is not in the global NuGet cache. -->
+    <GtestTargets Condition="Exists('$(UserProfile)\.nuget\packages\$(GtestId.ToLower())\$(GtestVersion)\build\native\$(GtestId).targets')">$(UserProfile)\.nuget\packages\$(GtestId.ToLower())\$(GtestVersion)\build\native\$(GtestId).targets</GtestTargets>
+    <GtestTargets Condition="'$(GtestTargets)'=='' And Exists('$(MSBuildThisFileDirectory)..\out\packages\$(GtestId).$(GtestVersion)\build\native\$(GtestId).targets')">$(MSBuildThisFileDirectory)..\out\packages\$(GtestId).$(GtestVersion)\build\native\$(GtestId).targets</GtestTargets>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <Optimization>MaxSpeed</Optimization>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory)..\module\src\core;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;_CONSOLE;_SILENCE_TR1_NAMESPACE_DEPRECATION_WARNING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\module\src\core\filters.cpp" />
+    <ClCompile Include="filters_test.cpp" />
+    <ClCompile Include="..\module\src\core\json.cpp" />
+    <ClCompile Include="..\module\src\core\pipeline_map.cpp" />
+    <ClCompile Include="pipeline_map_test.cpp" />
+    <ClCompile Include="..\module\src\core\utf8.cpp" />
+    <ClCompile Include="..\module\src\core\sha256.cpp" />
+    <ClCompile Include="..\module\src\core\rf_status.cpp" />
+    <ClCompile Include="..\module\src\core\rule.cpp" />
+    <ClCompile Include="..\module\src\core\record.cpp" />
+    <ClCompile Include="json_test.cpp" />
+    <ClCompile Include="utf8_test.cpp" />
+    <ClCompile Include="rule_test.cpp" />
+    <ClCompile Include="record_test.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="$(GtestTargets)" Condition="'$(GtestTargets)'!=''" />
+  <Target Name="EnsureGtest" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(GtestTargets)'==''" Text="googletest package $(GtestId) $(GtestVersion) not found: run scripts\build.ps1, which restores it into out\packages." />
+  </Target>
+</Project>
