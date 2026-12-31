@@ -3,7 +3,7 @@
 
 #include "CoreLibModuleProvider.h"
 
-#include "FrameStore.h"
+#include "ManagedFrameResolver.h"
 #include "HResultConverter.h"
 #include "Log.h"
 
@@ -23,7 +23,7 @@ bool CoreLibModuleProvider::OnModuleLoaded(ModuleID moduleId)
     }
 
     std::string assemblyName;
-    if (!FrameStore::GetAssemblyName(_pCorProfilerInfo, moduleId, assemblyName))
+    if (!ManagedFrameResolver::GetAssemblyName(_pCorProfilerInfo, moduleId, assemblyName))
     {
         Log::Warn("Failed to retrieve assembly name for module ", moduleId);
         return false;

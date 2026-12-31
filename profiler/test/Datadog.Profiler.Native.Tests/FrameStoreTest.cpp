@@ -6,6 +6,7 @@
 
 #include "FrameStore.h"
 #include "ManagedCodeCache.h"
+#include "ManagedFrameResolver.h"
 #include "MetricsRegistry.h"
 #include "MockProfilerInfo.h"
 
@@ -19,9 +20,8 @@ using namespace testing;
 
 namespace {
 
-// The strings produced by FrameStore::GetFrame. Kept in sync with the private constants
-// in FrameStore.cpp. If the production strings change, update these so the test intent
-// stays explicit.
+// The strings produced by FrameStore::GetFrame. Keep these expectations
+// independent of the production constants so the test intent stays explicit.
 constexpr const char* NotResolvedFrameText =
     "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:NotResolvedFrame |fg: |sg:(?)";
 constexpr const char* FakeContentionFrameText =
@@ -30,8 +30,40 @@ constexpr const char* FakeAllocationFrameText =
     "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:allocation |fg: |sg:(?)";
 constexpr const char* UnknownManagedFrameText =
     "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:Unknown-Method |fg: |sg:(?)";
+constexpr const char* UnloadedFrameText =
+    "|lm:Unknown-Assembly |ns: |ct:Unknown-Type |cg: |fn:UnloadedFrame |fg: |sg:(?)";
 
 } // namespace
+
+TEST(FrameStoreTest, ParameterNamesUseSignaturePositionAndIgnoreMissingOrFailedMetadata)
+{
+    struct Metadata
+    {
+        HRESULT GetParamForMethodIndex(mdMethodDef, ULONG position, mdParamDef* param)
+        {
+            *param = position;
+            return position == 1 ? E_FAIL : S_OK; // No Param row for the first argument.
+        }
+
+        HRESULT GetParamProps(mdParamDef param, mdMethodDef*, ULONG* position, WCHAR* name, ULONG, ULONG* length,
+                              DWORD*, DWORD*, UVCP_CONSTANT*, ULONG*)
+        {
+            if (param == 2) return E_FAIL; // No outputs written.
+            *position = param == 3 ? 0 : param; // Return-value row is not a parameter.
+            *length = 2;
+            name[0] = 'x';
+            name[1] = 0;
+            return S_OK;
+        }
+    } metadata;
+
+    WCHAR name[260]{};
+    EXPECT_FALSE(ManagedFrameResolver::TryGetParameterName(&metadata, 1, 1, name));
+    EXPECT_FALSE(ManagedFrameResolver::TryGetParameterName(&metadata, 1, 2, name));
+    EXPECT_FALSE(ManagedFrameResolver::TryGetParameterName(&metadata, 1, 3, name));
+    ASSERT_TRUE(ManagedFrameResolver::TryGetParameterName(&metadata, 1, 4, name));
+    EXPECT_EQ(name[0], 'x');
+}
 
 // These tests guard the contract that FrameStore::GetFrame uses to tell
 // RawSampleTransformer whether a frame is resolved (kept) or not (dropped):
@@ -160,6 +192,63 @@ TEST(FrameStoreTest, GetFrame_WithCache_DynamicMethod_ReturnsNotResolvedAndDropp
     cache.reset();
 }
 
+// Test: an IP in the JIT code of an unloaded module (collectible AssemblyLoadContext) is kept with a
+// fixed frame. The runtime frees the FunctionID of that code, so FrameStore must not pass it to the
+// runtime: the strict mock fails the test on any call made by GetFrame.
+TEST(FrameStoreTest, GetFrame_WithCache_UnloadedCode_ReturnsUnloadedFrameWithoutClrCall)
+{
+    testing::StrictMock<MockProfilerInfo> mockProfiler;
+
+    const FunctionID funcId = 0xF1;
+    const ModuleID moduleId = 0x1000;
+    const uintptr_t codeStart = 0x30000;
+    const ULONG32 codeSize = 0x100;
+
+    EXPECT_CALL(mockProfiler, GetNativeCodeStartAddresses(funcId, 0, _, _, _))
+        .WillOnce([codeStart](FunctionID, ReJITID, ULONG32, ULONG32* pcCodeStartAddresses, UINT_PTR codeStartAddresses[]) {
+            *pcCodeStartAddresses = 1;
+            codeStartAddresses[0] = codeStart;
+            return S_OK;
+        });
+    EXPECT_CALL(mockProfiler, GetCodeInfo4(codeStart, _, _, _))
+        .WillOnce([codeStart, codeSize](UINT_PTR, ULONG32, ULONG32* pcCodeInfos, COR_PRF_CODE_INFO codeInfos[]) {
+            *pcCodeInfos = 1;
+            codeInfos[0].startAddress = codeStart;
+            codeInfos[0].size = codeSize;
+            return S_OK;
+        });
+    EXPECT_CALL(mockProfiler, GetFunctionInfo2(funcId, _, _, _, _, _, _, _))
+        .WillRepeatedly(DoAll(SetArgPointee<2>(1), SetArgPointee<3>(moduleId), SetArgPointee<6>(0), Return(S_OK)));
+    EXPECT_CALL(mockProfiler, GetClassIDInfo2(1, _, _, _, _, _, _))
+        .WillOnce(DoAll(SetArgPointee<1>(moduleId), SetArgPointee<5>(0), Return(S_OK)));
+    EXPECT_CALL(mockProfiler, GetModuleInfo2(moduleId, _, _, _, _, _, _))
+        .WillOnce(DoAll(SetArgPointee<6>(COR_PRF_MODULE_COLLECTIBLE), Return(S_OK)));
+
+    MetricsRegistry metricsRegistry;
+    auto cache = std::make_unique<ManagedCodeCache>(&mockProfiler, metricsRegistry);
+    cache->Initialize();
+    cache->AddModule(moduleId);
+    cache->AddFunction(funcId, /*isDynamic*/ false);
+    Mock::VerifyAndClearExpectations(&mockProfiler);
+    cache->RemoveModule(moduleId);
+
+    FrameStore frameStore(
+        /*pCorProfilerInfo*/ &mockProfiler,
+        /*pConfiguration  */ nullptr,
+        /*pDebugInfoStore */ nullptr,
+        /*pManagedCodeCache*/ cache.get());
+
+    // From here, any call to the runtime fails the test
+    Mock::VerifyAndClearExpectations(&mockProfiler);
+
+    auto [isResolved, frameInfo] = frameStore.GetFrame(codeStart + 0x10);
+
+    EXPECT_TRUE(isResolved) << "Frames of unloaded code must be kept, with a fixed frame.";
+    EXPECT_EQ(std::string(frameInfo.Frame), std::string(UnloadedFrameText));
+
+    cache.reset();
+}
+
 // Test: fake IPs (addresses < 4KB used by the profiler for synthetic frames such as
 // lock-contention or allocation) short-circuit at the top of GetFrame. They must be
 // returned as {resolved=true, <placeholder frame>} so the RawSampleTransformer keeps
@@ -259,6 +348,22 @@ TEST(FrameStoreTest, GetFrame_WithCache_CachedPathNullopt_ReturnsResolvedPlaceho
 }
 #endif
 
+TEST(ManagedFrameResolverTest, MissingMethodArgumentUsesPlaceholderWithoutClrLookup)
+{
+    StrictMock<MockProfilerInfo> profiler;
+    ManagedFrameResolver resolver(&profiler);
+    const COR_SIGNATURE signature[] = {ELEMENT_TYPE_MVAR, 1};
+    const ClassID arguments[] = {42};
+    ULONG elementType = 0;
+    std::stringstream builder;
+
+    auto end = resolver.ParseElementType(nullptr, signature, {}, arguments, &elementType, builder, nullptr);
+
+    EXPECT_EQ(signature + 2, end);
+    EXPECT_EQ(ELEMENT_TYPE_MVAR, elementType);
+    EXPECT_EQ("M1", builder.str());
+}
+
 // ParseElementType keeps the bounds of an array in a 32-entry stack buffer (the CLR limit)
 // and switches to the heap above it. Parse an `int` array of the given rank where every
 // dimension has its own lower bound and size, to check that all the bounds are read.
@@ -279,12 +384,12 @@ static void CheckArrayBoundsAreParsed(ULONG rank)
     }
 
     testing::NiceMock<MockProfilerInfo> mockProfiler;
-    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    ManagedFrameResolver resolver(&mockProfiler);
     std::vector<std::string> classTypeArgs;
     ULONG elementType = 0;
     std::stringstream builder;
 
-    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+    auto end = resolver.ParseElementType(nullptr, signature.data(), classTypeArgs, {}, &elementType, builder, nullptr);
 
     EXPECT_EQ(ELEMENT_TYPE_ARRAY, elementType);
     // Consuming the whole signature means every size and lower bound was read. The text is not
@@ -316,12 +421,12 @@ TEST(FrameStoreTest, ParseElementType_ArrayRank100_UsesHeapBuffer)
 static void CheckNestedArrayIsParsed(std::vector<COR_SIGNATURE> signature, ULONG expectedElementType, const std::string& expectedName)
 {
     testing::NiceMock<MockProfilerInfo> mockProfiler;
-    FrameStore frameStore(&mockProfiler, nullptr, nullptr, nullptr);
+    ManagedFrameResolver resolver(&mockProfiler);
     std::vector<std::string> classTypeArgs;
     ULONG elementType = 0;
     std::stringstream builder;
 
-    auto end = frameStore.ParseElementType(nullptr, signature.data(), classTypeArgs, nullptr, &elementType, builder, nullptr);
+    auto end = resolver.ParseElementType(nullptr, signature.data(), classTypeArgs, {}, &elementType, builder, nullptr);
 
     EXPECT_EQ(expectedElementType, elementType);
     EXPECT_EQ(signature.data() + signature.size(), end);

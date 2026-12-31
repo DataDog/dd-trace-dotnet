@@ -7,6 +7,7 @@
 #include "CorProfilerArray.h"
 #include "CounterMetric.h"
 #include "HResultConverter.h"
+#include "ManagedFrameResolver.h"
 #include "MetricsRegistry.h"
 
 #include <algorithm>
@@ -268,12 +269,30 @@ std::optional<ManagedCodeCache::FunctionInfo> ManagedCodeCache::GetFunctionInfoI
     std::shared_lock<CodeCacheMutex> pageLock(pageIt->second.lock);
     auto range = FindRange(pageIt->second.ranges, static_cast<UINT_PTR>(ip));
 
-    if (range.has_value())
+    if (!range)
+    {
+        return std::nullopt;
+    }
+    if (range->metadataUnavailable)
+    {
+        return FunctionInfo{range->functionId, false, false, {}, true};
+    }
+    if (!range->useSnapshot)
     {
         return FunctionInfo{range->functionId, range->isDynamic};
     }
 
-    return std::nullopt;
+    // Pin the text, never the CLR ID. A concurrent unload can erase the
+    // snapshot without waiting for the sample to finish using its strings.
+    pageLock.unlock();
+    mapLock.unlock();
+    std::shared_lock lock(_modulesMutex);
+    auto it = _snapshots.find(range->startAddress);
+    if (it == _snapshots.end())
+    {
+        return FunctionInfo{range->functionId, false, true};
+    }
+    return FunctionInfo{range->functionId, false, false, it->second.text};
 }
 
 // can be called in a signal handler
@@ -324,7 +343,141 @@ std::optional<bool> ManagedCodeCache::IsManagedImpl(std::uintptr_t ip) const noe
     return IsCodeInR2RModule(ip, true);
 }
 
-// Maybe rename this into OnJitCompilation
+ManagedCodeCache::PendingJit::PendingJit(ManagedCodeCache& cache) : cache(cache)
+{
+    ScopedProfilerSignalBlocker blocker;
+    std::unique_lock lock(cache._modulesMutex);
+    cache._pendingJits.push_back(this);
+}
+
+ManagedCodeCache::PendingJit::~PendingJit()
+{
+    ScopedProfilerSignalBlocker blocker;
+    std::unique_lock lock(cache._modulesMutex);
+    std::erase(cache._pendingJits, this);
+}
+
+// Follow the visible generic argument graph once per ClassID. A missing
+// ClassID (e.g. a shared class on .NET 8) is not evidence of any owner.
+std::vector<ModuleID> ManagedCodeCache::GetDependencies(ModuleID module, ClassID type, std::vector<ClassID> work)
+{
+    std::vector<ModuleID> modules{module};
+    work.push_back(type);
+    std::unordered_set<ClassID> seen;
+    while (!work.empty())
+    {
+        auto current = work.back();
+        work.pop_back();
+        if (current == 0 || !seen.insert(current).second)
+        {
+            continue;
+        }
+        ModuleID owner = 0;
+        ULONG32 count = 0;
+        if (FAILED(_profilerInfo->GetClassIDInfo2(current, &owner, nullptr, nullptr, 0, &count, nullptr)))
+        {
+            continue;
+        }
+        if (owner && std::find(modules.begin(), modules.end(), owner) == modules.end())
+        {
+            modules.push_back(owner);
+        }
+        if (count)
+        {
+            auto offset = work.size();
+            work.resize(offset + count);
+            if (FAILED(_profilerInfo->GetClassIDInfo2(current, &owner, nullptr, nullptr, count, &count, work.data() + offset)))
+            {
+                work.resize(offset);
+            }
+        }
+    }
+    return modules;
+}
+
+void ManagedCodeCache::PublishJit(FunctionID functionId, std::vector<CodeRange>& ranges)
+{
+    // On CoreCLR, the prestub frame roots the method's loader allocator.
+    // Check overlapping unloads as well: a recycled ModuleID must not turn
+    // an old lookup into a lazy publication for a different module.
+    PendingJit pending(*this);
+    ManagedFrameResolver resolver(_profilerInfo);
+    ManagedFrameResolver::Method method{functionId};
+    if (!resolver.GetFunctionInfo(method))
+    {
+        // No owner to check. Retain recognition without retrying this ID or
+        // replacing newer code when an unload interrupted the lookup.
+        ScopedProfilerSignalBlocker blocker;
+        std::shared_lock lock(_modulesMutex);
+        for (auto& range : ranges)
+        {
+            range.metadataUnavailable = true;
+            InsertCodeRange(range, !pending.unloaded.empty());
+        }
+        return;
+    }
+
+    bool stableDefinition;
+    {
+        std::shared_lock lock(_modulesMutex);
+        if (pending.unloaded.contains(method.Module))
+        {
+            return;
+        }
+        stableDefinition = _nonCollectibleModules.contains(method.Module);
+    }
+
+    // The definition alone is insufficient: List<S>.Add lives in CoreLib
+    // but its native code can disappear with a collectible value type S.
+    ModuleID classModule = 0;
+    ULONG32 classArgs = 0;
+    bool plain = method.Type != 0 && SUCCEEDED(_profilerInfo->GetClassIDInfo2(method.Type, &classModule, nullptr, nullptr, 0, &classArgs, nullptr)) &&
+                 classModule == method.Module && classArgs == 0 && method.ArgumentCount == 0;
+    Snapshot snapshot;
+    if (!plain || !stableDefinition)
+    {
+        auto args = resolver.GetMethodArguments(method);
+        snapshot.modules = GetDependencies(method.Module, classArgs ? method.Type : 0, args);
+        {
+            std::shared_lock lock(_modulesMutex);
+            for (auto owner : snapshot.modules)
+            {
+                if (pending.unloaded.contains(owner))
+                {
+                    return;
+                }
+            }
+        }
+        auto text = resolver.Resolve(method, args);
+        if (!text)
+        {
+            text.emplace(ManagedFrameResolver::UnknownManagedAssembly, ManagedFrameResolver::UnknownManagedFrame);
+        }
+        // Only a permanent definition is safe for a later debug lookup.
+        text->DebugModule = stableDefinition ? method.Module : 0;
+        text->DebugMethod = method.Token;
+        snapshot.text = std::make_shared<ManagedFrameText>(std::move(*text));
+    }
+
+    ScopedProfilerSignalBlocker blocker;
+    std::unique_lock lock(_modulesMutex);
+    if (pending.unloaded.contains(method.Module) ||
+        std::any_of(snapshot.modules.begin(), snapshot.modules.end(), [&](auto id) { return pending.unloaded.contains(id); }))
+    {
+        return;
+    }
+    _snapshotModules.insert(snapshot.modules.begin(), snapshot.modules.end());
+    for (auto& range : ranges)
+    {
+        if (snapshot.text)
+        {
+            range.useSnapshot = true;
+            _snapshots.insert_or_assign(range.startAddress, snapshot);
+        }
+        InsertCodeRange(range);
+    }
+}
+
 void ManagedCodeCache::AddFunction(FunctionID functionId, ReJITID rejitId, bool isDynamic)
 {
     auto ranges = GetCodeRanges(functionId, rejitId, isDynamic);
@@ -334,11 +487,14 @@ void ManagedCodeCache::AddFunction(FunctionID functionId, ReJITID rejitId, bool 
         return;
     }
 
-    // The write is performed synchronously. AddFunctionRangesToCache blocks the
-    // profiler signals while it holds the writer locks, so the calling (managed)
-    // thread cannot be interrupted into a signal handler that would try to take a
-    // reader lock on the same mutex (which would otherwise deadlock).
-    AddFunctionRangesToCache(std::move(ranges));
+    if (isDynamic)
+    {
+        AddFunctionRangesToCache(std::move(ranges));
+    }
+    else
+    {
+        PublishJit(functionId, ranges);
+    }
 }
 
 void ManagedCodeCache::AddFunction(FunctionID functionId, bool isDynamic)
@@ -376,25 +532,27 @@ void ManagedCodeCache::AddModule(ModuleID moduleId)
 
 void ManagedCodeCache::RemoveModule(ModuleID moduleId)
 {
-    auto moduleCodeRanges = GetModuleCodeRanges(moduleId);
-    if (moduleCodeRanges.empty())
-    {
-        return;
-    }
-
     // Block profiler signals while holding the writer lock so this thread cannot
     // be interrupted into a signal handler that would deadlock on the same mutex.
     ScopedProfilerSignalBlocker signalBlocker;
     std::unique_lock<CodeCacheMutex> moduleLock(_modulesMutex);
-    for (auto const& range : moduleCodeRanges)
+    for (auto pending : _pendingJits)
     {
-        auto it = std::find_if(_modulesCodeRanges.begin(), _modulesCodeRanges.end(),
-         [&range](const ModuleCodeRange& r) {
-            return r.startAddress == range.startAddress && r.endAddress == range.endAddress;
+        pending->unloaded.insert(moduleId);
+    }
+    _nonCollectibleModules.erase(moduleId);
+    if (_snapshotModules.erase(moduleId))
+    {
+        std::erase_if(_snapshots, [moduleId](auto const& entry) {
+            auto const& modules = entry.second.modules;
+            return std::find(modules.begin(), modules.end(), moduleId) != modules.end();
         });
-        if (it != _modulesCodeRanges.end())
+    }
+    for (auto& range : _modulesCodeRanges)
+    {
+        if (range.moduleId == moduleId)
         {
-            it->isRemoved = true;
+            range.isRemoved = true;
         }
     }
 }
@@ -657,7 +815,7 @@ ManagedCodeCache::LockedPages ManagedCodeCache::GetPagesAffectedByInsertion(cons
     }
 }
 
-void ManagedCodeCache::InsertCodeRange(const CodeRange& range)
+void ManagedCodeCache::InsertCodeRange(const CodeRange& range, bool preserveExisting)
 {
     const uint64_t startPage = GetPageNumber(range.startAddress);
     const uint64_t endPage = GetPageNumber(range.endAddress);
@@ -675,6 +833,18 @@ void ManagedCodeCache::InsertCodeRange(const CodeRange& range)
 
     // All the page locks are held until the end of the function: the pages are updated as a whole.
     LockedPages affectedPages = GetPagesAffectedByInsertion(range);
+
+    if (preserveExisting)
+    {
+        for (const auto& [page, pageIt] : affectedPages.pages)
+        {
+            auto [first, last] = FindOverlappingRanges(pageIt->second.ranges, range);
+            if (first != last)
+            {
+                return;
+            }
+        }
+    }
 
     for (const auto& [page, pageIt] : affectedPages.pages)
     {
@@ -730,15 +900,21 @@ std::vector<ModuleCodeRange> ManagedCodeCache::GetModuleCodeRanges(ModuleID modu
     }
 
     UINT_PTR baseLoadAddress = 0;
-    DWORD moduleFlags;
+    DWORD moduleFlags = 0;
     HRESULT hr = _profilerInfo->GetModuleInfo2(
         moduleId, reinterpret_cast<LPCBYTE*>(&baseLoadAddress), 0, NULL, NULL, NULL, &moduleFlags);
 
-    if (FAILED(hr))
+    if (FAILED(hr) || (moduleFlags & COR_PRF_MODULE_COLLECTIBLE))
         return result;
 
+    {
+        ScopedProfilerSignalBlocker blocker;
+        std::unique_lock lock(_modulesMutex);
+        _nonCollectibleModules.insert(moduleId);
+    }
+
     // We only register NGEN/R2R modules
-    if ((moduleFlags & COR_PRF_MODULE_NGEN) != COR_PRF_MODULE_NGEN)
+    if (baseLoadAddress == 0 || (moduleFlags & COR_PRF_MODULE_NGEN) != COR_PRF_MODULE_NGEN)
         return result;
 
     result.reserve(2);
@@ -771,7 +947,7 @@ std::vector<ModuleCodeRange> ManagedCodeCache::GetModuleCodeRanges(ModuleID modu
         {
             UINT_PTR codeStart = baseLoadAddress + sectionHeaders[i].VirtualAddress;
             UINT_PTR codeEnd = codeStart + sectionHeaders[i].Misc.VirtualSize - 1;
-            result.emplace_back(codeStart, codeEnd);
+            result.emplace_back(codeStart, codeEnd, false, moduleId);
         }
     }
     return result;
