@@ -14,6 +14,7 @@ using Datadog.Trace.Debugger.Symbols.Model;
 using Datadog.Trace.Pdb;
 using Datadog.Trace.TestHelpers;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
+using FluentAssertions;
 using VerifyTests;
 using VerifyXunit;
 using Xunit;
@@ -258,6 +259,38 @@ public class SymbolExtractorTest
 
         Assert.Contains("\"has_injectible_lines\":true", json);
         Assert.Contains("\"injectible_lines\":[", json);
+#endif
+    }
+
+    [SkippableFact]
+    [Trait("Category", "LinuxUnsupported")]
+    private void IteratorScopeIncludesFinallyBlockLines()
+    {
+#if DEBUG
+        throw new SkipException("This test requires RELEASE mode and will always fail in DEBUG mode");
+#elif NETFRAMEWORK
+        throw new SkipException("This test is flaky - The .NET Framework snapshots produced are different in CI and locally");
+#else
+        if (!EnvironmentTools.IsWindows())
+        {
+            throw new SkipException("PDB test only on windows");
+        }
+
+        var type = typeof(IteratorSamples.IteratorWithTryFinally);
+        var root = GetSymbols(Assembly.GetAssembly(type), type.FullName);
+        var classScope = root.Scopes.Single().Scopes.Single();
+        var numbersMethod = classScope.Scopes.Single(s => s.ScopeType == ScopeType.Method && s.Name == nameof(IteratorSamples.IteratorWithTryFinally.Numbers));
+        var iteratorScope = numbersMethod.Scopes.Single(s => s.ScopeType == ScopeType.Closure && s.Name == nameof(IteratorSamples.IteratorWithTryFinally.Numbers));
+
+        // Lines 27-28 and 32-33, the finally blocks, are only in the <>m__Finally methods
+        iteratorScope.InjectibleLines.Should().Equal(
+            new LineRange { Start = 15, End = 15 },
+            new LineRange { Start = 17, End = 17 },
+            new LineRange { Start = 20, End = 20 },
+            new LineRange { Start = 22, End = 22 },
+            new LineRange { Start = 24, End = 24 },
+            new LineRange { Start = 27, End = 29 },
+            new LineRange { Start = 32, End = 34 });
 #endif
     }
 
