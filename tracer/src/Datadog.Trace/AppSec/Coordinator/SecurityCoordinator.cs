@@ -34,7 +34,7 @@ internal readonly partial struct SecurityCoordinator
     private readonly HttpTransportBase _httpTransport;
     private readonly AppSecRequestContext _appsecRequestContext;
 
-    public bool IsBlocked => _appsecRequestContext.BlockAttempted;
+    public bool BlockAttempted => _appsecRequestContext.BlockAttempted;
 
     public SecurityReporter Reporter { get; }
 

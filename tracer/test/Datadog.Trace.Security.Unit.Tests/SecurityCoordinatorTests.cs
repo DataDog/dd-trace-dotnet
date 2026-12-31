@@ -188,12 +188,12 @@ namespace Datadog.Trace.Security.Unit.Tests
             var second = Get(security, span, new Mock<HttpContext>().Object);
             var result = new Mock<IResult>();
             result.SetupGet(x => x.ShouldBlock).Returns(true);
-            second.IsBlocked.Should().BeFalse();
+            second.BlockAttempted.Should().BeFalse();
 
             first.MarkBlockAndReport(result.Object, blocked: false);
 
-            first.IsBlocked.Should().BeTrue();
-            second.IsBlocked.Should().BeTrue();
+            first.BlockAttempted.Should().BeTrue();
+            second.BlockAttempted.Should().BeTrue();
         }
 
         [Fact]

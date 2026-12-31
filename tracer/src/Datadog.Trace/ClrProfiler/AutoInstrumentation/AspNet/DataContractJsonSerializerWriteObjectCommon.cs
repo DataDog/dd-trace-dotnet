@@ -65,7 +65,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AspNet
                 {
                     var security = Security.Instance;
                     var securityTransport = SecurityCoordinator.Get(security, scope.Span, serializerState.HttpContext);
-                    if (!securityTransport.IsBlocked)
+                    if (!securityTransport.BlockAttempted)
                     {
                         var extractedObject = ObjectExtractor.ExtractDataContract(serializerState.Graph, serializerState.UseSimpleDictionaryFormat);
                         if (extractedObject is not null)

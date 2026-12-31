@@ -80,7 +80,7 @@ namespace Datadog.Trace.AppSec
             if (security.AppsecEnabled)
             {
                 var securityTransport = SecurityCoordinator.Get(security, scope.Span!, context);
-                if (!securityTransport.IsBlocked)
+                if (!securityTransport.BlockAttempted)
                 {
                     var inputData = new Dictionary<string, object>();
                     if (requestBody is not null)

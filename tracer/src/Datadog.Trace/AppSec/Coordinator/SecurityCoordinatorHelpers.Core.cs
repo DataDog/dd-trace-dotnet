@@ -30,7 +30,7 @@ internal static class SecurityCoordinatorHelpers
         {
             var securityCoordinator = SecurityCoordinator.Get(security, span, context);
 
-            if (!securityCoordinator.IsBlocked)
+            if (!securityCoordinator.BlockAttempted)
             {
                 var result = securityCoordinator.Scan();
                 securityCoordinator.BlockAndReport(result);
@@ -46,7 +46,7 @@ internal static class SecurityCoordinatorHelpers
             {
                 var securityCoordinator = SecurityCoordinator.Get(security, span, httpContext);
 
-                if (!securityCoordinator.IsBlocked)
+                if (!securityCoordinator.BlockAttempted)
                 {
                     if (!securityCoordinator.ShouldScanResponse())
                     {
@@ -76,7 +76,7 @@ internal static class SecurityCoordinatorHelpers
     {
         try
         {
-            if (securityCoordinator.IsBlocked)
+            if (securityCoordinator.BlockAttempted)
             {
                 return;
             }
@@ -132,7 +132,7 @@ internal static class SecurityCoordinatorHelpers
         {
             var securityCoordinator = SecurityCoordinator.Get(security, span, context);
 
-            if (!securityCoordinator.IsBlocked)
+            if (!securityCoordinator.BlockAttempted)
             {
                 var args = new Dictionary<string, object> { { AddressesConstants.RequestPathParams, pathParams } };
                 IResult? result;
@@ -164,7 +164,7 @@ internal static class SecurityCoordinatorHelpers
         {
             var securityCoordinator = SecurityCoordinator.Get(security, span, context);
 
-            if (!securityCoordinator.IsBlocked)
+            if (!securityCoordinator.BlockAttempted)
             {
                 var pathParams = new Dictionary<string, object>(actionPathParams.Count);
                 for (var i = 0; i < actionPathParams.Count; i++)
@@ -197,7 +197,7 @@ internal static class SecurityCoordinatorHelpers
 
         var securityCoordinator = SecurityCoordinator.Get(security, span, context);
 
-        if (!securityCoordinator.IsBlocked)
+        if (!securityCoordinator.BlockAttempted)
         {
             var keysAndValues = ObjectExtractor.Extract(body);
 

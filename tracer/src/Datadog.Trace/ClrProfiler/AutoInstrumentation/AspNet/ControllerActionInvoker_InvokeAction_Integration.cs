@@ -124,7 +124,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.AspNet
                         if (scope is not null)
                         {
                             var securityTransport = SecurityCoordinator.Get(security, scope.Span, HttpContext.Current);
-                            if (!securityTransport.IsBlocked)
+                            if (!securityTransport.BlockAttempted)
                             {
                                 var extractedObject = ObjectExtractor.Extract(responseObject);
                                 if (extractedObject is not null)
