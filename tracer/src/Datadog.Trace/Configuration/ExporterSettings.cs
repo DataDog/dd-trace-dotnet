@@ -435,7 +435,16 @@ namespace Datadog.Trace.Configuration
             else if (!string.IsNullOrEmpty(metricsUnixDomainSocketPath))
             {
 #if NETCOREAPP3_1_OR_GREATER
-                SetUds(metricsUnixDomainSocketPath, metricsUnixDomainSocketPath, metricsUnixDomainSocketPath, ConfigurationKeys.MetricsUnixDomainSocketPath, out settings);
+                if (IsValidUnixDomainSocketPath(metricsUnixDomainSocketPath))
+                {
+                    SetUds(metricsUnixDomainSocketPath, metricsUnixDomainSocketPath, metricsUnixDomainSocketPath, ConfigurationKeys.MetricsUnixDomainSocketPath, out settings);
+                }
+                else
+                {
+                    // Skip the invalid socket path, and fall back to the next configuration, as for an invalid url
+                    RejectInvalidUdsPath(metricsUnixDomainSocketPath, ConfigurationKeys.MetricsUnixDomainSocketPath, metricsUnixDomainSocketPath, ConfigurationOrigins.Default, "metrics");
+                    SetDefaultSocketOrUdp(out settings);
+                }
 #else
                 // .NET Core 2.1 and .NET FX don't support Unix Domain Sockets
                 ValidationWarnings.Add($"Found metrics UDS configuration {metricsUnixDomainSocketPath}, but current runtime doesn't support UDS, so ignoring it.");
@@ -448,16 +457,9 @@ namespace Datadog.Trace.Configuration
                 SetDefault(out settings);
 #endif
             }
-#if NETCOREAPP3_1_OR_GREATER
-            // .NET Core 2.1 and .NET FX don't support Unix Domain Sockets, so we don't care if the file already exists
-            else if (_fileExists(DefaultMetricsUnixDomainSocket))
-            {
-                SetUds(DefaultMetricsUnixDomainSocket, DefaultMetricsUnixDomainSocket, DefaultMetricsUnixDomainSocket, null, out settings);
-            }
-#endif
             else
             {
-                SetDefault(out settings);
+                SetDefaultSocketOrUdp(out settings);
             }
 
             // set these values if they're not already set just to keep some things happy
@@ -476,6 +478,13 @@ namespace Datadog.Trace.Configuration
                 if (uri.OriginalString.StartsWith(UnixDomainSocketPrefix, StringComparison.OrdinalIgnoreCase))
                 {
 #if NETCOREAPP3_1_OR_GREATER
+                    if (!IsValidUnixDomainSocketPath(uri.PathAndQuery))
+                    {
+                        RejectInvalidUdsPath(uri.PathAndQuery, ConfigurationKeys.MetricsUri, metricsUrl, origin, "metrics");
+                        settings = default;
+                        return false;
+                    }
+
                     var absoluteUri = uri.AbsoluteUri.Replace(UnixDomainSocketPrefix, string.Empty);
                     var probablyValid = SetUds(uri.PathAndQuery, uri.OriginalString, absoluteUri, ConfigurationKeys.AgentUri, out settings);
                     _telemetry.Record(
@@ -585,6 +594,20 @@ namespace Datadog.Trace.Configuration
                 port: DefaultDogstatsdPort,
                 portSource: null,
                 out settings);
+
+            void SetDefaultSocketOrUdp(out MetricsTransportSettings settings)
+            {
+#if NETCOREAPP3_1_OR_GREATER
+                // .NET Core 2.1 and .NET FX don't support Unix Domain Sockets, so we don't care if the file already exists
+                if (_fileExists(DefaultMetricsUnixDomainSocket))
+                {
+                    SetUds(DefaultMetricsUnixDomainSocket, DefaultMetricsUnixDomainSocket, DefaultMetricsUnixDomainSocket, null, out settings);
+                    return;
+                }
+#endif
+
+                SetDefault(out settings);
+            }
         }
 
         private void RecordTraceTransport(string transport, ConfigurationOrigins origin = ConfigurationOrigins.Default)

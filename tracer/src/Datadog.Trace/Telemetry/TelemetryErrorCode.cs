@@ -121,4 +121,10 @@ public enum TelemetryErrorCode
     /// </summary>
     [Description("Unexpected type in configuration source")]
     UnexpectedTypeInConfigurationSource = 17,
+
+    /// <summary>
+    /// Invalid UDS path, rejected by the runtime (e.g. too long for the platform)
+    /// </summary>
+    [Description("Invalid UDS path")]
+    InvalidUdsPath = 18,
 }
