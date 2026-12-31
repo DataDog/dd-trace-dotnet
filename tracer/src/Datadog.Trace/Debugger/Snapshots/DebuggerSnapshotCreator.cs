@@ -736,7 +736,32 @@ namespace Datadog.Trace.Debugger.Snapshots
         internal void SetEvaluationResult(ref ExpressionEvaluationResult evaluationResult)
         {
             _errors = evaluationResult.Errors;
-            _message = _errors?.Find(error => !string.IsNullOrEmpty(error.Message)).Message ?? evaluationResult.Template;
+
+            // A redaction doesn't replace a rendered template; the redacted value shows as {redacted} in the template or
+            // capture. Any other error does, and so does a redaction in the condition or with no rendered template.
+            string? errorMessage = null;
+            string? redactionMessage = null;
+            if (_errors is not null)
+            {
+                foreach (var error in _errors)
+                {
+                    if (StringUtil.IsNullOrEmpty(error.Message))
+                    {
+                        continue;
+                    }
+
+                    if (!error.IsRedaction)
+                    {
+                        errorMessage = error.Message;
+                        break;
+                    }
+
+                    redactionMessage ??= error.Message;
+                }
+            }
+
+            var template = evaluationResult.Template;
+            _message = errorMessage ?? (evaluationResult.HasConditionError || StringUtil.IsNullOrEmpty(template) ? redactionMessage : null) ?? template;
             if (evaluationResult.HasConditionError)
             {
                 _omitCaptureData = true;

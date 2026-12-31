@@ -47,6 +47,7 @@ internal partial class ProbeExpressionParser<T>
     private ParameterExpression _evaluationBudgetParameterExpression;
     private ParserContext _parserContext;
     private CaptureLimitInfo? _captureLimitInfo;
+    private bool _hasRedaction;
 
     static ProbeExpressionParser()
     {
@@ -473,6 +474,18 @@ internal partial class ProbeExpressionParser<T>
         (_errors ??= new List<EvaluationError>()).Add(new EvaluationError { Expression = expression, Message = error });
     }
 
+    private void AddRedactionError(string expression)
+    {
+        _hasRedaction = true;
+        (_errors ??= new List<EvaluationError>()).Add(
+            new EvaluationError
+            {
+                Expression = expression,
+                Message = "The property or field is redacted.",
+                IsRedaction = true
+            });
+    }
+
     private bool ConditionalRead(JsonTextReader reader, bool shouldAdvanceReader)
     {
         return !shouldAdvanceReader || reader.Read();
@@ -637,6 +650,14 @@ internal partial class ProbeExpressionParser<T>
         SetReaderAtExpressionStart(reader);
 
         var finalExpr = ParseRoot(reader, scopeMembers);
+        if (_hasRedaction && (typeof(T) == typeof(string) || typeof(T) == typeof(object)))
+        {
+            // A rendered or captured value that uses a redacted value is redacted, or operators would run on the
+            // placeholder text, such as len(password) = 10. The expression never runs, so its other errors don't apply.
+            finalExpr = RedactedValue();
+            _errors.RemoveAll(static error => !error.IsRedaction);
+        }
+
         finalExpr = HandleReturnType(finalExpr, scopeMembers);
         expressions.Add(finalExpr is not GotoExpression ? Expression.Assign(result, finalExpr) : finalExpr);
         expressions.Add(Expression.Label(ReturnTarget, result));
