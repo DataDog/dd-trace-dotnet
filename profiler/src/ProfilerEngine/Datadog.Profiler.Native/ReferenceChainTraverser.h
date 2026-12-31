@@ -56,13 +56,16 @@ public:
         TypeReferenceTree& tree,
         InlineVTCache& inlineVTCache,
         size_t visitedMemoryLimitBytes = DefaultVisitedMemoryLimitBytes,
-        bool benchmarkEnabled = false);
+        bool benchmarkEnabled = false,
+        ReferenceChainDiagnostics::StorageTracker* storage = nullptr);
 
     // Traverse from a single root (called from OnBulkRoot* event handlers).
     // A fresh bitmap epoch is used per root for cycle detection within that root's graph.
     void TraverseFromSingleRoot(const RootInfo& root);
 
     void LogStats() const;
+    void WriteDiagnostics(ReferenceChainDiagnostics::Fields& out) const;
+    std::chrono::nanoseconds GetWalkTime() const { return _benchmarkStats ? _benchmarkStats->walk : std::chrono::nanoseconds::zero(); }
 
     size_t GetVisitedPeakEntryCount() const { return _visited.GetPeakEntryCount(); }
     size_t GetVisitedPeakMemorySize() const { return _visited.GetPeakMemorySize(); }
@@ -97,6 +100,8 @@ public:
     }
 
 #ifdef DD_TEST
+    friend class ReferenceChainLifecycleTest;
+
     // Direct references in the synthetic GCDesc fixtures, including revisits.
     struct TestEdge
     {
@@ -150,6 +155,7 @@ private:
     // or the GCDesc self-test fails). Because each frame is popped BEFORE it is
     // scanned, this can be safely re-entered after a fault: the faulting frame is
     // already gone and every unscanned frame is still on the stack.
+    template <bool CollectDiagnostics>
     void DrainTraversalStack();
 
     // Fault-guarded wrapper around DrainTraversalStack. On a memory access fault it
@@ -158,6 +164,7 @@ private:
     void DrainTraversalStackGuarded();
 
     // Enqueue reference fields from inline value type array elements via GCDesc negative series.
+    template <bool CollectDiagnostics>
     void EnqueueValueTypeArrayChildren(
         uintptr_t arrayAddress,
         ClassID arrayClassID,
@@ -186,6 +193,7 @@ private:
 
     // Process a discovered reference: insert into visited set, resolve class/size, build tree.
     // Returns true if the reference was newly inserted and pushed onto the stack.
+    template <bool CollectDiagnostics>
     bool ProcessDiscoveredRef(uintptr_t refAddress, TypeTreeNode* parentNode, uint32_t depth);
 
     bool TryGetClassIDForFirstVisit(uintptr_t objectAddress, ClassID& classID);
@@ -218,11 +226,13 @@ private:
 
     uint64_t GetBenchmarkFirstVisitReferenceCount() const;
     uint64_t GetBenchmarkEdgeCount() const;
+    void RecordVectorGrowth(size_t oldBytes);
 
     ICorProfilerInfo12* _pCorProfilerInfo;
     IFrameStore* _pFrameStore;
     TypeReferenceTree& _tree;
     InlineVTCache& _inlineVTCache;
+    ReferenceChainDiagnostics::StorageTracker* _storage;
 
     // Per-root cycle detection. Bitmap pages persist across roots while an epoch
     // provides an O(1) logical clear.
@@ -243,6 +253,7 @@ private:
     uint64_t _objectsTraversed;
     uint64_t _rootsProcessed;
     uint64_t _rootCategoryCounts[RootCategoryCount] = {};
+    const bool _logTraversalDuration;
     std::chrono::nanoseconds _totalTraversalDuration{0};
 
     struct BenchmarkStats
@@ -277,6 +288,11 @@ private:
         uint64_t terminalStopEdgeSkips = 0;
         uint64_t firstVisitLeafReferences = 0;
         uint64_t revisitReferences = 0;
+        uint64_t slots = 0;
+        uint64_t edges = 0;
+        uint64_t acceptedRoots = 0;
+        uint64_t depthLoss = 0;
+        std::chrono::nanoseconds walk{};
         RootWork rootWork[RootCategoryCount] = {};
     };
 

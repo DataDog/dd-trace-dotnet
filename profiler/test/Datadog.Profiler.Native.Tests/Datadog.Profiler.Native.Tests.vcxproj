@@ -108,6 +108,8 @@
     <ClCompile Include="TimerCreateCpuProfilerTest.cpp" />
     <ClCompile Include="TagsHelperTest.cpp" />
     <ClCompile Include="ProviderTest.cpp" />
+    <ClCompile Include="ReferenceChainDiagnosticsTest.cpp" />
+    <ClCompile Include="ReferenceChainLifecycleTest.cpp" />
     <ClCompile Include="ReferenceChainTest.cpp" />
     <ClCompile Include="ReferenceChainTraverserFaultTest.cpp" />
     <!-- DD_TEST is also defined in the shared static library. Record edges only in this executable. -->

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "ReferenceChainDiagnostics.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -47,9 +48,11 @@ private:
 public:
     static constexpr size_t PageStorageBytes = sizeof(Page);
 
-    explicit VisitedAddressBitmap(size_t maxBytes, bool collectBenchmarkStats = false)
+    explicit VisitedAddressBitmap(size_t maxBytes, bool collectBenchmarkStats = false,
+                                  ReferenceChainDiagnostics::StorageTracker* storage = nullptr)
         : _maxPages((std::max)(size_t{1}, maxBytes / PageStorageBytes)),
           _pageIndex(GetIndexCapacity(_maxPages)),
+          _storage(storage),
           _collectBenchmarkStats(collectBenchmarkStats)
     {
         _pages.reserve(_maxPages);
@@ -138,6 +141,19 @@ public:
     size_t GetAllocatedPageCount() const
     {
         return _pages.size();
+    }
+
+    // Span of occupied heap pages, not the number of committed bytes.
+    uint64_t GetHeapPageSpanBytes() const
+    {
+        if (_pages.empty())
+        {
+            return 0;
+        }
+        auto [low, high] = std::minmax_element(_pages.begin(), _pages.end(), [](const auto& a, const auto& b) {
+            return a->pageId < b->pageId;
+        });
+        return (uint64_t{(*high)->pageId - (*low)->pageId} + 1) * HeapBytesPerPage;
     }
 
     size_t GetPageIndexCapacity() const
@@ -259,6 +275,11 @@ private:
     void UpdatePeakMemorySize()
     {
         _peakMemorySize = (std::max)(_peakMemorySize, GetMemorySize());
+        if (_storage != nullptr)
+        {
+            _storage->current.bitmap = GetMemorySize() - sizeof(VisitedAddressBitmap);
+            _storage->Observe();
+        }
     }
 
     size_t _maxPages;
@@ -273,6 +294,7 @@ private:
     uintptr_t _lastPageId = 0;
     Page* _lastPage = nullptr;
     bool _needsFullReset = false;
+    ReferenceChainDiagnostics::StorageTracker* _storage;
     bool _collectBenchmarkStats;
     size_t _lastPageHitCount = 0;
     size_t _pageIndexLookupCount = 0;
