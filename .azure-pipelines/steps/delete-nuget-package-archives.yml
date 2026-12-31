@@ -1,0 +1,13 @@
+# Deletes the NuGet package archives (packages/**/*.nupkg) before the working directory is uploaded.
+# Restore only needs the extracted package and its .nupkg.metadata, and the archives are ~25% of the artifact.
+# .artifactignore can't exclude them: a negated pattern that matches a parent folder keeps everything under it.
+steps:
+- powershell: Get-ChildItem -Path packages -Recurse -File -Filter *.nupkg -ErrorAction SilentlyContinue | Remove-Item -Force
+  displayName: Delete NuGet package archives before uploading the working directory
+  condition: and(succeeded(), eq(variables['Agent.OS'], 'Windows_NT'))
+- bash: |
+    set -euo pipefail
+    # Linux builds run as root in Docker, so the files are owned by root
+    if [ "$(uname)" = Linux ]; then sudo find packages -name '*.nupkg' -type f -delete; else find packages -name '*.nupkg' -type f -delete; fi
+  displayName: Delete NuGet package archives before uploading the working directory
+  condition: and(succeeded(), ne(variables['Agent.OS'], 'Windows_NT'))
