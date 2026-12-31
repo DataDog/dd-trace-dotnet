@@ -478,6 +478,29 @@ partial class Build
         .DependsOn(CheckCppCheckResults)
         .DependsOn(CheckClangTidyResults);
 
+    [Parameter("Folder with the cppcheck and clang-tidy result files. Default: profiler/build_data. The source lines are read from this checkout: it must be the analyzed commit")]
+    readonly AbsolutePath StaticAnalysisResults;
+
+    [Parameter("Add the new static analysis findings to profiler/static-analysis-baseline.json and remove the gone entries")]
+    readonly bool UpdateBaseline;
+
+    Target ProfilerStaticAnalysisReport => _ => _
+        .Unlisted()
+        .Description("Writes a report of the profiler static analysis results, grouped and ordered by criticality")
+        .After(CheckProfilerStaticAnalysisResults, CheckCppCheckResults, CheckClangTidyResults)
+        .Executes(() =>
+        {
+            var resultsDirectory = StaticAnalysisResults ?? ProfilerBuildDataDirectory;
+            EnsureExistingDirectory(ProfilerBuildDataDirectory);
+            StaticAnalysisReport.Generate(
+                resultsDirectory.GlobFiles("*cppcheck*.xml"),
+                resultsDirectory.GlobFiles("*clang-tidy*.txt"),
+                RootDirectory,
+                ProfilerDirectory / "static-analysis-baseline.json",
+                ProfilerBuildDataDirectory,
+                UpdateBaseline);
+        });
+
     Target CheckCppCheckResults => _ => _
         .Unlisted()
         .After(RunCppCheckProfilerWindows)
@@ -594,9 +617,11 @@ partial class Build
                 {
                     await file.WriteLineAsync(line.Text);
                 }
-            }
 
-            CheckClangTidySelection(output.Select(o => o.Text), RootDirectory);
+                // A failed selection must leave the raw log without a completion marker.
+                CheckClangTidySelection(output.Select(o => o.Text), RootDirectory);
+                await file.WriteLineAsync(StaticAnalysisReport.ClangTidyCompleted);
+            }
 
             // A wrong file regex would analyze nothing, or miss a tree, and still give a clean report: fail instead.
             // run-clang-tidy prints one "clang-tidy ... -p=<build dir> <file>" line per translation unit it analyzes.
