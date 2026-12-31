@@ -18,6 +18,7 @@
 #include "ManagedThreadInfo.h"
 #include "MemoryResourceManager.h"
 #include "OpSysTools.h"
+#include "ScopeFinalizer.h"
 #include "StackSnapshotResultBuffer.h"
 
 #include "ProfilerMockedInterface.h"
@@ -836,6 +837,126 @@ TEST_F(LinuxStackFramesCollectorFixture, AllowSelfCollectWhenSignalProfilingDisa
     EXPECT_EQ(hr, S_OK);
     EXPECT_GT(buffer->GetFramesCount(), 0);
     EXPECT_FALSE(WasCallbackCalled());
+}
+
+TEST_F(LinuxStackFramesCollectorFixture, ConsecutiveCollectionsCompleteWithoutLostWakeups)
+{
+    auto* signalManager = GetSignalManager();
+    testing::NiceMock<MockConfiguration> configuration;
+
+    CallstackProvider p(MemoryResourceManager::GetDefault());
+    MetricsRegistry metricsRegistry;
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
+
+    auto* threadInfo = GetWorkerThreadInfo();
+
+    constexpr int Iterations = 500;
+    ASSERT_DURATION_LE(5s, {
+        for (int i = 0; i < Iterations; ++i)
+        {
+            std::uint32_t hr = E_FAIL;
+            collector.PrepareForNextCollection();
+            auto* buffer = collector.CollectStackSample(threadInfo, &hr);
+            EXPECT_EQ(hr, S_OK) << "Sample failed at iteration " << i;
+            EXPECT_NE(buffer, nullptr);
+        }
+    });
+}
+
+TEST_F(LinuxStackFramesCollectorFixture, DoesNotDeadlockWhenSamplerThreadReceivesSigUsr1DuringCollection)
+{
+    auto* signalManager = GetSignalManager();
+    testing::NiceMock<MockConfiguration> configuration;
+
+    CallstackProvider p(MemoryResourceManager::GetDefault());
+    MetricsRegistry metricsRegistry;
+    auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
+
+    // Target a dead/non-existent OS thread ID so SendSignal fails and logs while the walk is active,
+    // widening the window where a mutex-based implementation holds s_stackWalkInProgressMutex with
+    // s_pInstanceCurrentlyStackWalking != nullptr, alongside real collections against the live worker.
+    auto missingThread = ManagedThreadInfo((ThreadID)0, nullptr);
+    missingThread.SetOsInfo(99999999, (HANDLE)0);
+    auto* workerInfo = GetWorkerThreadInfo();
+
+    const auto runCollections = [&]() {
+        const auto pid = OpSysTools::GetProcId();
+        const auto samplerTid = OpSysTools::GetThreadId();
+        std::atomic<bool> stopBombarding{false};
+
+        std::thread sigUsr1Sender([&]() {
+            while (!stopBombarding.load(std::memory_order_relaxed))
+            {
+                syscall(SYS_tgkill, pid, samplerTid, SIGUSR1);
+            }
+        });
+
+        on_leave
+        {
+            stopBombarding.store(true, std::memory_order_relaxed);
+            if (sigUsr1Sender.joinable())
+            {
+                sigUsr1Sender.join();
+            }
+        };
+
+        for (int i = 0; i < 30; ++i)
+        {
+            std::uint32_t hr = S_OK;
+            collector.PrepareForNextCollection();
+            collector.CollectStackSample(&missingThread, &hr);
+            EXPECT_EQ(hr, E_FAIL);
+
+            collector.PrepareForNextCollection();
+            auto* buffer = collector.CollectStackSample(workerInfo, &hr);
+            EXPECT_EQ(hr, S_OK) << "Sample failed at iteration " << i;
+            EXPECT_NE(buffer, nullptr);
+        }
+    };
+
+    // Run in a subprocess with its own kernel alarm so a self-deadlock terminates the child
+    // instead of hanging the parent test runner on thread join.
+    testing::FLAGS_gtest_death_test_style = "threadsafe";
+    EXPECT_EXIT(
+        {
+            alarm(20);
+            runCollections();
+            _exit(testing::Test::HasFailure() ? 1 : 0);
+        },
+        testing::ExitedWithCode(0), "");
+}
+
+TEST_F(LinuxStackFramesCollectorFixture, SignalAfterCollectorDestructionIsIgnoredSafely)
+{
+    auto* signalManager = GetSignalManager();
+    testing::NiceMock<MockConfiguration> configuration;
+
+    CallstackProvider p(MemoryResourceManager::GetDefault());
+    MetricsRegistry metricsRegistry;
+    auto* workerInfo = GetWorkerThreadInfo();
+
+    {
+        auto collector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
+        std::uint32_t hr = E_FAIL;
+        collector.PrepareForNextCollection();
+        auto* buffer = collector.CollectStackSample(workerInfo, &hr);
+        EXPECT_EQ(hr, S_OK);
+        EXPECT_NE(buffer, nullptr);
+    }
+
+    // Deliver SIGUSR1 to both the worker thread and the current thread after the collector
+    // has been destroyed; the static slot is Idle so the handler must ignore both safely.
+    const auto pid = OpSysTools::GetProcId();
+    EXPECT_EQ(syscall(SYS_tgkill, pid, workerInfo->GetOsThreadId(), SIGUSR1), 0);
+    EXPECT_EQ(syscall(SYS_tgkill, pid, OpSysTools::GetThreadId(), SIGUSR1), 0);
+
+    // A subsequent collector instance must reuse the static handshake cleanly.
+    auto nextCollector = CreateStackFramesCollector(signalManager, &configuration, &p, metricsRegistry, GetUnwinder());
+    std::uint32_t hr = E_FAIL;
+    nextCollector.PrepareForNextCollection();
+    auto* buffer = nextCollector.CollectStackSample(workerInfo, &hr);
+    EXPECT_EQ(hr, S_OK);
+    EXPECT_NE(buffer, nullptr);
 }
 
 #endif
