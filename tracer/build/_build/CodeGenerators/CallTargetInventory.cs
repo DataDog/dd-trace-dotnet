@@ -15,12 +15,13 @@ namespace CodeGenerators;
 
 internal static class CallTargetInventory
 {
-    public static AssemblyRange[] LoadAssemblyRanges(string path)
+    public static AssemblyRange[] LoadAssemblyRanges(string path, Func<InstrumentationCategory, bool>? includeCategory = null)
     {
         var definitions = JsonConvert.DeserializeObject<CallTargetDefinitionSource[]>(File.ReadAllText(path))
                        ?? throw new InvalidDataException($"No CallTarget definitions found in {path}.");
 
-        return definitions.Select(definition => new AssemblyRange(
+        return definitions.Where(definition => includeCategory?.Invoke(definition.InstrumentationCategory) ?? true)
+                          .Select(definition => new AssemblyRange(
                                definition.IntegrationName,
                                definition.AssemblyName,
                                new Version(definition.MinimumVersion.Major, definition.MinimumVersion.Minor, definition.MinimumVersion.Patch),

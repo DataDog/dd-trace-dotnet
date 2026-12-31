@@ -28,8 +28,8 @@ at the test matrix's `MinVersion`.
 The inventory reports runtime-provided assemblies, such as `System.Web` and `System.Net.Http`,
 under their assembly names. Their ranges use assembly versions and their `tested` package lists
 are empty. `testedRuntimes` lists the runtimes that provide the assembly and run the integration's
-tests in CI. `InstrumentationSupport.GetRuntimeProvider` lists these assemblies. IAST vulnerability
-detectors and internal SDK hooks are excluded.
+tests in CI. `InstrumentationSupport.GetRuntimeProvider` lists these assemblies. The exporter
+excludes IAST-only CallTargets and internal SDK hooks.
 
 Each library and integration has at most one `supportedRange` expression per runtime version.
 The generator merges overlapping intervals and intervals that meet at an endpoint included by at

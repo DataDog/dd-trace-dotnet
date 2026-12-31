@@ -21,7 +21,9 @@ internal static class InstrumentationSupport
 {
     public static List<AssemblyRange> LoadDefinitions(string buildDirectory)
     {
-        var definitions = CallTargetInventory.LoadAssemblyRanges(Path.Combine(buildDirectory, FileNames.DefinitionsJson));
+        var definitions = CallTargetInventory.LoadAssemblyRanges(
+            Path.Combine(buildDirectory, FileNames.DefinitionsJson),
+            includeCategory: category => category != InstrumentationCategory.Iast);
         var result = new List<AssemblyRange>();
         foreach (var group in definitions.GroupBy(d => (d.IntegrationName, d.AssemblyName)))
         {
@@ -49,7 +51,6 @@ internal static class InstrumentationSupport
     /// </summary>
     public static string? GetExclusionReason(string integration) => integration switch
     {
-        "HashAlgorithm" or "SymmetricAlgorithm" or "StackTraceLeak" or "Xss" or "Ssrf" => "IAST vulnerability detector",
         "DatadogTraceManual" or "DatadogTraceVersionConflict" or "ServerlessCompat" or "TestPlatformAssemblyResolver" => "internal SDK hook",
         _ => null,
     };
