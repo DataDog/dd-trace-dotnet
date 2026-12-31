@@ -102,25 +102,22 @@ namespace Datadog.Trace.Configuration
         {
             var token = GetToken(key);
 
-            try
-            {
-                var value = token?.Value<string>();
-                if (value is not null)
-                {
-                    if (validator is null || validator(value))
-                    {
-                        telemetry.Record(key, value, recordValue, Origin);
-                        return ConfigurationResult<string>.Valid(value);
-                    }
-
-                    telemetry.Record(key, value, recordValue, Origin, TelemetryErrorCode.FailedValidation);
-                    return ConfigurationResult<string>.Invalid(value);
-                }
-            }
-            catch (Exception)
+            if (!TryConvert<string>(token, out var value))
             {
                 telemetry.Record(key, token?.ToString(), recordValue, Origin, TelemetryErrorCode.JsonStringError);
-                throw; // Existing behaviour
+                return ConfigurationResult<string>.ParseFailure();
+            }
+
+            if (value is not null)
+            {
+                if (validator is null || validator(value))
+                {
+                    telemetry.Record(key, value, recordValue, Origin);
+                    return ConfigurationResult<string>.Valid(value);
+                }
+
+                telemetry.Record(key, value, recordValue, Origin, TelemetryErrorCode.FailedValidation);
+                return ConfigurationResult<string>.Invalid(value);
             }
 
             return ConfigurationResult<string>.NotFound();
@@ -131,25 +128,22 @@ namespace Datadog.Trace.Configuration
         {
             var token = GetToken(key);
 
-            try
-            {
-                var value = token?.Value<int?>();
-                if (value.HasValue)
-                {
-                    if (validator is null || validator(value.Value))
-                    {
-                        telemetry.Record(key, value.Value, Origin);
-                        return ConfigurationResult<int>.Valid(value.Value);
-                    }
-
-                    telemetry.Record(key, value.Value, Origin, TelemetryErrorCode.FailedValidation);
-                    return ConfigurationResult<int>.Invalid(value.Value);
-                }
-            }
-            catch (Exception)
+            if (!TryConvert<int?>(token, out var value))
             {
                 telemetry.Record(key, token?.ToString(), recordValue: true, Origin, TelemetryErrorCode.JsonInt32Error);
-                throw; // Exising behaviour
+                return ConfigurationResult<int>.ParseFailure();
+            }
+
+            if (value.HasValue)
+            {
+                if (validator is null || validator(value.Value))
+                {
+                    telemetry.Record(key, value.Value, Origin);
+                    return ConfigurationResult<int>.Valid(value.Value);
+                }
+
+                telemetry.Record(key, value.Value, Origin, TelemetryErrorCode.FailedValidation);
+                return ConfigurationResult<int>.Invalid(value.Value);
             }
 
             return ConfigurationResult<int>.NotFound();
@@ -160,25 +154,22 @@ namespace Datadog.Trace.Configuration
         {
             var token = GetToken(key);
 
-            try
-            {
-                var value = token?.Value<double?>();
-                if (value.HasValue)
-                {
-                    if (validator is null || validator(value.Value))
-                    {
-                        telemetry.Record(key, value.Value, Origin);
-                        return ConfigurationResult<double>.Valid(value.Value);
-                    }
-
-                    telemetry.Record(key, value.Value, Origin, TelemetryErrorCode.FailedValidation);
-                    return ConfigurationResult<double>.Invalid(value.Value);
-                }
-            }
-            catch (Exception)
+            if (!TryConvert<double?>(token, out var value))
             {
                 telemetry.Record(key, token?.ToString(), recordValue: true, Origin, TelemetryErrorCode.JsonDoubleError);
-                throw; // Exising behaviour
+                return ConfigurationResult<double>.ParseFailure();
+            }
+
+            if (value.HasValue)
+            {
+                if (validator is null || validator(value.Value))
+                {
+                    telemetry.Record(key, value.Value, Origin);
+                    return ConfigurationResult<double>.Valid(value.Value);
+                }
+
+                telemetry.Record(key, value.Value, Origin, TelemetryErrorCode.FailedValidation);
+                return ConfigurationResult<double>.Invalid(value.Value);
             }
 
             return ConfigurationResult<double>.NotFound();
@@ -189,25 +180,22 @@ namespace Datadog.Trace.Configuration
         {
             var token = GetToken(key);
 
-            try
-            {
-                var value = token?.Value<bool?>();
-                if (value.HasValue)
-                {
-                    if (validator is null || validator(value.Value))
-                    {
-                        telemetry.Record(key, value.Value, Origin);
-                        return ConfigurationResult<bool>.Valid(value.Value);
-                    }
-
-                    telemetry.Record(key, value.Value, Origin, TelemetryErrorCode.FailedValidation);
-                    return ConfigurationResult<bool>.Invalid(value.Value);
-                }
-            }
-            catch (Exception)
+            if (!TryConvert<bool?>(token, out var value))
             {
                 telemetry.Record(key, token?.ToString(), recordValue: true, Origin, TelemetryErrorCode.JsonBooleanError);
-                throw; // Exising behaviour
+                return ConfigurationResult<bool>.ParseFailure();
+            }
+
+            if (value.HasValue)
+            {
+                if (validator is null || validator(value.Value))
+                {
+                    telemetry.Record(key, value.Value, Origin);
+                    return ConfigurationResult<bool>.Valid(value.Value);
+                }
+
+                telemetry.Record(key, value.Value, Origin, TelemetryErrorCode.FailedValidation);
+                return ConfigurationResult<bool>.Invalid(value.Value);
             }
 
             return ConfigurationResult<bool>.NotFound();
@@ -391,6 +379,21 @@ namespace Datadog.Trace.Configuration
 
                 telemetry.Record(key, tokenAsString, recordValue: true, Origin, TelemetryErrorCode.FailedValidation);
                 return ConfigurationResult<IDictionary<string, string>>.Invalid(dictionary);
+            }
+        }
+
+        private static bool TryConvert<T>(JToken? token, out T? value)
+        {
+            try
+            {
+                value = token is null ? default : token.Value<T>();
+                return true;
+            }
+            catch (Exception)
+            {
+                // The JSON value can't be converted to T, e.g. "abc" for an int, or an object for a string
+                value = default;
+                return false;
             }
         }
 
