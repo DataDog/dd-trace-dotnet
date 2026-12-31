@@ -849,14 +849,17 @@ supportedConfigurations:
       Default value is "udp://127.0.0.1:8125".
       <seealso cref="Datadog.Trace.Configuration.ExporterSettings.AgentUri"/>
   DD_DOTNET_TRACER_HOME:
-  - implementation: A
+  - implementation: B
     scope: managed, native
     type: string
     default: null
+    aliases:
+    - OTEL_DOTNET_AUTO_HOME
     documentation: |-
       It indicates the home directory of the Datadog tracer.
       On Windows, it is often set to the installation path, such as C:\Program Files\Datadog\.NET Tracer.
       On Linux/Docker, it is typically set to /opt/datadog.
+      Falls back to <c>OTEL_DOTNET_AUTO_HOME</c> if not set.
   DD_DUMP_ILREWRITE_ENABLED:
   - implementation: A
     scope: native
