@@ -42,7 +42,11 @@ public class RandomIdGeneratorTests
         foreach (var value in values.Take(NumberOfIdsToGenerate))
         {
             // even though these are 64-bit ulong, they should never be larger than Int64.MaxValue
-            value.Should().BeGreaterOrEqualTo(MinId).And.BeLessThanOrEqualTo(MaxUInt63);
+            // only run the (comparatively slow) assertion when the plain check fails: there are millions of values
+            if (value < MinId || value > MaxUInt63)
+            {
+                value.Should().BeGreaterOrEqualTo(MinId).And.BeLessThanOrEqualTo(MaxUInt63);
+            }
         }
     }
 
@@ -53,7 +57,10 @@ public class RandomIdGeneratorTests
 
         foreach (var value in values.Take(NumberOfIdsToGenerate))
         {
-            value.Should().BeGreaterOrEqualTo(MinId);
+            if (value < MinId)
+            {
+                value.Should().BeGreaterOrEqualTo(MinId);
+            }
         }
     }
 
@@ -65,8 +72,11 @@ public class RandomIdGeneratorTests
 
         foreach (var value in values.Take(NumberOfIdsToGenerate))
         {
-            value.Upper.Should().Be(0);
-            value.Lower.Should().BeGreaterOrEqualTo(MinId).And.BeLessThanOrEqualTo(MaxUInt63);
+            if (value.Upper != 0 || value.Lower < MinId || value.Lower > MaxUInt63)
+            {
+                value.Upper.Should().Be(0);
+                value.Lower.Should().BeGreaterOrEqualTo(MinId).And.BeLessThanOrEqualTo(MaxUInt63);
+            }
         }
     }
 
@@ -83,14 +93,16 @@ public class RandomIdGeneratorTests
             var lowestExpectedTimestamp = unixTimeSeconds - timestampToleranceSeconds;
             var highestExpectedTimestamp = unixTimeSeconds + timestampToleranceSeconds;
 
-            // upper 32 bits are unix epoch seconds
-            (value.Upper >> 32).Should().BeInRange(lowestExpectedTimestamp, highestExpectedTimestamp);
-
-            // next 32 bits are always zero
-            (value.Upper << 32).Should().Be(0);
-
-            // lower 64 bits are never zero
-            value.Lower.Should().BeGreaterOrEqualTo(MinId);
+            // upper 32 bits are unix epoch seconds, next 32 bits are always zero, lower 64 bits are never zero
+            if ((value.Upper >> 32) < lowestExpectedTimestamp ||
+                (value.Upper >> 32) > highestExpectedTimestamp ||
+                (value.Upper << 32) != 0 ||
+                value.Lower < MinId)
+            {
+                (value.Upper >> 32).Should().BeInRange(lowestExpectedTimestamp, highestExpectedTimestamp);
+                (value.Upper << 32).Should().Be(0);
+                value.Lower.Should().BeGreaterOrEqualTo(MinId);
+            }
         }
     }
 
@@ -105,7 +117,10 @@ public class RandomIdGeneratorTests
         foreach (var value in values)
         {
             // fail as soon as we see a duplicate
-            set.Add(value).Should().BeTrue();
+            if (!set.Add(value))
+            {
+                set.Contains(value).Should().BeFalse("value {0} should not be generated twice", value);
+            }
         }
 
         set.Count.Should().Be(NumberOfIdsToGenerate);
@@ -124,7 +139,10 @@ public class RandomIdGeneratorTests
         foreach (var value in values)
         {
             // fail as soon as we see a duplicate
-            set.Add(value).Should().BeTrue();
+            if (!set.Add(value))
+            {
+                set.Contains(value).Should().BeFalse("value {0} should not be generated twice", value);
+            }
         }
 
         set.Count.Should().Be(NumberOfIdsToGenerate);

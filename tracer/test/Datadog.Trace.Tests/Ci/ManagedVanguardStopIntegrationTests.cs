@@ -45,8 +45,22 @@ namespace Datadog.Trace.Tests.Ci;
     "X_B3_SPANID",
     "X_B3_SAMPLED",
     "X_B3_FLAGS")]
-public class ManagedVanguardStopIntegrationTests
+public class ManagedVanguardStopIntegrationTests : IDisposable
 {
+    private readonly string? _previousForceAgentsEvpProxy = Environment.GetEnvironmentVariable(ConfigurationKeys.CIVisibility.ForceAgentsEvpProxy);
+
+    public ManagedVanguardStopIntegrationTests()
+    {
+        // These tests don't need an agent. Forcing EventPlatformProxySupport.None skips the agent discovery wait
+        // (up to 5 seconds per TestOptimization initialization) and matches the result when no agent is reachable.
+        Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.ForceAgentsEvpProxy, nameof(EventPlatformProxySupport.None));
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable(ConfigurationKeys.CIVisibility.ForceAgentsEvpProxy, _previousForceAgentsEvpProxy);
+    }
+
     [Fact]
     public void BackfillsMicrosoftLineXmlAndPersistsScopedCoverageResult()
     {
