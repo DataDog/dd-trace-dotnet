@@ -40,11 +40,17 @@ namespace Datadog.Trace.Tests.FeatureFlags;
 [Collection(nameof(WebRequestCollection))]
 public class FlagEvaluationTransportTests(ITestOutputHelper output)
 {
+    // Error Tracking groups on these exact texts. Telemetry keeps the template and drops the status and endpoint.
+    private const string DirectInvalidPayloadTemplate = "Feature Flags direct EVP request to {IntakePath} was rejected as invalid with HTTP status code {StatusCode} after 1 attempt; the batch will not be replayed. See https://docs.datadoghq.com/feature_flags/";
+    private const string DirectPayloadTooLargeTemplate = "Feature Flags direct EVP request to {IntakePath} was rejected as too large with HTTP status code {StatusCode} after 1 attempt; the batch will not be replayed. See https://docs.datadoghq.com/feature_flags/";
+    private const string DirectRejectedPayloadTemplate = "Feature Flags direct EVP request to {Endpoint} failed with HTTP status code {StatusCode} after 1 attempt; the batch will not be replayed. See https://docs.datadoghq.com/feature_flags/";
+
     [Theory]
     [InlineData(202, false)]
     [InlineData(400, true)]
-    [InlineData(401, true)]
-    [InlineData(403, true)]
+    [InlineData(401, false)]
+    [InlineData(403, false)]
+    [InlineData(407, false)]
     [InlineData(404, false)]
     [InlineData(405, false)]
     [InlineData(408, false)]
@@ -82,6 +88,10 @@ public class FlagEvaluationTransportTests(ITestOutputHelper output)
         {
             logs.ToString().Should().BeEmpty();
         }
+        else if (statusCode is 401 or 403 or 407)
+        {
+            logs.ToString().Should().Contain("WRN]").And.Contain("API key").And.Contain(statusCode.ToString()).And.NotContain("ERR]").And.NotContain("private-canary");
+        }
         else
         {
             logs.ToString().Should().Contain("ERR]").And.Contain(statusCode.ToString()).And.NotContain("private-canary");
@@ -91,6 +101,7 @@ public class FlagEvaluationTransportTests(ITestOutputHelper output)
         {
             var error = collector.GetLogs().Should().ContainSingle().Which.Should().ContainSingle().Subject;
             error.Level.Should().Be(TelemetryLogLevel.ERROR);
+            error.Message.Should().Contain(statusCode switch { 400 => "rejected as invalid", 413 => "rejected as too large", _ => "request rejected with" });
             error.Message.Should().NotContain("private-canary");
             error.StackTrace.Should().BeNull();
         }
@@ -102,6 +113,83 @@ public class FlagEvaluationTransportTests(ITestOutputHelper output)
         request.Verify(x => x.PostAsync(payload, "application/json", "gzip"), Times.Once);
         response.Verify(x => x.Dispose(), Times.Once);
         response.Verify(x => x.GetStreamAsync(), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(202, null)]
+    [InlineData(400, DirectInvalidPayloadTemplate)]
+    [InlineData(401, null)]
+    [InlineData(403, null)]
+    [InlineData(407, null)]
+    [InlineData(404, null)]
+    [InlineData(405, null)]
+    [InlineData(408, null)]
+    [InlineData(413, DirectPayloadTooLargeTemplate)]
+    [InlineData(422, DirectRejectedPayloadTemplate)]
+    [InlineData(429, null)]
+    [InlineData(500, null)]
+    public async Task DirectRejectionsReachErrorTelemetryOnlyForPayloadRejections(int statusCode, string? telemetryTemplate)
+    {
+        using var logs = new StringWriter();
+        var collector = new RedactedErrorLogCollector();
+        var logger = CreateLogger(logs, collector);
+        var local = new Mock<IApiRequestFactory>(MockBehavior.Strict);
+        var direct = new Mock<IApiRequestFactory>(MockBehavior.Strict);
+        var request = new Mock<IApiRequest>(MockBehavior.Strict);
+        var response = new Mock<IApiResponse>(MockBehavior.Strict);
+        response.SetupGet(x => x.StatusCode).Returns(statusCode);
+        response.Setup(x => x.Dispose());
+        var uri = new Uri("https://event-platform-intake.datadoghq.com/api/v2/flagevaluation");
+        direct.Setup(x => x.GetEndpoint(FeatureFlagsEvpTransport.FlagEvaluationIntakePath)).Returns(uri);
+        direct.Setup(x => x.Create(uri)).Returns(request.Object);
+        request.Setup(x => x.PostAsync(It.IsAny<ArraySegment<byte>>(), "application/json", "gzip")).ReturnsAsync(response.Object);
+
+        // Without Agent discovery the agentless source has no compatible proxy, so every batch goes direct.
+        using var sender = new FeatureFlagsEvpTransport(FeatureFlagsSource.Agentless, local.Object, direct.Object, NullDiscoveryService.Instance, logger: logger);
+        try
+        {
+            await sender.SendFlagEvaluationsAsync(new ArraySegment<byte>([1]));
+            await sender.SendFlagEvaluationsAsync(new ArraySegment<byte>([2]));
+        }
+        finally
+        {
+            logger.CloseAndFlush();
+        }
+
+        var text = logs.ToString();
+        if (statusCode == 202)
+        {
+            text.Should().BeEmpty();
+        }
+        else if (statusCode is 401 or 403 or 407)
+        {
+            // A key, site or proxy problem gets one actionable warning. Later batches log only at Debug.
+            text.Split(["WRN]"], StringSplitOptions.None).Should().HaveCount(2);
+            text.Should().Contain($"HTTP status code {statusCode}").And.Contain(uri.Host).And.Contain("DD_API_KEY").And.Contain("DD_SITE").And.NotContain("ERR]");
+        }
+        else
+        {
+            // Only the local log keeps the values that tell the rejection causes apart.
+            text.Should().Contain("ERR]").And.Contain($"HTTP status code {statusCode}").And.Contain(FeatureFlagsEvpTransport.FlagEvaluationIntakePath);
+        }
+
+        if (telemetryTemplate is not null)
+        {
+            // Two failed batches in one telemetry flush become one entry with a count, as in Error Tracking.
+            var error = collector.GetLogs().Should().ContainSingle().Which.Should().ContainSingle().Subject;
+            error.Message.Should().Be(telemetryTemplate);
+            error.Level.Should().Be(TelemetryLogLevel.ERROR);
+            error.Count.Should().Be(2);
+            error.StackTrace.Should().BeNull();
+        }
+        else
+        {
+            collector.GetLogs().Should().BeNull();
+        }
+
+        local.Invocations.Should().BeEmpty();
+        request.Verify(x => x.PostAsync(It.IsAny<ArraySegment<byte>>(), "application/json", "gzip"), Times.Exactly(2));
+        response.Verify(x => x.Dispose(), Times.Exactly(2));
     }
 
     [Theory]
