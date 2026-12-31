@@ -119,6 +119,27 @@ public partial class ExporterSettingsTests
         AssertMetricsUdpIsConfigured(settingsFromSource, "SomeHost");
     }
 
+    [Theory]
+    [InlineData("::1", "http://[::1]:8126")]
+    [InlineData("[::1]", "http://[::1]:8126")]
+    [InlineData("2001:db8::5", "http://[2001:db8::5]:8126")]
+    public void AgentHost_IPv6(string host, string expectedUri)
+    {
+        var settingsFromSource = Setup("DD_AGENT_HOST", host);
+
+        settingsFromSource.TracesTransport.Should().Be(TracesTransportType.Default);
+        settingsFromSource.AgentUri.Should().Be(new Uri(expectedUri));
+    }
+
+    [Fact]
+    public void AgentHost_IPv6_WithTracesPipeName()
+    {
+        var settingsFromSource = Setup(NoFile(), "DD_AGENT_HOST:::1", @"DD_TRACE_PIPE_NAME:C:\temp\someval");
+
+        settingsFromSource.TracesTransport.Should().Be(TracesTransportType.WindowsNamedPipe);
+        settingsFromSource.AgentUri.Should().Be(new Uri("http://[::1]:8126"));
+    }
+
     [Fact]
     public void AgentPort()
     {

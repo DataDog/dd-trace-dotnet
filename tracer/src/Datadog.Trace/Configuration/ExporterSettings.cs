@@ -420,7 +420,7 @@ namespace Datadog.Trace.Configuration
             }
             else if (dogStatsdPort > 0 || agentHost != null)
             {
-                var hostSource = agentHost is null ? ConfigurationKeys.AgentHost : null;
+                var hostSource = agentHost is null ? null : ConfigurationKeys.AgentHost;
                 SetUdp(
                     hostname: agentHost ?? DefaultDogstatsdHostname,
                     hostnameSource: hostSource,
@@ -557,11 +557,18 @@ namespace Datadog.Trace.Configuration
                 }
                 else
                 {
-                    metricsHostname = hostname; // assumes that agentHost is a valid hostname or IP address, just warn if it's not
-                    if (hostnameSource is not null && Uri.CheckHostName(hostname) is not (UriHostNameType.IPv4 or UriHostNameType.IPv6 or UriHostNameType.Dns))
+                    // DD_AGENT_HOST is validated when it's read, but a host parsed from a Uri may still be unusable, so just warn if it's not valid
+                    metricsHostname = hostname;
+                    if (hostnameSource is not null && !IsValidAgentHost(hostname))
                     {
                         probablyValid = false;
                         ValidationWarnings.Add($"The provided agent host '{hostname}' in '{hostnameSource}' is not a valid hostname or IP address.");
+                    }
+                    else if (Uri.CheckHostName(hostname) == UriHostNameType.IPv6)
+                    {
+                        // The vendored DogStatsD client only sends over IPv4 UDP sockets, so sends to an IPv6 address fail silently
+                        probablyValid = false;
+                        ValidationWarnings.Add($"The DogStatsD host '{hostname}' is an IPv6 address, but DogStatsD over UDP only supports IPv4, so metrics won't be sent. Use an IPv4 address or hostname, or set {ConfigurationKeys.MetricsUri} to a unix:// socket.");
                     }
                 }
 
@@ -606,11 +613,11 @@ namespace Datadog.Trace.Configuration
                 TracesPipeName = config.WithKeys(ConfigurationKeys.TracesPipeName).AsString()?.Trim();
                 TracesUnixDomainSocketPath = config.WithKeys(ConfigurationKeys.TracesUnixDomainSocketPath).AsString()?.Trim();
 
-                // Pre-record the default like AsString(defaultValue) does, as TraceAgentHost must stay null when unset
-                telemetry.Record(ConfigurationKeys.AgentHost, DefaultAgentHost, recordValue: true, ConfigurationOrigins.Default);
+                // TraceAgentHost must stay null when unset or invalid, but telemetry should still report the default
                 TraceAgentHost = config
                                .WithKeys(ConfigurationKeys.AgentHost)
-                               .AsString()?.Trim();
+                               .AsStringResult(validator: IsValidAgentHost, converter: static value => ParsingResult<string>.Success(value.Trim()))
+                               .WithDefault(new DefaultResult<string>(null!, DefaultAgentHost));
 
                 TraceAgentPort = config
                                .WithKeys(ConfigurationKeys.AgentPort)
