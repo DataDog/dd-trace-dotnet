@@ -524,11 +524,12 @@ namespace Datadog.Trace
         /// <param name="payloadSizeBytes">Payload size in bytes</param>
         /// <param name="timeInQueueMs">Edge start time extracted from the message metadata. Used only if this is start of the pathway</param>
         /// <param name="parent">The parent context, if known</param>
-        internal void SetCheckpoint(DataStreamsManager manager, CheckpointKind checkpointKind, EdgeTags edgeTags, long payloadSizeBytes, long timeInQueueMs, PathwayContext? parent)
+        /// <param name="inheritConsumePathway">Whether a produce without <paramref name="parent"/> takes the last consume of the current flow as parent</param>
+        internal void SetCheckpoint(DataStreamsManager manager, CheckpointKind checkpointKind, EdgeTags edgeTags, long payloadSizeBytes, long timeInQueueMs, PathwayContext? parent, bool inheritConsumePathway = true)
         {
             if (manager != null)
             {
-                PathwayContext = manager.SetCheckpoint(in parent, checkpointKind, edgeTags, payloadSizeBytes, timeInQueueMs);
+                PathwayContext = manager.SetCheckpoint(in parent, checkpointKind, edgeTags, payloadSizeBytes, timeInQueueMs, inheritConsumePathway);
             }
         }
 

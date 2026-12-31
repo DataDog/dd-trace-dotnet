@@ -45,6 +45,9 @@ public class DataStreamsMonitoringAwsSqsTests : TestHelper
         }
     }
 
+    public static IEnumerable<object[]> GetPackageVersions()
+        => PackageVersions.AwsSqs.Select(x => new[] { x[0] });
+
     [SkippableTheory]
     [MemberData(nameof(GetEnabledConfig))]
     [Trait("Category", "EndToEnd")]
@@ -104,6 +107,42 @@ public class DataStreamsMonitoringAwsSqsTests : TestHelper
                           .DisableRequireUniquePrefix();
 
             await telemetry.AssertIntegrationEnabledAsync(IntegrationId.AwsSqs);
+        }
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(GetPackageVersions))]
+    [Trait("Category", "EndToEnd")]
+    public async Task ForwardedMessageKeepsThePathway(string packageVersion)
+    {
+        Skip.If(!EnvironmentHelper.IsCoreClr(), "The sample also runs the synchronous scenarios on .NET Framework");
+
+        SetEnvironmentVariable(ConfigurationKeys.DataStreamsMonitoring.Enabled, "1");
+        SetEnvironmentVariable(ConfigurationKeys.PropagateProcessTags, "0");
+        SetEnvironmentVariable("TEST_FORWARD", "1");
+
+        using var agent = EnvironmentHelper.GetMockAgent();
+        using (await RunSampleAndWaitForExit(agent, packageVersion: packageVersion))
+        {
+            var dsPoints = await agent.WaitForDataStreamsPointsAsync(statsCount: 4);
+            var points = dsPoints.SelectMany(p => p.Stats).SelectMany(b => b.Stats).ToList();
+
+            (ulong Hash, ulong ParentHash) Point(string direction, string queue)
+                => points.Where(p => p.EdgeTags.Contains($"direction:{direction}") && p.EdgeTags.Contains($"topic:{queue}"))
+                         .Select(p => (p.Hash, p.ParentHash))
+                         .Distinct()
+                         .Should()
+                         .ContainSingle()
+                         .Subject;
+
+            var sent = Point("out", "MyAsyncSQSQueue");
+            var received = Point("in", "MyAsyncSQSQueue");
+            var forwarded = Point("out", "MyAsyncSQSQueue2");
+            var receivedForwarded = Point("in", "MyAsyncSQSQueue2");
+
+            received.ParentHash.Should().Be(sent.Hash);
+            forwarded.ParentHash.Should().Be(received.Hash);
+            receivedForwarded.ParentHash.Should().Be(forwarded.Hash);
         }
     }
 }

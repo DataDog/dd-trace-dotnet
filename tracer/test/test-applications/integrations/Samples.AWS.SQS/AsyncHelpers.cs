@@ -162,6 +162,42 @@ namespace Samples.AWS.SQS
             await DeleteQueuesAsync(sqsClient);
         }
 
+        public static async Task RunForwardScenario(AmazonSQSClient sqsClient)
+        {
+            using var scope = SampleHelpers.CreateScope("forward");
+
+            await CreateSqsQueuesAsync(sqsClient);
+            await GetQueuesUrlAsync(sqsClient);
+            await PurgeQueueAsync(sqsClient);
+
+            await sqsClient.SendMessageAsync(new SendMessageRequest { QueueUrl = _singleQueueUrl, MessageBody = "forwarded" });
+
+            foreach (var message in await ReceiveMessagesAsync(sqsClient, _singleQueueUrl))
+            {
+                await sqsClient.SendMessageAsync(new SendMessageRequest { QueueUrl = _batchedQueueUrl, MessageBody = message.Body });
+                await sqsClient.DeleteMessageAsync(new DeleteMessageRequest { QueueUrl = _singleQueueUrl, ReceiptHandle = message.ReceiptHandle });
+            }
+
+            foreach (var message in await ReceiveMessagesAsync(sqsClient, _batchedQueueUrl))
+            {
+                await sqsClient.DeleteMessageAsync(new DeleteMessageRequest { QueueUrl = _batchedQueueUrl, ReceiptHandle = message.ReceiptHandle });
+            }
+
+            await DeleteQueuesAsync(sqsClient);
+        }
+
+        private static async Task<List<Message>> ReceiveMessagesAsync(AmazonSQSClient sqsClient, string queueUrl)
+        {
+            while (true)
+            {
+                var response = await sqsClient.ReceiveMessageAsync(new ReceiveMessageRequest { QueueUrl = queueUrl, MaxNumberOfMessages = 10, WaitTimeSeconds = 5 });
+                if (response.Messages is { Count: > 0 })
+                {
+                    return response.Messages;
+                }
+            }
+        }
+
         private static async Task CreateSqsQueuesAsync(AmazonSQSClient sqsClient)
         {
             var createQueueRequest = new CreateQueueRequest();

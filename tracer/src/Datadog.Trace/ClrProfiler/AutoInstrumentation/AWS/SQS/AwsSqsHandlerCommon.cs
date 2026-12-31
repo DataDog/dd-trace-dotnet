@@ -69,7 +69,8 @@ internal sealed class AwsSqsHandlerCommon
             var edgeTags = dataStreamsManager.GetOrCreateEdgeTags(
                 new SqsEdgeTagCacheKey(queueName, IsConsume: false),
                 static k => new EdgeTags(["direction:out", $"topic:{k.QueueName}", "type:sqs"]));
-            scope.Span.SetDataStreamsCheckpoint(dataStreamsManager, CheckpointKind.Produce, edgeTags, payloadSizeBytes: 0, timeInQueueMs: 0);
+            var captured = OutgoingMessageParents.TryGetParent(request, out var parent);
+            scope.Span.SetDataStreamsCheckpoint(dataStreamsManager, CheckpointKind.Produce, edgeTags, payloadSizeBytes: 0, timeInQueueMs: 0, parent, inheritConsumePathway: !captured);
         }
 
         ContextPropagation.InjectHeadersIntoMessage(tracer, requestProxy, scope.Span.Context, dataStreamsManager, CachedMessageHeadersHelper<TSendMessageRequest>.Instance);
@@ -94,8 +95,9 @@ internal sealed class AwsSqsHandlerCommon
             var entry = e.DuckCast<IContainsMessageAttributes>();
             if (entry != null)
             {
+                var captured = OutgoingMessageParents.TryGetParent(e, out var parent);
                 // this has no effect if DSM is disabled
-                scope.Span.SetDataStreamsCheckpoint(dataStreamsManager, CheckpointKind.Produce, edgeTags, payloadSizeBytes: 0, timeInQueueMs: 0);
+                scope.Span.SetDataStreamsCheckpoint(dataStreamsManager, CheckpointKind.Produce, edgeTags, payloadSizeBytes: 0, timeInQueueMs: 0, parent, inheritConsumePathway: !captured);
                 // this needs to be done for context propagation even when DSM is disabled
                 // (when DSM is enabled, it injects the pathway context on top of the trace context)
                 ContextPropagation.InjectHeadersIntoMessage(tracer, entry, scope.Span.Context, dataStreamsManager, CachedMessageHeadersHelper<TSendMessageBatchRequest>.Instance);
@@ -177,6 +179,10 @@ internal sealed class AwsSqsHandlerCommon
                     var adapter = AwsMessageAttributesHeadersAdapters.GetExtractionAdapter(message.MessageAttributes);
                     var parentPathway = dataStreamsManager.ExtractPathwayContext(adapter);
                     span.SetDataStreamsCheckpoint(dataStreamsManager, CheckpointKind.Consume, edgeTags, payloadSizeBytes: 0, sentTime, parentPathway);
+                    if (o is not null && span.Context.PathwayContext is { } consumedPathway)
+                    {
+                        SqsMessagePathways.Remember(o, consumedPathway);
+                    }
                 }
             }
         }

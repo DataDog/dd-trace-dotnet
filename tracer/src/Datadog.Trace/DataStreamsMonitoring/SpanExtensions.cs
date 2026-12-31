@@ -47,14 +47,15 @@ internal static class SpanExtensions
     /// <param name="payloadSizeBytes">Payload size in bytes</param>
     /// <param name="timeInQueueMs">Edge start time extracted from the message metadata. Used only if this is start of the pathway</param>
     /// <param name="parent">The parent context, if it was read from a message header for instance</param>
-    internal static void SetDataStreamsCheckpoint(this Span span, DataStreamsManager? manager, CheckpointKind checkpointKind, EdgeTags edgeTags, long payloadSizeBytes, long timeInQueueMs, PathwayContext? parent = null)
+    /// <param name="inheritConsumePathway">Whether a produce without <paramref name="parent"/> takes the last consume of the current flow as parent</param>
+    internal static void SetDataStreamsCheckpoint(this Span span, DataStreamsManager? manager, CheckpointKind checkpointKind, EdgeTags edgeTags, long payloadSizeBytes, long timeInQueueMs, PathwayContext? parent = null, bool inheritConsumePathway = true)
     {
         if (manager == null)
         {
             return;
         }
 
-        span.Context.SetCheckpoint(manager, checkpointKind, edgeTags, payloadSizeBytes, timeInQueueMs, parent);
+        span.Context.SetCheckpoint(manager, checkpointKind, edgeTags, payloadSizeBytes, timeInQueueMs, parent, inheritConsumePathway);
         if (!manager.IsInDefaultState)
         {
             var hash = span.Context.PathwayContext?.Hash.Value ?? 0;

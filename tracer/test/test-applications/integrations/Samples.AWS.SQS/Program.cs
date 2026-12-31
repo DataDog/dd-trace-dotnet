@@ -20,7 +20,11 @@ namespace Samples.AWS.SQS
 #if NETFRAMEWORK
             SyncHelpers.SendAndReceiveMessages(sqsClient);
 #endif
-            if (Environment.GetEnvironmentVariable("TEST_BATCH") is string batch &&
+            if (Environment.GetEnvironmentVariable("TEST_FORWARD") == "1")
+            {
+                await AsyncHelpers.RunForwardScenario(sqsClient);
+            }
+            else if (Environment.GetEnvironmentVariable("TEST_BATCH") is string batch &&
                 Environment.GetEnvironmentVariable("TEST_SAME_THREAD") is string thread &&
                 Environment.GetEnvironmentVariable("TEST_INJECT") is string inject)
             {
