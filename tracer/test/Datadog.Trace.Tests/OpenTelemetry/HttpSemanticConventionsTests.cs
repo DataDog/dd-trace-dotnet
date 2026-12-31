@@ -368,8 +368,8 @@ public class HttpSemanticConventionsTests
     {
         var span = CreateSpan();
 
-        HttpSemanticConventions.SetHttpRoute(span, "/users/{id}");
-        HttpSemanticConventions.SetHttpRoute(span, "/something/else");
+        HttpSemanticConventions.SetHttpRoute(span, "/users/{id}").Should().BeTrue();
+        HttpSemanticConventions.SetHttpRoute(span, "/something/else").Should().BeFalse();
 
         span.GetTag(Tags.HttpRoute).Should().Be("/users/{id}");
     }
@@ -379,10 +379,40 @@ public class HttpSemanticConventionsTests
     {
         var span = CreateSpan();
 
-        HttpSemanticConventions.SetHttpRoute(span, null);
-        HttpSemanticConventions.SetHttpRoute(span, string.Empty);
+        HttpSemanticConventions.SetHttpRoute(span, null).Should().BeFalse();
+        HttpSemanticConventions.SetHttpRoute(span, string.Empty).Should().BeFalse();
 
         span.GetTag(Tags.HttpRoute).Should().BeNull();
+    }
+
+    [Fact]
+    public void SetFirstHttpRoute_TreatsAnEmptyRootTemplateAsTheFirstRoute()
+    {
+        var span = CreateSpan();
+
+        HttpSemanticConventions.SetFirstHttpRoute(span, string.Empty).Should().BeTrue();
+
+        span.GetTag(Tags.HttpRoute).Should().BeNull();
+    }
+
+    [Fact]
+    public void SetFirstHttpRoute_RejectsAnEmptyTemplateAfterAnotherRoute()
+    {
+        var span = CreateSpan();
+
+        HttpSemanticConventions.SetFirstHttpRoute(span, "/users/{id}").Should().BeTrue();
+        HttpSemanticConventions.SetFirstHttpRoute(span, string.Empty).Should().BeFalse();
+        HttpSemanticConventions.SetFirstHttpRoute(span, "/something/else").Should().BeFalse();
+
+        span.GetTag(Tags.HttpRoute).Should().Be("/users/{id}");
+    }
+
+    [Fact]
+    public void SetFirstHttpRoute_RejectsANullRoute()
+    {
+        var span = CreateSpan();
+
+        HttpSemanticConventions.SetFirstHttpRoute(span, null).Should().BeFalse();
     }
 
     private static Span CreateSpan()
