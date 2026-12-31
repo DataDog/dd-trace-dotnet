@@ -430,8 +430,37 @@ namespace Samples.Computer01
             _scenarioNumber = scenarioNumber;
         }
 
+        public override void Run()
+        {
+#if NET6_0_OR_GREATER
+            if (_scenarioNumber is >= 25 and <= 39)
+            {
+                ReferenceWorkload.FromEnvironment(_scenarioNumber).Run(_ => true, Console.WriteLine);
+                return;
+            }
+#endif
+            base.Run();
+        }
+
         public override void OnProcess()
         {
+            if (_scenarioNumber >= 25 && _scenarioNumber <= 39)
+            {
+#if NET6_0_OR_GREATER
+                ReferenceWorkload.FromEnvironment(_scenarioNumber).Run(
+                    delay =>
+                    {
+                        WaitFor(delay);
+                        return IsEventSet();
+                    },
+                    Console.WriteLine,
+                    IsEventSet);
+                return;
+#else
+                throw new PlatformNotSupportedException("Reference workloads 25–39 require .NET 6 or later.");
+#endif
+            }
+
             switch (_scenarioNumber)
             {
                 case 1:
