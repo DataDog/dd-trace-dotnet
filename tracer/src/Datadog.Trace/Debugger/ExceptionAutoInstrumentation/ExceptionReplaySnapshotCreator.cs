@@ -32,6 +32,8 @@ namespace Datadog.Trace.Debugger.ExceptionAutoInstrumentation
 
         internal override string DebuggerProduct => DebuggerTags.DebuggerProduct.ER;
 
+        internal override bool CapturesWhileMethodRuns => false;
+
         internal override DebuggerSnapshotCreator EndSnapshot()
         {
             JsonWriter.WritePropertyName("exceptionHash");

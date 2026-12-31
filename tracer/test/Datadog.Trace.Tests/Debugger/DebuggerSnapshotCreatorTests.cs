@@ -765,12 +765,15 @@ namespace Datadog.Trace.Tests.Debugger
             Assert.Equal("0", staticFields["_staticField"]?["value"]?.Value<string>());
         }
 
-        [Fact]
-        public void StaticFields_TypeWithCctor_CapturesConstantsAndMarksSkippedMembers()
+        [Theory]
+        [InlineData(typeof(StaticCaptureWithCctor), nameof(StaticCaptureWithCctor.InstanceMethod), false)]
+        [InlineData(typeof(StaticCaptureWithFieldInitializers), nameof(StaticCaptureWithFieldInitializers.StaticMethod), false)]
+        [InlineData(typeof(StaticCaptureWithCctor), nameof(StaticCaptureWithCctor.StaticMethod), true)]
+        public void StaticFields_InitializerMayNotHaveRun_CapturesConstantsAndMarksSkippedMembers(Type type, string methodName, bool exceptionReplay)
         {
             ResetStaticCaptureInitializedCount();
 
-            var staticFields = CaptureStaticFields(typeof(StaticCaptureWithCctor));
+            var staticFields = CaptureStaticFields(type, type.GetMethod(methodName), exceptionReplay);
 
             Assert.Equal("String", staticFields["ConstantField"]?["type"]?.Value<string>());
             Assert.Equal("constant-value", staticFields["ConstantField"]?["value"]?.Value<string>());
@@ -783,6 +786,19 @@ namespace Datadog.Trace.Tests.Debugger
             Assert.Equal("typeInitializer", staticFields["StaticProperty"]?["notCapturedReason"]?.Value<string>());
             Assert.Null(staticFields["StaticProperty"]?["value"]);
             Assert.Equal(0, _staticCaptureInitializedCount);
+        }
+
+        [Theory]
+        [InlineData(typeof(StaticCaptureWithStaticConstructor))]
+        [InlineData(typeof(StaticCaptureStructWithStaticConstructor))]
+        public void StaticFields_MethodStartedAfterStaticConstructor_IsCaptured(Type type)
+        {
+            // The runtime finishes the static constructor before a static method or a struct method starts, so run it as the probed call would.
+            RuntimeHelpers.RunClassConstructor(type.TypeHandle);
+
+            var staticFields = CaptureStaticFields(type, type.GetMethod("Read"));
+
+            Assert.Equal("initialized", staticFields["_staticField"]?["value"]?.Value<string>());
         }
 
         [Fact]
@@ -1159,18 +1175,20 @@ namespace Datadog.Trace.Tests.Debugger
         {
         }
 
-        private static JObject CaptureStaticFields(Type type)
+        private static JObject CaptureStaticFields(Type type, MethodBase method = null, bool exceptionReplay = false)
         {
-            var snapshotCreator = new DebuggerSnapshotCreator(
-                isFullSnapshot: true,
-                Datadog.Trace.Debugger.Expressions.ProbeLocation.Method,
-                hasCondition: false,
-                tags: [],
-                limitInfo: CreateCaptureLimitInfo(),
-                processTagsProvider: static () => null,
-                serviceNameProvider: static () => "test-service");
+            var snapshotCreator = exceptionReplay
+                ? new ExceptionReplaySnapshotCreator(isFullSnapshot: true, Datadog.Trace.Debugger.Expressions.ProbeLocation.Method, hasCondition: false, tags: [], limitInfo: CreateCaptureLimitInfo(), processTagsProvider: static () => null, serviceNameProvider: static () => "test-service")
+                : new DebuggerSnapshotCreator(
+                    isFullSnapshot: true,
+                    Datadog.Trace.Debugger.Expressions.ProbeLocation.Method,
+                    hasCondition: false,
+                    tags: [],
+                    limitInfo: CreateCaptureLimitInfo(),
+                    processTagsProvider: static () => null,
+                    serviceNameProvider: static () => "test-service");
 
-            var method = typeof(DebuggerSnapshotCreatorTests).GetMethod(nameof(DummyMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
+            method ??= typeof(DebuggerSnapshotCreatorTests).GetMethod(nameof(DummyMethod), BindingFlags.NonPublic | BindingFlags.Static)!;
             var captureInfo = new CaptureInfo<Type>(
                 methodMetadataIndex: 0,
                 methodState: MethodState.EntryStart,
@@ -1373,9 +1391,10 @@ namespace Datadog.Trace.Tests.Debugger
             return token != null && token.HasValues;
         }
 
-        private static void IncrementStaticCaptureInitializedCount()
+        private static string IncrementStaticCaptureInitializedCount(string value)
         {
             _staticCaptureInitializedCount++;
+            return value;
         }
 
         private static void ResetStaticCaptureInitializedCount()
@@ -1388,6 +1407,18 @@ namespace Datadog.Trace.Tests.Debugger
             public int Amount { get; } = amount;
 
             public int CompareTo(object obj) => 0;
+        }
+
+        private struct StaticCaptureStructWithStaticConstructor
+        {
+            private static string _staticField;
+
+            static StaticCaptureStructWithStaticConstructor()
+            {
+                _staticField = "initialized";
+            }
+
+            public string Read() => _staticField;
         }
 
         private sealed class CancelingCollection : ICollection
@@ -1876,6 +1907,22 @@ namespace Datadog.Trace.Tests.Debugger
             public static string StaticProperty => "safe-property";
         }
 
+        // Only field initializers, so the type is beforefieldinit and its initializer may not have run.
+        private class StaticCaptureWithFieldInitializers
+        {
+            public const string ConstantField = "constant-value";
+
+            public const StaticCaptureEnum EnumConstantField = StaticCaptureEnum.One;
+
+            private static string _staticField = IncrementStaticCaptureInitializedCount("unsafe-field");
+
+            public static string StaticProperty { get; } = "unsafe-property";
+
+            public static void StaticMethod()
+            {
+            }
+        }
+
         private class StaticCaptureWithCctor
         {
             public const string ConstantField = "constant-value";
@@ -1886,10 +1933,30 @@ namespace Datadog.Trace.Tests.Debugger
 
             static StaticCaptureWithCctor()
             {
-                IncrementStaticCaptureInitializedCount();
+                IncrementStaticCaptureInitializedCount(null);
             }
 
             public static string StaticProperty { get; } = "unsafe-property";
+
+            public static void StaticMethod()
+            {
+            }
+
+            public void InstanceMethod()
+            {
+            }
+        }
+
+        private class StaticCaptureWithStaticConstructor
+        {
+            private static string _staticField;
+
+            static StaticCaptureWithStaticConstructor()
+            {
+                _staticField = "initialized";
+            }
+
+            public static string Read() => _staticField;
         }
 
         private class ClassWithLotsOFields

@@ -88,6 +88,25 @@ public class DebuggerSnapshotSerializerGuardrailTests
         Assert.True(HasReason(incompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Other));
     }
 
+    [Fact]
+    public void Capture_WhenStaticFieldSkippedForTypeInitializer_DoesNotMarkOther()
+    {
+        var snapshotCreator = CreateCreator();
+        var captureInfo = new CaptureInfo<Type>(
+            methodMetadataIndex: 0,
+            methodState: MethodState.EntryStart,
+            type: typeof(PendingTypeInitializerTarget),
+            invocationTargetType: typeof(PendingTypeInitializerTarget));
+
+        snapshotCreator.StartEntry();
+        snapshotCreator.CaptureStaticFields(ref captureInfo);
+        snapshotCreator.EndEntry();
+        snapshotCreator.FinalizeSnapshot("Foo", "Bar", "foo");
+
+        Assert.Contains("\"notCapturedReason\":\"typeInitializer\"", snapshotCreator.GetSnapshotJson());
+        Assert.False(HasReason(snapshotCreator.IncompleteReasons, MetricTags.DebuggerCaptureIncompleteReason.Other));
+    }
+
     private static (string Snapshot, uint IncompleteReasons) Capture(
         object value,
         int maxReferenceDepth = 3,
@@ -173,6 +192,11 @@ public class DebuggerSnapshotSerializerGuardrailTests
             {
             }
         }
+    }
+
+    private sealed class PendingTypeInitializerTarget
+    {
+        private static string _value = "pending";
     }
 #pragma warning restore CS0414
 }
