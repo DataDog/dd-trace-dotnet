@@ -265,13 +265,14 @@ internal sealed partial class TestOptimizationClient : ITestOptimizationClient
     private TestsConfigurations GetTestConfigurations(bool skipFrameworkInfo = false, string? testBundle = null)
     {
         var framework = FrameworkDescription.Instance;
+        var runtimeTags = _testOptimization.Settings.RuntimeTags;
         return new TestsConfigurations(
-            framework.OSPlatform,
-            _testOptimization.HostInfo.GetOperatingSystemVersion(),
-            framework.OSArchitecture,
-            skipFrameworkInfo ? null : framework.Name,
-            skipFrameworkInfo ? null : framework.ProductVersion,
-            skipFrameworkInfo ? null : framework.ProcessArchitecture,
+            runtimeTags.OSPlatform ?? framework.OSPlatform,
+            runtimeTags.OSVersion ?? _testOptimization.HostInfo.GetOperatingSystemVersion(),
+            runtimeTags.OSArchitecture ?? framework.OSArchitecture,
+            skipFrameworkInfo ? null : runtimeTags.RuntimeName ?? framework.Name,
+            skipFrameworkInfo ? null : runtimeTags.RuntimeVersion ?? framework.ProductVersion,
+            skipFrameworkInfo ? null : runtimeTags.RuntimeArchitecture ?? framework.ProcessArchitecture,
             _customConfigurations,
             testBundle);
     }
