@@ -96,16 +96,6 @@ private:
 
 public:   // global helpers
     static bool GetAssemblyName(ICorProfilerInfo4* pInfo, ModuleID moduleId, std::string& assemblyName);
-    // public for tests: decodes one element type from a signature blob and appends its name to builder
-    PCCOR_SIGNATURE ParseElementType(
-        IMetaDataImport* pMDImport,
-        PCCOR_SIGNATURE signature,
-        std::vector<std::string>& classTypeArgs,
-        ClassID* methodTypeArgs,
-        ULONG* elementType,
-        std::stringstream& builder,
-        mdToken* typeToken);
-
 private:  // global helpers
     static void FixTrailingGeneric(WCHAR* name);
     static std::string GetTypeNameFromMetadata(IMetaDataImport2* pMetadata, mdTypeDef mdTokenType);
@@ -125,6 +115,29 @@ private:  // global helpers
         mdTypeDef mdTokenType,
         bool isArray,
         const char* arraySuffix);
+    static std::tuple<std::string, mdTypeDef, ULONG> GetMethodNameFromMetadata(
+        IMetaDataImport2* pMetadataImport,
+        mdMethodDef mdTokenFunc
+        );
+    static std::pair<std::string, std::string> GetManagedTypeName(ICorProfilerInfo4* pInfo, ClassID classId);
+    static void ConcatUnknownGenericType(std::stringstream& builder);
+
+// Expose the signature parsers below to tests without duplicating the declarations.
+#ifdef DD_TEST
+public:
+#endif
+    // decodes one element type from a signature blob and appends its name to builder
+    // returns the next byte to read, or nullptr if the signature is malformed
+    PCCOR_SIGNATURE ParseElementType(
+        IMetaDataImport* pMDImport,
+        PCCOR_SIGNATURE signature,
+        std::vector<std::string>& classTypeArgs,
+        ClassID* methodTypeArgs,
+        ULONG* elementType,
+        std::stringstream& builder,
+        mdToken* typeToken);
+
+    // returns the parameters of a method, for example "(int a, string b)", or "(?)" if its signature cannot be read
     std::string GetMethodSignature(
         ICorProfilerInfo4* pInfo,
         IMetaDataImport2* pMetadataImport,
@@ -132,12 +145,6 @@ private:  // global helpers
         FunctionID functionId,
         mdMethodDef mdTokenFunc
         );
-    static std::tuple<std::string, mdTypeDef, ULONG> GetMethodNameFromMetadata(
-        IMetaDataImport2* pMetadataImport,
-        mdMethodDef mdTokenFunc
-        );
-    static std::pair<std::string, std::string> GetManagedTypeName(ICorProfilerInfo4* pInfo, ClassID classId);
-    static void ConcatUnknownGenericType(std::stringstream& builder);
 
 private:
     struct MemoryStats
