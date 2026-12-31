@@ -42,14 +42,26 @@ namespace Datadog.Trace.Debugger.PInvoke
                 return Array.Empty<ProbeStatus>();
             }
 
-            return probesStatuses.Take(probesLength)
-                                 .Select(
-                                      nativeProbeStatus =>
-                                          new ProbeStatus(
-                                              Marshal.PtrToStringUni(nativeProbeStatus.ProbeId),
-                                              nativeProbeStatus.Status,
-                                              CreateErrorMessageIfNeeded(nativeProbeStatus)))
-                                 .ToArray();
+            try
+            {
+                return probesStatuses.Take(probesLength)
+                                     .Select(
+                                          nativeProbeStatus =>
+                                              new ProbeStatus(
+                                                  Marshal.PtrToStringUni(nativeProbeStatus.ProbeId),
+                                                  nativeProbeStatus.Status,
+                                                  CreateErrorMessageIfNeeded(nativeProbeStatus)))
+                                     .ToArray();
+            }
+            finally
+            {
+                // Native allocates both strings for this call: free them once copied.
+                for (var i = 0; i < probesLength; i++)
+                {
+                    Marshal.FreeHGlobal(probesStatuses[i].ProbeId);
+                    Marshal.FreeHGlobal(probesStatuses[i].ErrorMessage);
+                }
+            }
         }
 
         private static string CreateErrorMessageIfNeeded(NativeProbeStatus nativeProbeStatus)

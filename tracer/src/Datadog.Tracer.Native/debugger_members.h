@@ -212,6 +212,7 @@ typedef struct _ProbeStatusesRequest
     int probeIdsLength;
 } ProbeStatusesRequest;
 
+// GetProbesStatuses hands both strings to the caller, which frees them with Marshal.FreeHGlobal.
 typedef struct _DebuggerProbeStatus
 {
     const WCHAR* probeId;
