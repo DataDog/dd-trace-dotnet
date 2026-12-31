@@ -78,11 +78,12 @@ internal sealed class TestEvidence
          : Array.Empty<TestRun>();
 
     /// <summary>
-    /// Gets the sample project that a test class, or a class it inherits from, passes to its
-    /// base constructor, with or without the "Samples." prefix that TestHelper adds by default.
+    /// Gets the sample project from an explicit override or from the test class's constructor
+    /// hierarchy, with or without the "Samples." prefix that TestHelper adds by default.
     /// </summary>
     public string? GetSampleProject(string testClass, Func<string, bool> exists)
-        => Walk(testClass, name => _classes.TryGetValue(name, out var c) ? c.Bases : Enumerable.Empty<string>())
+        => GetSampleProjectOverride(testClass)
+        ?? Walk(testClass, name => _classes.TryGetValue(name, out var c) ? c.Bases : Enumerable.Empty<string>())
           .SelectMany(name => _classes.TryGetValue(name, out var c) ? c.Samples : Enumerable.Empty<string>())
           .SelectMany(literal => new[] { $"Samples.{literal}", literal })
           .FirstOrDefault(exists);

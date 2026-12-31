@@ -451,6 +451,38 @@
     ]
   },
   {
+    "libraryName": "Amazon.Lambda.RuntimeSupport",
+    "integrationName": "AwsLambda",
+    "autoInstrumented": true,
+    "versions": [
+      {
+        "supportedRange": "[1.4.0,2.0.0)",
+        "tested": [
+          "1.14.3"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "6.0",
+            "7.0"
+          ]
+        }
+      },
+      {
+        "supportedRange": "[1.4.0,3.0.0)",
+        "tested": [
+          "2.1.1"
+        ],
+        "testedRuntimes": {
+          ".NET": [
+            "8.0",
+            "9.0",
+            "10.0"
+          ]
+        }
+      }
+    ]
+  },
+  {
     "libraryName": "AWSSDK.S3",
     "integrationName": "AwsS3",
     "autoInstrumented": true,

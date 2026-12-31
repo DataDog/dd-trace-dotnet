@@ -64,6 +64,8 @@ it uses the package's sole exported integration. For example, the `GraphQL7` mat
 `InstrumentationSupport.GetMatrixExclusionReason` lists the excluded matrices.
 `InstrumentationSupport.GetTestClasses` maps integrations to additional test classes.
 For NuGet packages, those classes contribute the version their sample references.
+`InstrumentationSupport.GetSampleProjectOverride` identifies samples exercised indirectly,
+such as the Lambda sidecar.
 
 Runtime skips inside test bodies are outside this analysis.
 

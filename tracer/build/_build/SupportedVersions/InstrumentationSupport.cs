@@ -98,6 +98,7 @@ internal static class InstrumentationSupport
         ],
         "AspNetMvc" => ["AspNetMvc4Tests", "AspNetMvc5Tests"],
         "AspNetWebApi2" => ["AspNetWebApi2Tests", "OwinIisWebApi2Tests", "OwinWebApi2Tests"],
+        "AwsLambda" => ["AwsLambdaTests"],
         "GraphQL" => ["GraphQL2Tests", "GraphQL3Tests"],
         // Hangfire's tests don't consume its matrix, so they run the sample's default version.
         "Hangfire" => ["HangfireTests"],
@@ -110,6 +111,16 @@ internal static class InstrumentationSupport
         "Wcf" => ["WcfTests"],
         "WebRequest" => ["WebRequestTests", "WebRequest20Tests"],
         _ => Array.Empty<string>(),
+    };
+
+    /// <summary>
+    /// Gets the sample to attribute to a test class when its constructor names a different project.
+    /// </summary>
+    public static string? GetSampleProjectOverride(string testClass) => testClass switch
+    {
+        // The Serverless CI job runs RuntimeSupport in a sidecar invoked by Samples.AWS.Lambda.
+        "AwsLambdaTests" => "Samples.Amazon.Lambda.RuntimeSupport",
+        _ => null,
     };
 
     /// <summary>
