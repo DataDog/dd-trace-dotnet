@@ -15,6 +15,7 @@ using Datadog.Trace.Configuration;
 using Datadog.Trace.FeatureFlags;
 using Datadog.Trace.OpenTelemetry;
 using Datadog.Trace.OpenTelemetry.Common;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.TestHelpers.TestTracer;
 using Datadog.Trace.Tests.Util;
@@ -699,6 +700,58 @@ public class OtlpMapperTests
         attributes.Should().HaveCount(3);
         attributes.Should().ContainSingle(kv => kv.Key == Trace.Metrics.SamplingPriority).Which.Value.Should().Be(SamplingPriorityValues.UserKeep);
         dropped.Should().BeGreaterOrEqualTo(8);
+    }
+
+    [Theory]
+    [CombinatorialData]
+    public void EmitAttributesFromSpan_ErrorMsgEmission_MatchesSemanticsAndStatus(
+        bool openTelemetrySemanticsEnabled,
+        bool isError,
+        [CombinatorialValues(null, "status error")] string? statusDescription,
+        [CombinatorialValues(null, "tag error")] string? tagErrorMsg)
+    {
+        var span = CreateSpan(openTelemetrySemanticsEnabled: openTelemetrySemanticsEnabled);
+        if (tagErrorMsg is not null)
+        {
+            span.SetTag(Trace.Tags.ErrorMsg, tagErrorMsg);
+        }
+
+        span.SetStatus(isError ? Status.Error : Status.Ok, statusDescription);
+
+        var attributes = EmitAttributes(span, limit: 128);
+
+        var expectedErrorMsg = openTelemetrySemanticsEnabled ? null : isError ? statusDescription : tagErrorMsg;
+        if (expectedErrorMsg is not null)
+        {
+            attributes.Should().ContainSingle(kv => kv.Key == Trace.Tags.ErrorMsg).Which.Value.Should().Be(expectedErrorMsg);
+        }
+        else
+        {
+            attributes.Should().NotContain(kv => kv.Key == Trace.Tags.ErrorMsg);
+        }
+    }
+
+    [Fact]
+    public void EmitAttributesFromSpan_DatadogSemantics_WritesErrorMsgBeforeSpanTagsAndRespectsLimit()
+    {
+        var preTagCount = EmitAttributes(CreateSpan(), limit: 128).Count;
+        var span = CreateSpan();
+        span.SetTag("custom.tag", "value");
+        span.SetStatus(Status.Error, "boom");
+
+        var all = EmitAttributes(span, limit: 128);
+        all.FindIndex(kv => kv.Key == Trace.Tags.ErrorMsg).Should().BeGreaterOrEqualTo(0).And.BeLessThan(all.FindIndex(kv => kv.Key == "custom.tag"));
+
+        var limited = EmitAttributes(span, limit: preTagCount + 1);
+        limited.Should().ContainSingle(kv => kv.Key == Trace.Tags.ErrorMsg).Which.Value.Should().Be("boom");
+        limited.Should().NotContain(kv => kv.Key == "custom.tag");
+    }
+
+    private static List<KeyValue> EmitAttributes(Span span, int limit)
+    {
+        var attributes = new List<KeyValue>();
+        OtlpMapper.EmitAttributesFromSpan(kv => attributes.Add(kv), CreateSpanModel(span), limit);
+        return attributes;
     }
 
     private static Span CreateSpan(string? origin = null, bool openTelemetrySemanticsEnabled = false)

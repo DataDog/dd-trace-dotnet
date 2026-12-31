@@ -10,6 +10,7 @@ using System.Text;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Tagging;
 
 namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.GraphQL
@@ -46,8 +47,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.GraphQL
         {
             if (errorCount > 0)
             {
-                span.Error = true;
-                span.SetTag(Trace.Tags.ErrorMsg, StringUtil.Invariant($"{errorCount} error(s)"));
+                span.SetStatus(Status.Error, StringUtil.Invariant($"{errorCount} error(s)"));
                 span.SetTag(Trace.Tags.ErrorType, errorType);
                 span.SetTag(Trace.Tags.ErrorStack, errors);
 

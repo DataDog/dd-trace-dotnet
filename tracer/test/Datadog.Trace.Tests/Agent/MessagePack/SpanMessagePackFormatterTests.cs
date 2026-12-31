@@ -16,6 +16,7 @@ using Datadog.Trace.Agent.DiscoveryService;
 using Datadog.Trace.Agent.MessagePack;
 using Datadog.Trace.Configuration;
 using Datadog.Trace.ExtensionMethods;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Propagators;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Telemetry;
@@ -55,7 +56,7 @@ public class SpanMessagePackFormatterTests
         spans[1].Tags.SetMetric("Metric3", 3.1);
         spans[1].Context.LastParentId = "0123456789abcdef";
 
-        spans[2].Error = true;
+        spans[2].SetStatus(Status.Error, "error message");
 
         foreach (var span in spans)
         {
@@ -90,7 +91,7 @@ public class SpanMessagePackFormatterTests
             actual.ParentId.Should().Be(expected.Context.ParentId);
 
             var tagsProcessor = new TagsProcessor(actual.Tags);
-            expected.Tags.EnumerateTags(ref tagsProcessor, expected.OpenTelemetrySemanticsEnabled);
+            expected.EnumerateTags(ref tagsProcessor);
 
             // runtime-id and language are added during serialization
             if (actual.ParentId == null)
@@ -804,6 +805,40 @@ public class SpanMessagePackFormatterTests
         {
             span.GetMetric("_dd.apm.enabled").Should().Be(0d);
         }
+    }
+
+    [Theory]
+    [CombinatorialData]
+    public void SerializeSpans_StatusAndErrorMsg_WritesErrorFlagAndTag(bool isCi)
+    {
+        var traceContext = new TraceContext(_stubTracer);
+
+        var errorSpan = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
+        errorSpan.SetStatus(Status.Error, "error msg");
+        var actualError = SerializeSpan(errorSpan, isCi);
+        actualError.Error.Should().Be(1);
+        actualError.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("error msg");
+
+        var okSpan = new Span(new SpanContext(null, traceContext, "svc"), DateTimeOffset.UtcNow);
+        okSpan.SetTag(Tags.ErrorMsg, "non-error msg");
+        okSpan.SetStatus(Status.Ok);
+        var actualOk = SerializeSpan(okSpan, isCi);
+        actualOk.Error.Should().Be(0);
+        actualOk.Tags.Should().ContainKey(Tags.ErrorMsg).WhoseValue.Should().Be("non-error msg");
+    }
+
+    private static MockSpan SerializeSpan(Span span, bool isCi)
+    {
+        byte[] bytes = [];
+        if (isCi)
+        {
+            var length = Datadog.Trace.Ci.Agent.MessagePack.SpanMessagePackFormatter.Instance.Serialize(ref bytes, 0, span, SpanFormatterResolver.Instance);
+            return global::MessagePack.MessagePackSerializer.Deserialize<MockSpan>(new ArraySegment<byte>(bytes, 0, length));
+        }
+
+        var formatter = SpanFormatterResolver.Instance.GetFormatter<TraceChunkModel>();
+        var chunkLength = formatter.Serialize(ref bytes, 0, new TraceChunkModel(new([span])), SpanFormatterResolver.Instance);
+        return global::MessagePack.MessagePackSerializer.Deserialize<MockSpan[]>(new ArraySegment<byte>(bytes, 0, chunkLength)).Should().ContainSingle().Subject;
     }
 
     private readonly struct TagsProcessor : IItemProcessor<string>, IItemProcessor<int>

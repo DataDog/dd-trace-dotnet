@@ -14,6 +14,7 @@ using Datadog.Trace.Ci.CiEnvironment;
 using Datadog.Trace.Ci.Tagging;
 using Datadog.Trace.Ci.Tags;
 using Datadog.Trace.Ci.Telemetry;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Pdb;
 using Datadog.Trace.Sampling;
 using Datadog.Trace.Telemetry;
@@ -215,9 +216,8 @@ public sealed class Test
     public void SetErrorInfo(string type, string message, string? callStack)
     {
         var span = _scope.Span;
-        span.Error = true;
+        span.SetStatus(Status.Error, message);
         span.SetTag(Trace.Tags.ErrorType, type);
-        span.SetTag(Trace.Tags.ErrorMsg, message);
         if (callStack is not null)
         {
             span.SetTag(Trace.Tags.ErrorStack, callStack);

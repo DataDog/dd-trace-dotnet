@@ -11,6 +11,7 @@ using Datadog.Trace.Configuration;
 using Datadog.Trace.Configuration.Schema;
 using Datadog.Trace.DuckTyping;
 using Datadog.Trace.Logging;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Tagging;
 using Datadog.Trace.Util;
 
@@ -123,11 +124,7 @@ namespace Datadog.Trace.ClrProfiler.AutoInstrumentation.Couchbase
 
             if (!result.Success)
             {
-                span.Error = true;
-                if (!string.IsNullOrEmpty(result.Message))
-                {
-                    span.SetTag(Tags.ErrorMsg, result.Message);
-                }
+                span.SetStatus(Status.Error, !StringUtil.IsNullOrEmpty(result.Message) ? result.Message : null);
             }
 
             state.Scope.DisposeWithException(exception ?? result.Exception);

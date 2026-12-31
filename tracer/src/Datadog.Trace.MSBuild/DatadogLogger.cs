@@ -18,6 +18,7 @@ using Datadog.Trace.Logging;
 using Datadog.Trace.Logging.DirectSubmission;
 using Datadog.Trace.Logging.DirectSubmission.Formatting;
 using Datadog.Trace.Logging.DirectSubmission.Sink;
+using Datadog.Trace.OpenTelemetry.Traces;
 using Datadog.Trace.Telemetry;
 using Datadog.Trace.Telemetry.Metrics;
 using Datadog.Trace.Vendors.Newtonsoft.Json;
@@ -150,9 +151,9 @@ namespace Datadog.Trace.MSBuild
                 }
 
                 _buildSpan.SetTag(BuildTags.BuildStatus, e.Succeeded ? BuildTags.BuildSucceededStatus : BuildTags.BuildFailedStatus);
-                if (!e.Succeeded)
+                if (!e.Succeeded && !_buildSpan.Error)
                 {
-                    _buildSpan.Error = true;
+                    _buildSpan.SetStatus(Status.Error);
                 }
 
                 _tracer.TracerManager.DirectLogSubmission.Sink.EnqueueLog(new MsBuildLogEvent(DirectSubmissionLogLevelExtensions.Information, e.Message, _buildSpan));
@@ -236,9 +237,9 @@ namespace Datadog.Trace.MSBuild
                     Log.Debug("Project Finished");
 
                     projectSpan.SetTag(BuildTags.BuildStatus, e.Succeeded ? BuildTags.BuildSucceededStatus : BuildTags.BuildFailedStatus);
-                    if (!e.Succeeded)
+                    if (!e.Succeeded && !projectSpan.Error)
                     {
-                        projectSpan.Error = true;
+                        projectSpan.SetStatus(Status.Error);
                     }
 
                     _tracer.TracerManager.DirectLogSubmission.Sink.EnqueueLog(new MsBuildLogEvent(DirectSubmissionLogLevelExtensions.Information, e.Message, projectSpan));
@@ -275,8 +276,7 @@ namespace Datadog.Trace.MSBuild
                     string projectFile = e.ProjectFile;
                     string subCategory = e.Subcategory;
 
-                    projectSpan.Error = true;
-                    projectSpan.SetTag(BuildTags.ErrorMessage, message);
+                    projectSpan.SetStatus(Status.Error, message);
                     projectSpan.SetTag(BuildTags.ErrorType, type);
                     projectSpan.SetTag(BuildTags.ErrorCode, code);
                     projectSpan.SetTag(BuildTags.ErrorStartLine, lineNumber?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
