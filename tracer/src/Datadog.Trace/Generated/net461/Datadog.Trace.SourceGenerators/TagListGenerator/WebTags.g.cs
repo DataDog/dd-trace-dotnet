@@ -56,6 +56,9 @@ namespace Datadog.Trace.Tagging
         // NetworkProtocolVersionBytes = MessagePack.Serialize("network.protocol.version");
         private static ReadOnlySpan<byte> NetworkProtocolVersionBytes => [184, 110, 101, 116, 119, 111, 114, 107, 46, 112, 114, 111, 116, 111, 99, 111, 108, 46, 118, 101, 114, 115, 105, 111, 110];
 
+        // NetworkPeerPortBytes = MessagePack.Serialize("network.peer.port");
+        private static ReadOnlySpan<byte> NetworkPeerPortBytes => [177, 110, 101, 116, 119, 111, 114, 107, 46, 112, 101, 101, 114, 46, 112, 111, 114, 116];
+
         // HttpStatusCodeBytes = MessagePack.Serialize("http.status_code");
         private static ReadOnlySpan<byte> HttpStatusCodeBytes => [176, 104, 116, 116, 112, 46, 115, 116, 97, 116, 117, 115, 95, 99, 111, 100, 101];
 
@@ -90,6 +93,7 @@ namespace Datadog.Trace.Tagging
                 "server.address" => ServerAddress,
                 "server.port" => ServerPort is null ? null : Datadog.Trace.Util.IntStringCache.ToInvariantString(ServerPort.Value),
                 "network.protocol.version" => NetworkProtocolVersion,
+                "network.peer.port" => NetworkPeerPort is null ? null : Datadog.Trace.Util.IntStringCache.ToInvariantString(NetworkPeerPort.Value),
                 "http.status_code" or "http.response.status_code" => HttpStatusCode is null ? null : Datadog.Trace.Util.IntStringCache.ToInvariantString(HttpStatusCode.Value),
                 "network.client.ip" or "network.peer.address" => NetworkClientIp,
                 "http.client_ip" or "client.address" => HttpClientIp,
@@ -143,6 +147,17 @@ namespace Datadog.Trace.Tagging
                     break;
                 case "network.protocol.version": 
                     NetworkProtocolVersion = value;
+                    break;
+                case "network.peer.port": 
+                    if (int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsedNetworkPeerPort))
+                    {
+                        NetworkPeerPort = parsedNetworkPeerPort;
+                    }
+                    else
+                    {
+                        NetworkPeerPort = null;
+                    }
+
                     break;
                 case "http.status_code":
                 case "http.response.status_code":
@@ -247,6 +262,11 @@ namespace Datadog.Trace.Tagging
             if (NetworkProtocolVersion is not null)
             {
                 processor.Process(new TagItem<string>("network.protocol.version", NetworkProtocolVersion, NetworkProtocolVersionBytes));
+            }
+
+            if (NetworkPeerPort is not null)
+            {
+                processor.Process(new TagItem<int>("network.peer.port", NetworkPeerPort.Value, NetworkPeerPortBytes));
             }
 
             if (HttpStatusCode is not null)
@@ -371,6 +391,13 @@ namespace Datadog.Trace.Tagging
             {
                 sb.Append("network.protocol.version (tag):")
                   .Append(NetworkProtocolVersion)
+                  .Append(',');
+            }
+
+            if (NetworkPeerPort is not null)
+            {
+                sb.Append("network.peer.port (tag):")
+                  .Append(NetworkPeerPort.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
                   .Append(',');
             }
 
