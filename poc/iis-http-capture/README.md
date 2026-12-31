@@ -94,6 +94,23 @@ Copy-Item .\rules\on.json C:\ProgramData\Datadog\HttpCapture\rule.json
 
 The JSON rule file drives what is captured: `path_prefix` and `status_min` select the requests, `max_body_bytes` (64 KiB) caps the body, `max_records` caps the volume, `mask_headers` replaces listed header values with `<masked>` (sizes are kept), and `expires_at` auto-disables the rule. The module reloads the file without a pool recycle; `rules\` has templates for on, off, expiry and path/status filters.
 
+A complete example you can paste into `rule.json` — every field the parser accepts (`module/src/core/rule.cpp:244-294`), set up to capture only rejected requests to the echo endpoint for one day, with credentials masked:
+
+```json
+{
+  "rule_id": "poc-echo-rejections",
+  "enabled": true,
+  "expires_at": "2027-01-01T23:59:59Z",
+  "path_prefix": "/echo.ashx",
+  "status_min": 400,
+  "max_body_bytes": 65536,
+  "max_records": 10000,
+  "mask_headers": ["authorization", "cookie", "set-cookie", "proxy-authorization"]
+}
+```
+
+With `status_min: 400` only statuses from 400 up are recorded — the Request Filtering rejections (431.0, 413.1, 404.x) and app errors; set it to `0` to capture every request, like `rules\on.json` does. `max_body_bytes` is capped at 64 KiB by the parser regardless of a larger value.
+
 ### 5. Send requests
 
 The rejections in these examples come from the Request Filtering limits the step-2 overlay applies to the site: an `X-Limited` header over 100 bytes returns 431.0 (`header_too_large`), and a body over `maxAllowedContentLength` (1 MiB) returns 413.1 (`content_length_too_large`); the overlay also caps query strings at 100 characters.
