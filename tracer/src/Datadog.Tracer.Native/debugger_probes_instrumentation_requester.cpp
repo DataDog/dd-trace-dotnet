@@ -921,6 +921,17 @@ void DebuggerProbesInstrumentationRequester::RequestRejitForLoadedModule(
         return;
     }
 
+    {
+        // InstrumentProbes binds only in module_ids, so don't bind in modules TryRejitModule didn't track either. For
+        // skip-listed modules on .NET Framework, GetAssemblyReferences didn't add Datadog.Trace to their closure.
+        // Same lock order as ModuleLoadFinished.
+        auto modules = m_corProfiler->module_ids.Get();
+        if (!shared::Contains(modules.Ref(), module.id))
+        {
+            return;
+        }
+    }
+
     // The transaction keeps add/remove operations serialized through synchronous preprocessing. RequestReJIT is
     // only enqueued here, so the transaction is released before CorProfiler waits for any worker promises.
     const auto numReJITs =
