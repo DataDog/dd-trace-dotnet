@@ -74,6 +74,26 @@ class Evaluator
         Console.WriteLine($"EvalSync ({key}) : <OK: {evaluation.Value}>");
     }
 
+    // Runs against the default provider, so immediate mode must come from the tracer configuration.
+    public static void ExperimentationOptOutChecks()
+    {
+        const string defaultValue = "caller-default";
+        var participating = EvaluationContext.Builder().SetTargetingKey("subject").Build();
+        var experiment = client.GetStringDetailsAsync("exposure-flag", defaultValue, participating).Result;
+        Assert(experiment.Value == "tracked-value", $"Participating subject did not get the experiment ({experiment.Value}, {experiment.ErrorType})");
+
+        var optedOut = EvaluationContext.Builder().SetTargetingKey("subject").Set("dd_experimentation_opt_out_at", "2026-10-19T12:00:00Z").Build();
+        var ordinary = client.GetStringDetailsAsync("simple-string", defaultValue, optedOut).Result;
+        Assert(ordinary.Value == "test-value" && ordinary.ErrorType == ErrorType.None, $"Ordinary delivery changed ({ordinary.Value}, {ordinary.ErrorType})");
+
+        var skipped = client.GetStringDetailsAsync("exposure-flag", defaultValue, optedOut).Result;
+        Assert(skipped.Value == defaultValue && skipped.ErrorType == ErrorType.None, $"Experiment was not skipped ({skipped.Value}, {skipped.ErrorType})");
+
+        var invalidContext = EvaluationContext.Builder().SetTargetingKey("subject").Set("dd_experimentation_opt_out_at", "not a timestamp").Build();
+        var invalid = client.GetStringDetailsAsync("simple-string", defaultValue, invalidContext).Result;
+        Assert(invalid.Value == defaultValue && invalid.ErrorType == ErrorType.InvalidContext, $"Invalid timestamp was accepted ({invalid.Value}, {invalid.ErrorType})");
+    }
+
     public static void ExtraChecks()
     {
         var key = "simple-json";
@@ -102,15 +122,15 @@ class Evaluator
         Assert(syncString.Variant == asyncString.Variant, "Wrong sync string variant");
         Assert(syncJson.ErrorType == ErrorType.None, $"Sync json error ({syncJson.ErrorType})");
         Assert(syncJson.Value.AsStructure?.GetValue("integer").AsInteger == 1, "Wrong sync Integer value");
+    }
 
-        static void Assert(bool condition, string message = "")
+    private static void Assert(bool condition, string message = "")
+    {
+        if (!condition)
         {
-            if (!condition)
-            {
-                var error = $"ERROR: Assertion failed. {message}";
-                Console.WriteLine(error);
-                throw new Exception(error);
-            }
+            var error = $"ERROR: Assertion failed. {message}";
+            Console.WriteLine(error);
+            throw new Exception(error);
         }
     }
 }

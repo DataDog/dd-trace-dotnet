@@ -34,6 +34,9 @@ internal static class FeatureFlagsSdk
     // Set by the first ExposureHook. Until then, skip work that only ExposureHook needs.
     private static volatile bool _exposureHookCreated;
 
+    // The tracer reports INVALID_CONTEXT only for an unusable dd_experimentation_opt_out_at value.
+    internal const string ExperimentationOptOutInvalidContextMessage = "dd_experimentation_opt_out_at must be a timestamp string accepted by allocation date parsing, such as RFC3339 with a timezone (2026-10-19T12:00:00Z); supply a valid timestamp to opt out, or omit the attribute to permit experimentation";
+
     internal delegate IEvaluation? EvaluationCallback(string flagKey, Trace.FeatureFlags.ValueType targetType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes);
 
     internal static bool ExposureHookCreated => _exposureHookCreated;
@@ -50,6 +53,9 @@ internal static class FeatureFlagsSdk
     /// <returns> True if FeatureFlagsSDK is instrumented </returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool IsAvailable() => false;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static string? GetExperimentationOptOutMode() => null;
 
     /// <summary>Gets a value indicating whether APM span enrichment is enabled.</summary>
     /// <returns> True when the span-enrichment gate is on </returns>
@@ -153,6 +159,19 @@ internal static class FeatureFlagsSdk
         return null;
     }
 
+    // A tracer without this bridge returns no evaluation, never an unprotected assignment.
+    // With deferExposure, the tracer keeps the exposure pending, as EvaluateDeferred does.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static IEvaluation? EvaluateWithExperimentationOptOut(string flagKey, Trace.FeatureFlags.ValueType targetType, object? defaultValue, string? targetingKey, IDictionary<string, object?>? attributes, bool immediate, bool deferExposure)
+    {
+        if (flagKey is null)
+        {
+            throw new ArgumentNullException(nameof(flagKey));
+        }
+
+        return null;
+    }
+
     /// <summary>Accumulates a single flag evaluation into the active root span's FFE span-enrichment state.</summary>
     /// <param name="serialId"> Split serial id, or null when absent </param>
     /// <param name="doLog"> Whether the allocation authorizes subject logging </param>
@@ -165,12 +184,14 @@ internal static class FeatureFlagsSdk
     {
     }
 
-    public static ResolutionDetails<T> Resolve<T>(string flagKey, Trace.FeatureFlags.ValueType targetType, T defaultValue, EvaluationContext? context, EvaluationCallback? evaluate, FlagEvalEVPHook? evaluationEventsHook, bool deferredExposure)
+    public static ResolutionDetails<T> Resolve<T>(string flagKey, Trace.FeatureFlags.ValueType targetType, T defaultValue, EvaluationContext? context, EvaluationCallback? evaluate, FlagEvalEVPHook? evaluationEventsHook, bool deferredExposure, bool experimentationOptOutImmediate = false)
     {
         long? evalTimeMs = evaluationEventsHook is not null ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : null;
         var attributes = GetContextAttributes(context);
         var evaluation = evaluate is null
-                             ? Evaluate(flagKey, targetType, defaultValue, context?.TargetingKey, attributes)
+                             ? experimentationOptOutImmediate
+                                 ? EvaluateWithExperimentationOptOut(flagKey, targetType, defaultValue, context?.TargetingKey, attributes, true, deferredExposure)
+                                 : Evaluate(flagKey, targetType, defaultValue, context?.TargetingKey, attributes)
                              : evaluate(flagKey, targetType, defaultValue, context?.TargetingKey, attributes);
         var resolution = GetResolutionDetails(flagKey, defaultValue, evaluation, evalTimeMs, deferredExposure);
         evaluationEventsHook?.CaptureEvaluation(context, resolution.FlagMetadata);
@@ -272,13 +293,16 @@ internal static class FeatureFlagsSdk
         var value = errorType != ErrorType.None
                         ? defaultValue
                         : typeof(T) == typeof(Value) ? (T)(object)JsonToValue(evaluation.Value) : (T)evaluation.Value!;
+        var errorMessage = errorType == ErrorType.InvalidContext
+            ? ExperimentationOptOutInvalidContextMessage
+            : evaluation.Error;
         var res = new ResolutionDetails<T>(
             evaluation.FlagKey,
             value,
             errorType,
             ReasonToLowerSnakeCase(evaluation.Reason),
             evaluation.Variant,
-            evaluation.Error,
+            errorMessage,
             ToMetadata(evaluation.FlagMetadata, evalTimeMs, deferredExposure));
         return res;
     }
