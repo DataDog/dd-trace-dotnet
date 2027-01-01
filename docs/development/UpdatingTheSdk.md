@@ -30,7 +30,7 @@ Update all references to the SDK version across the repository:
   - `tracer/build/_build/docker/ubuntu.dockerfile`
   - `tracer/build/_build/docker/universal.dockerfile`
   The Linux images have different artifact and libc responsibilities. See
-  [Native Linux glibc compatibility builds](NativeLinuxGlibcCompatibility.md)
+  [Native Linux compatibility builds](NativeLinuxCompatibility.md)
   before changing their base image, SDK selection, or native build role.
 - **Build Scripts**:
   - `tracer/build_in_docker.ps1`

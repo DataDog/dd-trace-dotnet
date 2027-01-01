@@ -491,15 +491,17 @@ partial class Build : NukeBuild
             AbsolutePath glibc217ToolchainLibDirectory = sysrootDirectory / (IsArm64 ? "devtoolset10" : "devtoolset11") / "lib";
             if (useGlibc217Sysroot)
             {
-                Assert.DirectoryExists(glibc217ToolchainLibDirectory, "The harvested glibc 2.17 sysroot is missing. It is provided by ubuntu.dockerfile.");
+                Assert.DirectoryExists(
+                    glibc217ToolchainLibDirectory,
+                    $"The harvested glibc 2.17 sysroot is missing. ubuntu.dockerfile provides it, or bind-mount it at {sysrootDirectory} when the image was built with SkipSysrootFetch=true.");
             }
 
-            // alpine.dockerfile creates the folder even with SkipMuslSysrootFetch=true: check a link input.
+            // alpine.dockerfile creates the folder even with SkipSysrootFetch=true: check a link input.
             if (useMuslSysroot)
             {
                 Assert.FileExists(
                     sysrootDirectory / "usr" / "lib" / "libc.so",
-                    $"The harvested musl sysroot is missing. alpine.dockerfile provides it, or bind-mount it at {sysrootDirectory} when the image was built with SkipMuslSysrootFetch=true.");
+                    $"The harvested musl sysroot is missing. alpine.dockerfile provides it, or bind-mount it at {sysrootDirectory} when the image was built with SkipSysrootFetch=true.");
             }
 
             DotNetPublish(x => x
