@@ -65,63 +65,63 @@ runs:
     # Obtain Datadog API keys per region via Workload Identity Federation intake mappings
     - name: Get Datadog credentials (preprod)
       id: wif-preprod
-      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
+      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c99aa70b13689969f606ae732c7f9eaaeb44cd70 # v1.1.0
       with:
         org_uuid: ${{ inputs.org_uuid_preprod }}
         site: datad0g.com
 
     - name: Get Datadog credentials (us1)
       id: wif-us1
-      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
+      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c99aa70b13689969f606ae732c7f9eaaeb44cd70 # v1.1.0
       with:
         org_uuid: ${{ inputs.org_uuid_us1 }}
         site: datadoghq.com
 
     - name: Get Datadog credentials (us3)
       id: wif-us3
-      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
+      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c99aa70b13689969f606ae732c7f9eaaeb44cd70 # v1.1.0
       with:
         org_uuid: ${{ inputs.org_uuid_us3 }}
         site: us3.datadoghq.com
 
     - name: Get Datadog credentials (us5)
       id: wif-us5
-      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
+      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c99aa70b13689969f606ae732c7f9eaaeb44cd70 # v1.1.0
       with:
         org_uuid: ${{ inputs.org_uuid_us5 }}
         site: us5.datadoghq.com
 
     - name: Get Datadog credentials (eu1)
       id: wif-eu1
-      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
+      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c99aa70b13689969f606ae732c7f9eaaeb44cd70 # v1.1.0
       with:
         org_uuid: ${{ inputs.org_uuid_eu1 }}
         site: datadoghq.eu
 
     - name: Get Datadog credentials (ap1)
       id: wif-ap1
-      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
+      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c99aa70b13689969f606ae732c7f9eaaeb44cd70 # v1.1.0
       with:
         org_uuid: ${{ inputs.org_uuid_ap1 }}
         site: ap1.datadoghq.com
 
     - name: Get Datadog credentials (ap2)
       id: wif-ap2
-      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
+      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c99aa70b13689969f606ae732c7f9eaaeb44cd70 # v1.1.0
       with:
         org_uuid: ${{ inputs.org_uuid_ap2 }}
         site: ap2.datadoghq.com
 
     - name: Get Datadog credentials (uk1)
       id: wif-uk1
-      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c9456387851248e0a5452f99085b16ad14fc3acb # v1.0.0
+      uses: DataDog/datadog-workload-identity-federation-github-action/intake@c99aa70b13689969f606ae732c7f9eaaeb44cd70 # v1.1.0
       with:
         org_uuid: ${{ inputs.org_uuid_uk1 }}
         site: uk1.datadoghq.com
 
     # datadog-ci needs the version 20 (https://github.com/DataDog/profiling-backend/blob/prod/debug-symbol-upload/Dockerfile#L6)
     - name: Install Node
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 20
 
